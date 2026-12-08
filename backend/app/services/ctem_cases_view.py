@@ -1308,6 +1308,20 @@ def facts_unread(details: list[Any]) -> int:
     return sum(1 for d in details if d.source == SIGNAL_SOURCE and tuple(getattr(d, "unknown_cves", ()) or ()))
 
 
+def unread_fact_aggregates(details: list[Any]) -> tuple[str, ...]:
+    """The fact aggregates the unread signal members leave unknown (#2225, #4362).
+
+    KEV always; ``max_cvss`` / ``max_epss`` only when an unread member carries no score of its
+    own (a Dependabot advisory's CVSS is the member's score, so the maximum is complete).
+    """
+    unread = [d for d in details if d.source == SIGNAL_SOURCE and tuple(getattr(d, "unknown_cves", ()) or ())]
+    scored = {
+        "max_cvss": all(getattr(d, "cvss", None) is not None for d in unread),
+        "max_epss": all(getattr(d, "epss", None) is not None for d in unread),
+    }
+    return tuple(key for key in FACT_AGGREGATES if not scored.get(key, False))
+
+
 def kev_count(details: list[Any]) -> int:
     """The KEV count of a case: each KEV CVE once (#2041).
 
@@ -1358,7 +1372,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # A signal member whose CVE facts were not read: KEV and scores unknown, never "0 KEV" (#2225).
     unread = facts_unread(details)
     if unread:
-        agg = {**agg, **{key: None for key in FACT_AGGREGATES}}
+        agg = {**agg, **{key: None for key in unread_fact_aggregates(details)}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
     # Kept and marked, never discarded (#2004): the running version is to validate first.
     # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
@@ -1416,6 +1430,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "kev_count": agg["kev_count"],
         "max_cvss": agg["max_cvss"],
         "max_epss": agg["max_epss"],
+        # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
+        # known, and whether every member is a development dependency; null with restricted details.
+        "max_severity": None if without_details else agg["max_severity"],
+        "development_only": False if without_details else bool(agg["development_only"]),
         "first_seen_at": agg["first_seen_at"].isoformat() if agg["first_seen_at"] else None,
         # When the case was opened and last changed (#1176): the list's Created, Age and Last change columns.
         "created_at": case.created_at.isoformat() if case.created_at else None,
@@ -1516,47 +1534,16 @@ def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object =
 
 
 #: A detection gap the detection desk proposed on the case (#2393): from the gap key
-#: ``<asset>:<technique>:<root cause>`` (#4380; ``<inject>:<asset>`` before it), to the root cause
-#: (or ``answered:<outcome>``), reason the remediation, evidence ``{technique, simulation_id,
-#: inject_id, evidence, rule_draft, rule_language, item_id}`` as JSON.
+#: ``<inject>:<asset>``, to the root cause (or ``answered:<outcome>``), reason the remediation,
+#: evidence ``{technique, simulation_id, evidence, rule_draft, rule_language, item_id}`` as JSON.
 DETECTION_GAP_KIND = "detection_gap"
-
-#: An ATT&CK technique id (``T1059`` or ``T1059.001``) inside whatever the analyst wrote (#4380).
-_TECHNIQUE_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.IGNORECASE)
-#: The sightings one gap keeps on the case, newest last (#4380).
-MAX_GAP_SIGHTINGS = 50
-
-
-def normalised_technique(technique: str | None) -> str:
-    """The technique a gap is keyed by (#4380): its first ATT&CK id upper-cased, else its words lower-cased.
-
-    ``"t1059.001 PowerShell"`` and ``"T1059.001"`` give ``T1059.001``; no id gives the text with its
-    spaces and colons collapsed to ``-`` (``""`` when empty). Pure.
-    """
-    text = str(technique or "").strip()
-    found = _TECHNIQUE_ID.search(text)
-    if found:
-        return found.group(0).upper()
-    return re.sub(r"[\s:]+", "-", text.lower()).strip("-")[:80]
-
-
-def detection_gap_key(asset: str, technique: str | None, root_cause: str) -> str:
-    """The identity of a detection gap (#4380): what a person fixes, one detection on one host.
-
-    ``<asset>:<technique>:<root cause>``, the technique normalised; the inject and the simulation
-    that showed it are evidence, never part of the key, so every simulation of the same technique
-    on the same host with the same cause lands on the same gap. Pure.
-    """
-    return f"{str(asset).strip()}:{normalised_technique(technique)}:{str(root_cause).strip()}"
 
 
 def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     """The detection gaps proposed on the case, one per gap key, oldest first (#2393).
 
     Each carries its proposal (root cause, remediation, drafted rule, decision item)
-    and its answer once given; a gap proposed again keeps its first decision item when
-    the newer proposal names none, takes the newer drafted rule when one is given, and
-    adds the simulation, inject and evidence to ``sightings`` (#4380).
+    and its answer once given; a gap proposed again replaces its proposal.
     """
     gaps: dict[str, dict[str, Any]] = {}
     rows = [e for e in events if e.kind == DETECTION_GAP_KIND and e.from_value]
@@ -1572,26 +1559,17 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             detail = json.loads(row.evidence or "{}")
         except ValueError:
             detail = {}
-        before = gaps.get(key) or {}
-        sighting = {
-            "simulation_id": detail.get("simulation_id"),
-            "inject_id": detail.get("inject_id"),
-            "evidence": detail.get("evidence"),
-            "at": at,
-        }
-        sightings = [*(before.get("sightings") or []), sighting][-MAX_GAP_SIGHTINGS:]
         gaps[key] = {
             "key": key,
             "root_cause": to,
-            "remediation": row.reason or before.get("remediation"),
-            "technique": detail.get("technique") or before.get("technique"),
+            "remediation": row.reason,
+            "technique": detail.get("technique"),
             "simulation_id": detail.get("simulation_id"),
             "evidence": detail.get("evidence"),
-            "rule_draft": detail.get("rule_draft") or before.get("rule_draft"),
-            "rule_language": detail.get("rule_language") or before.get("rule_language"),
-            "decision_item_id": detail.get("item_id") or before.get("decision_item_id"),
-            "proposed_at": before.get("proposed_at") or at,
-            "sightings": sightings,
+            "rule_draft": detail.get("rule_draft"),
+            "rule_language": detail.get("rule_language"),
+            "decision_item_id": detail.get("item_id"),
+            "proposed_at": at,
             "answer": None,
         }
     return list(gaps.values())
@@ -1911,6 +1889,8 @@ def hydrate(
 
     return {
         **head,
+        # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
+        **case_position(events, view, case.owner_user_id),
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),
