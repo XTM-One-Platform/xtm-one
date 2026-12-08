@@ -393,6 +393,8 @@ class _Declared(dict[str, Any]):
     ``by`` names the identity field each exact key came from; ``hostnames`` holds the bare
     ``hostname`` of each asset, matched by :func:`declared_match` only against an observed name
     under one of ``domains`` (the owned domains), never across domains on a first label alone.
+    ``ip_holders`` counts the assets holding each address key: the first one keeps the key, the
+    count tells a caller an address shared by several assets names none of them (#4371).
     """
 
     def __init__(self, domains: Iterable[str] = ()) -> None:
@@ -400,6 +402,7 @@ class _Declared(dict[str, Any]):
         self.by: dict[str, str] = {}
         self.hostnames: dict[str, Any] = {}
         self.domains: list[str] = list(domains)
+        self.ip_holders: dict[str, int] = {}
 
     def add(self, key: str, asset: Any, by: str) -> None:
         if key and key not in self:
@@ -426,9 +429,13 @@ def _declared(profile: Any) -> _Declared:
         out.add(host_key(asset.name), asset, "name")
         out.add(host_key(asset.external_id), asset, "external_id")
         out.add(normalize_identifier("fqdn", getattr(asset, "fqdn", "")), asset, "fqdn")
+        held: set[str] = set()
         for ip in getattr(asset, "ip", None) or []:
             for key in _ip_keys(ip):
                 out.add(key, asset, "ip")
+                held.add(key)
+        for key in held:
+            out.ip_holders[key] = out.ip_holders.get(key, 0) + 1
         raw = getattr(asset, "hostname", "") or ""
         # #2837: a hostname key only from a bare name, never the first label of an FQDN.
         if raw and not normalize_identifier("fqdn", raw):

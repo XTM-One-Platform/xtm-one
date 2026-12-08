@@ -369,7 +369,14 @@ def _decide_drift_asset(
     if not keys:
         return Verdict(True, NOT_READABLE)
     for value, kind in keys:
-        asset, by = declared_asset(drift.declared, value, value if kind == "address" else "")
+        # #4371: the drift's own OpenAEV record never declares it, and a shared address declares nothing.
+        asset, by = declared_asset(
+            drift.declared,
+            value,
+            value if kind == "address" else "",
+            unique_ip=True,
+            own=("openaev", asset_id.split(":", 1)[0]),
+        )
         if asset is not None:
             return _declared_verdict(
                 f"OpenAEV asset {asset_id} ({kind} {value})",
