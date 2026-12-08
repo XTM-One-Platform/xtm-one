@@ -16,8 +16,12 @@
  * - no owner: 5
  * - age: 1 point a day open, at most 10
  * A resolved case or an accepted risk scores 0: nothing to act on.
+ *
+ * Three reasons add no points and only explain the case (#4362), named before the SLA
+ * and the age: the highest severity (the Max CVSS, else the advisory severity), "development
+ * dependency only" when every member is one, and the decision the case waits on.
  */
-import { isOpenCaseState, type CtemCasePriority, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import { isOpenCaseState, type CtemAdvisorySeverity, type CtemCasePriority, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import type { CaseAttentionProfile } from "@/lib/organization-profile";
 
 export interface CaseAttentionWeights {
@@ -83,6 +87,9 @@ export type CaseAttentionReason =
   | { kind: "priority"; priority: CtemCasePriority }
   | { kind: "kev"; count: number; assets: number }
   | { kind: "primary_asset"; count: number }
+  | { kind: "severity"; cvss: number | null; severity: CtemAdvisorySeverity | null }
+  | { kind: "development_only" }
+  | { kind: "decision"; gate: string | null }
   | { kind: "overdue" }
   | { kind: "due_soon"; due: string }
   | { kind: "no_owner" }
@@ -101,8 +108,20 @@ const DAY_MS = 24 * 3600 * 1000;
 
 type AttentionInput = Pick<
   CtemCaseSummary,
-  "state" | "priority" | "kev_count" | "asset_count" | "primary_asset_count" | "due_at" | "sla_due_at" | "sla_breached_at" | "sla_provisional" | "owner_user_id" | "created_at" | "first_seen_at"
->;
+  | "state"
+  | "priority"
+  | "kev_count"
+  | "asset_count"
+  | "primary_asset_count"
+  | "due_at"
+  | "sla_due_at"
+  | "sla_breached_at"
+  | "sla_provisional"
+  | "owner_user_id"
+  | "created_at"
+  | "first_seen_at"
+> &
+  Partial<Pick<CtemCaseSummary, "max_cvss" | "max_severity" | "development_only" | "waiting_on">>;
 
 function isOpenCase(c: Pick<CtemCaseSummary, "state">): boolean {
   return isOpenCaseState(c.state);
@@ -130,6 +149,12 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
     score += weights.primaryAsset;
     reasons.push({ kind: "primary_asset", count: primaryAssets });
   }
+  // #4362: what the case is and what it waits on, named before the SLA and the age; no points.
+  const cvss = typeof c.max_cvss === "number" ? c.max_cvss : null;
+  const severity = c.max_severity ?? null;
+  if (cvss !== null || severity !== null) reasons.push({ kind: "severity", cvss, severity });
+  if (c.development_only === true) reasons.push({ kind: "development_only" });
+  if (c.state === "waiting_decision") reasons.push({ kind: "decision", gate: c.waiting_on?.gate ?? null });
   // An unproven case's SLA is indicative (#4312): it never makes the case overdue or due soon.
   const due = (c.sla_provisional ? null : c.sla_due_at) ?? c.due_at;
   const dueMs = due ? Date.parse(due) : Number.NaN;

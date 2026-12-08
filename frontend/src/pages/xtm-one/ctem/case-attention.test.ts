@@ -94,6 +94,28 @@ describe("case attention (#1176)", () => {
     });
   });
 
+  describe("the why line names severity, scope and the pending decision before the SLA and age (#4362)", () => {
+    it("names the advisory severity when no CVSS is known, the CVSS otherwise, with no points", () => {
+      const advisory = caseAttention(kase({ max_severity: "medium", development_only: true, due_at: new Date(NOW + DAY).toISOString() }), NOW);
+      expect(advisory.reasons.map((r) => r.kind)).toEqual(["severity", "development_only", "due_soon", "age"]);
+      expect(advisory.reasons[0]).toEqual({ kind: "severity", cvss: null, severity: "medium" });
+      expect(advisory.score).toBe(DEFAULT_CASE_ATTENTION_WEIGHTS.dueSoon);
+      const scored = caseAttention(kase({ max_cvss: 6.1, max_severity: "medium" }), NOW);
+      expect(scored.reasons).toContainEqual({ kind: "severity", cvss: 6.1, severity: "medium" });
+    });
+    it("names the gate a waiting case waits on", () => {
+      const waiting = caseAttention(
+        kase({ state: "waiting_decision", waiting_on: { gate: "ctem.remediation.decision", by: null, since: null }, due_at: new Date(NOW - DAY).toISOString() }),
+        NOW,
+      );
+      expect(waiting.reasons.map((r) => r.kind)).toEqual(["decision", "overdue", "age"]);
+      expect(waiting.reasons[0]).toEqual({ kind: "decision", gate: "ctem.remediation.decision" });
+    });
+    it("names nothing new on a case with no severity, no scope and no decision", () => {
+      expect(caseAttention(kase(), NOW).reasons.map((r) => r.kind)).toEqual(["age"]);
+    });
+  });
+
   it("scores a resolved case or an accepted risk 0", () => {
     expect(caseAttention(kase({ state: "resolved", priority: "critical" }), NOW).score).toBe(0);
     expect(caseAttention(kase({ state: "accepted_risk", priority: "critical" }), NOW).score).toBe(0);

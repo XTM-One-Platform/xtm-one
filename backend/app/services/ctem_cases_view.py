@@ -1308,6 +1308,20 @@ def facts_unread(details: list[Any]) -> int:
     return sum(1 for d in details if d.source == SIGNAL_SOURCE and tuple(getattr(d, "unknown_cves", ()) or ()))
 
 
+def unread_fact_aggregates(details: list[Any]) -> tuple[str, ...]:
+    """The fact aggregates the unread signal members leave unknown (#2225, #4362).
+
+    KEV always; ``max_cvss`` / ``max_epss`` only when an unread member carries no score of its
+    own (a Dependabot advisory's CVSS is the member's score, so the maximum is complete).
+    """
+    unread = [d for d in details if d.source == SIGNAL_SOURCE and tuple(getattr(d, "unknown_cves", ()) or ())]
+    scored = {
+        "max_cvss": all(getattr(d, "cvss", None) is not None for d in unread),
+        "max_epss": all(getattr(d, "epss", None) is not None for d in unread),
+    }
+    return tuple(key for key in FACT_AGGREGATES if not scored.get(key, False))
+
+
 def kev_count(details: list[Any]) -> int:
     """The KEV count of a case: each KEV CVE once (#2041).
 
@@ -1358,7 +1372,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # A signal member whose CVE facts were not read: KEV and scores unknown, never "0 KEV" (#2225).
     unread = facts_unread(details)
     if unread:
-        agg = {**agg, **{key: None for key in FACT_AGGREGATES}}
+        agg = {**agg, **{key: None for key in unread_fact_aggregates(details)}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
     # Kept and marked, never discarded (#2004): the running version is to validate first.
     # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
@@ -1416,6 +1430,10 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "kev_count": agg["kev_count"],
         "max_cvss": agg["max_cvss"],
         "max_epss": agg["max_epss"],
+        # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
+        # known, and whether every member is a development dependency; null with restricted details.
+        "max_severity": None if without_details else agg["max_severity"],
+        "development_only": False if without_details else bool(agg["development_only"]),
         "first_seen_at": agg["first_seen_at"].isoformat() if agg["first_seen_at"] else None,
         # When the case was opened and last changed (#1176): the list's Created, Age and Last change columns.
         "created_at": case.created_at.isoformat() if case.created_at else None,
@@ -1871,6 +1889,8 @@ def hydrate(
 
     return {
         **head,
+        # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
+        **case_position(events, view, case.owner_user_id),
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),
