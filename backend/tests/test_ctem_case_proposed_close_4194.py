@@ -17,7 +17,7 @@ import app.models  # noqa: F401 - registers every mapper on Base.metadata
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
-from app.models.organization_asset_record import OrganizationAssetRecord
+from app.models.organization_asset_record import OrganizationAssetChange, OrganizationAssetRecord
 from app.models.work_item import WorkItem
 from app.services import ctem_attack_surface as surface
 from app.services import ctem_case_asset_retire as retire
@@ -127,6 +127,21 @@ async def _case(session: Any, org: uuid.UUID, *, subject: str, path: str, dedupe
     return case
 
 
+async def _removed_case(session: Any, org: uuid.UUID, subject: str = "old-ci") -> CtemCase:
+    """A case on an asset whose record the change log shows deleted: a removal still goes to the gate (#4381)."""
+    session.add(
+        OrganizationAssetChange(
+            organization_id=org,
+            entity="record",
+            entity_id=uuid.uuid4(),
+            op="delete",
+            before={"name": subject, "source": "intune"},
+            after=None,
+        )
+    )
+    return await _case(session, org, subject=subject, path="stale_asset", dedupe_key=f"d-{uuid.uuid4().hex}")
+
+
 def _gate(case_id: uuid.UUID) -> WorkItem:
     return WorkItem(
         title="Approve the remediation",
@@ -209,10 +224,39 @@ async def test_a_drift_case_held_by_a_person_gets_the_close_recommended_once(mon
 
 
 @pytest.mark.integration
-async def test_an_archived_asset_case_proposed_before_the_fix_gets_the_option_at_the_next_sweep(
+async def test_a_removed_asset_case_proposed_before_the_fix_gets_the_option_at_the_next_sweep(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The backfill: the note written by an earlier sweep stays single, the open decision gets the option."""
+    _holds(monkeypatch)
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _org(session)
+            case = await _removed_case(session, org)
+            gate = _gate(case.id)
+            session.add(gate)
+            await session.commit()
+            ids = (case.id, gate.id)
+        async with sessions() as session:
+            # What the sweep wrote before the fix: the note alone, the decision untouched.
+            assert await retire.close_retired_asset_cases(session, now=NOW) == 0
+            item = await _item(session, ids[1])
+            item.ask = dict(ASK)
+            item.payload = {}
+            await session.commit()
+        async with sessions() as session:
+            assert await retire.close_retired_asset_cases(session, now=NOW) == 0
+            await session.commit()
+        async with sessions() as session:
+            item = await _item(session, ids[1])
+            assert item.ask["recommendation"] == retire.PROPOSED_CLOSE_OPTION
+            assert item.payload[retire.PROPOSED_CLOSE_PAYLOAD]["evidence"] == retire.REMOVED
+            assert len(await _notes(session, ids[0])) == 1
+
+
+@pytest.mark.integration
+async def test_an_archived_asset_case_resolves_through_the_held_gate_4381(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4381 (the #4330 ruling): the source's archive tag resolves the case; the held decision is cancelled."""
     _holds(monkeypatch)
     async with _database() as sessions:
         async with sessions() as session:
@@ -234,20 +278,16 @@ async def test_an_archived_asset_case_proposed_before_the_fix_gets_the_option_at
             await session.commit()
             ids = (case.id, gate.id)
         async with sessions() as session:
-            # What the sweep wrote before the fix: the note alone, the decision untouched.
-            assert await retire.close_retired_asset_cases(session, now=NOW) == 0
-            item = await _item(session, ids[1])
-            item.ask = dict(ASK)
-            item.payload = {}
+            assert await retire.close_retired_asset_cases(session, now=NOW) == 1
             await session.commit()
         async with sessions() as session:
-            assert await retire.close_retired_asset_cases(session, now=NOW) == 0
-            await session.commit()
-        async with sessions() as session:
+            stored = await _case_row(session, ids[0])
+            assert stored.state == "resolved" and stored.resolution_kind == retire.RESOLUTION
             item = await _item(session, ids[1])
-            assert item.ask["recommendation"] == retire.PROPOSED_CLOSE_OPTION
-            assert item.payload[retire.PROPOSED_CLOSE_PAYLOAD]["evidence"] == retire.ARCHIVED
-            assert len(await _notes(session, ids[0])) == 1
+            assert item.status == "cancelled" and item.needs_human is False
+            assert retire.SOURCE_CLOSE in item.result and "read 2026-12-08T09:00:00Z" in item.result
+            assert "old-ci" in item.result
+            assert await _notes(session, ids[0]) == []
 
 
 @pytest.mark.integration
