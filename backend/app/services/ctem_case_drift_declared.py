@@ -21,6 +21,15 @@ read on the hydrated profile (the asset records, #1543) with the pass's own matc
   at the owning fleet's autonomy level gets the close proposed in its history once, the
   person decides (the rule of ``ctem_case_asset_retire``, #3802).
 
+Declared is not safe (#4235): a declaration answers "is the host known?", never "is it exposed?".
+A drift signal whose evidence records an open port, a service or a CVE (:func:`exposure_of`) is
+never discarded, closed or proposed for close on the declared rule: its case stays open, carries
+the declared record next to the ports in the signal's evidence and is retitled as the exposure of
+a declared host (:func:`exposed_title`), once. A case the sweep closed on the declared rule before
+that guard, one of whose closed members records an exposure, is reopened once with those members
+(:func:`reopen_exposed_declared_cases`). Only a drift with no recorded port, service or CVE closes
+on "host declared since", as before.
+
 The caller commits and publishes the pending events.
 
 The sweep step is bounded (#4084): with a *deadline* it stops before the next inventory read
@@ -55,6 +64,17 @@ DECLARED_SINCE = "host declared since"
 RESOLUTION = "not_relevant"
 #: Most drift signals one sweep reads.
 PASS_BATCH = 2000
+#: The reason code of a declared host whose drift still records an exposure (#4235): it holds.
+DECLARED_BUT_EXPOSED = "declared_but_exposed"
+#: The evidence of the note and title change written on such a case, and the key of the record in the signal evidence.
+EXPOSED_EVIDENCE = "host declared, still exposed"
+RECORD_KEY = "declared_record"
+#: The reason of the reopen of a case closed on the declared rule over a recorded exposure (#4235).
+REOPEN_REASON = "reopened: closed as host declared since while its drift records open ports, services or CVEs (#4235)"
+#: Most closed cases one sweep reads for that reopen.
+HEAL_BATCH = 200
+#: The evidence keys a drift signal records an exposure under.
+_CVE_KEYS = ("cves", "cve_ids", "vulns", "vulnerabilities")
 
 
 def is_new_host_drift(signal: Any) -> bool:
@@ -67,6 +87,42 @@ def is_new_host_drift(signal: Any) -> bool:
         and key.startswith(f"{DRIFT_PATH}:{SOURCE}:")
         and key.endswith(f":{NEW_HOST}")
     )
+
+
+def _listed(value: Any) -> list[Any]:
+    if value is None or value == "":
+        return []
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def _service_key(service: Any) -> str:
+    if isinstance(service, dict):
+        port = service.get("port") or service.get("key") or ""
+        transport = service.get("transport") or service.get("protocol") or ""
+        name = service.get("product") or service.get("name") or service.get("service") or ""
+        key = f"{port}/{transport}" if port and transport else str(port or "")
+        return " ".join(p for p in (key, str(name)) if p).strip()
+    return str(service or "").strip()
+
+
+def exposure_of(evidence: Any) -> list[str]:
+    """The open ports, services and CVEs a drift signal's *evidence* records, each once, in order (#4235).
+
+    Empty when it records none: only then may a declaration close the drift.
+    """
+    if not isinstance(evidence, dict):
+        return []
+    found: list[str] = [str(p).strip() for p in _listed(evidence.get("ports"))]
+    found.extend(_service_key(s) for s in _listed(evidence.get("services")))
+    for key in _CVE_KEYS:
+        found.extend(str(c).strip() for c in _listed(evidence.get(key)))
+    return [v for v in dict.fromkeys(found) if v]
+
+
+def exposed_title(host: str, record: dict[str, str], exposure: list[str]) -> str:
+    """The title of a drift case kept open on a declared host that still answers (#4235)."""
+    shown = ", ".join(exposure[:8]) + (f" (+{len(exposure) - 8})" if len(exposure) > 8 else "")
+    return f"Exposure of a declared host: {host} (record {record.get('name') or '?'}) answers on {shown}"[:300]
 
 
 def _ip_of(signal: Any) -> str:
@@ -129,6 +185,10 @@ async def drop_if_declared(db: AsyncSession, signal: CtemSignal, *, now: datetim
     record = declared_record(declared, signal)
     if record is None:
         return False
+    if exposure_of(signal.evidence):
+        # #4235: the host is known, its exposure is not resolved: the signal opens its case with the record.
+        signal.evidence = {**(signal.evidence or {}), RECORD_KEY: record}
+        return False
     at = now or datetime.now(UTC)
     signal.state = "discarded"
     signal.decision = {
@@ -179,6 +239,8 @@ async def close_declared_drift_cases(
     from app.services import ctem_cases as rules
 
     now = now or datetime.now(UTC)
+    if not _past(deadline):
+        await reopen_exposed_declared_cases(db, events=events, now=now)
     signals = [
         s
         for s in (
@@ -201,6 +263,7 @@ async def close_declared_drift_cases(
     if not signals:
         return 0
     declared_signal: dict[str, tuple[dict[str, str], str]] = {}
+    by_id = {str(s.id): s for s in signals}
     for signal in signals:
         if _past(deadline):
             break
@@ -237,6 +300,15 @@ async def close_declared_drift_cases(
         if case.state not in OPEN_STATES:
             continue
         found = [declared_signal[m.external_id] for m in members]
+        exposed = [
+            (by_id[m.external_id], record, host, exposure)
+            for m, (record, host) in zip(members, found, strict=True)
+            if (exposure := exposure_of(by_id[m.external_id].evidence))
+        ]
+        if exposed:
+            # #4235: declared is not safe: the case keeps its exposure, retitled, never closed nor proposed.
+            await keep_exposed_case(db, case, exposed, now=now)
+            continue
         reason = "; ".join(dict.fromkeys(f"{host} is {describe(record)}" for record, host in found))
         reason = f"{DECLARED_SINCE}: {reason}"[:300]
         if await retire._gate_holds(db, case):
@@ -281,12 +353,213 @@ async def close_declared_drift_cases(
     return resolved
 
 
+async def withdraw_declared_close(db: AsyncSession, case: CtemCase) -> int:
+    """Take a proposed "host declared since" close off the open decisions of *case*; how many changed (#4235).
+
+    A decision that recommended it falls back to its first remaining option.
+    """
+    from app.services import ctem_case_asset_retire as retire
+
+    changed = 0
+    for item in await retire._open_decisions(db, case.id):
+        payload = dict(item.payload or {})
+        proposed = payload.get(retire.PROPOSED_CLOSE_PAYLOAD)
+        if not isinstance(proposed, dict) or proposed.get("evidence") != DECLARED_SINCE:
+            continue
+        payload.pop(retire.PROPOSED_CLOSE_PAYLOAD, None)
+        item.payload = payload
+        if isinstance(item.ask, dict):
+            ask = dict(item.ask)
+            options = [
+                o
+                for o in ask.get("options") or []
+                if isinstance(o, dict) and str(o.get("key", "")).casefold() != retire.PROPOSED_CLOSE_OPTION
+            ]
+            ask["options"] = options
+            if str(ask.get("recommendation") or "").casefold() == retire.PROPOSED_CLOSE_OPTION:
+                ask["recommendation"] = str(options[0].get("key")) if options else None
+            item.ask = ask
+        changed += 1
+    return changed
+
+
+async def keep_exposed_case(
+    db: AsyncSession,
+    case: CtemCase,
+    exposed: list[tuple[Any, dict[str, str], str, list[str]]],
+    *,
+    now: datetime,
+) -> bool:
+    """Keep *case* open as the exposure of a declared host (#4235); whether anything changed.
+
+    *exposed* lists ``(signal, record, host, exposure)``. Each signal gets the declared record in
+    its evidence (its ports stay there); the case is retitled with the first host and its exposure
+    with one history note, and a proposed "host declared since" close is withdrawn from its open
+    decisions. Idempotent: a second sweep changes nothing.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+
+    changed = False
+    for signal, record, _host, _exposure in exposed:
+        evidence = dict(signal.evidence or {})
+        if evidence.get(RECORD_KEY) != record:
+            evidence[RECORD_KEY] = record
+            signal.evidence = evidence
+            signal.updated_at = now
+            changed = True
+    _signal, record, host, exposure = exposed[0]
+    title = exposed_title(host, record, exposure)
+    if case.title != title:
+        case.title = title
+        line = f"{EXPOSED_EVIDENCE}: {host} is {describe(record)} and answers on {', '.join(exposure[:8])}"
+        db.add(
+            loop._event(
+                case.id,
+                rules.SYSTEM_ACTOR,
+                "note",
+                now,
+                reason=line[:300],
+                evidence=EXPOSED_EVIDENCE,
+            )
+        )
+        changed = True
+    if await withdraw_declared_close(db, case):
+        changed = True
+    if changed:
+        logger.info("CTEM case %s kept open: %s declared, still exposed (%s)", case.id, host, ", ".join(exposure[:8]))
+    return changed
+
+
+def _signal_id(issue: str | None) -> uuid.UUID | None:
+    prefix = "signal:"
+    if not issue or not issue.startswith(prefix):
+        return None
+    try:
+        return uuid.UUID(issue[len(prefix) :])
+    except ValueError:
+        return None
+
+
+async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
+    """Reopen, once, the cases closed "host declared since" over a recorded exposure (#4235); how many.
+
+    A case whose last state event is the system's ``host declared since`` resolve, and one of whose
+    members that close closed records an open port, a service or a CVE, reopens to
+    :func:`ctem_case_status.reopen_target` with those members; the next sweep keeps it open as the
+    exposure of a declared host. A case closed since by anything else stays closed.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_case_status as case_status
+    from app.services import ctem_cases as rules
+
+    now = now or datetime.now(UTC)
+    ids = [
+        row[0]
+        for row in (
+            await db.execute(
+                select(CtemCaseEvent.case_id)
+                .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+                .where(
+                    CtemCaseEvent.kind == "state",
+                    CtemCaseEvent.to_value == "resolved",
+                    CtemCaseEvent.evidence == DECLARED_SINCE,
+                    CtemCaseEvent.actor == rules.SYSTEM_ACTOR,
+                    CtemCase.state == "resolved",
+                    CtemCase.resolution_kind == RESOLUTION,
+                    CtemCase.demo.is_(False),
+                )
+                .distinct()
+                .limit(HEAL_BATCH)
+            )
+        ).all()
+    ]
+    reopened = 0
+    for case_id in ids:
+        last = (
+            await db.execute(
+                select(CtemCaseEvent)
+                .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == "state")
+                .order_by(CtemCaseEvent.at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last is None or last.to_value != "resolved" or last.evidence != DECLARED_SINCE:
+            continue
+        closed = {
+            sid
+            for (issue,) in (
+                await db.execute(
+                    select(CtemCaseEvent.issue).where(
+                        CtemCaseEvent.case_id == case_id,
+                        CtemCaseEvent.kind == "issue_closed",
+                        CtemCaseEvent.evidence == DECLARED_SINCE,
+                    )
+                )
+            ).all()
+            if (sid := _signal_id(issue)) is not None
+        }
+        if not closed:
+            continue
+        signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(closed)))).scalars().all())
+        wanted = {str(s.id) for s in signals if exposure_of(s.evidence)}
+        if not wanted:
+            continue
+        case = await _skip_locked_case(db, case_id)
+        if case is None or case.state != "resolved":
+            continue
+        db.add(loop._transition(case, case_status.reopen_target(case), now, reason=REOPEN_REASON))
+        case.resolution_kind = None
+        members = (
+            (
+                await db.execute(
+                    select(CtemCaseIssue).where(
+                        CtemCaseIssue.case_id == case_id,
+                        CtemCaseIssue.source == loop.SIGNAL_SOURCE,
+                        CtemCaseIssue.external_id.in_(wanted),
+                        CtemCaseIssue.open.is_(False),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for member in members:
+            member.open = True
+            db.add(
+                loop._event(
+                    case.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_reopened",
+                    now,
+                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    reason=REOPEN_REASON[:300],
+                )
+            )
+        reopened += 1
+        logger.info("CTEM case %s reopened: %s", case.id, REOPEN_REASON)
+        if events is not None:
+            events.add(
+                loop.CASE_REOPENED, loop.case_data(case), loop._event_id(loop.CASE_REOPENED, case, f"exposed:{last.id}")
+            )
+            events.verticals.add(case.vertical)
+            events.frame(case, "state", now)
+    if reopened:
+        await db.flush()
+    return reopened
+
+
 __all__ = [
+    "DECLARED_BUT_EXPOSED",
     "DECLARED_SINCE",
     "REASON_CODE",
     "RESOLUTION",
     "close_declared_drift_cases",
     "declared_record",
     "drop_if_declared",
+    "exposure_of",
     "is_new_host_drift",
+    "keep_exposed_case",
+    "reopen_exposed_declared_cases",
 ]

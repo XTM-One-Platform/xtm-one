@@ -28,6 +28,9 @@ The ``surface_drift`` one (#4201), from both of its sources:
   inventory now declares, matched on its name, hostname, external reference or address, no
   longer holds.
 
+Declared is not safe (#4235): a declared host or asset whose drift evidence records an open port,
+a service or a CVE still holds, with the reason ``declared_but_exposed``.
+
 A record, host or asset the platform cannot read any more holds (never a close on missing
 evidence), and so does a member of another source, path or detail (a port drift, runZero). A case
 with a validation plan is never closed by it (#857: it closes on its passing validation). A closed
@@ -84,6 +87,8 @@ DECLARED = "declared_since"
 EXCLUDED = "excluded_host"
 OUT_OF_SCOPE = "out_of_scope"
 STILL_DRIFTING = "still_drifting"
+#: A declared host whose drift still records open ports, services or CVEs holds (#4235).
+DECLARED_BUT_EXPOSED = "declared_but_exposed"
 
 _INVENTORY = "stale_asset:xtm_one:"
 _SURFACE = "stale_asset:attack_surface:"
@@ -141,6 +146,20 @@ def _declared_line(asset: Any, by: str) -> str:
     return f"record {str(getattr(asset, 'name', '') or '?')[:200]} ({', '.join(parts)})"
 
 
+def _declared_verdict(subject: str, evidence: dict[str, Any], line: str) -> Verdict:
+    """The verdict of a drift whose subject is now declared: it holds while its evidence records an exposure (#4235)."""
+    from app.services.ctem_case_drift_declared import exposure_of
+
+    exposure = exposure_of(evidence)
+    if exposure:
+        return Verdict(
+            True,
+            DECLARED_BUT_EXPOSED,
+            f"{subject} is now declared ({line}) and still answers on {', '.join(exposure[:8])}"[:300],
+        )
+    return Verdict(False, DECLARED, f"{subject} is now declared: {line}")
+
+
 def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any], drift: DriftContext) -> Verdict:
     from app.services.ctem_attack_surface import declared_match, excluded_by, in_scope
 
@@ -150,7 +169,7 @@ def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any]
     ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
     asset, by = declared_match(drift.declared, host, ip)
     if asset is not None:
-        return Verdict(False, DECLARED, f"host {host} is now declared: {_declared_line(asset, by)}")
+        return _declared_verdict(f"host {host}", evidence, _declared_line(asset, by))
     pattern = excluded_by(host, drift.excluded)
     if pattern:
         return Verdict(False, EXCLUDED, f"host {host} is now excluded by attack_surface.excluded_hosts {pattern!r}")
@@ -181,11 +200,7 @@ def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext)
     for value, kind in keys:
         asset, by = declared_match(drift.declared, value, value if kind == "address" else "")
         if asset is not None:
-            return Verdict(
-                False,
-                DECLARED,
-                f"OpenAEV asset {asset_id} ({kind} {value}) is now declared: {_declared_line(asset, by)}",
-            )
+            return _declared_verdict(f"OpenAEV asset {asset_id} ({kind} {value})", evidence, _declared_line(asset, by))
     return Verdict(True, STILL_DRIFTING)
 
 
