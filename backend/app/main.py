@@ -2300,6 +2300,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
     _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4367: the (CVE, family) signals a commit id or a placeholder version split, merged once per
+    # repair version (a Redis marker, one replica under an advisory lock); held signals untouched.
+    from app.services.ctem_family_key_repair import run_upgrade_repair
+
+    _family_repair_task = asyncio.create_task(run_upgrade_repair(), name="ctem-family-key-repair")
+    _BACKGROUND_ONE_OFFS.add(_family_repair_task)
+    _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing

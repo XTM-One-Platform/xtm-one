@@ -1551,6 +1551,8 @@ class LookupRetryProgress:
 
     selected: int = 0
     committed: dict[str, int] = field(default_factory=dict)
+    #: #4349: the seconds :func:`_decide_again` spent per step (profile, prefetch, scenarios, decide).
+    phases: dict[str, float] = field(default_factory=dict)
 
     def outcome(self) -> dict[str, int]:
         """The committed counts, the rows selected and not committed counted ``deferred``."""
@@ -1650,7 +1652,8 @@ async def recheck_lookup_failed(
             if progress is not None:
                 progress.committed = dict(counts)
         chunk = rows[start : start + LOOKUP_RETRY_CHUNK]
-        done = await _decide_again(db, chunk, now=at, isolate=True, deadline=deadline)
+        phases = progress.phases if progress is not None else None
+        done = await _decide_again(db, chunk, now=at, isolate=True, deadline=deadline, phases=phases)
         for state, count in done.items():
             counts[state] = counts.get(state, 0) + count
         if done.get("deferred"):
@@ -1721,6 +1724,7 @@ async def _decide_again(
     isolate: bool = False,
     prefetched: bool = False,
     deadline: float | None = None,
+    phases: dict[str, float] | None = None,
 ) -> dict[str, int]:
     """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
 
@@ -1734,12 +1738,27 @@ async def _decide_again(
     *deadline* (a ``time.monotonic()`` value, #2774) is read before every row: past it
     the batch stops, the rows decided stay for the caller's commit and the rest are
     left as they are for the next pass, counted under ``deferred``.
+
+    *phases* (#4349, when given) adds the seconds each step took to its entry: ``profile`` (the
+    fallback reader, software profile and link index), ``prefetch`` (the OpenCTI reads),
+    ``scenarios`` (the OpenCRQ reads) and ``decide``; a pass answers them in its outcome.
     """
     counts: dict[str, int] = {}
     profiles: dict[uuid.UUID, Any] = {}
     links: dict[uuid.UUID, Any] = {}
     by_reader: dict[uuid.UUID | None, gate.ScenarioIndex] = {}
-    fallback = await default_scenario_reader(db) if rows else None
+    spent: dict[str, float] = {}
+    mark = time.monotonic()
+
+    def _lap(step: str) -> None:
+        nonlocal mark
+        moment = time.monotonic()
+        spent[step] = spent.get(step, 0.0) + max(0.0, moment - mark)
+        mark = moment
+
+    # #4349: the fallback reader is cached like the profile, so a bulk caller sharing its reads
+    # (:func:`shared_reads`) reads it once, never once per batch.
+    fallback = await _session_cached(db, ("fallback_reader",), partial(default_scenario_reader, db)) if rows else None
     at = now or datetime.now(UTC)
     for row in rows:
         org = row.organization_id
@@ -1747,6 +1766,7 @@ async def _decide_again(
             # #4293 reopen: once per session, not once per call: the lookup retry calls this per chunk.
             profiles[org] = await _session_cached(db, ("profile", org), partial(_profile, db, org))
             links[org] = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
+    _lap("profile")
     if not prefetched:
         # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
         # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
@@ -1755,6 +1775,31 @@ async def _decide_again(
         if isinstance(prepared, int) and prepared < len(rows):
             counts["deferred"] = len(rows) - prepared
             rows = rows[:prepared]
+    _lap("prefetch")
+    try:
+        await _decide_rows(db, rows, counts, by_reader, profiles, links, fallback, at, isolate, deadline, _lap)
+    finally:
+        _lap("decide")
+        if phases is not None:
+            for step, seconds in spent.items():
+                phases[step] = round(phases.get(step, 0.0) + seconds, 3)
+    return counts
+
+
+async def _decide_rows(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    counts: dict[str, int],
+    by_reader: dict[uuid.UUID | None, gate.ScenarioIndex],
+    profiles: dict[uuid.UUID, Any],
+    links: dict[uuid.UUID, Any],
+    fallback: uuid.UUID | None,
+    at: datetime,
+    isolate: bool,
+    deadline: float | None,
+    lap: Callable[[str], None],
+) -> None:
+    """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split)."""
     for index, row in enumerate(rows):
         if deadline is not None and time.monotonic() >= deadline:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
@@ -1763,7 +1808,9 @@ async def _decide_again(
         await asyncio.sleep(0)
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
+            lap("decide")
             by_reader[reader] = await _bulk_scenarios(db, reader, deadline)
+            lap("scenarios")
         if by_reader[reader].note == SCENARIOS_TIMED_OUT:
             # #4293 reopen: the OpenCRQ read ran out of the pass's time: the row waits for the next
             # pass, never decided without its risk scenarios.
@@ -1793,7 +1840,6 @@ async def _decide_again(
             counts["failed"] = counts.get("failed", 0) + 1
             continue
         counts[row.state] = counts.get(row.state, 0) + 1
-    return counts
 
 
 #: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
@@ -1836,6 +1882,7 @@ async def recheck_new(
     batch: int = RECHECK_NEW_BATCH,
     grace: timedelta = UNDECIDED_GRACE,
     deadline: float | None = None,
+    progress: LookupRetryProgress | None = None,
 ) -> dict[str, int]:
     """The signals still ``new`` past *grace*, decided, *batch* per call, oldest first.
 
@@ -1846,6 +1893,8 @@ async def recheck_new(
     ``new``, so a decided signal leaves the selection; ``updated_at`` moves on
     each decision, so a signal is read at most once per *grace*. The CVE reads are taken
     before any row is written (:func:`prepare_cve_reads`). The caller commits.
+
+    #4349: *progress* (when given) counts the rows selected and gathers the step durations.
     """
     at = now or datetime.now(UTC)
     rows = list(
@@ -1858,7 +1907,10 @@ async def recheck_new(
             )
         ).scalars()
     )
-    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline)
+    if progress is None:
+        return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline)
+    progress.selected += len(rows)
+    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, phases=progress.phases)
 
 
 async def recheck_new_due() -> bool:
@@ -1881,6 +1933,7 @@ async def drain_new(
     budget_seconds: float = RECHECK_NEW_BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
     deadline: float | None = None,
+    progress: LookupRetryProgress | None = None,
 ) -> dict[str, int]:
     """The signals still ``new`` past *grace*, decided by :func:`recheck_new` batch after batch (#2530).
 
@@ -1894,13 +1947,16 @@ async def drain_new(
 
     *deadline* (a ``time.monotonic()`` value, #2774) is also read before every row of a
     batch: past it the batch stops, what was decided is committed, the rest waits.
+
+    #4349: *progress* (when given) is kept current as the batches are committed, so the pass that
+    stops this call at its own limit (``_new_signal_recheck``) still knows what landed.
     """
     size = max(1, int(batch))
     started = clock()
     totals: dict[str, int] = {}
     batches = 0
     while True:
-        counts = await recheck_new(db, now=now, batch=size, grace=grace, deadline=deadline)
+        counts = await recheck_new(db, now=now, batch=size, grace=grace, deadline=deadline, progress=progress)
         await db.commit()
         deferred = counts.pop("deferred", 0)
         decided = sum(counts.values())
@@ -1908,6 +1964,8 @@ async def drain_new(
             batches += 1
             for state, count in counts.items():
                 totals[state] = totals.get(state, 0) + count
+        if progress is not None:
+            progress.committed = dict(totals)
         if deferred:
             totals["deferred"] = totals.get("deferred", 0) + deferred
         if deferred or decided < size or clock() - started >= budget_seconds:

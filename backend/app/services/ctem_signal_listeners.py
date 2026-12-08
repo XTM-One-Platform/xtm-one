@@ -98,6 +98,17 @@ CODE_SCANNING_OPEN_EVENTS: tuple[str, ...] = (
     "code_scanning_alert.reopened_by_user",
 )
 CODE_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("code_scanning_alert.fixed", "code_scanning_alert.closed_by_user")
+#: #4363: the GitHub deliveries that reopen an alert a closing delivery closed: its closed members reopen.
+DEPENDABOT_REOPENING_EVENTS: tuple[str, ...] = (
+    "dependabot_alert.reopened",
+    "dependabot_alert.auto_reopened",
+    "dependabot_alert.reintroduced",
+)
+SCANNING_REOPENING_EVENTS: tuple[str, ...] = (
+    "secret_scanning_alert.reopened",
+    "code_scanning_alert.reopened",
+    "code_scanning_alert.reopened_by_user",
+)
 
 #: #3925: the Wiz Automation Rule deliveries that record (or re-sight) a signal, by object
 #: (``integrations/providers/wiz_webhooks.event_key``). A resolved, rejected or deleted one closes.
@@ -1324,6 +1335,19 @@ async def note_event(
         # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
         await _close_at_source(provider, scanning_alert_id(payload))
         return False
+    if provider == "github" and event_key in (*DEPENDABOT_REOPENING_EVENTS, *SCANNING_REOPENING_EVENTS) and not replay:
+        # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
+        # members a closing delivery closed reopen here, then the signal is re-sighted as before.
+        # A resync replay (#3193) never reopens: the delivery may predate a later close.
+        reopened_id = (
+            dependabot_alert_id(payload) if event_key in DEPENDABOT_REOPENING_EVENTS else scanning_alert_id(payload)
+        )
+        await _reopen_at_source(
+            provider,
+            reopened_id,
+            note=f"reopened at source: {event_key} {reopened_id}",
+            session_factory=session_factory,
+        )
     if provider == "wiz":
         from app.integrations.providers.wiz_webhooks import is_closing
 
@@ -1667,6 +1691,38 @@ async def _contradict_at_source(provider: str, external_id: str, reason: str, fa
             return written
     except Exception:
         logger.warning("CTEM source contradiction of %s %s not recorded", provider, external_id, exc_info=True)
+        return 0
+
+
+async def _reopen_at_source(
+    provider: str, external_id: str, *, note: str | None = None, session_factory: Any = None
+) -> int:
+    """Reopen the closed case members of the signals *provider* recorded for *external_id*; never raises (#4363)."""
+    if not external_id:
+        return 0
+    from app.core.database import async_session
+    from app.services import ctem_case_loop
+    from app.services.organizations import get_primary
+
+    try:
+        async with (session_factory or async_session)() as db:
+            primary = await get_primary(db)
+            if primary is None:
+                return 0
+            pending = ctem_case_loop.PendingEvents()
+            reopened = await ctem_case_loop.reopen_signal_members(
+                db,
+                organization_id=primary.id,
+                provider=provider,
+                external_id=external_id,
+                events=pending,
+                note=note,
+            )
+            await db.commit()
+            await ctem_case_loop.publish_pending(pending)
+            return reopened
+    except Exception:
+        logger.warning("CTEM case members of %s %s not reopened", provider, external_id, exc_info=True)
         return 0
 
 

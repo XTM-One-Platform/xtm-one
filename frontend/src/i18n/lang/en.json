@@ -2057,6 +2057,7 @@
   "CTEM case past its SLA": "CTEM case past its SLA",
   "CTEM case waiting on nobody": "CTEM case waiting on nobody",
   "CTEM case moved to a new fixed version": "CTEM case moved to a new fixed version",
+  "CTEM case loop run again on request": "CTEM case loop run again on request",
   "CTEM case compliance deadline at risk": "CTEM case compliance deadline at risk",
   "CTEM case changed owner": "CTEM case changed owner",
   "CTEM case validation started": "CTEM case validation started",
@@ -20104,6 +20105,7 @@
   "No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.": "No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.",
   "Version (optional)": "Version (optional)",
   "Changed the target version": "Changed the target version",
+  "Asked the loop to run again": "Asked the loop to run again",
   "Not affected": "Not affected",
   "Fixed version unknown: OpenCTI has no Software that remediates these issues and no course of action names a version.": "Fixed version unknown: OpenCTI has no Software that remediates these issues and no course of action names a version.",
   "Version {version} not known to OpenCTI": "Version {version} not known to OpenCTI",
@@ -22426,6 +22428,8 @@
   "Asked for evidence": "Asked for evidence",
   "Evidence requested": "Evidence requested",
   "Evidence received": "Evidence received",
+  "Case closed by the platform": "Case closed by the platform",
+  "Evidence request closed": "Evidence request closed",
   "Evidence requests": "Evidence requests",
   "On {assets}": "On {assets}",
   "Re-test and closure": "Re-test and closure",
@@ -23740,5 +23744,11 @@
   "Last active": "Last active",
   "First used": "First used",
   "Observability views": "Observability views",
-  "Adoption": "Adoption"
+  "Adoption": "Adoption",
+  "Not affected: product not seen": "Not affected: product not seen",
+  "Show assets not affected": "Show assets not affected",
+  "Assets not affected": "Assets not affected",
+  "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}",
+  "Older reading: {source}, synced {date}: {versions}": "Older reading: {source}, synced {date}: {versions}",
+  "Asset last seen by {source} on {date}": "Asset last seen by {source} on {date}"
 }

@@ -211,6 +211,8 @@ class BackfillReport:
     linked: list[str] = field(default_factory=list)
     #: ``(item id, fleet id or "")`` of the cards left unreadable.
     unrewritable: list[tuple[str, str]] = field(default_factory=list)
+    #: CTEM decisions whose proposed close option held an id, rewritten in words (#4350, no model call).
+    close_repaired: list[str] = field(default_factory=list)
 
 
 async def _waiting_items(db: Any) -> list[Any]:
@@ -370,18 +372,22 @@ async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | N
                 logger.debug("Decision card backfill skipped for %s: lease not taken.", _lease_key(release))
                 return None
             _done.add(_lease_key(release))
+            # #4350: a CTEM close option written with a record id is rebuilt from its own payload first, no model.
+            repaired = await _repair_close_cards(db)
             report = await backfill_readable_asks(db, rewriter)
+            report.close_repaired = repaired
             await db.commit()
         label = str(release.get("release") or release.get("version"))
         # WARNING, not INFO: production keeps WARNING and above, and the count is
         # what tells a pass that ran and found nothing from one that never ran (#834).
         logger.warning(
             "Decision card backfill of release %s: %d card(s) rewritten for their reader, %d given their "
-            "source links, %d left unreadable.",
+            "source links, %d left unreadable, %d CTEM close option(s) rewritten in words.",
             label,
             len(report.rewritten),
             len(report.linked),
             len(report.unrewritable),
+            len(report.close_repaired),
         )
         for item_id, fleet_id in report.unrewritable:
             logger.warning("Decision card not readable: item %s, fleet %s", item_id, fleet_id or "none")
@@ -389,6 +395,20 @@ async def on_release_deployed(release: dict[str, Any], *, rewriter: Rewriter | N
     except Exception as exc:
         logger.warning("Decision card backfill not run: %s", format_exception_message(exc))
         return None
+
+
+async def _repair_close_cards(db: Any) -> list[str]:
+    """The CTEM close options repaired in words (#4350); empty when the repair could not run. Never raises."""
+    from app.services.ctem_case_asset_retire import repair_close_cards
+
+    try:
+        repaired = await repair_close_cards(db)
+        if repaired:
+            await db.flush()
+        return repaired
+    except Exception as exc:
+        logger.warning("CTEM close option repair not run: %s", format_exception_message(exc))
+        return []
 
 
 _tasks: set[asyncio.Task[Any]] = set()

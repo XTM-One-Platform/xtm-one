@@ -945,6 +945,10 @@ def build_work_item_tools(
     """
     del db  # operations use their own sessions
     acting_user_id = user_id if user_id and user_id != "anonymous" else None
+    # Who delegates (#4353): the run's file owner, else, on a company-managed run (no file
+    # owner), the person the run acts for when that person is an administrator, as its CTEM
+    # tools already resolve them. A run with no person at all still delegates as nobody.
+    delegating_user_id = acting_user_id or (run_person_id if acting_admin and run_person_id else None)
     writer = agent_writer(
         is_company_managed=company_managed_agent,
         agent_id=agent_id,
@@ -2093,7 +2097,7 @@ def build_work_item_tools(
         return await _run_delegate_to_assignment(
             assignment_id=assignment_id,
             task=task,
-            acting_user_id=acting_user_id,
+            acting_user_id=delegating_user_id,
             delegating_agent_id=agent_id,
             file_ids=file_ids,
         )

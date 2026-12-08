@@ -141,6 +141,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   merged away; one call reads every row in pages of 20,000 (keyset on the key)
   and looks each corrected key up in the whole table, so an existing family
   signal is merged into, never collided with.
+- Commit ids and placeholder versions (#4367): `software_family` also drops a
+  trailing hex commit id (7 to 40 hex characters with a digit and a letter),
+  bare, as a range bound or in brackets (`linux 42f0d3d8aa (<c741433faa)`), and
+  a placeholder version (`0`, `0.0`, `*`, `-`: `libexpat 0 (<=2.8.3)` is
+  `libexpat`); a bare release integer stays (`windows 11`). The same
+  `split_family_keys` repair merges the signals split before, a sibling whose
+  evidence named no version giving its old key's family as its version; it runs
+  once at boot per repair version (`run_upgrade_repair`, a Redis marker, one
+  replica under an advisory lock), signals in a case or dismissed untouched.
 - OS build against the fix (#4282, version rule 4282): a hop reached only by a
   bare OS family reference (`Windows`) compares each full OS build the device
   reports (`os_version` / `os_build` with four numbers, `10.0.17763.9000`) with

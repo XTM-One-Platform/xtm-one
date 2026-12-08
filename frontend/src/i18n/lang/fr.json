@@ -2054,6 +2054,7 @@
   "CTEM case past its SLA": "Cas CTEM hors délai",
   "CTEM case waiting on nobody": "Cas CTEM sans personne en charge",
   "CTEM case moved to a new fixed version": "Cas CTEM passé à une nouvelle version corrective",
+  "CTEM case loop run again on request": "Boucle du cas CTEM relancée sur demande",
   "CTEM case compliance deadline at risk": "Échéance de conformité d'un cas CTEM menacée",
   "CTEM case changed owner": "Changement de responsable d’un cas CTEM",
   "CTEM case validation started": "Validation du cas CTEM démarrée",
@@ -20104,6 +20105,7 @@
   "No ticketing connected: cases stay in XTM One. Set the ticketing integration and project to sync them.": "Aucun ticketing connecté : les cas restent dans XTM One. Choisissez l'intégration et le projet de ticketing pour les synchroniser.",
   "Version (optional)": "Version (facultatif)",
   "Changed the target version": "A changé la version cible",
+  "Asked the loop to run again": "A demandé de relancer la boucle",
   "Not affected": "Non concerné",
   "Fixed version unknown: OpenCTI has no Software that remediates these issues and no course of action names a version.": "Version corrigée inconnue : OpenCTI n'a aucun logiciel qui corrige ces problèmes et aucune mesure d'atténuation ne nomme de version.",
   "Version {version} not known to OpenCTI": "Version {version} inconnue d'OpenCTI",
@@ -22426,6 +22428,8 @@
   "Asked for evidence": "Preuve demandée",
   "Evidence requested": "Preuve demandée",
   "Evidence received": "Preuve reçue",
+  "Case closed by the platform": "Cas clos par la plateforme",
+  "Evidence request closed": "Demande de preuve close",
   "Evidence requests": "Demandes de preuve",
   "On {assets}": "Sur {assets}",
   "Re-test and closure": "Re-test et clôture",
@@ -23740,5 +23744,11 @@
   "Last active": "Dernière activité",
   "First used": "Première utilisation",
   "Observability views": "Vues d'observabilité",
-  "Adoption": "Adoption"
+  "Adoption": "Adoption",
+  "Not affected: product not seen": "Non affecté : produit non vu",
+  "Show assets not affected": "Afficher les actifs non affectés",
+  "Assets not affected": "Actifs non affectés",
+  "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {Aucun membre n'est mis à part} one {# membre n'exécute aucun des produits affectés : non compté, absent du ticket} other {# membres n'exécutent aucun des produits affectés : non comptés, absents du ticket}}",
+  "Older reading: {source}, synced {date}: {versions}": "Lecture plus ancienne : {source}, synchronisée le {date} : {versions}",
+  "Asset last seen by {source} on {date}": "Actif vu pour la dernière fois par {source} le {date}"
 }

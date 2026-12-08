@@ -264,6 +264,48 @@ async def history(
     return runs[:limit], len(runs) > limit
 
 
+#: #4349: the decide passes whose consecutive empty runs are a fleet-health finding (``ctem_pass_stalled``).
+DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry")
+#: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
+STALL_RUNS = 5
+#: #4349: outcome keys that are not decided rows.
+_NOT_DECIDED = frozenset({"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped"})
+
+
+def decided_rows(run: dict[str, Any]) -> int:
+    """#4349: the rows a finished run of a decide pass decided (its outcome's counts by state)."""
+    outcome = run.get("outcome")
+    if not isinstance(outcome, dict):
+        return 0
+    return sum(int(v) for k, v in outcome.items() if k not in _NOT_DECIDED and isinstance(v, int | float))
+
+
+def _left_waiting(run: dict[str, Any]) -> bool:
+    """#4349: a run that left rows for the next one: cancelled or failed, rows deferred, or its reads not ready."""
+    if run.get("state") == FAILED:
+        return True
+    outcome = run.get("outcome")
+    return isinstance(outcome, dict) and bool(outcome.get("deferred") or outcome.get("gate_reads_pending"))
+
+
+async def stalled_passes(names: tuple[str, ...] = DECIDE_PASSES, runs: int = STALL_RUNS) -> dict[str, dict[str, Any]]:
+    """#4349: each decide pass whose *runs* newest runs all decided 0 rows while leaving rows waiting.
+
+    ``{name: {runs, deferred, last_at}}``: ``deferred`` the rows the newest run left. Empty without
+    Redis or with fewer than *runs* runs kept. Today only cancellations were reported, so a pass that
+    ended every run ``deferred: 500`` within its grace was silent while its backlog grew.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for name in names:
+        kept, _more = await history(name, limit=runs)
+        if len(kept) < runs or any(decided_rows(run) or not _left_waiting(run) for run in kept):
+            continue
+        outcome = kept[0].get("outcome")
+        deferred = int(outcome.get("deferred") or 0) if isinstance(outcome, dict) else 0
+        out[name] = {"runs": len(kept), "deferred": deferred, "last_at": kept[0].get("started_at")}
+    return out
+
+
 # ── the settings each pass runs with ────────────────────────────────────
 
 
@@ -384,6 +426,7 @@ __all__ = [
     "pass_settings",
     "read",
     "read_all",
+    "stalled_passes",
     "state_of",
     "track",
     "triggered_by",

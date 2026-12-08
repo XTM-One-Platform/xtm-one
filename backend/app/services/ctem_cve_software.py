@@ -108,6 +108,19 @@ query CtemGateCveFixCourses($to: [String], $first: Int) {
 }
 """
 
+# #4331: the product and the fixed version of each Software that ``remediates`` a CVE, with the CVE it
+# fixes, so a patch case spanning several products keeps one fix per product.
+_OCTI_CVE_PRODUCT_FIXES = """
+query CtemCaseCveProductFixes($to: [String], $first: Int) {
+  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first) {
+    edges { node {
+      from { ... on Software { name vendor version } }
+      to { ... on Vulnerability { name } }
+    } }
+  }
+}
+"""
+
 #: #2829: where the gate's fixed version came from (``reconcile.fixed_version_source``).
 FIX_SOURCE_REMEDIATES = "opencti_remediates"
 FIX_SOURCE_COURSE_OF_ACTION = "course_of_action"
@@ -234,6 +247,65 @@ def course_of_action_versions(relations: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def product_fixes(relations: list[dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
+    """#4331: per CVE (upper case), the ``{product, fixed_version}`` of each remediating Software (pure).
+
+    A Software named ``<product> <version>`` (``Chrome 157.0.8103.50``) is read as that product
+    and version when the version field is empty or agrees (#2038). An entry without a product, a
+    parsable version or a CVE name is dropped; each (product, version) is kept once per CVE.
+    """
+    from app.services.ctem_fixed_version import parse_version, same_version
+
+    out: dict[str, list[dict[str, str]]] = {}
+    for rel in relations:
+        node = (rel or {}).get("from") or {}
+        cve = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
+        name = " ".join(str(node.get("name") or "").split())
+        version = str(node.get("version") or "").strip()[:100]
+        head, _, tail = name.rpartition(" ")
+        if head and parse_version(tail) is not None and (not version or same_version(version, tail.lstrip("vV"))):
+            name, version = head, version or tail
+        if not cve or not name or not version or parse_version(version) is None:
+            continue
+        entry = {"product": name[:80], "fixed_version": version}
+        if entry not in (kept := out.setdefault(cve, [])):
+            kept.append(entry)
+    return out
+
+
+async def read_cve_product_fixes(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
+) -> dict[str, list[dict[str, str]]] | None:
+    """#4331: :func:`product_fixes` of *cves* as OpenCTI holds them; ``None`` when OpenCTI fails."""
+    from app.integrations.providers.opencti._common import _graphql
+    from app.services.ctem_metrics_collector import _fg
+
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        _OCTI_VULNS,
+        {"filters": _fg([{"key": ["name"], "values": cves}]), "first": len(cves) * 2},
+    )
+    if err:
+        logger.info("CTEM cases: OpenCTI CVE product fix lookup unavailable: %s", err)
+        return None
+    ids = sorted(
+        {
+            str(node["id"])
+            for e in ((data or {}).get("vulnerabilities") or {}).get("edges") or []
+            if (node := (e or {}).get("node")) and node.get("id")
+        }
+    )
+    if not ids:
+        return {}
+    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_PRODUCT_FIXES, {"to": ids, "first": MAX_RELATIONS})
+    if err:
+        logger.info("CTEM cases: OpenCTI remediating software of the case CVEs unavailable: %s", err)
+        return None
+    return product_fixes(_relations(data))
+
+
 def _relations(data: Any) -> list[dict[str, Any]]:
     return [(e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []]
 
@@ -342,6 +414,16 @@ async def cve_fixes(
     """
     found, how = await _read_with_access(db, reader, cves, read_cve_fixes, release=release, what="CVE fix lookup")
     return (found if found is not None else ((), FIX_SOURCE_NONE)), how
+
+
+async def cve_product_fixes(
+    db: AsyncSession, reader: uuid.UUID | None, cves: list[str]
+) -> tuple[dict[str, list[dict[str, str]]], str]:
+    """#4331: ``(per CVE the remediating products and fixes, how the read went)``, read with *reader*'s access."""
+    found, how = await _read_with_access(
+        db, reader, cves, read_cve_product_fixes, release=False, what="CVE product fix lookup"
+    )
+    return (found if isinstance(found, dict) else {}), how
 
 
 async def cve_software(
