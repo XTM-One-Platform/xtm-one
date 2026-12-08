@@ -23753,5 +23753,9 @@
   "Asset last seen by {source} on {date}": "{source} がアセットを最後に確認した日：{date}",
   "{model} has no price, so its cost cannot be held under the ceiling.": "{model} に価格がないため、コストを上限内に抑えられません。",
   "Open the model settings": "モデルの設定を開く",
-  "Model {model}": "モデル {model}"
+  "Model {model}": "モデル {model}",
+  "Delete document (its content can never be embedded)": "ドキュメントを削除（内容を埋め込みできません）",
+  "Delete this document?": "このドキュメントを削除しますか？",
+  "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} には埋め込み可能なテキストがないため、再埋め込みしても再び失敗します。削除するとエラーが解消されます。",
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, other {#件のドキュメント}}に埋め込み可能なテキストがないため、再埋め込みしても再び失敗します。ドキュメント一覧から{count, plural, other {削除}}してください。"
 }
