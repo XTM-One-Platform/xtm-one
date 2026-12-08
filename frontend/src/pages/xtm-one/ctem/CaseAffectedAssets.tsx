@@ -156,10 +156,11 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       // Whole from a 4xl table, cut with a tooltip below it: the trailing Sources column takes only the width left over.
       cell: (a) =>
         a.aliases?.length ? (
-          <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-[10rem] flex-col">
             <TruncatedText text={a.name} className={assetCap} />
             {/* #4295: the other names of this one inventory asset, never a second row. The w-0 min-w-full wrapper
-                takes the column width instead of giving it: the name sizes the column and the alias line cuts with its tooltip. */}
+                takes the column width instead of giving it: a long alias line cuts with its tooltip, and the 10rem floor of the
+                cell keeps a short one whole when the asset name is shorter than the line. */}
             <span data-testid="ctem-case-affected-asset-aliases" className="block w-0 min-w-full">
               <TruncatedText
                 text={t_i18n("Also named {names}", { names: aliasText(a) })}
