@@ -7,6 +7,7 @@
  * (`?c_quick=mine,overdue`). Pure: the page draws the chips and translates the labels.
  */
 import { CTEM_CASE_STATES, isOpenCaseState, type CtemCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import type { DataTableSort } from "@/lib/data-table-state";
 import { caseDueFlags } from "./cases-due";
 
 /** The scopes a chip sets; a link may also name one status (`?state=remediating`). */
@@ -20,6 +21,14 @@ export type CaseToggle = (typeof CASE_TOGGLES)[number];
 
 /** The page's DataTable key prefix (`urlKey`): saved views keep every `c_` key. */
 export const CASES_TABLE_URL_KEY = "c_";
+
+/**
+ * The list's default sort (#4192): Last change (`updated_at ?? state_since`), newest first, so the
+ * cases that just moved lead. Priority stays one click away. The table writes no `c_sort` while the
+ * sort equals this default, so a saved view or a link made under the former Priority default
+ * carries no sort and opens on this one; an explicit choice in the URL is kept.
+ */
+export const CASES_DEFAULT_SORT = { key: "last_change", direction: "desc" } as const satisfies DataTableSort;
 
 /**
  * The URL key of the toggles (#3319). Under the table's prefix so a saved view keeps it, but

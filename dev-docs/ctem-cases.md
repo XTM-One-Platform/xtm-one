@@ -1077,10 +1077,15 @@ then the existing AI assessment and facts grid unchanged.
   `xl` and offered in Columns: Primary assets, Assets, KEV, In state. At 1728
   every column shows.
 - **Sort (round 2 B3)**: Priority, Fix, Issues, Primary assets, Assets, KEV,
-  Owner, Due and In state are sortable. Default: Priority descending, then
-  Due ascending (the most urgent case on top), `?sort=priority&dir=desc` in
-  the URL; a click on the active column flips the direction, another column
-  takes over the sort.
+  Owner, Due, Last change and In state are sortable. Default (#4192, replaces
+  the Priority default of #1503): Last change descending (`updated_at ??
+  state_since`, the case that just moved on top), over every row the filters
+  keep, so every page and the CSV export follow it; `CASES_DEFAULT_SORT` in
+  `ctem/cases-quick-filters.ts`. The default writes no `c_sort`, so a saved
+  view or a link made under the former default opens on the new one; a sort
+  the user picked is kept in the URL (`?c_sort=priority:desc`). Priority,
+  critical first, is one click away; a click on the active column flips the
+  direction, another column takes over the sort.
 - **Saved views (#1176)**: a "Views" pill beside Group by. Its panel lists the
   views saved in this browser (`localStorage` key `xtm.ctem-cases.views`, 20 at
   most, the oldest dropped) and saves the list as shown under a name: the state
@@ -1145,7 +1150,7 @@ then the existing AI assessment and facts grid unchanged.
 
 ### 7.2bis Attention score and its points (#1176)
 
-The list's default sort, its "Act on this first" band and the case page's
+The list's former default sort (until #1503), its "Act on this first" band and the case page's
 "Why this case needs attention now" read one explained score
 (`frontend/src/pages/xtm-one/ctem/case-attention.ts`): the points of each
 reason are added, and each reason is named in the why line. A reason whose
