@@ -1,0 +1,315 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""One OpenAEV execution fault, one decision for the person (#4334).
+
+A validation simulation of a CTEM case whose injects end ``ERROR`` or
+``TIMEOUT`` reached two fleets at once: the CTEM loop filed its re-run gate
+``ctem:validation:<case id>`` and the Detection validation desk filed
+``openaev:detection-desk:execution-failure:<injector id>`` (fix the injector or
+accept the failure). Two cards for one fault, unlinked, and a re-run approved
+before the fix times out again.
+
+The platform links them where the items are written, whichever comes first:
+
+- :func:`link_at_create`: a re-run gate filed while an execution-failure item
+  of the same case is open waits on it (``blocked_on``) without a card of its
+  own; an execution-failure item filed for a case whose re-run gate waits for a
+  person parks that gate behind it the same way. Each item's payload names the
+  other (``execution_failure_item_ids``, ``ctem_validation_gate_id``) and its
+  description says so in one line.
+- :func:`release_on_answer`: the fault answered ``fixed`` or ``accept`` gives
+  the gate its card back; ``accept`` also records the injector in the gate's
+  ``excluded_injectors`` and says on the card that the re-run excludes it.
+- :func:`restore_parked`: the backstop of the dependency sweep: a parked gate
+  whose faults were all finished another way (done, cancelled) gets its card
+  back instead of reopening to its owner with no card.
+
+A parked gate is a decision the case still waits on: :data:`PARKED_REASON_LEAD`
+is read by the stall sweep and the gate-order check like a grouped decision's.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.openaev_detection_desk import (
+    EXECUTION_FAILURE_ACCEPT,
+    EXECUTION_FAILURE_FIXED,
+    EXECUTION_FAILURE_PREFIX,
+)
+from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+
+#: The CTEM re-run gate of a case, followed by the case id.
+VALIDATION_GATE_PREFIX = "ctem:validation:"
+#: The blocked reason of a re-run gate parked behind an execution fault (read by the stall sweep).
+PARKED_REASON_LEAD = "Waits for the execution fault "
+#: The payload key of an execution-failure item naming the re-run gate it holds.
+GATE_ID_KEY = "ctem_validation_gate_id"
+#: The payload key of a re-run gate naming the execution-failure items it waits on.
+FAILURE_IDS_KEY = "execution_failure_item_ids"
+#: The payload key of a re-run gate naming the injectors whose failure was accepted.
+EXCLUDED_INJECTORS_KEY = "excluded_injectors"
+#: The answers to an execution fault that release the re-run gate.
+RELEASING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_ACCEPT)
+_CONTEXT_CHARS = 800
+
+
+@dataclass(frozen=True)
+class CreateLink:
+    """What :func:`link_at_create` changes on the item being created."""
+
+    payload: dict[str, Any]
+    note: str
+    park_on: tuple[str, ...] = ()
+
+    def note_for(self, parked: bool) -> str:
+        """The line the new item's description opens with: a gate that runs without a person is linked, not parked."""
+        if self.park_on and not parked:
+            return f"The execution fault {', '.join(self.park_on)} is open on this case (#4334)."
+        return self.note
+
+
+def _uuid_text(value: object) -> str | None:
+    try:
+        return str(uuid.UUID(str(value).strip())) if value else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def gate_case(correlation_key: object) -> str | None:
+    """The case id of a ``ctem:validation:<case id>`` key, else ``None``. Pure."""
+    key = str(correlation_key or "").strip()
+    return _uuid_text(key[len(VALIDATION_GATE_PREFIX) :]) if key.startswith(VALIDATION_GATE_PREFIX) else None
+
+
+def failure_case(correlation_key: object, payload: object) -> str | None:
+    """The case an execution-failure item is about (``case_id``, else ``ctem_case_id``), else ``None``. Pure."""
+    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(payload, Mapping):
+        return None
+    return _uuid_text(payload.get("case_id")) or _uuid_text(payload.get("ctem_case_id"))
+
+
+def injector_of(correlation_key: object) -> str | None:
+    """The injector id of an execution-failure key, else ``None``. Pure."""
+    key = str(correlation_key or "").strip()
+    rest = key[len(EXECUTION_FAILURE_PREFIX) :].strip() if key.startswith(EXECUTION_FAILURE_PREFIX) else ""
+    return rest or None
+
+
+def is_parked(blocked_reason: object) -> bool:
+    """Whether a blocked reason is the one of a re-run gate parked behind a fault. Pure."""
+    return isinstance(blocked_reason, str) and blocked_reason.startswith(PARKED_REASON_LEAD)
+
+
+def parked_reason(failure_ids: Sequence[str]) -> str:
+    """The blocked reason of a re-run gate waiting on *failure_ids*. Pure."""
+    return (
+        f"{PARKED_REASON_LEAD}{', '.join(failure_ids)}: a re-run now would fail on the same injector; "
+        "the re-run is asked once the fault is answered fixed or accepted."
+    )
+
+
+def _merged(values: object, extra: Sequence[str]) -> list[str]:
+    kept = [str(v) for v in values] if isinstance(values, list) else []
+    return list(dict.fromkeys([*kept, *extra]))
+
+
+def _prepend(item: Any, line: str) -> None:
+    item.description = f"{line}\n\n{item.description}" if item.description else line
+
+
+def _with_context_line(ask: object, line: str) -> object:
+    """*ask* with *line* first in its context (the card shows it), capped as an ask context is."""
+    if not isinstance(ask, Mapping):
+        return ask
+    context = str(ask.get("context") or "").strip()
+    return {**ask, "context": (f"{line}\n{context}" if context else line)[:_CONTEXT_CHARS]}
+
+
+def _park(gate: Any, failure_id: str, now: datetime) -> None:
+    """Park a re-run gate that waits for a person behind *failure_id*: no card until the fault is answered."""
+    blockers = _merged(gate.blocked_on, [failure_id])
+    gate.needs_human = None
+    gate.status = "blocked"
+    gate.blocked_on = blockers
+    gate.blocked_reason = parked_reason(blockers)
+    stored = gate.payload or {}
+    gate.payload = {**stored, FAILURE_IDS_KEY: _merged(stored.get(FAILURE_IDS_KEY), [failure_id])}
+    gate.claimed_by_agent_id = None
+    gate.claimed_by_run_id = None
+    gate.claimed_at = None
+    gate.last_activity_at = now
+    _prepend(gate, f"Parked behind the execution fault {failure_id}: one decision for one fault (#4334).")
+
+
+def _restore(gate: Any, line: str, now: datetime) -> None:
+    """Give a parked re-run gate its card back, its ask kept."""
+    gate.needs_human = True
+    gate.status = "blocked"
+    gate.blocked_on = None
+    gate.blocked_reason = None
+    gate.ask = _with_context_line(gate.ask, line)
+    gate.last_activity_at = now
+    _prepend(gate, line)
+
+
+async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
+    rows = await db.execute(
+        select(WorkItem).where(
+            WorkItem.correlation_key.like(f"{EXECUTION_FAILURE_PREFIX}%"),
+            WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+        )
+    )
+    return [f for f in rows.scalars().all() if failure_case(f.correlation_key, f.payload) == case_id]
+
+
+async def _waiting_gates(db: AsyncSession, case_id: str) -> list[Any]:
+    rows = await db.execute(
+        select(WorkItem).where(
+            WorkItem.correlation_key == f"{VALIDATION_GATE_PREFIX}{case_id}",
+            WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+        )
+    )
+    # A grouped gate waits on its group's card (#2451) and stays there.
+    return [g for g in rows.scalars().all() if g.needs_human or is_parked(g.blocked_reason)]
+
+
+async def link_at_create(
+    db: AsyncSession,
+    *,
+    correlation_key: object,
+    payload: Mapping[str, Any] | None,
+    new_item_id: uuid.UUID,
+    now: datetime,
+) -> CreateLink | None:
+    """Link a re-run gate and an execution-failure item of the same case at the write, else ``None``.
+
+    The caller writes the returned payload and note on the new item and, when
+    ``park_on`` is set, files the new gate blocked on those items with
+    :func:`parked_reason` and no card. The other side's rows are changed in
+    *db*, committed with the new item.
+    """
+    new_id = str(new_item_id)
+    case_id = gate_case(correlation_key)
+    if case_id is not None:
+        failures = await _open_failures(db, case_id)
+        if not failures:
+            return None
+        ids = tuple(str(f.id) for f in failures)
+        for failure in failures:
+            failure.payload = {**(failure.payload or {}), GATE_ID_KEY: new_id}
+            failure.last_activity_at = now
+            _prepend(failure, f"The re-run gate {new_id} of case {case_id} waits on this fault (#4334).")
+        return CreateLink(
+            payload={**(payload or {}), FAILURE_IDS_KEY: list(ids)},
+            note=f"Parked behind the execution fault {', '.join(ids)}: one decision for one fault (#4334).",
+            park_on=ids,
+        )
+    case_id = failure_case(correlation_key, payload)
+    if case_id is None:
+        return None
+    gates = await _waiting_gates(db, case_id)
+    if not gates:
+        return None
+    for gate in gates:
+        _park(gate, new_id, now)
+    gate_id = str(gates[0].id)
+    return CreateLink(
+        payload={**(payload or {}), GATE_ID_KEY: gate_id},
+        note=f"The re-run gate {gate_id} of case {case_id} waits on this fault (#4334).",
+    )
+
+
+async def _parked_on(db: AsyncSession, failure_id: str) -> list[Any]:
+    rows = await db.execute(
+        select(WorkItem).where(
+            WorkItem.correlation_key.like(f"{VALIDATION_GATE_PREFIX}%"),
+            WorkItem.status == "blocked",
+            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+        )
+    )
+    return [g for g in rows.scalars().all() if failure_id in [str(b) for b in g.blocked_on or []]]
+
+
+async def release_on_answer(db: AsyncSession, failure: Any, *, option: object, now: datetime) -> int:
+    """Release the re-run gates parked behind *failure* when it is answered fixed or accepted; how many.
+
+    ``accept``: the gate's ``excluded_injectors`` gains the injector and its card
+    says the re-run excludes it. A gate that still waits on another fault keeps
+    waiting, that fault removed from nothing. The caller commits.
+    """
+    answer = str(option or "").strip().casefold()
+    if answer not in RELEASING_ANSWERS or not str(failure.correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX):
+        return 0
+    failure_id = str(failure.id)
+    injector = injector_of(failure.correlation_key)
+    released = 0
+    for gate in await _parked_on(db, failure_id):
+        if answer == EXECUTION_FAILURE_ACCEPT and injector:
+            excluded = _merged((gate.payload or {}).get(EXCLUDED_INJECTORS_KEY), [injector])
+            gate.payload = {**(gate.payload or {}), EXCLUDED_INJECTORS_KEY: excluded}
+            line = (
+                f"Re-run narrowed: the failure of injector {injector} was accepted on {failure_id}; "
+                f"the re-run excludes its injects ({', '.join(excluded)})."
+            )
+        else:
+            line = f"The execution fault {failure_id} was answered fixed: the re-run can run."
+        remaining = [str(b) for b in gate.blocked_on or [] if str(b) != failure_id]
+        if remaining:
+            gate.blocked_on = remaining
+            gate.blocked_reason = parked_reason(remaining)
+            gate.last_activity_at = now
+            _prepend(gate, line)
+            continue
+        _restore(gate, line, now)
+        released += 1
+    return released
+
+
+async def restore_parked(db: AsyncSession, item_id: uuid.UUID, *, note: str, now: datetime) -> bool:
+    """The dependency sweep's backstop: a parked gate whose faults all ended gets its card back; whether it did.
+
+    The caller commits.
+    """
+    gate = await db.get(WorkItem, item_id)
+    if gate is None or gate.status != "blocked" or not is_parked(gate.blocked_reason):
+        return False
+    _restore(gate, f"The execution fault this re-run waited on ended ({note}): the re-run is asked again.", now)
+    return True
+
+
+__all__ = [
+    "EXCLUDED_INJECTORS_KEY",
+    "FAILURE_IDS_KEY",
+    "GATE_ID_KEY",
+    "PARKED_REASON_LEAD",
+    "RELEASING_ANSWERS",
+    "VALIDATION_GATE_PREFIX",
+    "CreateLink",
+    "failure_case",
+    "gate_case",
+    "injector_of",
+    "is_parked",
+    "link_at_create",
+    "parked_reason",
+    "release_on_answer",
+    "restore_parked",
+]

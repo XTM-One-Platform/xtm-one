@@ -194,11 +194,17 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
     from app.services.ctem_decision_retarget import STALE_KEY
+    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
 
     stale = WorkItem.payload[STALE_KEY].as_string()
     gated = exists().where(
-        # A decision of its own, or one grouped with others of the same kind (#2451).
-        or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
+        # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
+        # parked behind the injector fault the person answers first (#4334).
+        or_(
+            WorkItem.needs_human.is_(True),
+            WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+        ),
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
         # A decision flagged stale by a retarget is never applied (#3496): nobody waits on it (#3882).
         or_(stale.is_(None), stale != "true"),
