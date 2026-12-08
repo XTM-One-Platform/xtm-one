@@ -76,7 +76,16 @@ restarts" (its resumes, tool calls and the time given back), never "before
 any model output" or "before it could run"; its `run.failed` event carries
 `lost_to_restarts`, `partial`, `resumes` and `completed_calls`, and it is
 queued once more with a fresh budget (`requeued_after_restarts`, once per
-trigger; a work item run is dispatched again by its inbox instead). Every
+trigger; a work item run is dispatched again by its inbox instead). An
+event-triggered run (integration event, platform event, webhook) whose queue
+bound passed before any worker started it ends `skipped` /
+`expired_not_started` and is replayed once with a fresh queue bound
+(`requeued_after_expiry`, never for a replay; `assignment_engine.requeue_after_expiry`);
+when the assignment sets `trigger_config.replay_expired_runs` false, or the run
+is already a replay, `run.failed` is published with `expired_before_start`
+true instead. A schedule fire that expires or is superseded publishes nothing;
+`get_fleet_health` answers such runs as `runs_expired_before_start` and an
+open starvation episode as `worker_starvation` (#4347). Every
 `run.completed`, `run.failed` and cancelled run event carries `resumes`,
 `resumed` and `completed_calls` read off the run's resume history
 (`assignment_run_resume.prior_work`, #4266); a completed run that resumed is

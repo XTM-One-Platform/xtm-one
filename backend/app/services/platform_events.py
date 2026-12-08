@@ -409,9 +409,12 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "A run whose deadline was reached after worker restarts, once it had worked, carries "
             "lost_to_restarts true, partial true, resumes and completed_calls (partial work may be staged); "
             "it is queued once more with a fresh budget. "
-            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history."
+            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history. "
+            "An event-triggered run that expired in the queue before any worker started it is replayed once; "
+            "when it is not (the assignment's replay_expired_runs is false, or it was already a replay) it "
+            "says expired_before_start true: its event is lost."
         ),
-        "filter_keys": (*_RUN_KEYS, "error", "cancelled"),
+        "filter_keys": (*_RUN_KEYS, "error", "cancelled", "expired_before_start"),
     },
     "run.orphaned": {
         "description": "A run or background task ended without finishing (its worker gone) while holding work items.",
@@ -1065,8 +1068,12 @@ def run_data(
     cancelled_after_work: Mapping[str, Any] | None = None,
     cancelled_completed_calls: int | None = None,
     prior_work: tuple[int, int] | None = None,
+    expired_before_start: bool = False,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
+
+    *expired_before_start*: a failed event run that expired in the queue before any worker started it
+    and was not replayed (#4347): its event is lost, said ``expired_before_start`` true.
 
     *prior_work*: ``(resumes, completed calls)`` of the run's earlier attempts, read off its record
     whatever ended it (#4228, #4266): ``resumes``, ``resumed`` and ``completed_calls`` say them on a
@@ -1126,6 +1133,8 @@ def run_data(
         or cancelled_calls > 0
         or (reason == "failed" and prior_calls > 0),
         "lost_to_restarts": lost is not None,
+        # An event run that expired before any worker started it, not replayed (#4347).
+        "expired_before_start": bool(expired_before_start),
         "resumes": resumes,
         # The run was resumed at least once after a worker restart (#4266): filter on it.
         "resumed": resumes > 0,

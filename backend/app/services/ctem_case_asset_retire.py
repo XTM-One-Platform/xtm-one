@@ -520,20 +520,47 @@ async def _open_decisions(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
     return list(rows.scalars())
 
 
+#: The record detail :func:`_reason` appends, ``(record ..., source ..., status ...)``: a card never shows it (#4350).
+_RECORD_DETAIL = re.compile(r"\s*\(record [^()]*\)")
+
+
+def readable_reason(reason: str, evidence: str) -> str:
+    """*reason* in words a person reads on a card (pure, #4350): the record detail left out.
+
+    The record id, source and status stay in the case history note and in the decision's
+    ``proposed_close`` payload; a reason still holding an id or a key falls back to *evidence*.
+    """
+    from app.services.decision_ask import unreadable_reasons
+
+    words = _RECORD_DETAIL.sub("", reason or "").strip()
+    return words if words and not unreadable_reasons(words) else evidence
+
+
+def _option_unreadable(option: dict[str, Any]) -> bool:
+    from app.services.decision_ask import unreadable_reasons
+
+    return bool(unreadable_reasons(f"{option.get('label') or ''} {option.get('effect') or ''}"))
+
+
 def close_option(*, evidence: str, reason: str, resolution: str) -> dict[str, str]:
-    """The close option a proposed close adds to a decision (#4194): what the sweep concluded, in plain words."""
+    """The close option a proposed close adds to a decision (#4194): what the sweep concluded, in plain words.
+
+    Words only (#4350): the evidence and the subject, never the record id the reason may name.
+    """
     from app.services.decision_ask import MAX_EFFECT_CHARS, MAX_LABEL_CHARS
 
     label = f"Close: {evidence}"[:MAX_LABEL_CHARS]
-    effect = f"Resolves the case {resolution.replace('_', ' ')}, its other decisions cancelled. {reason}"
+    words = readable_reason(reason, evidence)
+    effect = f"Resolves the case {resolution.replace('_', ' ')}, its other decisions cancelled. {words}"
     return {"key": PROPOSED_CLOSE_OPTION, "label": label, "effect": effect[:MAX_EFFECT_CHARS]}
 
 
 def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None:
-    """*ask* with the close *option* recommended, ``None`` when it already offers it (pure, #4194).
+    """*ask* with the close *option* recommended, ``None`` when it already offers it readably (pure, #4194).
 
     A full ask (``decision_ask.MAX_OPTIONS``) gives up its last option for it: the person
-    always sees the close the platform concluded.
+    always sees the close the platform concluded. A close option already offered whose text
+    a person cannot read (an id written before #4350) is replaced by *option* in place.
     """
     from app.services.decision_ask import MAX_OPTIONS
 
@@ -542,8 +569,15 @@ def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None
         return None
     base = dict(ask)
     options = [o for o in base.get("options") or [] if isinstance(o, dict)]
-    if any(str(o.get("key", "")).casefold() == PROPOSED_CLOSE_OPTION for o in options):
-        return None
+    offered = [i for i, o in enumerate(options) if str(o.get("key", "")).casefold() == PROPOSED_CLOSE_OPTION]
+    if offered:
+        spoiled = [i for i in offered if _option_unreadable(options[i])]
+        if not spoiled or _option_unreadable(option):
+            return None
+        for i in spoiled:
+            options[i] = {**options[i], "label": option["label"], "effect": option["effect"]}
+        base["options"] = options
+        return base
     options = [*options[: MAX_OPTIONS - 1], option]
     base["options"] = options
     base["recommendation"] = PROPOSED_CLOSE_OPTION
@@ -559,11 +593,23 @@ async def offer_close_on_decisions(
     nothing and a case proposed before the fix gets it at the next sweep. A grouped decision
     is offered it when it goes back to its own card.
     """
+    from app.services.decision_ask import keep_composed_ask_readable
+
     option = close_option(evidence=evidence, reason=reason, resolution=resolution)
     changed = 0
     for item in await _open_decisions(db, case.id):
         ask = with_close_option(item.ask, option)
         if ask is None:
+            continue
+        # #4350: the card is checked before it is stored, as the create path does (#3262): a text
+        # holding an id is dropped, never stored on a card a person reads.
+        ask, dropped = keep_composed_ask_readable(ask, item.ask)
+        for warning in dropped:
+            logger.warning("CTEM case %s: proposed close kept readable: %s", case.id, warning)
+        if not any(
+            isinstance(o, dict) and str(o.get("key", "")).casefold() == PROPOSED_CLOSE_OPTION
+            for o in ask.get("options") or []
+        ):
             continue
         item.ask = ask
         item.payload = {
@@ -572,6 +618,52 @@ async def offer_close_on_decisions(
         }
         changed += 1
     return changed
+
+
+def repaired_close_ask(ask: Any, payload: Any) -> dict[str, Any] | None:
+    """*ask* with its close option rewritten in words from the item's ``proposed_close`` payload (pure, #4350).
+
+    ``None`` when the ask offers no close option a person cannot read, or the payload holds no
+    proposed close: idempotent, a repaired card is never rewritten again.
+    """
+    proposed = (payload or {}).get(PROPOSED_CLOSE_PAYLOAD) if isinstance(payload, dict) else None
+    if not isinstance(proposed, dict):
+        return None
+    evidence = str(proposed.get("evidence") or "")
+    option = close_option(
+        evidence=evidence,
+        reason=str(proposed.get("reason") or evidence),
+        resolution=str(proposed.get("resolution") or RESOLUTION),
+    )
+    return with_close_option(ask, option)
+
+
+async def repair_close_cards(db: AsyncSession) -> list[str]:
+    """Rewrite in words the close option of every open decision that offers it with an id (#4350); the item ids.
+
+    The one-off repair of the cards spoiled before #4350, run with the readable-card pass of
+    each build (:func:`app.services.work_item_ask_backfill.backfill_readable_asks`): no model,
+    the option rebuilt from the item's own ``proposed_close`` payload. Idempotent: a repaired
+    card is never read as spoiled again. Commits nothing.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_stall import GATE_KEY_PREFIX
+
+    rows = await db.execute(
+        select(WorkItem).where(
+            WorkItem.needs_human.is_(True),
+            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+            WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+        )
+    )
+    repaired: list[str] = []
+    for item in rows.scalars():
+        ask = repaired_close_ask(item.ask, item.payload)
+        if ask is None:
+            continue
+        item.ask = ask
+        repaired.append(str(item.id))
+    return repaired
 
 
 async def propose_close(
@@ -1000,7 +1092,10 @@ __all__ = [
     "close_retired_asset_cases",
     "owned_retired_of",
     "owning_repository",
+    "readable_reason",
     "reopen_misretired_cases",
+    "repair_close_cards",
+    "repaired_close_ask",
     "retired_of",
     "signal_key",
     "subject_key",
