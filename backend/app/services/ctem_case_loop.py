@@ -1351,6 +1351,13 @@ VALIDATION_EVIDENCE = "validation"
 #: (#2118): written with ``failed`` (still exposed) or ``pending``, never with a pass.
 EXPOSURE_EVIDENCE = "exposure"
 EVIDENCE_TYPES: tuple[str, ...] = (REMEDIATION_EVIDENCE, VALIDATION_EVIDENCE, EXPOSURE_EVIDENCE)
+#: How the evidence was read (#4303): ``active`` (a scan or probe that ran against the host) or
+#: ``passive`` (a third-party lookup such as a cached internet-scan banner).
+ACTIVE_SOURCE = "active"
+PASSIVE_SOURCE = "passive"
+SOURCE_MODES: tuple[str, ...] = (ACTIVE_SOURCE, PASSIVE_SOURCE)
+#: How far ahead of the write a source's own observation time may be (clock skew), never more.
+OBSERVED_AT_SKEW = timedelta(hours=1)
 #: Where a validation ran (#3023): the case's own assets, the whole group(s), a sample, or assets named.
 VALIDATION_SCOPES: tuple[str, ...] = ("case_assets", "default", "sample", "custom")
 
@@ -1379,6 +1386,54 @@ def _upsert_validation(validations: list[dict[str, Any]], entry: dict[str, Any])
         return [*validations, entry], False
     rest = [v for i, v in enumerate(validations) if i != same[-1]]
     return [*rest, entry], repeat
+
+
+def parse_observed_at(raw: Any) -> datetime | None:
+    """The source's own observation time of a validation (#4303) as an aware datetime (pure).
+
+    A datetime or an ISO-8601 text (a date alone reads as midnight UTC, a naive time as UTC);
+    empty is ``None``; anything else is refused.
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if isinstance(raw, datetime):
+        value = raw
+    else:
+        text = str(raw).strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError as exc:
+            raise rules.CaseRuleError(f"observed_at {raw!r} is not an ISO-8601 date or time") from exc
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def passive_exposure_max_age_days() -> int:
+    """The age bound of a conclusive passive exposure read, in days (#4303; 0 or less: none is)."""
+    from app.core.config import settings
+
+    return max(0, int(getattr(settings, "ctem_passive_exposure_max_age_days", 7)))
+
+
+def passive_exposure_reason(observed: datetime | None, now: datetime, max_age_days: int) -> str | None:
+    """Why a passive exposure read proves nothing (#4303), or ``None`` when it is recent enough (pure).
+
+    A passive source (a cached banner) is only as fresh as its own observation: with no
+    observation date, or one older than *max_age_days*, the read is stored not conclusive.
+    """
+    if observed is None:
+        return (
+            "passive exposure read with no source observation date (observed_at): recorded as not conclusive; "
+            "an active scan of the host proves the exposure"
+        )
+    age = now - observed
+    if age <= timedelta(days=max_age_days):
+        return None
+    return (
+        f"passive exposure read observed {age.days} days ago, older than the {max_age_days}-day bound: "
+        "recorded as not conclusive; an active scan of the host proves the exposure"
+    )
 
 
 #: The most running versions one validation keeps (#2980), the cap of a signal's fix facts.
@@ -1425,12 +1480,21 @@ async def record_validation(
     scope: str | None = None,
     asset_count: int | None = None,
     scope_label: str | None = None,
+    source_mode: str | None = None,
+    observed_at: datetime | str | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``source_mode`` and ``observed_at`` (#4303): how the evidence was read (``active`` or
+    ``passive``) and the source's own observation time, kept on the entry and named in the
+    history event. An ``exposure`` entry read passively with no ``observed_at``, or one older
+    than ``CTEM_PASSIVE_EXPOSURE_MAX_AGE_DAYS``, is stored ``conclusive: false`` with its
+    ``not_conclusive_reason``, whatever the writer said: a cached banner never re-confirms an
+    exposure. Its state effect is unchanged (a failed entry still reopens a resolved case).
 
     A pass that moves an open case into ``resolved`` or ``mitigated_watching`` closes
     it as a person's close does (#3337): its open ``ctem:`` items and armed timers are
@@ -1503,6 +1567,25 @@ async def record_validation(
         raise rules.CaseRuleError(
             "exposure evidence confirms the exposure: write it as failed (still exposed), never as a pass"
         )
+    mode = (source_mode or "").strip().lower() or None
+    if mode is not None and mode not in SOURCE_MODES:
+        raise rules.CaseRuleError(f"unknown source_mode {source_mode!r}: active or passive")
+    observed = parse_observed_at(observed_at)
+    if observed is not None and observed > now + OBSERVED_AT_SKEW:
+        raise rules.CaseRuleError("observed_at is in the future: give the source's own observation time")
+    if mode:
+        entry["source_mode"] = mode
+    if observed is not None:
+        entry["observed_at"] = observed.isoformat()
+    stale_reason = (
+        passive_exposure_reason(observed, now, passive_exposure_max_age_days())
+        if evidence_type == EXPOSURE_EVIDENCE and mode == PASSIVE_SOURCE
+        else None
+    )
+    if stale_reason:
+        # A stale or undated passive read proves nothing, whatever the writer said (#4303).
+        conclusive = False
+        entry["not_conclusive_reason"] = stale_reason[:300]
     if (case.remediation_kind or "") in VERSION_REMEDIATIONS:
         if evidence_type is None:
             proven = conclusive is True or entry["kind"] == RESCAN_KIND
@@ -1536,6 +1619,14 @@ async def record_validation(
         # The same outcome on the same reference again: the entry is refreshed, nothing moves (#1692).
         return case
     read = "; ".join(" ".join(p for p in (v["asset"], v["product"], v["version"]) if p) for v in versions)
+    reasons = [f"running versions read: {read}" if read else ""]
+    if mode or observed is not None:
+        # The source of the evidence, named in the history with its validation (#4303).
+        seen = f", observed {entry['observed_at']}" if observed is not None else ", no observation date"
+        reasons.append(f"source {mode or 'unstated'}{seen}")
+    if stale_reason:
+        reasons.append(stale_reason)
+    reason_text = "; ".join(r for r in reasons if r)
     db.add(
         _event(
             case.id,
@@ -1545,7 +1636,7 @@ async def record_validation(
             to_value=stored,
             evidence=f"{entry['provider']}:{entry['ref']}",
             # The running versions the check read, named in the history with their validation (#2980).
-            reason=f"running versions read: {read}"[:500] if read else None,
+            reason=reason_text[:500] or None,
         )
     )
     evidence = f"validation {entry['provider']} {entry['ref']}: {stored}"
