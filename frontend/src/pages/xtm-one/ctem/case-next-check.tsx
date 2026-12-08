@@ -24,7 +24,7 @@ export function caseNextCheck(c: Pick<CtemCaseSummary, "state" | "next_check">):
 }
 
 /** "Next check {date}: {action}", or "Next check {date}" when the reminder names no step. */
-export function caseNextCheckSentence(check: NextCheck, date: string, t_i18n: Translate): string {
+function caseNextCheckSentence(check: NextCheck, date: string, t_i18n: Translate): string {
   return check.action ? t_i18n("Next check {date}: {action}", { date, action: check.action }) : t_i18n("Next check {date}", { date });
 }
 

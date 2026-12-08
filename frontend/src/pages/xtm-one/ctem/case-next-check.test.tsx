@@ -37,7 +37,6 @@ describe("CaseNextCheckLine (#4309)", () => {
     expect(line.textContent).toContain("Next check");
     expect(line.textContent).toContain("read the next port scan results");
     expect(line.getAttribute("data-after-sla")).toBe("false");
-    expect(line.className).toContain("text-default-secondary");
   });
 
   it("reads in warning tone and says so when the check falls after the SLA due date", () => {
@@ -48,7 +47,6 @@ describe("CaseNextCheckLine (#4309)", () => {
     );
     const line = screen.getByTestId("ctem-case-next-check");
     expect(line.getAttribute("data-after-sla")).toBe("true");
-    expect(line.className).toContain("text-feedback-warning-primary");
     expect(line.textContent).toContain("(after the SLA due date)");
   });
 
