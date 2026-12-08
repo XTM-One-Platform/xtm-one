@@ -330,6 +330,12 @@ async def evaluate(
         out["sensor_coverage"] = await ctem_sensor_coverage.evaluate(
             db, organization_id=organization_id, profile=profile, stale_days=stale_days, now=at
         )
+        # #4216: then the open blind_spot cases whose coverage is back close (EDR sensor or OpenAEV agent).
+        from app.services import ctem_case_rescope
+
+        out["blind_spot_rescope"] = await ctem_case_rescope.daily_blind_spot_pass(
+            db, organization_id=organization_id, now=at
+        )
     return out
 
 
