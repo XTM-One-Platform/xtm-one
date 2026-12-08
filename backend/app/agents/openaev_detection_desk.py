@@ -72,6 +72,12 @@ STATE_ARCHIVE_TERMINAL = "the desk is removed"
 RETEST_PREFIX = "openaev:detection-desk:retest:"
 #: Work-item key prefix of the remediation items (one per gap).
 REMEDIATION_PREFIX = "openaev:detection-desk:gap:"
+#: The key of one gap (#4380): what a person fixes, one detection on one host for one technique and
+#: root cause; the inject and the simulation are evidence, so a new simulation never files a new card.
+GAP_KEY_SHAPE = (
+    f"{REMEDIATION_PREFIX} followed by the asset id, the ATT&CK technique id (T1059.001, upper case) "
+    "and the root cause, colon-separated"
+)
 #: The work-item functions the Coverage Reporter holds (#3764): reads only, so the weekly report
 #: checks each open gap against its live remediation and re-test items and never writes one.
 REPORTER_WORK_ITEM_READS: tuple[str, ...] = ("list_work_items", "get_work_item")
@@ -446,13 +452,16 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Run one analysis of the detection desk loop: delegate the sorting of its results to the "
             "Coverage Gap Analyst, draft a detection rule for each gap whose root cause is a missing "
             "rule, and propose each gap on the CTEM case the simulation validates with "
-            "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, decision_key "
-            f"{REMEDIATION_PREFIX} followed by the inject and asset ids): it lists the gap on the case and "
-            "files its decision with payload.ctem_case_id. A copy of a case's validation scenario counts as "
-            "that case: the answer names it; an answer saying the case is closed files no item. A simulation "
-            "with no case: raise one "
-            f"remediation work item per gap (keyed {REMEDIATION_PREFIX}, owned by you, "
-            "needs_human with an ask card: a person makes the fix), except a no_platform gap. A "
+            "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, the inject, "
+            f"asset and technique, decision_key {GAP_KEY_SHAPE}): it lists the gap on the case and "
+            "files its decision with payload.ctem_case_id; a gap already open (the answer says "
+            "deduplicated) gets this simulation as evidence on its one item, never a second one. A copy "
+            "of a case's validation scenario counts as that case: the answer names it; an answer saying "
+            "the case is closed files no item. A "
+            "simulation with no case: raise one remediation work item per gap, keyed "
+            f"{GAP_KEY_SHAPE} (create_work_item dedupe true, dedupe_by key; a deduplicated answer gets a "
+            "note naming this simulation, the inject and the evidence, never a second item), owned by "
+            "you, needs_human with an ask card: a person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
             f"{CONFIGURATION_PREFIX} followed by the platform type (dedupe on that key, so a later "
