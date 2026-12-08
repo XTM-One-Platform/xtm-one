@@ -197,6 +197,17 @@ the count and a sample): only the label and that flag change, a signal whose lab
 moved since it was read is left to its newer name, a second run renames nothing,
 nothing runs it at startup.
 
+GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
+replaces alert N by alert M for the same GHSA), so a deleted alert's member would
+stay open. The daily background pass "dependabot deleted alerts"
+(`ctem_dependabot_gone`, #4224) lists each repository's open alerts, then reads
+each open member's alert by number with the same credential: a 404 while the
+listing answered closes the member through `close_signal_members` with the note
+"alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
+open alert of the same GHSA and package. A 403, an error, a listing that did not
+answer or no credential closes nothing and counts an error. A run stops at its
+deadline and the next cycle goes on from the repository it stopped before.
+
 A GitLab dependency vulnerability (#1331, slice 3) comes with the GitLab asset
 source, not from a webhook: the project's dependency list
 (`GET /projects/:id/dependencies`, GitLab Ultimate) names the vulnerabilities
