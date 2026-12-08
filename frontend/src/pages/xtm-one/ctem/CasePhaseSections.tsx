@@ -37,11 +37,14 @@ export interface EvidenceRequest {
  * The evidence requests of a case from its `evidence_request` events, oldest first:
  * one per `what`, its newest status (an `answered` event names the request it answers). A
  * request the platform closed with the case reads `closed`, its assets kept, never the
- * stored marker (#4352).
+ * stored marker (#4352). The API serves the history newest first: the events are walked in
+ * time order so the newest event of a request wins whatever order they come in.
  */
 export function evidenceRequests(history: readonly CtemCaseEvent[] | undefined): EvidenceRequest[] {
   const byWhat = new Map<string, EvidenceRequest>();
-  for (const event of history ?? []) {
+  const time = (event: CtemCaseEvent) => Date.parse(event.at ?? "") || 0;
+  const inTimeOrder = [...(history ?? [])].sort((a, b) => time(a) - time(b));
+  for (const event of inTimeOrder) {
     if (event.kind !== "evidence_request") continue;
     const what = (event.reason ?? "").trim();
     if (!what) continue;
