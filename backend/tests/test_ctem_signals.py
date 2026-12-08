@@ -422,7 +422,9 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
     async def _primary(_db: Any) -> SimpleNamespace:
         return SimpleNamespace(id=ORG)
 
-    async def _close(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any) -> int:
+    async def _close(
+        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any = None
+    ) -> int:
         asked.append((provider, external_id))
         return 1 if external_id == before["external_id"] else 0
 
@@ -565,10 +567,16 @@ async def test_a_fixed_or_dismissed_dependabot_alert_closes_its_members(monkeypa
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     closed: list = []
 
-    async def _close(provider, external_id):
+    async def _close(provider, external_id, *, note=None):
         closed.append((provider, external_id))
         return 1
 
+    async def _gone(_repository, _branch, _manifest):
+        return "abc123", None  # #4207: the manifest left the default branch, the fix is read
+
+    from app.services import ctem_dependabot_close_guard
+
+    monkeypatch.setattr(ctem_dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
     monkeypatch.setattr(listeners, "_close_at_source", _close)
     for action in ("fixed", "dismissed"):
         assert (

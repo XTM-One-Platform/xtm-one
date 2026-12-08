@@ -14,8 +14,11 @@ repository's name, id and identity key (``<host>:repository:<id>``) to
 
 A vulnerability the project no longer lists (fixed or dismissed in GitLab)
 closes its case members, as Dependabot's ``fixed`` does, but only for a
-project whose dependency list was read whole in this run. Rules only, no
-model call; nothing is written to GitLab.
+project whose dependency list was read whole in this run, and only when that
+list no longer holds the package at the version the finding was recorded on
+(#4207): a package still pinned there keeps its members open and records a
+``source_contradiction`` event on the case. Rules only, no model call; nothing
+is written to GitLab.
 
 The Defender asset sync (``organization_context_microsoft``, #3927) reads the
 Defender Vulnerability Management export with the devices: each CVE on a
@@ -167,17 +170,49 @@ def _publish_after_commit(db: AsyncSession, pending: Any) -> None:
     event.listen(db.sync_session, "after_commit", _after_commit, once=True)
 
 
+async def _still_pinned(
+    db: AsyncSession, organization_id: uuid.UUID, provider: str, key: str, rows: list[dict[str, Any]]
+) -> tuple[str, dict[str, Any]] | None:
+    """``(reason, facts)`` when the dependency list still pins the package of the gone finding *key* (#4207)."""
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_dependabot_close_guard import gitlab_still_pinned
+
+    evidence = (
+        await db.execute(
+            select(CtemSignal.evidence)
+            .where(
+                CtemSignal.organization_id == organization_id,
+                CtemSignal.source_provider == provider,
+                CtemSignal.source_external_id == key,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    evidence = evidence if isinstance(evidence, dict) else {}
+    version = gitlab_still_pinned(evidence, rows)
+    if version is None:
+        return None
+    package = str(evidence.get("affected_package") or "")
+    manifest = str(evidence.get("manifest_path") or "the dependency list")
+    facts = {"finding": key, "package": package, "pinned": version, "manifest": manifest}
+    return f"GitLab no longer lists {key} but {manifest} still pins {package} {version}"[:300], facts
+
+
 async def record_findings(
     db: AsyncSession,
     findings: Mapping[str, list[dict[str, Any]]],
     *,
     organization_id: uuid.UUID | None = None,
     spec: FindingSpec = GITLAB,
+    software: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, int]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
     Never raises. A source the administrator took off its path records and closes nothing.
-    The caller commits; the case events are raised after that commit.
+    *software* (#4207, GitLab): the dependency list each project was read with; a gone
+    finding whose package that list still holds at the recorded version is not closed,
+    its case records a ``source_contradiction``. The caller commits; the case events are
+    raised after that commit.
     """
     from app.core.config import settings
 
@@ -235,6 +270,19 @@ async def record_findings(
         projects = set(findings)
         stored = await _stored_ids(db, organization_id, projects, spec.provider)
         for key in sorted(gone_ids(stored, current, projects)):
+            rows = (software or {}).get(key.split(":", 1)[0])
+            held = await _still_pinned(db, organization_id, spec.provider, key, rows) if rows else None
+            if held is not None:
+                logger.info("CTEM %s finding %s gone but still pinned: kept open", spec.provider, key)
+                await ctem_case_loop.record_source_contradiction(
+                    db,
+                    organization_id=organization_id,
+                    provider=spec.provider,
+                    external_id=key,
+                    reason=held[0],
+                    evidence=held[1],
+                )
+                continue
             counts["closed"] += await ctem_case_loop.close_signal_members(
                 db, organization_id=organization_id, provider=spec.provider, external_id=key, events=pending
             )
