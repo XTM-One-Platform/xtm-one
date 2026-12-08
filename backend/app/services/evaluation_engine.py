@@ -93,6 +93,7 @@ from app.services.evaluation.extraction.pipeline import (
 )
 from app.services.evaluation.extractor_repository import load_extractor_for_agent
 from app.services.evaluation.fingerprint import (
+    DEGRADED_KEY,
     compute_input_fingerprint,
     is_result_reusable,
     load_agent_kb_state,
@@ -842,6 +843,7 @@ def _execution_record(
     chain: ChainLedger | None,
     available_tools: list[str] | None,
     held_tools: list[str],
+    degraded: list[dict],
     judge_duration_ms: int | None = None,
     judge_trace: dict | None = None,
 ) -> dict:
@@ -864,6 +866,8 @@ def _execution_record(
         details[AVAILABLE_TOOLS_KEY] = available_tools
     if held_tools:
         details["approval_required_tools"] = held_tools
+    if degraded:
+        details[DEGRADED_KEY] = degraded
     return details
 
 
@@ -2031,6 +2035,16 @@ async def _find_reusable_prediction(
                 .is_distinct_from(FALLBACK_MODE),
                 otherwise=True,
             ),
+            # Nor an answer produced in a degraded state (#689), for the same
+            # reason; is_result_reusable() reads the same keys.
+            when_json_parseable(
+                EvaluationResult.execution_details,
+                and_(
+                    EvaluationResult.execution_details[DEGRADED_KEY].as_string().is_(None),
+                    EvaluationResult.execution_details["approval_required_tools"].as_string().is_(None),
+                ),
+                otherwise=True,
+            ),
         )
         .order_by(EvaluationResult.created_at.desc())
         .limit(5)
@@ -2590,6 +2604,7 @@ async def _execute_agent_full_loop(
     apply_prompt_guards: bool = False,
     require_tool_approval: bool = False,
     approvals_out: list | None = None,
+    degraded_out: list | None = None,
 ) -> tuple[str, list[str], int | None, list[str] | None, list[dict]]:
     """Execute agent with full agentic loop via run_agent_chat in evaluation mode.
 
@@ -2599,6 +2614,8 @@ async def _execute_agent_full_loop(
     ``local_traces`` is the in-memory timeline ``run_agent_chat`` collects in
     evaluation mode: the trace rows behind ``trace_ids`` are flushed in a
     background task and may not be queryable yet when the entry is scored.
+    ``degraded_out`` receives the transient states the turn answered in
+    (``DEGRADED_KEY``).
 
     Raises ``PipelineToolFailedError`` when the agent's pipeline tool refused or
     failed: the turn's text is then the tool's error, which a chat shows as the
@@ -2672,6 +2689,9 @@ async def _execute_agent_full_loop(
 
     if (pipeline_failure := pipeline_tool_failure(turn_error)) is not None:
         raise pipeline_failure
+
+    if degraded_out is not None:
+        degraded_out.extend(eval_result.get(DEGRADED_KEY) or [])
 
     trace_id = eval_result.get("llm_trace_id")
     tool_names = eval_result.get("tool_names")
@@ -4023,6 +4043,9 @@ async def execute_evaluation_run(
                 agent_outcome: dict[str, object] = {}
                 # The proposals of the calls this entry's chain held.
                 entry_approvals: list = []
+                # The transient states the agent answered in (#689): recorded,
+                # and the answer never reused.
+                entry_degraded: list[dict] = []
                 # A flow subject's run on this entry, and a sandbox copy's case
                 # report (#8257).
                 flow_outcome: FlowEntryOutcome | None = None
@@ -4121,6 +4144,7 @@ async def execute_evaluation_run(
                                 apply_prompt_guards=run_apply_prompt_guards,
                                 require_tool_approval=run_require_tool_approval,
                                 approvals_out=entry_approvals,
+                                degraded_out=entry_degraded,
                             )
                         if sandbox_session is not None:
                             sandbox_report = sandbox_session.report.to_dict()
@@ -4267,8 +4291,9 @@ async def execute_evaluation_run(
                     )
 
                 # The tools whose calls were held, from the proposals
-                # the turn reported, never its text. A reused answer keeps its
-                # source's, recorded under the same setting.
+                # the turn reported, never its text. An answer with held calls
+                # is never a reuse source, so a reused answer has none: its
+                # source's list is read only as the belt.
                 if reused_details is not None:
                     held_tools = list(reused_details.get("approval_required_tools") or [])
                 else:
@@ -4330,6 +4355,7 @@ async def execute_evaluation_run(
                             chain=entry_chain,
                             available_tools=available_tools,
                             held_tools=held_tools,
+                            degraded=entry_degraded,
                         ),
                     }
                     await ConversationContinuationService.pause_for_callback(
@@ -4581,6 +4607,7 @@ async def execute_evaluation_run(
                     chain=entry_chain,
                     available_tools=available_tools,
                     held_tools=held_tools,
+                    degraded=entry_degraded,
                     judge_duration_ms=judge_duration_ms,
                     judge_trace=judge_trace,
                 )

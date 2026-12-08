@@ -615,7 +615,8 @@ async def test_a_redacted_mcp_scope_loads_no_server_without_failing_the_run(capl
     with caplog.at_level(logging.ERROR):
         manager = await load_mcp_tools(_BundleDB(), [REDACTED_MCP_SERVER_ID], composite)
 
-    assert manager is None
+    # Nothing to load is not a failed loader: an empty manager, nothing reported down.
+    assert manager is not None and manager.failed_servers == []
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert errors == [], errors
 
