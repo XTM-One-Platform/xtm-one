@@ -56,6 +56,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -118,6 +119,52 @@ _SENSOR_GAP = "blind_spot:xtm_one:"
 _AGENT_GAP = "blind_spot:openaev-agent:"
 #: Evidence fields an OpenAEV agent gap names its asset by.
 _AGENT_ID_FIELDS: tuple[str, ...] = ("openaev_asset_id", "asset_id")
+#: #4391: an agent gap of an organisation OpenAEV serves through another executor (an EDR executor):
+#: the executor reaches the device (its EDR record reported within the threshold), so the gap is not one.
+EXECUTOR_REACHES = "executor_reaches"
+#: #4391: same mode, the executor does not reach the device: the gap holds, its agent-based decisions are
+#: flagged for a refile with executor options (restore the sensor / confirm the device retired / accept).
+AGENT_NOT_IN_USE = "agent_not_in_use"
+#: The OpenAEV executor type of its own simulation agent.
+AGENT_EXECUTOR_TYPE = "openaev_agent"
+
+
+@dataclass(frozen=True)
+class ExecutorMode:
+    """How OpenAEV runs injects on the organisation's endpoints, read from ``/api/executors`` (#4391).
+
+    ``agent_in_use`` is False only when OpenAEV answered and shows another executor active within the
+    threshold while its own agent executor is absent or idle; ``executors`` names the active ones.
+    """
+
+    agent_in_use: bool = True
+    executors: tuple[str, ...] = ()
+
+
+def executor_mode(executors: Any, *, limit: datetime) -> ExecutorMode:
+    """The :class:`ExecutorMode` of OpenAEV's executor list (pure); unreadable input keeps the agent mode.
+
+    An executor is active when its ``executor_updated_at`` is at or after *limit*. The agent is not in
+    use when at least one other executor is active and the ``openaev_agent`` one is not.
+    """
+    if not isinstance(executors, list):
+        return ExecutorMode()
+    agent_active = False
+    others: list[str] = []
+    for row in executors:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("executor_type") or "").strip().lower()
+        seen = _instant(row.get("executor_updated_at"))
+        if not kind or seen is None or seen < limit:
+            continue
+        if kind == AGENT_EXECUTOR_TYPE:
+            agent_active = True
+        else:
+            others.append(str(row.get("executor_name") or kind).strip()[:100])
+    if agent_active or not others:
+        return ExecutorMode()
+    return ExecutorMode(agent_in_use=False, executors=tuple(dict.fromkeys(others)))
 
 
 @dataclass(frozen=True)
@@ -174,6 +221,10 @@ class CoverageContext:
 
     sensor_seen: dict[str, datetime | None]
     agents: dict[str, Any]
+    #: #4391: how OpenAEV reaches endpoints (default: its agent, the #4216 rule).
+    mode: ExecutorMode = ExecutorMode()
+    #: #4391: host name key -> latest ``last_seen_at`` of an EDR record of that host (executor mode only).
+    edr_by_host: dict[str, datetime | None] = dc_field(default_factory=dict)
 
 
 def _sensor_device(key: str) -> tuple[str, str]:
@@ -230,6 +281,8 @@ def _decide_blind_spot(
     ids, host = _agent_refs(key, evidence)
     if not ids and not host:
         return Verdict(True, NO_RULE)
+    if not coverage.mode.agent_in_use:
+        return _decide_by_executor(ids, host, coverage, limit, stale_days)
     record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
     if record is None and host:
         from app.services.organization_context_rows import name_key
@@ -254,6 +307,37 @@ def _decide_blind_spot(
         f"OpenAEV record {getattr(record, 'name', '?')} ({getattr(record, 'external_id', '') or 'no id'}, status "
         f"{status}) last seen {seen.isoformat()}, after the gap's sighting {sighting.isoformat()}",
     )
+
+
+def _decide_by_executor(
+    ids: list[str], host: str, coverage: CoverageContext, limit: datetime, stale_days: int
+) -> Verdict:
+    """An agent gap judged on the executor OpenAEV actually uses (#4391), never on the agent heartbeat."""
+    from app.services.organization_context_rows import name_key
+
+    names = ", ".join(coverage.mode.executors) or "another executor"
+    record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
+    keys = [name_key(host)] if host else []
+    for value in (getattr(record, "name", None), getattr(record, "hostname", None)):
+        if value:
+            keys.append(name_key(str(value)))
+    seen = None
+    found = False
+    for k in dict.fromkeys(k for k in keys if k):
+        if k in coverage.edr_by_host:
+            found = True
+            at = _utc(coverage.edr_by_host[k])
+            if at is not None and (seen is None or at > seen):
+                seen = at
+    label = host or (ids[0] if ids else "?")
+    if found and seen is not None and seen >= limit:
+        return Verdict(
+            False,
+            EXECUTOR_REACHES,
+            f"host {label}: OpenAEV runs endpoints through {names}, not its agent; the EDR record of the host "
+            f"reported {seen.isoformat()}, within the {stale_days}-day threshold",
+        )
+    return Verdict(True, AGENT_NOT_IN_USE)
 
 
 def _declared_line(asset: Any, by: str) -> str:
@@ -699,7 +783,110 @@ async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signal
     except Exception:
         logger.warning("CTEM re-scope: the coverage records of %s are unreadable", organization_id, exc_info=True)
         return None
-    return CoverageContext(sensor_seen=sensor_seen, agents=agents)
+    mode = ExecutorMode()
+    edr_by_host: dict[str, datetime | None] = {}
+    if agent_ids or hosts:
+        mode = await _executor_mode(db)
+    if not mode.agent_in_use:
+        try:
+            edr_by_host = await _edr_by_host(db, organization_id, hosts, agents)
+        except Exception:
+            # An unreadable EDR inventory holds every agent gap (AGENT_NOT_IN_USE): never a close on a doubt.
+            logger.warning("CTEM re-scope: the EDR records of %s are unreadable", organization_id, exc_info=True)
+    return CoverageContext(sensor_seen=sensor_seen, agents=agents, mode=mode, edr_by_host=edr_by_host)
+
+
+#: #4391: an executor whose ``executor_updated_at`` is older than this is idle.
+EXECUTOR_ACTIVE_DAYS = 7
+
+
+async def _executor_mode(db: AsyncSession) -> ExecutorMode:
+    """How OpenAEV reaches endpoints (#4391), from ``/api/executors`` of a connected OpenAEV integration.
+
+    Read with the integration's reader identities (``ctem_openaev_events._read_object``); no
+    integration, or no answer, keeps the agent mode (the #4216 rule, unchanged).
+    """
+    from app.models.integration import Integration
+    from app.services.ctem_openaev_events import GONE, _read_object
+
+    try:
+        rows = await db.execute(
+            select(Integration.id).where(Integration.provider == "openaev", Integration.status == "connected")
+        )
+        integration_ids = [str(i) for i in rows.scalars()]
+    except Exception:
+        logger.info("CTEM re-scope: OpenAEV integrations unreadable; agent mode kept", exc_info=True)
+        return ExecutorMode()
+    limit = datetime.now(UTC) - timedelta(days=EXECUTOR_ACTIVE_DAYS)
+    for integration_id in integration_ids:
+        try:
+            body = await _read_object(integration_id, "/api/executors")
+        except Exception:
+            logger.info("CTEM re-scope: OpenAEV executors of %s unread", integration_id, exc_info=True)
+            continue
+        if body is None or body is GONE:
+            continue
+        return executor_mode(body, limit=limit)
+    return ExecutorMode()
+
+
+async def _edr_by_host(
+    db: AsyncSession, organization_id: uuid.UUID, hosts: set[str], agents: dict[str, Any]
+) -> dict[str, datetime | None]:
+    """Host name key -> latest ``last_seen_at`` of an EDR record of that host (#4391)."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.organization_context_rows import name_key
+
+    keys = set(hosts)
+    for record in agents.values():
+        for value in (getattr(record, "name", None), getattr(record, "hostname", None)):
+            if value:
+                keys.add(name_key(str(value)))
+    keys.discard("")
+    if not keys:
+        return {}
+    rows = await db.execute(
+        select(Rec.name_key, func.max(Rec.last_seen_at))
+        .where(
+            Rec.organization_id == organization_id,
+            Rec.name_key.in_(sorted(keys)),
+            func.lower(Rec.source).in_(EDR_SOURCES),
+        )
+        .group_by(Rec.name_key)
+    )
+    return {str(k): seen for k, seen in rows.all()}
+
+
+async def _refile_for_executor(
+    db: AsyncSession, pending: Any, case: Any, mode: ExecutorMode, *, actor: str | None, now: datetime
+) -> int:
+    """Flag the agent-based open decisions of a kept agent-gap *case* and ask its loop to refile them (#4391).
+
+    One history row per case names the executor (``loop_requested``, the #4353 path), so the owner's
+    ruling applies to every sibling case in one pass; a decision already flagged writes nothing.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_decision_executor import flag_agent_decisions
+
+    flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
+    if not flagged:
+        return 0
+    names = ", ".join(mode.executors) or "another executor"
+    loop.request_loop(
+        db,
+        pending,
+        case,
+        actor=actor or rules.SYSTEM_ACTOR,
+        reason=(
+            f"OpenAEV runs endpoints through {names}, not its agent: {len(flagged)} agent-based decision(s) "
+            "to refile with executor options (#4391)"
+        ),
+        history=[],
+        now=now,
+    )
+    return len(flagged)
 
 
 async def _sync_ids(db: AsyncSession) -> set[str]:
@@ -838,7 +1025,7 @@ async def rescope(
     by_reason: Counter[str] = Counter()
     kept_by_reason: Counter[str] = Counter()
     by_path: Counter[str] = Counter()
-    gates_cancelled = labels_refreshed = read = 0
+    gates_cancelled = labels_refreshed = read = refiled = 0
     version_no = getattr(version, "version", None)
     lead = f"{EVIDENCE_LEAD}: {(reason or '').strip()}".rstrip(": ")[:200]
     for index, case in enumerate(cases):
@@ -874,6 +1061,8 @@ async def rescope(
                 if title:
                     case.title = title
                     labels_refreshed += 1
+                if coverage is not None and any(v.reason == AGENT_NOT_IN_USE for v in verdicts):
+                    refiled += await _refile_for_executor(db, pending, case, coverage.mode, actor=actor, now=at)
             continue
         lines = [v.evidence for v in verdicts if v.evidence]
         if await _gate_holds(db, case):
@@ -972,6 +1161,8 @@ async def rescope(
     }
     if not dry_run:
         out["gates_cancelled"] = gates_cancelled
+        # #4391: agent-based decisions flagged for a refile with executor options.
+        out["decisions_flagged_for_executor"] = refiled
         out["labels_refreshed"] = labels_refreshed
         out["pending"] = pending
     return out
