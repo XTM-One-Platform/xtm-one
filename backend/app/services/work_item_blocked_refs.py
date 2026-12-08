@@ -132,6 +132,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import Text, cast, select
 
@@ -168,6 +169,10 @@ _TITLE_SHA_RE = re.compile(r"\b([0-9a-f]{40})\b")
 MAX_CARRY_SKIPS = 5
 #: A commit a deployment reference may name.
 _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+#: The longest ``instance`` URL a deployment reference may name (#4285).
+MAX_INSTANCE_CHARS = 500
+#: Where an instance says its build: ``info.version`` of its published schema.
+OPENAPI_PATH = "/api/openapi.json"
 #: What the deploy stage remembers of a reference (with ``state`` and ``at``);
 #: ``carried_by`` names the work item whose pull request the platform carried
 #: the reference from (:func:`carried_deployment_ref`).
@@ -206,7 +211,8 @@ WHY_FIELDS_MESSAGE = (
     '[{"repo": "owner/name", "kind": "pull_request" | "issue", "number": N, '
     '"release_on": "merged" | "closed" | "merged_or_closed"}], or the deployment of a change: '
     '{"repo": "owner/name", "kind": "deployment", "number": N | "sha": "1a2b3c4", '
-    '"release_on": "deployed"}, or the first successful run of a workflow after a time: '
+    '"release_on": "deployed", "instance"?: "https://host" (the build that instance serves, not this '
+    "platform's)}, or the first successful run of a workflow after a time: "
     '{"repo": "owner/name", "kind": "workflow_run", "workflow": "release.yml", '
     '"after": "2026-11-06T00:40:00Z", "branch": "main"}, or the first tag carrying a commit: '
     '{"repo": "owner/name", "kind": "tag", "pattern": "*.*.*", "carries": "1a2b3c4"}), '
@@ -320,10 +326,47 @@ def _normalize_deployment_ref(entry: dict, repo: str) -> dict:
             "blocked_on_refs: a deployment names its pull request (number) or its commit "
             f"(sha, 7 to 40 hexadecimal characters), got number={entry.get('number')!r} sha={sha!r}"
         )
+    instance = entry.get("instance")
+    if instance is not None and instance != "":
+        out["instance"] = normalize_instance(instance)
     for key in ("state", "at", *_DEPLOYMENT_KEPT):
         if key not in out and isinstance(entry.get(key), str):
             out[key] = entry[key]
     return out
+
+
+def normalize_instance(value: object) -> str:
+    """The base URL of the instance a deployment reference waits for (#4285). Pure.
+
+    ``https://host[:port][/base]``, the host lower case, no trailing slash, no query;
+    a URL ending in ``/api/openapi.json`` is read as its instance. Raises
+    :class:`BlockedRefError`.
+    """
+    text = value.strip() if isinstance(value, str) else ""
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        parts, port = None, None
+    if (
+        parts is None
+        or len(text) > MAX_INSTANCE_CHARS
+        or parts.scheme.lower() not in ("http", "https")
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.query
+        or parts.fragment
+    ):
+        raise BlockedRefError(
+            "blocked_on_refs: instance must be the http(s) URL of the instance whose build the deployment "
+            f"waits for (https://host), got {value!r}"
+        )
+    path = parts.path.rstrip("/")
+    if path.endswith(OPENAPI_PATH):
+        path = path[: -len(OPENAPI_PATH)].rstrip("/")
+    netloc = parts.hostname.lower() + (f":{port}" if port else "")
+    return f"{parts.scheme.lower()}://{netloc}{path}"
 
 
 def _normalize_a2a_task_ref(entry: dict[str, Any]) -> dict[str, Any]:
@@ -470,6 +513,9 @@ def _ref_key(ref: dict) -> tuple:
         return (None, "a2a_task", ref.get("task"))
     if ref.get("kind") == "tag":
         return (ref.get("repo"), "tag", ref.get("pattern"), ref.get("carries_sha"))
+    if ref.get("kind") == "deployment":
+        # The same change awaited on two instances is two references (#4285).
+        return (ref.get("repo"), "deployment", ref.get("number") or ref.get("sha"), ref.get("instance"))
     return (ref.get("repo"), ref.get("kind"), ref.get("number") or ref.get("sha"))
 
 
@@ -586,9 +632,10 @@ def ref_label(ref: dict) -> str:
     if ref.get("kind") == "tag":
         return f"a {ref['repo']} tag matching {ref.get('pattern')} carrying {str(ref.get('carries_sha') or '')[:7]}"
     if ref.get("kind") == "deployment":
+        on = f" on {ref['instance']}" if ref.get("instance") else ""
         if ref.get("number"):
-            return f"deployment of {ref['repo']}#{ref['number']}"
-        return f"deployment of {ref['repo']}@{str(ref.get('sha') or '')[:7]}"
+            return f"deployment of {ref['repo']}#{ref['number']}{on}"
+        return f"deployment of {ref['repo']}@{str(ref.get('sha') or '')[:7]}{on}"
     if ref.get("head_branch"):
         return f"{ref['repo']}#{ref['number']} (or its successor on {ref['head_branch']})"
     return f"{ref['repo']}#{ref['number']}"
@@ -624,6 +671,8 @@ def waiting_label(ref: dict) -> str:
     merged = f"merged {merge_sha[:7]}, " if ref.get("number") else ""
     if ref.get("build"):
         return f"{ref_label(ref)} ({merged}not in build {ref['build']})"
+    if ref.get("instance"):
+        return f"{ref_label(ref)} ({merged}the instance's build not read yet)"
     # Never read against a build (its commit was unknown or unreadable): say so.
     return f"{ref_label(ref)} ({merged}not checked yet against build {_running_version()})"
 
@@ -1728,20 +1777,47 @@ _checks: set[asyncio.Task] = set()
 
 
 def deployed_note(ref: dict, version: str, first_seen_at: str | None, now: datetime) -> str:
-    """The note of an item released by the deployment of *ref*. Pure."""
+    """The note of an item released by the deployment of *ref*. Pure.
+
+    A reference waiting for another instance names it and the build read there.
+    """
     merged = f" (merged {str(ref.get('merge_sha') or '')[:7]})" if ref.get("number") else ""
     seen = _host_stamp(first_seen_at)
-    in_build = f"in build {version}" + (f" at {seen}" if seen else "")
+    served = f" served by {ref['instance']}" if ref.get("instance") else ""
+    in_build = f"in build {version}{served}" + (f" at {seen}" if seen else "")
     return f"released: {ref_label(ref)}{merged} {in_build}; released at {_stamp(now)}"
 
 
-def pending_deployments(refs: Any) -> list[dict]:
-    """The deployment references of *refs* merged and not yet deployed. Pure."""
+def pending_deployments(refs: Any, instance: str | None = None) -> list[dict[str, Any]]:
+    """The deployment references of *refs* merged and not yet deployed, on *instance*. Pure.
+
+    *instance* ``None`` keeps the references this platform's own builds release; a URL
+    keeps the ones waiting for that instance's build (#4285).
+    """
     return [
         r
         for r in (refs or [])
-        if isinstance(r, dict) and r.get("kind") == "deployment" and r.get("merge_sha") and not _satisfied(r)
+        if isinstance(r, dict)
+        and r.get("kind") == "deployment"
+        and r.get("merge_sha")
+        and not _satisfied(r)
+        and (r.get("instance") or None) == instance
     ]
+
+
+def pending_instances(refs: Any) -> list[str]:
+    """The instances the merged, not yet deployed references of *refs* wait for, in order. Pure."""
+    return list(
+        dict.fromkeys(
+            str(r["instance"])
+            for r in (refs or [])
+            if isinstance(r, dict)
+            and r.get("kind") == "deployment"
+            and r.get("instance")
+            and r.get("merge_sha")
+            and not _satisfied(r)
+        )
+    )
 
 
 def same_commit(a: str, b: str) -> bool:
@@ -1788,11 +1864,16 @@ async def _contained(
 
 
 async def _apply_deployment(item_id: uuid.UUID, release: dict, now: datetime) -> str | None:
-    """Check the deployment references of one item against *release*. ``released`` / ``noted`` / ``None``."""
+    """Check the deployment references of one item against *release*. ``released`` / ``noted`` / ``None``.
+
+    *release* is a build of this platform, or, with ``instance``, the build another
+    instance serves (#4285): only the references waiting for that instance are checked.
+    """
     from app.core.database import async_session
 
     build_sha = str(release.get("git_sha") or "").lower()
     version = str(release.get("version") or "")
+    instance = release.get("instance") or None
     if not build_sha:
         return None
     tokens: dict[tuple[str, str], str | None] = {}
@@ -1803,7 +1884,7 @@ async def _apply_deployment(item_id: uuid.UUID, release: dict, now: datetime) ->
         if row is None or row[0] is None:
             return None
         verdicts: dict[tuple, bool | None] = {}
-        for ref in pending_deployments(row[1]):
+        for ref in pending_deployments(row[1], instance):
             verdicts[_ref_key(ref)] = await _contained(db, row[0], ref, build_sha, tokens)
     if not verdicts:
         return None
@@ -1977,13 +2058,188 @@ async def _read_merge_stage(item_id: uuid.UUID) -> None:
 
 async def check_item_deployment(item_id: uuid.UUID | str) -> str | None:
     """The check made once at the write: the pull request may have merged and the running
-    build may already carry it. Never raises."""
+    build (or the build a named instance serves) may already carry it. Never raises."""
     try:
         await _read_merge_stage(uuid.UUID(str(item_id)))
-        return await _apply_deployment(uuid.UUID(str(item_id)), await running_release(), datetime.now(UTC))
+        outcome = await _apply_deployment(uuid.UUID(str(item_id)), await running_release(), datetime.now(UTC))
+        unread: dict[uuid.UUID, list[str]] = {}
+        instance_outcome = await _check_item_instances(uuid.UUID(str(item_id)), {}, unread)
+        if unread:
+            await note_unread_references(unread, datetime.now(UTC))
+        return instance_outcome or outcome
     except Exception as exc:
         logger.warning("Deployment check of work item %s failed: %s", item_id, format_exception_message(exc))
         return None
+
+
+# -- The deploy stage on another instance (#4285) ------------------------------------
+
+#: Seconds one read of an instance's published schema may take.
+INSTANCE_READ_TIMEOUT_SECONDS = 15.0
+#: The largest schema answer read (the published schema of an XTM One build is a few MB).
+INSTANCE_MAX_BODY_BYTES = 32 * 1024 * 1024
+
+
+def instance_build_commit(version: str) -> str:
+    """The commit an instance's build *version* names (``1.261208.0-dev.2c50f02``); empty when none. Pure."""
+    from app.services.platform_builds import version_git_sha
+
+    return version_git_sha(version)
+
+
+def schema_version(document: object) -> str:
+    """``info.version`` of a published OpenAPI *document*, empty when absent. Pure."""
+    info = document.get("info") if isinstance(document, dict) else None
+    version = info.get("version") if isinstance(info, dict) else None
+    return version.strip()[:100] if isinstance(version, str) else ""
+
+
+async def read_instance_version(instance: str) -> str:
+    """The build *instance* serves: ``info.version`` of its ``/api/openapi.json``.
+
+    Read through the platform's guarded outbound client (the destination checked,
+    no redirect followed, the answer bounded). Raises ``ValueError`` with the reason
+    when the instance cannot be read or names no version.
+    """
+    import json
+
+    import httpx
+
+    from app.core.egress import egress_client
+    from app.services.web_fetch import guarded_client_options, validate_outbound_url_async
+
+    url = await validate_outbound_url_async(f"{instance}{OPENAPI_PATH}")
+    timeout = httpx.Timeout(INSTANCE_READ_TIMEOUT_SECONDS, connect=5.0)
+    try:
+        async with (
+            egress_client(
+                timeout=timeout, follow_redirects=False, trust_env=False, **guarded_client_options(allow_private=False)
+            ) as client,
+            client.stream("GET", url, headers={"Accept": "application/json"}) as response,
+        ):
+            if response.status_code != 200:
+                raise ValueError(f"{instance} answered HTTP {response.status_code} on {OPENAPI_PATH}")
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > INSTANCE_MAX_BODY_BYTES:
+                    raise ValueError(f"{instance} answered more than {INSTANCE_MAX_BODY_BYTES} bytes")
+                chunks.append(chunk)
+    except httpx.HTTPError as exc:
+        raise ValueError(f"{instance} unreachable: {format_exception_message(exc)}") from None
+    try:
+        document = json.loads(b"".join(chunks))
+    except ValueError:
+        raise ValueError(f"{instance} answered unreadable JSON on {OPENAPI_PATH}") from None
+    version = schema_version(document)
+    if not version:
+        raise ValueError(f"{instance} names no info.version on {OPENAPI_PATH}")
+    return version
+
+
+async def _instance_release(instance: str, cache: dict[str, dict[str, Any] | str]) -> dict[str, Any] | str:
+    """The release *instance* serves (``version``, ``git_sha``, ``instance``), or why it is unread.
+
+    *cache* holds one answer per instance for a pass: every item waiting on one
+    instance is checked against a single read.
+    """
+    if instance in cache:
+        return cache[instance]
+    try:
+        version = await read_instance_version(instance)
+    except Exception as exc:
+        answer: dict[str, Any] | str = str(exc) or type(exc).__name__
+    else:
+        commit = instance_build_commit(version)
+        answer = (
+            {"version": version, "git_sha": commit, "instance": instance, "first_seen_at": None}
+            if commit
+            else f"{instance} serves build {version}, which names no commit"
+        )
+    cache[instance] = answer
+    return answer
+
+
+async def _check_item_instances(
+    item_id: uuid.UUID, cache: dict[str, dict[str, Any] | str], unread: dict[uuid.UUID, list[str]]
+) -> str | None:
+    """Check the item's references waiting for another instance's build. ``released`` / ``noted`` / ``None``.
+
+    An instance that cannot be read leaves the item blocked; the reason is kept in
+    *unread* for :func:`note_unread_references`, which writes it after its bounded delay.
+    """
+    from app.core.database import async_session
+
+    async with async_session() as db:
+        row = (
+            await db.execute(select(WorkItem.user_id, WorkItem.blocked_on_refs).where(WorkItem.id == item_id))
+        ).one_or_none()
+    if row is None:
+        return None
+    outcome: str | None = None
+    for instance in pending_instances(row[1]):
+        release = await _instance_release(instance, cache)
+        if isinstance(release, str):
+            unread.setdefault(item_id, []).append(f"build of {instance}: {release}")
+            continue
+        result = await _apply_deployment(item_id, release, datetime.now(UTC))
+        if result == "released":
+            return result
+        outcome = outcome or result
+    return outcome
+
+
+async def poll_instance_deployments(now: datetime | None = None) -> dict[str, Any]:
+    """Check the deployment references that wait for another instance's build (#4285).
+
+    Each instance named is read once per pass (``info.version`` of its published
+    schema), its build commit compared with each merge as the platform's own release
+    check does. ``{"read": r, "released": n, "noted": m}``. Never raises.
+    """
+    from app.core.database import async_session
+
+    counts: dict[str, Any] = {"read": 0, "released": 0, "noted": 0}
+    now = now or datetime.now(UTC)
+    try:
+        async with async_session() as db:
+            rows = await db.execute(
+                select(WorkItem.id, WorkItem.blocked_on_refs)
+                .where(
+                    WorkItem.status == "blocked",
+                    WorkItem.blocked_on_refs.is_not(None),
+                    WorkItem.action_mode.is_(None),
+                    WorkItem.user_id.is_not(None),
+                    cast(WorkItem.blocked_on_refs, Text).ilike('%"instance"%'),
+                )
+                .order_by(WorkItem.last_activity_at.asc())
+                .limit(_MAX_ITEMS_PER_RELEASE)
+            )
+            ids = [row[0] for row in rows.all() if pending_instances(row[1])]
+    except Exception as exc:
+        logger.warning("Instance deployment references not read: %s", format_exception_message(exc))
+        return counts
+    cache: dict[str, dict[str, Any] | str] = {}
+    unread: dict[uuid.UUID, list[str]] = {}
+    for item_id in ids:
+        try:
+            outcome = await _check_item_instances(item_id, cache, unread)
+        except Exception as exc:
+            logger.warning(
+                "Instance deployment check of work item %s failed: %s", item_id, format_exception_message(exc)
+            )
+            continue
+        if outcome:
+            counts[outcome] += 1
+    counts["read"] = len(cache)
+    if unread:
+        counts["read_failed"] = len(unread)
+        noted = await note_unread_references(unread, now)
+        if noted:
+            counts["failure_noted"] = noted
+    if counts["released"] or counts["noted"] or unread:
+        logger.info("Instance deployment references polled: %s", counts)
+    return counts
 
 
 def _spawn(coro: Any) -> None:
