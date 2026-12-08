@@ -45,7 +45,7 @@ type ModeClass = "domain content" | "licence and edition" | "built-in agents" | 
 
 /** Files that may read the platform mode, each with its class and reason (dev-docs/mode-split.md). */
 const MODE_READERS: Record<string, [ModeClass, string]> = {
-  "App.tsx": ["domain content", "CTEM lifecycle, exposure briefing and Intents routes, CTEM home dashboard"],
+  "App.tsx": ["domain content", "CTEM lifecycle, exposure briefing, Intents and Filigran Experience routes, CTEM home dashboard"],
   "components/companion/CompanionToday.tsx": ["domain content", "CTEM home dashboard vs general dashboard"],
   "components/fleets/CtemLoopSetupEntry.tsx": ["domain content", "'Set up the CTEM loop' entry of the command center and the CTEM loop fleet page, XTM One mode only (#1087)"],
   "components/fleets/FleetSetupDialog.tsx": ["domain content", "the CTEM loop fleet's Set up opens its versioned guided setup in XTM One mode only, the generic fleet wizard otherwise (#1151)"],
