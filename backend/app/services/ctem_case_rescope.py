@@ -21,7 +21,8 @@ Two rules are decided today. The ``stale_asset`` one, from both of its sources:
 The ``surface_drift`` one (#4201), from both of its sources:
 
 - the attack-surface pass (``surface_drift:attack_surface:<host>:new_host``): a host the inventory
-  now declares (the pass's own matcher, :func:`app.services.ctem_attack_surface.declared_match`),
+  now declares (the pass's own matcher, then the merged inventory ``lookup_assets`` reads, #4233:
+  :func:`app.services.ctem_case_drift_declared.declared_asset`),
   a host ``attack_surface.excluded_hosts`` now names, or a host the latest committed pass saw out
   of the owned domains and ranges no longer holds;
 - OpenAEV (``surface_drift:openaev:<asset id>``, an ``asset_created`` delivery): an asset the
@@ -162,13 +163,14 @@ def _declared_verdict(subject: str, evidence: dict[str, Any], line: str) -> Verd
 
 
 def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any], drift: DriftContext) -> Verdict:
-    from app.services.ctem_attack_surface import declared_match, excluded_by, in_scope
+    from app.services.ctem_attack_surface import excluded_by, in_scope
+    from app.services.ctem_case_drift_declared import declared_asset
 
     host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
     ips = evidence.get("ips") or []
     row = hosts.get(host)
     ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
-    asset, by = declared_match(drift.declared, host, ip)
+    asset, by = declared_asset(drift.declared, host, ip)
     if asset is not None:
         return _declared_verdict(f"host {host}", evidence, _declared_line(asset, by))
     pattern = excluded_by(host, drift.excluded)
@@ -187,7 +189,7 @@ def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any]
 
 
 def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext) -> Verdict:
-    from app.services.ctem_attack_surface import declared_match
+    from app.services.ctem_case_drift_declared import declared_asset
 
     asset_id = key[len(_DRIFT_ASSET) :]
     keys: list[tuple[str, str]] = []
@@ -199,7 +201,7 @@ def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext)
     if not keys:
         return Verdict(True, NOT_READABLE)
     for value, kind in keys:
-        asset, by = declared_match(drift.declared, value, value if kind == "address" else "")
+        asset, by = declared_asset(drift.declared, value, value if kind == "address" else "")
         if asset is not None:
             return _declared_verdict(f"OpenAEV asset {asset_id} ({kind} {value})", evidence, _declared_line(asset, by))
     return Verdict(True, STILL_DRIFTING)
@@ -404,10 +406,13 @@ def _surface_host(key: str) -> str:
 
 async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
     """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
+    from app.services import organization_asset_store as store
     from app.services.ctem_attack_surface import _declared, _previous_pass
+    from app.services.ctem_case_drift_declared import DeclaredIndex
 
     try:
-        declared = _declared(profile)
+        # #4233: "declared" is the profile index and the merged inventory lookup_assets reads.
+        declared = DeclaredIndex(_declared(profile), await store.identifier_index(db, organization_id))
         latest = await _previous_pass(db, organization_id)
     except Exception:
         logger.warning(
