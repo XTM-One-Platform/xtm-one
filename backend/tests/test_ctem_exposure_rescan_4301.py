@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -242,6 +243,73 @@ async def test_a_case_of_another_kind_is_never_planned() -> None:
         == 0
     )
     assert reader.calls == [] and patch_case.validations == [] and patch_case.validation_plan is False
+
+
+# --- Review of #4322: uncovered cases never starve the older ones -----------------
+
+
+@pytest.fixture(autouse=True)
+def _no_uncovered_marks() -> Any:
+    rescan._checked_without_scan.clear()
+    yield
+    rescan._checked_without_scan.clear()
+
+
+def _only_host_covered() -> Any:
+    """OpenAEV of :func:`_openaev`, where only HOST is a known asset (other hosts: none)."""
+    inner = _openaev()
+    calls: list[str] = []
+
+    async def read(integration: str, method: str, path: str, body: Any) -> Any:
+        if path == "/api/endpoints/search":
+            calls.append(str(body))
+            if HOST not in str(body):
+                return {"content": []}
+        return await inner(integration, method, path, body)
+
+    read.calls = calls  # type: ignore[attr-defined]
+    return read
+
+
+@pytest.mark.asyncio
+async def test_newer_uncovered_cases_never_keep_an_older_covered_case_unplanned() -> None:
+    uncovered = [
+        _case(keys=[f"close_exposure:asset/new-{i}.example.com"], created_at=NOW - timedelta(minutes=i))
+        for i in range(3)
+    ]
+    older = _case(created_at=NOW - timedelta(days=2))
+    db = _Session([*uncovered, older])
+    first = await rescan.attach_rescan_plans(
+        db,  # type: ignore[arg-type]
+        now=NOW,
+        reader=_only_host_covered(),
+        integration_ids=[INTEGRATION],
+        batch=2,
+    )
+    assert first == 0 and older.validations == []
+    second = await rescan.attach_rescan_plans(
+        db,  # type: ignore[arg-type]
+        now=NOW,
+        reader=_only_host_covered(),
+        integration_ids=[INTEGRATION],
+        batch=2,
+    )
+    assert second == 1 and older.validation_plan is True
+
+
+@pytest.mark.asyncio
+async def test_an_uncovered_case_is_read_again_only_after_the_recheck_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    case = _case(keys=["close_exposure:asset/new-0.example.com"])
+    db = _Session([case])
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    reader = _only_host_covered()
+    await rescan.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    await rescan.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    assert len(reader.calls) == 1
+    clock[0] += rescan.RECHECK_AFTER + 1
+    await rescan.attach_rescan_plans(db, now=NOW, reader=reader, integration_ids=[INTEGRATION])  # type: ignore[arg-type]
+    assert len(reader.calls) == 2
 
 
 # --- Acceptance 4: the result on the scenario reference ---------------------------

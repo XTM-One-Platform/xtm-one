@@ -55,6 +55,13 @@ MAX_PARENTS = 20
 SCAN_MARKERS: tuple[str, ...] = ("nmap", "port scan", "portscan", "port-scan", "service scan", "masscan", "syn scan")
 #: The history reason of the plan's note event.
 PLAN_REASON = "validation plan: covering OpenAEV scan (#4301)"
+#: Seconds a case found with no covering scan is skipped before it is read again, so the
+#: uncovered cases never use up the batch and the older covered ones are reached.
+RECHECK_AFTER = 6 * 3600.0
+
+#: ``case id -> monotonic time`` of the last read that found no covering scan (per process:
+#: a restart reads each uncovered case once more, then skips it again).
+_checked_without_scan: dict[str, float] = {}
 
 #: ``(integration_id, method, path, json) -> body | None``: one OpenAEV read (injected in tests).
 Reader = Callable[[str, str, str, Any], Awaitable[Any]]
@@ -233,59 +240,93 @@ async def attach_rescan_plans(
 ) -> int:
     """Link the open exposure cases with no scenario reference to the OpenAEV scan covering their host.
 
-    Reads up to *batch* open ``close_exposure`` cases (newest first), skips the ones already
-    naming a scenario, and writes the plan of :func:`plan_case` with one ``note`` event each.
-    Stops before the next case past *deadline*. How many cases were planned. The caller commits.
+    Pages through the open ``close_exposure`` cases (newest first), skips the ones already
+    naming a scenario and the ones found uncovered within :data:`RECHECK_AFTER`, reads OpenAEV
+    for at most *batch* cases and writes the plan of :func:`plan_case` with one ``note`` event
+    each. Stops before the next case past *deadline*. How many cases were planned. The caller
+    commits.
     """
-    from app.services.ctem_cases import SYSTEM_ACTOR
-
     now = now or datetime.now(UTC)
     reader = reader or _owner_reader
     integrations = integration_ids if integration_ids is not None else await _openaev_integrations(db)
     if not integrations:
         return 0
-    cases = (
-        (
-            await db.execute(
-                select(CtemCase)
-                .where(
-                    CtemCase.remediation_kind == CLOSE_EXPOSURE,
-                    CtemCase.state.in_(OPEN_STATES),
-                    CtemCase.demo.is_(False),
-                )
-                .order_by(CtemCase.created_at.desc())
-                .limit(batch * 5)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    _forget_aged_checks()
     planned = 0
     tried = 0
-    for case in cases:
-        if tried >= batch or (deadline is not None and time.monotonic() >= deadline):
-            break
-        if scenario_refs(case.validations):
-            continue
-        host = case_host(case)
-        if not host:
-            continue
-        tried += 1
-        found: list[str] = []
-        for integration_id in integrations:
-            found += await covering_scenarios(reader, integration_id, host)
-        added = plan_case(case, found, now)
-        if not added:
-            continue
-        db.add(
-            CtemCaseEvent(
-                case_id=case.id,
-                actor=SYSTEM_ACTOR,
-                kind="note",
-                at=now,
-                to_value=", ".join(scenario_ref(s) for s in added)[:300],
-                reason=PLAN_REASON,
+    page = batch * 5
+    offset = 0
+    while tried < batch:
+        cases = (
+            (
+                await db.execute(
+                    select(CtemCase)
+                    .where(
+                        CtemCase.remediation_kind == CLOSE_EXPOSURE,
+                        CtemCase.state.in_(OPEN_STATES),
+                        CtemCase.demo.is_(False),
+                    )
+                    .order_by(CtemCase.created_at.desc(), CtemCase.id)
+                    .offset(offset)
+                    .limit(page)
+                )
             )
+            .scalars()
+            .all()
         )
-        planned += 1
+        for case in cases:
+            if tried >= batch or (deadline is not None and time.monotonic() >= deadline):
+                return planned
+            outcome = await _plan_one(db, case, integrations, reader, now)
+            if outcome is None:
+                continue
+            tried += 1
+            planned += int(outcome)
+        if len(cases) < page:
+            break
+        offset += page
     return planned
+
+
+def _forget_aged_checks() -> None:
+    """Drop the uncovered marks older than :data:`RECHECK_AFTER` (the map stays bounded)."""
+    limit = time.monotonic() - RECHECK_AFTER
+    for case_id in [c for c, at in _checked_without_scan.items() if at <= limit]:
+        _checked_without_scan.pop(case_id, None)
+
+
+async def _plan_one(
+    db: AsyncSession, case: CtemCase, integrations: list[str], reader: Reader, now: datetime
+) -> bool | None:
+    """Read OpenAEV for one case and write its plan.
+
+    ``None`` when the case is skipped without a remote read (already planned, no host, found
+    uncovered within :data:`RECHECK_AFTER`), ``False`` when read and uncovered (marked, so the
+    next passes reach the older cases), ``True`` when planned.
+    """
+    from app.services.ctem_cases import SYSTEM_ACTOR
+
+    case_id = str(case.id)
+    if scenario_refs(case.validations) or case_id in _checked_without_scan:
+        return None
+    host = case_host(case)
+    if not host:
+        return None
+    found: list[str] = []
+    for integration_id in integrations:
+        found += await covering_scenarios(reader, integration_id, host)
+    added = plan_case(case, found, now)
+    if not added:
+        _checked_without_scan[case_id] = time.monotonic()
+        return False
+    db.add(
+        CtemCaseEvent(
+            case_id=case.id,
+            actor=SYSTEM_ACTOR,
+            kind="note",
+            at=now,
+            to_value=", ".join(scenario_ref(s) for s in added)[:300],
+            reason=PLAN_REASON,
+        )
+    )
+    return True
