@@ -19834,8 +19834,8 @@
   "AI is off on this platform.": "このプラットフォームでは AI がオフです。",
   "Ceiling not set: a cleared ceiling refuses every analysis.": "上限が未設定です。空の上限はすべての分析を拒否します。",
   "Ceiling reached: this analysis would cross a daily or monthly ceiling.": "上限に到達しました。この分析は日次または月次の上限を超えます。",
-  "No routing model is configured.": "ルーティングモデルが設定されていません。",
-  "The routing model has no price, so its cost cannot be held under the ceiling.": "ルーティングモデルに価格がないため、コストを上限内に抑えられません。",
+  "No model is available for the analysis: set a routing or default model in Settings > AI and models.": "分析に使えるモデルがありません：設定 > AI とモデル でルーティングモデルまたはデフォルトモデルを設定してください。",
+  "The model has no price, so its cost cannot be held under the ceiling.": "モデルに価格がないため、コストを上限内に抑えられません。",
   "The model call failed. It is tried again tomorrow, or now with Analyse now.": "モデルの呼び出しに失敗しました。明日再試行されます。「今すぐ分析」で今すぐ実行することもできます。",
   "The analysis could not be started.": "分析を開始できませんでした。",
   "A short explanation of each module's open findings by the routing model, within hard daily and monthly ceilings. Never counted in agentic quotas.": "ルーティングモデルによる各モジュールの未解決の検出事項の短い説明です。日次と月次の厳格な上限内で実行され、エージェントのクォータには一切カウントされません。",
@@ -22551,7 +22551,7 @@
   "Cannot run while Platform Health for XTM One is off.": "XTM One の Platform Health がオフの間は実行できません。",
   "Cannot run: no run-as user is set below.": "実行できません: 下で実行ユーザーが設定されていません。",
   "Cannot run: AI is off on this platform.": "実行できません: このプラットフォームでは AI がオフです。",
-  "Cannot run: no routing model is set in AI models.": "実行できません: AI モデルでルーティングモデルが設定されていません。",
+  "Cannot run: no routing or default model is set in AI models.": "実行できません：AI モデルでルーティングモデルもデフォルトモデルも設定されていません。",
   "Cannot run: a spend ceiling of the analysis is empty.": "実行できません: 分析の支出上限が空です。",
   "Emails the recipients set in Alerts about health findings.": "アラートで設定した受信者にヘルスの検出結果をメールで送ります。",
   "Cannot send: the platform email (SMTP) is not configured.": "送信できません: プラットフォームのメール (SMTP) が設定されていません。",
@@ -23740,5 +23740,8 @@
   "Assets not affected": "影響のないアセット",
   "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {除外されたメンバーはありません} other {# 件のメンバーは影響を受ける製品をいずれも実行していません：集計とチケットの対象外}}",
   "Older reading: {source}, synced {date}: {versions}": "以前の読み取り：{source}、{date} に同期：{versions}",
-  "Asset last seen by {source} on {date}": "{source} がアセットを最後に確認した日：{date}"
+  "Asset last seen by {source} on {date}": "{source} がアセットを最後に確認した日：{date}",
+  "{model} has no price, so its cost cannot be held under the ceiling.": "{model} に価格がないため、コストを上限内に抑えられません。",
+  "Open the model settings": "モデルの設定を開く",
+  "Model {model}": "モデル {model}"
 }
