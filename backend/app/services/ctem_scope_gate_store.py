@@ -62,9 +62,12 @@ _RATIO_CRITICALITY: tuple[tuple[float, str], ...] = ((1.0, "critical"), (0.5, "h
 #: Where one session keeps the link index and OpenCRQ reads of the per-signal path (#1591 S3), and for how long.
 _READ_CACHE_KEY = "ctem_scope_gate_reads"
 READ_CACHE_SECONDS = 300.0
+#: #4172: the OpenCTI and OpenCRQ reads of a signal's CVEs and threat a bulk caller shares too, only once
+#: they answered (``_read_ok``): a catch-up names the same CVE lists and threats again and again.
+_SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores"})
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
-_SHAREABLE_READS = frozenset({"profile", "links", "fallback_reader", "scenarios"})
+_SHAREABLE_READS = frozenset({"profile", "links", "fallback_reader", "scenarios"}) | _SHAREABLE_REMOTE_READS
 #: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
 _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
     "ctem_scope_gate_shared_reads", default=None
@@ -72,15 +75,25 @@ _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = Con
 
 
 @contextmanager
-def shared_reads() -> Iterator[None]:
+def shared_reads(store: dict[tuple[Any, ...], tuple[float, Any]] | None = None) -> Iterator[None]:
     """Share the per-organization reads of the gate across every session opened inside the block.
 
     A caller that records many signals, each in its own session (the purge resync, one
     ``note_event`` per entity), otherwise rebuilds the software profile, the link index and the
     OpenCRQ read for every signal: seconds each on a large store, which no concurrency hides
     (#3139 reopen). Values stay fresh for :data:`READ_CACHE_SECONDS`, as in one session.
+
+    *store* (#4172) is a cache the caller keeps from one block to the next (the signal inbox, one
+    pass a minute): its values older than :data:`READ_CACHE_SECONDS` are dropped on entry, the
+    fresh ones serve this block too, so a large profile is not rebuilt every pass.
     """
-    token = _SHARED_READS.set({})
+    if store is None:
+        store = {}
+    else:
+        now = time.monotonic()
+        for key in [key for key, (at, _value) in store.items() if now - at >= READ_CACHE_SECONDS]:
+            del store[key]
+    token = _SHARED_READS.set(store)
     try:
         yield
     finally:
@@ -470,6 +483,8 @@ def _shareable(key: tuple[Any, ...], value: Any) -> bool:
         return bool(getattr(value, "loaded", True))
     if key[0] == "scenarios":
         return bool(getattr(value, "connected", True))
+    if key[0] in _SHAREABLE_REMOTE_READS:
+        return _read_ok(value)
     return True
 
 
@@ -560,6 +575,35 @@ async def prepare_system_reads(db: AsyncSession, organization_id: uuid.UUID) -> 
         await _session_cached(db, ("links", organization_id), lambda: _primary_assets(db, organization_id))
     except Exception:
         logger.warning("CTEM scope gate: reads not prepared for %s", organization_id, exc_info=True)
+
+
+async def prepare_shared_reads(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """#4172: the organization's software profile, link index and OpenCRQ reads, built again now; never raises.
+
+    Called inside :func:`shared_reads` by a bulk caller, so the seconds a large inventory costs are
+    spent outside any per-signal timeout: a signal inbox delivery bounded to a few seconds was
+    cancelled mid-build every pass, nothing was kept, and the next delivery built it again. Each
+    value is loaded afresh (never answered from the cache) and stamped with the time its load
+    started, so a caller that refreshes them before :data:`READ_CACHE_SECONDS` never sees them expire.
+    """
+    loads = (
+        (("profile", organization_id), partial(_profile, db, organization_id)),
+        (("links", organization_id), partial(_primary_assets, db, organization_id)),
+    )
+    for key, load in loads:
+        at = time.monotonic()
+        try:
+            _session_put(db, key, await load(), at)
+        except Exception:
+            logger.warning("CTEM scope gate: %s not prepared for %s", key[0], organization_id, exc_info=True)
+    at = time.monotonic()
+    try:
+        async with db.begin_nested():
+            fallback = await default_scenario_reader(db)
+        _session_put(db, ("fallback_reader",), fallback, at)
+        _session_put(db, ("scenarios", fallback), await read_scenarios(db, user_id=fallback), at)
+    except Exception:
+        logger.warning("CTEM scope gate: OpenCRQ reads not prepared for %s", organization_id, exc_info=True)
 
 
 async def _with_cve_software(

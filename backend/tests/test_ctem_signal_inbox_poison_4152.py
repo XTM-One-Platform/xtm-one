@@ -110,7 +110,11 @@ async def test_one_drain_pass_shares_the_gate_reads(monkeypatch: pytest.MonkeyPa
         shared.append(gate_store._SHARED_READS.get())
         return {"recorded": 0, "retried": 0, "dropped": 0, "coalesced": 0, "deferred": 0}
 
+    async def ready(_deadline: float) -> bool:
+        return True
+
     monkeypatch.setattr(inbox, "drain", drain)
+    monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
     await inbox.drain_within(1.0)
     assert shared and shared[0] is not None
     assert gate_store._SHARED_READS.get() is None

@@ -139,7 +139,10 @@ async def _signal_inbox(deadline: float) -> None:
     """#2570, #2584: the verified deliveries the webhook accepted, recorded."""
     from app.services import ctem_signal_inbox
 
-    drained = await ctem_signal_inbox.drain_within(deadline=deadline)
+    # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
+    drained = await ctem_pass_runs.track(
+        "signal_inbox", ctem_pass_runs.signal_inbox_settings(), ctem_signal_inbox.drain_within(deadline=deadline)
+    )
     if any(drained.values()):
         logger.info("CTEM signal inbox drained: %s", drained)
 
