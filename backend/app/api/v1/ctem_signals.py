@@ -1151,8 +1151,9 @@ async def redecide_openaev_asset_created(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if not body.dry_run:
-        await db.commit()
+    # Committed before the answer on both paths: the dry run has already rolled back, so its
+    # commit writes nothing; the apply path's writes are durable before the client reads them.
+    await db.commit()
     return result
 
 
