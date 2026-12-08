@@ -4,7 +4,7 @@
 // (an SBOM gets a glyph and its name); no fixed version says so; no asset
 // running the product says so; never a "type the version in the software".
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -52,19 +52,19 @@ describe("CaseRunningVersions (#1252)", () => {
     const rows = screen.getAllByTestId("ctem-case-running-version-row");
     expect(rows).toHaveLength(3);
     const below = rows.find((r) => within(r).queryByText("10.0.22621.2861"))!;
-    expect(within(below).getByText("Below the fixed version")).toBeInTheDocument();
+    expect(within(below).getByText("Below fix")).toBeInTheDocument();
     expect(within(below).getByText("Microsoft Intune")).toBeInTheDocument();
     expect(within(below).getByText("Microsoft Defender XDR")).toBeInTheDocument();
     const fixed = rows.find((r) => within(r).queryByText("10.0.22631.4317"))!;
     expect(within(fixed).getByText("SBOM")).toBeInTheDocument();
     const unknown = rows.find((r) => within(r).queryByText("Unknown"))!;
-    expect(within(unknown).getByText("Cannot be compared")).toBeInTheDocument();
+    expect(within(unknown).getByText("Not comparable")).toBeInTheDocument();
     expect(screen.queryByTestId("ctem-case-fixed-version-unknown")).toBeNull();
   });
 
   it("keeps the Status cell on one line beside the Sources column that takes the free width (#4188)", () => {
     draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
-    const status = screen.getByText("On the fixed version or later").closest("td")!;
+    const status = screen.getByText("Fixed or later").closest("td")!;
     // jsdom draws no layout: data-fill names each column's role, the lab render the proof (skill 13.an).
     expect(status).toHaveAttribute("data-fill", "fit");
     const sources = screen.getByRole("columnheader", { name: /Sources/ });
@@ -73,21 +73,12 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(within(sources.closest("table")!).getAllByTestId("ctem-case-running-version-row")[0].lastElementChild).toHaveAttribute("data-fill", "fill");
   });
 
-  it("cuts a long Status label to one capped line with its tooltip, so fr and es fit 1080 (UX r2 B1 on #4372)", () => {
-    // jsdom lays nothing out: the label's box reads narrower than its text, as a 5rem cap
-    // does in fr and es at 1080 (the lab render is the proof of the width, skill 13.an).
-    const scroll = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(120);
-    const client = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(80);
-    try {
-      draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
-      const label = screen.getByText("On the fixed version or later");
-      // The cut line is a TruncatedText: marked cut, so its tooltip names the label whole.
-      expect(label).toHaveAttribute("data-cut-text");
-      expect(label.closest("td")).toHaveAttribute("data-fill", "fit");
-    } finally {
-      scroll.mockRestore();
-      client.mockRestore();
-    }
+  it("shows every Status label whole, never cut to a shared prefix (UX r3 B1 on #4372)", () => {
+    draw({ productLabel: "Microsoft Windows", fixedVersion: "10.0.22631.4317", versions: WITH_FIX });
+    const labels = screen.getAllByTestId("ctem-case-version-status");
+    // A whole line, not a TruncatedText: no tooltip trigger, the label itself is the full text.
+    for (const label of labels) expect(label).not.toHaveAttribute("data-cut-text");
+    expect(labels.map((l) => l.textContent).sort()).toEqual(["Below fix", "Fixed or later", "Not comparable"]);
   });
 
   it("says no asset is below the fix at zero, never '0 assets'", () => {
@@ -114,7 +105,7 @@ describe("CaseRunningVersions (#1252)", () => {
     const { container } = draw({ productLabel: "Microsoft Windows", fixedVersion: null, versions: noFix });
     expect(screen.getByTestId("ctem-case-fixed-version-unknown")).toBeInTheDocument();
     expect(screen.queryByTestId("ctem-case-running-versions-against-fixed")).toBeNull();
-    expect(screen.queryByText("Below the fixed version")).toBeNull();
+    expect(screen.queryByText("Below fix")).toBeNull();
     expect(container.textContent).not.toMatch(/tech stack/i);
   });
 
@@ -182,7 +173,7 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(rows).toHaveLength(4);
     const macBelow = rows.find((r) => within(r).queryByText("macOS") && within(r).queryByText("36.0"))!;
     expect(within(macBelow).getByText("37.0")).toBeInTheDocument();
-    expect(within(macBelow).getByText("Below the fixed version")).toBeInTheDocument();
+    expect(within(macBelow).getByText("Below fix")).toBeInTheDocument();
     const against = screen.getByTestId("ctem-case-running-versions-against-fixed");
     expect(within(against).getByText("3 assets still below the fixed version of their platform")).toBeInTheDocument();
     expect(within(against).getByText("4 assets run the fixed version of their platform or later")).toBeInTheDocument();
@@ -211,7 +202,7 @@ describe("CaseRunningVersions (#1252)", () => {
     });
     expect(screen.queryByRole("columnheader", { name: /Fixed version/ })).toBeNull();
     const mac = screen.getAllByTestId("ctem-case-running-version-row").find((r) => within(r).queryByText("macOS"))!;
-    expect(within(mac).getByText("Fix not known for this platform")).toBeInTheDocument();
+    expect(within(mac).getByText("Fix not known")).toBeInTheDocument();
     expect(screen.getByTestId("ctem-case-fix-platform-unverified").textContent).toBe(
       "36.0 names no platform while the assets run several: an asset not below it is not read as fixed.",
     );
@@ -324,7 +315,7 @@ describe("CaseRunningVersions (#1252)", () => {
     expect(summary).toHaveTextContent("A conclusive validation read Fortinet FortiOS on 2 assets in 2 versions.");
     expect(summary).not.toHaveTextContent(/asset inventory/);
     expect(screen.queryByRole("columnheader", { name: /Status/ })).toBeNull();
-    expect(screen.queryByText("Below the fixed version")).toBeNull();
+    expect(screen.queryByText("Below fix")).toBeNull();
   });
 
   it("keeps the inventory summary when the inventory reads a version too", () => {

@@ -44,10 +44,12 @@ const SOURCE_GLYPHS: Record<string, { icon: IconName; label: string }> = {
   validation: { icon: "circle-check", label: "Validation" },
 };
 
+// Short labels, key word first, so the Status column shows each one whole in every language at 1080
+// with the Platform and Manifest columns, never cut to a common prefix (UX r3 B1 on #4372).
 const STATUS_LABEL: Record<NonNullable<CtemCaseRunningVersion["status"]>, string> = {
-  below_fixed: "Below the fixed version",
-  fixed: "On the fixed version or later",
-  not_comparable: "Cannot be compared",
+  below_fixed: "Below fix",
+  fixed: "Fixed or later",
+  not_comparable: "Not comparable",
   // Outside every vulnerable range of the case's advisories (#4360).
   not_affected: "Not affected",
 };
@@ -208,15 +210,13 @@ export function CaseRunningVersions({
           {
             key: "status",
             header: "Status",
-            // A platform with no known fix reads so, never "Cannot be compared" alone (#1572). One line, cut with its
-            // tooltip as in CaseAffectedAssets, so fr and es fit 1080 with the Platform and Manifest columns (UX r2 B1 on #4372;
-            // 5rem measured at 1080: 7rem left the table 803 / 796 px in fr and 816 / 796 in es).
+            // A platform with no known fix reads so, never "Not comparable" alone (#1572). One whole line, never cut:
+            // a cap cut opposite statuses to one prefix in ja (UX r3 B1 on #4372); the short labels fit 1080 instead.
             cell: (r: CtemCaseRunningVersion) =>
               !r.status ? null : (
-                <TruncatedText
-                  text={r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM ? t_i18n("Fix not known for this platform") : t_i18n(STATUS_LABEL[r.status])}
-                  className="max-w-[5rem]"
-                />
+                <span className="whitespace-nowrap" data-testid="ctem-case-version-status">
+                  {r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM ? t_i18n("Fix not known") : t_i18n(STATUS_LABEL[r.status])}
+                </span>
               ),
             sortValue: (r: CtemCaseRunningVersion) => (r.status ? STATUS_RANK[r.status] : 9),
             csv: (r: CtemCaseRunningVersion) => r.status ?? "",
