@@ -699,6 +699,8 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 stop_reason=getattr(run, "stop_reason", None) if reason == "completed" else None,
                 # A run failed on a deadline lost to restarts after it worked (#3378).
                 lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
+                # The resumes and calls of its earlier attempts, whatever ended it (#4228).
+                prior_work=(assignment_run_resume.prior_work(context) if reason == "failed" else None),
                 # A delegated run cancelled after its task had worked (#3574).
                 cancelled_after_work=(
                     assignment_run_resume.cancelled_after_work_of(context) if reason == "cancelled" else None
@@ -842,11 +844,16 @@ def _loop_timeout_error(
     max_iterations: int,
     *,
     deadline_cut: bool,
+    trigger_context: dict[str, Any] | None = None,
+    deadline_at: datetime | None = None,
 ) -> TimeoutError:
     """What a ``TimeoutError`` around the agent loop is recorded as.
 
     The deadline's (:class:`DeadlineCutTimeoutError`) when the ``wait_for``
-    fired on a bound the deadline cut; the run's own
+    fired on a bound the deadline cut; :class:`DeadlineLostToRestartsError`
+    when that run worked in attempts before worker restarts (*trigger_context*
+    names its resumes or a hand-back), so it is marked lost to restarts and
+    queued once more (#4228); the run's own
     (:class:`AssignmentTimeoutError`) when it fired on the run's budget; a
     plain ``TimeoutError`` for a timeout raised before the bound elapsed (a
     setup call), which did not stop the run on its timeout.
@@ -856,6 +863,9 @@ def _loop_timeout_error(
     )
     bound_fired = run_timeout is not None and elapsed_seconds >= run_timeout
     if deadline_cut and bound_fired:
+        _lost = assignment_run_resume.deadline_lost_to_restarts_message(trigger_context, deadline_at)
+        if _lost:
+            return DeadlineLostToRestartsError(_lost)
         return DeadlineCutTimeoutError(
             f"{message}: what its deadline left of its {int(budget or 0)}s budget"
         )
@@ -9156,6 +9166,8 @@ async def execute_assignment_run(
                     time.monotonic() - _loop_started,
                     effective_max_iterations,
                     deadline_cut=deadline_cut,
+                    trigger_context=run.trigger_context,
+                    deadline_at=deadline_at,
                 ) from None
             except HumanInputRequestedError as hitl:
                 end_trace(wf_trace_ctx, output="Paused for human input")

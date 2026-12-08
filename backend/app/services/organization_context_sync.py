@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -412,13 +413,17 @@ def recheck_warning(rechecked: Any) -> str | None:
     return f"Held signals not decided again: {error}"[:500] if error else None
 
 
-async def _recheck_held_signals(db: AsyncSession) -> dict[str, int] | dict[str, str]:
+async def _recheck_held_signals(db: AsyncSession) -> dict[str, Any]:
     """#1591 S3: decide again the watchlist signals held for scope; never fails the sync.
 
     #2629: in batches of :data:`RECHECK_SYNC_BATCH`, each in its own savepoint, so one
     statement fits the database's statement timeout; a batch that times out is rolled back
     alone and taken again at half the size, down to :data:`RECHECK_MIN_BATCH`. The recheck is
     idempotent (a decided signal moves past *since*), so what one run leaves the next one takes.
+
+    #4206: a run that stops on :data:`RECHECK_MAX_ROUNDS` with signals left answers
+    ``truncated: true`` and ``remaining`` (one count with the same filter); :func:`run_sync`
+    then leaves ``held_recheck_pending`` so the next run keeps draining.
 
     #2781: the OpenCTI reads of a batch are taken before its savepoint opens
     (:func:`ctem_scope_gate_store.prefetch_held`), never inside it: they release the
@@ -437,8 +442,9 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, int] | dict[str, 
         logger.warning("CTEM held signals not decided again after the sync", exc_info=True)
         return {"error": format_exception_message(exc)[:300]}
     since = datetime.now(UTC)
-    counts: dict[str, int] = {}
+    counts: dict[str, Any] = {}
     batch = RECHECK_SYNC_BATCH
+    ended_short = False
     for _ in range(RECHECK_MAX_ROUNDS):
         try:
             await ctem_scope_gate_store.prefetch_held(db, organization_id=primary.id, since=since, batch=batch)
@@ -456,8 +462,62 @@ async def _recheck_held_signals(db: AsyncSession) -> dict[str, int] | dict[str, 
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
         if sum(decided.values()) < batch:
+            ended_short = True
             break
+    if not ended_short:
+        # #4206: the round cap is not completion: say the backlog was cut and how much is left.
+        await _mark_truncated(
+            db, counts, lambda: ctem_scope_gate_store.count_held(db, organization_id=primary.id, since=since)
+        )
     return counts
+
+
+async def _mark_truncated(db: AsyncSession, counts: dict[str, Any], count: Callable[[], Awaitable[int]]) -> None:
+    """#4206: a recheck that hit :data:`RECHECK_MAX_ROUNDS` says so, with what is left when one count can read it.
+
+    The count runs in a savepoint of its own: a failure (a statement timeout) leaves the caller's
+    transaction usable and the result without ``remaining``, still ``truncated``.
+    """
+    try:
+        async with db.begin_nested():
+            remaining = await count()
+    except Exception:
+        logger.info("CTEM recheck: the signals left after the round cap were not counted", exc_info=True)
+        counts["truncated"] = True
+        return
+    if remaining > 0:  # the last full batch was exactly the backlog: nothing left, nothing to say
+        counts["truncated"] = True
+        counts["remaining"] = remaining
+
+
+def recheck_truncated(rechecked: Any) -> bool:
+    """#4206: whether a recheck result (held or source) stopped on the round cap with signals left."""
+    return isinstance(rechecked, dict) and bool(rechecked.get("truncated"))
+
+
+def note_recheck_left(result: dict[str, Any], rechecked: Any) -> None:
+    """#4206: the signals a capped recheck left for the next run, summed on the result for the Syncs page."""
+    if not recheck_truncated(rechecked):
+        return
+    result["recheck_truncated"] = True
+    remaining = rechecked.get("remaining")
+    if isinstance(remaining, int):
+        result["recheck_remaining"] = int(result.get("recheck_remaining") or 0) + remaining
+
+
+def record_source_recheck(result: dict[str, Any], unmatched: dict[str, Any]) -> None:
+    """#3509, #4206: the source recheck of an assets run written on its *result*.
+
+    A failed recheck (#3509) or one cut by the round cap (#4206) leaves ``source_recheck_pending``,
+    so every following run keeps draining until one ends short; a complete one leaves nothing owed.
+    """
+    if unmatched:
+        result["ctem_source_rechecked"] = unmatched
+    if unmatched.get("error"):
+        result["source_recheck_pending"] = True
+    elif recheck_truncated(unmatched):
+        result["source_recheck_pending"] = True
+        note_recheck_left(result, unmatched)
 
 
 def source_recheck_due(result: dict[str, Any], previous: dict[str, Any]) -> bool:
@@ -474,9 +534,14 @@ def source_recheck_due(result: dict[str, Any], previous: dict[str, Any]) -> bool
 
 
 def keep_source_recheck_owed(section: str | None, result: dict[str, Any], previous: dict[str, Any]) -> None:
-    """#3509: mark *result* as still owing the source recheck when this run could not complete it."""
+    """#3509: mark *result* as still owing the source recheck when this run could not complete it.
+
+    #4206: a held-signal recheck the previous run left on the round cap stays owed as well.
+    """
     if section == "assets" and source_recheck_due(result, previous):
         result["source_recheck_pending"] = True
+    if previous.get("held_recheck_pending"):
+        result["held_recheck_pending"] = True
 
 
 async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, Any]:
@@ -486,10 +551,11 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
     so a statement timeout or a database error rolls back the batch alone and never the asset rows
     the sync wrote in the same transaction; a timed-out batch is taken again at half the size, down
     to :data:`RECHECK_MIN_BATCH`. At most :data:`RECHECK_MAX_ROUNDS` per run (the recheck is
-    idempotent: the rest waits for the next run). The primary organization is read in a savepoint
-    of its own too, so a failed lookup leaves the caller's transaction usable. The sync's pending
-    writes are flushed first, outside any savepoint: a failure there is the asset import's own
-    and fails the sync, never a recheck warning.
+    idempotent: the rest waits for the next run; #4206: such a run answers ``truncated: true`` and
+    ``remaining``, and :func:`run_sync` leaves ``source_recheck_pending`` so the next run is owed).
+    The primary organization is read in a savepoint of its own too, so a failed lookup leaves the
+    caller's transaction usable. The sync's pending writes are flushed first, outside any savepoint:
+    a failure there is the asset import's own and fails the sync, never a recheck warning.
     """
     from app.core.utils import is_statement_timeout
     from app.services import ctem_scope_gate_store
@@ -507,8 +573,9 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
     if primary is None:
         return {}
     since = datetime.now(UTC)
-    counts: dict[str, int] = {}
+    counts: dict[str, Any] = {}
     batch = RECHECK_SYNC_BATCH
+    ended_short = False
     for _ in range(RECHECK_MAX_ROUNDS):
         try:
             async with db.begin_nested():
@@ -525,7 +592,17 @@ async def _recheck_source_unmatched(db: AsyncSession, source: str) -> dict[str, 
         for state, count in decided.items():
             counts[state] = counts.get(state, 0) + count
         if sum(decided.values()) < batch:
+            ended_short = True
             break
+    if not ended_short:
+        # #4206: the round cap is not completion: the run says so and run_sync keeps the recheck owed.
+        await _mark_truncated(
+            db,
+            counts,
+            lambda: ctem_scope_gate_store.count_source_unmatched(
+                db, organization_id=primary.id, source=source, since=since
+            ),
+        )
     return counts
 
 
@@ -606,23 +683,31 @@ async def run_sync(db: AsyncSession, sync: OrganizationContextSync, *, trigger: 
         if not plan.error and plan.software:
             # An endpoint source (#1251): the software follows its devices even when no device row changed.
             result["software_changed"] = await imp.store_endpoint_software(db, plan, user_id=owner.id)
-        if not plan.error and (_links_changed(result.get("links")) or result.get("software_changed")):
+        if not plan.error and (
+            _links_changed(result.get("links"))
+            or result.get("software_changed")
+            or previous.get("held_recheck_pending")
+        ):
             # #1591 S3: a link or a device's software changed: the watchlist signals held for scope are decided again.
+            # #4206: a run whose held recheck stopped on the round cap owes the rest to the next run.
             result["ctem_rechecked"] = await _recheck_held_signals(db)
             warning = recheck_warning(result["ctem_rechecked"])
             if warning:
                 result["warning"] = warning
+            if recheck_truncated(result["ctem_rechecked"]):
+                result["held_recheck_pending"] = True
+                note_recheck_left(result, result["ctem_rechecked"])
+            elif warning and previous.get("held_recheck_pending"):
+                result["held_recheck_pending"] = True  # a failed recheck never clears what an earlier cap owed
+        elif plan.error and previous.get("held_recheck_pending"):
+            result["held_recheck_pending"] = True
         if plan.on_records and sync.section == "assets" and source_recheck_due(result, previous):
             if plan.error:
                 # #3509: a provider failure keeps the recheck owed by an earlier write for the next run.
                 result["source_recheck_pending"] = True
             else:
                 # #3509: the unmatched signals this source recorded before its assets reached the inventory.
-                unmatched = await _recheck_source_unmatched(db, str(sync.source or ""))
-                if unmatched:
-                    result["ctem_source_rechecked"] = unmatched
-                if unmatched.get("error"):
-                    result["source_recheck_pending"] = True
+                record_source_recheck(result, await _recheck_source_unmatched(db, str(sync.source or "")))
         if plan.software_rows:
             result["software_rows"] = plan.software_rows
         if plan.software_error:

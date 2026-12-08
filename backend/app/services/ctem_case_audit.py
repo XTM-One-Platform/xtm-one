@@ -93,6 +93,8 @@ KIND_PHASE: dict[str, str] = {
     "validation_window": STAGE_VALIDATION,
     "retest_requested": STAGE_VALIDATION,
     "issue_closed": STAGE_VALIDATION,
+    # The source said fixed while the code still pins the vulnerable version (#4207).
+    "source_contradiction": STAGE_VALIDATION,
     "treatment_plan": STAGE_REMEDIATION,
     # The expected loss risk quantification read, before, planned and after the fix (#3068).
     "risk": STAGE_REMEDIATION,

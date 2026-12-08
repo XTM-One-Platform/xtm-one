@@ -79,6 +79,7 @@ def _github_read(repos: list[dict[str, Any]], filters: dict[str, Any]) -> code.C
             {"organizations": ["acme"], "skip_dependencies": "true", **filters},
             limit=100,
             client=client,
+            now=NOW,
         )
     )
 
@@ -156,7 +157,9 @@ def test_an_archived_repository_never_imported_is_not_added() -> None:
 
 
 def test_the_next_sync_of_an_archived_record_is_unchanged_no_flapping() -> None:
-    stored = {("github", str(LIVE["id"])): _stored(code.github_repo_row(ARCHIVED))}
+    # #4210: the stored row carries the observation of a run of the same day.
+    seen = code.observation_date(NOW)
+    stored = {("github", str(LIVE["id"])): _stored(code.github_repo_row(ARCHIVED, observed_at=seen))}
     plan = _plan(_read_result(_github_read([ARCHIVED], {})), stored, remove_gone=True, sync_id="s1")
     assert plan.writes == [] and plan.unchanged == [NAME]
 

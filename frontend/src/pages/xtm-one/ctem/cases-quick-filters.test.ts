@@ -9,6 +9,7 @@ import { readTableState, writeTableState } from "@/lib/data-table-state";
 import {
   CASE_QUICK_FILTER_LABEL,
   CASE_TOGGLES_PARAM,
+  CASES_DEFAULT_SORT,
   CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
@@ -133,6 +134,41 @@ describe("cases quick filters (#1503)", () => {
     expect(writeCaseToggles(["overdue", "mine"])).toBe("mine,overdue");
     expect(readCaseToggles("overdue,nope,mine")).toEqual(["mine", "overdue"]);
     expect(readCaseToggles(null)).toEqual([]);
+  });
+});
+
+describe("the list's default sort (#4192)", () => {
+  const DEFAULTS = { sort: CASES_DEFAULT_SORT, pageSize: 25 };
+
+  it("is Last change, newest first, with no sort in the URL", () => {
+    expect(CASES_DEFAULT_SORT).toEqual({ key: "last_change", direction: "desc" });
+    expect(readTableState(new URLSearchParams("state=open"), CASES_TABLE_URL_KEY, DEFAULTS).sort).toEqual({
+      key: "last_change",
+      direction: "desc",
+    });
+  });
+
+  it("writes no c_sort for the default, so a saved view never pins it", () => {
+    const written = writeTableState(
+      new URLSearchParams(),
+      CASES_TABLE_URL_KEY,
+      { search: "", sort: { key: "last_change", direction: "desc" }, page: 0, pageSize: 25, filters: {} },
+      DEFAULTS,
+    );
+    expect(written.get(`${CASES_TABLE_URL_KEY}sort`)).toBeNull();
+  });
+
+  it("keeps a sort the user picked: Priority critical first, Last change ascending", () => {
+    const priority = writeTableState(
+      new URLSearchParams(),
+      CASES_TABLE_URL_KEY,
+      { search: "", sort: { key: "priority", direction: "desc" }, page: 0, pageSize: 25, filters: {} },
+      DEFAULTS,
+    );
+    expect(priority.get(`${CASES_TABLE_URL_KEY}sort`)).toBe("priority:desc");
+    expect(readTableState(priority, CASES_TABLE_URL_KEY, DEFAULTS).sort).toEqual({ key: "priority", direction: "desc" });
+    const ascending = readTableState(new URLSearchParams(`${CASES_TABLE_URL_KEY}sort=last_change:asc`), CASES_TABLE_URL_KEY, DEFAULTS);
+    expect(ascending.sort).toEqual({ key: "last_change", direction: "asc" });
   });
 });
 

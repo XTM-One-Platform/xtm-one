@@ -1077,10 +1077,15 @@ then the existing AI assessment and facts grid unchanged.
   `xl` and offered in Columns: Primary assets, Assets, KEV, In state. At 1728
   every column shows.
 - **Sort (round 2 B3)**: Priority, Fix, Issues, Primary assets, Assets, KEV,
-  Owner, Due and In state are sortable. Default: Priority descending, then
-  Due ascending (the most urgent case on top), `?sort=priority&dir=desc` in
-  the URL; a click on the active column flips the direction, another column
-  takes over the sort.
+  Owner, Due, Last change and In state are sortable. Default (#4192, replaces
+  the Priority default of #1503): Last change descending (`updated_at ??
+  state_since`, the case that just moved on top), over every row the filters
+  keep, so every page and the CSV export follow it; `CASES_DEFAULT_SORT` in
+  `ctem/cases-quick-filters.ts`. The default writes no `c_sort`, so a saved
+  view or a link made under the former default opens on the new one; a sort
+  the user picked is kept in the URL (`?c_sort=priority:desc`). Priority,
+  critical first, is one click away; a click on the active column flips the
+  direction, another column takes over the sort.
 - **Saved views (#1176)**: a "Views" pill beside Group by. Its panel lists the
   views saved in this browser (`localStorage` key `xtm.ctem-cases.views`, 20 at
   most, the oldest dropped) and saves the list as shown under a name: the state
@@ -1145,7 +1150,7 @@ then the existing AI assessment and facts grid unchanged.
 
 ### 7.2bis Attention score and its points (#1176)
 
-The list's default sort, its "Act on this first" band and the case page's
+The list's former default sort (until #1503), its "Act on this first" band and the case page's
 "Why this case needs attention now" read one explained score
 (`frontend/src/pages/xtm-one/ctem/case-attention.ts`): the points of each
 reason are added, and each reason is named in the why line. A reason whose
@@ -1615,6 +1620,7 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 
 - **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (catch-up first since #4049, then profile recheck, sweep, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync. Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
 - **In the worker process, off the web event loop (#4191).** The SAQ worker runs the passes' loop and the due organization syncs (`services/background_role.py`, `run_worker_loops`) and renews the Redis key `xtm:background-work:worker` (every 10 s, 30 s TTL, cleared at its stop). A web process (`main.py`'s task, the scheduler tick's sync step) skips its cycle while that key lives and runs it as before without a live worker, with Redis unreadable or with `BACKGROUND_WORK_IN_WORKER=false`, so the profile builds and inventory writes no longer block the loop that serves HTTP.
+- **The hydrated profile, built once per state of the records (#4191 slice 3).** `organization_context.hydrated_profile` keeps its build (every asset record and group validated) per saved version, list cap (`whole`), stored `pir_names` and a records fingerprint: count, sum of `row_version` and newest `updated_at` of the records and of the groups, two aggregate reads. Any record or group write moves the fingerprint and the next read builds again; the PIR overlay is applied on every read to a copy. At most `_HYDRATED_MAX` (4) builds per process. The chat turn's summary (`organization_context_injection`), the exclusion reads of `ctem_signal_sources` and the case list's primary asset names read the version through `cached_profile` (parsed once per saved version), never `parse_profile` per call.
 - **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. Without Redis the cycle runs (every pass is idempotent).
 - **A deadline per pass.** Each pass gets `PASS_BUDGET_SECONDS` (20 s) as a `time.monotonic()` deadline. The batch loops read it before every row (`ctem_scope_gate_store._decide_again`, `ctem_signal_inbox.drain`, `ctem_case_loop.open_waiting`): past it they stop, commit what was done and leave the rest (the inbox gives the attempt of an unreached row back and counts it `deferred`). A pass still running past the deadline and `PASS_GRACE_SECONDS` is cancelled, its open transaction rolled back, and the next pass runs.
 - **A cancelled case sweep keeps no slot (#4049).** The case sweep takes its cadence slot `ctem:cases:sweep` (`SET NX EX sweep_seconds()`, hourly) before any work; it runs `catch_up()` first, in its own session, so a recheck and sweep that spend the budget on a large backlog never starve it. A sweep cancelled past its budget or failing gives the slot back (`ctem_case_loop.release_sweep_slot`, a `DEL`), so the next cycle (60 s later) runs it again; only a completed sweep holds the slot for the cadence (`SLOT_RELEASING_PASSES`). Every other pass keeps its slot on a cancellation and resumes at its next due run.

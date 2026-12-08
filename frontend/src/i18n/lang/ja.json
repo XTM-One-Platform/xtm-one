@@ -18461,6 +18461,8 @@
   "Run all syncs": "すべての同期を実行",
   "The sync ran and failed": "同期は実行されましたが失敗しました",
   "The sync ran with a warning": "同期は実行されましたが警告があります",
+  "Signals left for the next run": "次回の実行に残るシグナルがあります",
+  "{count, plural, one {# signal left for the next run} other {# signals left for the next run}}": "{count, plural, other {次回の実行に残るシグナル: # 件}}",
   "The sync was not saved. Try again in a moment.": "同期は保存されていません。しばらくしてからもう一度お試しください。",
   "The time the run starts, in the time zone below.": "実行を開始する時刻 (下のタイムゾーン) です。",
   "This import runs again on the schedule below, with the same filters and the same choice for the rows that left.": "このインポートは、同じフィルターと、なくなった行に対する同じ選択で、下のスケジュールに従って再実行されます。",

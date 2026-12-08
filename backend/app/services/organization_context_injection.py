@@ -210,17 +210,18 @@ def render_summary(
     from app.services.organization_context import (
         CONTRACT_FIELDS,
         brief_notice_instruction,
+        cached_profile,
         identity_only,
         missing_fields,
         missing_for_run,
-        parse_profile,
         rate_notice,
     )
 
     if row is None:
         return ""
     identity = identity_only()
-    profile = parse_profile(row.profile)
+    # Parsed once per saved version on this worker (#4191 S3): every chat turn reads this block.
+    profile = cached_profile(row)
     facts: dict[str, Any] = {}
     if profile.name:
         facts["name"] = _short(profile.name, 120)
@@ -346,7 +347,7 @@ async def _inventory_sizes(db: AsyncSession, row: Any) -> dict[str, int] | None:
     import contextlib
     import uuid
 
-    from app.services.organization_context import identity_only, parse_profile
+    from app.services.organization_context import cached_profile, identity_only
     from app.services.organization_inventory_query import inventory_sizes
 
     organization_id = getattr(row, "organization_id", None)
@@ -354,7 +355,7 @@ async def _inventory_sizes(db: AsyncSession, row: Any) -> dict[str, int] | None:
         return None
     sizes = await inventory_sizes(db, organization_id)
     with contextlib.suppress(ValueError):  # an unreadable profile: the inventory counts alone
-        sizes["profile_primary_assets"] = len(parse_profile(getattr(row, "profile", None)).primary_assets)
+        sizes["profile_primary_assets"] = len(cached_profile(row).primary_assets)
     return sizes
 
 

@@ -105,6 +105,12 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     as the resync carries them (``ctem_signal_listeners.finding_meta``): the scope gate then
     resolves the signal on its host, IP and assets. Verified ``finding_created`` deliveries
     only; a delivery that already carries them is left as is. Never raises; ``True`` when written.
+
+    #4211: OpenAEV's message is a generic event line (``[finding] Cve created``), so once the
+    finding is read the label is always composed from it as the resync composes it
+    (``finding_label``: the value on its assets, a credential by its type alone); OpenAEV's
+    line is kept as ``openaev_message`` for the evidence. A finding that cannot be read keeps a
+    label that names its id, so two unread findings never share one label.
     """
     from urllib.parse import quote
 
@@ -122,17 +128,29 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
         body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
     except Exception:
         logger.warning("OpenAEV finding %s not read for its host and assets", finding_id, exc_info=True)
-        return False
+        body = None
     finding = parse_finding(body) if isinstance(body, dict) else None
-    if finding is None:
-        return False
-    facts = finding_meta(finding)
-    if not facts:
+    facts = finding_meta(finding) if finding is not None else {}
+    if finding is None or not facts:
+        meta["message"] = unread_finding_label(meta.get("message"), finding_id)
         return False
     meta.update(facts)
-    if not str(meta.get("message") or "").strip():
-        meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels)
+    original = str(meta.get("message") or "").strip()
+    if original:
+        meta["openaev_message"] = original
+    meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels)
     return True
+
+
+def unread_finding_label(message: Any, finding_id: str) -> str:
+    """#4211: the label of a finding that was not read (pure): OpenAEV's line with the finding id.
+
+    ``Finding <id>`` when the delivery carried no line; the id is not added twice.
+    """
+    text = str(message or "").strip()
+    if not text:
+        return f"Finding {finding_id}"
+    return text if finding_id in text else f"{text} ({finding_id})"
 
 
 #: #3509: the OpenAEV endpoint fields an ``asset_created`` delivery carries as its identity keys.
