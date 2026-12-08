@@ -228,7 +228,13 @@ async def record(
                 )
             ) or bool(recorded)
     if provider == "openaev":
-        await ctem_openaev_events.note_event(event_key, payload, verified=verified)
+        await ctem_openaev_events.note_event(
+            event_key,
+            payload,
+            verified=verified,
+            # #4301: read for the scenario of a finished simulation.
+            integration_id=str(integration_id) if integration_id else None,
+        )
     return bool(recorded)
 
 

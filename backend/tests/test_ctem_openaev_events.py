@@ -272,7 +272,7 @@ class _Db:
 async def test_route_raises_one_event_per_waiting_case(monkeypatch: pytest.MonkeyPatch) -> None:
     waiting = _case(validations=[{"provider": "openaev", "ref": "sim-1"}])
 
-    async def _matching(_db: Any, resource_id: str) -> list[Any]:
+    async def _matching(_db: Any, resource_id: str, _scenario: Any = None) -> list[Any]:
         return [waiting] if resource_id == "sim-1" else []
 
     monkeypatch.setattr(aev, "matching_cases", _matching)
@@ -350,7 +350,7 @@ async def test_route_names_the_live_demo_copies_it_moved(monkeypatch: pytest.Mon
     copy.demo = True
     prod = _case(validations=[{"provider": "openaev", "ref": "sim-1"}])
 
-    async def _matching(_db: Any, _resource_id: str) -> list[Any]:
+    async def _matching(_db: Any, _resource_id: str, _scenario: Any = None) -> list[Any]:
         return [copy, prod]
 
     monkeypatch.setattr(aev, "matching_cases", _matching)

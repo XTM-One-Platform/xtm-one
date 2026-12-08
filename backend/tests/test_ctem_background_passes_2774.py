@@ -61,6 +61,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "attack surface",
         "wiz findings",
         "evidence health",
+        "exposure rescan plans",
         "inventory evaluation",
         "dependabot deleted alerts",
         "ticketing sync",

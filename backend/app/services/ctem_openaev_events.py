@@ -513,14 +513,20 @@ async def release_occurrence(claim: str | None) -> None:
         logger.warning("OpenAEV occurrence claim %s not released", claim, exc_info=True)
 
 
-def references(case: CtemCase, issues: list[CtemCaseIssue], resource_id: str) -> bool:
-    """Whether *case* waits on the OpenAEV object *resource_id* (a validation reference or a member)."""
+def references(case: CtemCase, issues: list[CtemCaseIssue], resource_id: str, scenario_id: str | None = None) -> bool:
+    """Whether *case* waits on the OpenAEV object *resource_id* (a validation reference or a member).
+
+    *scenario_id* (#4301): the scenario of a finished simulation; a ``scenario:<id>`` reference
+    matches every simulation of that scenario (a recurring scan gets a new simulation id each run).
+    """
     if not resource_id:
         return False
+    scenario = f"scenario:{scenario_id}" if scenario_id else None
     for entry in case.validations or []:
         if not isinstance(entry, Mapping) or str(entry.get("provider") or "").lower() != PROVIDER:
             continue
-        if resource_id in str(entry.get("ref") or ""):
+        ref = str(entry.get("ref") or "")
+        if resource_id in ref or (scenario is not None and ref == scenario):
             return True
     return any(i.source == PROVIDER and i.external_id == resource_id for i in issues)
 
@@ -532,8 +538,8 @@ def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
     return f"ctem-case-{digest}"
 
 
-async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
-    """The cases that wait on *resource_id*, newest first."""
+async def matching_cases(db: AsyncSession, resource_id: str, scenario_id: str | None = None) -> list[CtemCase]:
+    """The cases that wait on *resource_id* (or on *scenario_id*, the scenario it ran), newest first."""
     cases = (
         (
             await db.execute(
@@ -566,7 +572,26 @@ async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
     by_case: dict[Any, list[CtemCaseIssue]] = {}
     for member in members:
         by_case.setdefault(member.case_id, []).append(member)
-    return [c for c in cases if references(c, by_case.get(c.id, []), resource_id)]
+    return [c for c in cases if references(c, by_case.get(c.id, []), resource_id, scenario_id)]
+
+
+async def simulation_scenario(integration_id: str | None, simulation_id: str) -> str | None:
+    """The scenario a simulation (exercise) belongs to (#4301), ``None`` when unread. Never raises."""
+    if not integration_id or not simulation_id:
+        return None
+    from urllib.parse import quote
+
+    try:
+        body = await _read_object(integration_id, f"/api/exercises/{quote(simulation_id, safe='')}")
+    except Exception:
+        logger.warning("OpenAEV simulation %s not read for its scenario", simulation_id, exc_info=True)
+        return None
+    if not isinstance(body, dict):
+        return None
+    scenario = body.get("exercise_scenario")
+    if isinstance(scenario, Mapping):
+        scenario = scenario.get("scenario_id")
+    return str(scenario).strip() or None if scenario else None
 
 
 async def route(
@@ -576,11 +601,14 @@ async def route(
     *,
     now: datetime | None = None,
     demo_ids: set[str] | None = None,
+    integration_id: str | None = None,
 ) -> list[tuple[str, dict[str, Any], str]]:
     """Write the history entries of a delivery; the platform events to raise after the commit.
 
     ``demo_ids`` collects the ids of the live demo copies (#3528) the delivery moved: their
-    frames go to administrators alone, as the copies themselves.
+    frames go to administrators alone, as the copies themselves. ``integration_id`` (#4301):
+    the delivering OpenAEV integration, read for the scenario of a finished simulation so the
+    cases planned on that scenario (``scenario:<id>``) move on each of its runs.
     """
     from app.services.ctem_case_loop import case_data
     from app.services.ctem_cases import SYSTEM_ACTOR
@@ -596,7 +624,8 @@ async def route(
     # #3620: the window its launch declared, so the listener closes what it opened.
     window = await read_window(resource_id) if event == "simulation_finished" else None
     closed = finish_data(window, now) if window else {}
-    for case in await matching_cases(db, resource_id):
+    scenario_id = await simulation_scenario(integration_id, resource_id) if event == "simulation_finished" else None
+    for case in await matching_cases(db, resource_id, scenario_id):
         if demo_ids is not None and getattr(case, "demo", False):
             demo_ids.add(str(case.id))
         db.add(
@@ -614,6 +643,7 @@ async def route(
             "event": event,
             "resource_type": facts.get("resource_type"),
             "resource_id": resource_id,
+            "scenario_id": scenario_id,
             "platform_url": facts.get("platform_url"),
         }
         data = {**case_data(case), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
@@ -649,7 +679,9 @@ def case_frames(
     return frames
 
 
-async def note_event(event: str, payload: Mapping[str, Any], *, verified: bool) -> int:
+async def note_event(
+    event: str, payload: Mapping[str, Any], *, verified: bool, integration_id: str | None = None
+) -> int:
     """Move the cases an OpenAEV delivery is about; never raises. How many case events were raised.
 
     XTM One mode only, and only for a delivery verified against the
@@ -667,7 +699,7 @@ async def note_event(event: str, payload: Mapping[str, Any], *, verified: bool) 
         now = datetime.now(UTC)
         demo_ids: set[str] = set()
         async with async_session() as db:
-            pending = await route(db, event, payload, now=now, demo_ids=demo_ids)
+            pending = await route(db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id)
             if not pending:
                 return 0
             await db.commit()
