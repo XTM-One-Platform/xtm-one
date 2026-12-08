@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.ctem_case_versions import PACKAGE_ID as _PACKAGE_ID
 from app.services.ctem_case_versions import PUBLISHER_SUFFIXES
 
 #: The attribute types an X.500 subject of a code signing certificate carries.
@@ -41,8 +42,6 @@ _DN_PART = re.compile(
 )
 _DN_START = re.compile(rf"^\s*(?:{_DN_ATTRS})\s*=", re.IGNORECASE)
 _GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
-#: A package identity name: dotted segments, no space (``Microsoft.MicrosoftEdge.Stable``).
-_PACKAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
 #: The words of a CamelCase segment: ``NVIDIAControlPanel`` -> NVIDIA, Control, Panel; a number stays
 #: with the word before it (``VP9VideoExtensions`` -> VP9, Video, Extensions).
 _WORDS = re.compile(r"[A-Z]+\d*(?=[A-Z][a-z])|[A-Z]?[a-z]+\d*|[A-Z]+\d*|\d+")
