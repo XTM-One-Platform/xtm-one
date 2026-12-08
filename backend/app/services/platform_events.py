@@ -1060,8 +1060,13 @@ def run_data(
     lost_to_restarts: Mapping[str, Any] | None = None,
     cancelled_after_work: Mapping[str, Any] | None = None,
     cancelled_completed_calls: int | None = None,
+    prior_work: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
+
+    *prior_work*: ``(resumes, completed calls)`` of a failed run's earlier attempts, read off its
+    record whatever its cause (#4228): ``resumes`` says them, and ``partial`` is true when calls
+    completed, so a run cut after three restarts never reads ``resumes: 0``.
 
     *lost_to_restarts*: a failed run whose deadline was reached after worker restarts, once it had
     worked (#3378): ``{"resumes": N, "completed_calls": N}``. The event then says ``lost_to_restarts``
@@ -1088,6 +1093,10 @@ def run_data(
         completed_calls = max(int(worked.get("completed_calls") or 0), cancelled_calls)
     else:
         completed_calls = cancelled_calls
+    prior_resumes, prior_calls = prior_work if prior_work is not None else (0, 0)
+    prior_resumes, prior_calls = max(0, int(prior_resumes or 0)), max(0, int(prior_calls or 0))
+    completed_calls = max(completed_calls, prior_calls)
+    resumes = max(int(lost.get("resumes") or 0) if lost is not None else 0, prior_resumes)
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
     participants.discard(None)
     return {
@@ -1105,9 +1114,13 @@ def run_data(
         # a listener never has to know the list of unfinished stop reasons. A
         # run failed on a deadline lost to restarts after it worked too (#3378).
         # A cancelled run that had worked (#3574) or completed calls (#3568) too.
-        "partial": bool(stop_reason) or lost is not None or worked is not None or cancelled_calls > 0,
+        "partial": bool(stop_reason)
+        or lost is not None
+        or worked is not None
+        or cancelled_calls > 0
+        or prior_calls > 0,
         "lost_to_restarts": lost is not None,
-        "resumes": int(lost.get("resumes") or 0) if lost is not None else 0,
+        "resumes": resumes,
         "completed_calls": completed_calls,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",

@@ -438,6 +438,7 @@ class AssignmentAdapter(OrchestrationAdapter):
 
         from app.services.orchestration_adapters.sub_agent import (
             _end_hand_back,
+            _give_hand_back_gap_back,
             _give_stop_gap_back,
             _raise_attempt_bound,
             _stop_gap_since,
@@ -457,9 +458,12 @@ class AssignmentAdapter(OrchestrationAdapter):
         await _raise_attempt_bound(ctx, execution)
         # A take-back on its worker's word costs the run the time from its
         # worker's last heartbeat to this claim: given back to its deadline,
-        # within one more budget (#3378). A hand-back's deferral already
-        # moved the deadline; a loss without a word is not credited.
+        # within one more budget (#3378). A hand-back costs it the time from
+        # its worker's stop signal to this claim (#4228); a loss without a
+        # word is not credited.
         stop_credit = await _give_stop_gap_back(ctx, execution, since=_stop_gap_since(execution))
+        if stop_credit[0] <= 0:
+            stop_credit = await _give_hand_back_gap_back(ctx, execution)
         # Handed back by a stopping worker (as a background task):
         # the deferral's record only carried the attempt and runnable
         # budget over to this claim. It is no AI hold, so it ends here, before
@@ -549,13 +553,16 @@ class AssignmentAdapter(OrchestrationAdapter):
             # per rollout and dead-lettered the run at its fourth. The resume
             # that follows is graceful, bounded by ``MAX_GRACEFUL_RESUMES``,
             # never by ``MAX_RESUMES``.
-            from app.services.orchestration_adapters.sub_agent import HANDED_BACK_STATE
+            from app.services.orchestration_adapters.sub_agent import HANDED_BACK_STATE, hand_back_stop_record
 
             return AdapterResult.defer(
                 assignment_run_resume.HANDED_BACK_ERROR,
                 delay_seconds=0.0,
                 adapter_state=HANDED_BACK_STATE,
                 place="head",
+                # When its worker was asked to stop and what its deadline left
+                # then: the claim that resumes it gives that time back (#4228).
+                payload_update=hand_back_stop_record(getattr(execution, "deadline_at", None)),
             )
         if outcome == RUN_DEFERRED:
             # Whether agentic AI may run could not be read: the run was

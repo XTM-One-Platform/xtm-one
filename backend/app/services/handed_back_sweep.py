@@ -128,6 +128,34 @@ async def _locked_out(db: AsyncSession, keys: list[str], locked: set[str]) -> se
     return {row[0] for row in rows.all()}
 
 
+async def _requeue_if_it_worked(db: AsyncSession, run: Any) -> str | None:
+    """Mark *run*, failed as a hand-back nobody resumed, lost to restarts and queue it once more (#4228).
+
+    Only a run whose earlier attempts completed tool calls: one handed back before any work keeps the
+    stranded error alone. Through ``assignment_engine._requeue_after_restarts`` (once per trigger, never a
+    work item's run, whose item is released to its owner's inbox). Best effort: ``None`` when not queued.
+    """
+    from app.models.agent import Agent
+    from app.models.assignment import Assignment
+    from app.services import assignment_run_resume
+
+    _resumes, calls = assignment_run_resume.prior_work(run.trigger_context)
+    if calls <= 0:
+        return None
+    try:
+        from app.services.assignment_engine import _requeue_after_restarts
+
+        assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id is not None else None
+        agent = await db.get(Agent, run.agent_id) if run.agent_id is not None else None
+        if assignment is None or agent is None:
+            run.trigger_context = assignment_run_resume.with_lost_to_restarts(run.trigger_context)
+            return None
+        return await _requeue_after_restarts(db, assignment, agent, run)
+    except Exception:
+        logger.warning("Stranded hand-back %s was not queued once more", run.id, exc_info=True)
+        return None
+
+
 def _bounds() -> tuple[float, float]:
     from app.core.config import settings
 
@@ -225,6 +253,8 @@ async def fail_stranded_hand_backs(db: AsyncSession, *, now: datetime | None = N
                 await engine.cancel_execution(db, execution_id=execution.id)
             failed += 1
             logger.warning("Handed-back assignment run %s failed: %s", run.id, verdict.reason)
+            # Handed back after it worked and never resumed: lost to restarts, queued once more (#4228).
+            await _requeue_if_it_worked(db, run)
     if nudged or failed:
         await db.commit()
     if nudged:
