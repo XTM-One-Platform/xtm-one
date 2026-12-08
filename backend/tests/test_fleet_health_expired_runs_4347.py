@@ -170,7 +170,11 @@ async def test_an_open_starvation_episode_is_a_worker_starvation_finding(monkeyp
     monkeypatch.setattr(starvation, "open_starvation_episode", AsyncMock(return_value=episode))
     [finding] = await signals._starvation_findings(None, now=NOW)  # type: ignore[arg-type]
     assert finding.kind == "worker_starvation" and finding.severity == "high"
-    assert "32 due run(s)" in finding.summary and "5400s" in finding.summary and "4 run(s) expired" in finding.summary
+    assert "since 2026-12-08T17:30:00+00:00" in finding.summary
+    assert finding.evidence == ["since:2026-12-08T17:30:00+00:00"]
+    # The episode's counts span every tenant: none reaches the fleet owner.
+    for platform_wide in ("32", "5400", "4 run(s)"):
+        assert platform_wide not in finding.summary
     monkeypatch.setattr(starvation, "open_starvation_episode", AsyncMock(return_value=None))
     assert await signals._starvation_findings(None, now=NOW) == []  # type: ignore[arg-type]
 

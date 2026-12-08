@@ -92,8 +92,8 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   event is replayed once, else lost), medium for superseded schedule fires. A
   schedule whose every fire of the window ended so is also ``assignment_silent``.
 * ``worker_starvation``: while an assignment queue starvation episode is open
-  (:mod:`app.services.run_queue_starvation`, #2040), the due runs waiting for a
-  worker and the oldest wait: the platform's workers, not the fleet, are short.
+  (:mod:`app.services.run_queue_starvation`, #2040), its start alone (the counts span
+  every tenant): the platform's workers, not the fleet, are short.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -746,19 +746,18 @@ async def _schedules_never_started(
 
 
 async def _starvation_findings(db: AsyncSession, *, now: datetime) -> list[FleetFinding]:
-    """#4347: the open assignment queue starvation episode (#2040), as a platform-level finding."""
+    """#4347: the open assignment queue starvation episode (#2040), as a platform-level finding.
+
+    The episode's counts span every tenant, so the finding answers only that the workers are short
+    and since when: no queue depth, oldest wait or expiry count reaches a fleet owner.
+    """
     from app.services.run_queue_starvation import open_starvation_episode
 
     episode = await open_starvation_episode(db, now=now)
     if not episode:
         return []
-    summary = (
-        f"The platform's assignment workers are short since {episode['since']}: {episode['waiting']} due run(s) "
-        f"wait for a free worker, the oldest for {episode['oldest_wait_seconds']}s"
-    )
-    if episode.get("expired_before_start"):
-        summary += f"; {episode['expired_before_start']} run(s) expired before any worker started them"
-    return [_finding("worker_starvation", summary, [f"waiting:{episode['waiting']}"], severity="high")]
+    summary = f"The platform's assignment workers are short since {episode['since']}: due runs wait for a free worker"
+    return [_finding("worker_starvation", summary, [f"since:{episode['since']}"], severity="high")]
 
 
 def _hears_case_events(trigger: object, config: object) -> bool:
