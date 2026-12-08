@@ -246,6 +246,12 @@ def keep_repository(row: dict[str, Any], raw: dict[str, Any], filters: dict[str,
     return not (is_fork and not _flag(filters, "include_forks"))
 
 
+def left_out_kinds(filters: dict[str, Any]) -> tuple[str, ...]:
+    """#4205: the repository kinds (``fork``, ``archived``) :func:`keep_repository` leaves out under *filters*."""
+    kinds = (("fork", "include_forks"), ("archived", "include_archived"))
+    return tuple(kind for kind, switch in kinds if not _flag(filters, switch))
+
+
 def archived_only(raw: dict[str, Any], filters: dict[str, Any]) -> bool:
     """Whether *raw* is left out by the archive filter alone (#4186): its stored record still learns the archive."""
     if not raw.get("archived") or _flag(filters, "include_archived"):
