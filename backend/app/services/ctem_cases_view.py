@@ -226,6 +226,7 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["inferred_primary_assets"] = list(issue.inferred_primary_assets)
     out["scope_kinds"] = list(issue.scope_kinds)
     out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
+    out["asset_aliases"] = [[name, list(aliases)] for name, aliases in issue.asset_aliases]
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -238,6 +239,12 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["scope_kinds"] = tuple(data.get("scope_kinds") or ())
     data["assets_not_in_inventory"] = tuple(data.get("assets_not_in_inventory") or ())
     data["assets_not_in_inventory_more"] = int(data.get("assets_not_in_inventory_more") or 0)
+    # #4295: a view cached before it carries no aliases.
+    data["asset_aliases"] = tuple(
+        (str(pair[0]), tuple(str(a) for a in pair[1] or ()))
+        for pair in data.get("asset_aliases") or ()
+        if isinstance(pair, list | tuple) and len(pair) == 2
+    )
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
@@ -1125,6 +1132,11 @@ def _member_id(row: CtemCaseIssue) -> str:
     return f"{row.source}:{row.external_id}"
 
 
+def _aliases_json(issue: rules.SourceIssue) -> dict[str, list[str]]:
+    """``{asset name: [other names]}`` of an issue (#4295)."""
+    return {name: list(aliases) for name, aliases in issue.asset_aliases}
+
+
 def _visible_issue(
     row: CtemCaseIssue, issue: rules.SourceIssue | None, signal: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -1136,6 +1148,9 @@ def _visible_issue(
             # #2635: the inventory assets its gate decision matched, so the case lists and counts them.
             if issue.assets:
                 out["assets"] = list(issue.assets)
+            # #4295: the other names of each inventory asset, folded to its one row.
+            if issue.asset_aliases:
+                out["asset_aliases"] = _aliases_json(issue)
             # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
             if issue.assets_not_in_inventory:
                 out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
@@ -1164,6 +1179,8 @@ def _visible_issue(
         "epss": issue.epss,
         "kev": issue.kev,
         "assets": list(issue.assets),
+        # #4295: the other names of each inventory asset, folded to its one row.
+        **({"asset_aliases": _aliases_json(issue)} if issue.asset_aliases else {}),
         "primary_assets": list(issue.primary_assets),
         # #2396: each primary asset with its link basis, proven (manual or OpenCRQ link) or inferred.
         "primary_asset_links": primary_asset_links(issue),

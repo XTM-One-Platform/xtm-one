@@ -568,6 +568,8 @@ export interface CtemCaseAffectedAsset {
   in_inventory?: boolean;
   /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
   product_read?: boolean;
+  /** The other names the issues give this inventory asset (hostname, FQDN, IP), folded to this one row (#4295). */
+  aliases?: string[];
   asset_id?: string;
   versions?: string[];
   sources?: string[];

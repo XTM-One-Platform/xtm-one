@@ -108,6 +108,11 @@ export function shownAssets(assets: CtemCaseAffectedAsset[], showFixed: boolean)
   return showFixed ? assets : assets.filter((a) => a.status !== "fixed");
 }
 
+/** The other names of a row's inventory asset, one line under its name (#4295): the hostname or FQDN the issues used. */
+export function aliasText(asset: CtemCaseAffectedAsset): string {
+  return (asset.aliases ?? []).join(", ");
+}
+
 export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAffectedAssets | undefined; paired?: boolean }) {
   const { t_i18n, intl } = useFormatter();
   // The switch lives in the URL under the table's prefix, so a reload or a shared link keeps it (UX r1 B1 on #3902).
@@ -152,9 +157,31 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       key: "name",
       header: "Asset",
       // Whole from a 4xl table, cut with a tooltip below it: the trailing Sources column takes only the width left over.
-      cell: (a) => <TruncatedText text={a.name} className={assetCap} />,
+      cell: (a) =>
+        a.aliases?.length ? (
+          <span className="flex min-w-0 flex-col">
+            <TruncatedText text={a.name} className={assetCap} />
+            {/* #4295: the other names of this one inventory asset, never a second row. */}
+            <span data-testid="ctem-case-affected-asset-aliases">
+              <TruncatedText
+                text={t_i18n("Also named {names}", { names: aliasText(a) })}
+                className={cn(assetCap, "text-default-secondary")}
+              />
+            </span>
+          </span>
+        ) : (
+          <TruncatedText text={a.name} className={assetCap} />
+        ),
       sortValue: (a) => a.name.toLowerCase(),
       csv: (a) => a.name,
+    },
+    {
+      key: "aliases",
+      header: "Other names",
+      cell: (a) => aliasText(a),
+      csv: (a) => (a.aliases ?? []).join("; "),
+      // CSV only: the names are drawn under the asset name (#4295).
+      exportOnly: true,
     },
     {
       key: "open",
@@ -296,7 +323,7 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
           filters={filters}
           rowKey={(a) => a.name}
           rowHref={affectedAssetHref}
-          searchFields={(a) => [a.name]}
+          searchFields={(a) => [a.name, ...(a.aliases ?? [])]}
           searchPlaceholder={t_i18n("Search asset")}
           defaultSort={{ key: "open", direction: "desc" }}
           defaultPageSize={10}
