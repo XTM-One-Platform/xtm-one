@@ -47,6 +47,7 @@ function overview(row: Partial<HealthModuleAnalysis> = {}, rest: Partial<HealthA
       day: { tokens: 0, cost_usd: "0", reserved_tokens: 0 },
       month: { tokens: 0, cost_usd: "0", reserved_tokens: 0 },
     },
+    model: "m",
     ...rest,
   };
 }
@@ -57,6 +58,7 @@ const render = (data: HealthAnalysisOverview | undefined, hasOpenFindings = true
       <Routes>
         <Route path="/health" element={<ModuleAnalysisSummary module="xtm_one" hasOpenFindings={hasOpenFindings} overview={data} />} />
         <Route path="/settings/automations/health" element={<p data-testid="health-settings-page" />} />
+        <Route path="/settings/ai" element={<p data-testid="ai-models-settings-page" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -129,6 +131,45 @@ describe("ModuleAnalysisSummary", () => {
     expect(screen.getByTestId("health-analysis-reason").textContent).toContain("Ceiling reached");
     expect(screen.queryByText("Analysed")).toBeNull();
     expect(screen.queryByTestId("health-analysis-headline")).toBeNull();
+  });
+
+  it("names the model the summary ran on in the popover footer (#4376)", () => {
+    render(overview());
+    expect(screen.getByTestId("health-analysis-headline")).toBeTruthy();
+    expect(screen.queryByText("Model m")).toBeNull();
+    fireEvent.click(screen.getByTestId("health-analysis-expand"));
+    expect(screen.getByTestId("health-analysis-footer").textContent).toContain("Model m");
+  });
+
+  it("says no model is available, pointing to the model settings (#4376)", () => {
+    render(overview({ status: "refused", reason: "no_model", summary: "", model: null }));
+    expect(screen.getByTestId("health-analysis-reason").textContent).toBe(
+      "No model is available for the analysis: set a routing or default model in Settings > AI and models.",
+    );
+  });
+
+  it("names the unpriced model of a no_price refusal (#4376)", () => {
+    render(overview({ status: "refused", reason: "no_price", summary: "", model: "gpt-x" }));
+    expect(screen.getByTestId("health-analysis-reason").textContent).toBe("gpt-x has no price, so its cost cannot be held under the ceiling.");
+  });
+
+  it("disables Analyse now with the model reason and opens the model settings when no model resolves (#4376)", async () => {
+    render(overview({ status: "refused", reason: "no_model", summary: "", model: null }, { model: null }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "XTM One actions" }));
+    const item = await screen.findByRole("menuitem", { name: /Analyse now/ });
+    expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
+    // The reason shows under the item, and once more as the card's last outcome.
+    expect(screen.getAllByText("No model is available for the analysis: set a routing or default model in Settings > AI and models.").length).toBe(2);
+    await userEvent.setup().click(screen.getByRole("menuitem", { name: /Open the model settings/ }));
+    expect(await screen.findByTestId("ai-models-settings-page")).toBeTruthy();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("offers no model settings item while a model resolves", async () => {
+    render(overview());
+    await userEvent.setup().click(screen.getByRole("button", { name: "XTM One actions" }));
+    await screen.findByRole("menuitem", { name: /Analyse now/ });
+    expect(screen.queryByRole("menuitem", { name: /Open the model settings/ })).toBeNull();
   });
 
   it("says a failed analysis failed", () => {
