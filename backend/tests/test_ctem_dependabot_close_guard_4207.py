@@ -193,7 +193,7 @@ class _Rows(list):
 
 
 class _Session:
-    """The reads of ``record_source_contradiction``: the signals, then per signal its open member."""
+    """The reads of ``record_source_contradiction``: the signals, then per signal its open member and its last contradiction."""
 
     def __init__(self, signals: list, members: list) -> None:
         self.reads: list[Any] = [_Rows(signals), *members]
@@ -213,7 +213,7 @@ async def test_a_contradiction_writes_one_event_per_open_member_and_moves_nothin
     case_id = uuid.uuid4()
     signal = SimpleNamespace(id=uuid.uuid4(), case_id=case_id)
     member = SimpleNamespace(open=True)
-    db = _Session([signal], [member])
+    db = _Session([signal], [member, None])
     written = await ctem_case_loop.record_source_contradiction(
         db, organization_id=ORG, provider="github", external_id="991:909", reason="still pinned", evidence={"a": 1}
     )
@@ -223,6 +223,26 @@ async def test_a_contradiction_writes_one_event_per_open_member_and_moves_nothin
     assert event.case_id == case_id and event.issue == f"signal:{signal.id}" and '"a": 1' in event.evidence
     assert len(event.kind) <= 20
     assert ctem_case_audit.KIND_PHASE[event.kind] == "validation"
+
+
+async def test_the_same_contradiction_seen_again_writes_no_second_event() -> None:
+    signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
+    member = SimpleNamespace(open=True)
+    db = _Session([signal], [member, "still pinned"])
+    written = await ctem_case_loop.record_source_contradiction(
+        db, organization_id=ORG, provider="gitlab", external_id="77:42", reason="still pinned"
+    )
+    assert written == 0 and db.added == []
+
+
+async def test_a_changed_contradiction_writes_a_new_event() -> None:
+    signal = SimpleNamespace(id=uuid.uuid4(), case_id=uuid.uuid4())
+    member = SimpleNamespace(open=True)
+    db = _Session([signal], [member, "still pinned 4.17.20"])
+    written = await ctem_case_loop.record_source_contradiction(
+        db, organization_id=ORG, provider="gitlab", external_id="77:42", reason="still pinned 4.17.21"
+    )
+    assert written == 1 and db.added[0].reason == "still pinned 4.17.21"
 
 
 # ── GitLab: no longer listed but still pinned ─────────────────────────

@@ -2557,7 +2557,9 @@ async def record_source_contradiction(
     """The source closed its object but the code says otherwise: keep the members open, tell the case (#4207).
 
     One :data:`SOURCE_CONTRADICTION` event per open member of the signals *provider*
-    recorded for *external_id*; nothing closes and the case state does not move. How
+    recorded for *external_id*; nothing closes and the case state does not move. A member
+    whose latest contradiction already carries the same *reason* gets no new event, so a
+    sync that sees the same verdict on every run leaves the case history unchanged. How
     many events were written. The caller commits.
     """
     if not (provider or "").strip() or not (external_id or "").strip():
@@ -2593,13 +2595,28 @@ async def record_source_contradiction(
         ).scalar_one_or_none()
         if member is None:
             continue
+        issue = f"{SIGNAL_SOURCE}:{signal.id}"
+        last_reason = (
+            await db.execute(
+                select(CtemCaseEvent.reason)
+                .where(
+                    CtemCaseEvent.case_id == signal.case_id,
+                    CtemCaseEvent.kind == SOURCE_CONTRADICTION,
+                    CtemCaseEvent.issue == issue,
+                )
+                .order_by(CtemCaseEvent.at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last_reason == reason[:300]:
+            continue
         db.add(
             _event(
                 signal.case_id,
                 rules.SYSTEM_ACTOR,
                 SOURCE_CONTRADICTION,
                 now,
-                issue=f"{SIGNAL_SOURCE}:{signal.id}",
+                issue=issue,
                 reason=reason[:300],
                 evidence=json.dumps(dict(evidence or {}), default=str)[:2000],
             )
