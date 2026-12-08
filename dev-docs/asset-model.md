@@ -284,7 +284,11 @@ records several sources hold on one thing into one canonical thing; the store of
   `owner/repo` (read on github.com, the only host guessed, and only for two segments), lower-cased with `.git`,
   scheme, `www.` and web sub-pages dropped. OpenAEV's `OpenCTI-Platform/opencti` and GitHub's repository are one
   asset (`merged on repository`); a row of any other category never carries the key, and two repositories with
-  different numeric ids (`cloud_resource_id`, ranked above) never merge on the path.
+  different numeric ids (`cloud_resource_id`, ranked above) never merge on the path. Its `last_seen` is the day of
+  the GitHub or GitLab sync run that read it, never its last push (`pushed_at`, `last_activity_at`), which is the
+  `last-activity:<day>` tag: a quiet repository is not an unseen one, so `stale_asset` (path 6) fires only when the
+  sync stops reporting it; a complete daily pass closes the open `stale_asset` cases of repositories seen again
+  through the case re-scope, limited to the `github` and `gitlab` records (#4210).
 - Fields: each field keeps every source's value; the value shown follows a per-field precedence of source classes
   (`DEFAULT_PRECEDENCE`: endpoint manager and EDR for OS and software, OpenCRQ for criticality, OpenAEV for
   exposure, except a `code_repository`, whose `internet_facing` and `status` come from its source control system
