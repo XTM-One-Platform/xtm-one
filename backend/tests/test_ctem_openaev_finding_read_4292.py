@@ -250,6 +250,7 @@ async def test_a_text_finding_live_and_resync_share_one_label(monkeypatch: pytes
         ("[finding] ipv4 created", {"finding_type": "ipv4"}, True),
         ("chat.example.com | A: 10.0.0.1", {"finding_type": "text"}, True),
         ("discovered_hosts chat.example.com", {"finding_type": "text", "finding_name": "discovered_hosts"}, False),
+        ("TEXT chat.example.com", {"finding_type": "text"}, False),
     ],
 )
 def test_the_backfill_candidates(label: str, evidence: dict[str, Any], candidate: bool) -> None:
@@ -270,6 +271,17 @@ def test_the_backfill_writes_the_live_label_and_facts() -> None:
     assert evidence["openaev_message"] == "[finding] x created (f-1)"
     assert evidence["xtm_integration_id"] == "i"
     # A second pass finds nothing to do.
+    assert not relabel.is_candidate(name, evidence)
+
+
+def test_a_nameless_text_finding_is_relabelled_once() -> None:
+    finding = aev.parse_finding(_finding(finding_type="text", finding_value="chat.example.com | A: 10.0.0.1"))
+    assert finding is not None
+    old = "chat.example.com | A: 10.0.0.1"
+    assert relabel.is_candidate(old, {"finding_type": "text"})
+    name, evidence = relabel.relabelled(finding, {"finding_type": "text"}, old)
+    assert name == "TEXT chat.example.com" and "finding_name" not in evidence
+    # A second pass finds nothing to do, though OpenAEV gave the finding no name.
     assert not relabel.is_candidate(name, evidence)
 
 

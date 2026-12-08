@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 #: OpenAEV's generic event line (``[finding] ipv4 created``) and the #4211 unread label (``Finding <id>``).
 _GENERIC_LABEL = re.compile(r"^(?:\[finding\]\s.*\bcreated\b|finding\s+\S+$)", re.IGNORECASE)
+#: The part separator of a composite text finding value: a label holding it is the whole value.
+_COMPOSITE = "|"
 #: Signals one page reads from the database (an apply reads at most this many from OpenAEV per call).
 PAGE = 100
 #: Pages a dry run counts at most (every finding signal of an organization up to 50,000).
@@ -47,14 +49,16 @@ def is_candidate(label: str | None, evidence: Any) -> bool:
     """Whether a stored OpenAEV finding signal needs the read again (pure).
 
     No ``finding_type`` (the finding was never read: the label is OpenAEV's line), a label
-    that is still that line, or a ``text`` finding with no ``finding_name`` (its label is
-    the whole value).
+    that is still that line, or a ``text`` finding with no ``finding_name`` whose label is
+    still the whole composite value (``host | A: ip``). A nameless text finding already
+    relabelled (``TEXT <first host>``) is no candidate: a second pass finds nothing to do.
     """
     facts = evidence if isinstance(evidence, dict) else {}
     kind = str(facts.get("finding_type") or "").strip().lower()
-    if not kind or _GENERIC_LABEL.match(str(label or "").strip()):
+    text = str(label or "").strip()
+    if not kind or _GENERIC_LABEL.match(text):
         return True
-    return kind == "text" and not str(facts.get("finding_name") or "").strip()
+    return kind == "text" and not str(facts.get("finding_name") or "").strip() and _COMPOSITE in text
 
 
 def _integration_of(evidence: dict[str, Any]) -> str | None:
