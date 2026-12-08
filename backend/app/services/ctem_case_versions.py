@@ -38,7 +38,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any, cast
 
-from sqlalchemy import ColumnElement, Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import OrganizationAsset, OrganizationAssetSoftware, OrganizationSoftware
@@ -404,6 +404,22 @@ def _publisher_prefixed(label: str, vendor_key: str, product_key: str) -> bool:
         return False
     label_vendor = label.split(" ", 1)[0] if " " in label else ""
     return prefix in {vendor_key, label_vendor} - {""}
+
+
+def renamed_package_rows(soft: Any) -> tuple[ColumnElement[bool], ...]:
+    """Leave out a stored row whose package identity now has another readable name (#4244).
+
+    ``Microsoft.MicrosoftEdge`` (legacy EdgeHTML, 44.x) was stored as ``Microsoft Edge`` before it got
+    its own name: until the next sync rewrites it, such a row is not the product its stale name says,
+    so it never counts for a Chromium Edge case.
+    """
+    from app.services.software_names import PACKAGE_NAMES
+
+    stale = [
+        and_(func.lower(soft.raw_product) == identity, soft.product_key != _key(name))
+        for identity, name in sorted(PACKAGE_NAMES.items())
+    ]
+    return (not_(or_(*stale)),) if stale else ()
 
 
 def _like_escape(text: str) -> str:
@@ -2071,6 +2087,7 @@ async def _read_asset_rows(
         asset.organization_id == organization_id,
         *named,
         product_filter(soft.product_key, keys),
+        *renamed_package_rows(soft),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
     )
@@ -2196,6 +2213,7 @@ async def _read_rows(
     where = (
         soft.organization_id == organization_id,
         product_filter(soft.product_key, keys),
+        *renamed_package_rows(soft),
         *os_case_rows(soft, asset, family),
         *package_case_rows(soft, case_id),
         *ecosystem_rows(soft, ecosystems),

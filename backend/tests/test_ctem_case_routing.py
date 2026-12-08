@@ -219,7 +219,8 @@ class _Result:
 class _Db:
     """Answers the reads plan_catch_up makes: open cases, owner_requested events, case runs, open items.
 
-    An ask given as ``(case id, owner)`` was made just now; ``(case id, owner, at)`` at *at*.
+    An ask given as ``(case id, owner)`` was made just now; ``(case id, owner, at)`` at *at*;
+    ``(case id, to_state, at, "state")`` is a reopen (#4231).
     *runs* are ``(case id, created_at)`` (an ended run), ``(case id, created_at, status)``,
     ``(case id, created_at, status, trigger_payload)`` or the same with the run ``error``
     of the case automation's runs.
@@ -236,7 +237,8 @@ class _Db:
         self.cases, self.open_keys = cases, open_keys
         full = [(*r, "completed") if len(r) == 2 else r for r in runs or []]
         self.runs = [(*r, *([None] * (5 - len(r)))) for r in full]
-        self.asked = [a if len(a) == 3 else (*a, now) for a in asked]
+        timed = [a if len(a) >= 3 else (*a, now) for a in asked]
+        self.asked = [a if len(a) == 4 else (*a, routing.OWNER_REQUESTED) for a in timed]
         self.calls = 0
         self.statements: list[Any] = []
 

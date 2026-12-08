@@ -1479,6 +1479,7 @@
   "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.": "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.",
   "Any domain": "Any domain",
   "Any priority": "Any priority",
+  "Every level": "Every level",
   "Any time": "Any time",
   "Anyone with the embed code can chat with this agent: no login required.": "Anyone with the embed code can chat with this agent: no login required.",
   "Anything that changes it asks for approval; its read tools run without asking.": "Anything that changes it asks for approval; its read tools run without asking.",
@@ -20569,9 +20570,11 @@
   "The most the Module Analyst may cost in a calendar month, in US dollars, e.g. 60. A model call that would cross it is refused.": "The most the Module Analyst may cost in a calendar month, in US dollars, e.g. 60. A model call that would cross it is refused.",
   "No primary asset depends on this organization": "No primary asset depends on this organization",
   "Not exposed: the account is disabled": "Not exposed: the account is disabled",
+  "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}": "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}",
   "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven": "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven",
   "Becomes a case once a primary asset depends on this organization": "Becomes a case once a primary asset depends on this organization",
   "Becomes a case if the account is enabled again": "Becomes a case if the account is enabled again",
+  "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}": "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}",
   "Owned domain": "Owned domain",
   "Email address": "Email address",
   "Report: {name}": "Report: {name}",
@@ -23682,5 +23685,7 @@
   "Development dependencies": "Development dependencies",
   "A flaw in a package the product does not ship.": "A flaw in a package the product does not ship.",
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.",
-  "Reported by the source as {name}": "Reported by the source as {name}"
+  "Reported by the source as {name}": "Reported by the source as {name}",
+  "OpenCRQ's criticality of the supporting asset.": "OpenCRQ's criticality of the supporting asset.",
+  "This level and every level above it. Empty: every level, unknown included.": "This level and every level above it. Empty: every level, unknown included."
 }

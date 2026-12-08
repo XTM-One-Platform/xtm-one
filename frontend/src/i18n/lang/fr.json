@@ -1477,6 +1477,7 @@
   "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter and more: wired into MCP servers, knowledge bases and custom tools.": "Anthropic, OpenAI, Gemini, Mistral, Bedrock, OpenRouter et plus : connectés aux serveurs MCP, bases de connaissances et outils personnalisés.",
   "Any domain": "Tout domaine",
   "Any priority": "Toute priorité",
+  "Every level": "Tous les niveaux",
   "Any time": "N'importe quand",
   "Anyone with the embed code can chat with this agent: no login required.": "Toute personne disposant du code d'intégration peut discuter avec cet agent : aucune connexion requise.",
   "Anything that changes it asks for approval; its read tools run without asking.": "Tout ce qui la modifie demande une approbation ; ses outils de lecture s'exécutent sans demander.",
@@ -20569,9 +20570,11 @@
   "The most the Module Analyst may cost in a calendar month, in US dollars, e.g. 60. A model call that would cross it is refused.": "Le coût maximal du Module Analyst en un mois civil, en dollars US, par ex. 60. Un appel de modèle qui le dépasserait est refusé.",
   "No primary asset depends on this organization": "Aucun actif primaire ne dépend de cette organisation",
   "Not exposed: the account is disabled": "Non exposé : le compte est désactivé",
+  "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}": "Hors périmètre : la synchronisation des actifs GitHub exclut {reason, select, archived {les dépôts archivés} other {les forks}}",
   "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven": "Version non vérifiée : correspondance sur {assets, plural, one {# actif} other {# actifs}} par nom de logiciel, aucune version en cours prouvée",
   "Becomes a case once a primary asset depends on this organization": "Devient un cas dès qu'un actif primaire dépend de cette organisation",
   "Becomes a case if the account is enabled again": "Devient un cas si le compte est réactivé",
+  "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}": "Réévalué dès que la synchronisation des actifs GitHub inclut {reason, select, archived {les dépôts archivés} other {les forks}}",
   "Owned domain": "Domaine détenu",
   "Email address": "Adresse e-mail",
   "Report: {name}": "Rapport : {name}",
@@ -23682,5 +23685,7 @@
   "Development dependencies": "Dépendances de développement",
   "A flaw in a package the product does not ship.": "Une faille dans un paquet que le produit ne livre pas.",
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "Une faille dans une dépendance de développement ou de test, selon la portée que nomme la source. Sous surveillance : elle attend sous surveillance sauf si elle est exploitée connue ou critique. Traitée comme toute dépendance : elle suit les autres règles. Lu par le filtre de périmètre CTEM.",
-  "Reported by the source as {name}": "Signalé par la source sous le nom {name}"
+  "Reported by the source as {name}": "Signalé par la source sous le nom {name}",
+  "OpenCRQ's criticality of the supporting asset.": "La criticité de l'actif support dans OpenCRQ.",
+  "This level and every level above it. Empty: every level, unknown included.": "Ce niveau et tous les niveaux au-dessus. Vide : tous les niveaux, inconnu compris."
 }

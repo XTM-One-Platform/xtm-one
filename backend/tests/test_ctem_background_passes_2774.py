@@ -62,6 +62,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "wiz findings",
         "evidence health",
         "inventory evaluation",
+        "dependabot deleted alerts",
         "ticketing sync",
         "scanner sync",
         "okta risk events",

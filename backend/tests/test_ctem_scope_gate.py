@@ -391,6 +391,20 @@ def test_every_outcome_carries_a_reason_code_the_frontend_translates():
             ),
             today=TODAY,
         ),
+        # #4205: a fork the GitHub asset sync never imports.
+        "repository_not_imported": gate.decide(
+            _profile(),
+            gate.SignalFacts(
+                trigger_path="new_vulnerability",
+                lens="inside",
+                subject_kind="software",
+                subject_ref="left-pad",
+                source_provider="github",
+                evidence={gate.REPOSITORY_FORK: True, "assets": ["acme/left-pad-fork"]},
+                repositories_left_out=("fork", "archived"),
+            ),
+            today=TODAY,
+        ),
     }
     for code, decision in cases.items():
         assert decision.record["reason_code"] == code, decision.reason

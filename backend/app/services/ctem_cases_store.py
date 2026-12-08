@@ -626,7 +626,8 @@ async def update_case(
 
     A new owner (Start, a reassignment, a clear) also queues ``ctem_case.owner_changed`` on
     *events* (#4053), raised by the caller's ``publish_pending`` after its commit; an owner
-    written unchanged queues nothing.
+    written unchanged queues nothing. A move from a closed state back into an open one queues
+    ``ctem_case.reopened`` the same way (#4231), one event per reopen.
 
     The caller has checked that the actor sees the case and, for a new owner,
     that the owner sees it too (``ctem_cases_view.owner_sees``). Raises
@@ -705,6 +706,7 @@ async def update_case(
         db.add(_event(case.id, actor, "note", reason=note.strip(), at=now))
     if state is not None:
         closing = case.state in OPEN_STATES and state in CLOSED_STATES
+        reopening = case.state in CLOSED_STATES and state in OPEN_STATES
         reason_text = (reason or "").strip()
         evidence_text = (evidence or "").strip()
         if resolution_kind == rules.DISMISSED:
@@ -742,6 +744,11 @@ async def update_case(
             case.accepted_until = None
         if closing:
             await cancel_on_close(db, case, state=state, actor=actor, actor_kind=actor_kind, now=now)
+        if reopening:
+            # A person's or an agent's reopen is a reopen for the loop (#4231): ``ctem_case.reopened``
+            # is raised after the caller's commit, its id stamped with this reopen, so the owner's
+            # "Case opened or reopened" automation runs the case again and files fresh gates.
+            _state_event(case, events, now)
     if new_owner != previous_owner:
         from app.services import ctem_case_loop as loop
 

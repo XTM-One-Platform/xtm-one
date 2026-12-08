@@ -217,7 +217,12 @@ Common rules:
   case automation answered (no run of the case since it, no open case item)
   is made again after 15 minutes (`REASK_AFTER_SECONDS`) under a new event
   id, 3 asks in all (`MAX_ASKS`), so a delivery lost to an exhausted pool
-  never leaves a case unowned (#2101). A run the delivery queue dropped
+  never leaves a case unowned (#2101). A reopen (a `state` case event from a
+  closed into an open state, a person's or agent's `update_case` included,
+  which raises `ctem_case.reopened`) starts a fresh ask budget: only the asks
+  and the case runs since the last reopen count, and until the reopened
+  case's loop files a `ctem:` decision the automatic sweeps treat it as
+  gated and propose its close instead of closing it. A run the delivery queue dropped
   before it started (`skipped` with the "Delivery dropped by the assignment
   queue:" error: trimmed `queue full` or evicted `drop_oldest`) answers no
   ask, for any case its batch carried (#2693). A pass asks no more cases of

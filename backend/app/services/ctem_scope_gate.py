@@ -145,6 +145,9 @@ class SignalFacts:
     cve_fix_source: str = ""
     #: #2829: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     fix_lookup: str = ""
+    #: #4205: the repository kinds (:data:`REPOSITORY_LEFT_OUT`) the GitHub asset sync leaves out, read by
+    #: the store for a GitHub signal whose evidence flags its repository a fork or archived.
+    repositories_left_out: tuple[str, ...] = ()
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -428,6 +431,27 @@ def scores_in_evidence(evidence: dict[str, Any]) -> bool:
 
 def _verdict(evidence: dict[str, Any]) -> str:
     return str(evidence.get("verdict") or "").strip().lower()
+
+
+#: #4205: evidence flags of a GitHub signal whose repository is a fork or archived (``ctem_signal_listeners``).
+REPOSITORY_FORK = "repository_fork"
+REPOSITORY_ARCHIVED = "repository_archived"
+#: Each flag and the repository kind it names, the kinds the GitHub asset sync filters leave out by default.
+REPOSITORY_LEFT_OUT: dict[str, str] = {REPOSITORY_FORK: "fork", REPOSITORY_ARCHIVED: "archived"}
+
+
+def repository_not_imported(facts: SignalFacts) -> str:
+    """#4205: ``fork`` or ``archived`` when the signal's repository is of a kind the GitHub sync never imports.
+
+    Only a GitHub signal, only a flag its evidence carries, only a kind the store read as left out by
+    every GitHub assets sync (``include_forks`` / ``include_archived`` off); ``""`` otherwise.
+    """
+    if facts.source_provider != "github":
+        return ""
+    for flag, kind in REPOSITORY_LEFT_OUT.items():
+        if facts.evidence.get(flag) is True and kind in facts.repositories_left_out:
+            return kind
+    return ""
 
 
 def _account_disabled(evidence: dict[str, Any]) -> bool:
@@ -1283,6 +1307,31 @@ def severity_of(criticality: str, confidence: str) -> str:
     return "P1" if points >= 5 else "P2" if points == 4 else "P3"
 
 
+#: #4243: the attack surface paths whose signal is a host or a port seen from outside.
+SURFACE_PATHS: frozenset[str] = frozenset({"surface_drift", "new_exposure"})
+#: #4243: the severity a surface signal recording no exposure is capped at (``P1`` < ``P2`` < ``P3`` as
+#: strings, so a severity below it is a more urgent one), and the name of the cap.
+NO_EXPOSURE_SEVERITY = "P3"
+NO_EXPOSURE_CAP = "no_exposure_recorded"
+
+
+def records_no_exposure(facts: SignalFacts) -> bool:
+    """#4243: a surface signal whose evidence records its ports and lists none (pure).
+
+    True only on a :data:`SURFACE_PATHS` signal whose evidence carries ``ports`` as an empty list and
+    names no port (``port``, ``new_port``), no service and no CVE: a ``new_host`` drift answering on
+    nothing. Evidence that does not record ports at all (a manual signal) is not read as no exposure.
+    """
+    if facts.trigger_path not in SURFACE_PATHS or not isinstance(facts.evidence, dict):
+        return False
+    ports = facts.evidence.get("ports")
+    if not isinstance(ports, list) or any(str(p or "").strip() for p in ports):
+        return False
+    if _evidence_list(facts.evidence, "port", "new_port", "services"):
+        return False
+    return not _cve_ids(facts)
+
+
 def decide(
     profile: OrganizationProfile,
     facts: SignalFacts,
@@ -1419,6 +1468,15 @@ def decide(
         # CTEM-29: a leaked credential of a disabled account is no way in.
         return done("discarded", "not exposed: the account is disabled", code="account_disabled")
     if not resolution.resolved:
+        left_out = repository_not_imported(facts)
+        if left_out:
+            # #4205: a fork or archived repository the GitHub sync never imports is never in the inventory.
+            return done(
+                "discarded",
+                f"the repository ({left_out}) is left out by the GitHub asset sync, never imported",
+                code="repository_not_imported",
+                params={"reason": left_out},
+            )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.
             return done(
@@ -1665,6 +1723,12 @@ def decide(
             params={"criticality": criticality, "threshold": threshold},
         )
     severity = severity_of(criticality, confidence)
+    if records_no_exposure(facts) and severity < NO_EXPOSURE_SEVERITY:
+        # #4243: a host answering on no port, service or CVE exposes nothing yet: never P1 or P2 on the
+        # criticality of a primary asset alone (an inferred rule link in the case seen), the cap named.
+        record["severity_uncapped"] = severity
+        record["severity_capped_by"] = NO_EXPOSURE_CAP
+        severity = NO_EXPOSURE_SEVERITY
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(

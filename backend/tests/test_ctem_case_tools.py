@@ -310,7 +310,7 @@ async def test_create_refuses_an_issue_the_acting_user_cannot_see(env):
 
 
 async def test_bad_arguments_are_answered_without_a_write(env):
-    assert "case_id must be" in await env.call("update_ctem_case", case_id="nope")
+    assert "first 8+ characters" in await env.call("update_ctem_case", case_id="nope")
     assert "Unknown state" in await env.call("update_ctem_case", case_id=str(env.case.id), state="closed")
     assert "due_at must be" in await env.call("update_ctem_case", case_id=str(env.case.id), due_at="tomorrow")
     assert env.db.commits == 0
@@ -901,7 +901,7 @@ async def test_a_merge_of_a_case_the_agent_does_not_see_is_refused(env: SimpleNa
     assert "No case" in await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[unseen])
     _, other = env.tools_for(str(uuid.uuid4()))
     assert "No case" in await other("merge_ctem_cases", target_id=str(env.case.id), case_ids=[unseen])
-    assert "must be ids" in await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[])
+    assert "first 8+ characters" in await env.call("merge_ctem_cases", target_id=str(env.case.id), case_ids=[])
     assert env.db.commits == 0
 
 
@@ -931,3 +931,164 @@ def test_delete_points_to_merge_for_duplicates(env: SimpleNamespace) -> None:
     assert "still matching: reopens" in described["delete_ctem_cases"]
     assert "merge duplicates" in described["delete_ctem_cases"]
     assert "never reopens" in described["merge_ctem_cases"]
+
+
+# ── #4245: the write tools take the 8+ character case-id prefix the read takes ──
+
+
+@pytest.fixture
+def prefixes(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The prefix lookups answer the env's cases and an optional deleted id."""
+    env.deleted = []
+
+    async def _with_prefix(_db: object, prefix: str, *, organization_id: object, limit: int = 2) -> list[uuid.UUID]:
+        ids = sorted([env.case.id, *env.created], key=str)
+        return [i for i in ids if str(i).startswith(prefix.lower())][:limit]
+
+    async def _deleted(_db: object, prefix: str, *, limit: int = 5) -> list[uuid.UUID]:
+        return [d for d in env.deleted if str(d).startswith(prefix.lower())][:limit]
+
+    async def _tombstone(_db: object, case_id: object) -> str | None:
+        return f"Case {case_id} was deleted." if case_id in env.deleted else None
+
+    monkeypatch.setattr(store, "case_ids_with_prefix", _with_prefix)
+    monkeypatch.setattr("app.services.ctem_case_delete.deleted_with_prefix", _deleted)
+    monkeypatch.setattr("app.services.ctem_case_delete.deleted_case_answer", _tombstone)
+    return env
+
+
+def _twin(of: uuid.UUID) -> uuid.UUID:
+    """Another case id sharing the first 8 characters of *of*."""
+    text = str(of)
+    return uuid.UUID(text[:9] + ("0" if text[9] != "0" else "1") + text[10:])
+
+
+async def test_update_takes_a_unique_prefix_and_answers_the_full_id(prefixes: SimpleNamespace) -> None:
+    body = json.loads(
+        await prefixes.call("update_ctem_case", case_id=str(prefixes.case.id)[:8], state="analyzing", reason="triage")
+    )
+    assert body["updated"]["id"] == str(prefixes.case.id)
+    assert prefixes.case.state == "analyzing" and prefixes.db.commits == 1
+
+
+async def test_an_ambiguous_prefix_is_refused_with_its_ids_and_nothing_is_written(prefixes: SimpleNamespace) -> None:
+    twin = _case(id=_twin(prefixes.case.id))
+    prefixes.created[twin.id] = twin
+    answer = await prefixes.call("update_ctem_case", case_id=str(prefixes.case.id)[:8], state="analyzing", reason="r")
+    assert "matches several cases" in answer
+    assert str(prefixes.case.id) in answer and str(twin.id) in answer
+    assert prefixes.case.state == "new" and prefixes.db.commits == 0
+
+
+@pytest.mark.parametrize("bad", ["abc", "1234567", "zzzzzzzz", "not-an-id"])
+async def test_a_short_or_non_hex_id_is_refused_on_read_and_write(prefixes: SimpleNamespace, bad: str) -> None:
+    for tool, args in (
+        ("get_ctem_case", {}),
+        ("update_ctem_case", {"state": "analyzing", "reason": "r"}),
+        ("record_ctem_case_ticket", {"integration": "jira", "key": "SEC-1"}),
+    ):
+        assert "first 8+ characters" in await prefixes.call(tool, case_id=bad, **args), tool
+    assert prefixes.db.commits == 0
+
+
+async def test_a_deleted_case_prefix_is_refused_on_a_write(prefixes: SimpleNamespace) -> None:
+    gone = uuid.UUID("ffffffff-0000-4000-8000-000000000001")
+    prefixes.deleted.append(gone)
+    answer = await prefixes.call("update_ctem_case", case_id="ffffffff", state="analyzing", reason="r")
+    assert answer == f"Case {gone} was deleted." and prefixes.db.commits == 0
+
+
+async def test_a_merged_away_prefix_names_its_survivor_and_writes_nothing(prefixes: SimpleNamespace) -> None:
+    merged_id = uuid.UUID("eeeeeeee-0000-4000-8000-000000000001")
+    prefixes.merged[merged_id] = store.MergedCase(
+        case_id=merged_id, survivor_id=prefixes.case.id, at=NOW, actor="agent"
+    )
+    answer = await prefixes.call("update_ctem_case", case_id="eeeeeeee", state="analyzing", reason="r")
+    assert answer.startswith(f"Case {merged_id} was merged into {prefixes.case.id}")
+    assert prefixes.case.state == "new" and prefixes.db.commits == 0
+    # The read still follows the merge to the survivor (#2289).
+    assert str(prefixes.case.id) in await prefixes.call("get_ctem_case", case_id="eeeeeeee")
+
+
+async def test_the_ticket_write_takes_a_unique_prefix(prefixes: SimpleNamespace) -> None:
+    body = json.loads(
+        await prefixes.call(
+            "record_ctem_case_ticket", case_id=str(prefixes.case.id)[:8], integration="jira", key="SEC-1"
+        )
+    )
+    assert body["updated"]["id"] == str(prefixes.case.id) and prefixes.db.commits == 1
+
+
+async def test_bulk_update_resolves_each_prefix_and_fails_the_ambiguous_one(prefixes: SimpleNamespace) -> None:
+    body = json.loads(
+        await prefixes.call(
+            "bulk_update_ctem_cases", case_ids=[str(prefixes.case.id)[:8], "zz"], state="analyzing", reason="r"
+        )
+    )
+    assert body["updated"] == [str(prefixes.case.id)[:8]]
+    assert body["failed"][0]["id"] == "zz" and "first 8+ characters" in body["failed"][0]["reason"]
+
+
+async def test_merge_takes_prefixes_and_refuses_the_whole_call_on_one_ambiguous_id(
+    prefixes: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    duplicate = _case(id=uuid.UUID("dddddddd-0000-4000-8000-000000000001"), keys=["upgrade:-/windows@latest"])
+    prefixes.created[duplicate.id] = duplicate
+    calls: list[dict[str, Any]] = []
+
+    async def _merge(_db: object, **kw: Any) -> CtemCase:
+        calls.append(kw)
+        return prefixes.case
+
+    monkeypatch.setattr(store, "merge_cases", _merge)
+    body = json.loads(
+        await prefixes.call("merge_ctem_cases", target_id=str(prefixes.case.id)[:8], case_ids=["dddddddd"])
+    )
+    assert body["merged"] == [str(duplicate.id)]
+    assert calls[0]["target_id"] == prefixes.case.id and calls[0]["source_ids"] == [duplicate.id]
+
+    twin = _case(id=_twin(duplicate.id))
+    prefixes.created[twin.id] = twin
+    answer = await prefixes.call("merge_ctem_cases", target_id=str(prefixes.case.id), case_ids=["dddddddd"])
+    assert "matches several cases" in answer and len(calls) == 1
+
+
+async def test_delete_and_rescope_resolve_prefixes_before_any_change(
+    prefixes: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import ctem_case_delete as case_delete
+    from app.services import ctem_case_rescope as rescope
+
+    async def _admin(_model: object, _id: object) -> SimpleNamespace:
+        return SimpleNamespace(id=_id, is_admin=True, ctem_vertical=None)
+
+    monkeypatch.setattr(prefixes.db, "get", _admin)
+    selected: list[list[uuid.UUID]] = []
+
+    async def _select(_db: object, **kw: Any) -> tuple[list[object], list[str]]:
+        selected.append(kw["case_ids"])
+        return [], []
+
+    async def _delete(_db: object, cases: list[object], **_kw: Any) -> dict[str, Any]:
+        return {"deleted": []}
+
+    rescoped: list[list[uuid.UUID]] = []
+
+    async def _rescope(_db: object, **kw: Any) -> dict[str, Any]:
+        rescoped.append(kw["case_ids"])
+        return {"rescoped": []}
+
+    monkeypatch.setattr(case_delete, "select_cases", _select)
+    monkeypatch.setattr(case_delete, "delete_cases", _delete)
+    monkeypatch.setattr(case_delete, "hand_off_released", lambda result: result)
+    monkeypatch.setattr(rescope, "rescope", _rescope)
+    short = str(prefixes.case.id)[:8]
+    await prefixes.call("delete_ctem_cases", case_ids=[short])
+    await prefixes.call("rescope_ctem_cases", case_ids=[short])
+    assert selected == [[prefixes.case.id]] and rescoped == [[prefixes.case.id]]
+
+    twin = _case(id=_twin(prefixes.case.id))
+    prefixes.created[twin.id] = twin
+    assert "matches several cases" in await prefixes.call("delete_ctem_cases", case_ids=[short])
+    assert "matches several cases" in await prefixes.call("rescope_ctem_cases", case_ids=[short])
+    assert len(selected) == 1 and len(rescoped) == 1

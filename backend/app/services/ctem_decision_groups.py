@@ -436,7 +436,7 @@ async def join_group(
             if m.get("case_id") != case_id
         ]
         members.append(member)
-    _write_group(group, kind, recipient, members, now, option_keys=list(option_keys))
+    write_group(group, kind, recipient, members, now, option_keys=list(option_keys))
     # The group's id is what the case's item waits on: give a new group its row now.
     await db.flush()
     return group, created
@@ -524,7 +524,7 @@ async def consolidate(db: AsyncSession, *, now: datetime | None = None, limit: i
 _PRIORITY_RANK = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
 
 
-def _write_group(
+def write_group(
     group: Any,
     kind: str,
     recipient: str,
@@ -597,7 +597,7 @@ async def _prune(db: AsyncSession, group: Any, now: datetime) -> bool:
         group.last_activity_at = now
         return True
     stored_keys = spec.get("option_keys")
-    _write_group(
+    write_group(
         group,
         str(spec.get("kind") or FIRST_MEASURE),
         str(spec.get("recipient") or ""),
@@ -683,7 +683,7 @@ def _stale_reason(filed: str, current: str) -> str:
     return f"the case was retargeted from {filed} to {current} after this decision was filed for {filed}"
 
 
-def _group_id_of(item: Any) -> uuid.UUID | None:
+def group_id_of(item: Any) -> uuid.UUID | None:
     """The group a grouped member waits on, from its blocked reason (written by ``create_work_item``)."""
     reason = getattr(item, "blocked_reason", None)
     if not isinstance(reason, str) or not reason.startswith(GROUPED_REASON_LEAD):
@@ -713,7 +713,7 @@ async def release_stale_members(db: AsyncSession, items: Sequence[Any], *, now: 
     """
     by_group: dict[uuid.UUID, list[Any]] = {}
     for item in items:
-        group_id = _group_id_of(item)
+        group_id = group_id_of(item)
         if group_id is not None:
             by_group.setdefault(group_id, []).append(item)
     if not by_group:
@@ -760,7 +760,7 @@ async def _release_from_groups(db: AsyncSession, by_group: dict[uuid.UUID, list[
             group.last_activity_at = now
             continue
         stored_keys = spec.get("option_keys")
-        _write_group(
+        write_group(
             group,
             str(spec.get("kind") or FIRST_MEASURE),
             str(spec.get("recipient") or ""),
@@ -885,7 +885,7 @@ async def fan_out(
     chosen_ids = {str(m["item_id"]) for m in chosen}
     remaining = [m for m in members if str(m["item_id"]) not in chosen_ids]
     if remaining:
-        _write_group(
+        write_group(
             group,
             str(spec.get("kind") or FIRST_MEASURE),
             str(spec.get("recipient") or ""),

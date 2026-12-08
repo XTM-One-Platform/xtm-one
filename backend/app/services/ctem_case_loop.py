@@ -413,6 +413,8 @@ async def retitle_first_measurement(db: AsyncSession, case: CtemCase, group: str
     *group* names the group of a case whose title does not carry it yet (a per-asset case
     turned into its group's case); any other case keeps the group its title names, and a
     case that is not a roll-up is left as is. The count is the case's open members.
+    A changed title is carried onto the case's open decisions, their title and ask (#4227):
+    an answered or finished decision keeps what it asked.
     """
     found = _FIRST_MEASUREMENT_TITLE.match(case.title or "")
     label = group or (found.group("group") if found else None)
@@ -430,7 +432,11 @@ async def retitle_first_measurement(db: AsyncSession, case: CtemCase, group: str
     ).scalar_one()
     title = first_measurement_title(label, int(count or 0))
     if title != case.title:
+        old = case.title or ""
         case.title = title
+        from app.services.ctem_decision_retitle import refresh_open_decisions
+
+        await refresh_open_decisions(db, case.id, old, title)
 
 
 def signal_cve(signal: Any) -> str:

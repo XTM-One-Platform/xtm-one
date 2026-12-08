@@ -1632,7 +1632,9 @@ async def _write_things(
         )
     )
     for thing in things:
-        thing["possible_matches"] = []  # recomputed against the whole organization below
+        # Weak-key hints are recomputed against the whole organization below; a strong-key match a more
+        # reliable key refused (#4229) stays: both of its assets are in this closure, rewritten together.
+        thing["possible_matches"] = [h for h in thing["possible_matches"] if h.get("kind") not in identity.WEAK_KINDS]
     held = await store.write_canonical(
         db, organization_id, things, known, profile_version=await imported_version(db, organization_id)
     )
@@ -1685,19 +1687,24 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
     for kind, value, asset_id in pairs:
         by_value.setdefault((kind, value), set()).add(asset_id)
     concerned = {a for holders in by_value.values() if len(holders) > 1 for a in holders} | assets
-    canon = _as_map(
-        (
-            await db.execute(
-                select(OrganizationAsset.id, OrganizationAsset.canonical_key).where(OrganizationAsset.id.in_(concerned))
+    rows = (
+        await db.execute(
+            select(OrganizationAsset.id, OrganizationAsset.canonical_key, OrganizationAsset.possible_matches).where(
+                OrganizationAsset.id.in_(concerned)
             )
-        ).all()
-    )
+        )
+    ).all()
+    canon = {asset_id: key for asset_id, key, _m in rows}
+    # The strong-key hints the match wrote (#4229) are kept ahead of the weak ones recomputed here.
+    strong = {asset_id: [h for h in (m or []) if h.get("kind") not in weak] for asset_id, _k, m in rows}
     # Off the event loop (#4152): on a whole-organization rebuild this loop held the web worker 3-5 s.
     hints = await asyncio.to_thread(weak_key_hints, by_value, canon, concerned)
     for start, (asset_id, items) in enumerate(hints.items()):
         if asset_id in canon:
             await db.execute(
-                update(OrganizationAsset).where(OrganizationAsset.id == asset_id).values(possible_matches=items)
+                update(OrganizationAsset)
+                .where(OrganizationAsset.id == asset_id)
+                .values(possible_matches=[*strong.get(asset_id, []), *items])
             )
         if start % _YIELD_EVERY == _YIELD_EVERY - 1:
             await asyncio.sleep(0)

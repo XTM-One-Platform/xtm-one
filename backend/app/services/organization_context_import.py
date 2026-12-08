@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -89,6 +89,8 @@ SECTION_SOURCES: dict[str, tuple[str, ...]] = {
     "assets": (
         "openaev",
         "opencti",
+        # #4193: OpenCRQ supporting assets, so OpenCRQ's criticality reaches the merged asset.
+        "opencrq",
         "intune",
         "defender",
         "tanium",
@@ -222,6 +224,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ("asset_groups", "runzero"): ("search",),
     # Snyk targets (#3929): repositories and images by name, their project SBOMs as software.
     ("assets", "snyk"): ("search", "skip_software"),
+    # #4193: OpenCRQ supporting assets (organization_context_opencrq_assets.FILTERS).
+    ("assets", "opencrq"): ("tenant_id", "search", "category", "subcategory", "min_criticality"),
     ("software", "openaev"): ("type",),
     # link_supporting_assets (#1591, on unless "false") is read by the link import, not by the preview;
     # listed so the add and edit dialogs of the Inventory source show its switch (#1754).
@@ -1980,6 +1984,33 @@ async def _read_snyk(db: AsyncSession, user_id: str, filters: dict[str, Any]) ->
     return result
 
 
+async def _read_opencrq_assets(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
+    """OpenCRQ SUPPORTING assets as inventory asset rows (#4193): their criticality, exposure and identity keys."""
+    from app.integrations.providers.opencrq._common import _resolve_tenant
+    from app.services import organization_context_opencrq_assets as crq_assets
+    from app.services.organization_context_opencrq import _opencrq_connection
+
+    connection = await _opencrq_connection(db, user_id)
+    if isinstance(connection, str):
+        return ReadResult(error=f"OpenCRQ: {connection}")
+    base_url, headers = connection
+    tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
+    if err:
+        return ReadResult(error=f"OpenCRQ: {err}")
+    read = await crq_assets.read_assets(base_url, headers, tenant or "", filters)
+    result = ReadResult(
+        total=read.total, truncated=read.truncated, error=f"OpenCRQ: {read.error}" if read.error else None
+    )
+    if read.error:
+        return result
+    for row in read.rows:
+        try:
+            result.rows.append(AssetEntry.model_validate(row))
+        except ValueError as exc:  # one bad supporting asset never stops the others
+            logger.info("Organization import: opencrq supporting asset %s refused: %s", row.get("external_id"), exc)
+    return result
+
+
 async def _read_sentinelone(db: AsyncSession, user_id: str, filters: dict[str, Any]) -> ReadResult:
     """SentinelOne agents as devices and their installed applications as software (#3928 S5), read-only."""
     from app.services import organization_context_sentinelone as s1
@@ -2148,6 +2179,8 @@ async def read_source(
             return await _read_snyk(db, str(user_id), filters)
         if source == "sentinelone":
             return await _read_sentinelone(db, str(user_id), filters)
+        if section == "assets":
+            return await _read_opencrq_assets(db, str(user_id), filters)
         return await _read_opencrq(db, str(user_id), filters)
     except Exception as exc:  # a platform that fails is reported, never guessed
         logger.warning("Organization import: %s unreadable: %s", source, format_exception_message(exc))
@@ -2495,7 +2528,19 @@ async def filter_options(db: AsyncSession, *, user_id: uuid.UUID, section: str, 
             return _snyk_options()
         if source == "sentinelone":
             return _sentinelone_options()
-        return await _opencrq_options(db, str(user_id))
+        options = await _opencrq_options(db, str(user_id))
+        if section == "assets":
+            # #4193: OpenCRQ's taxonomy is the profile's own (lower-case ids).
+            taxonomy = taxonomy_options(upper=False)
+            return replace(
+                options,
+                options={
+                    **options.options,
+                    "category": taxonomy["category"],
+                    "subcategory": taxonomy["subcategory"],
+                },
+            )
+        return options
     except Exception as exc:  # the dialog still opens: the filters say why they are empty
         logger.warning("Organization import: %s options unreadable: %s", source, format_exception_message(exc))
         return FilterOptions(unavailable={k: "unreadable" for k in SOURCE_FILTERS.get((section, source), ())})
