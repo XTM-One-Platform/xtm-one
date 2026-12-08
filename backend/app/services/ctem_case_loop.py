@@ -3293,6 +3293,7 @@ async def sweep(
     """
     from app.services import ctem_case_opening as case_opening
     from app.services.ctem_case_asset_retire import close_retired_asset_cases
+    from app.services.ctem_case_demo import expire_demo_cards
     from app.services.ctem_case_drift_declared import close_declared_drift_cases
     from app.services.ctem_case_owner import backfill_owners
     from app.services.ctem_case_stall import sweep_stalled
@@ -3313,6 +3314,7 @@ async def sweep(
         "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
+        "demo_cards_expired": 0,
     }
     postgres = _is_postgres(db)
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
@@ -3417,6 +3419,8 @@ async def sweep(
     async def _stall() -> None:
         # #1736: an open case no gate and no reminder waits on is raised once per stall window.
         counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
+        # #4385: a demo copy's gate card left unanswered past its lifetime is cancelled with a note on the copy.
+        counts["demo_cards_expired"] = await expire_demo_cards(db, now=now)
 
     async def _deadline_risks() -> None:
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.
