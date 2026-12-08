@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   Boxes, Bot, BookOpen, FileText, GraduationCap, Server, Wrench, Building2, User,
   Link2, Presentation, LayoutTemplate, MonitorSmartphone, Workflow, Database, FlaskConical,
@@ -263,7 +263,6 @@ const BACK_TO_OBJECTS = { backTo: "/objects", backLabel: "Back to Objects" };
 
 export default function AdminObjects() {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const defaults = useMemo<DataTableDefaults>(
     () => ({ sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) }),
@@ -491,11 +490,8 @@ export default function AdminObjects() {
         isLoading={listLoading}
         isError={isError}
         onRetry={() => void refetch()}
-        onRowClick={(obj) => {
-          const route = objectRoute(obj);
-          if (route) navigate(route, { state: BACK_TO_OBJECTS });
-        }}
-        rowOpens={(obj) => objectRoute(obj) !== null}
+        rowHref={(obj) => objectRoute(obj) ?? undefined}
+        rowHrefState={BACK_TO_OBJECTS}
         emptyLabel={t_i18n("There are no objects on the platform yet.")}
         noResultsLabel={t_i18n("No objects match the current filters.")}
         rowTestId="admin-object-row"
