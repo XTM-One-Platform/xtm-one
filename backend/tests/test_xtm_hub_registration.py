@@ -353,3 +353,68 @@ def test_copilot_mode_never_reads_the_new_columns(monkeypatch, status):
 
 def test_the_member_wide_status_never_carries_who_connected_or_the_organization():
     assert set(XtmHubRegistrationStatusResponse.model_fields) == {"status", "hub_url", "default_hub_url"}
+
+
+class _HubWithoutTheField:
+    """A Hub that does not validate the query naming ``organizationName``; it answers the legacy one."""
+
+    def __init__(self, validation_err: str, legacy_status: str = "active"):
+        self.validation_err, self.legacy_status, self.queries = validation_err, legacy_status, []
+
+    async def __call__(self, base_url, query, variables, action, **credentials):
+        self.queries.append(query)
+        if "organizationName" in query:
+            return None, self.validation_err
+        return {"refreshPlatformRegistrationConnectivityStatus": {"status": self.legacy_status}}, None
+
+
+_VALIDATION_REFUSAL = f"{hub._REFUSED} Hub error: GRAPHQL_VALIDATION_FAILED."
+
+
+@pytest.mark.parametrize("legacy_status", ["active", "inactive", "not_found"])
+@pytest.mark.asyncio
+async def test_a_hub_that_does_not_know_the_organization_field_is_asked_the_legacy_query(monkeypatch, legacy_status):
+    fake = _HubWithoutTheField(_VALIDATION_REFUSAL, legacy_status)
+    monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+
+    answer = await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE")
+
+    # The legacy query decides, as it always did; the Hub named no organization.
+    assert answer == registration.HubAnswer(legacy_status)
+    assert fake.queries == [registration.REFRESH_MUTATION_WITH_ORGANIZATION, registration.REFRESH_MUTATION]
+
+
+@pytest.mark.parametrize(
+    "err",
+    [hub._REFUSED, f"{hub._REFUSED} Hub error: FORBIDDEN_ACCESS.", hub._NOT_A_HUB, hub._UNREACHABLE],
+    ids=["refused", "other-code", "not-a-hub", "unreachable"],
+)
+@pytest.mark.asyncio
+async def test_only_a_validation_refusal_falls_back_to_the_legacy_query(monkeypatch, err):
+    fake = _HubWithoutTheField(err)
+    monkeypatch.setattr(hub, "xtm_hub_graphql", fake)
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+
+    answer = await registration.check_registration("https://hub.example.com", _PLATFORM, _TOKEN, "CE")
+
+    assert fake.queries == [registration.REFRESH_MUTATION_WITH_ORGANIZATION]
+    assert answer.result == ("unreachable" if err == hub._UNREACHABLE else "refused")
+
+
+@pytest.mark.parametrize(
+    ("full_name", "email", "expected"),
+    [
+        ("Ada Admin", "ada@acme.one.test", "Ada Admin"),
+        ("  Ada Admin  ", "ada@acme.one.test", "Ada Admin"),
+        ("", "ada@acme.one.test", "ada@acme.one.test"),
+        ("   ", "ada@acme.one.test", "ada@acme.one.test"),
+        ("x" * 300, "ada@acme.one.test", "x" * 255),
+        ("", "", None),
+    ],
+    ids=["name", "trimmed", "no-name", "blank-name", "bounded", "nothing"],
+)
+def test_who_connected_is_the_full_name_else_the_email(full_name, email, expected):
+    from app.models.user import User
+
+    assert registration._connected_by_name(User(full_name=full_name, email=email)) == expected

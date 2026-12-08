@@ -34,7 +34,7 @@ administrator of the session that registered it; nobody for the deployer's
 automatic registration) and the name of the Hub organization it is linked to:
 the Hub names it in every answer to the connectivity refresh, the latest name
 is kept (an answer without one keeps the last known name), and a registration
-is refreshed once right after it is stored so the name is there at once. Both
+is refreshed once right after it is stored (without ever downgrading it) so the name is there at once. Both
 go with the row when it is forgotten. In Copilot mode nothing of this is read,
 written or asked: the check is the legacy one.
 
@@ -102,8 +102,11 @@ mutation XtmOneAutoRegister($input: AutoRegisterPlatformInput) {
 CheckResult = Literal["active", "inactive", "not_found", "unreachable", "refused"]
 Contract = Literal["EE", "CE"]
 
-#: The longest Hub organization name stored (the column's width).
-_ORGANIZATION_NAME_MAX = 255
+#: The width of the two name columns (``connected_by_name``, ``hub_organization_name``).
+_NAME_COLUMN_WIDTH = 255
+
+#: The code an Apollo-style GraphQL server gives a query it does not validate (a field it lacks).
+_GRAPHQL_VALIDATION_CODE = "GRAPHQL_VALIDATION_FAILED"
 
 #: Why a registration is not connected (``RegistrationView.not_connected_reason``).
 REASON_PLATFORM_ID_CHANGED = "platform_id_changed"
@@ -187,7 +190,7 @@ def _organization_name(answer: dict) -> str | None:
     name = answer.get("organizationName")
     if not isinstance(name, str):
         return None
-    return name.strip()[:_ORGANIZATION_NAME_MAX] or None
+    return name.strip()[:_NAME_COLUMN_WIDTH] or None
 
 
 async def check_registration(hub_url: str, platform_id: uuid.UUID, token: str, contract: Contract) -> HubAnswer:
@@ -195,22 +198,30 @@ async def check_registration(hub_url: str, platform_id: uuid.UUID, token: str, c
 
     *contract* is declared with it: the Hub records a move between ``CE`` and
     ``EE`` and keeps the contract of a trial as it is. In XTM One mode the
-    Hub is also asked for the name of the organization the platform is linked to.
+    Hub is also asked for the name of the organization the platform is linked
+    to; a Hub whose schema does not validate that query (it lacks the field)
+    is asked again with the legacy one, which it answers as before, without a name.
     """
-    data, err = await hub.xtm_hub_graphql(
-        hub_url,
-        REFRESH_MUTATION_WITH_ORGANIZATION if settings.is_xtm_one else REFRESH_MUTATION,
-        {
-            "input": {
-                "platformId": str(platform_id),
-                "token": token,
-                "platformVersion": registration_platform_version(),
-                "platformIdentifier": PLATFORM_IDENTIFIER,
-                "platformContract": contract,
-            }
-        },
-        "check the platform registration",
-    )
+    variables = {
+        "input": {
+            "platformId": str(platform_id),
+            "token": token,
+            "platformVersion": registration_platform_version(),
+            "platformIdentifier": PLATFORM_IDENTIFIER,
+            "platformContract": contract,
+        }
+    }
+    action = "check the platform registration"
+    if settings.is_xtm_one:
+        data, err = await hub.xtm_hub_graphql(hub_url, REFRESH_MUTATION_WITH_ORGANIZATION, variables, action)
+        if not (hub.is_refusal(err) and _GRAPHQL_VALIDATION_CODE in (err or "")):
+            return _read_check(data, err)
+    data, err = await hub.xtm_hub_graphql(hub_url, REFRESH_MUTATION, variables, action)
+    return _read_check(data, err)
+
+
+def _read_check(data: dict | None, err: str | None) -> HubAnswer:
+    """The check result a Hub answer to the refresh mutation reads as."""
     if hub.is_transient_error(err):
         return HubAnswer("unreachable")
     if err:
@@ -284,7 +295,12 @@ async def register(
             "The XTM Hub did not confirm this registration. Register again from the XTM Hub page."
         )
     return await _store_registration(
-        db, hub_url=bound_url, platform_id=platform_id, token=token, connected_by=connected_by
+        db,
+        hub_url=bound_url,
+        platform_id=platform_id,
+        token=token,
+        connected_by=connected_by,
+        organization_name=answer.organization_name,
     )
 
 
@@ -366,12 +382,15 @@ async def _store_registration(
     platform_id: uuid.UUID,
     token: str,
     connected_by: User | None = None,
+    organization_name: str | None = None,
 ) -> XtmHubRegistration:
     """Store a registration the Hub just confirmed, replacing any other.
 
     In XTM One mode it records who connected the platform (*connected_by*, none
-    for the deployer's automatic registration) and drops the organization name
-    of a registration it replaces: the refresh that follows names it again.
+    for the deployer's automatic registration) and the organization the Hub
+    named in its confirmation (*organization_name*, none when it named none or
+    the confirmation was not a check): the name of a registration it replaces is
+    never kept.
     """
     now = datetime.now(UTC)
     values = {
@@ -384,13 +403,12 @@ async def _store_registration(
         "last_check_result": "active",
     }
     if settings.is_xtm_one:
-        values["connected_by_id"] = connected_by.id if connected_by is not None else None
-        values["connected_by_name"] = (
-            ((connected_by.full_name or connected_by.email or "").strip()[:255] or None)
-            if connected_by is not None
-            else None
-        )
-        values["hub_organization_name"] = None
+        values["connected_by_id"] = None
+        values["connected_by_name"] = None
+        if connected_by is not None:
+            values["connected_by_id"] = connected_by.id
+            values["connected_by_name"] = _connected_by_name(connected_by)
+        values["hub_organization_name"] = organization_name
     # One atomic upsert: two registrations at once each get their own
     # generation (the row lock orders them), so a heartbeat that snapshotted
     # one can never match, and overwrite or delete, the other.
@@ -424,14 +442,38 @@ def status_after(result: CheckResult) -> str | None:
     return STATUS_LOST_CONNECTIVITY
 
 
-async def refresh_after_registration(db: AsyncSession) -> None:
-    """Ask the Hub once more right after a registration, so its organization name is stored at once.
+def _connected_by_name(user: User) -> str | None:
+    """The name stored for who connected the platform: the full name, else the email, bounded; ``None`` when blank."""
+    name = (user.full_name or "").strip() or (user.email or "").strip()
+    return name[:_NAME_COLUMN_WIDTH] or None
 
-    XTM One mode only (Copilot mode stores no organization). The caller has
-    committed the registration and commits after, as for ``check_now()``.
+
+async def refresh_after_registration(db: AsyncSession) -> None:
+    """Ask the Hub once more right after a registration is stored, only to fill in its organization name.
+
+    XTM One mode only (Copilot mode stores no organization). Unlike
+    ``check_now()`` it never changes the status or forgets the registration the
+    Hub confirmed a moment ago: a transient failure, an inactive or a
+    ``not_found`` answer leaves it as it is (the hourly heartbeat judges it), and
+    only an ``active`` answer that names an organization is written. The caller
+    has committed the registration and commits after.
     """
-    if settings.is_xtm_one:
-        await check_now(db)
+    if not settings.is_xtm_one:
+        return
+    registration = await load_registration(db)
+    if registration is None:
+        return
+    snapshot = _Snapshot.of(registration)
+    platform_id = await current_platform_id(db)
+    contract = await registration_contract(db)
+    await db.commit()
+    answer = await _check_snapshot(snapshot, platform_id, contract)
+    if answer.result == "active" and answer.organization_name:
+        await db.execute(
+            update(XtmHubRegistration)
+            .where(XtmHubRegistration.generation == snapshot.generation)
+            .values(hub_organization_name=answer.organization_name)
+        )
 
 
 async def check_now(db: AsyncSession) -> RegistrationView:

@@ -15,7 +15,8 @@
   under the platform token the Hub issued for a trial deployment; the XTM
   Platform deployer calls it with the ``ADMIN_TOKEN`` key (``204``; ``400``
   for a token that is not one, ``502`` when the Hub refuses or cannot be
-  reached).
+  reached). In XTM One mode the call waits for one more Hub check (bounded)
+  that names the Hub organization before it answers.
 - ``POST /registration/check`` (admin): ask the Hub now.
 - ``DELETE /registration`` (admin): forget the registration locally (the Hub
   side is removed from the Hub's unregister page).
@@ -36,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
+from app.core.utils import format_exception_message
 from app.integrations.providers.xtm_hub import xtm_hub_default_url
 from app.models.user import User
 from app.services import xtm_hub_registration as registration_service
@@ -129,6 +131,22 @@ async def _response(db: AsyncSession) -> XtmHubRegistrationResponse:
     )
 
 
+async def _refresh_organization(db: AsyncSession) -> None:
+    """One more Hub check after the registration is committed, so its organization name is there at once.
+
+    The registration is already stored: a failure here is logged and the name
+    is filled in by the next check, never an error answered for a stored registration.
+    """
+    try:
+        await registration_service.refresh_after_registration(db)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        logger.warning(
+            "XTM Hub registration: the organization refresh failed: %s", format_exception_message(exc)
+        )
+
+
 @router.get("/registration", response_model=XtmHubRegistrationResponse)
 async def get_registration(
     _admin: User = Depends(require_admin),
@@ -170,9 +188,7 @@ async def register_platform(
     # Commit before answering: the get_db teardown only commits after the
     # response is sent, and the page re-reads the registration right away.
     await db.commit()
-    # One refresh, so the Hub organization's name is stored at once.
-    await registration_service.refresh_after_registration(db)
-    await db.commit()
+    await _refresh_organization(db)
     return await _response(db)
 
 
@@ -206,8 +222,7 @@ async def auto_register_platform(
         request=request,
     )
     await db.commit()
-    await registration_service.refresh_after_registration(db)
-    await db.commit()
+    await _refresh_organization(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
