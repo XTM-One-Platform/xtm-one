@@ -397,8 +397,15 @@ async def _autonomous_loop() -> None:
     """
     from app.core.redis import redis_client
     from app.services.autonomous import run_autonomous_tick
+    from app.services.platform_builds import refresh_running_build_if_due
 
     while True:
+        # Every worker keeps its own build seen, whoever wins the tick lock (#4253): the release event waits
+        # until no process of an older build answers.
+        try:
+            await refresh_running_build_if_due()
+        except Exception as e:
+            logger.error("Running build refresh error: %s", format_exception_message(e), exc_info=True)
         try:
             redis = await redis_client()
             # Acquire the window lock (55s TTL < 60s sleep, so each
