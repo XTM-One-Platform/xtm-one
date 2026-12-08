@@ -319,6 +319,10 @@ class ReadResult:
     #: Ids of this source whose stored rows belong to another layer (#1591: OpenCRQ supporting assets an older
     #: build imported as primary assets): removed by the import whoever wrote them, never kept as gone.
     superseded: set[str] = field(default_factory=set)
+    #: #4186: rows that only update the stored record of the same ``(source, external_id)`` and never create
+    #: one (a code repository the filters leave out because it is archived, read with its lifecycle). Their
+    #: ids count as read: such a record is updated, never reported gone.
+    update_only: list[Any] = field(default_factory=list)
     #: An asset group source (#1556): member asset ids per group ``external_id``, each group read whole.
     members: dict[str, list[str]] = field(default_factory=dict)
     #: The source whose asset records those member ids name.
@@ -568,8 +572,56 @@ def openaev_asset(asset: dict[str, Any], batch_type: str = "") -> AssetEntry | N
         os_family=openaev_os_family(asset.get("endpoint_platform")),
         last_seen=openaev_last_seen(asset.get("asset_last_seen")),
         status=status if status in OPENAEV_ASSET_STATUSES else "",  # type: ignore[arg-type]
+        # #4186: the lifecycle a collector states (an archived or removed repository) as an inventory tag.
+        tags=openaev_lifecycle_tags(asset),
         **openaev_ai_target_fields(asset) if category == "ai_target" else {},
     )
+
+
+#: The lifecycle values (lower-cased) a collector's ``<prefix>_state`` metadata or ``<prefix>-state:`` tag
+#: states, as the inventory lifecycle tag (``ctem_case_asset_retire.LIFECYCLE_TAGS``).
+_OPENAEV_LIFECYCLE_STATES: dict[str, str] = {
+    "archived": "archived",
+    "deleted": "retired",
+    "removed": "retired",
+    "retired": "retired",
+    "decommissioned": "decommissioned",
+}
+
+
+def openaev_lifecycle_tags(asset: dict[str, Any]) -> list[str]:
+    """The inventory lifecycle tags an OpenAEV asset states through its collector (#4186), ``[]`` when none.
+
+    Read from ``asset_metadata`` (the map collectors write: ``github_archived: true``,
+    ``github_state: archived | deleted``, ``github_end_date``; any ``<prefix>_archived``,
+    ``<prefix>_state`` or ``<prefix>_end_date``) and from tag names of the form
+    ``<prefix>-state:<value>`` when the asset carries names rather than tag ids. An end date or a
+    deleted state retires the asset; an archive archives it. A value in the future is not an end.
+    """
+    found: list[str] = []
+    raw = asset.get("asset_metadata")
+    metadata: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    now = datetime.now(UTC)
+    for key, value in metadata.items():
+        name = str(key).strip().lower()
+        if name.endswith("_archived") and (value is True or str(value).strip().lower() == "true"):
+            found.append("archived")
+        elif name.endswith("_state"):
+            tag = _OPENAEV_LIFECYCLE_STATES.get(str(value or "").strip().lower())
+            if tag:
+                found.append(tag)
+        elif name.endswith("_end_date") and value not in (None, ""):
+            ended = openaev_last_seen(value)
+            if ended and datetime.fromisoformat(ended.replace("Z", "+00:00")) <= now:
+                found.append("retired")
+    for tag in asset.get("asset_tags") or []:
+        label = str(tag.get("tag_name") if isinstance(tag, dict) else tag or "").strip().lower()
+        prefix, sep, value = label.partition(":")
+        if sep and prefix.endswith("-state"):
+            mapped = _OPENAEV_LIFECYCLE_STATES.get(value.strip())
+            if mapped:
+                found.append(mapped)
+    return list(dict.fromkeys(found))
 
 
 #: OpenAEV ``ai_target_modality`` values an asset keeps, lower-cased.
@@ -813,7 +865,15 @@ def plan_import(
     if section in SOURCED_FIELDS and read.superseded and not read.error:
         _drop_superseded(draft, section, source, read.superseded, plan)
     if section in SOURCED_FIELDS:
-        _merge_sourced(draft, section, read.rows, source, plan, {str(i) for i in excluded_ids or [] if str(i)})
+        _merge_sourced(
+            draft,
+            section,
+            read.rows,
+            source,
+            plan,
+            {str(i) for i in excluded_ids or [] if str(i)},
+            read.update_only,
+        )
     elif section == "pirs":
         _merge_pirs(draft, read.rows, plan)
     plan.sample = [
@@ -842,7 +902,13 @@ def _drop_superseded(
 
 
 def _merge_sourced(
-    draft: OrganizationProfile, section: str, rows: list[Any], source: str, plan: ImportPlan, excluded: set[str]
+    draft: OrganizationProfile,
+    section: str,
+    rows: list[Any],
+    source: str,
+    plan: ImportPlan,
+    excluded: set[str],
+    update_only: list[Any] | None = None,
 ) -> None:
     """Merge *rows* of *source* into a list section keyed on ``source`` + ``external_id`` (#1134).
 
@@ -862,6 +928,22 @@ def _merge_sourced(
     names = {getattr(r, name_key).casefold() for r in current if not multi or r.source == source}
     stamp = {"sync_id": plan.sync_id} if plan.sync_id else {}
     read_ids: set[str] = set()
+    for row in update_only or []:
+        # #4186: an archived repository the filters leave out updates its stored row, never adds one.
+        read_ids.add(row.external_id)
+        index = by_key.get((source, row.external_id))
+        if index is None or row.external_id in excluded:
+            continue
+        before = current[index]
+        kept = {
+            f: getattr(before, f) for f in local if f in _ALWAYS_LOCAL or (not getattr(row, f) and getattr(before, f))
+        }
+        merged = row.model_copy(update={**kept, "sync_id": plan.sync_id or before.sync_id})
+        if merged == before:
+            plan.unchanged.append(getattr(row, name_key))
+        else:
+            current[index] = merged
+            plan.updated.append(getattr(row, name_key))
     for row in rows:
         name = getattr(row, name_key)
         read_ids.add(row.external_id)
@@ -978,18 +1060,21 @@ def plan_record_import(
     taken = dict(names)
     read_ids: set[str] = set()
     seen: set[str] = set()
-    for row in read.rows:
+    for row, only_update in [(r, False) for r in read.rows] + [(r, True) for r in read.update_only]:
         value = row.model_dump(mode="json") if hasattr(row, "model_dump") else dict(row)
         name = str(value.get(name_attr) or "")
         external_id = str(value.get("external_id") or "")
         read_ids.add(external_id)
         if external_id in excluded:
-            plan.excluded.append(name)
+            if not only_update:
+                plan.excluded.append(name)
             continue
         if external_id in seen:
             continue  # a source answering one id twice: the first row counts, as in the profile merge
         seen.add(external_id)
         before = stored.get((source, external_id))
+        if before is None and only_update:
+            continue  # #4186: an archived repository the filters leave out is never added, only updated
         if before is not None:
             kept = {f: before.get(f) for f in local if f in _ALWAYS_LOCAL or (not value.get(f) and before.get(f))}
             merged = validate({**value, **kept, "sync_id": plan.sync_id or before.get("sync_id") or ""})
@@ -1961,6 +2046,13 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     result.repositories = {
         r.external_id: {"name": r.name, "identity_key": r.cloud_resource_id} for r in result.rows if r.external_id
     }
+    for row in read.archived:
+        try:
+            result.update_only.append(AssetEntry.model_validate(row))
+        except ValueError as exc:
+            logger.info(
+                "Organization import: %s archived repository %s refused: %s", source, row.get("external_id"), exc
+            )
     return result
 
 
@@ -2455,7 +2547,7 @@ async def _plan_on_records(
         return None
     refs = [
         (source, str(getattr(r, "external_id", "") or ""))
-        for r in read.rows
+        for r in [*read.rows, *read.update_only]
         if str(getattr(r, "external_id", "") or "")
     ]
     stored = await records.rows_by_ref(db, org, section, refs)

@@ -213,6 +213,14 @@ def keep_repository(row: dict[str, Any], raw: dict[str, Any], filters: dict[str,
     return not (is_fork and not _flag(filters, "include_forks"))
 
 
+def archived_only(raw: dict[str, Any], filters: dict[str, Any]) -> bool:
+    """Whether *raw* is left out by the archive filter alone (#4186): its stored record still learns the archive."""
+    if not raw.get("archived") or _flag(filters, "include_archived"):
+        return False
+    is_fork = bool(raw.get("fork") or raw.get("forked_from_project"))
+    return not (is_fork and not _flag(filters, "include_forks"))
+
+
 def github_sbom_software(document: Any, *, repository: str = "") -> list[dict[str, Any]]:
     """The packages of a GitHub dependency graph SBOM (SPDX) as software entries, the repository itself left out."""
     from app.services import sbom_parser
@@ -399,6 +407,10 @@ class CodeRead:
     software_unavailable: dict[str, str] = field(default_factory=dict)
     #: Dependency vulnerabilities per repository (GitLab), for :mod:`app.services.ctem_code_findings`.
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: #4186: archived repositories the filters leave out (``include_archived`` off), mapped with their
+    #: lifecycle (tag ``archived``, status ``inactive``): they only update a record the source already
+    #: holds, never create one, and their dependencies are not read.
+    archived: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _headers(source: str, token: str) -> dict[str, str]:
@@ -484,7 +496,9 @@ async def _list_github(client: Any, api: str, headers: dict[str, str], filters: 
 
 
 async def _list_gitlab(client: Any, api: str, headers: dict[str, str], filters: dict[str, Any], limit: int) -> _Listed:
-    archived = "" if _flag(filters, "include_archived") else "&archived=false"
+    # #4186: archived projects are listed too, whatever include_archived says: keep_repository leaves
+    # them out of the rows, and a stored record of one still learns the archive (CodeRead.archived).
+    archived = ""
     groups = _names(filters, "groups")
     if not groups:
         return await _paged(
@@ -561,8 +575,12 @@ async def read_repositories(
         host = GITHUB_HOST if source == GITHUB else gitlab_host(api)
         for repo in raw:
             row = github_repo_row(repo, host=host) if source == GITHUB else gitlab_project_row(repo, host=host)
-            if row["external_id"] and keep_repository(row, repo, filters):
+            if not row["external_id"]:
+                continue
+            if keep_repository(row, repo, filters):
                 result.rows.append(row)
+            elif archived_only(repo, filters):
+                result.archived.append(row)
         result.total, result.truncated = len(result.rows), cut
         if _flag(filters, "skip_dependencies"):
             return result

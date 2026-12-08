@@ -126,6 +126,23 @@ def _tags(value: Any) -> tuple[str, ...]:
     return tuple(str(t).strip().lower() for t in value if str(t).strip())
 
 
+#: The sources that state a code repository's lifecycle themselves (#4186): the code hosts.
+CODE_HOST_SOURCES: frozenset[str] = frozenset({"github", "gitlab"})
+
+
+def _silent_sibling(row: RecordRead, family: Iterable[RecordRead]) -> bool:
+    """Whether *row* is a sibling that cannot keep a code repository alive (#4186).
+
+    When a code host record of the asset (GitHub, GitLab) states a lifecycle end, it is the
+    authority: a record of another source that states no lifecycle and no real activity (status
+    ``active``) does not keep the asset alive. A code host record that states no end, or any
+    record reporting ``active``, still does (#3802 sibling rule).
+    """
+    if row.lifecycle_ended or row.source in CODE_HOST_SOURCES or row.status == "active":
+        return False
+    return any(r.source in CODE_HOST_SOURCES and r.lifecycle_ended for r in family)
+
+
 def retired_of(
     keys: Iterable[str],
     records: Iterable[RecordRead],
@@ -157,7 +174,7 @@ def retired_of(
             family = {r.record_id: r for r in held}
             for row in held:
                 family.update({s.record_id: s for s in by_asset.get(row.asset_id, [])} if row.asset_id else {})
-            if all(r.lifecycle_ended for r in family.values()):
+            if all(r.lifecycle_ended or _silent_sibling(r, family.values()) for r in family.values()):
                 first = held[0]
                 out[key] = Retirement(ARCHIVED, first.record_id, first.source, first.status)
         elif key in gone:
