@@ -643,9 +643,7 @@ def _decode_view(raw: str | bytes) -> ViewerView:
     if found is None:
         with timed_sync("decode"):
             found = ViewerView.from_json(data)
-        while len(_decoded) >= DECODED_VIEWS_MAX:
-            _decoded.pop(next(iter(_decoded)))
-        _decoded[digest] = found
+        _remember_decoded(digest, found)
     else:
         mark("decode", "memo")
     with timed_sync("copy"):
@@ -667,12 +665,22 @@ async def _decode_view_off_loop(raw: str | bytes) -> ViewerView:
         return _decode_view(data)
     with timed_sync("decode"):
         found = await asyncio.to_thread(ViewerView.from_json, data)
-    digest = hashlib.blake2b(data, digest_size=16).digest()
-    while len(_decoded) >= DECODED_VIEWS_MAX:
-        _decoded.pop(next(iter(_decoded)))
-    _decoded[digest] = found
+    _remember_decoded(hashlib.blake2b(data, digest_size=16).digest(), found)
     with timed_sync("copy"):
         return _copy_view(found)
+
+
+def _remember_decoded(digest: bytes, view: ViewerView) -> None:
+    """Keep *view* as the decoded form of the stored JSON of *digest*, at most :data:`DECODED_VIEWS_MAX`."""
+    while len(_decoded) >= DECODED_VIEWS_MAX:
+        _decoded.pop(next(iter(_decoded)))
+    _decoded[digest] = view
+
+
+def _encode_and_decode(view: ViewerView) -> tuple[str, ViewerView]:
+    """The stored JSON of *view* and the view a read decodes from it, in one worker thread (#4152)."""
+    raw = view.to_json()
+    return raw, ViewerView.from_json(raw)
 
 
 async def _cached_view(client: Any, user_id: str, vertical: str, generation: str) -> ViewerView | None:
@@ -965,8 +973,11 @@ async def _build_view(db: Any, client: Any, user_id: str, vertical: str, generat
     await _seen_while_missing(client, user_id, vertical, view)
     if client is not None:
         try:
-            # #2570: the encode of a whole view runs off the web event loop.
-            raw = await asyncio.to_thread(view.to_json)
+            # #2570: the encode of a whole view runs off the web event loop. #4152: the building
+            # worker decodes it there too and seeds the memo, so its next list read is a memo hit
+            # (the first read of a new view was a decode of ~950 ms on ctem.one, 1,685 members).
+            raw, decoded = await asyncio.to_thread(_encode_and_decode, view)
+            _remember_decoded(hashlib.blake2b(raw.encode(), digest_size=16).digest(), decoded)
             await client.set(_view_key(user_id, vertical, generation), raw, ex=VIEW_TTL_SECONDS)
             # The previous view the list answers from while the next generation builds (#2232).
             await client.set(_previous_key(user_id, vertical), raw, ex=STALE_VIEW_TTL_SECONDS)
