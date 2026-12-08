@@ -382,7 +382,7 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
             item_id = _uuid(key.rsplit(":", 1)[-1])
             item = await db.get(WorkItem, item_id) if item_id else None
             decision = await case_decision_waited_on(db, item) if item is not None else None
-            if decision is not None:
+            if item is not None and decision is not None:
                 prepend_note(decision, past_due_note(item, item.due_at.isoformat() if item.due_at else None), now)
                 platform_cancel(
                     card,
@@ -488,7 +488,9 @@ async def run_upgrade_repair() -> dict[str, int]:
         if await _upgrade_done():
             return counts
         async with async_session() as lock_db:
-            taken = await lock_db.scalar(text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
+            )
             if not taken:
                 return counts
             try:
