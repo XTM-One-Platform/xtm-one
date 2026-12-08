@@ -119,8 +119,9 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
       ...FROM_INVENTORY,
       assets: [{ ...FROM_INVENTORY.assets[0], name: longName, versions: ["18.20.4-lts.windows-x64-msi"], status: undefined }],
     };
-    // Stacked (not pairable): capped below the 896 px container width, whole from it, so 1080 never scrolls sideways.
-    expect(affectedAssetCaps(false)).toEqual({ asset: "max-w-[14rem] @4xl:max-w-none", version: "max-w-[10rem] @4xl:max-w-none" });
+    // Stacked (not pairable): capped below the 896 px container width, whole from it, so 1080 never scrolls sideways,
+    // in fr and es too: 11rem leaves the 26 to 33 px their longer headers take (UX r1 B1 on #4344).
+    expect(affectedAssetCaps(false)).toEqual({ asset: "max-w-[11rem] @4xl:max-w-none", version: "max-w-[10rem] @4xl:max-w-none" });
     // Paired: the data already fits a half, drawn whole on one line, never cut.
     expect(affectedAssetCaps(true)).toEqual({ asset: "whitespace-nowrap", version: "whitespace-nowrap" });
     // The whole text stays in the cell in both layouts (the tooltip names it when cut).

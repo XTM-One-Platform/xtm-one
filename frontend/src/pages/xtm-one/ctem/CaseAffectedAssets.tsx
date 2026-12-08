@@ -76,9 +76,11 @@ const SECONDARY_HIDE_BELOW = "4xl" as const;
  * never scrolls the table sideways (UX r2 B4 on #2758). The DataTable box is the container.
  * A case paired with Running versions is never capped: pairVersionsAndAssets already bounds its
  * names and versions to what a 708 px half draws whole, so they also fit the stacked card.
+ * The Asset cap is 11rem: at 14rem the fr and es headers (Open issues, Running version) pushed the
+ * stacked table to 822 and 829 px in its 796 px box at 1080, cutting Sources (UX r1 B1 on #4344).
  * Whole class names, so Tailwind sees them.
  */
-const ASSET_NAME_CAP = "max-w-[14rem] @4xl:max-w-none";
+const ASSET_NAME_CAP = "max-w-[11rem] @4xl:max-w-none";
 const RUNNING_VERSION_CAP = "max-w-[10rem] @4xl:max-w-none";
 
 /** The width rule of the Asset and Running version cells: none when paired, the 4xl cap otherwise. */
