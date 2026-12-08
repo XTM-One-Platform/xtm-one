@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.services.fleets import configured_handover_reach, lapsed_handover_targets, handover_peer_clause
+from app.services.fleets import configured_handover_reach, handover_peer_clause, lapsed_handover_targets
 from tests.test_work_item_handed_to_owner_postgres import _fleet, _private_agent
 from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
 
