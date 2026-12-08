@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models.ctem_case import CtemCase, CtemCaseIssue
+from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_source as source
 from app.services import ctem_cases_view as view_of
@@ -180,3 +180,35 @@ def test_a_member_cached_before_the_new_fields_still_reads() -> None:
     restored = view_of._issue_from_json(data)
     assert restored.advisory_severity is None and restored.dependency_scope is None
     assert view_of._issue_from_json(view_of._issue_json(issue)).dependency_scope == "development"
+
+
+def test_the_case_detail_names_the_gate_it_waits_on_as_the_list_rows_do() -> None:
+    """UX r1 B1 on #4370: the case page's why line reads ``waiting_on.gate``, which only the list served."""
+    issue, _ = _member("s1", _evidence(_alert(cve="CVE-2026-0001", score=7.5)))
+    case = CtemCase(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        vertical="cyber",
+        title="Upgrade tar to 7.5.2 in filigran/xtm-one",
+        remediation_kind="upgrade",
+        keys=["upgrade:tar@7.5.2"],
+        pinned_issues=[],
+        state="waiting_decision",
+        state_since=NOW,
+    )
+    rows = [CtemCaseIssue(case_id=case.id, source=issue.source, external_id=issue.external_id, open=True)]
+    view = view_of.ViewerView(issues={issue.member_id: issue}, open_ids={issue.member_id})
+    waited = CtemCaseEvent(
+        case_id=case.id,
+        at=NOW,
+        actor="system",
+        kind="gate",
+        from_value="ctem.remediation.decision",
+        to_value="waited",
+        reason="policy",
+    )
+    detail = view_of.hydrate(case, rows, [waited], view)
+    assert detail is not None
+    assert detail["waiting_on"]["gate"] == "ctem.remediation.decision"
+    assert detail["waiting_on"] == view_of.case_position([waited], view, case.owner_user_id)["waiting_on"]
+    assert "phase" in detail and "stalled_since" in detail

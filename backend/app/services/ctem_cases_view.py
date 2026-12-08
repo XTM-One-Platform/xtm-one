@@ -1889,6 +1889,8 @@ def hydrate(
 
     return {
         **head,
+        # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
+        **case_position(events, view, case.owner_user_id),
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),
