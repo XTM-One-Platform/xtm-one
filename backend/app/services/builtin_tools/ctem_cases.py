@@ -1946,6 +1946,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     reason=(reason or "").strip() or None,
                     # #2880: one audit row per merged-away case, for the person the agent acts for.
                     audit_user=await db.get(User, scope) if scope else None,
+                    # #4379: an agent's merge leaves an item a run holds to that run.
+                    actor_kind="agent",
                 )
                 await db.commit()
                 shown = await _shown(db, target, org_id, vertical)

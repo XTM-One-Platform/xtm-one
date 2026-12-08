@@ -361,7 +361,59 @@ class DeclaredIndex:
     inventory: Any = None
 
 
-def declared_asset(declared: Any, value: str, ip: str = "") -> tuple[Any, str]:
+#: What a match on an address alone is named (#4371): never proof enough to propose a close.
+IP_MATCHES = frozenset({"ip", "inventory ip"})
+#: The matches a proposed close stays recommended on (#4371): the host's own name or an asset id.
+STRONG_MATCHES = frozenset(
+    {
+        "name",
+        "external_id",
+        "fqdn",
+        "hostname",
+        "inventory name",
+        "inventory fqdn",
+        "inventory hostname",
+    }
+)
+
+
+def openaev_asset_id(signal: Any) -> str:
+    """The OpenAEV asset id an ``asset_created`` drift was raised for, ``""`` for any other signal (#4371)."""
+    if not is_openaev_drift(signal):
+        return ""
+    return str(getattr(signal, "dedupe_key", "") or "")[len(OPENAEV_DRIFT) :].split(":", 1)[0]
+
+
+def _own_record(asset: Any, own: tuple[str, str] | None) -> bool:
+    """Whether *asset* is only the source record that raised the drift (#4371): never proof it is declared.
+
+    An inventory asset is its own record when every source record it merges is *own*; a profile row
+    when it names *own* as its source and external id.
+    """
+    if not own or asset is None:
+        return False
+    refs = getattr(asset, "refs", None)
+    if refs:
+        return set(refs) <= {own}
+    source = str(getattr(asset, "source", "") or "").casefold()
+    return (source, str(getattr(asset, "external_id", "") or "")) == own
+
+
+def _ip_holders(profile: Any, value: str) -> int:
+    from app.services.ctem_attack_surface import _ip_keys
+
+    holders = getattr(profile, "ip_holders", {}) or {}
+    return max((holders.get(key, 0) for key in _ip_keys(value)), default=0)
+
+
+def declared_asset(
+    declared: Any,
+    value: str,
+    ip: str = "",
+    *,
+    unique_ip: bool = False,
+    own: tuple[str, str] | None = None,
+) -> tuple[Any, str]:
     """The declared asset an observed *value* (and its *ip*) is, with what matched; ``(None, "")`` when none (#4233).
 
     The profile index first (:func:`app.services.ctem_attack_surface.declared_match`), then the merged
@@ -369,47 +421,71 @@ def declared_asset(declared: Any, value: str, ip: str = "") -> tuple[Any, str]:
     so a host the agents and the case page call declared is declared here too. The #2840 guard holds
     on both: an address matches only the address itself or a name under an owned domain, never another
     name a provider reports on that address.
+
+    #4371: with *unique_ip* an address declares the host only when exactly one asset holds it (a
+    shared hosting address names none of its hundreds of records), and the record *own*
+    (``(source, external_id)``, the record that raised the drift) is never the declared asset.
     """
     from app.services.ctem_attack_surface import _ip_keys, _owned_domain, declared_match, host_key
 
     profile = getattr(declared, "profile", declared)
     inventory = getattr(declared, "inventory", None)
     asset, by = declared_match(profile, value, ip)
+    if asset is not None and unique_ip and by == "ip" and _ip_holders(profile, ip or value) > 1:
+        asset, by = None, ""
+    if _own_record(asset, own):
+        asset, by = None, ""
     if asset is not None or inventory is None:
         return asset, by
     key = host_key(value)
     if not key:
         return None, ""
+
+    def pick(kind: str, found: list[Any]) -> tuple[Any, str]:
+        # An address several assets hold is ambiguous, the drift's own record counted among them.
+        if unique_ip and kind == "ip" and len(found) != 1:
+            return None, ""
+        found = [a for a in found if not _own_record(a, own)]
+        return (found[0], f"inventory {kind}") if found else (None, "")
+
     kind, found = inventory.match(value)
     if kind == "ip" and key not in _ip_keys(value):
         kind, found = "", []
     if found:
-        return found[0], f"inventory {kind}"
+        return pick(kind, found)
     domains = getattr(profile, "domains", []) or []
     if ip and (key in _ip_keys(ip) or _owned_domain(key, domains)):
         kind, found = inventory.match(ip)
         if found:
-            return found[0], f"inventory {kind}"
+            return pick(kind, found)
     return None, ""
 
 
-def _observed(signal: Any) -> list[tuple[str, str]]:
-    """The ``(value, ip)`` pairs a drift signal names its host by: the host, or an OpenAEV asset's keys."""
+def _observed(signal: Any) -> list[tuple[str, str, bool]]:
+    """The ``(value, ip, unique_ip)`` a drift signal names its host by: the host, or an OpenAEV asset's keys.
+
+    #4371: an OpenAEV asset's address comes last and declares it only when one asset holds it.
+    """
     if not is_openaev_drift(signal):
-        return [(getattr(signal, "subject_ref", "") or "", _ip_of(signal))]
+        return [(getattr(signal, "subject_ref", "") or "", _ip_of(signal), False)]
     evidence = getattr(signal, "evidence", None) or {}
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, bool]] = []
     for name in ("external_references", "hostnames", "assets"):
-        out.extend((str(v), "") for v in _listed(evidence.get(name)) if str(v or "").strip())
-    out.extend((str(v), str(v)) for v in _listed(evidence.get("ips")) if str(v or "").strip())
+        out.extend((str(v), "", True) for v in _listed(evidence.get(name)) if str(v or "").strip())
+    out.extend((str(v), str(v), True) for v in _listed(evidence.get("ips")) if str(v or "").strip())
     return out
 
 
 def declared_record(declared: Any, signal: Any) -> dict[str, str] | None:
-    """The declared asset *signal*'s host is, as evidence (name, source, owner, matched on); ``None`` when none."""
+    """The declared asset *signal*'s host is, as evidence (name, source, owner, matched on); ``None`` when none.
+
+    #4371: an OpenAEV drift is never declared by its own record, nor by an address several assets share.
+    """
+    asset_id = openaev_asset_id(signal)
+    own = ("openaev", asset_id) if asset_id else None
     asset, by = None, ""
-    for value, ip in _observed(signal):
-        asset, by = declared_asset(declared, value, ip)
+    for value, ip, unique_ip in _observed(signal):
+        asset, by = declared_asset(declared, value, ip, unique_ip=unique_ip, own=own)
         if asset is not None:
             break
     if asset is None:
@@ -629,7 +705,16 @@ async def close_declared_drift_cases(
         case.title = declared_title(host0, record0)
         if await retire._gate_holds(db, case):
             # A gate that waits for a person is never bypassed: the close is proposed, the person decides.
-            if await retire.propose_close(db, case, reason=reason, evidence=evidence, resolution=resolution, now=now):
+            matches = {str(record.get("matched_on") or "") for record, _ in found}
+            if matches & IP_MATCHES:
+                # #4371: an address alone is never proof enough to put a close before a person.
+                logger.info("CTEM case %s: no close proposed, matched on an address only (%s)", case.id, reason)
+                continue
+            # #4371: the gate owner's recommendation stays unless the host's own name or id matched.
+            recommend = matches <= STRONG_MATCHES
+            if await retire.propose_close(
+                db, case, reason=reason, evidence=evidence, resolution=resolution, now=now, recommend=recommend
+            ):
                 logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
             continue
         for member, line in zip(members, lines, strict=True):
@@ -954,6 +1039,7 @@ __all__ = [
     "is_new_host_drift",
     "is_openaev_drift",
     "keep_exposed_case",
+    "openaev_asset_id",
     "reopen_exposed_declared_cases",
     "signal_exposure",
 ]
