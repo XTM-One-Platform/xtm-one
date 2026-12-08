@@ -76,8 +76,12 @@ RECOMMENDATION_PREFIX = "opencrq:risk-budget-desk:recommendation:"
 #: Work-item key prefix of a proposed write to the register of record (a scenario, its loss
 #: estimates, the risk tolerance), followed by the write kind and the OpenCRQ id.
 APPROVAL_PREFIX = "opencrq:risk-budget-desk:approval:"
-#: Every decision key the desk files for a person: the "Gate answered" listener takes these.
-DECISION_PREFIXES: tuple[str, ...] = (RECOMMENDATION_PREFIX, APPROVAL_PREFIX)
+#: Work-item key prefix of the follow-up of an approved register write (#4390): a person
+#: makes the write in OpenCRQ, answers the card, and the orchestrator reads the value back.
+FOLLOWUP_PREFIX = "opencrq:risk-budget-desk:followup:"
+#: Every key the desk files for a person: the "Gate answered" listener takes these, so an
+#: answered follow-up is read back by a run instead of staying open with no consumer (#4390).
+DECISION_PREFIXES: tuple[str, ...] = (RECOMMENDATION_PREFIX, APPROVAL_PREFIX, FOLLOWUP_PREFIX)
 
 #: Existing agents the fleet works with; connected, never members.
 SHARED_AGENTS: tuple[str, ...] = ("opencrq-assistant", "ctem-risk-quantifier")
@@ -396,10 +400,15 @@ RISK_BUDGET_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"A key starting {RECOMMENDATION_PREFIX}: record the decision on the control in shared state "
             f"{STATE_KEY} (funded, refused or deferred, with the reason), so the next review and the Board "
             f"pack carry it. A key starting {APPROVAL_PREFIX}: an approved write is made by a person in "
-            "OpenCRQ, never by you; file one follow-up work item you own, recipient the person who "
-            "answered (what to set, the value, where in OpenCRQ), which a later run completes once the value "
-            "reads back in OpenCRQ, and name it in the outcome; a rejected one is recorded in shared state "
-            f"{STATE_KEY}. OpenCRQ stays read only. Answer with the run JSON."
+            "OpenCRQ, never by you; file one follow-up work item you own, keyed "
+            f"{FOLLOWUP_PREFIX} followed by the write kind and the OpenCRQ id, needs_human true with an "
+            "ask card for the person who answered (what to set, the value, where in OpenCRQ, an option "
+            "to say it is written), and name it in the outcome; a rejected one is recorded in shared "
+            f"state {STATE_KEY}. A key starting {FOLLOWUP_PREFIX}: the person says the write is made; "
+            "read the value back in OpenCRQ (read only). When it matches, complete the follow-up with "
+            "the value read back. When it does not, say on the item what OpenCRQ shows and park it again "
+            "for the same person with needs_human true and an ask card, instead of completing it. "
+            "OpenCRQ stays read only. Answer with the run JSON."
         ),
     ),
 ]
