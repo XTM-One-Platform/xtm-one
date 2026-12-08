@@ -142,6 +142,40 @@ async def test_the_run_bound_falls_inside_a_launch_never_on_the_launches_after_i
     assert oldest_listed == _T0 + timedelta(seconds=5 * 15)
 
 
+async def test_two_launches_in_the_same_minute_are_two_cards():
+    """What the minute grouping merged: two launches a few seconds apart."""
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin = await _admin(s)
+            evaluation = Evaluation(name="Eval", family="STIX_BUNDLE")
+            agent = Agent(user_id=admin.id, name="Agent")
+            s.add_all([evaluation, agent])
+            await s.flush()
+            first, second = uuid.uuid4(), uuid.uuid4()
+            s.add_all(
+                EvaluationRun(
+                    evaluation_id=evaluation.id,
+                    agent_id=agent.id,
+                    model_id="gpt-4.1",
+                    status="completed",
+                    trigger_reason="manual",
+                    created_at=_T0 + timedelta(seconds=seconds),
+                    launch_id=launch,
+                )
+                for launch, seconds in ((first, 1), (first, 2), (second, 10))
+            )
+            await s.commit()
+            evaluation_id = evaluation.id
+        page = await _page(sm, admin, evaluation_id, limit=10, offset=0)
+    finally:
+        await cleanup()
+    assert [(launch.key, len(launch.runs)) for launch in page.launches] == [
+        (f"launch:{second}", 1),
+        (f"launch:{first}", 2),
+    ]
+
+
 async def test_the_sql_key_is_the_python_key():
     """One definition: the key the page groups by in SQL is the one the cost summary
     batches by in Python."""
