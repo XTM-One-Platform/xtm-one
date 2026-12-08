@@ -1374,3 +1374,70 @@ async def test_an_admin_reads_the_organization_and_nothing_is_hidden(tools, monk
         "is_admin": True,
         "reason": "administrator",
     }
+
+
+async def _signal_with_evidence(call) -> dict:
+    return json.loads(
+        await call(
+            "record_ctem_signal",
+            trigger_path="new_vulnerability",
+            source_provider="manual",
+            subject_kind="vulnerability",
+            subject_ref="CVE-2026-42250",
+            subject_label="CVE-2026-42250 on nginx",
+            evidence={"cisa_kev": True, "epss_score": 0.9, "software": ["nginx"], "note": "x" * 4000},
+        )
+    )
+
+
+async def test_a_compact_list_answers_short_rows_with_the_routing_facts_and_no_evidence(tools):
+    """#4225: compact rows carry exactly the listed keys, the same total and counts as the full read."""
+    from app.services.ctem_signals import COMPACT_SIGNAL_KEYS
+
+    _, alice = tools(ALICE)
+    recorded = await _signal_with_evidence(alice)
+    full = json.loads(await alice("list_ctem_signals"))
+    compact = json.loads(await alice("list_ctem_signals", compact=True))
+    assert (compact["total"], compact["counts"], compact["scope"]) == (full["total"], full["counts"], full["scope"])
+    (row,) = compact["signals"]
+    assert tuple(row) == COMPACT_SIGNAL_KEYS and "evidence" not in row
+    assert row["id"] == recorded["signal"]["id"] and row["subject_label"] == "CVE-2026-42250 on nginx"
+    assert row["facts"] == {
+        "kev": True,
+        "epss_high": True,
+        "sighted": False,
+        "software_named": True,
+        "pir_flagged": False,
+    }
+    assert len(json.dumps(row)) < 600 < len(json.dumps(full["signals"][0]))
+
+
+async def test_fields_keep_only_the_named_keys_and_an_unknown_one_is_refused_with_the_valid_list(tools):
+    """#4225: fields on the full shape and on the compact one; a bad name lists the valid keys."""
+    from app.services.ctem_signals import COMPACT_SIGNAL_KEYS, SIGNAL_KEYS
+
+    _, alice = tools(ALICE)
+    await _signal_with_evidence(alice)
+    body = json.loads(await alice("list_ctem_signals", fields=["id", "case_id"]))
+    assert [set(r) for r in body["signals"]] == [{"id", "case_id"}]
+    short = json.loads(await alice("list_ctem_signals", compact=True, fields=["id", "facts"]))
+    assert [set(r) for r in short["signals"]] == [{"id", "facts"}]
+    refused = await alice("list_ctem_signals", fields=["nope"])
+    assert refused.startswith("Refused: unknown fields nope") and ", ".join(SIGNAL_KEYS) in refused
+    # facts is a compact key only: on the full shape it is unknown, and the compact list is named instead.
+    assert "valid fields: id, trigger_path, trigger_path_label" in await alice("list_ctem_signals", fields=["facts"])
+    compact_refused = await alice("list_ctem_signals", compact=True, fields=["evidence"])
+    assert compact_refused.endswith(f"valid fields: {', '.join(COMPACT_SIGNAL_KEYS)}.")
+
+
+async def test_the_default_and_signal_id_reads_keep_the_full_shape(tools):
+    """#4225: no new argument, no change; a signal_id read ignores compact and fields."""
+    from app.services.ctem_signals import SIGNAL_KEYS
+
+    _, alice = tools(ALICE)
+    recorded = await _signal_with_evidence(alice)
+    (row,) = json.loads(await alice("list_ctem_signals"))["signals"]
+    assert tuple(row) == SIGNAL_KEYS and row["evidence"]["cisa_kev"] is True
+    sid = recorded["signal"]["id"]
+    one = json.loads(await alice("list_ctem_signals", signal_id=sid, compact=True, fields=["id"]))
+    assert tuple(one["signals"][0]) == SIGNAL_KEYS and one["signals"][0] == row

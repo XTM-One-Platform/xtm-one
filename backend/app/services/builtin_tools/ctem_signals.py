@@ -527,6 +527,8 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
         since: str = "",
         reason_code: str = "",
         cve: str = "",
+        compact: bool = False,
+        fields: list[str] | str | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
@@ -534,6 +536,19 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
 
         if scope is None:
             return "No user: there are no signals to read."
+        # #4225: a bulk read keeps short rows (compact) or the named keys (fields); signal_id keeps the whole shape.
+        valid = signals.COMPACT_SIGNAL_KEYS if compact else signals.SIGNAL_KEYS
+        kept = [f.strip() for f in fields.split(",")] if isinstance(fields, str) else list(fields or [])
+        kept = [f for f in kept if f]
+        unknown = [f for f in kept if f not in valid]
+        if unknown:
+            return f"Refused: unknown fields {', '.join(map(str, unknown))}; valid fields: {', '.join(valid)}."
+        shape = signals.to_compact if compact else signals.to_dict
+
+        def _row(r: Any) -> dict[str, Any]:
+            out = shape(r)
+            return {k: out[k] for k in kept} if kept else out
+
         since_at = _since(since)
         if since and since_at is None:
             return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
@@ -591,7 +606,7 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     {
                         "total": total,
                         "counts": counts,
-                        "signals": [signals.to_dict(r) for r in rows],
+                        "signals": [_row(r) for r in rows],
                         "scope": scope_block,
                     }
                 )
@@ -710,6 +725,11 @@ def build_ctem_signal_tools(*, user_id: str) -> tuple[list[ToolDefinition], Call
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
                     "reason_code": {"type": "string", "description": "The gate decision's reason_code."},
                     "cve": {"type": "string"},
+                    "compact": {
+                        "type": "boolean",
+                        "description": "Short rows: routing facts, no evidence. Not on signal_id.",
+                    },
+                    "fields": {"type": "array", "items": {"type": "string"}, "description": "Keep only these keys."},
                 },
                 "required": [],
             },
