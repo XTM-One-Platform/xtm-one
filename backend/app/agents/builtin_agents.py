@@ -1292,7 +1292,9 @@ BUILTIN_AGENTS: list[dict] = [
         ),
         "icon": "Radar",
         "output_format": "markdown",
-        "disable_chat": True,
+        # Open to chat (#4298): the operator asks it why a step was chosen and
+        # steers the engagement; runs still start from the cockpit.
+        "disable_chat": False,
         "max_iterations": 100,
         # Extended thinking ON (WS4): the autonomous brain must reason about the
         # kill-chain before authoring each step, and that reasoning is forwarded
@@ -2306,9 +2308,10 @@ BUILTIN_AGENTS: list[dict] = [
         ),
         "icon": "ListOrdered",
         "output_format": "markdown",
-        # Reached by delegation from the CTEM Assistant (entry_handovers) and
-        # by its assignments; nobody talks to it directly.
-        "disable_chat": True,
+        # Open to chat (#4298): a person asks it why a case was ranked or
+        # re-scopes its backlog; the CTEM Assistant still delegates to it
+        # (entry_handovers) and its assignments run the loop.
+        "disable_chat": False,
         "max_iterations": 100,
         "platform_targets": ["xtm_one", "dev"],
         "tags": ["builtin", "ctem", "vulnerability", "fleet"],
@@ -2422,7 +2425,9 @@ CTEM_FLEET_AGENTS: list[dict] = [
         ),
         "icon": "Crosshair",
         "output_format": "markdown",
-        "disable_chat": True,
+        # Open to chat (#4298): a person asks it why a case was tiered and
+        # re-tiers or steers the loop it runs.
+        "disable_chat": False,
         "max_iterations": 150,
         "tags": ["builtin", "ctem", "fleet", "ctem-threat-response"],
         # CTEM-31 (#1048): the root of the generic CTEM loop fleet also hands over

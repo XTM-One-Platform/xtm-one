@@ -18,7 +18,8 @@ A new seeded fleet, assignment or skill that breaks one of these fails CI:
   exposed, so the orchestrator is the fleet's one conversational entry point;
 * every fix-and-check loop a seeded skill describes ("fix, preview again",
   "save again until") states its round cap ("at most N") in the same line;
-* every fleet orchestrator has chat enabled and is never declared unexposed;
+* every fleet orchestrator is exposed, and has chat enabled unless it is a
+  machine agent (JSON or schema output, a ``skip_llm`` pipeline);
 * every mail-triggered default assignment of a built-in agent template drops
   meeting messages before a run (``exclude_meeting_messages``);
 * a zero-token gate a seed entry declares (``activation_check``,
@@ -125,17 +126,17 @@ def test_fleet_desks_are_reached_through_the_orchestrator_only(fleet):
 
 @pytest.mark.parametrize("fleet", BUILTIN_FLEETS, ids=lambda f: f["slug"])
 def test_every_fleet_orchestrator_is_reachable(fleet):
-    # The fleet seed always exposes the orchestrator. A person talks to it only
-    # when it answers people (the posture fleet); a run orchestrator (a JSON
-    # run or case schema) or one the CTEM Assistant delegates to
-    # (entry_handovers) keeps chat off: delegation and assignments never read
+    # The fleet seed always exposes the orchestrator, and a person talks to it:
+    # it explains the fleet's decisions and re-tiers or steers its work (#4298).
+    # Only a machine orchestrator (JSON or schema output, a skip_llm pipeline)
+    # may keep chat off; delegation, consult and assignments never read
     # disable_chat, only the chat picker does.
     agents = {a["slug"]: a for a in BUILTIN_AGENTS}
     root = agents.get(fleet["orchestrator"], {})
-    if root.get("disable_chat"):
-        assert root.get("output_schema") or fleet.get("entry_handovers"), (
-            f"{fleet['orchestrator']} has chat off and nothing reaches it"
-        )
+    machine = root.get("output_format") == "json" or root.get("output_schema") or root.get("skip_llm")
+    assert machine or not root.get("disable_chat"), (
+        f"{fleet['orchestrator']} answers people in Markdown: set disable_chat False"
+    )
     assert all(m.get("exposed", True) for m in fleet.get("members", []) if m["agent"] == fleet["orchestrator"])
 
 
