@@ -11,8 +11,10 @@ counted), ``seen_count`` summed, ``first_seen_at`` / ``last_seen_at`` widened. N
 person or a case holds is touched: a signal in a case, in ``case_opened`` or dismissed is
 left as it is and its group is merged around it only when it is the target.
 
-Dry run by default: it answers the counts and writes nothing. Bounded per call
-(:data:`REPAIR_SCAN_LIMIT` rows read); a call that reached it answers ``more`` and is run again.
+Dry run by default: it answers the counts and writes nothing. One call covers every row: it
+pages through the signals by key (:data:`REPAIR_SCAN_LIMIT` rows per page, keyset on
+``(dedupe_key, id)``), keeps only the rows whose key changes, and looks each corrected key up
+in the whole table, so a family signal on another page is merged into, never collided with.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_signal import CtemSignal
@@ -32,8 +34,10 @@ logger = logging.getLogger(__name__)
 
 #: The key prefix of an OpenCTI (CVE, product family) signal (#3162).
 KEY_PREFIX = "new_vulnerability:opencti:"
-#: Rows one call reads at most.
+#: Rows one page reads; a call reads every page.
 REPAIR_SCAN_LIMIT = 20000
+#: Corrected keys looked up per query.
+TARGET_LOOKUP_BATCH = 500
 #: The states this repair may merge away; anything else (``case_opened``) stays as it is.
 MERGEABLE_STATES: frozenset[str] = frozenset({"new", "confirmed", "to_validate", "watchlist", "discarded"})
 
@@ -72,37 +76,48 @@ async def repair_split_family_keys(
     """Merge the sibling signals a range suffix split (#4282); dry run unless told. The caller commits."""
     from app.services.ctem_signals import merge_evidence
 
-    rows = list(
-        (
-            await db.execute(
-                select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.trigger_path == "new_vulnerability",
-                    CtemSignal.source_provider == "opencti",
-                    CtemSignal.dedupe_key.like(f"{KEY_PREFIX}%|%"),
-                )
-                .order_by(CtemSignal.first_seen_at, CtemSignal.id)
-                .limit(max(1, int(limit)) + 1)
-            )
-        ).scalars()
+    page = max(1, int(limit))
+    scope = (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.trigger_path == "new_vulnerability",
+        CtemSignal.source_provider == "opencti",
+        CtemSignal.dedupe_key.like(f"{KEY_PREFIX}%|%"),
     )
-    more = len(rows) > limit
-    rows = rows[:limit]
-    by_key = {(r.recorded_by, r.dedupe_key): r for r in rows}
     groups: dict[tuple[str, str], list[CtemSignal]] = defaultdict(list)
-    for row in rows:
-        new = corrected_key(row)
-        if new:
-            groups[(row.recorded_by, new)].append(row)
+    scanned = 0
+    after: tuple[str, uuid.UUID] | None = None
+    while True:
+        query = select(CtemSignal).where(*scope)
+        if after is not None:
+            last = tuple_(literal(after[0], CtemSignal.dedupe_key.type), literal(after[1], CtemSignal.id.type))
+            query = query.where(tuple_(CtemSignal.dedupe_key, CtemSignal.id) > last)
+        rows = list((await db.execute(query.order_by(CtemSignal.dedupe_key, CtemSignal.id).limit(page))).scalars())
+        scanned += len(rows)
+        for row in rows:
+            new = corrected_key(row)
+            if new:
+                groups[(row.recorded_by, new)].append(row)
+        if len(rows) < page:
+            break
+        after = (rows[-1].dedupe_key, rows[-1].id)
+    # The family signal a group merges into may sit on any page: read it from the table.
+    by_key: dict[tuple[str, str], CtemSignal] = {}
+    wanted = sorted({new for _recorder, new in groups})
+    for start in range(0, len(wanted), TARGET_LOOKUP_BATCH):
+        found = await db.execute(
+            select(CtemSignal).where(
+                CtemSignal.organization_id == organization_id,
+                CtemSignal.dedupe_key.in_(wanted[start : start + TARGET_LOOKUP_BATCH]),
+            )
+        )
+        by_key.update({(r.recorded_by, r.dedupe_key): r for r in found.scalars()})
     out: dict[str, Any] = {
         "dry_run": dry_run,
-        "scanned": len(rows),
+        "scanned": scanned,
         "groups": 0,
         "merged": 0,
         "renamed": 0,
         "kept_held": 0,
-        "more": more,
     }
     at = now or datetime.now(UTC)
     for (recorder, new), split in groups.items():

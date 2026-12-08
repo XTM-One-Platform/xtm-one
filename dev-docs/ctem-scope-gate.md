@@ -128,7 +128,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   one-off repair `repair_ctem_signals` kind `split_family_keys`
   (`ctem_family_key_repair.py`): dry run unless `dry_run` is false; evidence
   merged, `seen_count` summed, nothing in a case, in `case_opened` or dismissed
-  merged away; 20,000 rows read per call, `more` says to run it again.
+  merged away; one call reads every row in pages of 20,000 (keyset on the key)
+  and looks each corrected key up in the whole table, so an existing family
+  signal is merged into, never collided with.
 - OS build against the fix (#4282, version rule 4282): a hop reached only by a
   bare OS family reference (`Windows`) compares each full OS build the device
   reports (`os_version` / `os_build` with four numbers, `10.0.17763.9000`) with

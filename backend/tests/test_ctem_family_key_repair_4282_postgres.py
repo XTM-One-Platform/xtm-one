@@ -105,3 +105,28 @@ async def test_seventeen_split_siblings_merge_into_one_family_signal() -> None:
             again = await repair.repair_split_family_keys(session, org_id, dry_run=False, now=NOW)
             await session.commit()
         assert (again["merged"], again["renamed"]) == (0, 0)
+
+
+async def test_a_small_page_reads_every_row_and_merges_into_a_family_signal_on_another_page() -> None:
+    """Review of #4336: pages beyond the first are read in one call; an existing family row is the target."""
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+            session.add(org)
+            await session.flush()
+            family = _split(org.id, 50)
+            family.dedupe_key = FAMILY_KEY
+            family.evidence = {"software": ["windows server 2019"]}
+            session.add(family)
+            session.add_all([_split(org.id, n) for n in range(7)])
+            await session.commit()
+            org_id = org.id
+        async with sessions() as session:
+            done = await repair.repair_split_family_keys(session, org_id, dry_run=False, limit=2, now=NOW)
+            await session.commit()
+        assert (done["scanned"], done["groups"], done["merged"], done["renamed"]) == (8, 1, 7, 0)
+        assert "more" not in done
+        async with sessions() as session:
+            rows = list((await session.execute(select(CtemSignal))).scalars())
+        assert [r.dedupe_key for r in rows] == [FAMILY_KEY]
+        assert rows[0].seen_count == 16
