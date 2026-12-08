@@ -275,6 +275,93 @@ async def _requeue_after_restarts(
     if (run.trigger_context or {}).get("type") == "work_item":
         # Its work item is released back to its owner's inbox, which dispatches it again.
         return None
+    marker = assignment_run_resume.REQUEUED_AFTER_RESTARTS_KEY
+    fresh_id = await _queue_fresh_run(db, assignment, agent, run, marker_key=marker)
+    if fresh_id is None:
+        return None
+    logger.warning(
+        "Assignment run %s lost its deadline to restarts after it worked: queued once more as run %s",
+        run.id,
+        fresh_id,
+    )
+    return fresh_id
+
+
+#: The ``stop_reason`` of a run expired in the queue before any worker started it (the assignment adapter's
+#: ``EXPIRED_NOT_STARTED_STOP_REASON``, the same string; repeated here, the adapter imports this module).
+EXPIRED_NOT_STARTED_STOP_REASON = "expired_not_started"
+
+#: ``trigger_context`` key of an event-triggered run queued again after it expired in the queue before
+#: any worker started it (#4347): the id of the run it replaces. A run carrying it is never replayed again.
+REQUEUED_AFTER_EXPIRY_KEY = "requeued_after_expiry"
+
+#: The trigger types whose run carries an event nobody re-sends: lost when its run expires unstarted (#4347).
+EVENT_RUN_TRIGGER_TYPES = frozenset({"integration_event", "platform_event", "webhook"})
+
+
+def is_event_run(run: Any) -> bool:
+    """Whether *run* was triggered by an event (an integration event, a platform event, a webhook) (#4347)."""
+    context = getattr(run, "trigger_context", None)
+    return isinstance(context, dict) and context.get("type") in EVENT_RUN_TRIGGER_TYPES
+
+
+def replays_expired_runs(assignment: Any) -> bool:
+    """Whether *assignment* replays an event run expired before start (#4347): on unless
+    ``trigger_config.replay_expired_runs`` is ``false``."""
+    config = getattr(assignment, "trigger_config", None)
+    return not (isinstance(config, dict) and config.get("replay_expired_runs") is False)
+
+
+def may_replay_after_expiry(run: Any) -> bool:
+    """Whether *run*, expired before start, may be replayed: an event run, never replayed already
+    (``requeued_after_expiry``), never queued again already (``requeued_as``). Once per trigger."""
+    context = getattr(run, "trigger_context", None)
+    if not is_event_run(run) or not isinstance(context, dict):
+        return False
+    return not context.get(REQUEUED_AFTER_EXPIRY_KEY) and not context.get("requeued_as")
+
+
+async def requeue_after_expiry(db: AsyncSession, run: AssignmentRun) -> str | None:
+    """Replay *run*, an event run expired in the queue before any worker started it, once (#4347).
+
+    The event it carries is re-sent by nobody, so a fresh run of the same trigger is queued with a
+    fresh queue bound, marked :data:`REQUEUED_AFTER_EXPIRY_KEY` (never replayed twice); its id is
+    recorded on *run* (``requeued_as``). Not replayed: a run :func:`may_replay_after_expiry` refuses,
+    an assignment gone, disabled or with ``replay_expired_runs`` false, an owner deactivated or who can
+    no longer open it. Flushes; the caller commits. Best effort: ``None`` when not replayed.
+    """
+    if not may_replay_after_expiry(run):
+        return None
+    try:
+        assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
+        if assignment is None or not assignment.enabled or not replays_expired_runs(assignment):
+            return None
+        agent = await db.get(Agent, assignment.agent_id)
+        if agent is None or not agent.enabled:
+            return None
+    except Exception as exc:
+        logger.warning("Expired run %s not replayed: %s", run.id, format_exception_message(exc))
+        return None
+    fresh_id = await _queue_fresh_run(db, assignment, agent, run, marker_key=REQUEUED_AFTER_EXPIRY_KEY)
+    if fresh_id is not None:
+        logger.warning(
+            "Assignment run %s expired before any worker started it: its event is replayed once as run %s",
+            run.id,
+            fresh_id,
+        )
+    return fresh_id
+
+
+async def _queue_fresh_run(
+    db: AsyncSession, assignment: Assignment, agent: Any, run: AssignmentRun, *, marker_key: str
+) -> str | None:
+    """Queue a fresh run of *run*'s trigger with a fresh budget and queue bound; its id, or ``None``.
+
+    Shared by the replays of #3378 (deadline lost to restarts) and #4347 (expired before start): the
+    new run starts from the trigger without the resume or charge state, carries *marker_key* = the id
+    of *run* (so it is never queued again for that reason), and *run* records it as ``requeued_as``.
+    Refused for an owner deactivated or who can no longer open the run. Flushes; never raises.
+    """
     try:
         if await is_paused_by_deactivated_owner(db, assignment):
             return None
@@ -284,8 +371,12 @@ async def _requeue_after_restarts(
         ) and not await can_open_continued_run(db, run, identity):
             return None
         context = assignment_run_resume.without_resume_state(without_charge_state(run.trigger_context)) or {}
-        context = {k: v for k, v in context.items() if k != assignment_run_resume.LOST_TO_RESTARTS_KEY}
-        context[assignment_run_resume.REQUEUED_AFTER_RESTARTS_KEY] = str(run.id)
+        # The expired run's queue record (``started: false``) is its own, never the replay's.
+        dropped = {assignment_run_resume.LOST_TO_RESTARTS_KEY}
+        if marker_key == REQUEUED_AFTER_EXPIRY_KEY:
+            dropped.add("queue")
+        context = {k: v for k, v in context.items() if k not in dropped}
+        context[marker_key] = str(run.id)
         fresh = AssignmentRun(
             assignment_id=assignment.id,
             agent_id=assignment.agent_id,
@@ -331,17 +422,13 @@ async def _requeue_after_restarts(
         await db.flush()
     except Exception as exc:
         logger.error(
-            "Assignment run %s lost its deadline to restarts and was not queued again: %s",
+            "Assignment run %s was not queued again (%s): %s",
             run.id,
+            marker_key,
             format_exception_message(exc),
             exc_info=True,
         )
         return None
-    logger.warning(
-        "Assignment run %s lost its deadline to restarts after it worked: queued once more as run %s",
-        run.id,
-        fresh_id,
-    )
     return fresh_id
 
 
@@ -701,6 +788,10 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
                 # The resumes and calls of its earlier attempts, whatever ended it (#4228, #4266).
                 prior_work=assignment_run_resume.prior_work(context),
+                # An event run expired before any worker started it, not replayed (#4347).
+                expired_before_start=(
+                    reason == "failed" and getattr(run, "stop_reason", None) == EXPIRED_NOT_STARTED_STOP_REASON
+                ),
                 # A delegated run cancelled after its task had worked (#3574).
                 cancelled_after_work=(
                     assignment_run_resume.cancelled_after_work_of(context) if reason == "cancelled" else None

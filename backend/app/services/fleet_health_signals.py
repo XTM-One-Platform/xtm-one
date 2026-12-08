@@ -85,6 +85,15 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
   budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
   evidence ``pass name:count``, the summary says what the cancellation left.
+* ``runs_expired_before_start``: member runs of the last :data:`UNSTARTED_WINDOW`
+  that ended without any worker starting them (``stop_reason`` ``expired_not_started``
+  or ``superseded``, #4347), per assignment with their oldest and newest end;
+  evidence the run ids. Severity high when an event-triggered run expired (its
+  event is replayed once, else lost), medium for superseded schedule fires. A
+  schedule whose every fire of the window ended so is also ``assignment_silent``.
+* ``worker_starvation``: while an assignment queue starvation episode is open
+  (:mod:`app.services.run_queue_starvation`, #2040), the due runs waiting for a
+  worker and the oldest wait: the platform's workers, not the fleet, are short.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -125,6 +134,18 @@ SPIKE_FACTOR = 3.0
 SPIKE_MIN_TOKENS = 200_000
 #: Evidence ids kept per finding (the count is always whole).
 MAX_EVIDENCE = 20
+#: How far back runs ended without a start are read (#4347).
+UNSTARTED_WINDOW = timedelta(hours=24)
+#: The ``stop_reason`` values of a run no worker ever started (#4347): expired in the queue
+#: (``orchestration_adapters.assignment.EXPIRED_NOT_STARTED_STOP_REASON``) or replaced by the next
+#: fire of its schedule (``schedule_overlap.SUPERSEDED_STOP_REASON``).
+EXPIRED_NOT_STARTED = "expired_not_started"
+SUPERSEDED = "superseded"
+UNSTARTED_STOP_REASONS = (EXPIRED_NOT_STARTED, SUPERSEDED)
+#: The trigger types whose run carries an event nobody re-sends (``assignment_engine.EVENT_RUN_TRIGGER_TYPES``).
+EVENT_TRIGGER_TYPES = frozenset({"integration_event", "platform_event", "webhook"})
+#: Assignments named in the ``runs_expired_before_start`` summary (the rest are counted).
+UNSTARTED_SUMMARY_ASSIGNMENTS = 5
 
 #: How each kind is fixed: ``auto`` (the orchestrator applies it, safe and
 #: reversible), ``owner`` (the fleet's owner decides), ``remind`` (the evidence
@@ -157,6 +178,8 @@ FINDING_FIX: dict[str, str] = {
     "shared_agent_without_lending": FIX_OWNER,
     "case_deliveries_dropped": FIX_OWNER,
     "ctem_pass_cancelled": FIX_OWNER,
+    "runs_expired_before_start": FIX_OWNER,
+    "worker_starvation": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -227,6 +250,15 @@ FINDING_ADVICE: dict[str, str] = {
         "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
         "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
     ),
+    "runs_expired_before_start": (
+        "No worker took these runs in time (a worker outage or a saturated pool): an expired event run is "
+        "replayed once, else its event is lost (run.failed says expired_before_start); check the workers and "
+        "redo the lost events' work by hand. Superseded schedule fires need nothing once the workers are back."
+    ),
+    "worker_starvation": (
+        "The platform's assignment workers are short right now: an administrator checks the workers and the "
+        "queue; nothing in the fleet fixes it, and runs past their queue bound end expired before start."
+    ),
 }
 
 
@@ -242,6 +274,8 @@ class FleetFinding:
     id: str = ""
     #: Every evidence id, uncapped: what the id is computed on (never answered).
     full_evidence: tuple[str, ...] = field(default=(), repr=False)
+    #: ``high`` or ``medium`` for a kind that grades itself (#4347); empty, and not answered, otherwise.
+    severity: str = ""
 
     @property
     def all_evidence(self) -> Sequence[str]:
@@ -258,13 +292,20 @@ class FleetFinding:
     def as_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data.pop("full_evidence", None)
+        if not data.get("severity"):
+            data.pop("severity", None)
         return {**data, "fix": self.fix, "advice": self.advice}
 
 
-def _finding(kind: str, summary: str, ids: Sequence[object]) -> FleetFinding:
+def _finding(kind: str, summary: str, ids: Sequence[object], *, severity: str = "") -> FleetFinding:
     names = [str(i) for i in ids]
     return FleetFinding(
-        kind=kind, summary=summary, evidence=names[:MAX_EVIDENCE], count=len(names), full_evidence=tuple(names)
+        kind=kind,
+        summary=summary,
+        evidence=names[:MAX_EVIDENCE],
+        count=len(names),
+        full_evidence=tuple(names),
+        severity=severity,
     )
 
 
@@ -275,6 +316,82 @@ def assignment_is_failing(runs: Sequence[tuple[str | None, str | None]]) -> bool
     """Whether the newest :data:`FAILING_RUNS` judged runs, newest first, all failed."""
     judged = [o for o in (run_outcome(s, e) for s, e in runs) if o in (OUTCOME_OK, OUTCOME_FAILED)]
     return len(judged) >= FAILING_RUNS and all(o == OUTCOME_FAILED for o in judged[:FAILING_RUNS])
+
+
+@dataclass
+class UnstartedRuns:
+    """The runs of one assignment that ended with no worker starting them in the window (#4347)."""
+
+    run_ids: list[str] = field(default_factory=list)
+    expired: int = 0
+    superseded: int = 0
+    #: Event-triggered runs among the expired ones: their event was replayed once, else lost.
+    expired_events: int = 0
+    oldest: datetime | None = None
+    newest: datetime | None = None
+
+
+def group_unstarted_runs(
+    rows: Iterable[tuple[object, object, str | None, str | None, datetime | None]],
+) -> dict[str, UnstartedRuns]:
+    """Group ``(assignment_id, run_id, stop_reason, trigger type, completed_at)`` rows by assignment.
+
+    Only the stop reasons of :data:`UNSTARTED_STOP_REASONS` count; any other row is ignored.
+    """
+    out: dict[str, UnstartedRuns] = {}
+    for aid, run_id, reason, trigger, ended in rows:
+        if reason not in UNSTARTED_STOP_REASONS:
+            continue
+        group = out.setdefault(str(aid), UnstartedRuns())
+        group.run_ids.append(str(run_id))
+        if reason == EXPIRED_NOT_STARTED:
+            group.expired += 1
+            if trigger in EVENT_TRIGGER_TYPES:
+                group.expired_events += 1
+        else:
+            group.superseded += 1
+        if isinstance(ended, datetime):
+            group.oldest = ended if group.oldest is None or ended < group.oldest else group.oldest
+            group.newest = ended if group.newest is None or ended > group.newest else group.newest
+    return out
+
+
+def unstarted_severity(groups: dict[str, UnstartedRuns]) -> str:
+    """``high`` when an event-triggered run expired (its event may be lost), ``medium`` otherwise."""
+    return "high" if any(g.expired_events for g in groups.values()) else "medium"
+
+
+def unstarted_summary(groups: dict[str, UnstartedRuns], *, window: timedelta = UNSTARTED_WINDOW) -> str:
+    """The ``runs_expired_before_start`` summary: totals, then the assignments with the most such runs."""
+    total = sum(len(g.run_ids) for g in groups.values())
+    events = sum(g.expired_events for g in groups.values())
+    hours = int(window.total_seconds() // 3600)
+    summary = f"{total} run(s) of {len(groups)} assignment(s) ended with no worker starting them in the last {hours}h"
+    if events:
+        summary += f", {events} of them event-triggered (each replayed once, else its event is lost)"
+    ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1].run_ids), kv[0]))
+    parts = []
+    for aid, g in ranked[:UNSTARTED_SUMMARY_ASSIGNMENTS]:
+        kinds = ", ".join(
+            text for n, text in ((g.expired, f"{g.expired} expired"), (g.superseded, f"{g.superseded} superseded")) if n
+        )
+        span = ""
+        if g.oldest is not None and g.newest is not None:
+            span = f", {g.oldest:%d %b %H:%M}Z to {g.newest:%d %b %H:%M}Z"
+        parts.append(f"assignment {aid}: {kinds}{span}")
+    summary += ": " + "; ".join(parts)
+    if len(ranked) > UNSTARTED_SUMMARY_ASSIGNMENTS:
+        summary += f"; +{len(ranked) - UNSTARTED_SUMMARY_ASSIGNMENTS} more assignment(s)"
+    return summary
+
+
+def fires_never_started(fired: int, unstarted: int) -> bool:
+    """A schedule whose every fire of the window (*fired*, at least one) ended with no start (#4347).
+
+    Every superseded or expired fire stamps ``last_triggered_at``, so :func:`missed_schedule_slots`
+    never sees such a schedule; a fire that never started is not a pass.
+    """
+    return fired > 0 and unstarted >= fired
 
 
 def missed_schedule_slots(
@@ -452,6 +569,7 @@ async def build_fleet_health_report(
         findings.append(_finding("disabled_owner", f"{len(held)} disabled member(s) still own open work items", held))
 
     findings += await _assignment_findings(db, ids, run_scope=run_scope, now=now)
+    findings += await _starvation_findings(db, now=now)
     findings += await _work_item_findings(db, fleet, ids, user_id=user_id, now=now, person_waits=person_waits)
     findings += await _shared_state_findings(db, fleet, ids, user_id=user_id)
     findings += await _handover_findings(db, fleet)
@@ -514,6 +632,10 @@ async def _assignment_findings(
         )
         if missed:
             missed_by[aid] = missed
+    unstarted = await _unstarted_runs(db, rows, run_scope=run_scope, now=now)
+    for aid in await _schedules_never_started(db, rows, unstarted, run_scope=run_scope, now=now):
+        # #4347: every fire of the window superseded or expired; reported as one missed slot.
+        missed_by.setdefault(aid, 1)
     silent = list(missed_by)
     rank = (
         func.row_number()
@@ -557,10 +679,86 @@ async def _assignment_findings(
                 silent,
             )
         )
+    if unstarted:
+        out.append(
+            _finding(
+                "runs_expired_before_start",
+                unstarted_summary(unstarted),
+                [run_id for _aid, group in sorted(unstarted.items()) for run_id in group.run_ids],
+                severity=unstarted_severity(unstarted),
+            )
+        )
     out += await _dropped_delivery_findings([r[0] for r in rows])
     if any(_hears_case_events(trigger, config) for _aid, trigger, config, *_rest in rows):
         out += await _cancelled_pass_findings()
     return out
+
+
+async def _unstarted_runs(
+    db: AsyncSession, rows: Sequence[Any], *, run_scope: Any, now: datetime
+) -> dict[str, UnstartedRuns]:
+    """#4347: the members' runs ended in :data:`UNSTARTED_WINDOW` with no worker starting them, by assignment."""
+    from app.models.assignment import AssignmentRun
+
+    trigger_of = {str(aid): trigger for aid, trigger, *_rest in rows}
+    found = (
+        await db.execute(
+            select(AssignmentRun.assignment_id, AssignmentRun.id, AssignmentRun.stop_reason, AssignmentRun.completed_at)
+            .where(
+                AssignmentRun.assignment_id.in_([r[0] for r in rows]),
+                AssignmentRun.stop_reason.in_(UNSTARTED_STOP_REASONS),
+                AssignmentRun.completed_at >= now - UNSTARTED_WINDOW,
+                run_scope,
+            )
+            .order_by(AssignmentRun.completed_at, AssignmentRun.id)
+        )
+    ).all()
+    return group_unstarted_runs(
+        (aid, run_id, reason, trigger_of.get(str(aid)), ended) for aid, run_id, reason, ended in found
+    )
+
+
+async def _schedules_never_started(
+    db: AsyncSession, rows: Sequence[Any], unstarted: dict[str, UnstartedRuns], *, run_scope: Any, now: datetime
+) -> list[uuid.UUID]:
+    """#4347: the schedules with unstarted fires whose every run of the window ended with no start."""
+    from app.models.assignment import AssignmentRun
+
+    candidates = [aid for aid, trigger, *_rest in rows if trigger == "schedule" and str(aid) in unstarted]
+    if not candidates:
+        return []
+    fired = dict(
+        (
+            await db.execute(
+                select(AssignmentRun.assignment_id, func.count())
+                .where(
+                    AssignmentRun.assignment_id.in_(candidates),
+                    AssignmentRun.created_at >= now - UNSTARTED_WINDOW,
+                    run_scope,
+                )
+                .group_by(AssignmentRun.assignment_id)
+            )
+        ).all()
+    )
+    return [
+        aid for aid in candidates if fires_never_started(int(fired.get(aid) or 0), len(unstarted[str(aid)].run_ids))
+    ]
+
+
+async def _starvation_findings(db: AsyncSession, *, now: datetime) -> list[FleetFinding]:
+    """#4347: the open assignment queue starvation episode (#2040), as a platform-level finding."""
+    from app.services.run_queue_starvation import open_starvation_episode
+
+    episode = await open_starvation_episode(db, now=now)
+    if not episode:
+        return []
+    summary = (
+        f"The platform's assignment workers are short since {episode['since']}: {episode['waiting']} due run(s) "
+        f"wait for a free worker, the oldest for {episode['oldest_wait_seconds']}s"
+    )
+    if episode.get("expired_before_start"):
+        summary += f"; {episode['expired_before_start']} run(s) expired before any worker started them"
+    return [_finding("worker_starvation", summary, [f"waiting:{episode['waiting']}"], severity="high")]
 
 
 def _hears_case_events(trigger: object, config: object) -> bool:
