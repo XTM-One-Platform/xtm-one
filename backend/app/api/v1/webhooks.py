@@ -5290,6 +5290,8 @@ async def receive_assignment_webhook(
                     event_key,
                     payload,
                     verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                    # #4301: read for the scenario of a finished simulation.
+                    integration_id=str(integration_id),
                 )
 
             # ── 6. Resolve the specific assignment ────────────────────────────

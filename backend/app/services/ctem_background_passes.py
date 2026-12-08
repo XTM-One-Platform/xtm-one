@@ -324,6 +324,20 @@ async def _evidence_health(deadline: float) -> None:
             logger.info("CTEM evidence health pass: %s", counts)
 
 
+async def _exposure_rescan_plans(deadline: float) -> None:
+    """#4301: an open close_exposure case is linked to the recurring OpenAEV scan covering its host."""
+    from app.core.database import async_session
+    from app.services import ctem_exposure_rescan
+
+    if await _paused():
+        return
+    async with async_session() as db:
+        planned = await ctem_exposure_rescan.attach_rescan_plans(db, deadline=deadline)
+        await db.commit()
+        if planned:
+            logger.info("CTEM exposure rescan plans: %s case(s) linked to a covering OpenAEV scan", planned)
+
+
 async def _inventory_evaluation(deadline: float) -> None:
     """#2642: path 6 on the inventory as it stands, daily; #3578: stopped at the deadline, resumed next cycle."""
     from app.core.database import async_session
@@ -454,6 +468,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),
     ("evidence health", _evidence_health),
+    ("exposure rescan plans", _exposure_rescan_plans),
     ("inventory evaluation", _inventory_evaluation),
     ("dependabot deleted alerts", _dependabot_gone),
     ("ticketing sync", _ticketing_sync),
