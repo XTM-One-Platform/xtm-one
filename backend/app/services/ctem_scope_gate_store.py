@@ -1159,6 +1159,7 @@ async def evaluate(
         )
     )
     decision.record["decided_at"] = at.isoformat()
+    await _drop_inventory_held(db, row.organization_id, decision.record)
     _count_lookup_attempts(decision.record, row.decision)
     row.state = decision.state
     row.decision = decision.record
@@ -1171,6 +1172,35 @@ async def evaluate(
             signals.signal_event_id(signals.SIGNAL_TRIAGED, row, f"{before}>{after}@{at.isoformat()}"),
         )
     return decision
+
+
+async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, record: dict[str, Any]) -> None:
+    """#4233: take off ``reconcile.unmatched_assets`` every value the merged inventory holds.
+
+    The pure gate reads the profile rows and the primary-asset reachers; ``lookup_assets`` reads every
+    merged source record. A value is "not in inventory" only when that inventory answers nothing for it
+    (an address another record holds included, shared or not). An unreadable inventory leaves the list.
+    """
+    from app.services import organization_asset_store as store
+
+    reconcile = record.get("reconcile")
+    if not isinstance(reconcile, dict):
+        return
+    listed = reconcile.get("unmatched_assets")
+    if not listed:
+        return
+    try:
+        index = await _session_cached(
+            db, ("inventory-identifiers", organization_id), lambda: store.identifier_index(db, organization_id)
+        )
+    except Exception:
+        logger.warning("CTEM gate: the merged inventory of %s is unreadable", organization_id, exc_info=True)
+        return
+    kept = [v for v in listed if not index.match(str(v))[1]]
+    if len(kept) != len(listed):
+        reconcile["unmatched_assets"] = kept
+        if not kept:
+            reconcile["unmatched_assets_more"] = 0
 
 
 async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: bool) -> Any:

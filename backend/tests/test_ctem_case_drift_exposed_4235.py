@@ -196,6 +196,54 @@ async def test_at_full_gates_only_the_quiet_drift_is_proposed(monkeypatch: pytes
                 assert len(proposed) == (1 if host == "quiet.corp.example" else 0)
 
 
+async def _close_all_declared(session: Any, made: dict[str, tuple[CtemCase, CtemSignal]]) -> None:
+    """The close the sweep made before the guard, on every case."""
+    from app.services import ctem_cases as rules
+
+    for case, signal in made.values():
+        member = (await session.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id))).scalar_one()
+        member.open = False
+        session.add(
+            loop._event(
+                case.id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                NOW,
+                issue=f"{loop.SIGNAL_SOURCE}:{signal.id}",
+                evidence=drift.DECLARED_SINCE,
+            )
+        )
+        session.add(loop._transition(case, "resolved", NOW, evidence=drift.DECLARED_SINCE))
+        case.resolution_kind = drift.RESOLUTION
+
+
+@pytest.mark.integration
+async def test_the_reopen_batch_reads_only_cases_whose_closed_members_record_an_exposure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A batch of 2 for 3 closed cases, one of them quiet: the quiet close is never read, so the two
+    # exposed cases reopen in one pass whatever the order the database returns.
+    monkeypatch.setattr(drift, "HEAL_BATCH", 2)
+    async with _database() as sessions:
+        async with sessions() as session:
+            org = await _org(session)
+            made = await _three(session, org)
+            await _close_all_declared(session, made)
+            await session.commit()
+            ids = {h: c.id for h, (c, _s) in made.items()}
+        async with sessions() as session:
+            assert await drift.reopen_exposed_declared_cases(session, now=NOW) == 2
+            await session.commit()
+        async with sessions() as session:
+            quiet = await session.get(CtemCase, ids["quiet.corp.example"])
+            assert quiet is not None and quiet.state == "resolved"
+            for host in ("ssh.corp.example", "k8s.corp.example"):
+                kept = await session.get(CtemCase, ids[host])
+                assert kept is not None and kept.state in OPEN_STATES
+        async with sessions() as session:
+            assert await drift.reopen_exposed_declared_cases(session, now=NOW) == 0
+
+
 @pytest.mark.integration
 async def test_a_case_closed_declared_over_open_ports_is_reopened_once(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import ctem_cases as rules
