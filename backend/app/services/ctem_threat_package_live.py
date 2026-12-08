@@ -143,7 +143,48 @@ def _not_approved(review: str | None) -> bool:
     return review in (view_of.REVIEW_WAITING, view_of.REVIEW_REJECTED, view_of.REVIEW_REPLAN)
 
 
-async def verify_package(db: AsyncSession, user_id: str, package: Any, review: str | None = None) -> Any:
+#: The refusal of a live Grouping the approved review did not cover (#4177).
+NOT_THE_APPROVED_PACKAGE = (
+    "threat_package.url is the Grouping page of {current}, but the case's analyst review (ctem.analyst_review) "
+    "approved {approved}: an approval covers only the package it was filed for. File the review again for this "
+    "package (gate outcome waited, a new decision with its draft link), or, only when the fleet's current level "
+    "runs the review without approval, record it passed_automatically for this package, then record the page"
+)
+
+
+def _refuse_unapproved_grouping(
+    package: dict[str, Any], approved: str | None, previous: dict[str, Any] | None = None
+) -> None:
+    """Refuse a live Grouping the approved review is not bound to (#4177); an unbound approval passes.
+
+    A live page carries no draft, so the draft is read on *previous*, the package
+    the case recorded before this one: a Grouping drafted in another draft than
+    the approved one (a rebuild under the same id) is refused too.
+    """
+    from app.services import ctem_case_loop as loop
+
+    bound = loop.parse_package_ref(approved)
+    current = loop.parse_package_ref(loop.package_ref(package))
+    if bound is None or current is None:
+        return
+    if bound[0] == current[0]:
+        before = loop.parse_package_ref(loop.package_ref(previous))
+        if not bound[1] or before is None or before[0] != current[0] or not before[1] or before[1] == bound[1]:
+            return
+        current_name, approved_name = f"draft {before[1]}", f"draft {bound[1]}"
+    else:
+        current_name, approved_name = f"Grouping {current[0]}", f"Grouping {bound[0]}"
+    raise rules.CaseRuleError(NOT_THE_APPROVED_PACKAGE.format(current=current_name, approved=approved_name))
+
+
+async def verify_package(
+    db: AsyncSession,
+    user_id: str,
+    package: Any,
+    review: str | None = None,
+    approved: str | None = None,
+    previous: dict[str, Any] | None = None,
+) -> Any:
     """*package* as it may be recorded: a Grouping page only once the Grouping is live.
 
     A Grouping found inside an open draft is recorded with that draft's page
@@ -156,7 +197,12 @@ async def verify_package(db: AsyncSession, user_id: str, package: Any, review: s
     Until the review approved, no gate written yet included (#2089), a package
     with a draft page or no page is read too: its Grouping found in the live
     graph and in no open draft was written live before any approval, and is
-    refused (create a draft first).
+    refused (create a draft first). *approved* is the package reference the
+    approved review is bound to (``ctem_cases_view.approved_package``, #4177):
+    a live Grouping page is kept only for that Grouping, validated from that
+    draft when the approval named one (*previous*, the package recorded before,
+    names the draft it was validated from); an approval written before the
+    binding carries none and keeps the former rule.
     """
     if not isinstance(package, dict):
         return package
@@ -176,6 +222,7 @@ async def verify_package(db: AsyncSession, user_id: str, package: Any, review: s
             "and the Grouping page once the review is approved and the draft applied"
         )
     if placement.where == LIVE:
+        _refuse_unapproved_grouping(package, approved, previous)
         return package
     if placement.where == ABSENT:
         raise rules.CaseRuleError(

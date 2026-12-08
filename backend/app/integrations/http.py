@@ -1473,10 +1473,26 @@ JWT_PROACTIVE_REFRESH_SKEW_SECONDS = 120.0
 TOKEN_REFRESH_OUTCOMES: ContextVar[list[str] | None] = ContextVar("token_refresh_outcomes", default=None)
 
 
+#: Set by the run's auth guard around the single retry of a call that answered
+#: 401 with no re-mint attempted (#4165): ``[True]`` until the first
+#: :func:`ensure_fresh_token` of the retry consumes it and re-mints whatever the
+#: token's remaining time. Its outcome is noted on :data:`TOKEN_REFRESH_OUTCOMES`.
+FORCE_TOKEN_REMINT: ContextVar[list[bool] | None] = ContextVar("force_token_remint", default=None)
+
+
 def _note_refresh_outcome(outcome: str) -> None:
     sink = TOKEN_REFRESH_OUTCOMES.get()
     if sink is not None:
         sink.append(outcome)
+
+
+def _take_forced_remint() -> bool:
+    """Consume the guard's one forced re-mint, ``True`` when this caller takes it."""
+    flag = FORCE_TOKEN_REMINT.get()
+    if not flag or not flag[0]:
+        return False
+    flag[0] = False
+    return True
 
 
 class RefreshableHeaders(dict):
@@ -1551,16 +1567,21 @@ async def ensure_fresh_token(headers: Any, refresh_fn: RefreshFn) -> None:
     re-mint failure is swallowed - the request proceeds on the current token and
     the reactive :class:`AutoRefreshClient` still covers a genuine expiry.
     """
-    remaining = bearer_seconds_remaining(headers)
-    if remaining is None or remaining > JWT_PROACTIVE_REFRESH_SKEW_SECONDS:
-        return
     lock = getattr(headers, "refresh_lock", None)
+    flag = FORCE_TOKEN_REMINT.get()
+    if lock is None or not flag or not flag[0]:
+        remaining = bearer_seconds_remaining(headers)
+        if remaining is None or remaining > JWT_PROACTIVE_REFRESH_SKEW_SECONDS:
+            return
     if lock is None:
         return
     async with lock:
+        # The auth guard's retry of a call answered 401 with no re-mint (#4165)
+        # re-mints once whatever the expiry; the first caller takes it.
+        forced = _take_forced_remint()
         # Re-check under the lock: a peer call may have just refreshed it.
         remaining = bearer_seconds_remaining(headers)
-        if remaining is not None and remaining > JWT_PROACTIVE_REFRESH_SKEW_SECONDS:
+        if not forced and (remaining is None or remaining > JWT_PROACTIVE_REFRESH_SKEW_SECONDS):
             return
         try:
             new_token = await refresh_fn()
@@ -1571,9 +1592,13 @@ async def ensure_fresh_token(headers: Any, refresh_fn: RefreshFn) -> None:
                 "Proactive token refresh failed; proceeding on current token",
                 exc_info=True,
             )
+            if forced:
+                _note_refresh_outcome("failed")
             return
         if new_token:
             headers["Authorization"] = f"Bearer {new_token}"
+        if forced:
+            _note_refresh_outcome("refreshed" if new_token else "failed")
 
 
 # ---------------------------------------------------------------------------

@@ -77,6 +77,7 @@ async def test_both_credentials_rejected_degrades_with_no_coverage_and_stops_cal
         "readable": [],
         "partial": [],
         "forbidden": [],
+        "rejected_after_reads": [],
         "rejected": ["openaev", "opencti"],
     }
     assert guard.unreadable()
@@ -111,6 +112,65 @@ async def test_forbidden_on_some_endpoints_keeps_the_rest_readable() -> None:
     assert guard.coverage()["partial"] == ["openaev"]
     assert not guard.unreadable()
     assert "forbidden (403) on list_openaev_findings" in guard.coverage_notice()
+
+
+@pytest.mark.asyncio
+async def test_rejected_on_first_call_is_still_unreadable() -> None:
+    """#4146 regression: a 401 with no prior answer reads nothing."""
+    defs = [_defn("get_opencti_draft", "opencti")]
+    guard, _inner, executor = _guarded({"get_opencti_draft": "Error: 401 Unauthorized - token rejected"}, defs)
+
+    await executor.execute_tool(ToolCall(id="1", name="get_opencti_draft", arguments={}))
+
+    cov = guard.coverage()
+    assert cov["rejected"] == ["opencti"]
+    assert cov["rejected_after_reads"] == []
+    assert guard.unreadable()
+    assert guard.failures()[0]["readable"] is False
+    assert "Credential rejected (401), no data read: opencti." in guard.coverage_notice()
+
+
+@pytest.mark.asyncio
+async def test_rejected_after_answers_is_partial_not_unreadable() -> None:
+    """#4146: reads that answered before a 401 count; the run is not unreadable."""
+    defs = [_defn("get_opencti_draft", "opencti"), _defn("add_opencti_object", "opencti")]
+    answers = {
+        "get_opencti_draft": '{"id": "d1"}',
+        "add_opencti_object": "Error: 401 Unauthorized - token rejected",
+    }
+    guard, inner, executor = _guarded(answers, defs)
+
+    for i in range(3):
+        await executor.execute_tool(ToolCall(id=str(i), name="get_opencti_draft", arguments={}))
+    await executor.execute_tool(ToolCall(id="3", name="add_opencti_object", arguments={}))
+    refused = await executor.execute_tool(ToolCall(id="4", name="get_opencti_draft", arguments={}))
+
+    # The guard still stops calling the integration after the 401.
+    assert refused.refused
+    assert inner.calls == ["get_opencti_draft"] * 3 + ["add_opencti_object"]
+    assert guard.answered_calls("opencti") == 3
+    cov = guard.coverage()
+    assert cov["rejected"] == []
+    assert cov["rejected_after_reads"] == ["opencti"]
+    assert not guard.unreadable()
+    record = guard.coverage_record()
+    assert record["degraded"] is True and record["unreadable"] is False
+    assert guard.failures()[0]["readable"] is True
+    notice = guard.coverage_notice()
+    assert "no data read" not in notice
+    assert "Credential rejected (401) after 3 successful calls: opencti; later calls not made." in notice
+
+
+def test_rejected_after_reads_by_direct_record() -> None:
+    """The acceptance case of #4146 on the guard itself."""
+    guard = IntegrationAuthGuard()
+    guard.note_call("opencti")
+    for _ in range(3):
+        guard.note_answer("opencti")
+    guard.record("opencti", "add_opencti_object", "Error: 401 Unauthorized")
+    assert guard.coverage()["rejected_after_reads"] == ["opencti"]
+    assert not guard.unreadable()
+    assert guard.coverage_record()["degraded"] is True
 
 
 @pytest.mark.asyncio

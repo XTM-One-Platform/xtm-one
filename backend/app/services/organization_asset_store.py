@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -173,6 +174,10 @@ async def rebuild_from_profile(db: AsyncSession, organization_id: uuid.UUID | No
     return await records.rebuild_from_records(db, org)
 
 
+#: Canonical assets :func:`write_canonical` builds between two flushes (#4152).
+WRITE_CHUNK = 200
+
+
 async def write_canonical(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -185,9 +190,15 @@ async def write_canonical(
 
     The caller deleted the assets they replace. An asset whose canonical key is in
     *known* keeps that id. Answers the asset id of every source record written.
+
+    Flushed every :data:`WRITE_CHUNK` assets (#4152): a whole-organization rebuild built and
+    flushed every row in one turn of the event loop (2-5 s of a web worker held, its health
+    probe answering 503); each chunk's flush hands the loop back.
     """
     held: dict[identity.RecordRef, uuid.UUID] = {}
-    for thing in things:
+    for position, thing in enumerate(things):
+        if position and position % WRITE_CHUNK == 0:
+            await db.flush()
         asset = OrganizationAsset(
             id=known.get(thing["canonical_key"]) or uuid.uuid4(),
             organization_id=organization_id,
@@ -780,9 +791,31 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
     from app.services import organization_asset_records as records
 
     org = await records.ensure_records(db, organization_id)
-    if org is not None and await needs_upgrade_rebuild(db, org):
+    if org is None or _probed_clean(org):
+        return org
+    if await needs_upgrade_rebuild(db, org):
         schedule_upgrade_rebuild(org)
+    else:
+        _mark_clean(org)
     return org
+
+
+#: When this process last found each organization's store clean (``time.monotonic``), #4162.
+_CLEAN_SINCE: dict[uuid.UUID, float] = {}
+#: How long a clean answer of :func:`needs_upgrade_rebuild` is trusted before the probes run again (#4162).
+#: The probes scan every installation and software of the organization (regular expressions no index
+#: serves), so a read never pays them more than once per window and per process.
+CLEAN_PROBE_SECONDS = 600.0
+
+
+def _probed_clean(organization_id: uuid.UUID) -> bool:
+    """Whether this process found *organization_id*'s store clean less than :data:`CLEAN_PROBE_SECONDS` ago."""
+    since = _CLEAN_SINCE.get(organization_id)
+    return since is not None and time.monotonic() - since < CLEAN_PROBE_SECONDS
+
+
+def _mark_clean(organization_id: uuid.UUID) -> None:
+    _CLEAN_SINCE[organization_id] = time.monotonic()
 
 
 async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) -> bool:
@@ -867,6 +900,7 @@ async def _upgrade_rebuild(organization_id: uuid.UUID) -> None:
             await db.execute(text(_UPGRADE_REBUILD_TIMEOUT_SQL))
             if await rebuild_if_needed(db, organization_id, wait=False):
                 await db.commit()
+                _mark_clean(organization_id)
                 logger.info("Asset store of %s rebuilt after an upgrade", organization_id)
             else:
                 await db.rollback()

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import threading
 import uuid
 from types import SimpleNamespace
@@ -84,6 +85,9 @@ async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.Monk
     assert calls == ["stamp", "signal:openaev", "aev"]
 
 
+_CREATED = itertools.count()
+
+
 class _Row:
     def __init__(self, provider: str, attempts: int = 0) -> None:
         self.id = uuid.uuid4()
@@ -93,6 +97,7 @@ class _Row:
         self.payload: dict[str, Any] = {}
         self.verified = True
         self.attempts = attempts
+        self.created_at = next(_CREATED)
 
 
 @pytest.mark.asyncio

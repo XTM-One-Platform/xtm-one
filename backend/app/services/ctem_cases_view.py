@@ -1423,7 +1423,9 @@ VERSIONS_KIND = "versions"
 
 
 def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
-    issue = row.issue
+    # A review gate keeps the package it is bound to in ``issue`` (#4177): never a member.
+    package = row.issue if row.kind == "gate" else None
+    issue = None if row.kind == "gate" else row.issue
     if issue is not None and not view.sees(issue):
         issue = RESTRICTED
     # A member the viewer sees is named, never shown by its id (#1936): a signal by its subject,
@@ -1442,6 +1444,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
         or (row.kind == "scenario" and not view.openaev)
     )
     named: dict[str, Any] = {}
+    if package:
+        # The threat package a review gate was filed, passed or answered for, to an OpenCTI reader (#4177).
+        named = {"package": package if view.opencti else None}
     if row.kind == "threat_package":
         # ``from`` holds the coverage id, never a previous value (#2429): named alongside.
         named = {
@@ -1687,6 +1692,20 @@ def review_outcome(events: list[CtemCaseEvent]) -> str | None:
     if _REJECT_OPTION.fullmatch(option) or rules.closes_case(option):
         return REVIEW_REJECTED
     return REVIEW_REPLAN if option else REVIEW_UNREAD
+
+
+def approved_package(events: list[CtemCaseEvent]) -> str | None:
+    """The package reference the case's approved review is bound to (#4177), ``None`` when unbound.
+
+    Read from the newest ``ctem.analyst_review`` gate when :func:`review_outcome`
+    reads it approved: the package its decision was filed for (an answer) or the
+    package it passed for (a pass by the level). A gate written before #4177
+    carries none, and ``verify_package`` then keeps its former rule.
+    """
+    if review_outcome(events) != REVIEW_APPROVED:
+        return None
+    newest = _newest_review_gate(events)
+    return (newest.issue or None) if newest is not None else None
 
 
 def _newest_review_gate(events: list[CtemCaseEvent]) -> CtemCaseEvent | None:

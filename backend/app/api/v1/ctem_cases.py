@@ -17,7 +17,9 @@ with AI off, like the posture they come from.
 from __future__ import annotations
 
 import asyncio
+import copy
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -287,32 +289,23 @@ async def list_ctem_cases(
 
     # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
     refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
-    async with view_of.timed("cases"):
-        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical, include_demo=include_demo)
-    view = await list_view(db, str(user.id), vertical)
-    # A case deleted between the case read and the view read is gone, never hidden (#2113).
-    async with view_of.timed("gone"):
-        cases = await view_of.drop_gone(db, cases, view)
-    # The owner filter also keeps the cases a team the person belongs to owns (#2577).
-    owner_groups: list[str] = []
-    if owner_user_id:
-        from app.api.v1.helpers import get_user_group_ids
-
-        owner_groups = await get_user_group_ids(db, owner_user_id)
-    with view_of.timed_sync("rows"):
-        rows, counts = view_of.list_for_viewer(
-            cases,
-            view,
+    read = await _shared_list_read(
+        _ListFilters(
+            organization_id=primary.id,
+            user_id=str(user.id),
+            vertical=vertical,
+            include_demo=include_demo,
             state=state,
             owner_user_id=str(owner_user_id) if owner_user_id else None,
             priority=priority,
             asset=asset,
             primary_asset=primary_asset,
-            signal_type=signal_types,
-            limit=limit,
-            offset=offset,
-            owner_group_ids=owner_groups,
+            signal_types=tuple(signal_types),
         )
+    )
+    view, counts = read.view, read.counts
+    # Each page owns its rows: the phases below write on them, the shared read stays as built.
+    rows = copy.deepcopy(read.rows[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
     # phase, the Kanban lays its columns out by it, a case waiting for decision says on whom.
     from app.services import ctem_case_delete as case_delete
@@ -330,8 +323,7 @@ async def list_ctem_cases(
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
-    with view_of.timed_sync("visibility"):
-        visibility = view_of.list_visibility(cases, view)
+    visibility = read.visibility
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
@@ -358,6 +350,100 @@ async def list_ctem_cases(
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
+
+
+@dataclass(frozen=True)
+class _ListFilters:
+    """What one list read depends on, its page aside (#4166): equal filters, equal answer."""
+
+    organization_id: uuid.UUID
+    user_id: str
+    vertical: str
+    include_demo: bool
+    state: str | None
+    owner_user_id: str | None
+    priority: str | None
+    asset: str | None
+    primary_asset: str | None
+    signal_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _ListRead:
+    """Every row of one list read, sorted, with its counts, its view and its visibility (#4166)."""
+
+    view: view_of.ViewerView
+    rows: list[dict[str, Any]]
+    counts: dict[str, int]
+    visibility: dict[str, Any]
+
+
+#: The list reads in flight on this worker, by filters (#4166). The Cases list reads every page of a
+#: read at once (``readAllCtemCases``: pages 2..N in parallel); each page re-read every case, the
+#: viewer's view and every summary before keeping its 200 rows (ctem.one: 3 to 5 reads of 0.9 to
+#: 2.7 s at the same second per page load). Pages started while one read runs now share it; a read
+#: started after it ended reads again, so a change committed before a read is never missed.
+_list_reads: dict[_ListFilters, asyncio.Task[_ListRead]] = {}
+
+
+async def _shared_list_read(filters: _ListFilters) -> _ListRead:
+    """The list read of *filters*, shared with the pages of the same read in flight on this worker.
+
+    The read holds its own session: a page whose client goes away closes its request's session,
+    never the one the other pages wait on.
+    """
+    task = _list_reads.get(filters)
+    if task is None:
+        task = asyncio.create_task(_list_read_own_session(filters), name=f"ctem-cases-list:{filters.user_id}")
+        _list_reads[filters] = task
+        task.add_done_callback(
+            lambda done: _list_reads.pop(filters, None) if _list_reads.get(filters) is done else None
+        )
+    else:
+        view_of.mark("list", "shared")
+    # Shielded: a page whose client went away never cancels the read the other pages wait on.
+    return await asyncio.shield(task)
+
+
+async def _list_read_own_session(filters: _ListFilters) -> _ListRead:
+    # The session the case page's detail reads open (#1986), defined below; tests swap it.
+    async with detail_session() as db:
+        return await _list_read(db, filters)
+
+
+async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
+    """Every case of the read the viewer sees, in list order."""
+    async with view_of.timed("cases"):
+        cases = await store.list_cases(
+            db, organization_id=filters.organization_id, vertical=filters.vertical, include_demo=filters.include_demo
+        )
+    view = await list_view(db, filters.user_id, filters.vertical)
+    # A case deleted between the case read and the view read is gone, never hidden (#2113).
+    async with view_of.timed("gone"):
+        cases = await view_of.drop_gone(db, cases, view)
+    # The owner filter also keeps the cases a team the person belongs to owns (#2577).
+    owner_groups: list[str] = []
+    if filters.owner_user_id:
+        from app.api.v1.helpers import get_user_group_ids
+
+        owner_groups = await get_user_group_ids(db, uuid.UUID(filters.owner_user_id))
+    with view_of.timed_sync("rows"):
+        rows, counts = view_of.list_for_viewer(
+            cases,
+            view,
+            state=filters.state,
+            owner_user_id=filters.owner_user_id,
+            priority=filters.priority,
+            asset=filters.asset,
+            primary_asset=filters.primary_asset,
+            signal_type=list(filters.signal_types),
+            limit=len(cases) + 1,
+            offset=0,
+            owner_group_ids=owner_groups,
+        )
+    with view_of.timed_sync("visibility"):
+        visibility = view_of.list_visibility(cases, view)
+    return _ListRead(view=view, rows=rows, counts=counts, visibility=visibility)
 
 
 #: The label of each trigger path, in the order of the CTEM trigger model (#2556).

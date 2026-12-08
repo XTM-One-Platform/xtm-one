@@ -58,6 +58,7 @@ from app.api.v1.platform_settings_helpers import (
     get_platform_settings as _load_ps,
 )
 from app.api.v1.schemas.settings import QuotaPeriodUsage
+from app.core import module_versions
 from app.core.config import settings
 from app.core.http_body import read_bounded_body
 from app.core.rate_limit import enforce_rate_limit, refund_rate_limit
@@ -773,6 +774,9 @@ class RegisterRequest(BaseModel):
     platform_url: str = Field(min_length=1, max_length=PLATFORM_URL_MAX_LENGTH)
     platform_title: str = "Platform"
     platform_version: str = ""
+    # The sending process (a pod, a worker role), optional: keeps one live build
+    # per process in ``live_versions`` (#4164). Without it each build is one entry.
+    instance_id: str | None = Field(default=None, max_length=100)
     platform_id: str | None = None
     contract: str = "CE"
     license_type: str | None = None
@@ -2283,6 +2287,17 @@ async def register_platform(
     previous_platform_version = reg.platform_version if reg else None
     # A version change or a heartbeat back after a gap reads as a restart (#958).
     previous_heartbeat_at = reg.last_heartbeat_at if reg else None
+    # Two processes of one module on two builds (a rollout, a worker role) alternate
+    # heartbeats: a version another process already reports live is a flip, not an
+    # upgrade, so neither a restart nor integration.version.changed reads it (#4164).
+    heartbeat_now = datetime.now(UTC)
+    previous_live_versions = reg.live_versions if reg else None
+    compared_platform_version = module_versions.compared_version(
+        previous_live_versions, previous_platform_version, body.platform_version, heartbeat_now
+    )
+    live_versions = module_versions.record_live_version(
+        previous_live_versions, body.platform_version, heartbeat_now, instance=body.instance_id
+    )
     await _refuse_published_default_change(request, reg, body.platform_url)
     platform_title = _registered_platform_title(reg, body.platform_title)
     business_vertical = _registered_business_vertical(reg, body.business_vertical)
@@ -2310,6 +2325,7 @@ async def register_platform(
         reg.platform_url = body.platform_url
         reg.platform_title = platform_title
         reg.platform_version = body.platform_version
+        reg.live_versions = live_versions
         reg.platform_id = recorded.platform_id
         # The capability is refreshed on every heartbeat, so shipping approval
         # support and re-registering restores gating on its own. The policy
@@ -2330,6 +2346,7 @@ async def register_platform(
             platform_url=body.platform_url,
             platform_title=platform_title,
             platform_version=body.platform_version,
+            live_versions=live_versions,
             platform_id=recorded.platform_id,
             contract=contract,
             license_type=recorded.license_type,
@@ -2469,7 +2486,7 @@ async def register_platform(
         body.health,
         published_default=registration_token_state() == "published_default",
         restarted=registration_restarted(
-            previous_platform_version, body.platform_version, previous_heartbeat_at, datetime.now(UTC)
+            compared_platform_version, body.platform_version, previous_heartbeat_at, datetime.now(UTC)
         ),
     )
     sign_in_client_id = await _sync_sign_in_client(db, body, platform_title)
@@ -2500,7 +2517,7 @@ async def register_platform(
             provider=provider_key,
             platform_identifier=reg.platform_identifier,
             integration_id=str(company_integ.id),
-            previous_version=previous_platform_version,
+            previous_version=compared_platform_version,
             version=reg.platform_version,
         )
 

@@ -148,8 +148,20 @@ async function serveSources(page: Page, sound: Sound): Promise<Line[]> {
   });
   const lines: Line[] = [];
   await page.route(`**/api/v1/video-studio/projects/${projectId}/preview`, async (route) => {
-    const response = await route.fetch();
-    const preview = await response.json();
+    // A preview read the editor aborts (a newer read supersedes it, more often under the fast-4g throttle) disposes the
+    // fetched response: that read is let through untouched and the newer one, served by this handler, sets the lines.
+    const read = await route
+      .fetch()
+      .then(async (response) => ({ response, preview: await response.json() }))
+      .catch((error: unknown) => {
+        if (!/disposed|closed|aborted/i.test(String(error))) throw error;
+        return null;
+      });
+    if (!read) {
+      await route.continue().catch(() => undefined);
+      return;
+    }
+    const { response, preview } = read;
     const scenes = (preview.document?.scenes ?? []) as { id: string; start: number; end: number }[];
     lines.length = 0;
     preview.narration = scenes.map((scene, i) => {

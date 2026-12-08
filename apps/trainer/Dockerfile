@@ -37,9 +37,12 @@ WORKDIR /opt/xtm-one-trainer
 COPY pyproject.toml copyright.md ./
 COPY src ./src
 # NGC pins its own packages through PIP_CONSTRAINT: the trainer pins its own.
+# The PyTorch image's torch is in Ubuntu's Python, which refuses pip (PEP 668)
+# unless told: this image is that Python's only user.
 # NGC also ships a torchao older than the one transformers imports when it finds
 # one (`import transformers` then fails); 4-bit goes through bitsandbytes here.
-RUN PIP_CONSTRAINT= pip install ".[gpu]" && (pip uninstall -y torchao || true) && useradd --create-home --uid 10001 trainer \
+RUN export PIP_CONSTRAINT= PIP_BREAK_SYSTEM_PACKAGES=1 \
+    && pip install ".[gpu]" && (pip uninstall -y torchao || true) && useradd --create-home --uid 10001 trainer \
     && mkdir -p /work /cache/huggingface && chown -R trainer /work /cache
 
 USER trainer

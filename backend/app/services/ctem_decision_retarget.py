@@ -104,6 +104,41 @@ async def with_filed_for_version(db: Any, correlation_key: object, payload: dict
     return {**given, FILED_FOR_KEY: version}
 
 
+#: The payload key of the threat package a review decision was filed for (#4177).
+FILED_FOR_PACKAGE_KEY = "filed_for_package"
+#: The decision keys bound to a threat package: the analyst review (``ctem:review:<case id>``).
+REVIEW_DECISION_PREFIX = "ctem:review:"
+
+
+async def with_filed_for_package(db: Any, correlation_key: object, payload: dict[str, Any] | None) -> Any:
+    """*payload* with ``filed_for_package`` = the case's threat package for a review decision (#4177).
+
+    The reference (``ctem_case_loop.package_ref``: the Grouping and its draft)
+    is the package the person is asked to approve, the one the ``waited`` gate
+    of the case is bound to; any other key, or a case with no package yet, is
+    returned as given. Never fails the filing.
+    """
+    given = payload if isinstance(payload, dict) else {}
+    if FILED_FOR_PACKAGE_KEY in given or not str(correlation_key or "").startswith(REVIEW_DECISION_PREFIX):
+        return payload
+    case_id = _case_id(correlation_key)
+    if case_id is None:
+        return payload
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases_store as store
+    from app.services import ctem_cases_view as view_of
+
+    try:
+        events = (await store.events_of(db, [case_id])).get(case_id, [])
+    except Exception:  # the item is written whatever the case read answers
+        logger.info("CTEM case %s unreadable; review filed without its package", case_id, exc_info=True)
+        return payload
+    ref = loop.package_ref(view_of.threat_package_of(events))
+    if ref is None:
+        return payload
+    return {**given, FILED_FOR_PACKAGE_KEY: ref}
+
+
 async def open_decisions(db: Any, case_id: str) -> list[Any]:
     """The open decisions keyed ``ctem:<x>:<case id>`` of *case_id*.
 
@@ -226,6 +261,7 @@ def decision_version(payload: object, fixed_version: object = None) -> dict[str,
 
 __all__ = [
     "FILED_FOR_KEY",
+    "FILED_FOR_PACKAGE_KEY",
     "NOTE",
     "NOT_APPLIED_KEY",
     "NOT_APPLIED_NOTE",
@@ -237,5 +273,6 @@ __all__ = [
     "not_applied_note",
     "open_decisions",
     "stale_retarget",
+    "with_filed_for_package",
     "with_filed_for_version",
 ]

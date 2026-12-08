@@ -1882,6 +1882,141 @@ def record_attack_path(
 #: What happened at a gate of the fleet's approval catalog (CTEM-34, #916).
 GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered")
 
+#: The gate whose outcome is bound to the threat package it was filed for (#4177).
+REVIEW_GATE_KEY = "ctem.analyst_review"
+#: The head of a package reference stored in the ``issue`` column of a review gate event (#4177).
+PACKAGE_REF_LEAD = "package:"
+
+
+def package_ref(package: dict[str, Any] | None) -> str | None:
+    """The reference of a threat package a review gate is bound to (#4177), ``None`` without a Grouping.
+
+    ``package:<grouping uuid>`` then ``@<draft id>`` when the package sits in a
+    draft (its page is the draft page). The Grouping is read by its UUID, so its
+    internal id and its STIX id (``grouping--<uuid>``) name the same package.
+    """
+    if not isinstance(package, dict):
+        return None
+    found = _GROUPING_ID.match(str(package.get("grouping_id") or "").strip())
+    if found is None:
+        return None
+    ref = f"{PACKAGE_REF_LEAD}{found.group(1).lower()}"
+    draft = _DRAFT_ID.search(str(package.get("url") or "").strip())
+    return f"{ref}@{draft.group(1).lower()}" if draft else ref
+
+
+def parse_package_ref(ref: str | None) -> tuple[str, str] | None:
+    """``(grouping uuid, draft id or '')`` of a :func:`package_ref`, ``None`` when *ref* is none."""
+    text = (ref or "").strip()
+    if not text.startswith(PACKAGE_REF_LEAD):
+        return None
+    grouping, _, draft = text[len(PACKAGE_REF_LEAD) :].partition("@")
+    return (grouping, draft) if grouping else None
+
+
+def same_package(ref: str | None, package: dict[str, Any] | None) -> bool:
+    """Whether *package* is the package *ref* was filed for (#4177).
+
+    The same Grouping, and, when both sit in a draft, the same draft: a
+    package rebuilt in another draft is another package, even under an equal
+    Grouping id. A package validated into the live graph keeps its Grouping and
+    loses its draft page, so it stays the package its review approved.
+    """
+    bound = parse_package_ref(ref)
+    current = parse_package_ref(package_ref(package))
+    if bound is None or current is None:
+        return False
+    if bound[0] != current[0]:
+        return False
+    return not (bound[1] and current[1] and bound[1] != current[1])
+
+
+def gate_package_ref(events: list[Any], gate: dict[str, Any], current: dict[str, Any] | None) -> str | None:
+    """The package reference a review gate write is bound to (#4177), ``None`` for any other gate.
+
+    An answer keeps the reference its decision was filed for (its draft
+    included), once :func:`review_package_refusal` let it through; a wait or a
+    pass is bound to *current*, the package the case records with this write.
+    """
+    if str(gate.get("key") or "").strip() != REVIEW_GATE_KEY:
+        return None
+    if str(gate.get("outcome") or "") == "answered":
+        asked = next(
+            (
+                e
+                for e in reversed(events)
+                if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY and e.to_value == "waited"
+            ),
+            None,
+        )
+        bound = getattr(asked, "issue", None) if asked is not None else None
+        if parse_package_ref(bound) is not None:
+            return bound
+    return package_ref(current)
+
+
+def _recorded_package(events: list[Any]) -> dict[str, Any] | None:
+    """The newest ``threat_package`` of *events* as ``{grouping_id, url}``, ``None`` when none."""
+    rows = [e for e in events if e.kind == "threat_package" and e.to_value]
+    if not rows:
+        return None
+    newest = rows[-1]
+    return {"grouping_id": newest.to_value, "url": newest.evidence}
+
+
+def review_package_refusal(events: list[Any], gate: dict[str, Any], current: dict[str, Any] | None) -> str | None:
+    """Why a write of the review gate is refused for the case's current package (#4177), else ``None``. Pure.
+
+    *events* is the case history before the write, *gate* the gate written and
+    *current* the package the case records now (the one this write records
+    included). An answer applies only to the package its decision was filed
+    for: ``answered`` is refused once the package changed (the reviewed draft is
+    gone, or the package was rebuilt). A decision still waiting keeps waiting
+    for its person whatever the level now says: ``passed_automatically`` is
+    refused while the newest review gate waits on the same package. A gate filed
+    before the reference existed carries none and is never refused for it.
+    *events* are in history order, oldest first (``ctem_cases_store.events_of``).
+    """
+    if str(gate.get("key") or "").strip() != REVIEW_GATE_KEY:
+        return None
+    outcome = str(gate.get("outcome") or "")
+    asked = next(
+        (
+            e
+            for e in reversed(events)
+            if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY and e.to_value == "waited"
+        ),
+        None,
+    )
+    newest = next((e for e in reversed(events) if e.kind == "gate" and e.from_value == REVIEW_GATE_KEY), None)
+    bound = getattr(asked, "issue", None) if asked is not None else None
+    # The package the case recorded before this write: a rebuild into another draft shows there first,
+    # and a live page written in the same call as the answer carries no draft of its own.
+    recorded = _recorded_package(events)
+    moved = not same_package(bound, current) or (recorded is not None and not same_package(bound, recorded))
+    if outcome == "answered" and parse_package_ref(bound) is not None and moved:
+        return (
+            "the analyst review (ctem.analyst_review) was filed for another threat package than the one this case "
+            f"records now (filed for {bound}, now {package_ref(current) or 'no package'}): an answer applies only to "
+            "the package it was filed for, never to a rebuilt or replaced draft. File the review again for the "
+            "current package (gate outcome waited, a new decision with the new draft link), or, only when the "
+            "fleet's current level runs the review without approval, record it passed_automatically with by "
+            "'level' followed by the level, never under the person's name"
+        )
+    if (
+        outcome == "passed_automatically"
+        and newest is not None
+        and newest.to_value == "waited"
+        and parse_package_ref(newest.issue) is not None
+        and same_package(newest.issue, current)
+    ):
+        return (
+            "the analyst review (ctem.analyst_review) of this package already waits for a person: a decision "
+            "filed under one autonomy level keeps waiting for its person when the level changes, the level in "
+            "force at the filing wins for it. Wait for the answer; a new level applies to the reviews filed after it"
+        )
+    return None
+
 
 def record_gate(
     db: AsyncSession,
@@ -1893,6 +2028,7 @@ def record_gate(
     option: str = "",
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
+    package: str | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -1901,7 +2037,10 @@ def record_gate(
     *option* the option chosen. One ``gate`` event: ``from`` the key, ``to`` the
     outcome, ``reason`` the by, ``evidence`` the option, so the loop trace shows
     every gate, never hides an automatic pass. The gate also moves the case
-    status (``ctem_case_status.after_gate``, #1503). The caller commits.
+    status (``ctem_case_status.after_gate``, #1503). *package* is the
+    :func:`package_ref` a review gate is bound to (#4177), kept in ``issue``
+    (a gate names no member): the package the decision was filed for, passed
+    or answered for. The caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 
@@ -1920,6 +2059,7 @@ def record_gate(
             to_value=outcome,
             reason=(by or "").strip()[:300] or None,
             evidence=(option or "").strip()[:300] or None,
+            issue=(package or "")[:220] if key == REVIEW_GATE_KEY and parse_package_ref(package) else None,
         )
     )
     # The gate moves the case status (#1503): waited parks it on a person, the answer moves it on.
@@ -2242,6 +2382,8 @@ _GROUPING_URL = re.compile(
 _DRAFT_URL = re.compile(
     r"^https?://[^\s/?#]+(?:/[A-Za-z0-9._-]+)*/data/import/draft/[0-9a-fA-F-]{36}(?:/[A-Za-z0-9._-]*)?$"
 )
+#: The draft id of a draft page (#4177).
+_DRAFT_ID = re.compile(r"/data/import/draft/([0-9a-fA-F-]{36})(?:/|$)")
 
 
 def record_threat_package(
