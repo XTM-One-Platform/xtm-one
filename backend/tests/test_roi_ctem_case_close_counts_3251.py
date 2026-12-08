@@ -18,6 +18,10 @@ from app.services import ctem_case_delete, roi_backfill, roi_records
 _NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
 
+async def _no_cards(*_args, **_kwargs):
+    return []
+
+
 def _item(key: str, *, owner: uuid.UUID | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
@@ -50,6 +54,8 @@ async def test_a_close_records_the_cancelled_case_loop_item(monkeypatch):
     monkeypatch.setattr(ctem_case_delete, "_open_items", _open_items)
     monkeypatch.setattr(ctem_case_delete, "_armed_timers", _armed_timers)
     monkeypatch.setattr(roi_records, "record_work_item_units", _record)
+    # No session: the past_due card read of the close (#4383) is not this test's subject.
+    monkeypatch.setattr(ctem_case_delete, "_cancel_past_due_cards", _no_cards)
 
     items, _ = await ctem_case_delete.cancel_case_work(
         None,
@@ -81,6 +87,8 @@ async def test_a_delete_records_nothing(monkeypatch):
     monkeypatch.setattr(ctem_case_delete, "_open_items", _open_items)
     monkeypatch.setattr(ctem_case_delete, "_armed_timers", _armed_timers)
     monkeypatch.setattr(roi_records, "record_work_item_units", _record)
+    # No session: the past_due card read of the close (#4383) is not this test's subject.
+    monkeypatch.setattr(ctem_case_delete, "_cancel_past_due_cards", _no_cards)
 
     await ctem_case_delete.cancel_case_work(
         None, SimpleNamespace(id=case_id), item_result="Cancelled: deleted", timer_outcome="cancelled", now=_NOW

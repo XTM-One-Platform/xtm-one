@@ -2308,6 +2308,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_family_repair_task)
     _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4383: the past_due cards and case-keyed items a case close left open, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock); held items untouched.
+    from app.services.ctem_past_due_repair import run_upgrade_repair as run_past_due_repair
+
+    _past_due_repair_task = asyncio.create_task(run_past_due_repair(), name="ctem-past-due-repair")
+    _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
+    _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
     from app.services.ctem_copy_simulation import run_upgrade_sweep
 
