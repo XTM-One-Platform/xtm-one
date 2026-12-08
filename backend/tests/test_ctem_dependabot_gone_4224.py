@@ -127,6 +127,10 @@ async def test_an_unreadable_repository_closes_nothing(listing_answer: Any) -> N
     assert not any("/alerts/74" in p for p in get.asked)  # type: ignore[attr-defined]
 
 
+async def _no_closed_members(_db: Any, _org: Any) -> dict[str, list[gone.Member]]:
+    return {}
+
+
 class _Db:
     def __init__(self) -> None:
         self.commits = 0
@@ -141,6 +145,7 @@ async def test_the_pass_closes_n_keeps_m_and_counts(monkeypatch: pytest.MonkeyPa
         return {REPO: [_member("745"), _member("749")]}
 
     monkeypatch.setattr(gone, "open_members", members)
+    monkeypatch.setattr(gone, "closed_members", _no_closed_members)
     closed: list[tuple[str, str]] = []
 
     async def close(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: str) -> int:
@@ -164,6 +169,7 @@ async def test_the_pass_closes_n_keeps_m_and_counts(monkeypatch: pytest.MonkeyPa
         "closed": 1,
         "superseded": 1,
         "archived": 0,
+        "reopened": 0,
         "closed_at_source": 0,
         "errors": 0,
         "stopped_at": "",
@@ -177,6 +183,7 @@ async def test_the_pass_stops_at_its_deadline_and_names_the_next_repository(monk
         return {"a/one": [], "b/two": []}
 
     monkeypatch.setattr(gone, "open_members", members)
+    monkeypatch.setattr(gone, "closed_members", _no_closed_members)
 
     async def publish(_pending: Any) -> None:
         return None
