@@ -137,6 +137,88 @@ async def test_a_replay_of_no_named_row_writes_nothing() -> None:
     assert db.statements == []
 
 
+class _CountSession:
+    """Answers every statement with a count; records the statements."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any) -> Any:
+        self.statements.append(statement)
+        return SimpleNamespace(scalar_one=lambda: self.count)
+
+
+async def test_the_replay_dry_run_counts_only_the_named_dead_letters() -> None:
+    """An id that is not dead-lettered or unknown is not replayable: the count uses the replay's own filter."""
+    db = _CountSession(1)
+    assert await inbox.count_dead_letters(db, ["a", "live-row"]) == 1
+    sql = _sql(db.statements[0])
+    assert "dead_lettered_at IS NOT NULL" in sql and "id IN" in sql
+
+
+async def test_the_replay_dry_run_of_every_dead_letter_counts_them_all() -> None:
+    db = _CountSession(7)
+    assert await inbox.count_dead_letters(db) == 7
+    sql = _sql(db.statements[0])
+    assert "dead_lettered_at IS NOT NULL" in sql and "id IN" not in sql
+
+
+async def test_a_dry_run_of_no_named_row_reads_nothing() -> None:
+    db = _CountSession(5)
+    assert await inbox.count_dead_letters(db, []) == 0
+    assert db.statements == []
+
+
+async def test_the_drain_pass_refreshes_the_dead_letter_gauge_without_an_admin_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    counted: list[int] = []
+
+    async def dead_letter_count() -> int:
+        counted.append(1)
+        return 3
+
+    monkeypatch.setattr(inbox, "dead_letter_count", dead_letter_count)
+    monkeypatch.setattr(inbox, "_dead_letter_gauge_at", None)
+    # First pass of the process: recounted.
+    assert await inbox.refresh_dead_letter_gauge(now=1000.0) == 3
+    # Within the interval and nothing dead-lettered: not recounted.
+    assert await inbox.refresh_dead_letter_gauge(now=1001.0) is None
+    # A pass that dead-lettered a delivery: recounted at once.
+    assert await inbox.refresh_dead_letter_gauge(dead_lettered=1, now=1002.0) == 3
+    # Past the interval (a replay or another pod moved the count): recounted.
+    assert await inbox.refresh_dead_letter_gauge(now=1002.0 + inbox.DEAD_LETTER_GAUGE_REFRESH_SECONDS) == 3
+    assert len(counted) == 3
+
+
+async def test_the_signal_inbox_pass_calls_the_dead_letter_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_background_passes, ctem_pass_runs, ctem_signal_inbox_metrics
+
+    seen: list[int] = []
+
+    async def track(_name: str, _settings: Any, work: Any) -> Any:
+        return await work
+
+    async def drain_within(**_k: Any) -> dict[str, int]:
+        return {"recorded": 0, "dead_lettered": 2}
+
+    async def nothing(**_k: Any) -> Any:
+        return None
+
+    async def refresh(*, dead_lettered: int = 0, now: float | None = None) -> int:
+        seen.append(dead_lettered)
+        return 0
+
+    monkeypatch.setattr(ctem_pass_runs, "track", track)
+    monkeypatch.setattr(inbox, "drain_within", drain_within)
+    monkeypatch.setattr(ctem_signal_inbox_metrics, "refresh_oldest_age", nothing)
+    monkeypatch.setattr(ctem_signal_inbox_metrics, "check_baseline", nothing)
+    monkeypatch.setattr(inbox, "refresh_dead_letter_gauge", refresh)
+    await ctem_background_passes._signal_inbox(deadline=0.0)
+    assert seen == [2]
+
+
 async def test_the_dead_letter_list_answers_the_reason_and_no_payload() -> None:
     row = SimpleNamespace(
         id="r",

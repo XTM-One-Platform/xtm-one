@@ -1003,11 +1003,12 @@ async def replay_ctem_signal_inbox_dead_letters(
 
     ids = list(body.ids) or None
     if body.dry_run:
-        listed = await ctem_signal_inbox.dead_letters(db, limit=1)
-        wanted = listed["count"] if ids is None else len(ids)
-        return {"dry_run": True, "replayable": min(wanted, listed["count"])}
+        # The replay's own filter: an id that is not dead-lettered, unknown or repeated is not counted.
+        return {"dry_run": True, "replayable": await ctem_signal_inbox.count_dead_letters(db, ids)}
     replayed = await ctem_signal_inbox.replay_dead_letters(db, ids)
     await db.commit()
+    # The gauge follows the replay at once, not at the drain's next recount.
+    ctem_signal_inbox.DEAD_LETTER_GAUGE.set(await ctem_signal_inbox.count_dead_letters(db))
     return {"dry_run": False, "replayed": replayed}
 
 

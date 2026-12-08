@@ -689,6 +689,31 @@ DEAD_LETTER_GAUGE = Gauge(
 )
 #: #4280: the dead-lettered rows an administrator lists at most per read.
 DEAD_LETTER_LIST_MAX = 200
+#: #4280: the drain pass recounts the dead-lettered rows at least this often (seconds), and at once after a
+#: pass that dead-lettered a delivery, so the gauge follows the table without an administrator's read.
+DEAD_LETTER_GAUGE_REFRESH_SECONDS = 300.0
+_dead_letter_gauge_at: float | None = None
+
+
+async def refresh_dead_letter_gauge(*, dead_lettered: int = 0, now: float | None = None) -> int | None:
+    """#4280: recount the dead-lettered deliveries for the gauge when due; the count, or ``None`` when not due.
+
+    Due on the first pass of the process, after a pass that dead-lettered a delivery, and every
+    :data:`DEAD_LETTER_GAUGE_REFRESH_SECONDS` otherwise (a replay or another pod's pass moves the count too).
+    """
+    global _dead_letter_gauge_at
+    at = time.monotonic() if now is None else now
+    due = (
+        dead_lettered > 0
+        or _dead_letter_gauge_at is None
+        or at - _dead_letter_gauge_at >= DEAD_LETTER_GAUGE_REFRESH_SECONDS
+    )
+    if not due:
+        return None
+    value = await dead_letter_count()
+    if value is not None:
+        _dead_letter_gauge_at = at
+    return value
 
 
 async def dead_letter_count() -> int | None:
@@ -764,6 +789,22 @@ async def replay_dead_letters(db: Any, ids: list[Any] | None = None) -> int:
         statement = statement.where(Row.id.in_(ids))
     result = await db.execute(statement.values(dead_lettered_at=None, attempts=0, claimed_until=None))
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def count_dead_letters(db: Any, ids: list[Any] | None = None) -> int:
+    """#4280: the dead-lettered rows a replay of *ids* would take (``None``: every one). Read only.
+
+    The same filter as :func:`replay_dead_letters`, so a dry run answers what the real replay takes:
+    an id that is not dead-lettered, unknown or repeated is not counted.
+    """
+    from app.models.ctem_signal_inbox import CtemSignalInbox as Row
+
+    statement = select(func.count()).select_from(Row).where(Row.dead_lettered_at.is_not(None))
+    if ids is not None:
+        if not ids:
+            return 0
+        statement = statement.where(Row.id.in_(ids))
+    return int((await db.execute(statement)).scalar_one())
 
 
 def note_depth(value: int) -> bool:
