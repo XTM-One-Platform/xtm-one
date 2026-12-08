@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -158,9 +158,27 @@ SUBJECT_NOT_VISIBLE = (
 )
 
 
-def subject_not_visible(names: Sequence[str]) -> str:
+SubjectKind = Literal["agent", "flow"]
+
+
+@dataclass(frozen=True)
+class HiddenSubject:
+    """An agent or flow outside someone's three tiers: its *kind* and how it is named."""
+
+    kind: SubjectKind
+    label: str
+
+
+def name_hidden_subjects(subjects: Sequence[HiddenSubject]) -> str:
+    """*subjects* as the refusal messages name them."""
+    return ", ".join(subject.label for subject in subjects)
+
+
+def subject_not_visible(subjects: Sequence[HiddenSubject]) -> str:
     """:data:`SUBJECT_NOT_VISIBLE`, naming the agents and flows its owner cannot see."""
-    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {', '.join(names)}." if names else SUBJECT_NOT_VISIBLE
+    if not subjects:
+        return SUBJECT_NOT_VISIBLE
+    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {name_hidden_subjects(subjects)}."
 
 
 async def hidden_subjects(
@@ -170,10 +188,10 @@ async def hidden_subjects(
     agent_ids: Iterable[uuid.UUID] = (),
     flow_ids: Iterable[uuid.UUID] = (),
     group_ids: list[str] | None = None,
-) -> list[str]:
-    """The names of the agents and flows among these that are outside
-    *user_id*'s three tiers, agents first, each in name order; empty when all
-    are in them.
+) -> list[HiddenSubject]:
+    """The agents and flows among these that are outside
+    *user_id*'s three tiers, agents first, each in name order and then the
+    count of those deleted since; empty when all are in them.
 
     No admin bypass: evaluating an agent acts with what it carries, which its
     owner lends by sharing it, so an administrator evaluates the ones shared
@@ -182,8 +200,12 @@ async def hidden_subjects(
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 
-    names: list[str] = []
-    for model, label, ids in ((Agent, "agent", set(agent_ids)), (Flow, "flow", set(flow_ids))):
+    subjects: tuple[tuple[type[Agent] | type[Flow], SubjectKind, set[uuid.UUID]], ...] = (
+        (Agent, "agent", set(agent_ids)),
+        (Flow, "flow", set(flow_ids)),
+    )
+    hidden: list[HiddenSubject] = []
+    for model, kind, ids in subjects:
         if not ids:
             continue
         if group_ids is None:
@@ -199,8 +221,10 @@ async def hidden_subjects(
         if not hidden_ids:
             continue
         rows = (await db.execute(select(model.id, model.name).where(model.id.in_(hidden_ids)))).all()
-        names += sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
-    return names
+        hidden += [HiddenSubject(kind, label) for label in sorted(f"{kind} '{row.name}'" for row in rows)]
+        if deleted := len(hidden_ids) - len(rows):
+            hidden.append(HiddenSubject(kind, f"{deleted} {kind}(s)"))
+    return hidden
 
 
 async def owner_refusal(db: AsyncSession, evaluation: Evaluation, *, run: EvaluationRun | None = None) -> str | None:
