@@ -23701,5 +23701,11 @@
   "A flaw in a development or test dependency, as the source names its scope. Watchlist: it waits on the watchlist unless it is known exploited or critical. Weighed as any dependency: it follows the other rules. Read by the CTEM scope gate.": "Una falla en una dependencia de desarrollo o de prueba, según el ámbito que nombra la fuente. En observación: espera en observación salvo si es explotada conocida o crítica. Tratada como cualquier dependencia: sigue las demás reglas. Leído por el filtro de alcance CTEM.",
   "Reported by the source as {name}": "Notificado por la fuente como {name}",
   "OpenCRQ's criticality of the supporting asset.": "La criticidad del activo de soporte en OpenCRQ.",
-  "This level and every level above it. Empty: every level, unknown included.": "Este nivel y todos los superiores. Vacío: todos los niveles, desconocido incluido."
+  "This level and every level above it. Empty: every level, unknown included.": "Este nivel y todos los superiores. Vacío: todos los niveles, desconocido incluido.",
+  "Not affected: product not seen": "No afectado: producto no visto",
+  "Show assets not affected": "Mostrar activos no afectados",
+  "Assets not affected": "Activos no afectados",
+  "{count, plural, =0 {No member is set apart} one {# member runs none of the affected products: not counted, not in the ticket} other {# members run none of the affected products: not counted, not in the ticket}}": "{count, plural, =0 {Ningún miembro está apartado} one {# miembro no ejecuta ninguno de los productos afectados: no contado, fuera del ticket} other {# miembros no ejecutan ninguno de los productos afectados: no contados, fuera del ticket}}",
+  "Older reading: {source}, synced {date}: {versions}": "Lectura anterior: {source}, sincronizada el {date}: {versions}",
+  "Asset last seen by {source} on {date}": "Activo visto por última vez por {source} el {date}"
 }
