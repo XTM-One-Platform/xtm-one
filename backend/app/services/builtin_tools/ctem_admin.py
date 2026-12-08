@@ -148,9 +148,10 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
     last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
     recheck passes included. ``signal_inbox_depth`` (#4172): the verified deliveries waiting in the
-    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run. ``signal_inbox``
-    (#4281): the top providers and event keys waiting, the oldest age, accepted and settled per
-    minute, the estimated drain time and the reason the last pass left deliveries waiting.
+    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run;
+    ``signal_inbox_dead_lettered`` (#4280): the deliveries kept out of the drain past an attempt cap.
+    ``signal_inbox`` (#4281): the top providers and event keys waiting, the oldest age, accepted and
+    settled per minute, the estimated drain time and the reason the last pass left deliveries waiting.
     """
     from app.services import (
         ctem_attack_surface,
@@ -175,6 +176,8 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
         "signal_inbox_depth": depth,
+        # #4280: deliveries past an attempt cap, kept out of the drain and replayable, never deleted.
+        "signal_inbox_dead_lettered": await ctem_signal_inbox.dead_letter_count(),
         # #4281: what waits (top provider and event key), the oldest age, the rates, the drain estimate.
         "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
     }

@@ -69,11 +69,44 @@ READ_CACHE_SECONDS = 300.0
 _SHAREABLE_REMOTE_READS = frozenset({"cve_software", "threat_software", "cve_fixes", "cve_scores", "opencrq_scores"})
 #: The reads :func:`shared_reads` lets every session of one bulk caller share (#3139 reopen): the
 #: organization's software profile, its link index and the OpenCRQ reads, the same for every signal.
-_SHAREABLE_READS = frozenset({"profile", "links", "fallback_reader", "scenarios"}) | _SHAREABLE_REMOTE_READS
+#: #4280: and the merged inventory identifier index (#4233), rebuilt per delivery session before.
+_SHAREABLE_READS = (
+    frozenset({"profile", "links", "fallback_reader", "scenarios", "inventory-identifiers"}) | _SHAREABLE_REMOTE_READS
+)
 #: The cache of :data:`_SHAREABLE_READS` the running bulk caller shares, ``None`` outside one.
 _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = ContextVar(
     "ctem_scope_gate_shared_reads", default=None
 )
+
+
+#: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
+_RECORD_TIME_LOCAL: ContextVar[bool] = ContextVar("ctem_scope_gate_record_time_local", default=False)
+
+
+@contextmanager
+def local_record_time_gate() -> Iterator[None]:
+    """#4280: the gate of every signal recorded inside the block reads nothing remote.
+
+    The signal inbox recorded one OpenCTI delivery in over 5 s: the record-time gate read the
+    software, fixes and scores of each delivery's CVEs from OpenCTI (a 15 s lookup timeout, one
+    cache key per CVE list, so a backlog of distinct deliveries missed the cache every time) while
+    the delivery's 5 s budget ran out, and the delivery was retried, never recorded. Inside the
+    block a new signal that needs such a read is recorded and left ``new`` for :func:`drain_new`,
+    which takes the reads in bulk ahead of its decisions; a re-sighting is decided on local reads.
+    """
+    token = _RECORD_TIME_LOCAL.set(True)
+    try:
+        yield
+    finally:
+        _RECORD_TIME_LOCAL.reset(token)
+
+
+def needs_remote_reads(row: CtemSignal) -> bool:
+    """#4280: whether the gate may read OpenCTI for *row*: it names a CVE or an OpenCTI threat (pure)."""
+    facts = facts_of(row)
+    if not isinstance(facts, gate.SignalFacts):
+        return False
+    return bool(gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence) or threat_opencti_id(facts))
 
 
 @contextmanager
@@ -1263,9 +1296,18 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
             logger.warning("ctem_signal.recorded not built for %s", getattr(row, "id", "?"), exc_info=True)
             return
         pending.items.insert(0, item)
+
+    remote = True
+    if _RECORD_TIME_LOCAL.get() and needs_remote_reads(row):
+        if created:
+            # #4280: no OpenCTI read on the inbox's record path: drain_new decides it with bulk reads.
+            recorded(None)
+            return pending
+        # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried).
+        remote = False
     try:
         async with db.begin_nested():
-            await evaluate(db, row)
+            await evaluate(db, row, remote_reads=remote)
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
