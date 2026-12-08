@@ -193,7 +193,8 @@ class CtemCase(Base):
     tickets: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     #: ``[{provider, kind, ref, result, at, mitigation_only, note}]``, newest last; one entry per
     #: ``(provider, ref)`` while it is pending or repeats its outcome; ``result`` ``inconclusive``
-    #: (with ``reported_result``) for a pass that proves nothing.
+    #: (with ``reported_result``) for a pass that proves nothing; ``source_mode`` (active | passive),
+    #: ``observed_at`` (the source's own observation) and ``not_conclusive_reason`` (#4303).
     validations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     #: True: the case resolves only on a passing validation reference.
     validation_plan: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

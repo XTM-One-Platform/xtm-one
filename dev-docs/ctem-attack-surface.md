@@ -19,6 +19,7 @@ No model call and no human gate on this path. The native OpenAEV capability
 | `attack_surface.integrations` | More provider integrations read in the same pass (up to 10), merged per host. |
 | `attack_surface.cadence_hours` | Hours between two passes (24 by default). |
 | `attack_surface.stale_after_days` | A host unseen for this many days is a stale asset (14 by default). |
+| `attack_surface.drift_exposure_max_age_days` | A passive sighting older than this many days no longer keeps a declared host's drift case open nor reopens it (14 by default). Its exposure is judged on the latest observation: a validation of the case newer than the drift, then the host's baseline row newer than the drift, then the drift evidence. Newer evidence that no longer shows the port resolves the case `fixed` with that evidence named. |
 
 These are exposure fields: read by the pass, never dumped into the always-on
 profile block, not contract fields. Per-asset expectations stay out of the

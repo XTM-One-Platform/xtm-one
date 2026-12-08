@@ -2108,6 +2108,8 @@ class Finding:
     last_seen: str | None = None
     #: True when ``last_seen`` is OpenAEV's detection time, False when it is the update time.
     seen_reported: bool = False
+    #: ``finding_name``: what a ``text`` finding is about (``discovered_hosts``); ``""`` when none (#4292).
+    name: str = ""
 
     @property
     def closed(self) -> bool:
@@ -2172,6 +2174,7 @@ def parse_finding(raw: Any) -> Finding | None:
         first_seen=first_seen or created_at,
         last_seen=last_seen or updated_at,
         seen_reported=last_seen is not None,
+        name=str(raw.get("finding_name") or "").strip(),
     )
 
 

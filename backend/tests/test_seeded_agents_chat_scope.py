@@ -5,7 +5,7 @@ reads a missing key as chat on), so an agent added without the key lands at the
 top of every user's chat picker, in the LLM proxy model list and in the MCP
 exposure. Chat stays on only for the agents a person gets value from talking
 to; every other one (JSON or schema output, a ``skip_llm`` pipeline, an intent
-or playbook target, a run orchestrator, a transfer or consult target) is
+or playbook target, a transfer or consult target) is
 ``disable_chat``. It stays invocable by slug on ``/api/v1/platform/chat/messages``,
 by delegation, consult and transfer, and by its assignments: none of them read
 the flag.
@@ -31,6 +31,10 @@ CHAT_AGENTS: dict[str, str] = {
     "template-designer": "designs a template with the person",
     "deck-importer": "imports a deck the person brings",
     "ctem-posture-orchestrator": "answers where the organization stands",
+    # A fleet orchestrator explains and steers the fleet it runs (#4298).
+    "ctem-threat-response-orchestrator": "explains and steers the fleet it runs",
+    "ctem-vuln-prioritization-orchestrator": "explains and steers the fleet it runs",
+    "openaev-attack-path-orchestrator": "explains and steers the attack path it runs",
 }
 
 

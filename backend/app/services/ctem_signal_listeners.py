@@ -567,20 +567,48 @@ def finding_meta(finding: Any) -> dict[str, Any]:
         meta["finding_value"] = finding.value
     if finding.asset_labels:
         meta["finding_assets"] = list(finding.asset_labels)
+    # #4292: what a text finding is about (``discovered_hosts``), the first word of its label.
+    name = str(getattr(finding, "name", "") or "").strip()
+    if name:
+        meta["finding_name"] = name[:300]
     return meta
 
 
-def finding_label(kind: str, value: str, assets: list[str] | tuple[str, ...] = ()) -> str:
+def finding_label(kind: str, value: str, assets: list[str] | tuple[str, ...] = (), name: str = "") -> str:
     """#3208: ``<TYPE> <value> on <assets>``; the type is not repeated when the value starts with it.
 
     A secret type (a credential) is named by its type alone: its value never reaches the label.
+    #4292: a ``text`` finding is named by its ``finding_name`` and the first host of its value
+    (``discovered_hosts chat.example.com``), never the whole composite DNS line.
     """
-    prefix = kind.strip().upper()
-    value = "" if kind.strip().lower() in _SECRET_FINDING_TYPES else value.strip()
+    kind = kind.strip()
+    if kind.lower() == "text":
+        return _text_finding_label(name, value, assets)
+    prefix = kind.upper()
+    value = "" if kind.lower() in _SECRET_FINDING_TYPES else value.strip()
     if prefix and value.upper().startswith(prefix):
         prefix = ""
     what = " ".join(p for p in (prefix, value) if p) or "Finding"
     where = ", ".join(a for a in assets if a)
+    return f"{what} on {where}" if where else what
+
+
+#: #4292: the most characters of a text finding's value its label keeps when no host is found in it.
+_TEXT_LABEL_VALUE_CHARS = 120
+
+
+def _text_finding_label(name: str, value: str, assets: list[str] | tuple[str, ...]) -> str:
+    """#4292: ``<finding_name> <first host of the value> on <assets>`` (pure).
+
+    The first host, IP or URL of the composite value (``host | A: ip | CNAME: ...``); its first
+    part, cut, when none is one; ``TEXT`` when the finding has no name.
+    """
+    parts = [p.strip() for p in value.split("|") if p.strip()]
+    first = next((found[1] for found in map(_host_part, parts) if found), "")
+    if not first and parts:
+        first = parts[0][:_TEXT_LABEL_VALUE_CHARS]
+    what = " ".join(p for p in (name.strip() or "TEXT", first) if p)
+    where = ", ".join(a for a in assets if a and a != first)
     return f"{what} on {where}" if where else what
 
 
@@ -689,6 +717,9 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         # #4211: OpenAEV's generic event line, kept for the evidence; the label is composed.
         if _text(meta.get("openaev_message")):
             evidence["openaev_message"] = _text(meta.get("openaev_message"))[:300]
+        # #4292: what a text finding is about (``discovered_hosts``).
+        if _text(meta.get("finding_name")):
+            evidence["finding_name"] = _text(meta.get("finding_name"))[:300]
         evidence.update(finding_evidence(meta))
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
