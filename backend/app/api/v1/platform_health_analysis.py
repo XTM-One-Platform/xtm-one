@@ -18,6 +18,7 @@ administrators only:
 
 * ``GET /analysis``: the latest analysis per module present, the ceilings and
   today's and this month's spend (readable with AI off: it reads stored rows),
+  the model an analysis would run on (``model``, resolved without a call, #4376),
   and the Module Analyst's own ceilings and spend (``module_analyst``, #101 S14d);
 * ``POST /analysis/{module}/run``: an on-demand analysis of one module, gated by
   ``require_ai_enabled`` and refused over the ceiling like a scheduled one.
@@ -93,6 +94,9 @@ class AnalysisOverview(BaseModel):
     month: AnalysisSpend
     modules: list[ModuleAnalysis]
     module_analyst: ModuleAnalystSpendRow
+    #: The model an analysis would run on now (routing, else the default tiers), ``None`` when
+    #: none resolves: Analyse now is then disabled with the ``no_model`` reason (#4376).
+    model: str | None = None
 
 
 def _module(module: str, row: HealthModuleAnalysis | None) -> ModuleAnalysis:
@@ -164,7 +168,14 @@ async def _overview(db: AsyncSession) -> AnalysisOverview:
         month=AnalysisSpend(**spent["month"]),
         modules=[_module(module, rows.get(module)) for module in modules],
         module_analyst=await _module_analyst_row(db, datetime.now(UTC)),
+        model=await _analysis_model(db),
     )
+
+
+async def _analysis_model(db: AsyncSession) -> str | None:
+    """The name of the model an analysis would run on, or ``None``: a provider is built, never called."""
+    resolved = await analysis.resolve_analysis_model(db)
+    return resolved[1] if resolved else None
 
 
 @router.get("/analysis", response_model=AnalysisOverview)
