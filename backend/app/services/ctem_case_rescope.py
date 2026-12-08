@@ -21,8 +21,7 @@ Two rules are decided today. The ``stale_asset`` one, from both of its sources:
 The ``surface_drift`` one (#4201), from both of its sources:
 
 - the attack-surface pass (``surface_drift:attack_surface:<host>:new_host``): a host the inventory
-  now declares (the pass's own matcher, then the merged inventory ``lookup_assets`` reads, #4233:
-  :func:`app.services.ctem_case_drift_declared.declared_asset`),
+  now declares (the pass's own matcher, :func:`app.services.ctem_attack_surface.declared_match`),
   a host ``attack_surface.excluded_hosts`` now names, or a host the latest committed pass saw out
   of the owned domains and ranges no longer holds;
 - OpenAEV (``surface_drift:openaev:<asset id>``, an ``asset_created`` delivery): an asset the
@@ -46,6 +45,7 @@ of the inventory have their label rewritten with the current threshold.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections import Counter, defaultdict
@@ -162,14 +162,13 @@ def _declared_verdict(subject: str, evidence: dict[str, Any], line: str) -> Verd
 
 
 def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any], drift: DriftContext) -> Verdict:
-    from app.services.ctem_attack_surface import excluded_by, in_scope
-    from app.services.ctem_case_drift_declared import declared_asset
+    from app.services.ctem_attack_surface import declared_match, excluded_by, in_scope
 
     host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
     ips = evidence.get("ips") or []
     row = hosts.get(host)
     ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
-    asset, by = declared_asset(drift.declared, host, ip)
+    asset, by = declared_match(drift.declared, host, ip)
     if asset is not None:
         return _declared_verdict(f"host {host}", evidence, _declared_line(asset, by))
     pattern = excluded_by(host, drift.excluded)
@@ -188,7 +187,7 @@ def _decide_drift_host(key: str, evidence: dict[str, Any], hosts: dict[str, Any]
 
 
 def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext) -> Verdict:
-    from app.services.ctem_case_drift_declared import declared_asset
+    from app.services.ctem_attack_surface import declared_match
 
     asset_id = key[len(_DRIFT_ASSET) :]
     keys: list[tuple[str, str]] = []
@@ -200,7 +199,7 @@ def _decide_drift_asset(key: str, evidence: dict[str, Any], drift: DriftContext)
     if not keys:
         return Verdict(True, NOT_READABLE)
     for value, kind in keys:
-        asset, by = declared_asset(drift.declared, value, value if kind == "address" else "")
+        asset, by = declared_match(drift.declared, value, value if kind == "address" else "")
         if asset is not None:
             return _declared_verdict(f"OpenAEV asset {asset_id} ({kind} {value})", evidence, _declared_line(asset, by))
     return Verdict(True, STILL_DRIFTING)
@@ -215,10 +214,17 @@ def decide_member(
     now: datetime,
     stale_days: int,
     drift: DriftContext | None = None,
+    record_sources: tuple[str, ...] = (),
 ) -> Verdict:
-    """Whether *signal* still holds today (pure): see the module rule."""
+    """Whether *signal* still holds today (pure): see the module rule.
+
+    *record_sources* narrows the rule to inventory records of those sources (#4210): any other
+    member holds (``no_rescope_rule``), so the case stays open.
+    """
     key = str(signal.dedupe_key or "")
     if signal.trigger_path not in RESCOPED_PATHS:
+        return Verdict(True, NO_RULE)
+    if record_sources and not key.startswith(_INVENTORY):
         return Verdict(True, NO_RULE)
     if signal.trigger_path == "surface_drift":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -234,6 +240,8 @@ def decide_member(
         record = records.get(str(evidence.get("record_id") or ""))
         if record is None:
             return Verdict(True, NOT_READABLE)
+        if record_sources and str(record.source or "") not in record_sources:
+            return Verdict(True, NO_RULE)
         where = f"record {record.name} (source {record.source})"
         if str(evidence.get("detail") or "") == "orphaned":
             sync_id = str(record.sync_id or "")
@@ -396,13 +404,10 @@ def _surface_host(key: str) -> str:
 
 async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
     """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
-    from app.services import organization_asset_store as store
     from app.services.ctem_attack_surface import _declared, _previous_pass
-    from app.services.ctem_case_drift_declared import DeclaredIndex
 
     try:
-        # #4233: "declared" is the profile index and the merged inventory lookup_assets reads.
-        declared = DeclaredIndex(_declared(profile), await store.identifier_index(db, organization_id))
+        declared = _declared(profile)
         latest = await _previous_pass(db, organization_id)
     except Exception:
         logger.warning(
@@ -432,7 +437,10 @@ def _rekeyed(key: str, at: datetime) -> str:
 
 
 def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days: int) -> str | None:
-    """The label of a kept inventory ``unseen`` signal under the current threshold, or ``None`` when unchanged."""
+    """The label of a kept inventory ``unseen`` signal as the pass writes it today, or ``None`` when unchanged.
+
+    Since #4210 the label carries no day count and no threshold (they are in the evidence).
+    """
     from app.services.ctem_inventory_staleness import _reason
 
     evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
@@ -444,6 +452,19 @@ def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days:
     days = max(stale_days, (now - seen).days)
     label = f"{record.name}: {_reason('unseen', {'days_unseen': days}, stale_days)}"[:300]
     return None if label == signal.subject_label else label
+
+
+#: The day count and threshold an inventory case title carried before #4210.
+_TITLE_COUNT = re.compile(r": not seen by its source for \d+ days \(threshold \d+\)")
+
+
+def refreshed_title(title: str) -> str | None:
+    """A ``stale_asset`` case title without the day count and threshold it was opened with (#4210, pure).
+
+    ``None`` when the title carries none.
+    """
+    new = _TITLE_COUNT.sub(": not seen by its source", title or "")
+    return None if new == title else new
 
 
 async def rescope(
@@ -461,8 +482,12 @@ async def rescope(
     actor: str | None = None,
     clock: Any = time.monotonic,
     now: datetime | None = None,
+    record_sources: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor."""
+    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor.
+
+    *record_sources* (#4210): only inventory records of those sources may close a case.
+    """
     from app.services import ctem_case_loop as loop
     from app.services import ctem_cases as rules
     from app.services import organization_context as org_context
@@ -530,7 +555,14 @@ async def rescope(
         others = len(rows) - len(mine)
         verdicts = [
             decide_member(
-                s, records=records, sync_ids=sync_ids, hosts=hosts, now=at, stale_days=stale_days, drift=drift
+                s,
+                records=records,
+                sync_ids=sync_ids,
+                hosts=hosts,
+                now=at,
+                stale_days=stale_days,
+                drift=drift,
+                record_sources=record_sources,
             )
             for s in mine
         ]
@@ -547,6 +579,10 @@ async def rescope(
                         s.subject_label = label
                         s.updated_at = at
                         labels_refreshed += 1
+                title = refreshed_title(case.title)
+                if title:
+                    case.title = title
+                    labels_refreshed += 1
             continue
         lines = [v.evidence for v in verdicts if v.evidence]
         if await _gate_holds(db, case):

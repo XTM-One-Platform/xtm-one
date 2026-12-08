@@ -1116,7 +1116,6 @@ async def evaluate(
         )
     )
     decision.record["decided_at"] = at.isoformat()
-    await _drop_inventory_held(db, row.organization_id, decision.record)
     _count_lookup_attempts(decision.record, row.decision)
     row.state = decision.state
     row.decision = decision.record
@@ -1129,35 +1128,6 @@ async def evaluate(
             signals.signal_event_id(signals.SIGNAL_TRIAGED, row, f"{before}>{after}@{at.isoformat()}"),
         )
     return decision
-
-
-async def _drop_inventory_held(db: AsyncSession, organization_id: uuid.UUID, record: dict[str, Any]) -> None:
-    """#4233: take off ``reconcile.unmatched_assets`` every value the merged inventory holds.
-
-    The pure gate reads the profile rows and the primary-asset reachers; ``lookup_assets`` reads every
-    merged source record. A value is "not in inventory" only when that inventory answers nothing for it
-    (an address another record holds included, shared or not). An unreadable inventory leaves the list.
-    """
-    from app.services import organization_asset_store as store
-
-    reconcile = record.get("reconcile")
-    if not isinstance(reconcile, dict):
-        return
-    listed = reconcile.get("unmatched_assets")
-    if not listed:
-        return
-    try:
-        index = await _session_cached(
-            db, ("inventory-identifiers", organization_id), lambda: store.identifier_index(db, organization_id)
-        )
-    except Exception:
-        logger.warning("CTEM gate: the merged inventory of %s is unreadable", organization_id, exc_info=True)
-        return
-    kept = [v for v in listed if not index.match(str(v))[1]]
-    if len(kept) != len(listed):
-        reconcile["unmatched_assets"] = kept
-        if not kept:
-            reconcile["unmatched_assets_more"] = 0
 
 
 async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: bool) -> Any:
@@ -1743,13 +1713,7 @@ async def recheck_source_unmatched(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.source_provider == source,
-                    CtemSignal.state == "to_validate",
-                    CtemSignal.updated_at < since,
-                    CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
-                )
+                .where(*_source_unmatched_filter(organization_id, source, since))
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
@@ -1761,27 +1725,57 @@ async def recheck_source_unmatched(
     return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
 
 
+def _source_unmatched_filter(organization_id: uuid.UUID, source: str, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_source_unmatched`, shared with its count (#4206)."""
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.source_provider == source,
+        CtemSignal.state == "to_validate",
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+    )
+
+
+async def count_source_unmatched(db: AsyncSession, *, organization_id: uuid.UUID, source: str, since: datetime) -> int:
+    """#4206: how many signals :func:`recheck_source_unmatched` still has to decide (same filter)."""
+    total = await db.scalar(
+        select(func.count()).select_from(CtemSignal).where(*_source_unmatched_filter(organization_id, source, since))
+    )
+    return int(total or 0)
+
+
+def _held_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_held`, shared with its count (#4206)."""
+    # The held reasons are filtered in SQL before the limit: watchlist rows held for
+    # another reason never take the batch from the scope-held ones (#1591 S3 review).
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.state == "watchlist",
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
+    )
+
+
 async def _held_for_recheck(
     db: AsyncSession, *, organization_id: uuid.UUID, since: datetime, batch: int
 ) -> list[CtemSignal]:
     """The next batch :func:`recheck_held` decides, oldest first."""
-    # The held reasons are filtered in SQL before the limit: watchlist rows held for
-    # another reason never take the batch from the scope-held ones (#1591 S3 review).
     return list(
         (
             await db.execute(
                 select(CtemSignal)
-                .where(
-                    CtemSignal.organization_id == organization_id,
-                    CtemSignal.state == "watchlist",
-                    CtemSignal.updated_at < since,
-                    CtemSignal.decision["reason_code"].as_string().in_(HELD_BY_SCOPE),
-                )
+                .where(*_held_filter(organization_id, since))
                 .order_by(CtemSignal.updated_at)
                 .limit(max(1, int(batch)))
             )
         ).scalars()
     )
+
+
+async def count_held(db: AsyncSession, *, organization_id: uuid.UUID, since: datetime) -> int:
+    """#4206: how many signals :func:`recheck_held` still has to decide (same filter)."""
+    total = await db.scalar(select(func.count()).select_from(CtemSignal).where(*_held_filter(organization_id, since)))
+    return int(total or 0)
 
 
 async def prefetch_held(
