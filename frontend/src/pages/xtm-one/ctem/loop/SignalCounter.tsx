@@ -12,7 +12,7 @@
  */
 import { Icon } from "@filigran/design-system";
 import { Tip } from "@/components/ui/tooltip";
-import type { CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemSignalState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
@@ -26,7 +26,7 @@ export function SignalCounter({
   counts,
   onOpen,
 }: {
-  counts: Partial<Record<CtemSignalState, number>>;
+  counts: CtemSignalStateCounts;
   /** `null` opens every signal. */
   onOpen: (state: CtemSignalState | null) => void;
 }) {

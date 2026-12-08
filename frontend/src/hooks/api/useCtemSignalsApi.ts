@@ -89,9 +89,23 @@ export interface CtemSignal {
   unmatched_retention_days?: number;
 }
 
+/**
+ * The count key of a signal stored `case_opened` whose case is closed (#4241): the server counts it
+ * apart, so `case_opened` is the live work of open cases only. Never a state a signal is filtered on.
+ */
+const CTEM_CASE_CLOSED_COUNT = "case_closed";
+
+/** The counts by state a signal read answers, with the closed-case signals apart (#4241). */
+export type CtemSignalStateCounts = Partial<Record<CtemSignalState | typeof CTEM_CASE_CLOSED_COUNT, number>>;
+
+/** Every signal the counts hold, the signals of closed cases included (#4241). */
+export function signalCountsTotal(counts: CtemSignalStateCounts): number {
+  return CTEM_SIGNAL_STATES.reduce((sum, s) => sum + (counts[s] ?? 0), counts[CTEM_CASE_CLOSED_COUNT] ?? 0);
+}
+
 export interface CtemSignalList {
   total: number;
-  counts: Partial<Record<CtemSignalState, number>>;
+  counts: CtemSignalStateCounts;
   signals: CtemSignal[];
 }
 
@@ -169,7 +183,7 @@ export function useCtemSignalList(
 interface CtemSignalFacets {
   trigger_path: Record<string, number>;
   source: Record<string, number>;
-  state: Partial<Record<CtemSignalState, number>>;
+  state: CtemSignalStateCounts;
 }
 
 export interface CtemSignalPage extends CtemSignalList {
@@ -334,7 +348,7 @@ export interface CtemSignalPath {
   default_lens: CtemLens;
   /** An integration listener records signals on this path. */
   listener: boolean;
-  counts: Partial<Record<CtemSignalState, number>>;
+  counts: CtemSignalStateCounts;
   total: number;
   /** A listener feeds it or it holds a signal; otherwise it reads "Not configured", never 0. */
   configured: boolean;

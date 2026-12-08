@@ -40,6 +40,7 @@ import { useCompactToolbar } from "@/hooks/useCompactToolbar";
 import {
   CTEM_SIGNAL_STATES,
   readEverySignal,
+  signalCountsTotal,
   useAddCtemSignalsToInventory,
   useCtemSignalPage,
   useTriageCtemSignals,
@@ -170,7 +171,8 @@ function SignalsTab() {
   const facets = data?.facets;
   // The state tabs keep the counts of every signal (the table's own filters never narrow them).
   const counts = facets?.state;
-  const all = counts ? CTEM_SIGNAL_STATES.reduce((sum, s) => sum + (counts[s] ?? 0), 0) : undefined;
+  // #4241: "All" holds the signals of closed cases too; the case_opened tab counts open cases only.
+  const all = counts ? signalCountsTotal(counts) : undefined;
   const signals = useMemo(() => data?.signals ?? [], [data]);
   const anyConnected = connectedCount(paths) > 0;
 

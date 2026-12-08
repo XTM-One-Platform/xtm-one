@@ -860,12 +860,13 @@ export function PrioritizationFunnelWithCases({
  * The two gates of the loop as numbers (#874, "10 flagged, 3 real"): signals
  * in, confirmed by reconcile, in scope, cases. Read from the counts by state of
  * `GET /ctem-signals` (the recent read, refreshed by `ctem_signal_update`), so it
- * moves live. A signal still waiting for reconcile counts in "in" only.
+ * moves live. A signal still waiting for reconcile counts in "in" only. "cases" are the signals
+ * of an open case; those of a closed case passed both gates and count in "in scope" (#4241).
  */
 export function signalGateCounts(counts: CtemSignalList["counts"]) {
   const c = (state: keyof CtemSignalList["counts"]) => counts[state] ?? 0;
   const cases = c("case_opened");
-  const inScope = cases + c("confirmed");
+  const inScope = cases + c("case_closed") + c("confirmed");
   const confirmed = inScope + c("watchlist");
   const total = confirmed + c("new") + c("to_validate") + c("discarded");
   return { total, confirmed, inScope, cases, watchlist: c("watchlist") };

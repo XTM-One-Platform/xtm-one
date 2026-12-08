@@ -7,7 +7,8 @@
  *
  * - Signals in 30 days: the paths' `count_30d`, the all-time total under it.
  * - Unmatched: the signals no inventory entry holds, parked until one does (#1505), the new ones under it.
- * - Signals with a case: the signals in state case_opened (many feed one case), the
+ * - Signals with a case: the signals in state case_opened of an open case (many feed one case; #4241:
+ *   the server counts those of a closed case apart), the
  *   open cases under it, read from the Cases page's own query and open filter so the
  *   two pages never disagree (#1935: the card said "Cases opened" over a signal count).
  * - Signal types connected: N of the live catalogue (the trigger paths, named "Signal type" as
@@ -31,7 +32,7 @@ import { ProviderLogo } from "@/components/ui/provider-logo";
 import { StatCard } from "@/components/ui/stat-card";
 import { Tip } from "@/components/ui/tooltip";
 import { isOpenCaseState, useCtemCases } from "@/hooks/api/useCtemCasesApi";
-import { CTEM_SIGNAL_STATES, useCtemSignalPaths, useRecentCtemSignals } from "@/hooks/api/useCtemSignalsApi";
+import { signalCountsTotal, useCtemSignalPaths, useRecentCtemSignals } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
@@ -66,7 +67,8 @@ export function SignalsSummaryStrip() {
   const { data: casesData } = useCtemCases({ throwOnError: false });
   const caseRows = casesData?.cases;
   const openCases = Array.isArray(caseRows) ? caseRows.filter((c) => isOpenCaseState(c.state)).length : undefined;
-  const total = counts ? CTEM_SIGNAL_STATES.reduce((sum, s) => sum + (counts[s] ?? 0), 0) : undefined;
+  // #4241: the signals of closed cases count in the total, apart from "Signals with a case" (open cases only).
+  const total = counts ? signalCountsTotal(counts) : undefined;
   const last30 = pathData ? paths.reduce((sum, p) => sum + (p.count_30d ?? 0), 0) : undefined;
   const connected = connectedCount(paths);
   // The connected sources, one logo per provider, the providers with the most signals on their paths first.

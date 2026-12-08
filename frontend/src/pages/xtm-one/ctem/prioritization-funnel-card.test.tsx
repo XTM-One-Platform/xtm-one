@@ -341,6 +341,17 @@ describe("the gate counts", () => {
     });
   });
 
+  // #4241: a signal of a closed case passed both gates but is no open case's work.
+  it("counts the signals of a closed case in scope, never in cases", () => {
+    expect(signalGateCounts({ confirmed: 1, case_opened: 1, case_closed: 4 })).toEqual({
+      total: 6,
+      confirmed: 6,
+      inScope: 6,
+      cases: 1,
+      watchlist: 0,
+    });
+  });
+
   it("draws the line under the stage funnel, and nothing before the signals API answers", () => {
     casesRead.value = { data: undefined };
     signalsRead.value = { data: undefined };

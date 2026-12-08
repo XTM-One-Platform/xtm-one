@@ -35,7 +35,7 @@ import { Spinner } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { useCtemStageAssessments } from "@/hooks/api/useCtemMetricsApi";
-import type { CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemSignalState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
@@ -105,7 +105,7 @@ export interface LifecycleBandProps {
    * XTM One mode or before the first read.
    */
   signals?: {
-    counts: Partial<Record<CtemSignalState, number>>;
+    counts: CtemSignalStateCounts;
     onOpen: (state: CtemSignalState | null) => void;
   } | null;
   /**
