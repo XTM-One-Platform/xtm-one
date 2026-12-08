@@ -19,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, SCOPING_GATE } from "./case-gates";
-import { EVIDENCE_REQUEST_STATUS_LABEL } from "./case-events";
+import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseWaitingGates, isClosureDecision, isScopingDecision, waitingGateRecords } from "./CaseWaitingGates";
@@ -35,7 +35,9 @@ export interface EvidenceRequest {
 
 /**
  * The evidence requests of a case from its `evidence_request` events, oldest first:
- * one per `what`, its newest status (an `answered` event names the request it answers).
+ * one per `what`, its newest status (an `answered` event names the request it answers). A
+ * request the platform closed with the case reads `closed`, its assets kept, never the
+ * stored marker (#4352).
  */
 export function evidenceRequests(history: readonly CtemCaseEvent[] | undefined): EvidenceRequest[] {
   const byWhat = new Map<string, EvidenceRequest>();
@@ -44,10 +46,11 @@ export function evidenceRequests(history: readonly CtemCaseEvent[] | undefined):
     const what = (event.reason ?? "").trim();
     if (!what) continue;
     const previous = byWhat.get(what);
+    const closed = evidenceRequestStep(event) === "closed";
     byWhat.set(what, {
       what,
-      assets: event.evidence ?? previous?.assets ?? null,
-      status: event.to ?? "open",
+      assets: (closed ? null : event.evidence) ?? previous?.assets ?? null,
+      status: closed ? "closed" : (event.to ?? "open"),
       at: event.at ?? null,
     });
   }
