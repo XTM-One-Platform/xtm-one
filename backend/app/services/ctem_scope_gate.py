@@ -595,6 +595,18 @@ def name_only_hop(hop: dict[str, Any]) -> bool:
     return not hop.get("version_verified") and bool(hop.get("reference")) and hop.get("match") == "name"
 
 
+def threat_presence_hop(hop: dict[str, Any]) -> bool:
+    """Whether a threat-path hop is presence, not exposure (#2780, #4212): a name-only hop, or a ``cpe``
+    hop whose CPE names no version (``*``, ``-``, empty) and that no fixed version verified.
+    Sets no criticality on a threat path."""
+    if name_only_hop(hop):
+        return True
+    from app.services.ctem_primary_assets import reference_versions
+
+    ref = str(hop.get("reference") or "")
+    return not hop.get("version_verified") and hop.get("match") == "cpe" and reference_versions(ref) is None
+
+
 def threat_profile_match(product: str, ref: str) -> bool:
     """Whether software *ref* a threat names is the typed profile *product*, beyond one shared word (#2780).
 
@@ -1067,7 +1079,7 @@ def _primary_assets_of(
 ) -> list[tuple[str, str]]:
     """``(name, criticality)`` of the primary assets the resolved assets and groups run.
 
-    *threat* (#2780): on a threat path a name-only hop (:func:`name_only_hop`) sets no criticality either.
+    *threat* (#2780): on a threat path a presence hop (:func:`threat_presence_hop`) sets no criticality either.
     """
     names = {a.name.lower() for a in resolution.assets} | {a.group.lower() for a in resolution.assets if a.group}
     # #1773: the groups an asset joins by rule count as its groups too.
@@ -1079,7 +1091,7 @@ def _primary_assets_of(
     linked = {
         str(h["primary_asset_key"])
         for h in resolution.primary_assets
-        if not h.get("family_only") and not (threat and name_only_hop(h))
+        if not h.get("family_only") and not (threat and threat_presence_hop(h))
     }
     out: list[tuple[str, str]] = []
     for pa_row in profile.primary_assets:
@@ -1488,7 +1500,10 @@ def decide(
         "risk_scenarios": [{"id": s.id, "name": s.name} for s in held],
     }
     # #2780: the threat hops kept as possible exposures, none of which sets the criticality.
-    name_only = [h for h in resolution.primary_assets if threat_path and name_only_hop(h) and not h.get("family_only")]
+    # #4212: a version-less CPE hop no fix verified is presence too.
+    name_only = [
+        h for h in resolution.primary_assets if threat_path and threat_presence_hop(h) and not h.get("family_only")
+    ]
     if name_only:
         record["scope"]["name_only_hops"] = len(name_only)
     if name_only and not criticality:
