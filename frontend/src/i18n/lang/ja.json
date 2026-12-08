@@ -21555,6 +21555,8 @@
   "{who}, since {date}": "{who}、{date} から",
   "Nobody, since {date}": "なし、{date} から",
   "(after the SLA due date)": "（SLA 期限より後）",
+  "after SLA (next check marker)": "SLA 期限後",
+  "Next check {date} (list cell)": "次回確認 {date}",
   "Next check {date}": "次回確認 {date}",
   "Next check {date}: {action}": "次回確認 {date}：{action}",
   "Waits on {who} since {date}": "{date} から {who} を待機中",
