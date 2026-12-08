@@ -162,7 +162,7 @@ async def test_a_live_delivery_reads_the_finding_and_carries_its_facts(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_an_unread_finding_leaves_the_delivery_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_unread_finding_only_names_its_id_in_the_label(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
@@ -174,4 +174,5 @@ async def test_an_unread_finding_leaves_the_delivery_as_it_was(monkeypatch: pyte
     meta = {"event_type": "finding_created", "resource_type": "FINDING", "resource_id": "f-8", "message": "m"}
     payload = {"_openaev_event": dict(meta)}
     assert not await events.stamp_finding_facts("finding_created", payload, integration_id="i", verified=True)
-    assert payload["_openaev_event"] == meta
+    # #4211: no fact is written; the label keeps OpenAEV's line and names the finding.
+    assert payload["_openaev_event"] == meta | {"message": "m (f-8)"}

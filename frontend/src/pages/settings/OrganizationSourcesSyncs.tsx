@@ -31,6 +31,7 @@ import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
+  hasRunWarning,
   useApplyOrganizationSourceRows,
   useDeleteOrganizationSync,
   useOrganizationRowsPreview,
@@ -147,7 +148,8 @@ const rowStateOf = (row: Row): RowState => {
   if (!row.sync) return "source";
   if (row.sync.enabled && !row.sync.paused_reason && row.sync.last_result?.error) return "failed";
   // #2781: the sync landed but a post-step failed (the held-signal recheck): a warning, never a plain green.
-  if (row.sync.enabled && !row.sync.paused_reason && row.sync.last_result?.warning) return "warning";
+  // #4206: a signal recheck cut by its per-run cap is a warning too, until a run drains the rest.
+  if (row.sync.enabled && !row.sync.paused_reason && hasRunWarning(row.sync.last_result)) return "warning";
   return stateOf(row.sync);
 };
 
@@ -274,6 +276,15 @@ export function OrganizationSourcesSyncs({
     return filtersSummary(t_i18n, locale, sync.filters) ?? t_i18n("No filter: every entity");
   };
 
+  /** #2781, #4206: the warning of the last run in words, the failed post-step first. */
+  const runWarning = (result: OrganizationSync["last_result"]): string => {
+    if (result?.warning) return result.warning;
+    if (!result?.recheck_truncated) return "";
+    return typeof result.recheck_remaining === "number"
+      ? t_i18n("{count, plural, one {# signal left for the next run} other {# signals left for the next run}}", { count: result.recheck_remaining })
+      : t_i18n("Signals left for the next run");
+  };
+
   const lastRunLine = (sync: OrganizationSync): string => {
     if (!sync.last_run_at) return t_i18n("Never run");
     const when = formatTimeAgo(intl, sync.last_run_at);
@@ -298,9 +309,9 @@ export function OrganizationSourcesSyncs({
       onSuccess: (done) =>
         done.last_result?.error
           ? toast({ title: t_i18n("The sync ran and failed"), description: done.last_result.error || done.paused_reason || undefined, variant: "error" })
-          : done.last_result?.warning
-            ? // #2795: the rows landed but a post-step failed: a warning toast carrying its text, never the green one.
-              toast({ title: t_i18n("The sync ran with a warning"), description: done.last_result.warning, variant: "warning" })
+          : hasRunWarning(done.last_result)
+            ? // #2795, #4206: the rows landed but a post-step failed or left signals: a warning toast, never the green one.
+              toast({ title: t_i18n("The sync ran with a warning"), description: runWarning(done.last_result), variant: "warning" })
             : toast({
               title: t_i18n("Sync run"),
               description: t_i18n("{added} added, {updated} updated, {removed} removed", {
@@ -516,8 +527,8 @@ export function OrganizationSourcesSyncs({
               {lastRunLine(sync)}
             </span>
           </Tip>
-        ) : sync.last_result?.warning ? (
-          <Tip content={sync.last_result.warning}>
+        ) : hasRunWarning(sync.last_result) ? (
+          <Tip content={runWarning(sync.last_result)}>
             <span
               className="block w-max max-w-[12rem] line-clamp-2 text-feedback-warning-primary light:text-feedback-warning-tertiary"
               tabIndex={0}

@@ -1597,10 +1597,29 @@ async def hydrated_profile(
     from app.services import organization_asset_records as records
     from app.services.organization_pirs import overlay_profile
 
-    profile = parse_profile(row.profile if row else {})
-    if row is None or row.organization_id is None or not await records.is_imported(db, row.organization_id):
+    if row is None:
+        return parse_profile({})
+    if row.organization_id is None or not await records.is_imported(db, row.organization_id):
         # The PIR fields come from the Intelligence policy once PIRs are stored (#2435).
-        return await overlay_profile(db, profile) if row is not None else profile
+        bare: OrganizationProfile = await overlay_profile(db, parse_profile(row.profile))
+        return bare
+    # Built once per saved version, list cap and state of the records on this worker (#4191 S3):
+    # a background pass or a chat turn no longer validates every asset record on each read.
+    # The pir_names backfill writes a version row in place (cached_profile): its value is in the key.
+    fingerprint = await _records_fingerprint(db, row.organization_id)
+    key: tuple[Any, ...] | None = None
+    if (
+        fingerprint is not None
+        and getattr(row, "id", None) is not None
+        and isinstance(getattr(row, "version", None), int)
+    ):
+        pir_names = repr(sorted(((row.profile or {}).get("pir_names") or {}).items()))
+        key = (str(row.id), row.version, whole, pir_names, fingerprint)
+    held = _HYDRATED.get(key) if key is not None else None
+    if held is not None:
+        shared: OrganizationProfile = await overlay_profile(db, held.model_copy())
+        return shared
+    profile = parse_profile(row.profile)
     asset_rows, group_rows, _truncated = await records.profile_lists(
         db, row.organization_id, cap=None if whole else PROFILE_ASSET_CAP
     )
@@ -1616,7 +1635,43 @@ async def hydrated_profile(
             groups.append(AssetGroupEntry.model_validate(value))
         except ValueError:
             continue
-    return await overlay_profile(db, profile.model_copy(update={"assets_exposure": assets, "asset_groups": groups}))
+    built = profile.model_copy(update={"assets_exposure": assets, "asset_groups": groups})
+    if key is not None:
+        _HYDRATED[key] = built
+        while len(_HYDRATED) > _HYDRATED_MAX:
+            _HYDRATED.pop(next(iter(_HYDRATED)))
+    hydrated: OrganizationProfile = await overlay_profile(db, built.model_copy())
+    return hydrated
+
+
+#: Hydrated profiles before the PIR overlay, by (version id, version, whole, records fingerprint), newest last (#4191 S3).
+_HYDRATED: dict[tuple[Any, ...], OrganizationProfile] = {}
+_HYDRATED_MAX = 4
+
+
+async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> tuple[Any, ...] | None:
+    """What changes whenever an asset record or group of *organization_id* is written, removed or added.
+
+    Count, sum of ``row_version`` (raised by every row write) and newest ``updated_at`` of the
+    records and of the groups: one aggregate read each, never the rows. ``None`` when it cannot
+    be read (a test double session): the profile is then built every time, as before.
+    """
+    from app.models.organization_asset_record import OrganizationAssetGroup, OrganizationAssetRecord
+
+    try:
+        out: list[Any] = []
+        for model in (OrganizationAssetRecord, OrganizationAssetGroup):
+            found = (
+                await db.execute(
+                    select(func.count(model.id), func.sum(model.row_version), func.max(model.updated_at)).where(
+                        model.organization_id == organization_id
+                    )
+                )
+            ).one()
+            out.extend(str(value) for value in found)
+        return tuple(out)
+    except Exception:  # never a reason to fail a read: no cache for this one
+        return None
 
 
 async def current_profile(

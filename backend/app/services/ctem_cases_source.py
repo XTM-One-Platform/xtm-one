@@ -1658,7 +1658,7 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
         async with db.begin_nested():
             index = await pa.load_index(db, organization_id)
             row = await org_context.current_version(db, organization_id)
-        profile = org_context.parse_profile(row.profile if row else {})
+        profile = org_context.cached_profile(row) if row else org_context.parse_profile({})
     except Exception as exc:  # the case list never fails on the inventory links
         logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
         return pa.PrimaryAssetIndex(), {}
