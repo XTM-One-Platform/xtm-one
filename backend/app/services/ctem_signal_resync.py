@@ -1193,7 +1193,7 @@ def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | Non
         "operation": "CREATE",
         "resource_type": "FINDING",
         "resource_id": finding.id,
-        "message": finding_label(finding.type, finding.value, finding.asset_labels),
+        "message": finding_label(finding.type, finding.value, finding.asset_labels, finding.name),
         # #3208: the type, value and assets as fields, so the scope gate matches the inventory on them.
         **finding_meta(finding),
     }

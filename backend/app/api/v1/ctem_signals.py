@@ -1082,6 +1082,46 @@ async def rename_dependabot_signals(
     return result
 
 
+class OpenaevFindingRelabel(BaseModel):
+    #: ``true`` (default) counts the signals to read again and writes nothing.
+    dry_run: bool = True
+    #: The ``next_cursor`` of the previous apply page.
+    cursor: str | None = None
+
+
+@router.post("/openaev/finding-labels")
+async def relabel_openaev_finding_signals(
+    body: OpenaevFindingRelabel,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Read again the OpenAEV finding signals labelled with OpenAEV's line and decide them again (#4292).
+
+    One-off repair, administrators, never run at startup: each finding is read from OpenAEV,
+    its label and facts written as the live path writes them, then the scope gate decides it
+    again. Idempotent. ``dry_run`` answers the counts and a sample; an apply is one page per
+    call, resumed with ``cursor``.
+    """
+    _require_xtm_one()
+    from app.services.ctem_openaev_finding_relabel import relabel_openaev_finding_signals as relabel
+
+    pending = case_loop.PendingEvents()
+    try:
+        result = await relabel(
+            db,
+            await _organization_id(db),
+            dry_run=body.dry_run,
+            evaluator_id=admin.id,
+            cursor=body.cursor,
+            events=pending,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    return result
+
+
 @router.post("/{signal_id}/evaluate")
 async def evaluate_ctem_signal(
     signal_id: uuid.UUID,
