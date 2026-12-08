@@ -2560,7 +2560,85 @@ def _fmt_asset(a: dict[str, Any], base_url: str = "", tag_names: dict[str, str] 
         names = tag_names or {}
         lines.append(f"  Tags: {', '.join(f'{names[t]} ({t})' if names.get(t) else t for t in tags)}")
     lines.extend(_fmt_asset_metadata(a.get("asset_metadata")))
+    lines.extend(_fmt_asset_agents(a))
     return "\n".join(lines)
+
+
+#: Agents one asset read prints at most (#4391).
+_ASSET_AGENTS_MAX = 10
+
+
+def _fmt_asset_agents(a: dict[str, Any]) -> list[str]:
+    """Which executor reaches the asset (#4391): one line per agent, plus the source that last saw it.
+
+    OpenAEV answers ``asset_agents`` (each with ``agent_executor`` {name, type}, ``agent_active``,
+    ``agent_last_seen``, ``agent_deployment_mode``) and ``asset_last_seen_source`` on the endpoint
+    read; an asset with neither prints nothing (a search page carries no agents).
+    """
+    lines: list[str] = []
+    source = str(a.get("asset_last_seen_source") or "").strip()
+    if source:
+        lines.append(f"  Last seen by: {source[:100]}")
+    agents = a.get("asset_agents")
+    if not isinstance(agents, list):
+        return lines
+    if not agents:
+        lines.append("  Agents: none (no executor reaches it)")
+        return lines
+    lines.append(f"  Agents ({len(agents)}):")
+    for agent in agents[:_ASSET_AGENTS_MAX]:
+        if not isinstance(agent, dict):
+            continue
+        for line in asset_agent_facts([agent]):
+            parts = [f"executor {line['executor_name'] or '?'} (type {line['executor_type'] or '?'})"]
+            parts.append("active" if line["active"] else "inactive")
+            parts.append(f"last seen {line['last_seen'] or 'never'}")
+            if line["deployment_mode"]:
+                parts.append(f"deployment {line['deployment_mode']}")
+            lines.append("    - " + ", ".join(parts))
+    if len(agents) > _ASSET_AGENTS_MAX:
+        lines.append(f"    ... {len(agents) - _ASSET_AGENTS_MAX} more")
+    return lines
+
+
+def asset_agent_facts(agents: Any) -> list[dict[str, Any]]:
+    """The executor facts of an OpenAEV asset's ``asset_agents`` (#4391, pure), as the read tools and the
+    ``blind_spot`` re-scope read them: ``executor_name``, ``executor_type``, ``active``, ``last_seen``
+    (ISO 8601 UTC, "" when unread), ``deployment_mode``.
+    """
+    out: list[dict[str, Any]] = []
+    for agent in agents if isinstance(agents, list) else []:
+        if not isinstance(agent, dict):
+            continue
+        raw = agent.get("agent_executor")
+        executor: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        out.append(
+            {
+                "executor_name": str(executor.get("executor_name") or "").strip()[:100],
+                "executor_type": str(executor.get("executor_type") or "").strip()[:100],
+                "active": agent.get("agent_active") is True,
+                "last_seen": _iso_instant(agent.get("agent_last_seen")),
+                "deployment_mode": str(agent.get("agent_deployment_mode") or "").strip()[:50],
+            }
+        )
+    return out
+
+
+def _iso_instant(value: Any) -> str:
+    """An OpenAEV instant (ISO text or epoch seconds) as ISO 8601 UTC, "" when unreadable (pure)."""
+    from datetime import UTC, datetime
+
+    if value is None or value == "" or isinstance(value, bool):
+        return ""
+    try:
+        if isinstance(value, (int, float)):
+            seen = datetime.fromtimestamp(float(value), tz=UTC)
+        else:
+            seen = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+            seen = seen.replace(tzinfo=UTC) if seen.tzinfo is None else seen.astimezone(UTC)
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return seen.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 #: Bounds of the ``asset_metadata`` block (the free-form map collectors write).

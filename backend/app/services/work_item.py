@@ -566,6 +566,9 @@ def work_item_stale_reason(
     # scheduler reopens it once they are done.
     if waits_on_items(item):
         return None
+    # A demo copy's gate card (#4385) is never production work: no stale flag.
+    if _is_demo_card(item):
+        return None
     now = now or datetime.now(UTC)
     due = _aware(item.due_at)
     if due is not None and not held_by_live_run(item, holders) and due < now:
@@ -619,6 +622,14 @@ def is_work_item_stale(
     inactivity, one waiting on a deployment nobody observes always is).
     """
     return work_item_stale_reason(item, now, holders) is not None
+
+
+def _is_demo_card(item: Any) -> bool:
+    """Whether *item* is a demo copy's gate card (#4385, pure): :func:`ctem_case_demo.demo_card_clause` in Python."""
+    from app.services.ctem_case_demo import DEMO_CARD_KEY, RESET_PAYLOAD_KEY
+
+    payload = getattr(item, "payload", None)
+    return isinstance(payload, dict) and (DEMO_CARD_KEY in payload or RESET_PAYLOAD_KEY in payload)
 
 
 def waits_on_items(item: Any) -> bool:
@@ -1682,6 +1693,13 @@ def parse_time_filter(value: str | datetime | None, name: str) -> datetime | Non
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _demo_card_sql() -> ColumnElement[bool]:
+    """SQL: a demo copy's gate card (#4385), left out of every person queue and stale count."""
+    from app.services.ctem_case_demo import demo_card_clause
+
+    return demo_card_clause()
+
+
 def _stale_sql_clause(now: datetime):
     """SQL mirror of :func:`is_work_item_stale` (non-terminal scope assumed).
 
@@ -1705,7 +1723,7 @@ def _stale_sql_clause(now: datetime):
     # Blocked on other items: never stale (``is_work_item_stale``).
     not_waiting = not_(and_(WorkItem.status == "blocked", WorkItem.blocked_on.is_not(None)))
     if window is None:
-        return and_(WorkItem.action_mode.is_(None), not_waiting, past_due)
+        return and_(WorkItem.action_mode.is_(None), not_waiting, not_(_demo_card_sql()), past_due)
     from app.services.work_item_blocked_refs import observed_deployment_repositories
 
     refs_text = cast(WorkItem.blocked_on_refs, String)
@@ -1735,8 +1753,10 @@ def _stale_sql_clause(now: datetime):
         not_(gated),
         elapsed,
     )
-    # A scheduled item is never stale (``is_work_item_stale``).
-    return and_(WorkItem.action_mode.is_(None), not_waiting, or_(past_due, never_releases, quiet))
+    # A scheduled item is never stale (``is_work_item_stale``); nor a demo copy's gate card (#4385).
+    return and_(
+        WorkItem.action_mode.is_(None), not_waiting, not_(_demo_card_sql()), or_(past_due, never_releases, quiet)
+    )
 
 
 def _iso_or_none(value: datetime | None) -> str | None:
@@ -6985,6 +7005,8 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
 
     return and_(
         WorkItem.action_mode.is_(None),
+        # A demo copy's gate card (#4385) is answered from the copy's page, never owed in a queue.
+        not_(_demo_card_sql()),
         or_(
             and_(
                 WorkItem.needs_human.is_(True),

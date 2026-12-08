@@ -25,7 +25,9 @@ writes a short explanation and an order of fixes. It runs:
   at most once a UTC day per module on the schedule, or on demand; a failed or
   refused attempt counts as that day's attempt, so the schedule retries it the
   next UTC day, never on every pass;
-* on the platform routing model, with a static instruction first (prompt
+* on the platform routing model, else the model the platform resolves by default
+  (:func:`resolve_analysis_model`, #4376: an empty routing model is optional, as for
+  every routing-source agent), with a static instruction first (prompt
   caching) and no conversation content: findings carry check ids, severities,
   categories, subject ids and measured values only. An agentic finding of a
   module checker (``check_reports.py``, ``evidence.source`` ``module_checker``)
@@ -394,7 +396,8 @@ async def analyse_module(
     """Analyse one module once, within the ceiling. Commits its reservation before the model call.
 
     ``llm_factory`` (tests) is an async callable ``(db) -> (provider, model)``;
-    by default the platform routing model.
+    by default :func:`resolve_analysis_model` (the routing model, else the default tiers).
+    A refusal for ``no_price`` stores the model it resolved, so the page names the price to add.
     """
     rows = await open_findings(db, module)
     digest = finding_set_hash(rows)
@@ -413,8 +416,10 @@ async def analyse_module(
         await db.commit()
         return AnalysisOutcome(module, "completed")
 
-    async def _refuse(reason: str) -> AnalysisOutcome:
-        await _store(db, module, finding_hash=digest, status="refused", reason=reason, trigger=trigger, now=now)
+    async def _refuse(reason: str, model: str | None = None) -> AnalysisOutcome:
+        await _store(
+            db, module, finding_hash=digest, status="refused", reason=reason, trigger=trigger, now=now, model=model
+        )
         await db.commit()
         return AnalysisOutcome(module, "refused", reason)
 
@@ -424,7 +429,7 @@ async def analyse_module(
     from app.services.tracing.cost_calculator import price_usage, resolve_model_price_any
 
     if llm_factory is None:
-        llm_factory = _routing_llm
+        llm_factory = resolve_analysis_model
     resolved = await llm_factory(db)
     if resolved is None:
         return await _refuse(REFUSED_NO_MODEL)
@@ -437,8 +442,9 @@ async def analyse_module(
     worst_in = estimate_input_tokens(SYSTEM_PROMPT, prompt)
     worst = price_usage({"input_tokens": worst_in, "output_tokens": MAX_OUTPUT_TOKENS}, price)
     if worst is None:
-        # Without a price row the dollar ceiling cannot be enforced: refused, never guessed.
-        return await _refuse(REFUSED_NO_PRICE)
+        # Without a price row the dollar ceiling cannot be enforced: refused, never guessed,
+        # with the model named so the administrator knows which price to add.
+        return await _refuse(REFUSED_NO_PRICE, model)
     reserved_tokens, reserved_cost = worst_in + MAX_OUTPUT_TOKENS, worst.total_cost
     refusal = await reserve(db, settings, now=now, tokens=reserved_tokens, cost=reserved_cost)
     if refusal is not None:
@@ -533,16 +539,35 @@ async def analyse_module(
     return AnalysisOutcome(module, "completed", tokens=spent_tokens, cost_usd=spent_cost)
 
 
-async def _routing_llm(db: AsyncSession) -> tuple[Any, str] | None:
-    """The platform routing (light) model and the config that serves it; ``None`` when none is set."""
+async def resolve_analysis_model(db: AsyncSession) -> tuple[Any, str] | None:
+    """The model an analysis runs on and the provider that serves it; ``None`` when none resolves.
+
+    The platform routing (light) model and its config when one is set; else the platform
+    fallback model and its config; else the router's own tiers with no override (agent
+    default model, platform default, any configured provider),
+    the way a routing-source agent falls through when no routing model is configured
+    (``app/llm/agent_model.py``, #4376). A router refusal (no usable provider, AI off for the
+    caller) or a provider with no model to name answers ``None``: refused ``no_model``.
+    """
+    from app.api.v1.platform_settings_helpers import get_platform_settings
     from app.llm.router import get_llm_for_user
     from app.services.flow_llm import routing_model
 
     model, provider_id = await routing_model(db)
     if not model:
+        ps = await get_platform_settings(db)
+        model = getattr(ps, "fallback_model", None) or None
+        provider_id = (getattr(ps, "fallback_provider_id", None) or None) if model else None
+    try:
+        if model:
+            llm, resolved = await get_llm_for_user(db, None, model_override=model, provider_id_override=provider_id)
+        else:
+            llm, resolved = await get_llm_for_user(db, None)
+    except Exception as exc:
+        logger.info("Platform Health analysis: no model resolves: %s", exc)
         return None
-    llm, resolved = await get_llm_for_user(db, None, model_override=model, provider_id_override=provider_id)
-    return llm, resolved or model
+    name = resolved or model or getattr(llm, "default_model", None)
+    return (llm, name) if name else None
 
 
 async def analysis_tick(*, ai_on: bool, now: datetime | None = None) -> list[AnalysisOutcome]:

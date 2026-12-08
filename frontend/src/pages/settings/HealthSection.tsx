@@ -355,7 +355,7 @@ function AnalysisBlock({ draft, editing, onChange }: BlockProps) {
       <BlockTitle
         icon={Sparkles}
         title={t_i18n("Analysis")}
-        hint={t_i18n("An optional explanation of the findings by the routing model. Its spend is traced as Platform Health and never counted in agentic quotas.")}
+        hint={t_i18n("An optional explanation of the findings by the routing model, else the default model. Its spend is traced as Platform Health and never counted in agentic quotas.")}
       />
       <div className="space-y-4 rounded-sm bg-elevation-default p-3.5">
         {locked && <SpendLockNotice envVar={envVar} testId="health.analysis-locked" />}

@@ -15,12 +15,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 /**
  * The outcome of a module's analysis on its Platform Health card (#961, dev-docs/platform-health.md
- * section 6): the first line of the routing model's summary, expandable to the whole text, with the
+ * section 6): the first line of the model's summary (routing, else default model, #4376), expandable to the whole text, with the
  * time it was written. A module with no open finding shows nothing, and its card no footer at all
  * (the overview asks analysisRowFor before passing one); a refused or failed analysis shows one
  * muted line saying why. The whole summary opens in a popover, never in place: a card of the grid
  * keeps its height (UX round 1 B2 on #965). Analyse now sits in the card's actions menu, disabled and
- * explained while AI or the analysis is off. Administrators only: the overview mounts it for the
+ * explained while AI or the analysis is off or no model resolves (then a second item opens the model
+ * settings, #4376). Administrators only: the overview mounts it for the
  * "all" scope. One AI block per card: the Module Analyst's line joins this block, never a second one.
  */
 import { useLayoutEffect, useRef, useState } from "react";
@@ -39,6 +40,9 @@ import type { HealthAnalysisOverview, HealthModule, HealthModuleAnalysis } from 
 /** The analysis switch in Settings > Platform Health > Status (#2961): the anchor HealthStatusBlock gives it. */
 const HEALTH_ANALYSIS_SETTINGS_PATH = `${HEALTH_SETTINGS_PATH}#health-settings-analysis`;
 
+/** Settings > AI and models, whose first sub-section is Models: where a routing or default model is set (#4376). */
+const AI_MODELS_SETTINGS_PATH = "/settings/ai";
+
 /** The AI glyph, rendered by the library <Icon name> (no direct lucide-react import). */
 function SparklesGlyph({ className }: { className?: string }) {
   return <Icon name="sparkles" size={16} className={className} aria-hidden />;
@@ -50,13 +54,20 @@ const ANALYSIS_REASON_LABELS = {
   ai_off: "AI is off on this platform.",
   ceiling_not_set: "Ceiling not set: a cleared ceiling refuses every analysis.",
   ceiling_reached: "Ceiling reached: this analysis would cross a daily or monthly ceiling.",
-  no_model: "No routing model is configured.",
-  no_price: "The routing model has no price, so its cost cannot be held under the ceiling.",
+  no_model: "No model is available for the analysis: set a routing or default model in Settings > AI and models.",
+  no_price: "The model has no price, so its cost cannot be held under the ceiling.",
   model_error: "The model call failed. It is tried again tomorrow, or now with Analyse now.",
 } as const;
 
-function analysisReasonLabel(reason: string | null, t: (key: string) => string): string {
-  return t((ANALYSIS_REASON_LABELS as Record<string, string>)[reason ?? ""] ?? ANALYSIS_REASON_LABELS.model_error);
+function analysisReasonLabel(
+  analysis: Pick<HealthModuleAnalysis, "reason" | "model">,
+  t: (key: string, values?: Record<string, string>) => string,
+): string {
+  // A missing price names the model it resolved, so the administrator knows which price to add (#4376).
+  if (analysis.reason === "no_price" && analysis.model) {
+    return t("{model} has no price, so its cost cannot be held under the ceiling.", { model: analysis.model });
+  }
+  return t((ANALYSIS_REASON_LABELS as Record<string, string>)[analysis.reason ?? ""] ?? ANALYSIS_REASON_LABELS.model_error);
 }
 
 /**
@@ -103,10 +114,14 @@ function runBlockedReason(overview: HealthAnalysisOverview | undefined, aiOff: b
   if (aiOff) return t(ANALYSIS_REASON_LABELS.ai_off);
   if (!overview?.enabled) return t(ANALYSIS_REASON_LABELS.disabled);
   if (!overview.ceilings_set) return t(ANALYSIS_REASON_LABELS.ceiling_not_set);
+  if (!overview.model) return t(ANALYSIS_REASON_LABELS.no_model);
   return null;
 }
 
-/** The "Analyse now" item of a module card's AI block menu, with its pending and failed state. */
+/**
+ * The "Analyse now" item of a module card's AI block menu, with its pending and failed state. `items`
+ * is what the menu shows: the item, then "Open the model settings" while no model resolves (#4376).
+ */
 export function useAnalyseNowItem(module: HealthModule, overview: HealthAnalysisOverview | undefined) {
   const { t_i18n } = useFormatter();
   const aiOff = useAiActionDisabled();
@@ -130,7 +145,20 @@ export function useAnalyseNowItem(module: HealthModule, overview: HealthAnalysis
         disabled: blocked !== null,
         disabledReason: blocked ?? undefined,
       };
-  return { item, busy: run.isPending, failed: run.isError };
+  // No model resolves (and nothing earlier blocks): the menu also opens Settings > AI and models.
+  const noModel = !aiOff && !!overview?.enabled && overview.ceilings_set && !overview.model;
+  const items: OverflowMenuItem[] = noModel
+    ? [
+        item,
+        {
+          id: `health-analysis-models-${module}`,
+          label: t_i18n("Open the model settings"),
+          glyph: "settings",
+          onSelect: () => navigate(AI_MODELS_SETTINGS_PATH),
+        },
+      ]
+    : [item];
+  return { item, items, busy: run.isPending, failed: run.isError };
 }
 
 /**
@@ -186,7 +214,7 @@ function Outcome({ module, analysis }: { module: HealthModule; analysis: HealthM
   if (analysis.status !== "completed") {
     return (
       <p className="content-compact text-default-secondary" data-testid="health-analysis-reason">
-        {analysisReasonLabel(analysis.reason, t_i18n)}
+        {analysisReasonLabel(analysis, t_i18n)}
       </p>
     );
   }
@@ -219,7 +247,14 @@ function Outcome({ module, analysis }: { module: HealthModule; analysis: HealthM
             popoverTestId="health-analysis-summary"
           >
             <p className="whitespace-pre-line content-compact text-default-primary">{analysis.summary.trim()}</p>
-            {asOf ? <div className="mt-2 content-caption text-default-secondary">{asOf}</div> : null}
+            {asOf || analysis.model ? (
+              // The popover footer names the model the summary ran on (#4376); the card stays as it was.
+              <div className="mt-2 flex flex-wrap items-center gap-x-1 content-caption text-default-secondary" data-testid="health-analysis-footer">
+                {asOf}
+                {asOf && analysis.model ? <span aria-hidden>·</span> : null}
+                {analysis.model ? <span>{t_i18n("Model {model}", { model: analysis.model })}</span> : null}
+              </div>
+            ) : null}
           </InfoPopover>
         ) : null}
       </div>
@@ -269,7 +304,7 @@ function SummaryBlock({
   const analyse = useAnalyseNowItem(module, overview);
   return (
     <section className="space-y-1.5" aria-label={t_i18n("AI summary")} data-testid={`health-analysis-${module}`}>
-      <AiBlockHeader module={module} caption={t_i18n("AI summary")} items={[analyse.item, ...extraItems]} busy={analyse.busy || extraBusy} />
+      <AiBlockHeader module={module} caption={t_i18n("AI summary")} items={[...analyse.items, ...extraItems]} busy={analyse.busy || extraBusy} />
       <Outcome module={module} analysis={analysis} />
       {analyse.failed ? <AnalysisStartFailed /> : null}
     </section>
