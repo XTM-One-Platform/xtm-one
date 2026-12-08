@@ -323,9 +323,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _resume_resync(job_id: str = "", confirm: str = "", routes: list[str] | None = None) -> str:
+    async def _resume_resync(
+        job_id: str = "",
+        confirm: str = "",
+        routes: list[str] | None = None,
+        sources: dict[str, Any] | None = None,
+    ) -> str:
         if routes:
-            return await _routes_resync(list(routes), confirm)
+            return await _routes_resync(list(routes), confirm, sources)
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
 
@@ -349,7 +354,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the resync could not be resumed right now. Say so; nothing ran."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _routes_resync(routes: list[str], confirm: str) -> str:
+    async def _routes_resync(routes: list[str], confirm: str, sources: dict[str, Any] | None = None) -> str:
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
         from app.services import ctem_signal_resync
@@ -366,7 +371,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         if str(confirm or "").strip() != purge.RESYNC_CONFIRM_WORD:
             return f"Refused: confirm must be {purge.RESYNC_CONFIRM_WORD}. Nothing ran."
         try:
-            planned = purge.routes_plan(routes)
+            # #4290: the windows of the chosen routes, as the REST route takes them; defaults without.
+            planned = purge.routes_plan(routes, sources if isinstance(sources, dict) else None)
         except ctem_signal_resync.WindowError as exc:
             return f"Refused: {exc}. Nothing ran."
         try:
@@ -796,13 +802,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume cut purge resync (job_id) or replay routes; no delete.",
+            description="Admin: resume cut resync or replay routes; no delete.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "job_id": {"type": "string"},
                     "confirm": {"type": "string"},
                     "routes": {"type": "array", "items": {"type": "string"}},
+                    "sources": {"type": "object"},
                 },
                 "required": ["confirm"],
             },

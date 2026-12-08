@@ -100,9 +100,9 @@ async def test_the_resync_deletes_nothing_and_reports_what_moved(
     assert counts["moved"] == {"confirmed": 4, "to_validate/subject_unresolved": -4}
     assert list(counts["paths"]) == ["openaev_findings"]
     assert audited and audited[0]["kind"] == purge.RESYNC_KIND
-    # Nothing to resume: the job deleted nothing.
+    # Nothing to resume: every chosen route ended (#4290: a cut one resumes, see test_..._4290).
     routes, why = purge.resumable(done)
-    assert routes == [] and "deleted nothing" in why
+    assert routes == [] and "ended done" in why
 
 
 async def test_a_running_job_refuses_the_resync_and_the_resync_holds_the_lock(
@@ -168,6 +168,14 @@ async def test_the_tool_takes_routes_asks_a_person_and_checks_the_word(monkeypat
     wrong = str(await run(routes=["openaev_findings"], confirm="PURGE"))
     unknown = str(await run(routes=["nope"], confirm="RESYNC"))
     answer = str(await run(routes=["openaev_findings"], confirm="RESYNC"))
+    # #4290: the windows the caller passes reach the plan, never the route defaults.
+    windowed = str(
+        await run(routes=["vulnerability"], confirm="RESYNC", sources={"vulnerability": {"window": 9, "unit": "days"}})
+    )
+    stray = str(await run(routes=["vulnerability"], confirm="RESYNC", sources={"malware": {"window": 2}}))
+    assert '"kind": "resync"' in windowed and stray.startswith("Refused:") and "not chosen" in stray
+    assert started[-1]["spans"]["vulnerability"] == 216
+    started.pop()
     assert wrong.startswith("Refused: confirm must be RESYNC")
     assert unknown.startswith("Refused: unknown resync route")
     assert '"kind": "resync"' in answer
