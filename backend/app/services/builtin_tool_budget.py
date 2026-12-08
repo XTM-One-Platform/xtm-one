@@ -168,8 +168,8 @@ from app.services.builtin_tool_groups import schema_chars
 #: only, total 505,352 on 8 Dec 2026). Raised to 505_500 for ``resolution_kind`` on
 #: ``bulk_update_ctem_cases`` (#4200: total 505,425 on 8 Dec 2026). Raised to 505_800 for
 #: ``signal_type`` on ``list_ctem_cases`` (#4208: the 12 trigger paths and none, total 505,781 on
-#: 8 Dec 2026). Raised to 506_000 for the window of ``get_ctem_pass_outcomes`` (#4236: ``name``,
-#: ``since``, ``until``, ``limit``, total 505,910 on 8 Dec 2026).
+#: 8 Dec 2026). Raised to 506_000 for ``compact`` and ``fields`` on ``list_ctem_signals`` (#4225:
+#: short rows for a bulk read, +193, total 505,974 on 8 Dec 2026).
 TOTAL_SCHEMA_CHARS_CEILING = 506_000
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
