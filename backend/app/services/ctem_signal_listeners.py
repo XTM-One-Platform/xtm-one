@@ -686,6 +686,9 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         # The value only for a host, IP or URL type: a credential's value is the secret.
         if finding_type.lower() in _HOST_FINDING_TYPES and _text(meta.get("finding_value")):
             evidence["finding_value"] = _text(meta.get("finding_value"))[:300]
+        # #4211: OpenAEV's generic event line, kept for the evidence; the label is composed.
+        if _text(meta.get("openaev_message")):
+            evidence["openaev_message"] = _text(meta.get("openaev_message"))[:300]
         evidence.update(finding_evidence(meta))
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
