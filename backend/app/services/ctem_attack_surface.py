@@ -197,6 +197,9 @@ class Baseline:
     dns_target: str = ""
     #: The TLS posture each port had at the last sighting (#3832), by port key.
     tls: dict[str, TlsPosture] = field(default_factory=dict)
+    #: The providers of the pass that last stored the host (#4180, its ``source_provider`` split on
+    #: ``+``); empty when not stated.
+    providers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -226,9 +229,19 @@ def read_key(provider: str, scope: str) -> str:
     return f"{provider}|{scope}"
 
 
+#: The scope of a coverage entry that stands for a whole provider read (#4180): the provider
+#: refused its credential or failed every query, so nothing of it was read in this pass.
+WHOLE_PROVIDER_SCOPE = "*"
+
+
 def unread_scopes(coverage: Iterable[ReadCoverage]) -> list[str]:
     """The scopes (owned domains, ranges) a failed query left unread in this pass."""
-    return list(dict.fromkeys(c.scope for c in coverage if c.failed))
+    return list(dict.fromkeys(c.scope for c in coverage if c.failed and c.scope != WHOLE_PROVIDER_SCOPE))
+
+
+def failed_providers(coverage: Iterable[ReadCoverage]) -> dict[str, str]:
+    """The providers of a merged pass that could not be read at all (#4180), with their error."""
+    return {c.provider: c.error for c in coverage if c.failed and c.scope == WHOLE_PROVIDER_SCOPE}
 
 
 def read_statuses(coverage: Iterable[ReadCoverage]) -> dict[str, str]:
@@ -464,6 +477,7 @@ def diff(
     out_of_scope: dict[str, str] | None = None,
     unread: Iterable[str] = (),
     withheld_ports: dict[str, str] | None = None,
+    unread_providers: Iterable[str] = (),
 ) -> list[Finding]:
     """The differences between this pass, the previous one and the profile (no I/O).
 
@@ -477,6 +491,10 @@ def diff(
 
     *unread* names the scopes (owned domains, ranges) a failed query left unread: a
     baseline host under one of them is not aged into path 6 ``unseen`` by this pass.
+
+    *unread_providers* names the providers of a merged pass that could not be read at all
+    (#4180): a baseline host one of them may have seen (its stored providers name it, or
+    name none) is not aged into path 6 ``unseen`` by this pass either.
 
     A port of a known host that only reads absent or incomplete in the previous pass report
     (a provider just added) is no new port (:func:`new_port_withheld`, #3950): it lands in
@@ -650,9 +668,12 @@ def diff(
     unread = list(unread)
     unread_domains = [s for s in unread if "/" not in s]
     unread_ranges = [s for s in unread if "/" in s]
+    down = set(unread_providers)
     for host, before in baseline.items():
         if host in seen or before.last_seen_at > limit:
             continue
+        if down and (not before.providers or down & set(before.providers)):
+            continue  # a provider that may see it was not read by this pass: unseen proves nothing
         if _owned_domain(host, unread_domains) or (
             unread_ranges and (_in_ranges(before.ip, unread_ranges) or _in_ranges(host, unread_ranges))
         ):
@@ -899,6 +920,7 @@ def _as_baseline(row: CtemSurfaceObservation) -> Baseline:
         ip=row.ip or "",
         dns_target=row.dns_target or "",
         tls=tls,
+        providers=tuple(p for p in (row.source_provider or "").split("+") if p),
     )
 
 
@@ -964,6 +986,7 @@ async def run_pass(
     coverage = reader_coverage(reader)
     statuses = read_statuses(coverage)
     unread = unread_scopes(coverage)
+    down = failed_providers(coverage)
     previous = await _previous_pass(db, organization_id)
     rows = await _baseline(db, organization_id)
     withheld: dict[str, str] = {}
@@ -981,6 +1004,7 @@ async def run_pass(
         out_of_scope=out_of_scope,
         unread=unread,
         withheld_ports=withheld_ports,
+        unread_providers=down,
     )
 
     for obs in observations:
@@ -1096,6 +1120,9 @@ async def run_pass(
         )
     if unread:
         counts["unread_scopes"] = len(unread)
+    if down:
+        # #4180: the providers this pass could not read, with their error; retried at the next pass.
+        counts["failed_providers"] = {p: e[:300] for p, e in down.items()}
     # #3079: every withheld host is named with its reason, and every undeclared in-scope baseline
     # host no drift holds is listed (baseline_unraised): the re-raise brings those back, a quiet
     # pass never hides them.
@@ -2758,8 +2785,11 @@ def merge_observations(per_reader: list[tuple[str, list[Observation]]]) -> list[
 
 
 class MergedSurfaceReader:
-    """Several providers read as one: every reader must answer, else the pass records nothing
-    (a partial view would age the hosts only the failed provider sees into path 6)."""
+    """Several providers read as one. A provider that cannot be read (#4180: a refused
+    credential, every query failed) is reported as a failed whole-provider read
+    (:data:`WHOLE_PROVIDER_SCOPE`) and the pass runs on the others; the hosts it may see
+    are not aged into path 6 by that pass (:func:`diff` ``unread_providers``). The read
+    fails only when every provider failed."""
 
     def __init__(self, readers: list[SurfaceReader]):
         self.readers = readers
@@ -2767,8 +2797,25 @@ class MergedSurfaceReader:
         self.coverage: list[ReadCoverage] = []
 
     async def observe(self, domains: list[str], ranges: list[str]) -> list[Observation]:
-        per_reader = [(r.provider, await r.observe(domains, ranges)) for r in self.readers]
-        self.coverage = [c for r in self.readers for c in reader_coverage(r)]
+        per_reader: list[tuple[str, list[Observation]]] = []
+        coverage: list[ReadCoverage] = []
+        errors: list[SurfaceReadError] = []
+        for reader in self.readers:
+            try:
+                observed = await reader.observe(domains, ranges)
+            except SurfaceReadError as exc:
+                errors.append(exc)
+                logger.warning("CTEM attack surface pass: %s could not be read: %s", reader.provider, exc)
+                kind = "credential" if isinstance(exc, SurfaceCredentialError) else "provider"
+                coverage.append(
+                    ReadCoverage(reader.provider, WHOLE_PROVIDER_SCOPE, kind, 0, 0, failed=True, error=str(exc))
+                )
+                continue
+            per_reader.append((reader.provider, observed))
+            coverage.extend(reader_coverage(reader))
+        self.coverage = coverage
+        if not per_reader:
+            raise errors[0]
         return merge_observations(per_reader)
 
 

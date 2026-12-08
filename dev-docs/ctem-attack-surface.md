@@ -57,8 +57,14 @@ count. The purge resync (`resync_passes`) gives the slot back and runs the pass 
    whether the name resolves); with several providers, `merge_observations`
    joins them per host (ports and certificate names joined, a host resolves when
    any provider saw it resolve) and the evidence names the providers that saw it.
-   Every declared reader must answer: one failed read fails the pass, because a
-   partial view would age the hosts only that provider sees into path 6. Inside
+   A provider whose read fails (a refused credential, every query failed) no
+   longer fails the pass when another provider answers (#4180): its coverage is
+   one `failed` read with scope `*` (kind `credential` or `provider`, status
+   `<provider>|*: failed`), the pass commits on the others and names it under
+   `failed_providers` in its counts with the provider's error, and a baseline host
+   whose stored providers (`source_provider`, split on `+`) name it, or name none,
+   is not aged into path 6 `unseen` by that pass. Only when every provider fails
+   does the read fail the pass, with the backoff of section 2. Inside
    the Shodan reader each query fails alone (#2613): a 404 on `/dns/domain` (a
    domain Shodan holds no DNS data for) is an empty read; a 5xx or a rate limit
    marks that scope's coverage `failed` and the other scopes are still read; a
@@ -494,8 +500,11 @@ loop trace shows their evidence as raw lines.
 
 ## 4. Failures
 
-A provider read that fails records nothing and keeps the baseline; the next try
-comes after the backoff of section 2. A query that fails on one scope only
+A provider read that fails, when it is the only provider or every declared
+provider failed, records nothing and keeps the baseline; the next try comes after
+the backoff of section 2. With several providers, one that fails is reported
+under `failed_providers` and retried at the next pass while the pass commits on
+the others (#4180). A query that fails on one scope only
 leaves that scope unread and the pass commits on the others. A missing or unsupported integration is skipped with its
 reason in the log; the pass runs on the other declared integrations, and is
 skipped when none is left.
