@@ -415,7 +415,14 @@ the pass, else the latest pass whose provider set grew) discards every drift and
 new-exposure signal that pass first raised (reason code `provider_added_pass`,
 `confirmed` ones the paced opener had not opened included) and closes the cases
 they opened as `not_relevant` once no other open member holds them, cancelling
-their pending gates and timers. The baseline keeps the hosts and ports.
+their pending gates and timers. The baseline keeps the hosts and ports. Each
+rolled-back signal ends `discarded` with its `case_id` kept as the trace; only the
+signals of a case another open member keeps open stay `case_opened` (#4204). The
+signal's `decision.state` is the gate's state at decision time, so `confirmed` next
+to `outcome: discarded` is the history, not a contradiction. One-off repair of the
+signals an older rollback left `case_opened` on a closed case:
+`POST /api/v1/ctem-signals/attack-surface/repair-rolled-back-case-opened`
+(administrators, `dry_run` true by default; a second run lists none).
 
 Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
 (default 100; 0 or less: no cap) drift and new-exposure findings to the gate,

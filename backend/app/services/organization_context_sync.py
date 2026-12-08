@@ -240,6 +240,13 @@ def next_run(sync: Any, after: datetime) -> datetime:
     return candidate.astimezone(UTC)
 
 
+def records_busy_error() -> type[Exception]:
+    """The asset lock's busy error (#4190), imported late as the records module imports the store."""
+    from app.services.organization_asset_records import OrganizationAssetsBusyError
+
+    return OrganizationAssetsBusyError
+
+
 def _pausing(error: str | None) -> bool:
     return bool(error) and any(marker in (error or "").lower() for marker in _PAUSING_ERRORS)
 
@@ -327,6 +334,47 @@ async def _take_lock(sync_id: uuid.UUID) -> bool:
     except Exception as exc:  # no Redis: the tick lock still serialises the scheduler
         logger.warning("Organization sync lock unavailable: %s", format_exception_message(exc))
         return True
+
+
+async def lock_seconds_left(sync_id: uuid.UUID) -> int | None:
+    """Seconds left on the run lock of *sync_id* (#4190): ``None`` when no run of it holds the lock."""
+    from app.core.redis import redis_client
+
+    try:
+        redis = await redis_client()
+        ttl = await redis.ttl(f"copilot:org_context_sync:{sync_id}")
+    except Exception as exc:  # no Redis: nothing says a run is in progress
+        logger.warning("Organization sync lock unreadable: %s", format_exception_message(exc))
+        return None
+    if ttl is None or int(ttl) == -2:
+        return None
+    return max(0, int(ttl)) if int(ttl) >= 0 else LOCK_SECONDS
+
+
+async def assets_busy(db: AsyncSession) -> bool:
+    """Whether another writer holds the primary organization's asset lock now (#4190); never waits.
+
+    The try takes the lock for the transaction of *db* when it is free: the caller commits or
+    rolls back at once, which releases it.
+    """
+    from app.services import organization_asset_records as records
+    from app.services.organization_context import current_version
+
+    version = await current_version(db)
+    if version is None or version.organization_id is None:
+        return False
+    return not await records.try_lock_organization(db, version.organization_id)
+
+
+def queue_now(sync: Any, now: datetime | None = None) -> datetime:
+    """Queue *sync* for the scheduler's next tick (#4190): its ``next_run_at`` becomes now.
+
+    The run itself is the scheduled one (:func:`run_due_syncs`): its outcome lands on
+    ``last_run_at`` / ``last_result``, then the schedule takes over again. The caller commits.
+    """
+    when = now or datetime.now(UTC)
+    sync.next_run_at = when
+    return when
 
 
 async def _release_lock(sync_id: uuid.UUID) -> None:
@@ -758,6 +806,10 @@ async def run_due_syncs(db: AsyncSession, *, now: datetime | None = None) -> int
                 keep_source_recheck_owed(
                     failed.section, result, failed.last_result if isinstance(failed.last_result, dict) else {}
                 )
+                if isinstance(exc, records_busy_error()):
+                    # #4190: another writer held the organization's asset lock; a retry, never a failure.
+                    result["busy"] = True
+                    result["transient"] = True
                 failed.next_run_at = schedule_after(failed, result, prior_attempts=prior, now=now)
                 failed.last_run_at = now
                 failed.last_result = result

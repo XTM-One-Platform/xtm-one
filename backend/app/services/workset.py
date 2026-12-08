@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import load_only
 
@@ -111,6 +111,62 @@ _EVICTION_PAGE = 200
 
 class WorksetSourceError(ValueError):
     """The caller's content source is unusable — refused before any write."""
+
+
+# Concurrent writers of one workset queue on its row lock (`_lock_for_write`):
+# an ingest holds it from its first item to its commit. A writer that waits
+# gives up after WORKSET_LOCK_TIMEOUT rather than the connection's whole
+# statement timeout, so the caller can retry it (`builtin_tools.workset`)
+# and, past its retry budget, say the workset is busy instead of failing
+# with an opaque error.
+WORKSET_LOCK_TIMEOUT = "5s"
+WORKSET_BUSY_MESSAGE = "the workset is busy with another write; retry in a few seconds."
+# A renewal of a sliding expiry that moves it by less than this is not
+# written: a reader of the row must not queue behind an ingest to move a
+# 30-day expiry by a few seconds.
+_EXPIRY_RENEWAL_STEP = timedelta(hours=1)
+
+
+async def bound_lock_wait(db: AsyncSession) -> None:
+    """Cap how long *db*'s transaction waits for a lock (WORKSET_LOCK_TIMEOUT)."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        await db.execute(
+            text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": WORKSET_LOCK_TIMEOUT}
+        )
+
+
+def is_lock_wait_timeout(exc: BaseException) -> bool:
+    """Whether *exc* is a lock wait that ran out (``lock_timeout``, SQLSTATE 55P03).
+
+    A statement timeout is not one: a slow statement is not retried as busy.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if type(current).__name__ == "LockNotAvailableError" or getattr(current, "sqlstate", None) == "55P03":
+            return True
+        orig = getattr(current, "orig", None)
+        current = orig if isinstance(orig, BaseException) and id(orig) not in seen else (
+            current.__cause__ or current.__context__
+        )
+    return False
+
+
+def renew_expiry(workset: Workset, target: datetime | None) -> bool:
+    """Move *workset*'s sliding expiry to *target*, only when that is a real move.
+
+    Unchanged under ``_EXPIRY_RENEWAL_STEP``, so most calls write nothing to
+    the row and never wait on a concurrent writer's lock.
+    """
+    if target is None:
+        return False
+    current = workset.expires_at
+    if current is not None and abs(target - current) < _EXPIRY_RENEWAL_STEP:
+        return False
+    workset.expires_at = target
+    return True
 
 
 @dataclass
@@ -463,10 +519,12 @@ async def resolve_workset(
         if write and ingest and (existing.status == WORKSET_RESOLVED_STATUS or existing.sealed_at is not None):
             await _retire_generation(db, existing)
         else:
-            existing.implicit = True
-            renewed = _implicit_idle_expiry(datetime.now(UTC))
-            if renewed is not None and existing.status != WORKSET_RESOLVED_STATUS:
-                existing.expires_at = renewed
+            # Written only when something changes: a resolve that writes the
+            # row queues behind any ingest holding it (#4203).
+            if not existing.implicit:
+                existing.implicit = True
+            if existing.status != WORKSET_RESOLVED_STATUS:
+                renew_expiry(existing, _implicit_idle_expiry(datetime.now(UTC)))
             return existing
     if not write and workspace_id is not None:
         raise WorksetSourceError("That workspace has no such workset yet.")
@@ -843,9 +901,13 @@ async def _eviction_plan(
         over_chars and projected_chars - freed_chars > workset.max_content_chars
     )
     if still_over_items or still_over_chars:
-        bound = "item" if still_over_items else "content-size"
+        bound = (
+            f"item budget ({workset.max_items} items)"
+            if still_over_items
+            else f"content-size budget ({workset.max_content_chars} characters)"
+        )
         return [], (
-            f"This workset is at its {bound} budget and nothing could be "
+            f"This workset is at its {bound} and nothing could be "
             "evicted to make room (the remaining items are pinned, or worth "
             "more than what is arriving). Nothing was evicted. Raise the "
             "budget, or resolve the workset and start a new window."

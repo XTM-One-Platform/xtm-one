@@ -411,7 +411,11 @@ function measure(name: string, from: number, pressed: number, samples: Sample[],
         m.stalls += 1;
         // Which video the clock read across the stall (#3507 waits-false holds): the picture of the sample before it
         // and of this one, with every scene video the clock weighed at this read.
-        const near = lines.find((l) => Math.abs(picture - l.start) <= BOUNDARY_S && l.start > from);
+        // A stall whose sample reads no picture (the incoming take still seeking, clock null) is placed at the last
+        // picture read, so a start-up pause at a scene change is weighed against that scene start (#3507: e2e
+        // 48024046715, separate/fast-4g/seek, 276 ms at 49.72 before the scene at 50 counted as a stall).
+        const at = s.picture ?? base.picture;
+        const near = at === null ? undefined : lines.find((l) => Math.abs(at - l.start) <= BOUNDARY_S && l.start > from);
         m.stallEvents.push({
           picture: Math.round(picture * 100) / 100,
           waits: s.pictureWaits,

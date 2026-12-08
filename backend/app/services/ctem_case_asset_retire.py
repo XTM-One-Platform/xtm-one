@@ -80,6 +80,12 @@ CANCELLED_ITEM_RESULT = "Cancelled: CTEM case {case_id} resolved, {evidence} ({s
 CANCELLED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} resolved, {evidence}"
 #: The lead of the case note that proposes a close a gate holds (#3802).
 PROPOSED_CLOSE = "close proposed, the gate decides"
+#: The option a proposed close adds to each open decision of the case, recommended (#4194).
+PROPOSED_CLOSE_OPTION = "close_proposed"
+#: Where the decision item keeps what the proposed close carries: evidence, reason, resolution (#4194).
+PROPOSED_CLOSE_PAYLOAD = "proposed_close"
+#: The result of the decision item whose person accepted the proposed close (#4194).
+PROPOSED_CLOSE_RESULT = "Closed: CTEM case {case_id} resolved {resolution}, {evidence}, on the answer of {who}."
 #: The reason of a heal reopen (#3802).
 HEAL_REASON = "reopened: closed as asset archived on an activity status, no lifecycle fact in the inventory (#3802)"
 
@@ -364,6 +370,163 @@ async def _propose_close(db: AsyncSession, case: CtemCase, *, reason: str, evide
     return True
 
 
+async def _open_decisions(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
+    """The open ``ctem:<gate>:<case id>`` items of the case that wait for a person on their own card."""
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_stall import GATE_KEY_PREFIX
+    from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+
+    rows = await db.execute(
+        select(WorkItem)
+        .where(
+            WorkItem.needs_human.is_(True),
+            or_(WorkItem.blocked_reason.is_(None), WorkItem.blocked_reason.not_like(f"{GROUPED_REASON_LEAD}%")),
+            WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+            WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
+            WorkItem.correlation_key.like(f"%{case_id}"),
+        )
+        .with_for_update()
+    )
+    return list(rows.scalars())
+
+
+def close_option(*, evidence: str, reason: str, resolution: str) -> dict[str, str]:
+    """The close option a proposed close adds to a decision (#4194): what the sweep concluded, in plain words."""
+    from app.services.decision_ask import MAX_EFFECT_CHARS, MAX_LABEL_CHARS
+
+    label = f"Close: {evidence}"[:MAX_LABEL_CHARS]
+    effect = f"Resolves the case {resolution.replace('_', ' ')}, its other decisions cancelled. {reason}"
+    return {"key": PROPOSED_CLOSE_OPTION, "label": label, "effect": effect[:MAX_EFFECT_CHARS]}
+
+
+def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None:
+    """*ask* with the close *option* recommended, ``None`` when it already offers it (pure, #4194).
+
+    A full ask (``decision_ask.MAX_OPTIONS``) gives up its last option for it: the person
+    always sees the close the platform concluded.
+    """
+    from app.services.decision_ask import MAX_OPTIONS
+
+    if not isinstance(ask, dict) or not ask.get("question"):
+        # A legacy decision with no structured ask keeps its card; the history note proposes the close.
+        return None
+    base = dict(ask)
+    options = [o for o in base.get("options") or [] if isinstance(o, dict)]
+    if any(str(o.get("key", "")).casefold() == PROPOSED_CLOSE_OPTION for o in options):
+        return None
+    options = [*options[: MAX_OPTIONS - 1], option]
+    base["options"] = options
+    base["recommendation"] = PROPOSED_CLOSE_OPTION
+    return base
+
+
+async def offer_close_on_decisions(
+    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str
+) -> int:
+    """Add the proposed close, recommended, to every open decision of *case*; how many decisions changed (#4194).
+
+    Idempotent: a decision that already offers it is left as it is, so a second sweep adds
+    nothing and a case proposed before the fix gets it at the next sweep. A grouped decision
+    is offered it when it goes back to its own card.
+    """
+    option = close_option(evidence=evidence, reason=reason, resolution=resolution)
+    changed = 0
+    for item in await _open_decisions(db, case.id):
+        ask = with_close_option(item.ask, option)
+        if ask is None:
+            continue
+        item.ask = ask
+        item.payload = {
+            **(item.payload or {}),
+            PROPOSED_CLOSE_PAYLOAD: {"evidence": evidence, "reason": reason, "resolution": resolution},
+        }
+        changed += 1
+    return changed
+
+
+async def propose_close(
+    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str, now: datetime
+) -> bool:
+    """The close a held gate decides (#3802, #4194): the history note once, the close option on every open decision."""
+    noted = await _propose_close(db, case, reason=reason, evidence=evidence, now=now)
+    offered = await offer_close_on_decisions(db, case, reason=reason, evidence=evidence, resolution=resolution)
+    return noted or offered > 0
+
+
+async def apply_proposed_close(
+    db: AsyncSession, item: Any, *, answered_by: str, now: datetime, events: Any = None
+) -> bool:
+    """Close the case of *item* on a person's answer with the proposed close (#4194); whether it closed.
+
+    The sweep's own close, on the person's answer: every open signal member closed with the
+    evidence, the case resolved with the proposed resolution, its other decisions and timers
+    cancelled (:func:`_cancel_decisions`, the close path every system close takes), the gate
+    answer written on the history and ``ctem_case.resolved`` queued on *events*. *item* ends
+    done. A case already closed, or an item without the proposed close, closes nothing.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.work_item_ctem_case import case_id_of
+
+    proposed = (item.payload or {}).get(PROPOSED_CLOSE_PAYLOAD)
+    case_id = case_id_of(item.correlation_key, item.payload)
+    if not isinstance(proposed, dict) or case_id is None:
+        return False
+    case = await loop.locked_case(db, case_id)
+    if case is None or case.state not in OPEN_STATES:
+        return False
+    evidence = str(proposed.get("evidence") or "")[:300]
+    reason = str(proposed.get("reason") or evidence)[:300]
+    resolution = str(proposed.get("resolution") or rules.NOT_RELEVANT)
+    who = answered_by or "a person"
+    # The history names who accepted the close and on which decision.
+    db.add(
+        loop._event(
+            case.id,
+            rules.SYSTEM_ACTOR,
+            "note",
+            now,
+            reason=f"close accepted by {who} on {item.correlation_key}"[:300],
+            evidence=evidence,
+        )
+    )
+    members = list(
+        (await db.execute(select(CtemCaseIssue).where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))))
+        .scalars()
+        .all()
+    )
+    for member in members:
+        member.open = False
+        db.add(
+            loop._event(
+                case.id,
+                rules.SYSTEM_ACTOR,
+                "issue_closed",
+                now,
+                issue=f"{member.source}:{member.external_id}",
+                evidence=evidence,
+                reason=reason,
+            )
+        )
+    db.add(loop._transition(case, "resolved", now, reason=f"{reason} (accepted by {who})"[:300], evidence=evidence))
+    case.resolution_kind = resolution
+    # This item is the answer: it ends done, never cancelled with the others.
+    item.status = "done"
+    item.completed_at = now
+    item.result = PROPOSED_CLOSE_RESULT.format(case_id=case.id, resolution=resolution, evidence=evidence, who=who)
+    await db.flush()
+    await _cancel_decisions(db, case, evidence=evidence, subject=reason, now=now)
+    if events is not None:
+        events.add(
+            loop.CASE_RESOLVED,
+            loop.case_data(case),
+            loop._event_id(loop.CASE_RESOLVED, case, f"proposed:{now.isoformat()}"),
+        )
+        events.verticals.add(case.vertical)
+        events.frame(case, "state", now)
+    return True
+
+
 def _reason(retirement: Retirement, subject: str) -> str:
     return f"{retirement.evidence}: {subject} ({retirement.detail()})"[:300]
 
@@ -445,7 +608,7 @@ async def close_retired_asset_cases(
         reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
         if await _gate_holds(db, case):
             # #3802: a gate that waits for a person is never bypassed: the close is proposed, the person decides.
-            if await _propose_close(db, case, reason=reason, evidence=evidence, now=now):
+            if await propose_close(db, case, reason=reason, evidence=evidence, resolution=RESOLUTION, now=now):
                 logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
             continue
         for member, (retirement, member_subject) in zip(members, found, strict=True):
