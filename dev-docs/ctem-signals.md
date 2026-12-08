@@ -197,6 +197,17 @@ the count and a sample): only the label and that flag change, a signal whose lab
 moved since it was read is left to its newer name, a second run renames nothing,
 nothing runs it at startup.
 
+GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
+replaces alert N by alert M for the same GHSA), so a deleted alert's member would
+stay open. The daily background pass "dependabot deleted alerts"
+(`ctem_dependabot_gone`, #4224) lists each repository's open alerts, then reads
+each open member's alert by number with the same credential: a 404 while the
+listing answered closes the member through `close_signal_members` with the note
+"alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
+open alert of the same GHSA and package. A 403, an error, a listing that did not
+answer or no credential closes nothing and counts an error. A run stops at its
+deadline and the next cycle goes on from the repository it stopped before.
+
 A GitLab dependency vulnerability (#1331, slice 3) comes with the GitLab asset
 source, not from a webhook: the project's dependency list
 (`GET /projects/:id/dependencies`, GitLab Ultimate) names the vulnerabilities
@@ -967,7 +978,6 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042); filter `decided_since` on that time; no rows. A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
 | `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `evidence_health`, `inventory_staleness`, `lookup_retry`, `new_signal_recheck` and `signal_inbox` (#4172) (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); `signal_inbox_depth` (#4172): the verified deliveries waiting in the signal inbox, `null` when unreadable; never runs a pass |
 | `ctem_ticket_priorities` | `ctem_admin.ticket_priority_view`; a save as `PATCH /organization-context` with `ticketing` | read (#3079): `priority_map`, the provider's `defaults` (`DEFAULT_JIRA_PRIORITY` or `DEFAULT_SERVICENOW_URGENCY`), and for Jira `allowed`, the priority names the project offers for `record_type` (`null`: the scheme could not be read); `priority_map` `{P1, P2, P3: name}` replaces the map, checked by `ctem_ticketing.target_problem` as the settings save is (a name the project lacks is refused with the allowed ones), and saves the next profile version (`saved_version`); refused with no ticketing target |
-| `repair_ctem_signals` | `ctem_attack_surface.repair_rolled_back_case_opened` (`POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`), `ctem_attack_surface.repair_partial_read_new_hosts` (`POST /ctem-signals/attack-surface/repair-new-hosts`) | #4249: `kind` `rolled_back_case_opened` or `new_hosts`; `dry_run` true unless the call passes `false` (a missing or unreadable value stays a dry run); answers the route's body with `kind`: `discarded`, `cases` or `hosts`, the capped `signals`; commits as the route |
 
 A pass run (#3059, `services/ctem_pass_runs.py`) is written `running` at its
 start with its settings and a heartbeat key (60 s, refreshed while it runs),

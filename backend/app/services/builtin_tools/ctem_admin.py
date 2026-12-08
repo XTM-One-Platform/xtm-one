@@ -42,12 +42,9 @@ an administrator, else nothing is read or changed.
   only (#3042): what ``run_ctem_pass`` answers, without running one; since
   #3059 also each pass's last run (``ctem_pass_runs``: start, end, duration,
   settings, trigger, state, ``interrupted`` when a restart cut it), the lookup
-  retry and new-signal recheck passes included.
-- ``repair_ctem_signals`` (#4249): the one-off attack-surface repairs,
-  ``POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`` (``kind``
-  ``rolled_back_case_opened``, #4204) and ``POST
-  /ctem-signals/attack-surface/repair-new-hosts`` (``new_hosts``, #1498), through
-  the same service functions; ``dry_run`` is true unless the call says false.
+  retry and new-signal recheck passes included; since #4236 ``name``,
+  ``since``, ``until`` and ``limit`` add the finished runs of a window
+  (``history``), newest first; without them the answer is unchanged.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -71,7 +68,6 @@ EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
-REPAIR_TOOL = "repair_ctem_signals"
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PURGE_READ_TOOL,
     PURGE_TOOL,
@@ -81,7 +77,6 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PASS_OUTCOMES_TOOL,
     RESUME_RESYNC_TOOL,
     TICKET_PRIORITIES_TOOL,
-    REPAIR_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -91,8 +86,6 @@ PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_stale
 RERAISE = "attack_surface_reraise"
 SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
-#: The repairs ``repair_ctem_signals`` runs (#4249), each the service function of its REST route.
-REPAIR_KINDS: tuple[str, ...] = ("rolled_back_case_opened", "new_hosts")
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
     "turn acts for is not one. Nothing was read or changed."
@@ -101,6 +94,14 @@ PURGE_RUNNING = "Refused: a purge of the signals is running; wait for it to end 
 OUTCOMES_NOTE = (
     "null: no outcome kept (never ran, or older than 30 days); an outcome is kept only from the build "
     "carrying #3046, a run (runs) only from the build carrying #3059; a run interrupted was cut by a restart"
+)
+#: The runs ``get_ctem_pass_outcomes`` answers per pass in a window (#4236), and their ceiling.
+HISTORY_LIMIT = 20
+HISTORY_LIMIT_MAX = 200
+HISTORY_NOTE = (
+    "history: finished runs started in the window, newest first, kept 30 days (last 500 per pass) from the "
+    "build carrying #4236; a run cut by a restart enters it as interrupted at the next start of its pass; "
+    "truncated names the passes whose window holds more than limit"
 )
 
 
@@ -179,6 +180,24 @@ async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
         return answer
     answer.update(await ticketing.priority_options(adapter, sync))
     return answer
+
+
+async def pass_history(name: str, since: Any, until: Any, limit: Any) -> dict[str, Any]:
+    """The finished runs of pass *name* (every pass when blank) started in the window (#4236)."""
+    from app.services import ctem_pass_runs
+
+    try:
+        bound = min(max(int(limit), 1), HISTORY_LIMIT_MAX)
+    except (TypeError, ValueError):
+        bound = HISTORY_LIMIT
+    history: dict[str, list[dict[str, Any]]] = {}
+    truncated: list[str] = []
+    for each in (name,) if name else ctem_pass_runs.PASS_NAMES:
+        runs, more = await ctem_pass_runs.history(each, since, until, bound)
+        history[each] = runs
+        if more:
+            truncated.append(each)
+    return {"history": history, "truncated": truncated, "history_note": HISTORY_NOTE}
 
 
 def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
@@ -548,43 +567,30 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM signal count failed", exc_info=True)
             return "Error: the signals could not be counted right now. Say so; do not guess them."
 
-    async def _repair(kind: str = "", dry_run: Any = True) -> str:
-        """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
+    async def _pass_outcomes(name: str = "", since: str = "", until: str = "", limit: int = HISTORY_LIMIT) -> str:
         from app.core.database import async_session
-        from app.services import ctem_attack_surface
+        from app.services import ctem_pass_runs
 
-        repairs = {
-            "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
-            "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
-        }
-        wanted = str(kind or "").strip()
-        if wanted not in repairs:
-            return f"Refused: kind is one of {', '.join(REPAIR_KINDS)}. Nothing ran."
-        # Only an explicit false applies: a missing, null or unreadable value stays a dry run.
-        dry = dry_run is not False and str(dry_run).strip().lower() != "false"
-        try:
-            async with async_session() as db:
-                _user, org_id, fact = await _admin(db)
-                if fact or org_id is None:
-                    return fact or NOT_ADMIN
-                result = await repairs[wanted](db, org_id, dry_run=dry)
-                # As the route: a dry run writes nothing, the commit keeps an apply visible.
-                await db.commit()
-        except Exception:
-            logger.warning("CTEM repair %s failed", wanted, exc_info=True)
-            return "Error: the repair could not run right now. Say so; do not guess its outcome."
-        return _dump({"kind": wanted, **result})
+        from .ctem_signals import _since
 
-    async def _pass_outcomes() -> str:
-        from app.core.database import async_session
-
+        wanted = (name or "").strip()
+        if wanted and wanted not in ctem_pass_runs.PASS_NAMES:
+            return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}."
+        since_at, until_at = _since(since), _since(until)
+        if since and since_at is None:
+            return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
+        if until and until_at is None:
+            return "until must be an ISO-8601 date or time, e.g. 2026-11-20T09:00:00Z."
         try:
             async with async_session() as db:
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact
                 outcomes = await pass_outcomes(db, org_id)
-            return _dump({"passes": outcomes, "note": OUTCOMES_NOTE})
+            answer: dict[str, Any] = {"passes": outcomes, "note": OUTCOMES_NOTE}
+            if wanted or since or until:
+                answer.update(await pass_history(wanted, since_at, until_at, limit))
+            return _dump(answer)
         except Exception:
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
             return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
@@ -601,7 +607,6 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
     executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     executor.register(TICKET_PRIORITIES_TOOL, _ticket_priorities)
-    executor.register(REPAIR_TOOL, _repair)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
@@ -614,8 +619,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=PURGE_TOOL,
             description=(
                 "Destructive: purge signals, non-manual cases. "
-                "confirm: get_ctem_signal_purge word; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove drops unedited."
+                "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
+                "module_artifacts remove: drops unedited."
             ),
             input_schema={
                 "type": "object",
@@ -634,11 +639,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RUN_PASS_TOOL,
-            description=("Admin: run a CTEM pass: settings, counts or skip; reraise: delta."),
+            description=(
+                "Admin: run a CTEM pass now: settings, counts or skip reason. "
+                "inside_state=inventory_staleness. attack_surface_reraise: delta."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "name": {"enum": [*PASSES, RERAISE, *PASS_ALIASES]},
+                    "name": {"type": "string", "enum": [*PASSES, RERAISE, *PASS_ALIASES]},
                     "dry_run": {"type": "boolean"},
                     "offset": {"type": "integer"},
                 },
@@ -648,7 +656,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=EVALUATE_TOOL,
-            description=("Admin: rerun CTEM gate: signal_id or a page (state, limit<=200, cursor)."),
+            description=(
+                "Admin: rerun the CTEM gate on signal_id or a page of signals "
+                "(state, limit<=200, cursor=next_cursor)."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -667,9 +678,9 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             input_schema={
                 "type": "object",
                 "properties": {
-                    "group_by": {"type": "array", "items": {"enum": list(COUNT_DIMENSIONS)}},
-                    "state": {"enum": list(SIGNAL_STATES)},
-                    "trigger_path": {"enum": list(TRIGGER_PATHS)},
+                    "group_by": {"type": "array", "items": {"type": "string", "enum": list(COUNT_DIMENSIONS)}},
+                    "state": {"type": "string", "enum": list(SIGNAL_STATES)},
+                    "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
                     "since": {"type": "string", "description": "ISO-8601, on last seen."},
@@ -683,8 +694,17 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: last outcome, run per CTEM pass.",
-            input_schema={"type": "object", "properties": {}, "required": []},
+            description="Admin: last outcome, run per CTEM pass; since/until: run history.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "since": {"type": "string"},
+                    "until": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+                "required": [],
+            },
             source=_SOURCE,
             read_only=True,
         ),
@@ -705,24 +725,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priorities; priority_map sets them.",
+            description="Admin: CTEM ticket priority map, defaults, project priorities; priority_map sets it.",
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
                 "required": [],
-            },
-            source=_SOURCE,
-        ),
-        ToolDefinition(
-            name=REPAIR_TOOL,
-            description="Admin: attack-surface repair; dry run unless dry_run false.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "kind": {"enum": list(REPAIR_KINDS)},
-                    "dry_run": {"type": "boolean"},
-                },
-                "required": ["kind"],
             },
             source=_SOURCE,
         ),
@@ -737,8 +744,6 @@ __all__ = [
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
-    "REPAIR_KINDS",
-    "REPAIR_TOOL",
     "RERAISE",
     "RESUME_RESYNC_TOOL",
     "RUN_PASS_TOOL",
