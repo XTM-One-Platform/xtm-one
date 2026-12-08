@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from app.models.organization_asset_record import OrganizationAssetRecord
 from app.models.work_item import WorkItem
 from app.services import ctem_case_asset_retire as retire
 from app.services import ctem_case_drift_declared as drift
@@ -24,6 +23,7 @@ from tests.test_ctem_case_proposed_close_4194 import (
     _holds,
     _item,
     _org,
+    _removed_case,
 )
 
 NOW = datetime(2026, 12, 8, 9, 0, tzinfo=UTC)
@@ -87,20 +87,10 @@ def test_a_spoiled_close_option_is_rewritten_once_from_the_payload() -> None:
 # ── the sweeps, on PostgreSQL ───────────────────────────────────────────
 
 
-async def _archived_case(session: Any) -> tuple[uuid.UUID, uuid.UUID]:
+async def _held_retired_case(session: Any) -> tuple[uuid.UUID, uuid.UUID]:
+    """A removed asset at a held gate: its close is proposed on the card (an archive resolves, #4381)."""
     org = await _org(session)
-    session.add(
-        OrganizationAssetRecord(
-            organization_id=org,
-            source="github",
-            external_id="789",
-            name="old-ci",
-            name_key=retire.subject_key("old-ci"),
-            category="source_code",
-            fields={"name": "old-ci", "category": "source_code", "status": "inactive", "tags": ["archived"]},
-        )
-    )
-    case = await _case(session, org, subject="old-ci", path="stale_asset", dedupe_key=f"d-{uuid.uuid4().hex}")
+    case = await _removed_case(session, org)
     gate = _gate(case.id)
     session.add(gate)
     await session.commit()
@@ -108,11 +98,11 @@ async def _archived_case(session: Any) -> tuple[uuid.UUID, uuid.UUID]:
 
 
 @pytest.mark.integration
-async def test_the_archived_sweep_keeps_the_held_card_readable(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_retired_sweep_keeps_the_held_card_readable(monkeypatch: pytest.MonkeyPatch) -> None:
     _holds(monkeypatch)
     async with _database() as sessions:
         async with sessions() as session:
-            _case_id, gate_id = await _archived_case(session)
+            _case_id, gate_id = await _held_retired_case(session)
         async with sessions() as session:
             assert await retire.close_retired_asset_cases(session, now=NOW) == 0
             await session.commit()
@@ -151,7 +141,7 @@ async def test_the_boot_repair_rewrites_a_card_spoiled_before_the_fix(monkeypatc
     _holds(monkeypatch)
     async with _database() as sessions:
         async with sessions() as session:
-            _case_id, gate_id = await _archived_case(session)
+            _case_id, gate_id = await _held_retired_case(session)
         async with sessions() as session:
             await retire.close_retired_asset_cases(session, now=NOW)
             await session.commit()
