@@ -336,7 +336,8 @@ export default function CtemCases() {
       sortValue: (c) => c.updated_at ?? c.state_since ?? "",
       csv: (c) => c.updated_at ?? c.state_since ?? "",
       firstSort: "desc",
-      hideBelow: "6xl",
+      // The default sort column stays visible at every width, so the order always shows its arrow
+      // (UX round 1 on #4198, B1): no hideBelow here.
       hideable: true,
     },
     {
