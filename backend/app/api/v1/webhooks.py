@@ -5014,6 +5014,10 @@ async def receive_signal_source_webhook(
         # autonomous tick records it off the request path (ctem_signal_inbox.drain), on the
         # intake engine's own connections (#2584).
         await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)
+        # #4281: counted per minute and per source, the inbox's accepted rate and baseline (never raises).
+        from app.services.ctem_signal_inbox_metrics import note_accepted
+
+        await note_accepted(provider, str(integration_id), event_key)
         response.status_code = status.HTTP_202_ACCEPTED
     except Exception:
         await _release_webhook_dedup_slot(dedup_key)

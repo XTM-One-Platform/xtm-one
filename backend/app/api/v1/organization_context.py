@@ -59,6 +59,12 @@ class OrganizationContextResponse(BaseModel):
         default=None,
         description="Asset rows and groups held, keyed assets_exposure and asset_groups; the rows are read from /assets and /asset-groups.",
     )
+    #: #4283: on a save that changed ``attack_surface.stale_after_days``, the dry run of the CTEM re-scope
+    #: against the new threshold (stale_asset signals to withdraw, cases to close); nothing is written.
+    stale_threshold_rescope: dict[str, Any] | None = Field(
+        default=None,
+        description="On a save that changed attack_surface.stale_after_days: the dry-run counts of the stale_asset re-scope.",
+    )
 
 
 class OrganizationContextVersionSummary(BaseModel):
@@ -180,6 +186,21 @@ async def _write_answer(
     """The answer of a PUT or a restore: the rows read from the records, as GET and PATCH answer them (#1752)."""
     profile = await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None
     return _response(row, removed_rows, profile=profile, ignored_row_fields=ignored)
+
+
+async def _with_threshold_rescope(
+    answer: OrganizationContextResponse, row: OrganizationContextVersion, before: dict[str, Any] | None
+) -> OrganizationContextResponse:
+    """#4283 point 3: *answer* with the re-scope dry run a ``stale_after_days`` change calls for."""
+    from app.core.config import settings
+    from app.services import ctem_stale_signal_rescope as caseless
+
+    change = caseless.threshold_changed(before, getattr(row, "profile", None) or {})
+    organization_id = getattr(row, "organization_id", None)
+    if change is None or organization_id is None or settings.is_copilot_like:
+        return answer
+    answer.stale_threshold_rescope = await caseless.threshold_preview(organization_id, change)
+    return answer
 
 
 def _stale_base(based_on_version: int | None, current: OrganizationContextVersion | None) -> None:
@@ -492,11 +513,12 @@ async def patch_organization_context(
             status_code=409, detail="Another version was saved at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
-    return _response(
+    answer = _response(
         row,
         org_context.removed_rows(stored, profile.model_dump(mode="json")),
         profile=await org_context.hydrated_profile(db, row) if getattr(row, "organization_id", None) else None,
     )
+    return await _with_threshold_rescope(answer, row, stored if current is not None else None)
 
 
 @router.put("", response_model=OrganizationContextResponse)
@@ -555,7 +577,8 @@ async def save_organization_context(
             status_code=409, detail="Another version was saved at the same time. Reload and save again."
         ) from None
     await db.refresh(row)
-    return await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
+    answer = await _write_answer(db, row, org_context.removed_rows(stored, profile.model_dump(mode="json")), ignored)
+    return await _with_threshold_rescope(answer, row, current.profile if current is not None else None)
 
 
 @router.get("/versions/{version}", response_model=OrganizationContextResponse)

@@ -50,6 +50,12 @@ an administrator, else nothing is read or changed.
   ``rolled_back_case_opened``, #4204) and ``POST
   /ctem-signals/attack-surface/repair-new-hosts`` (``new_hosts``, #1498), through
   the same service functions; ``dry_run`` is true unless the call says false.
+- ``get_ctem_pass_outcomes`` with ``inbox`` (#4281): what waits in the signal
+  inbox, read only (``ctem_signal_inbox_metrics``): counts by provider,
+  integration, event key, attempts or age bucket with the oldest and newest per
+  group, accepted and settled per minute, the estimated drain time, the
+  deferral reason, and the first deliveries of the claim order (``head``, no
+  payload). Without it the answer carries ``signal_inbox``, the short reading.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -74,6 +80,8 @@ COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
 REPAIR_TOOL = "repair_ctem_signals"
+#: The deliveries of the claim order the inbox read answers (#4281).
+INBOX_HEAD = 10
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PURGE_READ_TOOL,
     PURGE_TOOL,
@@ -140,7 +148,9 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
     last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
     recheck passes included. ``signal_inbox_depth`` (#4172): the verified deliveries waiting in the
-    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run.
+    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run. ``signal_inbox``
+    (#4281): the top providers and event keys waiting, the oldest age, accepted and settled per
+    minute, the estimated drain time and the reason the last pass left deliveries waiting.
     """
     from app.services import (
         ctem_attack_surface,
@@ -148,8 +158,10 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         ctem_inventory_staleness,
         ctem_pass_runs,
         ctem_signal_inbox,
+        ctem_signal_inbox_metrics,
     )
 
+    depth = await ctem_signal_inbox.depth()
     latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
     surface: dict[str, Any] | None
     if latest:
@@ -162,7 +174,9 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "inventory_staleness": await ctem_inventory_staleness.last_outcome(),
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
-        "signal_inbox_depth": await ctem_signal_inbox.depth(),
+        "signal_inbox_depth": depth,
+        # #4281: what waits (top provider and event key), the oldest age, the rates, the drain estimate.
+        "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
     }
 
 
@@ -603,12 +617,20 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the repair could not run right now. Say so; do not guess its outcome."
         return _dump({"kind": wanted, **result})
 
-    async def _pass_outcomes(name: str = "", since: str = "", until: str = "", limit: int = HISTORY_LIMIT) -> str:
+    async def _pass_outcomes(
+        name: str = "",
+        since: str = "",
+        until: str = "",
+        limit: int = HISTORY_LIMIT,
+        inbox: Any = None,
+    ) -> str:
         from app.core.database import async_session
         from app.services import ctem_pass_runs
 
         from .ctem_signals import _since
 
+        if inbox:
+            return await inbox_read(inbox)
         wanted = (name or "").strip()
         if wanted and wanted not in ctem_pass_runs.PASS_NAMES:
             return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}."
@@ -630,6 +652,38 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         except Exception:
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
             return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
+
+    async def inbox_read(group_by: Any) -> str:
+        """#4281: the signal inbox's composition, rates and claim head for an administrator; read only.
+
+        *group_by* names the dimensions (``ctem_signal_inbox_metrics.DIMENSIONS``), comma-separated
+        or a list; ``true`` or ``all`` reads provider and event key.
+        """
+        from app.core.database import async_session, intake_session
+        from app.services import ctem_pass_runs, ctem_signal_inbox_metrics
+
+        if isinstance(group_by, str):
+            group_by = [] if group_by.strip().lower() in ("true", "all") else group_by.split(",")
+        elif not isinstance(group_by, list | tuple):
+            group_by = []
+        dimensions = [str(d).strip() for d in group_by if str(d).strip()] or ["provider", "event_key"]
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact or NOT_ADMIN
+            async with intake_session() as db:
+                answer = await ctem_signal_inbox_metrics.composition(db, dimensions)
+                answer["head"] = await ctem_signal_inbox_metrics.head(db, INBOX_HEAD)
+            answer.update(
+                await ctem_signal_inbox_metrics.rates(answer["total"], await ctem_pass_runs.read("signal_inbox"))
+            )
+        except ValueError as exc:
+            return f"Refused: {exc}. Nothing was read."
+        except Exception:
+            logger.warning("CTEM signal inbox read failed", exc_info=True)
+            return "Error: the signal inbox could not be read right now. Say so; do not guess it."
+        return _dump(answer)
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_signals import COUNT_DIMENSIONS
@@ -725,7 +779,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: last outcome, run per CTEM pass; since/until: run history.",
+            description="Admin: CTEM pass outcomes; since/until: history; inbox: queue.",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -733,6 +787,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "since": {"type": "string"},
                     "until": {"type": "string"},
                     "limit": {"type": "integer"},
+                    "inbox": {"type": "string"},
                 },
                 "required": [],
             },

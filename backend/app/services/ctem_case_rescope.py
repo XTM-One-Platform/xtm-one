@@ -941,8 +941,6 @@ async def _release(
     The record or host that crosses the threshold again then records a new signal (a re-sighting of
     a ``case_opened`` one raises nothing), so a closed case does not silence the next staleness.
     """
-    from app.models.ctem_surface_observation import CtemSurfaceObservation
-
     freed: dict[str, list[str]] = defaultdict(list)
     for s in signals:
         old = str(s.dedupe_key)
@@ -961,6 +959,13 @@ async def _release(
             "decided_at": at.isoformat(),
         }
         s.updated_at = at
+    await _free_surface_keys(db, organization_id, freed)
+
+
+async def _free_surface_keys(db: AsyncSession, organization_id: uuid.UUID, freed: dict[str, list[str]]) -> None:
+    """Forget the signalled keys of the attack-surface baseline rows *freed* names (host -> old keys)."""
+    from app.models.ctem_surface_observation import CtemSurfaceObservation
+
     if freed:
         rows = await db.execute(
             select(CtemSurfaceObservation).where(
