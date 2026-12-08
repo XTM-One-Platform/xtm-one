@@ -53,6 +53,12 @@ if TYPE_CHECKING:
 
 _SOURCE = "builtin:coordination"
 
+# A ``to_workset`` ingest that waits on another writer's lock past
+# ``WORKSET_LOCK_TIMEOUT`` is retried, its transaction rolled back whole: up to
+# this many attempts, the pause growing by this many seconds each time (#4203).
+_INGEST_LOCK_ATTEMPTS = 8
+_INGEST_LOCK_BACKOFF_SECONDS = 0.5
+
 
 def list_item_line(item: Any) -> str:
     """One ``workset_list_items`` row as the model reads it.
@@ -344,7 +350,7 @@ def build_workset_tools(
         """Resolve the bound workset in a short session and run *fn* on it."""
         from app.core.database import async_session
         from app.models.user import User
-        from app.services.workset import resolve_workset
+        from app.services.workset import bound_lock_wait, renew_expiry, resolve_workset
 
         if acting_user_id is None:
             return "Error: worksets need an identified user."
@@ -352,6 +358,9 @@ def build_workset_tools(
             user = await session.get(User, uuid.UUID(acting_user_id))
             if user is None:
                 return "Error: the acting user no longer exists."
+            # A wait on another writer's row lock ends in WORKSET_LOCK_TIMEOUT,
+            # never in the connection's statement timeout (#4203).
+            await bound_lock_wait(session)
             workset = await resolve_workset(
                 session,
                 user,
@@ -385,7 +394,7 @@ def build_workset_tools(
                 ),
             )
             if expires_after is not None:
-                workset.expires_at = datetime.now(UTC) + expires_after
+                renew_expiry(workset, datetime.now(UTC) + expires_after)
             result = await fn(session, workset, user)
             await session.commit()
             return result
@@ -402,11 +411,14 @@ def build_workset_tools(
                 try:
                     return await fn(*args, **kwargs)
                 except Exception as exc:
-                    from app.services.workset import WorksetSourceError
+                    from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_wait_timeout
 
                     if isinstance(exc, WorksetSourceError):
                         logger.info("%s refused: %s", name, exc)
                         return f"Refused: {exc}"
+                    if is_lock_wait_timeout(exc):
+                        logger.info("%s: workset busy", name)
+                        return f"Error: {name}: {WORKSET_BUSY_MESSAGE} The workset is unchanged."
                     logger.error(
                         "%s failed: %s", name, format_exception_message(exc),
                         exc_info=True,
@@ -866,18 +878,32 @@ def build_workset_tools(
             await session.flush()
             return outcomes, (await progress_of(session, workset)).describe()
 
-        from app.services.workset import WorksetSourceError
+        from app.services.workset import WORKSET_BUSY_MESSAGE, WorksetSourceError, is_lock_wait_timeout
 
-        try:
-            ran = await _with_workset(_run, ingest=True)
-        except WorksetSourceError as exc:
-            # A refusal written for the agent (a corpus of another tier, a
-            # workspace it may not write to), as the other workset tools say it.
-            logger.info("to_workset for %s refused: %s", call.name, exc)
-            return _refused(f"{exc}")
-        except Exception as exc:
-            logger.error("to_workset for %s failed: %s", call.name, format_exception_message(exc), exc_info=True)
-            return _refused("the workset could not store it; it is unchanged.")
+        attempt = 0
+        while True:
+            try:
+                ran = await _with_workset(_run, ingest=True)
+                break
+            except WorksetSourceError as exc:
+                # A refusal written for the agent (a corpus of another tier, a
+                # workspace it may not write to), as the other workset tools say it.
+                logger.info("to_workset for %s refused: %s", call.name, exc)
+                return _refused(f"{exc}")
+            except Exception as exc:
+                if is_lock_wait_timeout(exc):
+                    # Another ingest holds the workset (parallel calls of one
+                    # round, #4203): the transaction rolled back whole, so a
+                    # retry adds nothing twice. Past the budget, say why.
+                    attempt += 1
+                    if attempt < _INGEST_LOCK_ATTEMPTS:
+                        logger.info("to_workset for %s waits for the workset (attempt %d)", call.name, attempt)
+                        await asyncio.sleep(_INGEST_LOCK_BACKOFF_SECONDS * attempt)
+                        continue
+                    logger.warning("to_workset for %s: workset busy after %d attempts", call.name, attempt)
+                    return _refused(WORKSET_BUSY_MESSAGE)
+                logger.error("to_workset for %s failed: %s", call.name, format_exception_message(exc), exc_info=True)
+                return _refused("the workset could not store it; it is unchanged.")
         if isinstance(ran, str):  # a guard message from _with_workset
             return _refused(ran.removeprefix("Error: "))
         outcomes, coverage = ran
