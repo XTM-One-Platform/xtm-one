@@ -6065,15 +6065,18 @@ async def list_runs(
     return await _run_list_responses(db, runs, metric_keys=metric_keys, include_cost=include_cost)
 
 
-#: The runs one page of launches may list: a launch is bounded by the launch caps
-#: (``MAX_COMPARISON_EXECUTIONS`` for a comparison), a page of them by this.
-MAX_LAUNCH_PAGE_RUNS = 500
+#: The runs one launch lists on the Activity tab: a launch past it lists its newest
+#: runs and says how many it holds (``run_count``). The launch caps bound a launch
+#: (``MAX_COMPARISON_EXECUTIONS`` for a comparison); a page of at most
+#: ``MAX_LAUNCHES_PER_PAGE`` launches lists at most their product.
+MAX_LAUNCH_RUNS = 100
+MAX_LAUNCHES_PER_PAGE = 10
 
 
 @router.get("/{evaluation_id}/launches", response_model=EvaluationLaunchPageResponse)
 async def list_launches(
     evaluation_id: str,
-    limit: int = Query(10, ge=1, le=50),
+    limit: int = Query(MAX_LAUNCHES_PER_PAGE, ge=1, le=MAX_LAUNCHES_PER_PAGE),
     offset: int = Query(0, ge=0),
     metric_keys: Annotated[list[str] | None, Query(max_length=MAX_RUN_LIST_METRIC_KEYS)] = None,
     include_cost: Annotated[bool, Query()] = False,
@@ -6081,9 +6084,11 @@ async def list_launches(
     db: AsyncSession = Depends(get_db),
 ):
     """The Activity tab's cards: a page of launches (``launch_key``), newest first by
-    their latest run, each with every one of its runs, so a launch is never cut
-    across pages. ``limit`` and ``offset`` count launches; ``metric_keys`` and
-    ``include_cost`` are :func:`list_runs`'."""
+    their latest run, each with its runs, newest first. ``limit`` and ``offset`` count
+    launches, and every launch of the page is on it, so a launch is never cut across
+    pages and none is skipped; one holding more than ``MAX_LAUNCH_RUNS`` runs lists its
+    newest ones, with ``run_count``. ``metric_keys`` and ``include_cost`` are
+    :func:`list_runs`'."""
     user_group_ids = await get_user_group_ids(db, user.id)
     await _get_user_evaluation(
         db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
@@ -6093,39 +6098,52 @@ async def list_launches(
     in_evaluation = EvaluationRun.evaluation_id == eid
     total = (await db.execute(select(func.count(func.distinct(key))).where(in_evaluation))).scalar_one()
     latest = func.max(EvaluationRun.created_at)
-    keys = list(
-        (
+    run_counts: dict[str, int] = {
+        launch: count
+        for launch, count in (
             await db.execute(
-                select(key)
+                select(key, func.count(EvaluationRun.id))
                 .where(in_evaluation)
                 .group_by(key)
                 .order_by(latest.desc(), key.desc())
                 .limit(limit)
                 .offset(offset)
             )
-        ).scalars()
-    )
-    if not keys:
+        ).all()
+    }
+    if not run_counts:
         return EvaluationLaunchPageResponse(launches=[], total=total)
+    # Each launch's newest runs, bounded per launch: a bound on the page would fall
+    # on the oldest runs of the page, emptying its older launches.
+    newest = (
+        func.row_number()
+        .over(partition_by=key, order_by=(EvaluationRun.created_at.desc(), EvaluationRun.id.desc()))
+        .label("newest")
+    )
+    ranked = (
+        select(EvaluationRun.id.label("run_id"), key.label("launch"), newest)
+        .where(in_evaluation, key.in_(list(run_counts)))
+        .subquery()
+    )
     rows = (
         await db.execute(
-            select(EvaluationRun, key)
-            .where(in_evaluation, key.in_(keys))
+            select(EvaluationRun, ranked.c.launch)
+            .join(ranked, ranked.c.run_id == EvaluationRun.id)
+            .where(ranked.c.newest <= MAX_LAUNCH_RUNS)
             .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc())
-            .limit(MAX_LAUNCH_PAGE_RUNS + 1)
         )
     ).all()
-    truncated = len(rows) > MAX_LAUNCH_PAGE_RUNS
-    rows = rows[:MAX_LAUNCH_PAGE_RUNS]
-    runs = [run for run, _key in rows]
+    runs = [run for run, _launch in rows]
     responses = await _run_list_responses(db, runs, metric_keys=metric_keys, include_cost=include_cost)
-    by_key: dict[str, list[dict]] = {k: [] for k in keys}
-    for (_run, run_key), response in zip(rows, responses, strict=True):
-        by_key[run_key].append(response)
+    by_launch: dict[str, list[dict]] = {launch: [] for launch in run_counts}
+    for (_run, launch), response in zip(rows, responses, strict=True):
+        by_launch[launch].append(response)
     return EvaluationLaunchPageResponse(
-        launches=[EvaluationLaunchRuns(key=k, runs=by_key[k]) for k in keys if by_key[k]],
+        launches=[
+            EvaluationLaunchRuns(key=launch, runs=by_launch[launch], run_count=count)
+            for launch, count in run_counts.items()
+        ],
         total=total,
-        truncated=truncated,
     )
 
 

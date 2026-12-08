@@ -23804,5 +23804,5 @@
   "Single sign-on then stops: users sign in with a password.": "El inicio de sesión único se detiene entonces: los usuarios inician sesión con una contraseña.",
   "SCIM provisioning then only deactivates and deletes accounts.": "El aprovisionamiento SCIM entonces solo desactiva y elimina cuentas.",
   "Renew the license": "Renovar la licencia",
-  "The last launch on this page lists only its newest runs.": "El último lanzamiento de esta página solo muestra sus ejecuciones más recientes."
+  "This card lists the newest {shown} of the launch's {total, plural, one {# run} other {# runs}}; its actions apply to those.": "Esta tarjeta muestra las {shown} más recientes de {total, plural, one {# ejecución} other {# ejecuciones}} del lanzamiento; sus acciones se aplican a esas."
 }

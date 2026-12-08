@@ -8828,7 +8828,10 @@ export interface EvaluationRun {
 interface EvaluationLaunch {
   /** The backend's `launch_key`: `launch:`, `comparison:` or `minute:` (runs stored before launches). */
   key: string;
+  /** Newest first; past the server's bound per launch, only the newest. */
   runs: EvaluationRun[];
+  /** Every run of the launch: more than `runs` holds when the launch is past the bound. */
+  run_count: number;
 }
 
 /** A page of the Activity tab's launches, newest first by their latest run. */
@@ -8836,8 +8839,6 @@ export interface EvaluationLaunchPage {
   launches: EvaluationLaunch[];
   /** The evaluation's launches, every page together. */
   total: number;
-  /** The page reached its run bound: its last launch lists only its newest runs. */
-  truncated: boolean;
 }
 
 /** One step of the legacy per-result execution timeline (`execution_details.traces`). */

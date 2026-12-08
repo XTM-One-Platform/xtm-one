@@ -841,22 +841,25 @@ class EvaluationRunCountResponse(BaseModel):
 
 
 class EvaluationLaunchRuns(BaseModel):
-    """One launch of an evaluation (``launch_key``) and its runs, newest first."""
+    """One launch of an evaluation (``launch_key``) and its runs, newest first.
+
+    ``run_count`` counts every run of the launch: above ``MAX_LAUNCH_RUNS``,
+    ``runs`` lists only its newest ones.
+    """
 
     key: str
     runs: list[EvaluationRunResponse]
+    run_count: int
 
 
 class EvaluationLaunchPageResponse(BaseModel):
     """A page of launches, newest first by their latest run (the Activity tab's cards).
 
-    ``total`` counts the launches; ``truncated`` says the page reached
-    ``MAX_LAUNCH_PAGE_RUNS`` and its last launch lists only its newest runs.
+    ``total`` counts the launches.
     """
 
     launches: list[EvaluationLaunchRuns]
     total: int
-    truncated: bool = False
 
 
 # ---------------------------------------------------------------------------

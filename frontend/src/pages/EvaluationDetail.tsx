@@ -1379,6 +1379,7 @@ function ActivityTab({
     trigger_reason: launch.runs[0].trigger_reason,
     time: launch.runs[0].created_at,
     runs: launch.runs,
+    runCount: launch.run_count,
   }));
 
   return (
@@ -1536,6 +1537,12 @@ function ActivityTab({
                   </Tip>
                 </div>
               </div>
+
+              {batch.runCount > batch.runs.length && (
+                <p className="content-compact text-default-secondary mb-2">
+                  {t_i18n("This card lists the newest {shown} of the launch's {total, plural, one {# run} other {# runs}}; its actions apply to those.", { shown: batch.runs.length, total: batch.runCount })}
+                </p>
+              )}
 
               {/* Compact results table: scrolls sideways when the picked columns outgrow the card. */}
               <div className="rounded-sm border border-elevation-subtle-soft overflow-x-auto">
@@ -1892,11 +1899,6 @@ function ActivityTab({
       })}
 
       {/* Pagination — bottom */}
-      {launchPage?.truncated && (
-        <p className="content-compact text-default-secondary">
-          {t_i18n("The last launch on this page lists only its newest runs.")}
-        </p>
-      )}
       <Pagination
         page={clampedPage}
         pageSize={ACTIVITY_LAUNCHES_PER_PAGE}

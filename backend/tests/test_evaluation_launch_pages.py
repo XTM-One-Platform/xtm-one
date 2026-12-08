@@ -2,8 +2,8 @@
 
 ``GET /evaluations/{id}/launches`` pages over ``launch_key`` (the launch, then the
 placebo comparison, then the minute and trigger of a run stored before launches
-were recorded), newest first by each launch's latest run, and lists every run of
-the launches on its page.
+were recorded), newest first by each launch's latest run, and lists the runs of
+every launch on its page, at most ``MAX_LAUNCH_RUNS`` (its newest) for each.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ async def test_a_launch_of_25_runs_is_one_page_unit_and_the_next_page_starts_at_
         f"launch:{launch_a}": 25,
         older_minute: 1,
     }
-    assert not any(page.truncated for page in pages)
+    assert all(len(launch.runs) == launch.run_count for page in pages for launch in page.launches)
     # Within a launch, the newest run first.
     a_runs = next(launch.runs for launch in pages[1].launches if launch.key == f"launch:{launch_a}")
     stamps = [run.created_at for run in a_runs]
@@ -114,17 +114,32 @@ async def test_a_page_past_the_last_launch_is_empty():
     assert page.launches == [] and page.total == 5
 
 
-async def test_a_page_stops_at_its_run_bound_and_says_so(monkeypatch):
-    monkeypatch.setattr(evaluations_api, "MAX_LAUNCH_PAGE_RUNS", 10)
+async def test_the_run_bound_falls_inside_a_launch_never_on_the_launches_after_it(monkeypatch):
+    """A bound on the page's runs would fall on its oldest runs: the 25-run launch
+    would take the bound and empty the two older launches, which no page lists then.
+    Bounded per launch, the page keeps every launch, and the big one says how many
+    runs it holds."""
+    monkeypatch.setattr(evaluations_api, "MAX_LAUNCH_RUNS", 10)
     sm, cleanup = await _make_db_full()
     try:
-        admin, evaluation_id, launch_a, *_ = await _seed(sm)
-        page = await _page(sm, admin, evaluation_id, limit=1, offset=3)
+        admin, evaluation_id, launch_a, launch_b, comparison = await _seed(sm)
+        page = await _page(sm, admin, evaluation_id, limit=10, offset=0)
     finally:
         await cleanup()
-    assert page.truncated
-    assert [launch.key for launch in page.launches] == [f"launch:{launch_a}"]
-    assert len(page.launches[0].runs) == 10
+    legacy_minute = f"minute:{(_T0 + timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M')}|manual"
+    older_minute = f"minute:{(_T0 - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')}|schedule"
+    counts = {launch.key: (len(launch.runs), launch.run_count) for launch in page.launches}
+    assert counts == {
+        f"launch:{launch_b}": (2, 2),
+        f"comparison:{comparison}": (3, 3),
+        legacy_minute: (2, 2),
+        f"launch:{launch_a}": (10, 25),
+        older_minute: (1, 1),
+    }
+    # The launch past the bound lists its newest runs.
+    a_runs = next(launch.runs for launch in page.launches if launch.key == f"launch:{launch_a}")
+    oldest_listed = datetime.fromisoformat(min(run.created_at for run in a_runs))
+    assert oldest_listed == _T0 + timedelta(seconds=5 * 15)
 
 
 async def test_the_sql_key_is_the_python_key():

@@ -12,6 +12,6 @@ export function launchPageOf(runs: readonly EvaluationRun[]): EvaluationLaunchPa
     const key = launchKey(run);
     byKey.set(key, [...(byKey.get(key) ?? []), run]);
   }
-  const launches = [...byKey].map(([key, launchRuns]) => ({ key, runs: launchRuns }));
-  return { launches, total: launches.length, truncated: false };
+  const launches = [...byKey].map(([key, launchRuns]) => ({ key, runs: launchRuns, run_count: launchRuns.length }));
+  return { launches, total: launches.length };
 }

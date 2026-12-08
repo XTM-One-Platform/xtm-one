@@ -23804,5 +23804,5 @@
   "Single sign-on then stops: users sign in with a password.": "Single sign-on then stops: users sign in with a password.",
   "SCIM provisioning then only deactivates and deletes accounts.": "SCIM provisioning then only deactivates and deletes accounts.",
   "Renew the license": "Renew the license",
-  "The last launch on this page lists only its newest runs.": "The last launch on this page lists only its newest runs."
+  "This card lists the newest {shown} of the launch's {total, plural, one {# run} other {# runs}}; its actions apply to those.": "This card lists the newest {shown} of the launch's {total, plural, one {# run} other {# runs}}; its actions apply to those."
 }
