@@ -580,7 +580,10 @@ with none, it is derived from the newest validation reference when that one
 passed (`not_exposed` or `fixed`, `ctem_cases.derived_resolution_kind`), else
 `closed_by_decision`, never `not_exposed` by default. An agent that closes a
 case as out of scope passes `not_relevant` (`dismissed` stays a person's
-decision, #2252). The platform's own closes set a kind too (#3979): the source
+decision, #2252). `bulk_update_ctem_cases` and `POST /ctem-cases/bulk` take the
+same `resolution_kind` (#4200), passed to each case's update: an unknown kind
+fails that case alone with the reason `update_ctem_case` gives, none keeps the
+derived kind. The platform's own closes set a kind too (#3979): the source
 recompute writes `fixed` on the inventory evidence and `closed_at_source` when
 every member closed at source, the member retire path of a source re-key
 (`remap_members`) writes `retired`, a retired asset `not_exposed`, a rollback
