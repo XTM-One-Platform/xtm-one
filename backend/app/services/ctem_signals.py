@@ -1309,6 +1309,56 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     }
 
 
+#: #4225: the top-level keys of :func:`to_dict`, the ``fields`` a list may keep.
+SIGNAL_KEYS: tuple[str, ...] = (
+    "id",
+    "trigger_path",
+    "trigger_path_label",
+    "lens",
+    "source",
+    "subject",
+    "observed_at",
+    "first_seen_at",
+    "last_seen_at",
+    "seen_count",
+    "evidence",
+    "dedupe_key",
+    "state",
+    "decision",
+    "case_id",
+    "recorded_via",
+    "recorded_by",
+    "created_at",
+)
+#: #4225: the keys of :func:`to_compact`, one short row per signal for a bulk read.
+COMPACT_SIGNAL_KEYS: tuple[str, ...] = (
+    "id",
+    "trigger_path",
+    "state",
+    "decision",
+    "case_id",
+    "subject_label",
+    "last_seen_at",
+    "seen_count",
+    "facts",
+)
+
+
+def to_compact(signal: CtemSignal) -> dict[str, Any]:
+    """One short row of a signal (#4225): the routing facts of its evidence, never the evidence."""
+    return {
+        "id": str(signal.id),
+        "trigger_path": signal.trigger_path,
+        "state": signal.state,
+        "decision": signal.decision,
+        "case_id": str(signal.case_id) if signal.case_id else None,
+        "subject_label": signal.subject_label,
+        "last_seen_at": _iso(signal.last_seen_at),
+        "seen_count": signal.seen_count,
+        "facts": routing_facts(signal.evidence),
+    }
+
+
 def verdict_of(state: str | None) -> str | None:
     """The gate verdict a signal state is, ``None`` for ``new`` and ``case_opened``."""
     return state if state in VERDICTS else None
