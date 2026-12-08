@@ -20111,6 +20111,7 @@
   "Matched on Software {software}": "ソフトウェア {software} で一致",
   "OpenCTI relates no vulnerability to version {version}": "OpenCTI はバージョン {version} に脆弱性を関連付けていません",
   "Fixed version": "修正バージョン",
+  "Manifest": "マニフェスト",
   "Validate: create or launch an OpenAEV scenario or atomic test": "検証: OpenAEV のシナリオまたはアトミックテストを作成または開始",
   "Review: an analyst checks the threat package": "レビュー: アナリストが脅威パッケージを確認",
   "Decide: choose the remediation option": "決定: 修復オプションを選択",
