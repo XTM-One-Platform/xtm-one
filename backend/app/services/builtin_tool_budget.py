@@ -164,7 +164,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: Raised to 504_900 for the runZero inventory source in the organization_context group's
 #: source enum (#3929: total 504,801 on 6 Dec 2026), then the ``tenable`` inventory source in the
 #: organization context source enums (#3928 slice 2a: +13, on 6 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 504_900
+#: Raised to 505_400 for the ``rescope_ctem_cases`` tool (#4181: re-scope open CTEM cases, admins
+#: only, total 505,352 on 8 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 505_400
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

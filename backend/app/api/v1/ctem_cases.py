@@ -674,6 +674,57 @@ async def bulk_delete_ctem_cases(
     return {**result, "unknown": unknown}
 
 
+class CaseRescope(BaseModel):
+    """The open cases to re-scope (#4181): a filter, named ids, or both."""
+
+    trigger_path: list[str] = Field(default_factory=list, max_length=10)
+    states: list[CaseState] = Field(default_factory=list)
+    case_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    reason: str | None = Field(default=None, max_length=500)
+    cursor: str | None = Field(default=None, max_length=64)
+    #: ``true`` (default) answers what would close and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/rescope")
+async def rescope_ctem_cases(
+    body: CaseRescope,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Decide again the members of open cases against today's profile and inventory (#4181).
+
+    Administrators, ``dry_run`` by default. A case whose every member no longer holds (a
+    ``stale_asset`` record or host seen within ``stale_after_days``) resolves ``not_relevant``,
+    its gates and timers cancelled. Answers ``matched``, ``would_close`` / ``closed``,
+    ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
+    """
+    _require_xtm_one()
+    from app.services import ctem_case_rescope as rescope
+
+    try:
+        result = await rescope.rescope(
+            db,
+            organization_id=await _organization_id(db),
+            trigger_paths=body.trigger_path,
+            states=list(body.states),
+            case_ids=body.case_ids,
+            dry_run=body.dry_run,
+            cursor=body.cursor,
+            reason=body.reason,
+            actor=str(admin.id),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # A dry run rolled back inside the service, so the commit is a no-op there; committing on
+    # every path keeps the writes of a real run committed before the response is built.
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None and not body.dry_run:
+        await case_loop.publish_pending(pending)
+    return result
+
+
 class ThreatPackageRepair(BaseModel):
     #: ``true`` (default) answers what the repair would correct and writes nothing.
     dry_run: bool = True

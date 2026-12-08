@@ -10,6 +10,7 @@ No DB / network: ``_graphql`` is a fake that refuses any filter over the limit.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, cast
 
 import pytest
@@ -128,3 +129,92 @@ async def test_an_error_on_one_batch_fails_the_read(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(source, "_graphql", refuse)
     assert await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(3)) is None
+
+
+class _Tracked(_ClauseLimitedOpenCti):
+    """The clause-limited fake, counting the reads of each kind in flight at once (#4152)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.live = {"software": 0, "vulns": 0}
+        self.peak = {"software": 0, "vulns": 0}
+
+    async def __call__(
+        self, client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict[str, Any]
+    ) -> Answer:
+        kind = "software" if "stixCyberObservables" in query else "vulns" if "CtemCaseStackVulns" in query else ""
+        if not kind:
+            return await super().__call__(client, base_url, headers, query, variables)
+        self.live[kind] += 1
+        self.peak[kind] = max(self.peak[kind], self.live[kind])
+        try:
+            await asyncio.sleep(0.01)
+            return await super().__call__(client, base_url, headers, query, variables)
+        finally:
+            self.live[kind] -= 1
+
+
+@pytest.mark.asyncio
+async def test_the_stack_lookups_and_relation_chunks_run_concurrently_and_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _Tracked()
+    monkeypatch.setattr(source, "_graphql", fake)
+    read = await source._read_opencti(NO_CLIENT, "http://octi", {}, _big_stack(1_000))
+    assert read is not None
+    # 10 lookup batches (cut at the 500-software cap) and 3 fromId chunks: several in flight,
+    # never past the bound (#4152).
+    assert 1 < fake.peak["software"] <= source._STACK_READ_CONCURRENCY
+    assert 1 < fake.peak["vulns"] <= source._STACK_VULNS_CONCURRENCY
+    assert fake.live == {"software": 0, "vulns": 0}
+
+
+@pytest.mark.asyncio
+async def test_concurrent_relation_chunks_keep_the_chunk_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def graphql(
+        client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict[str, Any]
+    ) -> Answer:
+        ids = variables["from"]
+        # The first chunk answers last: the order must still be the chunk order.
+        await asyncio.sleep(0.03 if ids[0] == "sw-0" else 0.0)
+        rels = [{"from": {"id": i}, "to": {"id": f"v-{i}"}} for i in ids]
+        return {"stixCoreRelationships": {"edges": [{"node": r} for r in rels], "pageInfo": {}}}, None
+
+    monkeypatch.setattr(source, "_graphql", graphql)
+    ids = [f"sw-{i}" for i in range(source._STACK_IDS_CHUNK * 3)]
+    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    assert err is None and complete is True
+    assert [r["from"]["id"] for r in relations] == ids
+
+
+@pytest.mark.asyncio
+async def test_an_error_on_one_relation_chunk_fails_and_cancels_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[str] = []
+    finished: list[str] = []
+
+    async def graphql(
+        client: Any, base_url: str, headers: dict[str, str], query: str, variables: dict[str, Any]
+    ) -> Answer:
+        first = variables["from"][0]
+        started.append(first)
+        if first == "sw-0":
+            return None, "OpenCTI: 500"
+        await asyncio.sleep(1)
+        finished.append(first)
+        return {"stixCoreRelationships": {"edges": [], "pageInfo": {}}}, None
+
+    monkeypatch.setattr(source, "_graphql", graphql)
+    ids = [f"sw-{i}" for i in range(source._STACK_IDS_CHUNK * 6)]
+    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    assert (relations, complete, err) == ([], False, "OpenCTI: 500")
+    assert finished == []
+
+
+@pytest.mark.asyncio
+async def test_the_relation_cap_marks_the_read_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source, "OCTI_ISSUE_CAP", 250)
+    monkeypatch.setattr(source, "_graphql", _ClauseLimitedOpenCti())
+    ids = [f"sw-{i}" for i in range(source._STACK_IDS_CHUNK * 2)]
+    relations, complete, err = await source._stack_relations(NO_CLIENT, "http://octi", {}, ids)
+    assert err is None and complete is False
+    assert [r["from"]["id"] for r in relations] == ids[:250]
