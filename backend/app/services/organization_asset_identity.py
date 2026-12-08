@@ -662,7 +662,12 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     for record in sorted(records, key=lambda r: (r.source, r.external_id)):
         for reported in record.software:
-            named = normalize_software(reported.get("vendor"), reported.get("product"))
+            # The certificate pair as reported when kept (#4244), so a rebuild applies a newer readable name.
+            kept_raw = bool(reported.get("raw_vendor") and reported.get("raw_product"))
+            named = normalize_software(
+                reported.get("raw_vendor") if kept_raw else reported.get("vendor"),
+                reported.get("raw_product") if kept_raw else reported.get("product"),
+            )
             raw = {
                 **reported,
                 "vendor": named["vendor"],

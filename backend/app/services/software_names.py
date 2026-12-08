@@ -63,8 +63,12 @@ PACKAGE_VENDORS: dict[str, str] = {
     "e046963f": "Lenovo",
 }
 #: Package identities whose readable name the identity does not spell (``MSTeams``: the new Teams).
+#: ``Microsoft.MicrosoftEdge`` (no channel segment) is the legacy EdgeHTML in-box app (version
+#: 44.<Windows build>), another product than Chromium ``Microsoft.MicrosoftEdge.Stable``: it never
+#: folds into ``Microsoft Edge`` (#4244).
 PACKAGE_NAMES: dict[str, str] = {
     "msteams": "Microsoft Teams",
+    "microsoft.microsoftedge": "Microsoft Edge Legacy",
 }
 #: Release channel segments a package identity ends with (``Microsoft.MicrosoftEdge.Stable``).
 _CHANNELS = frozenset({"stable", "beta", "dev", "canary", "preview"})
