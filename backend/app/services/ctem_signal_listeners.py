@@ -787,6 +787,7 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
     if repo_id not in (None, ""):
         assets += [str(repo_id).strip(), repository_key(GITHUB_HOST, repo_id)]
     evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
+    evidence.update(repository_scope(repository))
     ref = name or full_name or f"dependabot alert {external_id}"
     # The subject stays the package (dedupe and case keys); the label names the advisory and the
     # repository too, so a list of alerts on one package reads one row per alert.
@@ -865,6 +866,7 @@ def _repository_advisory_signal(payload: Mapping[str, Any]) -> dict[str, Any] | 
     if repo_id not in (None, ""):
         assets += [str(repo_id).strip(), repository_key(GITHUB_HOST, repo_id)]
     evidence["assets"] = list(dict.fromkeys(a for a in assets if a))
+    evidence.update(repository_scope(repository))
     ref = cve or ghsa
     label = _text(advisory.get("summary"))[:300] or ref
     return {"external_id": external_id, "ref": ref, "label": label, "evidence": evidence}
@@ -891,6 +893,16 @@ def _repository_assets(repository: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(a for a in assets if a))
 
 
+def repository_scope(repository: Mapping[str, Any]) -> dict[str, bool]:
+    """#4205: whether the delivery's repository is a fork or archived, the flags the GitHub asset sync
+    leaves out by default (``keep_repository``), so the scope gate tells a repository the sync never
+    imports from one it has not imported yet. Only a true flag is written."""
+    from app.services.ctem_scope_gate import REPOSITORY_ARCHIVED, REPOSITORY_FORK
+
+    flags = {REPOSITORY_FORK: repository.get("fork") is True, REPOSITORY_ARCHIVED: repository.get("archived") is True}
+    return {key: True for key, value in flags.items() if value}
+
+
 def _secret_scanning_signal(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """#2436: a GitHub secret scanning alert as a path 10 signal on its repository.
 
@@ -915,6 +927,7 @@ def _secret_scanning_signal(payload: Mapping[str, Any]) -> dict[str, Any] | None
     if isinstance(alert.get("publicly_leaked"), bool):
         evidence["publicly_leaked"] = alert["publicly_leaked"]
     evidence["assets"] = _repository_assets(repository)
+    evidence.update(repository_scope(repository))
     ref = f"{full_name} {secret_type}".strip() or f"secret scanning alert {external_id}"
     return {"external_id": external_id, "ref": ref, "label": ref, "evidence": evidence}
 
@@ -943,6 +956,7 @@ def _code_scanning_signal(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     }
     evidence.update({k: v for k, v in facts.items() if v})
     evidence["assets"] = _repository_assets(repository)
+    evidence.update(repository_scope(repository))
     ref = facts["rule_id"] or full_name or f"code scanning alert {external_id}"
     label = facts["rule"] or ref
     return {"external_id": external_id, "ref": ref, "label": label, "evidence": evidence}

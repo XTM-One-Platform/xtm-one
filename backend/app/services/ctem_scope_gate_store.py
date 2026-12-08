@@ -410,6 +410,38 @@ async def supporting_assets(
     }
 
 
+async def repositories_left_out(db: AsyncSession) -> tuple[str, ...]:
+    """#4205: the repository kinds (``fork``, ``archived``) every enabled GitHub assets sync leaves out.
+
+    A kind one sync includes (``include_forks`` / ``include_archived`` on) is not left out: its
+    repositories may be imported, so their signals resolve or wait as any other. With no enabled
+    GitHub assets sync, the sync defaults hold (both left out).
+    """
+    from app.models.organization_context import OrganizationContextSync
+    from app.services.organization_context_code import left_out_kinds
+
+    sync = OrganizationContextSync
+    filters = (
+        await db.execute(
+            select(sync.filters).where(sync.section == "assets", sync.source == "github", sync.enabled.is_(True))
+        )
+    ).scalars()
+    kinds = set(left_out_kinds({}))
+    for each in filters:
+        kinds &= set(left_out_kinds(dict(each or {})))
+    return tuple(sorted(kinds))
+
+
+async def _with_repository_scope(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
+    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal."""
+    if facts.source_provider != "github" or not any(
+        facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT
+    ):
+        return facts
+    kinds = await _session_cached(db, ("github_left_out",), lambda: repositories_left_out(db))
+    return replace(facts, repositories_left_out=tuple(kinds))
+
+
 async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:
     """#1591 S3: whose OpenCRQ read decides a ``system`` signal no administrator evaluates (the listener path).
 
@@ -1102,6 +1134,7 @@ async def evaluate(
     facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
+        facts = await _with_repository_scope(db, facts)
     related = await related_signals(db, row)
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
     decision = await asyncio.to_thread(

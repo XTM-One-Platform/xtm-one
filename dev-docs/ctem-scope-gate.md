@@ -344,8 +344,8 @@ Stored as `decision` on the signal (version 1), with the state:
   "outcome": "case | watchlist | to_validate | discarded",
   "state": "confirmed | watchlist | to_validate | discarded",
   "reason": "one line",
-  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled",
-  "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count"},
+  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported",
+  "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count", "reason"},
   "decided_at": "ISO-8601"
 }
 ```
@@ -363,6 +363,20 @@ profile's `owned_domains`; its scope criticality is the policy's
 (`account_disabled`). A `credential_leak` signal never stores a secret: every
 secret-named evidence field (`password`, `token`, `secret`, `credential`...) is
 kept as its SHA-256 fingerprint, whatever the intake.
+
+Repository not imported (#4205): the GitHub repository listeners (Dependabot,
+repository advisory, secret scanning, code scanning) write `repository_fork` /
+`repository_archived` true in the evidence when the delivery's repository is a
+fork or archived. An unresolved GitHub signal so flagged, whose kind every
+enabled GitHub assets sync leaves out (`include_forks` / `include_archived` off,
+the sync defaults when there is none; `organization_context_code.left_out_kinds`),
+is discarded `repository_not_imported` with `{reason: fork | archived}`, never
+`to_validate`: the sync never imports it. With the switch on, the repository is
+imported and the signal resolves to it as any other; a non-flagged repository
+not imported yet stays `subject_unresolved`. The signals recorded before the
+flags are repaired once by `POST /api/v1/ctem-signals/repair-repository-scope`
+(administrators, `dry_run` by default; `ctem_repository_scope_repair`), which
+reads each named repository once with the administrator's GitHub credential.
 
 `reason` is the English line agents and logs read. The UI never draws it: it
 translates `reason_code` with `reason_params` (one code per outcome branch of

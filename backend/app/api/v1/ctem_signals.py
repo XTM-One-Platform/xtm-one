@@ -933,6 +933,34 @@ async def repair_attack_surface_new_hosts(
     return result
 
 
+class RepositoryScopeRepair(BaseModel):
+    #: ``true`` (default) reads GitHub and counts the signals the repair would discard; writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/repair-repository-scope")
+async def repair_ctem_repository_scope(
+    body: RepositoryScopeRepair,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Decide again the waiting GitHub signals of fork and archived repositories (#4205).
+
+    One-off repair, administrators: each repository the waiting ``subject_unresolved`` GitHub
+    signals name is read once with the administrator's GitHub credential; a fork or archived
+    one the GitHub assets sync leaves out has its signals discarded ``repository_not_imported``.
+    ``dry_run`` (default) answers the counts and writes nothing.
+    """
+    _require_xtm_one()
+    from app.core.database import async_session
+    from app.services import ctem_repository_scope_repair as repair
+
+    result = await repair.run_repair(db, async_session, await _organization_id(db), admin.id, dry_run=body.dry_run)
+    # A dry run writes nothing, so the commit is a no-op there.
+    await db.commit()
+    return result
+
+
 class SurfaceRollback(BaseModel):
     #: ``true`` (default) answers what the rollback would discard and close, and writes nothing.
     dry_run: bool = True
