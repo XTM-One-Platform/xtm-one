@@ -282,7 +282,7 @@ export default function KnowledgeDocuments() {
             priority="tertiary"
             aria-label={deleteLabel}
             icon={deleting ? <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} /> : <Icon name="trash-2" size={16} />}
-            className="text-default-secondary hover:text-destructive"
+            className="text-default-secondary hover:text-feedback-error-primary"
             disabled={deleting}
             aria-busy={deleting || undefined}
             data-testid="knowledge-document-delete"
