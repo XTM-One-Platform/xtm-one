@@ -129,7 +129,7 @@ export function EmailRow({ email, blocked, impersonated }: {
       {step === "code" && (
         <div className="mt-3 space-y-3 max-w-sm pl-7">
           <p className="content-compact text-default-secondary">
-            {t_i18n("If {email} can be used, a 6-digit code was sent to it. It works once, within {minutes} minutes.", { email: newEmail.trim(), minutes: codeMinutes })}
+            {t_i18n("If {email} can be used, a 6-digit code was sent to it. It works once, within {minutes, plural, one {# minute} other {# minutes}}.", { email: newEmail.trim(), minutes: codeMinutes })}
           </p>
           <div className="space-y-1">
             <Label id="profile-email-code-label" htmlFor="profile-email-code">{t_i18n("Code")}</Label>
