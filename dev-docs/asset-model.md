@@ -662,6 +662,16 @@ repository): an inventory asset, never a primary asset.
   (`primaryAssets.getPrimaryAssets` per organization), criticality = the highest rated need, `min_criticality`
   empty by default (every primary asset). Rows an older build imported from supporting assets are superseded at
   the next sync (`ReadResult.superseded`); a row a person typed is kept.
+- Assets import (`organization_context_opencrq_assets`, `_read_opencrq_assets`): OpenCRQ is an `assets` source.
+  `supportingAssets.listSupportingAssets` is read page by page (500 a page), filtered on category, subcategory and
+  `min_criticality` (empty: every asset, `unknown` included); `supportingAssets.getSupportingAsset` is read for at
+  most 500 assets per run, the most critical first, for the identity keys of `properties` (typed
+  `manualProperties` over the observed ones): `hostname` (and `fqdn` when dotted), `directoryDeviceId` as
+  `device_id`, `cloudResourceId`, MAC and IP. Category, subcategory and criticality are kept as OpenCRQ writes them
+  (section 1 and 3 share its taxonomy), `exposure` maps to `internet_facing`. The record (`source=opencrq`,
+  `external_id` = the supporting asset id) merges with the OpenAEV, Intune, Defender or GitHub record of the same
+  thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
+  section is unchanged; `superseded` still applies to it only.
 - Outbound: XTM One no longer pushes primary assets to OpenCRQ supporting assets; OpenCRQ is the source.
 - Links (`organization_context_opencrq_links`): the OpenCRQ primary-asset sync, option `link_supporting_assets`
   in its filters (on unless `"false"`), imports the OpenCRQ `support_to_primary` links onto
