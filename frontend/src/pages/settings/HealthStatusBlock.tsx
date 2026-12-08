@@ -72,7 +72,7 @@ function analysisBlocker(
 /** The plain words of each analysis blocker. @i18n-keys */
 const ANALYSIS_BLOCKER_LABELS = {
   ai_off: "Cannot run: AI is off on this platform.",
-  no_model: "Cannot run: no routing or default model is set in AI models.",
+  no_model: "Cannot run: no routing or default model is set in AI and models.",
   ceilings_not_set: "Cannot run: a spend ceiling of the analysis is empty.",
 } as const;
 
@@ -176,7 +176,7 @@ export function HealthStatusBlock({ draft, editing, onChange }: BlockProps) {
           testId="health.status.analysis"
           label={t_i18n("Analyse the findings")}
           helper={t_i18n("Runs once a day at most, only for modules whose findings changed.")}
-          info={t_i18n("On: once a day, the routing model explains each module's open findings when they changed, within the ceilings below. Off: no model is called. Needs AI to be on.")}
+          info={t_i18n("On: once a day, the routing model, else the default model, explains each module's open findings when they changed, within the ceilings below. Off: no model is called. Needs AI to be on.")}
           checked={draft.analysis.enabled}
           editing={editing}
           onToggle={(enabled) => onChange({ ...draft, analysis: { ...draft.analysis, enabled } })}
