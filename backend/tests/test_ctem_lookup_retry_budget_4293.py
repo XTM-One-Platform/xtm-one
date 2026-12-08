@@ -324,13 +324,16 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import app.core.database as database
-    from app.services import ctem_pass_runs
+    from app.services import ctem_pass_runs, ctem_signal_inbox
 
     kept: list[Any] = []
     cancelled: list[str] = []
 
     async def _not_paused() -> bool:
         return False
+
+    async def _reads_ready(_deadline: float) -> bool:
+        return True
 
     async def _stuck(_db: Any, *, deadline: float, progress: Any, **_kw: Any) -> dict[str, int]:
         # Two chunks committed, then a read that never answers.
@@ -348,6 +351,7 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
         cancelled.append(name)
 
     monkeypatch.setattr(passes, "_paused", _not_paused)
+    monkeypatch.setattr(ctem_signal_inbox, "gate_reads_ready", _reads_ready)
     monkeypatch.setattr(database, "async_session", _Session)
     monkeypatch.setattr(store, "recheck_lookup_failed", _stuck)
     monkeypatch.setattr(ctem_pass_runs, "track", _track)
@@ -361,6 +365,8 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     assert cancelled == []  # never cut at the hard limit
     ((state, outcome),) = kept
     assert state == ctem_pass_runs.PARTIAL
+    # #4349: the outcome carries the seconds of each step it reached.
+    assert set(outcome.pop("phases")) == {"gate_reads"}
     assert outcome == {"to_validate": 20, "discarded": 5, "deferred": 25, "stopped": 1}
 
 
