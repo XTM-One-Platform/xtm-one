@@ -884,6 +884,11 @@ class Settings(BaseSettings):
     # 0 = not given: Kubernetes' default 30 s grace and 570 s to start, 10 min.
     worker_termination_grace_seconds: int = 0
     worker_startup_seconds: int = 0
+    # #4191: the SAQ worker runs the CTEM background passes and the scheduled
+    # organization syncs (``services/background_role.py``), off the web event loop;
+    # the web processes run them only while no live worker holds them. False keeps
+    # them in the web processes.
+    background_work_in_worker: bool = True
 
     # --- Async thread pool (default executor) ---
     # asyncpg resolves DNS for every new DB connection on asyncio's default

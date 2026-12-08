@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Where the heavy background work runs: the worker process, the web process as a fallback (#4191).
+
+The CTEM background passes (``ctem_background_passes``) and the scheduled organization syncs
+(``organization_context_sync.run_due_syncs``) build profiles, read whole inventories and write
+thousands of rows. Run in the web process they share its one event loop with every HTTP request:
+on a large inventory a sync blocked that loop 2 to 7 s at a time and every page waited (#4191).
+
+They now run in the SAQ worker process (``app.worker``), which serves no HTTP request:
+
+* the worker starts :func:`run_worker_loops` at startup: it says it holds the background work
+  (:data:`HEARTBEAT_KEY`, renewed every :data:`HEARTBEAT_EVERY_SECONDS`, living
+  :data:`HEARTBEAT_TTL_SECONDS`), runs the CTEM passes' loop and the scheduled syncs' loop;
+* a web process asks :func:`web_runs_background_work` before each CTEM cycle and before the
+  scheduler tick's sync step: while a worker holds the work, it skips it;
+* a deployment without a live worker (the labs without one, a worker down, Redis unreadable) keeps
+  running it in the web process as before, so nothing stops; ``BACKGROUND_WORK_IN_WORKER=false``
+  keeps it there on purpose.
+
+The passes keep their own Redis lock and the syncs their per-sync lock, so a web process and a
+worker that both run a cycle during a rollout never run one twice at the same time.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from app.core.config import settings
+from app.core.utils import format_exception_message
+
+logger = logging.getLogger(__name__)
+
+#: The key a worker holding the background work renews.
+HEARTBEAT_KEY = "xtm:background-work:worker"
+#: How often a worker renews it.
+HEARTBEAT_EVERY_SECONDS = 10.0
+#: How long it lives: a worker silent this long has left the work to the web processes.
+HEARTBEAT_TTL_SECONDS = 30
+#: Seconds between two runs of the due organization syncs in the worker (the scheduler tick's cadence).
+SYNC_LOOP_SECONDS = 60.0
+
+
+def in_worker_enabled() -> bool:
+    """Whether the worker takes the background work (``BACKGROUND_WORK_IN_WORKER``, on by default)."""
+    return bool(getattr(settings, "background_work_in_worker", True))
+
+
+async def say_worker_holds_it() -> None:
+    """Renew :data:`HEARTBEAT_KEY` once. Never raises: an unreadable Redis leaves the web processes in charge."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        await client.set(HEARTBEAT_KEY, f"{time.time():.0f}", ex=HEARTBEAT_TTL_SECONDS)
+    except Exception as exc:
+        logger.debug("Background work heartbeat not written: %s", format_exception_message(exc))
+
+
+async def stop_holding_it() -> None:
+    """At the worker's stop: hand the work back at once rather than after the TTL. Never raises."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        await client.delete(HEARTBEAT_KEY)
+    except Exception as exc:
+        logger.debug("Background work heartbeat not cleared: %s", format_exception_message(exc))
+
+
+async def worker_holds_it() -> bool:
+    """Whether a live worker holds the background work now; False when Redis cannot be read."""
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        return bool(await client.exists(HEARTBEAT_KEY))
+    except Exception as exc:
+        logger.debug("Background work heartbeat not read: %s", format_exception_message(exc))
+        return False
+
+
+async def web_runs_background_work() -> bool:
+    """Whether a web process runs the CTEM passes and the scheduled syncs now: not while a worker holds them."""
+    if not in_worker_enabled():
+        return True
+    return not await worker_holds_it()
+
+
+async def _heartbeat_loop() -> None:
+    while True:
+        await say_worker_holds_it()
+        await asyncio.sleep(HEARTBEAT_EVERY_SECONDS)
+
+
+async def run_due_syncs_once() -> int:
+    """The due organization syncs, in a session of their own; how many ran. Never raises."""
+    from app.core.database import async_session
+    from app.services.organization_context_sync import run_due_syncs
+
+    try:
+        async with async_session() as db:
+            return await run_due_syncs(db)
+    except Exception as exc:
+        logger.error("Organization sync scheduler error: %s", format_exception_message(exc), exc_info=True)
+        return 0
+
+
+async def _sync_loop() -> None:
+    while True:
+        synced = await run_due_syncs_once()
+        if synced:
+            logger.info("Organization context: %d scheduled sync(s) ran in the worker", synced)
+        await asyncio.sleep(SYNC_LOOP_SECONDS)
+
+
+async def run_worker_loops() -> None:
+    """The worker's background work: the heartbeat, the CTEM passes' loop and the due syncs' loop.
+
+    The heartbeat is written before either loop starts, so a web process stops taking the work at
+    its next cycle. Cancelled at the worker's stop, which clears the heartbeat.
+    """
+    from app.services.ctem_background_passes import run_loop as run_ctem_passes
+
+    await say_worker_holds_it()
+    logger.info("Background work (CTEM passes, scheduled organization syncs) runs in this worker")
+    tasks = [
+        asyncio.create_task(_heartbeat_loop(), name="background-work-heartbeat"),
+        asyncio.create_task(run_ctem_passes(role="worker"), name="ctem-background-passes"),
+        asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
+    ]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await stop_holding_it()
