@@ -38,6 +38,7 @@ from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import (
@@ -1603,11 +1604,16 @@ async def _write_things(
         db, organization_id, things, known, profile_version=await imported_version(db, organization_id)
     )
     by_ref = {s.ref: r for s, r in zip(sources, records, strict=True)}
+    pointed: list[dict[str, Any]] = []
     for ref, asset_id in held.items():
         record = by_ref.get(ref)
         if record is not None:
-            record.asset_id = asset_id
-    await db.flush()
+            pointed.append({"id": record.id, "asset_id": asset_id})
+            # Kept in step without being dirtied (#4191): the next flush's listeners never walk
+            # every record of the organization again.
+            set_committed_value(record, "asset_id", asset_id)
+    for start in range(0, len(pointed), store.WRITE_CHUNK):
+        await db.execute(update(OrganizationAssetRecord), pointed[start : start + store.WRITE_CHUNK])
     return set(held.values())
 
 
