@@ -26,8 +26,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * and the steps live on the run page.
  */
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { useRouteClick } from "@/hooks/useRouteClick";
+import { controlRouteClick, useRouteClick, type RouteClickHandlers } from "@/hooks/useRouteClick";
 import { Bot, GitBranch, Hash, Reply, Trash2, Workflow, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -178,17 +177,14 @@ function useFormatTime() {
 }
 
 /** The title button: the hover card's trigger, a click opens the run. */
-function RowTitle({ title, facts, onOpen }: { title: string; facts: OpsFact[]; onOpen: () => void }) {
+function RowTitle({ title, facts, route }: { title: string; facts: OpsFact[]; route: RouteClickHandlers }) {
   return (
     <OpsHoverCard title={title} facts={facts}>
       <button
         type="button"
         className="min-w-[4rem] shrink truncate text-left font-medium hover:text-accent focus-visible:outline-none focus-visible:underline"
         data-testid="execution-title"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpen();
-        }}
+        {...controlRouteClick(route)}
       >
         {title}
       </button>
@@ -197,7 +193,7 @@ function RowTitle({ title, facts, onOpen }: { title: string; facts: OpsFact[]; o
 }
 
 /** The run id token and the "+N" token, the meta column's second line. */
-function RunIdLine({ id, hidden, title, facts, onOpen }: { id: string; hidden: number; title: string; facts: OpsFact[]; onOpen: () => void }) {
+function RunIdLine({ id, hidden, title, facts, route }: { id: string; hidden: number; title: string; facts: OpsFact[]; route: RouteClickHandlers }) {
   const { t_i18n } = useFormatter();
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -212,7 +208,7 @@ function RunIdLine({ id, hidden, title, facts, onOpen }: { id: string; hidden: n
       >
         {id.slice(0, 8)}
       </OpsToken>
-      <OpsMoreToken count={hidden} title={title} facts={facts} onOpen={onOpen} testId="execution-more" />
+      <OpsMoreToken count={hidden} title={title} facts={facts} route={route} testId="execution-more" />
     </span>
   );
 }
@@ -245,7 +241,6 @@ export function AssignmentExecutionRow({
   approveFailed: boolean;
 }) {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
   const { isAdmin } = useAuth();
   const formatTime = useFormatTime();
   const { isHitlPending } = runPauseState(run);
@@ -260,8 +255,8 @@ export function AssignmentExecutionRow({
   const hiddenFacts = Math.max(0, facts.length - 3 - (line && line.tone !== "warning" ? 1 : 0));
   const canDelete = !run.is_company_managed || isAdmin;
   const href = `/operations/executions/${run.id}`;
-  const open = () => navigate(href);
   const routeClick = useRouteClick();
+  const rowRoute = routeClick(href);
   const answerPanelId = `execution-answer-${run.id}`;
 
   return (
@@ -275,7 +270,7 @@ export function AssignmentExecutionRow({
         isHitlPending && "border-feedback-warning-primary/30",
         selected && "border-elevation-default bg-elevation-highlight/[0.04]",
       )}
-      {...routeClick(href)}
+      {...rowRoute}
     >
       <CardContent className="p-0">
         <div className={cn(OPS_ROW_HEIGHT, "px-4 py-2.5")} data-testid="execution-line">
@@ -298,7 +293,7 @@ export function AssignmentExecutionRow({
             main={
               <>
                 <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
-                  <RowTitle title={title} facts={facts} onOpen={open} />
+                  <RowTitle title={title} facts={facts} route={rowRoute} />
                   <span className="flex shrink-0 items-center">
                     <Badge variant={cfg.badge} className="content-compact" data-testid="execution-status">
                       {t_i18n(cfg.label)}
@@ -333,7 +328,7 @@ export function AssignmentExecutionRow({
             meta={
               <>
                 <OpsToken icon={Bot} full={run.agent_name} testId="execution-agent">{run.agent_name}</OpsToken>
-                <RunIdLine id={run.id} hidden={hiddenFacts} title={title} facts={facts} onOpen={open} />
+                <RunIdLine id={run.id} hidden={hiddenFacts} title={title} facts={facts} route={rowRoute} />
               </>
             }
             updated={<OpsUpdated at={run.completed_at ?? run.started_at ?? run.created_at} testId="execution-updated" />}
@@ -372,7 +367,6 @@ export function AssignmentExecutionRow({
 
 export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; typeBadge: boolean }) {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
   const formatTime = useFormatTime();
   const cfg = flowStatusConfig(run.status);
   const StatusIcon = cfg.icon;
@@ -383,8 +377,8 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
   // The row shows the status, the trigger, the line and the run id; "+N" counts the rest.
   const hiddenFacts = Math.max(0, facts.length - 3 - (run.error || summary ? 1 : 0));
   const href = `/flows/library/${run.flow_id}?run=${run.id}`;
-  const open = () => navigate(href);
   const routeClick = useRouteClick();
+  const rowRoute = routeClick(href);
   const trigger = t_i18n(run.trigger_type.replace("_", " "));
 
   return (
@@ -396,7 +390,7 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
         "group cursor-pointer overflow-hidden transition-all hover:bg-elevation-hover",
         run.status === "failed" && "border-feedback-error-primary/30",
       )}
-      {...routeClick(href)}
+      {...rowRoute}
     >
       <CardContent className="p-0">
         <div className={cn(OPS_ROW_HEIGHT, "px-4 py-2.5")} data-testid="execution-line">
@@ -414,7 +408,7 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
             main={
               <>
                 <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
-                  <RowTitle title={title} facts={facts} onOpen={open} />
+                  <RowTitle title={title} facts={facts} route={rowRoute} />
                   <span className="flex shrink-0 items-center">
                     <Badge variant={cfg.badge} className="content-compact" data-testid="execution-status">
                       {t_i18n(FLOW_RUN_STATUS_LABELS[run.status])}
@@ -441,7 +435,7 @@ export function FlowExecutionRow({ run, typeBadge }: { run: FlowRunSummary; type
             meta={
               <>
                 <OpsToken icon={Zap} full={trigger} testId="execution-trigger">{trigger}</OpsToken>
-                <RunIdLine id={run.id} hidden={hiddenFacts} title={title} facts={facts} onOpen={open} />
+                <RunIdLine id={run.id} hidden={hiddenFacts} title={title} facts={facts} route={rowRoute} />
               </>
             }
             updated={<OpsUpdated at={run.completed_at ?? run.started_at ?? run.created_at} testId="execution-updated" />}

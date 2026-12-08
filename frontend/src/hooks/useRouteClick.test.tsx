@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { useRouteClick } from "@/hooks/useRouteClick";
+import { controlRouteClick, useRouteClick } from "@/hooks/useRouteClick";
 import { endsTextSelection, opensInNewTab } from "@/lib/route-click";
 import { renderWithProviders } from "@/testing/providers";
 
@@ -97,13 +97,34 @@ describe("a routed DataTable row (#4319)", () => {
   });
 });
 
-function Card({ href }: { href: string }) {
+function Card({ href, onCopy = () => undefined }: { href: string; onCopy?: () => void }) {
   const routeClick = useRouteClick();
+  const route = routeClick(href);
   return (
-    <div data-testid="card" {...routeClick(href)}>
+    <div data-testid="card" {...route}>
       <span>Body</span>
       <a href="/elsewhere">Inner link</a>
+      <button type="button" {...controlRouteClick(route)}>
+        Title
+      </button>
+      <button type="button" onClick={(event) => { event.stopPropagation(); onCopy(); }}>
+        Copy
+      </button>
+      <button type="button" role="checkbox" aria-checked={false}>
+        Select
+      </button>
     </div>
+  );
+}
+
+function renderCard(onCopy?: () => void) {
+  return render(
+    <MemoryRouter initialEntries={["/grid"]}>
+      <Routes>
+        <Route path="/grid" element={<Card href="/flows/1" onCopy={onCopy} />} />
+        <Route path="/flows/:id" element={<p>Flow page</p>} />
+      </Routes>
+    </MemoryRouter>,
   );
 }
 
@@ -124,5 +145,53 @@ describe("useRouteClick on a card (#4319)", () => {
     expect(open).toHaveBeenCalledWith("/flows/1", "_blank", "noopener");
     fireEvent.click(screen.getByText("Body"));
     expect(screen.getByText("Flow page")).toBeTruthy();
+  });
+
+  it.each([
+    ["Ctrl", { ctrlKey: true }],
+    ["Cmd", { metaKey: true }],
+  ])("opens a new tab on %s+click on a title control that opens the row, and keeps the list", (_label, modifiers) => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderCard();
+    fireEvent.click(screen.getByText("Title"), modifiers);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith("/flows/1", "_blank", "noopener");
+    expect(screen.getByTestId("card")).toBeTruthy();
+  });
+
+  it("opens a new tab once on a middle click on the title control", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderCard();
+    fireEvent(screen.getByText("Title"), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates in the app on a plain click on the title control", () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    renderCard();
+    fireEvent.click(screen.getByText("Title"));
+    expect(screen.getByText("Flow page")).toBeTruthy();
+  });
+
+  it.each(["Copy", "Select"])("never opens the row on a middle click on the inner %s control", (name) => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    renderCard();
+    fireEvent(screen.getByText(name), new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("controlRouteClick without a route", () => {
+  it("runs the fallback on a plain click and never opens a tab", () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const fallback = vi.fn();
+    render(
+      <button type="button" {...controlRouteClick(undefined, fallback)}>
+        Details
+      </button>,
+    );
+    fireEvent.click(screen.getByText("Details"), { ctrlKey: true });
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
   });
 });
