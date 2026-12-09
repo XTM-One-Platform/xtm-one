@@ -986,6 +986,7 @@ async def _build_run_response(
         "trial_index": run.trial_index or 0,
         "placebo_target": run.placebo_target,
         "placebo_comparison_id": str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
+        "launch_id": str(run.launch_id) if run.launch_id else None,
     }
 
 
@@ -1221,6 +1222,9 @@ async def _build_evaluation_export_bundle(
                 if run.completed_at
                 else None,
                 "created_at": run.created_at.isoformat(),
+                # Which runs were launched together; null on a run
+                # stored before launches were recorded.
+                "launch_id": str(run.launch_id) if run.launch_id else None,
             }
         )
         run_result_files.append(
@@ -1773,6 +1777,7 @@ async def search_runs(
                 arm=run.arm or "real",
                 placebo_target=run.placebo_target,
                 placebo_comparison_id=str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
+                launch_id=str(run.launch_id) if run.launch_id else None,
             ).model_dump()
         )
     return {"runs": items, "count": len(items)}
@@ -2613,6 +2618,8 @@ async def replay_run(
         agent_config_versions=original.agent_config_versions,
         skill_versions=original.skill_versions,
         pinned_dataset_versions=original.pinned_dataset_versions,
+        # A replay is a launch of its own.
+        launch_id=uuid.uuid4(),
     )
     db.add(new_run)
     await db.flush()
@@ -3978,6 +3985,10 @@ async def import_evaluation(
                 )
             )
 
+        # Each source launch becomes one launch of this import: its
+        # runs stay together, under an id of their own here. A run without one
+        # (an older package) stays without one, grouped by its minute.
+        imported_launch_ids: dict[str, uuid.UUID] = {}
         for run_index, (run_bundle, result_items) in enumerate(
             zip(run_definitions, run_results, strict=True)
         ):
@@ -4037,6 +4048,11 @@ async def import_evaluation(
                 completed_at=_parse_optional_datetime(run_bundle.completed_at),
                 created_at=_parse_optional_datetime(run_bundle.created_at)
                 or datetime.now(UTC),
+                launch_id=(
+                    imported_launch_ids.setdefault(run_bundle.launch_id, uuid.uuid4())
+                    if run_bundle.launch_id
+                    else None
+                ),
             )
             db.add(run)
             await db.flush()
@@ -5615,6 +5631,9 @@ async def trigger_evaluation_from_runs(
     # not a fresh pin: re-pinning would score a changed dataset
     # differently from the baseline it re-runs, and diverge from
     # ``replay_run``, which copies the pin too.
+
+    # One request is one launch.
+    launch_id = uuid.uuid4()
     for run_id in run_ids:
         baseline = baseline_by_id[run_id]
         run = EvaluationRun(
@@ -5633,6 +5652,7 @@ async def trigger_evaluation_from_runs(
             agent_config_versions=baseline.agent_config_versions,
             skill_versions=baseline.skill_versions,
             pinned_dataset_versions=baseline.pinned_dataset_versions,
+            launch_id=launch_id,
         )
         db.add(run)
         runs.append(run)

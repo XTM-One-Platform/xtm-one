@@ -1057,6 +1057,8 @@ async def test_a_run_built_from_a_page_answer_asks_nothing_itself(monkeypatch):
         trial_index=0,
         placebo_target=None,
         placebo_comparison_id=None,
+        # Created before runs recorded their launch.
+        launch_id=None,
     )
     response = await evaluations_api._build_run_response(
         _Db(), run, missing_snapshots=[], held_reasons={eid: "ai_disabled"}

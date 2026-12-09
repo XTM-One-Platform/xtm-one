@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 import app.models  # noqa: F401 - register model metadata
 from app.api.v1 import evaluations as evaluations_api
-from app.api.v1.schemas.evaluation import TriggerEvaluationFromRunsRequest
+from app.api.v1.schemas.evaluation import RunSearchRequest, TriggerEvaluationFromRunsRequest
 from app.models.agent import Agent
 from app.models.evaluation import Evaluation, EvaluationAgent, EvaluationRun
 from app.models.orchestration import OrchestrationExecution
@@ -428,6 +428,74 @@ async def test_the_run_button_reads_the_owners_providers_once(monkeypatch):
 
         assert sorted(r["model_id"] for r in created) == ["model-a", "model-b"]
         assert len(reads) == 1
+    finally:
+        await cleanup()
+
+
+# ── Launches ──────────────────────────────────────────────────────────────────
+
+
+async def test_two_launches_in_one_minute_are_two_launches():
+    """Every run one launch creates shares its launch id, the schedule's and the Run
+    button's alike, and two launches never share one, whatever minute they fall in."""
+    from app.api.v1.schemas.evaluation import TriggerEvaluationRequest
+
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin, _agent, evaluation = await _scheduled(s, model_ids=("model-a", "model-b"))
+            await s.commit()
+            assert await autonomous._process_scheduled_evaluations(s) == 1
+            for _click in range(2):
+                await evaluations_api.trigger_evaluation(
+                    evaluation_id=str(evaluation.id),
+                    body=TriggerEvaluationRequest(model_ids=["model-a", "model-b"]),
+                    user=admin,
+                    db=s,
+                )
+
+        launches: dict[uuid.UUID | None, list[str]] = {}
+        for run in await _runs(sm, evaluation.id):
+            launches.setdefault(run.launch_id, []).append(run.trigger_reason)
+        assert None not in launches
+        assert sorted(sorted(reasons) for reasons in launches.values()) == [
+            ["manual", "manual"],
+            ["manual", "manual"],
+            ["schedule", "schedule"],
+        ]
+        # The run search serves each run's launch too.
+        async with sm() as s:
+            found = await evaluations_api.search_runs(
+                RunSearchRequest(evaluation_id=str(evaluation.id)), user=admin, db=s
+            )
+        served = {item["id"]: item["launch_id"] for item in found["runs"]}
+        assert served == {str(run.id): str(run.launch_id) for run in await _runs(sm, evaluation.id)}
+    finally:
+        await cleanup()
+
+
+async def test_a_replay_is_a_launch_of_its_own_and_a_bulk_rerun_one_launch():
+    sm, cleanup = await _make_db_full()
+    try:
+        async with sm() as s:
+            admin, agent, evaluation = await _scheduled(s, model_ids=("model-a", "model-b"))
+            baselines = [await _completed_run(s, evaluation, agent, model) for model in ("model-a", "model-b")]
+            baseline_ids = {run.id for run in baselines}
+            await evaluations_api.replay_run(run_id=str(baselines[0].id), user=admin, db=s)
+            await evaluations_api.trigger_evaluation_from_runs(
+                evaluation_id=str(evaluation.id),
+                body=TriggerEvaluationFromRunsRequest(run_ids=[str(run.id) for run in baselines]),
+                user=admin,
+                db=s,
+            )
+
+        created = [run for run in await _runs(sm, evaluation.id) if run.id not in baseline_ids]
+        replayed = [run for run in created if run.model_id == "model-a"]
+        launches = {run.launch_id for run in created}
+        # The replay, then the bulk re-run's two runs.
+        assert len(created) == 3 and None not in launches
+        assert len(launches) == 2
+        assert replayed[0].launch_id != replayed[1].launch_id
     finally:
         await cleanup()
 

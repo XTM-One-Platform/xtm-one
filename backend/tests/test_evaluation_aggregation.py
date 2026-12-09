@@ -4975,8 +4975,9 @@ async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(mon
 
 
 def test_the_cost_summary_adds_up_the_finished_runs_and_reads_the_last_two_finished_batches():
-    """A batch is the Activity tab's (same minute, same reason); one with a run still
-    going is skipped, its cost partial, and a running run adds nothing to the total."""
+    """Runs recorded before launches were tracked batch as the Activity tab lists them
+    (same minute, same reason); a batch with a run still going is skipped, its cost
+    partial, and a running run adds nothing to the total."""
     from app.services.evaluation.aggregation import CostRun, RunLlmCost, summarize_evaluation_costs
 
     t0 = datetime(2026, 12, 1, 9, 0, 5, tzinfo=UTC)
@@ -5008,6 +5009,38 @@ def test_the_cost_summary_adds_up_the_finished_runs_and_reads_the_last_two_finis
     # The scheduled run started in the same minute but for another reason: its own batch.
     assert (summary.previous_batch.trigger_reason, summary.previous_batch.runs) == ("manual", 2)
     assert summary.previous_batch.cost == RunLlmCost(1.0, 2, 3)
+
+
+def test_the_cost_summary_batches_runs_by_launch_not_by_the_minute():
+    """Two launches started in the same minute are two batches; one launch whose runs
+    straddle a minute is one; an older placebo comparison's runs are one batch."""
+    from app.services.evaluation.aggregation import CostRun, RunLlmCost, summarize_evaluation_costs
+
+    t0 = datetime(2026, 12, 1, 9, 0, 50, tzinfo=UTC)
+    first, second, comparison = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    def run(seconds: float, *, launch_id=None, placebo_comparison_id=None) -> CostRun:
+        return CostRun(
+            uuid.uuid4(),
+            t0 + timedelta(seconds=seconds),
+            "manual",
+            "completed",
+            launch_id=launch_id,
+            placebo_comparison_id=placebo_comparison_id,
+        )
+
+    older = [run(-3600, placebo_comparison_id=comparison), run(-3540, placebo_comparison_id=comparison)]
+    straddling = [run(0, launch_id=first), run(20, launch_id=first)]
+    same_minute = run(5, launch_id=second)
+    costs = {r.id: RunLlmCost(1.0, 1, 1) for r in [*older, *straddling, same_minute]}
+
+    summary = summarize_evaluation_costs([*older, *straddling, same_minute], costs)
+
+    assert summary.last_batch is not None and summary.previous_batch is not None
+    assert (summary.last_batch.started_at, summary.last_batch.runs) == (straddling[0].created_at, 2)
+    assert (summary.previous_batch.started_at, summary.previous_batch.runs) == (same_minute.created_at, 1)
+    older_only = summarize_evaluation_costs(older, costs)
+    assert older_only.last_batch is not None and older_only.last_batch.runs == 2
 
 
 @pytest.mark.integration

@@ -456,12 +456,15 @@ FINISHED_RUN_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 @dataclass(frozen=True)
 class CostRun:
-    """What the cost summary reads of a run: when and why it started, and where it is."""
+    """What the cost summary reads of a run: when and why it started, the launch that
+    created it, and where it is."""
 
     id: uuid.UUID
     created_at: datetime
     trigger_reason: str
     status: str
+    launch_id: uuid.UUID | None = None
+    placebo_comparison_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -498,9 +501,15 @@ def add_up_costs(costs: Collection[RunLlmCost]) -> RunLlmCost:
     )
 
 
-def batch_key(run: CostRun) -> tuple[datetime, str]:
-    """The Activity tab's grouping: runs started in the same minute for the same reason."""
-    return run.created_at.replace(second=0, microsecond=0), run.trigger_reason
+def batch_key(run: CostRun) -> str:
+    """The Activity tab's grouping (``launchKey`` in the frontend): the launch that created
+    the run; for a run recorded before launches were, its placebo comparison, else the
+    minute it started in and its reason."""
+    if run.launch_id is not None:
+        return f"launch:{run.launch_id}"
+    if run.placebo_comparison_id is not None:
+        return f"comparison:{run.placebo_comparison_id}"
+    return f"minute:{run.created_at.replace(second=0, microsecond=0).isoformat()}|{run.trigger_reason}"
 
 
 def summarize_evaluation_costs(
@@ -511,19 +520,19 @@ def summarize_evaluation_costs(
     against a finished one its trend would always fall."""
     finished = [run for run in runs if run.status in FINISHED_RUN_STATUSES]
     total = add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in finished])
-    batches: dict[tuple[datetime, str], list[CostRun]] = {}
+    batches: dict[str, list[CostRun]] = {}
     for run in runs:
         batches.setdefault(batch_key(run), []).append(run)
     closed = [
         BatchLlmCost(
             started_at=min(run.created_at for run in members),
-            trigger_reason=key[1],
+            trigger_reason=min(members, key=lambda run: run.created_at).trigger_reason,
             runs=len(members),
             cost=add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in members]),
         )
         # Newest first by each batch's latest run, the order the Activity tab lists them in.
-        for key, members in sorted(
-            batches.items(), key=lambda item: max(run.created_at for run in item[1]), reverse=True
+        for members in sorted(
+            batches.values(), key=lambda members: max(run.created_at for run in members), reverse=True
         )
         if all(run.status in FINISHED_RUN_STATUSES for run in members)
     ]
@@ -548,6 +557,8 @@ async def evaluation_llm_cost(db: AsyncSession, evaluation_id: uuid.UUID) -> Eva
             EvaluationRun.created_at,
             EvaluationRun.trigger_reason,
             EvaluationRun.status,
+            EvaluationRun.launch_id,
+            EvaluationRun.placebo_comparison_id,
         ).where(EvaluationRun.evaluation_id == evaluation_id)
     )
     runs = [CostRun(*row) for row in rows.all()]

@@ -370,6 +370,8 @@ async def compare_evaluations(
             "model_id": run.model_id, "is_default_model": bool(run.is_default_model),
             "created_at": run.created_at.isoformat() if run.created_at else None,
             "trigger_reason": run.trigger_reason,
+            "launch_id": str(run.launch_id) if run.launch_id else None,
+            "placebo_comparison_id": str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
             "metric_suite_version": run.metric_suite_version, "execution_mode": run.execution_mode,
             "quality_score": run.quality_score, "completed_entries": run.completed_entries,
             "total_entries": run.total_entries,

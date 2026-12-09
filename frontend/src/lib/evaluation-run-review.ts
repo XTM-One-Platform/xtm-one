@@ -22,7 +22,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import type { ComparedCell, ComparedRun, EvaluationComparison } from "@/types";
 import { EXPECTED, NONE, compareEntity, nearKind, type NearKind, type ReviewModel } from "./evaluation-bundle-review.ts";
 import { pooled } from "./evaluation-compare.ts";
-import { configKey } from "./evaluation-leaderboard.ts";
+import { configKey, launchKey } from "./evaluation-leaderboard.ts";
 
 export const BUNDLE_F1 = "stix.bundle_f1";
 export const ENTITY_F1 = "stix.entity_prf";
@@ -254,10 +254,9 @@ export function presets(runs: readonly ComparedRun[], run: ComparedRun, figure: 
       break;
     }
   }
-  // The best other configuration launched with the latest run (same minute, same trigger).
-  const launch = (r: ComparedRun) => `${(r.created_at ?? "").slice(0, 16)}|${r.trigger_reason ?? ""}`;
+  // The best other configuration launched with the latest run (`launchKey`).
   const best = runs
-    .filter((r) => r.id !== latest.id && configKey(r) !== configKey(latest) && launch(r) === launch(latest))
+    .filter((r) => r.id !== latest.id && configKey(r) !== configKey(latest) && launchKey(r) === launchKey(latest))
     .map((r) => ({ r, v: figure(r.id) }))
     .filter((x): x is { r: ComparedRun; v: number } => x.v != null)
     .sort((a, b) => b.v - a.v)[0];
