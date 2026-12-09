@@ -3062,27 +3062,112 @@ async def _read_opencti_by_name(
     return nodes, remediations
 
 
+#: How long a viewer's OpenCTI lookup of the signal CVEs answers the next view builds of this worker
+#: (#4152), as fresh as :data:`OPENCTI_READ_TTL_SECONDS` keeps the OpenCTI issues read.
+_SIGNAL_CVE_MEMO_SECONDS = float(OPENCTI_READ_TTL_SECONDS)
+#: Seconds past :data:`_SIGNAL_CVE_MEMO_SECONDS` the held lookup still answers while it is read again
+#: in the background (#4152). On ctem.one (build 8159f94, 1,941 members) the signals step was the
+#: slowest of a warm view build, 2.3 s after the products answered: its CVE lookup resolved the
+#: viewer's OpenCTI credentials and read the Vulnerabilities and their remediations at every build.
+#: A change in OpenCTI reaches the case view within 900 s, as the OpenCTI issues read served stale.
+_SIGNAL_CVE_STALE_SECONDS = float(OPENCTI_READ_STALE_SECONDS) - _SIGNAL_CVE_MEMO_SECONDS
+_SIGNAL_CVE_MEMO_MAX = 64
+SignalCveLookup = tuple[list[dict[str, Any]], list[dict[str, Any]]]
+_signal_cve_memo: dict[tuple[str, str, str], tuple[float, SignalCveLookup]] = {}
+#: The background lookup of each stale key on this worker, one at a time.
+_SIGNAL_CVE_REFRESHES: dict[tuple[str, str, str], asyncio.Task[None]] = {}
+
+
+def signal_cve_key(user_id: str, base_url: str, wanted: list[str]) -> tuple[str, str, str]:
+    """The memo key of one viewer's lookup of *wanted* on one OpenCTI (pure, #4152)."""
+    digest = hashlib.sha256("\n".join(sorted(c.upper() for c in wanted)).encode()).hexdigest()
+    return str(user_id), base_url, digest
+
+
+def _hold_signal_cves(key: tuple[str, str, str], at: float, found: SignalCveLookup | None) -> None:
+    """Keep *found* for *key* read at *at*; a lookup OpenCTI failed is never kept."""
+    if found is None:
+        return
+    if key not in _signal_cve_memo and len(_signal_cve_memo) >= _SIGNAL_CVE_MEMO_MAX:
+        _signal_cve_memo.clear()
+    _signal_cve_memo[key] = (at, found)
+
+
+async def _lookup_signal_cves(base_url: str, headers: dict[str, str], wanted: list[str]) -> SignalCveLookup | None:
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            return await _read_opencti_by_name(client, base_url, attach_probe(headers, base_url), wanted)
+    except Exception as exc:
+        logger.warning("CTEM cases: OpenCTI signal CVE lookup failed: %s", format_exception_message(exc))
+        return None
+
+
+def _refresh_signal_cves_later(key: tuple[str, str, str], user_id: str, wanted: list[str]) -> asyncio.Task[None]:
+    """Look *wanted* up again in the background with the viewer's credentials, once per key on this
+    worker (#4152); the held lookup answers meanwhile and stays when the new one fails."""
+    running = _SIGNAL_CVE_REFRESHES.get(key)
+    if running is not None:
+        return running
+
+    async def refresh() -> None:
+        try:
+            async with _open_session() as db:
+                cred = await _viewer_creds(db, user_id, "opencti")
+        except Exception:
+            logger.info("CTEM cases: signal CVE lookup refresh failed", exc_info=True)
+            return
+        if cred is None or cred[0] != key[1]:
+            return  # lost access or another OpenCTI: the held lookup leaves at the end of its window
+        _hold_signal_cves(key, time.monotonic(), await _lookup_signal_cves(cred[0], cred[1], wanted))
+
+    task = asyncio.create_task(refresh(), name="ctem-signal-cves-refresh")
+    _SIGNAL_CVE_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _SIGNAL_CVE_REFRESHES.pop(key, None))
+    return task
+
+
 async def _enrich_signals(
     db: AsyncSession, user_id: str, issues: list[rules.SourceIssue], cves: dict[str, list[str]]
 ) -> list[rules.SourceIssue]:
-    """*issues* enriched from OpenCTI with the viewer's own credentials (#2041); unchanged when it cannot answer."""
+    """*issues* enriched from OpenCTI with the viewer's own credentials (#2041); unchanged when it cannot answer.
+
+    The credentials are the viewer's held ones and the lookup is reused for
+    :data:`_SIGNAL_CVE_MEMO_SECONDS`, then served up to :data:`_SIGNAL_CVE_STALE_SECONDS` more while
+    read again in the background (#4152).
+    """
     wanted = list(dict.fromkeys(c for i in issues for c in cves.get(i.member_id) or ()))[:SIGNAL_CVE_CAP]
     if not wanted:
         return issues
+    started = time.perf_counter()
     try:
-        cred = await _user_creds(db, user_id, "opencti")
+        cred = await _viewer_creds(db, user_id, "opencti")
     except Exception as exc:  # unreadable credentials: the facts stay unknown, the members stay
         logger.info("CTEM cases: OpenCTI access unreadable for %s: %s", user_id, format_exception_message(exc))
         return enrich_signal_issues(issues, cves, [])
     if cred is None:
         return enrich_signal_issues(issues, cves, [])
     base_url, headers = cred
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            found = await _read_opencti_by_name(client, base_url, attach_probe(headers, base_url), wanted)
-    except Exception as exc:
-        logger.warning("CTEM cases: OpenCTI signal CVE lookup failed: %s", format_exception_message(exc))
-        found = None
+    key = signal_cve_key(user_id, base_url, wanted)
+    now = time.monotonic()
+    held = _signal_cve_memo.get(key)
+    mode = "read"
+    if held is not None and now - held[0] < _SIGNAL_CVE_MEMO_SECONDS + _SIGNAL_CVE_STALE_SECONDS:
+        mode = "cached"
+        if now - held[0] >= _SIGNAL_CVE_MEMO_SECONDS:
+            mode = "stale"
+            _refresh_signal_cves_later(key, user_id, wanted)
+        found: SignalCveLookup | None = held[1]
+    else:
+        # The caller runs no statement after this: hand the connection back before the network (#2232).
+        await release_before_network(db)
+        found = await _lookup_signal_cves(base_url, headers, wanted)
+        _hold_signal_cves(key, now, found)
+    logger.info(
+        "CTEM cases: signal CVE lookup of %d CVEs %s in %d ms",
+        len(wanted),
+        mode,
+        round((time.perf_counter() - started) * 1000),
+    )
     vulns, remediations = found or ([], [])
     return enrich_signal_issues(issues, cves, vulns, remediations)
 
