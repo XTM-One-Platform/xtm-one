@@ -27,8 +27,12 @@ The platform now folds them, whatever writes them:
 
 * :func:`case_of_key`: the case a key names, directly (``work_item_ctem_case.case_id_of``),
   through the item a ``past_due`` card is about, or through a UUID of the key that is a case.
-* :func:`fold_into_open_decision` (``create_work_item``): a ``needs_human`` item that is not a
-  ``ctem:`` gate, on a case that already has an open decision for the same person, is never
+* :func:`waits_for_a_person` / :func:`unowned_dated_clause`: the one definition of a card that
+  waits for a person, shared by the fold, the repair and ``work_item._waits_for_person_clause``
+  (#4424): a ``needs_human`` card, or an open card with no owner agent and a ``due_at`` (it joins
+  the person's queue once due).
+* :func:`fold_into_open_decision` (``create_work_item``): a card that waits for a person and is
+  not a ``ctem:`` gate, on a case that already has an open decision for the same person, is never
   created; its text lands as a note on that decision and the decision is answered with
   ``folded_into``. The ``ctem:`` gates are the case's own decisions: their grouping (#2451)
   decides them, never this fold.
@@ -66,7 +70,8 @@ PAST_DUE_NOTED_KEY = "_case_loop_past_due_noted"
 #: Payload key of a pre-#4326 SLA-framed decision whose framing was noted as indicative.
 SLA_FRAMING_NOTED_KEY = "_sla_framing_noted"
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4388"
+#: 4424: the unowned dated cards join the selection.
+UPGRADE_REPAIR_VERSION = "4424"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:case-decision-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-case-decision-fold"
@@ -110,6 +115,42 @@ def uuids_in_key(key: object) -> list[uuid.UUID]:
 def is_ctem_gate(key: object) -> bool:
     """Whether *key* is a CTEM gate key (the case's own decision, never folded)."""
     return isinstance(key, str) and key.startswith(CTEM_GATE_PREFIX)
+
+
+def unowned_dated_clause(now: datetime | None = None) -> Any:
+    """SQL: an open card no owner agent acts on, with a due date (#4424).
+
+    Nobody but its person can act on it, so it waits for that person once due: with *now*, the
+    cards already past due (``work_item._waits_for_person_clause``); without, every such card,
+    due or not yet (the fold and the boot repair, which act before the due date).
+    """
+    from sqlalchemy import and_
+
+    from app.models.work_item import WorkItem
+
+    due = WorkItem.due_at.isnot(None) if now is None else WorkItem.due_at < now
+    return and_(WorkItem.owner_agent_id.is_(None), WorkItem.status == "open", due)
+
+
+def waits_for_a_person_clause() -> Any:
+    """SQL twin of :func:`waits_for_a_person`: ``needs_human``, or :func:`unowned_dated_clause`."""
+    from sqlalchemy import or_
+
+    from app.models.work_item import WorkItem
+
+    return or_(WorkItem.needs_human.is_(True), unowned_dated_clause())
+
+
+def waits_for_a_person(*, needs_human: object, owner_agent_id: object, status: object, due_at: object) -> bool:
+    """Whether a card waits (or will wait, once due) for its person (#4424).
+
+    The two branches of ``work_item._waits_for_person_clause``: a ``needs_human`` card, or an
+    ``open`` card with no owner agent and a ``due_at``. An agent-owned card without
+    ``needs_human`` is its agent's work, never folded.
+    """
+    if needs_human:
+        return True
+    return owner_agent_id is None and status == "open" and due_at is not None
 
 
 def person_of(item: Any) -> uuid.UUID | None:
@@ -222,9 +263,9 @@ async def fold_into_open_decision(
     person: uuid.UUID | None,
     now: datetime,
 ) -> Fold | None:
-    """Fold a new ``needs_human`` card into the open decision of its case, ``None`` to create it.
+    """Fold a new card that waits for a person into the open decision of its case, ``None`` to create it.
 
-    Only a card that is not a ``ctem:`` gate, on an open case that already has an open decision
+    The caller checks :func:`waits_for_a_person`. Only a card that is not a ``ctem:`` gate, on an open case that already has an open decision
     for *person*. The decision gets the note in the caller's transaction; the caller commits.
     A card re-filed under a key already folded into the decision leaves no second note.
     """
@@ -374,8 +415,9 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
 
     * ``past_due``: an open fleet health ``past_due`` card whose item waits on an open decision
       of its case alone is cancelled, the decision noted.
-    * ``folded``: an open ``needs_human`` card that is not a ``ctem:`` gate, on an open case with
-      an open decision for the same person, is cancelled, its text noted on the decision.
+    * ``folded``: an open card that waits for a person (:func:`waits_for_a_person_clause`:
+      ``needs_human``, or unowned with a due date, #4424) and is not a ``ctem:`` gate, on an open
+      case with an open decision for the same person, is cancelled, its text noted on the decision.
     * ``sla_ticket``: an open SLA-framed ``ctem:remediation:<case>`` decision on a case already
       ``remediating`` with a ticket in flight is cancelled, the ticket named.
     * ``sla_noted``: the same decision on a case still ``waiting_decision`` is kept and noted:
@@ -394,7 +436,7 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
             await db.execute(
                 select(WorkItem).where(
                     WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
-                    WorkItem.needs_human.is_(True),
+                    waits_for_a_person_clause(),
                     WorkItem.correlation_key.isnot(None),
                 )
             )
@@ -434,7 +476,7 @@ async def repair_case_decisions(db: Any, *, now: datetime | None = None) -> dict
         if fold is not None:
             platform_cancel(
                 card,
-                f"Cancelled at upgrade (#4388): the case already has the open decision {fold.decision_id} for "
+                f"Cancelled at upgrade (#4388, #4424): the case already has the open decision {fold.decision_id} for "
                 "the same person; this card's text is a note on it.",
                 now,
             )
@@ -553,5 +595,8 @@ __all__ = [
     "platform_cancel",
     "repair_case_decisions",
     "run_upgrade_repair",
+    "unowned_dated_clause",
     "uuids_in_key",
+    "waits_for_a_person",
+    "waits_for_a_person_clause",
 ]
