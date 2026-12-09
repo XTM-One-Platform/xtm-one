@@ -1846,7 +1846,7 @@ async def deprecated_handover_ids(db: AsyncSession, agent_id: uuid.UUID) -> set[
     ).first()
     if row is None:
         return set()
-    stored, is_sandbox, configured = row
+    stored, is_sandbox, configured = row.deprecated_handover_agent_ids, row.is_sandbox, row.handover_agent_ids
     if is_sandbox:
         origin = (
             await db.execute(

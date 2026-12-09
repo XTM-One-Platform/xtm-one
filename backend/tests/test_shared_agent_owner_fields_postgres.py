@@ -733,3 +733,48 @@ async def test_merging_a_uuid_named_group_into_its_named_twin_drops_its_grants()
         assert await _references(sessions, to_id_id, via_id_id) == ALL_KEPT
         assert await _run_peers(sessions, to_id_id, marie) == set()
         assert await _run_peers(sessions, to_name_id, marie) == {via_name_id}
+
+
+async def test_deactivating_and_reactivating_an_owner_judges_their_shared_agents_handovers_again() -> None:
+    from app.services import user_deactivation
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            admin = await _user(db, "Admin", admin=True)
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            # Shared, so a deactivation hands it to the administrator.
+            desk = _pointing_at(
+                alice, "Alice desk", target, shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+            )
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            target_id, desk_id, alice_id, admin_id = target.id, desk.id, alice.id, admin.id
+
+        async def stored() -> tuple[uuid.UUID | None, list | None]:
+            async with sessions() as db:
+                row = (await db.execute(select(Agent.user_id, Agent.deprecated_handover_agent_ids).where(Agent.id == desk_id))).one()
+                return row.user_id, row.deprecated_handover_agent_ids
+
+        assert await stored() == (alice_id, [str(target_id)])
+
+        async with sessions() as db:
+            departing = await db.get(User, alice_id)
+            actor = await db.get(User, admin_id)
+            await user_deactivation.deactivate_user(db, departing, source="admin", actor=actor, actor_label="Admin")
+            await db.commit()
+        # The administrator reaches every agent: the handover is active again.
+        assert await stored() == (admin_id, None)
+
+        async with sessions() as db:
+            returning = await db.get(User, alice_id)
+            actor = await db.get(User, admin_id)
+            await user_deactivation.reactivate_user(db, returning, source="admin", actor=actor, actor_label="Admin")
+            await db.commit()
+        assert await stored() == (alice_id, [str(target_id)])
