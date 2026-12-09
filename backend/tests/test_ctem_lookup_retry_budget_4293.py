@@ -373,19 +373,36 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     assert outcome == {"to_validate": 20, "discarded": 5, "deferred": 25, "stopped": 1}
 
 
-class _HangingSession:
-    """A session whose every read hangs: what a pass meets when its remote reads never answer."""
+def _hanging_session(hangs: list[str]) -> type:
+    """A session whose every read hangs: what a pass meets when its remote reads never answer.
 
-    async def __aenter__(self) -> _HangingSession:
-        return self
+    Each read writes ``entered``, then ``cancelled`` when the pass's limit cuts it, or ``completed`` when it
+    ran its whole 60 s: the test asserts on these marks, never on a wall clock a loaded worker stretches.
+    """
 
-    async def __aexit__(self, *exc: object) -> bool:
-        return False
+    class _HangingSession:
+        async def __aenter__(self) -> _HangingSession:
+            return self
 
-    async def _hang(self, *_a: Any, **_kw: Any) -> Any:
-        await asyncio.sleep(60)
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
 
-    execute = scalar = scalars = get = commit = rollback = flush = _hang
+        async def _hang(self, *_a: Any, **_kw: Any) -> Any:
+            hangs.append("entered")
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                hangs.append("cancelled")
+                raise
+            hangs.append("completed")
+
+        execute = scalar = scalars = get = commit = rollback = flush = _hang
+
+    return _HangingSession
+
+
+#: A guard against a pass that is not bounded (each read hangs 60 s), never the asserted bound.
+_HANG_GUARD_SECONDS = 30.0
 
 
 @pytest.mark.parametrize(("name", "call"), passes.PASSES, ids=[name for name, _ in passes.PASSES])
@@ -394,6 +411,8 @@ async def test_no_pass_of_passes_runs_past_budget_and_grace_when_every_read_hang
 ) -> None:
     import app.core.database as database
     from app.core import redis as redis_module
+
+    hangs: list[str] = []
 
     async def _record_cancel(_name: str) -> None:
         return None
@@ -404,14 +423,17 @@ async def test_no_pass_of_passes_runs_past_budget_and_grace_when_every_read_hang
     async def _no_redis() -> Any:
         raise ConnectionError("no Redis in this test")
 
-    monkeypatch.setattr(database, "async_session", _HangingSession)
+    monkeypatch.setattr(database, "async_session", _hanging_session(hangs))
     monkeypatch.setattr(redis_module, "redis_client", _no_redis)
     monkeypatch.setattr(passes, "_paused", _not_paused)
     monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
     monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.05)
     monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.1)
     monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.05)
-    # The pass itself, as the loop runs it: whatever it reads hangs, it never outlives budget + grace.
-    took = await asyncio.wait_for(passes.run_pass(name, call), timeout=5.0)
-    # Every read hangs for 60 s: a pass not bounded would take that long.
-    assert took < passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS + 0.5
+    # The pass itself, as the loop runs it: whatever it reads hangs, it returns. Its duration is not
+    # asserted: a loaded xdist worker stalls the event loop for seconds (6.66 s on a 0.15 s limit in
+    # merge_group run 48417547877), which delays every timer alike, so a wall-clock bound was flaky.
+    await asyncio.wait_for(passes.run_pass(name, call), timeout=_HANG_GUARD_SECONDS)
+    # It returned because its own limit cut every read it started, never because a read ran its 60 s.
+    assert "completed" not in hangs
+    assert hangs.count("cancelled") == hangs.count("entered")
