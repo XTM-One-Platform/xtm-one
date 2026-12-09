@@ -171,6 +171,7 @@ async def test_the_pass_closes_n_keeps_m_and_counts(monkeypatch: pytest.MonkeyPa
         "archived": 0,
         "reopened": 0,
         "closed_at_source": 0,
+        "scores_refreshed": 0,
         "errors": 0,
         "stopped_at": "",
     }
