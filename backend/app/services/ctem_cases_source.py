@@ -1785,7 +1785,9 @@ async def read_open_issues(
         for provider in ("opencti", "openaev"):
             _bind_read_context(user_id, provider)
             try:
-                creds[provider] = await _user_creds(db, user_id, provider)
+                # The connection is released once, before the network (#4152): released after each
+                # product, the OpenAEV credentials waited 0.9 to 1.1 s for a pool connection on ctem.one.
+                creds[provider] = await _user_creds(db, user_id, provider, release=False)
             except Exception as exc:  # one product failing never blocks the other
                 logger.warning(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
@@ -2252,7 +2254,8 @@ async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wa
                 continue
             _bind_read_context(user_id, provider)
             try:
-                creds[provider] = await _user_creds(db, user_id, provider)
+                # Released once, before the network (#4152), never between the two products.
+                creds[provider] = await _user_creds(db, user_id, provider, release=False)
             except Exception as exc:  # one product failing never blocks the other
                 logger.warning(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
@@ -2288,9 +2291,13 @@ async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wa
 
 async def _reads_opencrq(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenCRQ with their own credentials (#936): the gate on the
-    OpenCRQ asset names and scenario ids of a case's exploitation reading."""
+    OpenCRQ asset names and scenario ids of a case's exploitation reading.
+
+    The three access checks keep the session's connection (#4152): no network follows them, and
+    the view build reads the database right after; releasing it made each check wait for the pool.
+    """
     try:
-        return await _user_creds(db, user_id, "opencrq") is not None
+        return await _user_creds(db, user_id, "opencrq", release=False) is not None
     except Exception as exc:  # unreadable is not readable: the names stay restricted
         logger.info("CTEM cases: OpenCRQ access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
@@ -2300,7 +2307,7 @@ async def _reads_opencti(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenCTI with their own credentials (CTEM-16-UI, #1115): the
     gate on the Grouping name, ids and link of a case's threat package."""
     try:
-        return await _user_creds(db, user_id, "opencti") is not None
+        return await _user_creds(db, user_id, "opencti", release=False) is not None
     except Exception as exc:  # unreadable is not readable: the package stays restricted
         logger.info("CTEM cases: OpenCTI access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
@@ -2310,7 +2317,7 @@ async def _reads_openaev(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenAEV with their own credentials (#2468): the gate on the
     name, id and link of a case's validation scenario."""
     try:
-        return await _user_creds(db, user_id, "openaev") is not None
+        return await _user_creds(db, user_id, "openaev", release=False) is not None
     except Exception as exc:  # unreadable is not readable: the scenario stays restricted
         logger.info("CTEM cases: OpenAEV access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False

@@ -280,7 +280,7 @@ async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
     async def stack(db):
         return STACK
 
-    async def creds(db, user_id, provider):
+    async def creds(db, user_id, provider, **_kw):
         return (f"https://{provider}", {})
 
     async def read_opencti(client, base_url, headers, stack):
