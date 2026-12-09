@@ -342,11 +342,13 @@ async def test_a_stopped_pass_with_a_slow_decide_still_commits_rows(
     db = _db(rows)
     counts = await store.recheck_new(db, now=NOW, batch=500, deadline=BUDGET, progress=progress)
     decided = counts.get("to_validate", 0)
-    assert decided == 2 and counts["deferred"] == 498
+    # #4524 slice 5: a 500-row batch keeps half the 20 s left for its decisions (decide_reserve), not 5 s:
+    # the prefetch stops at 10 s and four slow rows are decided instead of two.
+    assert decided == 4 and counts["deferred"] == 496
     # Before the second reopen nothing was committed below DECIDE_CHECKPOINT_ROWS rows: each slow row is now
     # committed after it, before the pass's own stop, and counted in the outcome a stopped pass reports.
-    assert db.commits == 2
-    assert progress.outcome() == {"to_validate": 2, "deferred": 498}
+    assert db.commits == 4
+    assert progress.outcome() == {"to_validate": 4, "deferred": 496}
 
 
 async def test_the_same_facts_are_resolved_once(monkeypatch: pytest.MonkeyPatch) -> None:
