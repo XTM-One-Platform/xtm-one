@@ -23857,5 +23857,7 @@
   "Automation playbooks": "自動化プレイブック",
   "Retest the validations that failed or passed in part": "失敗または部分合格の検証を再テストする",
   "Loop speed and SLA": "ループ速度とSLA",
-  "How fast cases move from a signal to a proven fix": "ケースがシグナルから実証済みの修正に至る速さ"
+  "How fast cases move from a signal to a proven fix": "ケースがシグナルから実証済みの修正に至る速さ",
+  "Scope breadth": "スコープの広さ",
+  "Not read yet: {labels}": "未取得: {labels}"
 }
