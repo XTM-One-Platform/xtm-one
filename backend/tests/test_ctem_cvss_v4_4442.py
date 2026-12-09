@@ -127,9 +127,12 @@ def test_opencti_v4_only_gives_the_member_its_score() -> None:
     assert row["max_cvss_version"] == "4" and row["max_cvss_source"] == "opencti"
 
 
-def test_opencti_v3_wins_unless_it_is_zero() -> None:
-    assert source.opencti_cvss({"x_opencti_cvss_base_score": 7.5, "x_opencti_cvss_v4_base_score": 8.7}) == (7.5, "3")
+def test_opencti_reads_v4_then_v3_then_v2_and_zero_is_no_score() -> None:
+    """Owner requirement on #4442: one effective CVSS everywhere, v4 first, then v3, then v2."""
+    assert source.opencti_cvss({"x_opencti_cvss_base_score": 7.5, "x_opencti_cvss_v4_base_score": 8.7}) == (8.7, "4")
+    assert source.opencti_cvss({"x_opencti_cvss_base_score": 7.5, "x_opencti_cvss_v4_base_score": 0}) == (7.5, "3")
     assert source.opencti_cvss({"x_opencti_cvss_base_score": 0.0, "x_opencti_cvss_v4_base_score": 8.7}) == (8.7, "4")
+    assert source.opencti_cvss({"x_opencti_cvss_v2_base_score": 5.0, "x_opencti_cvss_base_score": 0}) == (5.0, "2")
     assert source.opencti_cvss({"x_opencti_cvss_base_score": 0, "x_opencti_cvss_v4_base_score": 0}) == (None, None)
     assert source.opencti_cvss({}) == (None, None)
 

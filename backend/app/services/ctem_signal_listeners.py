@@ -39,6 +39,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from app.integrations.providers.opencti.cvss import opencti_cvss
+
 logger = logging.getLogger(__name__)
 
 
@@ -331,9 +333,14 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["target_ref"] = target
         if cve:
             evidence["cve"] = cve
-    for key in ("x_opencti_cvss_base_score", "x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
+    for key in ("x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
         if data.get(key) not in (None, ""):
             evidence[key.removeprefix("x_opencti_")] = data[key]
+    # #4442: the effective CVSS of the vulnerability (v4, then v3, then v2; 0 is no score) and its version.
+    cvss = opencti_cvss(data)
+    if cvss.score is not None:
+        evidence["cvss_base_score"] = cvss.score
+        evidence["cvss_version"] = cvss.version
     cpes = _cpes_of(data)
     if cpes:
         # #1432: the CPEs a vulnerability names, so the scope gate resolves it to a shipped product.
