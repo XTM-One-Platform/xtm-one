@@ -42,7 +42,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, db: FakeSession) -> None:
         db.open = True  # the stack read opens the transaction
         return STACK
 
-    async def creds(_db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
+    async def creds(_db: Any, user_id: str, provider: str, **_kw: Any) -> tuple[str, dict[str, str]]:
         db.open = True
         return (f"https://{provider}", {})
 
@@ -88,6 +88,28 @@ async def test_the_case_read_holds_no_connection_while_products_answer(monkeypat
     await source._read_case_members(db, "u-1", out, {"opencti": ["v1"]})  # type: ignore[arg-type]
     assert db.open_during_read == [False]
     assert db.commits == 1
+
+
+@pytest.mark.asyncio
+async def test_the_credentials_keep_the_connection_until_the_one_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4152: each product's credentials released the connection, so the next one waited for the pool."""
+    db = FakeSession()
+    _patch(monkeypatch, db)
+    releases: list[Any] = []
+
+    async def creds(_db: Any, user_id: str, provider: str, **kw: Any) -> tuple[str, dict[str, str]]:
+        releases.append(kw.get("release", True))
+        db.open = True
+        return (f"https://{provider}", {})
+
+    monkeypatch.setattr(source, "_user_creds", creds)
+    await source.read_open_issues(db, "u-1", "cyber")  # type: ignore[arg-type]
+    await source._read_case_members(db, "u-1", source.SourceRead(), {"opencti": ["v1"], "openaev": ["f1"]})  # type: ignore[arg-type]
+    for check in (source._reads_opencrq, source._reads_opencti, source._reads_openaev):
+        assert await check(db, "u-1")  # type: ignore[arg-type]
+    assert releases == [False] * 7
+    assert db.open_during_read == [False, False, False]
+    assert db.commits == 2
 
 
 @pytest.mark.asyncio

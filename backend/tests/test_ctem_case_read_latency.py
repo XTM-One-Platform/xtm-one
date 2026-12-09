@@ -127,7 +127,7 @@ async def test_the_products_are_read_at_once(monkeypatch: pytest.MonkeyPatch) ->
     async def stack(db: Any) -> list[dict[str, str]]:
         return STACK
 
-    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
+    async def creds(db: Any, user_id: str, provider: str, **_kw: Any) -> tuple[str, dict[str, str]]:
         return (f"https://{provider}", {})
 
     async def wait_for_the_other(name: str) -> None:
@@ -166,7 +166,7 @@ async def test_the_source_read_logs_its_phases(
     async def stack(db: Any) -> list[dict[str, str]]:
         return STACK
 
-    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
+    async def creds(db: Any, user_id: str, provider: str, **_kw: Any) -> tuple[str, dict[str, str]]:
         return (f"https://{provider}", {})
 
     async def read_opencti(client: Any, base_url: str, headers: Any, stack: Any) -> source.OpenCtiRead:
@@ -256,7 +256,7 @@ def case_source(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def stack(db: Any) -> list[dict[str, str]]:
         return STACK
 
-    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]] | None:
+    async def creds(db: Any, user_id: str, provider: str, **_kw: Any) -> tuple[str, dict[str, str]] | None:
         return (f"https://{provider}", {}) if provider in ("opencti", "openaev") else None
 
     async def scoped(client: Any, base_url: str, headers: Any, stack: Any, vuln_ids: list[str]) -> Any:

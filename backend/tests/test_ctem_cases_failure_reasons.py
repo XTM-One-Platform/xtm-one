@@ -55,7 +55,7 @@ def _patch_reads(
     async def stack(db: Any) -> list[dict[str, str]]:
         return STACK
 
-    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]] | None:
+    async def creds(db: Any, user_id: str, provider: str, **_kw: Any) -> tuple[str, dict[str, str]] | None:
         if provider not in creds_for:
             return None
         # What integration_tools._get_token leaves on the log context.
