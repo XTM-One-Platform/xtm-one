@@ -86,6 +86,26 @@ describe("evidenceRequests (#2798)", () => {
     ]);
     expect(evidenceRequests(undefined)).toEqual([]);
   });
+
+  it("lists a request the platform closed as closed, its assets kept, never the stored marker (#4352)", () => {
+    const history = [ev({}), ev({ at: "2026-11-28T08:00:00Z", actor: "system", to: "answered", evidence: "obsolete: case closed by the platform" })];
+    expect(evidenceRequests(history)).toEqual([
+      { what: "confirm polkit version", assets: "39 Linux servers", status: "closed", at: "2026-11-28T08:00:00Z" },
+    ]);
+  });
+
+  it("reads the history newest first, as the API serves it: the newest event of each request wins (#4352)", () => {
+    const history = [
+      ev({ at: "2026-11-28T20:18:34Z", actor: "system", to: "answered", evidence: "obsolete: case closed by the platform" }),
+      ev({ at: "2026-11-28T19:38:00Z", reason: "confirm kernel", to: "answered", evidence: null }),
+      ev({ at: "2026-11-28T19:28:00Z", reason: "confirm kernel", evidence: "web-01" }),
+      ev({ at: "2026-11-28T19:18:00Z" }),
+    ];
+    expect(evidenceRequests(history)).toEqual([
+      { what: "confirm polkit version", assets: "39 Linux servers", status: "closed", at: "2026-11-28T20:18:34Z" },
+      { what: "confirm kernel", assets: "web-01", status: "answered", at: "2026-11-28T19:38:00Z" },
+    ]);
+  });
 });
 
 describe("Scoping section (#2798)", () => {
@@ -158,6 +178,7 @@ describe("Re-test and closure section (#2798)", () => {
       "Asked for evidence",
       "Evidence requested",
       "Evidence received",
+      "Evidence request closed",
       "Evidence requests",
       "On {assets}",
       "Re-test and closure",

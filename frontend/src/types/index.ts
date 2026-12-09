@@ -17441,6 +17441,8 @@ export interface HealthAnalysisOverview {
   modules: HealthModuleAnalysis[];
   /** The Module Analyst row of Spend limits (#101 S14d): its own ceilings and ledger. */
   module_analyst: HealthModuleAnalystSpendRow;
+  /** The model an analysis would run on (routing, else the default model), null when none resolves (#4376). */
+  model: string | null;
 }
 
 interface HealthModuleAnalystSpendRow {

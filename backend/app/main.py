@@ -2300,6 +2300,53 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
     _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4367: the (CVE, family) signals a commit id or a placeholder version split, merged once per
+    # repair version (a Redis marker, one replica under an advisory lock); held signals untouched.
+    from app.services.ctem_family_key_repair import run_upgrade_repair
+
+    _family_repair_task = asyncio.create_task(run_upgrade_repair(), name="ctem-family-key-repair")
+    _BACKGROUND_ONE_OFFS.add(_family_repair_task)
+    _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
+    # technique x root cause now) merged into the oldest, once per merge version, one replica.
+    from app.services.ctem_detection_gap_merge import run_upgrade_merge
+
+    _gap_merge_task = asyncio.create_task(run_upgrade_merge(), name="ctem-detection-gap-merge")
+    _BACKGROUND_ONE_OFFS.add(_gap_merge_task)
+    _gap_merge_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4383: the past_due cards and case-keyed items a case close left open, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock); held items untouched.
+    from app.services.ctem_past_due_repair import run_upgrade_repair as run_past_due_repair
+
+    _past_due_repair_task = asyncio.create_task(run_past_due_repair(), name="ctem-past-due-repair")
+    _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
+    _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
+    from app.services.ctem_copy_simulation import run_upgrade_sweep
+
+    _copy_gap_task = asyncio.create_task(run_upgrade_sweep(), name="ctem-copy-simulation-gap-sweep")
+    _BACKGROUND_ONE_OFFS.add(_copy_gap_task)
+    _copy_gap_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4379: the open items and armed timers of cases merged away before the merge ended them,
+    # cancelled once (a Redis marker, one replica under an advisory lock); idempotent.
+    from app.services.ctem_cases_store import run_merged_work_cleanup
+
+    _merged_work_task = asyncio.create_task(run_merged_work_cleanup(), name="ctem-merged-work-cleanup")
+    _BACKGROUND_ONE_OFFS.add(_merged_work_task)
+    _merged_work_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4388: the cards filed before one person, one open decision per CTEM case, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.work_item_case_decision_fold import run_upgrade_repair as run_case_decision_repair
+
+    _case_decision_task = asyncio.create_task(run_case_decision_repair(), name="ctem-case-decision-fold")
+    _BACKGROUND_ONE_OFFS.add(_case_decision_task)
+    _case_decision_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing

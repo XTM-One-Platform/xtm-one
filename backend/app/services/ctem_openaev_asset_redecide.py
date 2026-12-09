@@ -97,12 +97,18 @@ def _evidence(signal: CtemSignal) -> dict[str, Any]:
     return dict(signal.evidence) if isinstance(signal.evidence, dict) else {}
 
 
-def _relabel(signal: CtemSignal, exposure: dict[str, Any], label: str) -> None:
-    from app.services.ctem_signal_listeners import DISPLAY_LABEL
+def _relabel(signal: CtemSignal, exposure: dict[str, Any], label: str, facts: dict[str, Any] | None = None) -> None:
+    """Relabel an exposed signal; the asset's identity keys of *facts* written too (#4371).
+
+    The name, hostname, MACs and external reference (``asset_evidence``) let the declared-host
+    sweep match the host on its own name before any shared address.
+    """
+    from app.services.ctem_signal_listeners import DISPLAY_LABEL, asset_evidence
 
     evidence = _evidence(signal)
     if signal.subject_label and "openaev_message" not in evidence:
         evidence["openaev_message"] = str(signal.subject_label)[:300]
+    evidence.update(asset_evidence(facts or {}))
     evidence.update(exposure)
     evidence["message"] = label
     evidence[DISPLAY_LABEL] = True
@@ -198,7 +204,7 @@ async def redecide(
             if len(sample) < SAMPLE:
                 sample.append({"id": str(signal.id), "from": str(signal.subject_label or ""), "to": label})
             if not dry_run:
-                _relabel(signal, exposure, label)
+                _relabel(signal, exposure, label, facts)
             continue
         if signal.case_id is not None:
             counts["case_members_flagged"] += 1

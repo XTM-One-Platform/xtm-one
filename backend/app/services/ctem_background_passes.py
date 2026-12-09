@@ -49,6 +49,7 @@ PASS_BUDGET_SECONDS = 20.0
 #: Past its budget, how long a pass is given to commit before it is cancelled.
 PASS_GRACE_SECONDS = 10.0
 #: #4293 reopen: past its budget, when the lookup retry stops itself (inside the grace), keeping what it committed.
+#: #4349: the new-signal recheck stops itself at the same point.
 LOOKUP_RETRY_STOP_SECONDS = PASS_GRACE_SECONDS / 2
 #: The Redis lock that keeps the passes to one replica at a time.
 LOCK_KEY = "ctem:background-passes:lock"
@@ -95,17 +96,62 @@ async def _case_expiry(_deadline: float) -> None:
             logger.info("Returned %d CTEM case(s) whose accepted risk expired", expired)
 
 
-async def _new_signal_recheck(deadline: float) -> None:
-    """#2530: the signals left ``new`` past the grace, decided."""
+async def _decide_within(
+    name: str,
+    deadline: float,
+    progress: Any,
+    call: Callable[[Any], Awaitable[dict[str, int]]],
+) -> dict[str, Any]:
+    """#4349: a decide pass (the new-signal recheck, the lookup retry) run under its own stop, on kept gate reads.
+
+    The organization's software profile, link index and OpenCRQ reads come from the signal inbox's
+    kept copy (:func:`app.services.ctem_signal_inbox.gate_reads_ready`): rebuilt in a background task
+    that outlives the pass, never inside the pass's budget, so the decision step keeps its time. While
+    no usable copy exists the pass selects nothing and ends ``partial`` (``gate_reads_pending``).
+    The work stops itself :data:`LOOKUP_RETRY_STOP_SECONDS` past the budget, inside the grace: what
+    was committed is kept and counted, the rest ``deferred``, never a cancellation (#4293 reopen).
+    The outcome carries the seconds each step of the decision took (``phases``).
+    """
     from app.core.database import async_session
+    from app.services import ctem_signal_inbox
+    from app.services.ctem_scope_gate_store import DECIDE_RESERVE_SECONDS, shared_reads
+
+    started = time.monotonic()
+    with shared_reads(ctem_signal_inbox.shared_gate_reads()):
+        ready = await ctem_signal_inbox.gate_reads_ready(deadline - DECIDE_RESERVE_SECONDS)
+        progress.phases["gate_reads"] = round(time.monotonic() - started, 3)
+        if not ready:
+            logger.info("CTEM %s waits for the gate reads still building", name)
+            return {"gate_reads_pending": 1, "stopped": 1, "phases": dict(progress.phases)}
+        async with async_session() as db:
+            left = max(0.0, deadline + LOOKUP_RETRY_STOP_SECONDS - time.monotonic())
+            try:
+                done: dict[str, Any] = dict(await asyncio.wait_for(call(db), timeout=left))
+            except TimeoutError:
+                # The batch under way rolls back with the session; the batches committed stay.
+                stopped = progress.outcome()
+                logger.warning("CTEM %s stopped at its limit: %s", name, stopped)
+                return {**stopped, "stopped": 1, "phases": dict(progress.phases)}
+            await db.commit()
+    if progress.phases:
+        done["phases"] = dict(progress.phases)
+    return done
+
+
+async def _new_signal_recheck(deadline: float) -> None:
+    """#2530: the signals left ``new`` past the grace, decided; #4349: under its own stop, on kept reads."""
     from app.services import ctem_scope_gate_store
 
     if not await ctem_scope_gate_store.recheck_new_due():
         return
 
-    async def _work() -> dict[str, int]:
-        async with async_session() as db:
-            return await ctem_scope_gate_store.drain_new(db, deadline=deadline)
+    async def _work() -> dict[str, Any]:
+        progress = ctem_scope_gate_store.LookupRetryProgress()
+
+        async def _drain(db: Any) -> dict[str, int]:
+            return await ctem_scope_gate_store.drain_new(db, deadline=deadline, progress=progress)
+
+        return await _decide_within("new-signal recheck", deadline, progress, _drain)
 
     # #3059: its last run (start, end, settings, counts with deferred) is read by get_ctem_pass_outcomes.
     undecided = await ctem_pass_runs.track("new_signal_recheck", ctem_pass_runs.new_signal_recheck_settings(), _work())
@@ -119,30 +165,19 @@ async def _lookup_retry(deadline: float) -> None:
     It ran after :func:`_new_signal_recheck` under the same deadline, which the drain of ``new``
     signals spent, so every retried row was deferred and the same oldest rows came back forever.
     """
-    from app.core.database import async_session
     from app.services import ctem_scope_gate_store
 
     if await _paused():
         return
 
-    async def _work() -> dict[str, int]:
+    async def _work() -> dict[str, Any]:
         progress = ctem_scope_gate_store.LookupRetryProgress()
-        async with async_session() as db:
-            # #4293 reopen: the pass stops itself LOOKUP_RETRY_STOP_SECONDS past its budget, inside the
-            # grace: what was committed is kept and counted, the rest deferred, never a cancellation.
-            left = max(0.0, deadline + LOOKUP_RETRY_STOP_SECONDS - time.monotonic())
-            try:
-                retried = await asyncio.wait_for(
-                    ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline, progress=progress),
-                    timeout=left,
-                )
-            except TimeoutError:
-                # The chunk under way rolls back with the session; the chunks committed stay.
-                stopped = progress.outcome()
-                logger.warning("CTEM lookup retry stopped at its limit: %s", stopped)
-                return {**stopped, "stopped": 1}
-            await db.commit()
-            return retried
+
+        async def _retry(db: Any) -> dict[str, int]:
+            return await ctem_scope_gate_store.recheck_lookup_failed(db, deadline=deadline, progress=progress)
+
+        # #4293 reopen, #4349: stopped inside the grace, on the kept gate reads (:func:`_decide_within`).
+        return await _decide_within("lookup retry", deadline, progress, _retry)
 
     # #3059: its last run (start, end, settings, counts with deferred) is read by get_ctem_pass_outcomes.
     retried = await ctem_pass_runs.track("lookup_retry", ctem_pass_runs.lookup_retry_settings(), _work())
@@ -209,7 +244,13 @@ async def _case_sweep(deadline: float) -> None:
     every call however large the parked backlog is.
     """
     from app.core.database import async_session
-    from app.services import ctem_case_loop, ctem_cases_store, ctem_decision_groups, ctem_scope_gate_store
+    from app.services import (
+        ctem_case_loop,
+        ctem_cases_store,
+        ctem_decision_groups,
+        ctem_retest_launches,
+        ctem_scope_gate_store,
+    )
     from app.services.ctem_case_routing import catch_up
 
     # #2528: no recheck and no case sweep while a purge of every signal runs.
@@ -250,6 +291,9 @@ async def _case_sweep(deadline: float) -> None:
                 await db.commit()
                 # #2816: group cards left with deleted cases by an earlier delete heal here.
                 counts["groups_pruned"] = await ctem_decision_groups.prune_open_groups(db)
+                await db.commit()
+                # #4386: duplicate re-test launch approvals of one scenario and asset fold into the oldest.
+                counts["launches_folded"] = await ctem_retest_launches.fold_open_launches(db)
                 await db.commit()
             # #4084: every sweep is logged, a stopped one (its ``stopped_at_step`` may be 0, falsy) and a
             # complete one with nothing to do (``steps_done`` names how many steps ran), so a quiet log

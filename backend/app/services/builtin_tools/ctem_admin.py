@@ -51,8 +51,11 @@ an administrator, else nothing is read or changed.
   /ctem-signals/attack-surface/repair-new-hosts`` (``new_hosts``, #1498), through
   the same service functions; ``dry_run`` is true unless the call says false.
   Since #4295 also ``case_asset_aliases``: the open cases whose signals name one
-  inventory asset under two names (record name and hostname), counted, and on
-  apply their cached case views retired so they read folded.
+  inventory asset under two names (record name and hostname), counted as
+  ``cases_folded_at_read`` (nothing is stored, ``stored_changes`` 0); on apply
+  their cached case views refreshed (``view_cache_refreshed``, a generation
+  bump: the next read rebuilds folded, nothing removed) and a ``post_check``
+  of the fold (#4351).
 - ``get_ctem_pass_outcomes`` with ``inbox`` (#4281): what waits in the signal
   inbox, read only (``ctem_signal_inbox_metrics``): counts by provider,
   integration, event key, attempts or age bucket with the oldest and newest per
@@ -616,7 +619,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         repairs = {
             "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
             "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
-            # #4295: open cases naming one inventory asset under two names; apply retires their views.
+            # #4295, #4351: open cases folding one inventory asset named twice at read; nothing is stored,
+            # apply refreshes their cached views and answers a post_check.
             "case_asset_aliases": ctem_case_assets.repair_case_asset_aliases,
             "split_family_keys": ctem_family_key_repair.repair_split_family_keys,
         }

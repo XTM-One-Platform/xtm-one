@@ -401,6 +401,9 @@ def test_aggregates_count_distinct_assets_and_primary_assets():
         "kev_count": 1,
         "max_cvss": 9.8,
         "max_epss": 0.9,
+        # #4362: no advisory severity on an OpenCTI member, no development dependency.
+        "max_severity": None,
+        "development_only": False,
         "first_seen_at": NOW - timedelta(days=3),
     }
 

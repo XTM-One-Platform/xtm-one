@@ -102,6 +102,9 @@ KIND_PHASE: dict[str, str] = {
     "applied_change": STAGE_REMEDIATION,
     # A detection gap the detection desk proposed on the case, or its answer (#2393).
     "detection_gap": STAGE_REMEDIATION,
+    # A control a person accepted as unmet, and a gap seen again on it with no card (#4384).
+    "accepted_control": STAGE_REMEDIATION,
+    "accepted_residual": STAGE_REMEDIATION,
 }
 
 #: The phase a gate of the CTEM catalog (``builtin_fleet_docs.CTEM_GATE_KEYS``) belongs to.
@@ -117,7 +120,10 @@ GATE_PHASE: dict[str, str] = {
 }
 
 #: Kinds that happen in whatever phase the case is in (state, owner, due, SLA, a note).
-CARRY_KINDS: frozenset[str] = frozenset({"state", "owner", "due", "note", "sla_breached", "owner_requested", "stalled"})
+CARRY_KINDS: frozenset[str] = frozenset(
+    # loop_requested: a person or a supervising run asked the loop to run again (#4353).
+    {"state", "owner", "due", "note", "sla_breached", "owner_requested", "stalled", "loop_requested"}
+)
 
 #: Kinds that record a change of the case (rendered with from -> to).
 CHANGE_KINDS: frozenset[str] = frozenset(

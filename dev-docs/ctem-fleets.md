@@ -180,9 +180,12 @@ Common rules:
   reopened" automation (platform_event, scope all, seeded off) hears
   `ctem_case.opened`, `ctem_case.reopened`, `ctem_case.sla_breached`,
   `ctem_case.validation_finished`, `ctem_case.retest_requested`,
-  `ctem_case.stalled` and `ctem_case.retargeted` (#3882: an upgrade case moved
+  `ctem_case.stalled`, `ctem_case.retargeted` (#3882: an upgrade case moved
   to a higher fixed version flagged open decisions filed for the old one; the
-  run cancels each and files it again for the new version). A case never waits
+  run cancels each and files it again for the new version),
+  `ctem_case.deadline_at_risk` and `ctem_case.rescope_requested` (#4353: a
+  person or a supervising run asked the loop to run again on one open case with
+  `update_ctem_case` `request_loop` and a reason, e.g. an approved re-scope). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
@@ -2534,7 +2537,16 @@ the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a
 draft gone with no live case clears both ids, names the loss in
 `missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
-item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. A draft deleted or
+validated in OpenCTI closes the cards that ask about it (#4382,
+`_DRAFT_CARDS_CHECK`): every run lists the open `approval:draft:` cards, reads
+each draft, and for a draft that answers not found closes its approval card and
+every other open `opencti:pir-desk:` item naming its id (a marking card, a
+follow-up; never a `lost:` card), `done` with `DRAFT_VALIDATED_RESULT` when the
+case is live, else `cancelled` with `DRAFT_GONE_RESULT`. An error or a timeout
+is not a not found. Because the check reads every open card, the orphans left
+before the fix are closed by the first run after the upgrade, with no
+migration. Both prefixes sit under
 `APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).

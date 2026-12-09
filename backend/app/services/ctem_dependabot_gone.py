@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Close the case members of Dependabot alerts GitHub deleted (#4224).
+"""Close the case members of Dependabot alerts GitHub deleted (#4224) or closed (#4356).
 
 GitHub sends no webhook when it deletes a Dependabot alert: an advisory whose
 vulnerable range is revised makes Dependabot drop alert N and raise a new alert
@@ -17,8 +17,16 @@ This pass reads, once a day, each open case member a Dependabot signal holds:
   closes the member with the reason ``alert deleted at GitHub``, and ``superseded
   by alert M`` when the repository holds an open alert of the same GHSA (and the
   same package when both name one); M's member stays as it is;
+- a 200 whose ``state`` is ``fixed``, ``dismissed`` or ``auto_dismissed`` (#4356)
+  closes the member with the reason ``alert <state> at GitHub``, with the time
+  GitHub gives when present: the closing delivery for that alert was missed
+  (lost, or processed before the signal existed). A 200 ``open`` stays present;
 - a 403, an error, a listing that did not answer or no credential closes nothing
   and is counted as an error: the next run tries again;
+- each CLOSED member of an open case, or of a case resolved by a source close,
+  whose alert number is in that open listing reopens (#4363): GitHub reopened
+  the alert and the delivery was missed or predates the reopen path
+  (``ctem_case_loop.reopen_signal_members``), so no operator acts;
 - except an archived repository (#4330): GitHub answers its listing 403 "Dependabot
   alerts are not available for archived repositories". When the inventory record
   of the repository carries the lifecycle tag ``archived`` (#4186), each member
@@ -63,6 +71,18 @@ _CURSOR_SECONDS = 2 * 24 * 3600
 PRESENT = "present"
 GONE = "gone"
 UNREADABLE = "unreadable"
+#: The alert answered 200 in a closed state (#4356).
+CLOSED = "closed"
+
+#: The closed states of a Dependabot alert (the states behind ``DEPENDABOT_CLOSING_EVENTS``), with the
+#: field that carries when GitHub closed it.
+CLOSED_STATES: dict[str, str] = {
+    "fixed": "fixed_at",
+    "dismissed": "dismissed_at",
+    "auto_dismissed": "auto_dismissed_at",
+}
+#: The evidence of a member closed because its alert is closed at GitHub (#4356).
+CLOSED_EVIDENCE = "alert closed at GitHub"
 
 
 @dataclass(frozen=True)
@@ -86,6 +106,8 @@ class Listing:
     ok: bool
     open_alerts: list[Mapping[str, Any]] = field(default_factory=list)
     archived: bool = False
+    #: Alert number -> what its by-number read said of a :data:`CLOSED` alert ("fixed on <time>", #4356).
+    closed: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -137,6 +159,19 @@ def _obj(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def closed_state(body: Any) -> str:
+    """What a by-number read says of a closed alert, ``""`` when it is not closed (pure, #4356).
+
+    ``"fixed on 2026-12-08T13:00:00Z"``, or the state alone when GitHub gives no time.
+    """
+    body = _obj(body)
+    state = _text(body.get("state")).lower()
+    if state not in CLOSED_STATES:
+        return ""
+    at = _text(body.get(CLOSED_STATES[state]))
+    return f"{state} on {at}" if at else state
+
+
 def _superseding(member: Member, open_alerts: Iterable[Mapping[str, Any]]) -> str | None:
     """The number of an open alert of the same GHSA (and package when both name one), ``None`` without one."""
     if not member.ghsa_id:
@@ -158,11 +193,12 @@ def decide(
 ) -> tuple[list[Close], int]:
     """``(the members to close, the reads that failed)`` for one repository (pure).
 
-    *reads* maps a member's alert number to :data:`PRESENT`, :data:`GONE` or
-    :data:`UNREADABLE`. Nothing closes when the listing did not answer: a 404 is
-    then not told apart from a repository the credential no longer reads. *archived*
-    is the close reason when the inventory states the repository archived (#4330):
-    a listing GitHub refused for that reason then closes every member, no error.
+    *reads* maps a member's alert number to :data:`PRESENT`, :data:`GONE`,
+    :data:`CLOSED` (the state in ``listing.closed``, #4356) or :data:`UNREADABLE`.
+    Nothing closes when the listing did not answer: a 404 is then not told apart
+    from a repository the credential no longer reads. *archived* is the close
+    reason when the inventory states the repository archived (#4330): a listing
+    GitHub refused for that reason then closes every member, no error.
     """
     members = list(members)
     if listing.archived and archived:
@@ -172,7 +208,14 @@ def decide(
         return [], errors or len(members)
     out: list[Close] = []
     for member in members:
-        if reads.get(member.number) != GONE:
+        read = reads.get(member.number)
+        if read == CLOSED:
+            state, _, at = _text(listing.closed.get(member.number)).partition(" on ")
+            when = f" on {at}" if at else ""
+            reason = f"alert {state or 'closed'} at GitHub{when}: {member.repository} alert {member.number}"
+            out.append(Close(member.external_id, reason[:300], CLOSED_EVIDENCE))
+            continue
+        if read != GONE:
             continue
         by = _superseding(member, listing.open_alerts)
         reason = f"{GONE_REASON} (superseded by alert {by})" if by else GONE_REASON
@@ -213,36 +256,59 @@ async def read_repository(get: Get, repository: str, members: list[Member]) -> t
     to_read.sort(key=lambda m: (int(m.number) if m.number.isdigit() else 0, m.number))
     for member in to_read[:MAX_MEMBERS_PER_REPOSITORY]:
         try:
-            status, _ = await get(f"/repos/{repo}/dependabot/alerts/{quote(member.number, safe='')}")
+            status, alert = await get(f"/repos/{repo}/dependabot/alerts/{quote(member.number, safe='')}")
         except Exception:
-            status = 0
-        reads[member.number] = PRESENT if status == 200 else GONE if status == 404 else UNREADABLE
+            status, alert = 0, None
+        if status == 200:
+            # Closed at GitHub while its closing delivery was missed (#4356); an open alert stays present.
+            state = closed_state(alert)
+            if state:
+                listing.closed[member.number] = state
+            reads[member.number] = CLOSED if state else PRESENT
+        else:
+            reads[member.number] = GONE if status == 404 else UNREADABLE
     return listing, reads
 
 
 async def open_members(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[Member]]:
     """The open members Dependabot signals hold, per repository full name."""
-    from app.models.ctem_case import CtemCaseIssue
+    return await _members(db, organization_id, open_=True)
+
+
+async def closed_members(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, list[Member]]:
+    """The closed members Dependabot signals hold on an open or resolved case, per repository (#4363).
+
+    A case a person closed otherwise (accepted risk, a false positive) is not read: the
+    daily pass only heals what a source close left behind.
+    """
+    return await _members(db, organization_id, open_=False)
+
+
+async def _members(db: AsyncSession, organization_id: uuid.UUID, *, open_: bool) -> dict[str, list[Member]]:
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_case_loop import SIGNAL_SOURCE
 
-    rows = (
-        await db.execute(
-            select(CtemSignal.source_external_id, CtemSignal.evidence)
-            .join(
-                CtemCaseIssue,
-                (CtemCaseIssue.case_id == CtemSignal.case_id)
-                & (CtemCaseIssue.source == SIGNAL_SOURCE)
-                & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
-                & CtemCaseIssue.open.is_(True),
-            )
-            .where(
-                CtemSignal.organization_id == organization_id,
-                CtemSignal.source_provider == "github",
-                CtemSignal.case_id.is_not(None),
-            )
+    query = (
+        select(CtemSignal.source_external_id, CtemSignal.evidence)
+        .join(
+            CtemCaseIssue,
+            (CtemCaseIssue.case_id == CtemSignal.case_id)
+            & (CtemCaseIssue.source == SIGNAL_SOURCE)
+            & (CtemCaseIssue.external_id == cast(CtemSignal.id, String))
+            & CtemCaseIssue.open.is_(open_),
         )
-    ).all()
+        .where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.source_provider == "github",
+            CtemSignal.case_id.is_not(None),
+        )
+    )
+    if not open_:
+        query = query.join(CtemCase, CtemCase.id == CtemCaseIssue.case_id).where(
+            CtemCase.state.in_((*OPEN_STATES, "resolved"))
+        )
+    rows = (await db.execute(query)).all()
     out: dict[str, list[Member]] = {}
     seen: set[str] = set()
     for external_id, evidence in rows:
@@ -269,6 +335,25 @@ async def archived_reason(db: AsyncSession, organization_id: uuid.UUID, reposito
     return f"{retire.ARCHIVED}: {repository} ({hit.detail()}, archived, read {now:%Y-%m-%dT%H:%M:%SZ})"
 
 
+#: The reason a member the daily pass reopens carries, as the case history shows it (#4363).
+REOPEN_REASON = "alert open again at GitHub"
+
+
+def to_reopen(closed: Iterable[Member], listing: Listing) -> list[Close]:
+    """The closed members whose alert the repository's open listing holds (pure, #4363).
+
+    Nothing reopens when the listing did not answer: a member is reopened only on GitHub's word.
+    """
+    if not listing.ok:
+        return []
+    open_numbers = {_text(a.get("number")) for a in listing.open_alerts}
+    return [
+        Close(m.external_id, f"{REOPEN_REASON}: {m.repository} alert {m.number}"[:300])
+        for m in closed
+        if m.number in open_numbers
+    ]
+
+
 async def run_pass(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -278,15 +363,18 @@ async def run_pass(
     after: str = "",
     close: Callable[..., Awaitable[int]] | None = None,
     archived: Callable[[str], Awaitable[str]] | None = None,
+    reopen: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
     """One run over the repositories after *after*, in name order; the counts and where it stopped.
 
     *archived* answers the close reason of a repository the inventory states archived (#4330),
-    ``""`` otherwise; read only when GitHub refuses the listing for that reason.
+    ``""`` otherwise; read only when GitHub refuses the listing for that reason. *reopen*
+    (#4363) reopens a closed member whose alert the open listing holds again.
     """
     from app.services import ctem_case_loop
 
     close = close or ctem_case_loop.close_signal_members
+    reopen = reopen or ctem_case_loop.reopen_signal_members
     now = datetime.now(UTC)
 
     async def _archived(repository: str) -> str:
@@ -294,25 +382,31 @@ async def run_pass(
 
     archived = archived or _archived
     by_repository = await open_members(db, organization_id)
+    closed_by_repository = await closed_members(db, organization_id)
     counts: dict[str, Any] = {
         "repositories": 0,
         "read": 0,
         "closed": 0,
         "superseded": 0,
         "archived": 0,
+        "reopened": 0,
+        "closed_at_source": 0,
         "errors": 0,
     }
     pending = ctem_case_loop.PendingEvents()
     stopped_at = ""
-    names = [r for r in sorted(by_repository) if r > after]
+    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r > after]
     for index, repository in enumerate(names):
         if index >= MAX_REPOSITORIES or (deadline is not None and time.monotonic() >= deadline):
             stopped_at = repository
             break
-        members = by_repository[repository]
+        members = by_repository.get(repository, [])
         listing, reads = await read_repository(get, repository, members)
         reason = await archived(repository) if listing.archived else ""
-        closes, errors = decide(members, listing, reads, reason)
+        closes, errors = decide(members, listing, reads, reason) if members else ([], 0)
+        if not members and not listing.ok and not listing.archived:
+            # A repository read only for its closed members: its listing failing is one error.
+            errors = 1
         counts["repositories"] += 1
         counts["read"] += len(reads)
         counts["errors"] += errors
@@ -328,8 +422,19 @@ async def run_pass(
             counts["closed"] += closed
             if closed and item.evidence == ARCHIVED_EVIDENCE:
                 counts["archived"] += closed
+            elif closed and item.evidence == CLOSED_EVIDENCE:
+                counts["closed_at_source"] += closed
             elif closed and "superseded by" in item.reason:
                 counts["superseded"] += closed
+        for item in to_reopen(closed_by_repository.get(repository, []), listing):
+            counts["reopened"] += await reopen(
+                db,
+                organization_id=organization_id,
+                provider="github",
+                external_id=item.external_id,
+                events=pending,
+                note=item.reason,
+            )
         await db.commit()
     await ctem_case_loop.publish_pending(pending)
     counts["stopped_at"] = stopped_at

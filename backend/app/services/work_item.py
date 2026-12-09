@@ -566,6 +566,9 @@ def work_item_stale_reason(
     # scheduler reopens it once they are done.
     if waits_on_items(item):
         return None
+    # A demo copy's gate card (#4385) is never production work: no stale flag.
+    if _is_demo_card(item):
+        return None
     now = now or datetime.now(UTC)
     due = _aware(item.due_at)
     if due is not None and not held_by_live_run(item, holders) and due < now:
@@ -619,6 +622,14 @@ def is_work_item_stale(
     inactivity, one waiting on a deployment nobody observes always is).
     """
     return work_item_stale_reason(item, now, holders) is not None
+
+
+def _is_demo_card(item: Any) -> bool:
+    """Whether *item* is a demo copy's gate card (#4385, pure): :func:`ctem_case_demo.demo_card_clause` in Python."""
+    from app.services.ctem_case_demo import DEMO_CARD_KEY, RESET_PAYLOAD_KEY
+
+    payload = getattr(item, "payload", None)
+    return isinstance(payload, dict) and (DEMO_CARD_KEY in payload or RESET_PAYLOAD_KEY in payload)
 
 
 def waits_on_items(item: Any) -> bool:
@@ -1682,6 +1693,13 @@ def parse_time_filter(value: str | datetime | None, name: str) -> datetime | Non
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _demo_card_sql() -> ColumnElement[bool]:
+    """SQL: a demo copy's gate card (#4385), left out of every person queue and stale count."""
+    from app.services.ctem_case_demo import demo_card_clause
+
+    return demo_card_clause()
+
+
 def _stale_sql_clause(now: datetime):
     """SQL mirror of :func:`is_work_item_stale` (non-terminal scope assumed).
 
@@ -1705,7 +1723,7 @@ def _stale_sql_clause(now: datetime):
     # Blocked on other items: never stale (``is_work_item_stale``).
     not_waiting = not_(and_(WorkItem.status == "blocked", WorkItem.blocked_on.is_not(None)))
     if window is None:
-        return and_(WorkItem.action_mode.is_(None), not_waiting, past_due)
+        return and_(WorkItem.action_mode.is_(None), not_waiting, not_(_demo_card_sql()), past_due)
     from app.services.work_item_blocked_refs import observed_deployment_repositories
 
     refs_text = cast(WorkItem.blocked_on_refs, String)
@@ -1735,8 +1753,10 @@ def _stale_sql_clause(now: datetime):
         not_(gated),
         elapsed,
     )
-    # A scheduled item is never stale (``is_work_item_stale``).
-    return and_(WorkItem.action_mode.is_(None), not_waiting, or_(past_due, never_releases, quiet))
+    # A scheduled item is never stale (``is_work_item_stale``); nor a demo copy's gate card (#4385).
+    return and_(
+        WorkItem.action_mode.is_(None), not_waiting, not_(_demo_card_sql()), or_(past_due, never_releases, quiet)
+    )
 
 
 def _iso_or_none(value: datetime | None) -> str | None:
@@ -2393,7 +2413,10 @@ async def create_work_item(
                 found = await get_work_item(str(carriers[0].id), user_id=user_id)
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
-        if dedupe and key:
+        from app.services import ctem_retest_launches
+
+        # A re-test launch approval is joined below, never returned unchanged here (#4386).
+        if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
@@ -2510,6 +2533,52 @@ async def create_work_item(
                 reason = f"{ctem_decision_groups.GROUPED_REASON_LEAD}{group_item.id}"
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
+        if needs_human and key and grouped is None:
+            # One launch approval per scenario and asset (#4386): a re-test joins the one still waiting.
+            joined = await ctem_retest_launches.join_open_launch(
+                db,
+                correlation_key=key,
+                user_id=user_uuid,
+                owner_agent_id=owner_uuid,
+                workspace_id=workspace_id,
+                title=title,
+                payload=payload,
+                now=now,
+            )
+            if joined is not None:
+                await db.commit()
+                found = await get_work_item(str(joined.id), user_id=user_id)
+                if found is not None:
+                    return {**found, "deduplicated": True, "dedupe_by": "retest_launch"}
+
+        if needs_human and key and grouped is None:
+            # One person, one open decision per CTEM case (#4388): a card about a case that already
+            # waits on that person is a note on the decision, whatever agent or assignment files it.
+            from app.services.work_item_case_decision_fold import fold_into_open_decision
+
+            fold = await fold_into_open_decision(
+                db,
+                key=key,
+                payload=payload,
+                title=title,
+                description=description,
+                person=waits_for or user_uuid,
+                now=now,
+            )
+            if fold is not None:
+                await db.commit()
+                warning = "Not created (#4388): the case already has this open decision for the same person; " + (
+                    "your card's text is a note on it."
+                    if fold.note
+                    else "a card with this key was already noted on it."
+                )
+                # The note is written: the answer never depends on the caller reading the decision.
+                found = await get_work_item(str(fold.decision_id), user_id=user_id)
+                return {
+                    **(found or {"id": str(fold.decision_id)}),
+                    "folded_into": str(fold.decision_id),
+                    "warnings": [warning],
+                }
         if key and grouped is None:
             from app.services import ctem_execution_failure_link
 
@@ -6965,6 +7034,8 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
 
     return and_(
         WorkItem.action_mode.is_(None),
+        # A demo copy's gate card (#4385) is answered from the copy's page, never owed in a queue.
+        not_(_demo_card_sql()),
         or_(
             and_(
                 WorkItem.needs_human.is_(True),

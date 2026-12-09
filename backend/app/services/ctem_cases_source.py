@@ -28,6 +28,7 @@ source products decide what the viewer sees.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -933,6 +934,141 @@ def _finding_lifecycle(f: Finding) -> dict[str, Any]:
     }
 
 
+#: Seconds a viewer's stack lookup (the OpenCTI Software observables of the matcher stack) is
+#: fresh (#4152). The lookup is the largest and most variable phase of a case view build on
+#: ctem.one (0.6 to 1.9 s for 8,000 stack rows, 48 Software found), and it answers the same
+#: for every build of a viewer until the stack or OpenCTI's inventory changes.
+STACK_SOFTWARE_TTL_SECONDS = 300
+#: Seconds the last lookup is still served once it is no longer fresh, while the next one is read
+#: in the background with the viewer's own headers (#4152). Only the Software nodes are kept: the
+#: vulnerabilities, remediations and the viewer's access to them are read live at every build.
+STACK_SOFTWARE_STALE_SECONDS = 3600
+#: Seconds a pod holds the cross-pod refresh lock of one lookup key.
+_STACK_SOFTWARE_LOCK_SECONDS = 60
+#: The background refresh of each stale lookup key on this worker (#4152), one at a time.
+_STACK_SOFTWARE_REFRESHES: dict[str, asyncio.Task[None]] = {}
+#: The viewer whose source read runs in this task (:func:`_read_product`): its stack lookup is
+#: cached for that viewer alone (#4152). Unset, every read asks OpenCTI.
+_stack_viewer: ContextVar[str | None] = ContextVar("ctem_cases_stack_viewer", default=None)
+
+
+def stack_software_key(user_id: str, base_url: str, stack: list[dict[str, Any]]) -> str:
+    """The cache key of *user_id*'s stack lookup on *base_url* for *stack* (pure, #4152).
+
+    Keyed by viewer (OpenCTI markings decide which observables each user reads), by
+    OpenCTI and by the stack's content, so a new stack never answers from an old lookup.
+    """
+    digest = hashlib.sha256(json.dumps(stack, sort_keys=True, default=str).encode()).hexdigest()[:32]
+    url = hashlib.sha256(base_url.encode()).hexdigest()[:16]
+    return f"ctem:cases:stack-software:v1:{user_id}:{url}:{digest}"
+
+
+async def _lookup_stack_software(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], stack: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    return await _read_stack_software(
+        client,
+        base_url,
+        headers,
+        _OCTI_STACK_SOFTWARE,
+        stack,
+        graphql=_graphql,
+        concurrency=_STACK_READ_CONCURRENCY,
+    )
+
+
+async def _cached_stack_software(client: Any, key: str) -> tuple[list[dict[str, Any]], bool] | None:
+    try:
+        raw = await client.get(key)
+    except Exception:
+        logger.info("CTEM cases: stack lookup cache unreadable", exc_info=True)
+        return None
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("nodes"), list):
+        return None
+    return value["nodes"], bool(value.get("complete"))
+
+
+async def _store_stack_software(client: Any, key: str, nodes: list[dict[str, Any]], complete: bool) -> None:
+    """Keep a lookup: served for :data:`STACK_SOFTWARE_STALE_SECONDS`, fresh for the TTL (#4152)."""
+    try:
+        payload = json.dumps({"nodes": nodes, "complete": complete})
+        await client.set(key, payload, ex=STACK_SOFTWARE_STALE_SECONDS)
+        await client.set(f"{key}:fresh", "1", ex=STACK_SOFTWARE_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: stack lookup not cached", exc_info=True)
+
+
+def _refresh_stack_software_later(
+    client: Any, key: str, base_url: str, headers: dict[str, str], stack: list[dict[str, Any]]
+) -> asyncio.Task[None]:
+    """Read the lookup of *key* again in the background with the viewer's *headers*, once per key
+    on this worker and once across pods (``SET NX``), the stale one answering meanwhile (#4152)."""
+    running = _STACK_SOFTWARE_REFRESHES.get(key)
+    if running is not None:
+        return running
+
+    async def refresh() -> None:
+        lock_key = f"{key}:lock"
+        try:
+            owner = bool(await client.set(lock_key, "1", ex=_STACK_SOFTWARE_LOCK_SECONDS, nx=True))
+        except Exception:
+            return
+        if not owner:
+            return  # another pod reads it: its answer replaces the stale one
+        try:
+            async with httpx.AsyncClient(timeout=30) as http:
+                nodes, complete, err = await _lookup_stack_software(http, base_url, headers, stack)
+            if err:
+                logger.info("CTEM cases: stack lookup refresh failed: %s", err)
+            else:
+                await _store_stack_software(client, key, nodes, complete)
+        except Exception:
+            logger.info("CTEM cases: stack lookup refresh failed", exc_info=True)
+        finally:
+            try:
+                await client.delete(lock_key)
+            except Exception:
+                logger.info("CTEM cases: stack lookup lock not released", exc_info=True)
+
+    task = asyncio.create_task(refresh(), name=f"ctem-stack-software-refresh:{key}")
+    _STACK_SOFTWARE_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _STACK_SOFTWARE_REFRESHES.pop(key, None))
+    return task
+
+
+async def _stack_software(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    stack: list[dict[str, Any]],
+    cache_key: str | None,
+) -> tuple[list[dict[str, Any]], bool, str | None, str]:
+    """The stack lookup of a view build: ``(nodes, complete, error, how)`` (#4152).
+
+    *how* is ``read`` (asked of OpenCTI now), ``cached`` (fresh) or ``stale`` (served while the
+    background refresh of :func:`_refresh_stack_software_later` reads the next one). Without a
+    *cache_key* or a Redis, every build reads it.
+    """
+    redis = await _stack_redis() if cache_key else None
+    if redis is not None and cache_key:
+        cached = await _cached_stack_software(redis, cache_key)
+        if cached is not None:
+            if await _stack_is_fresh(redis, cache_key):
+                return cached[0], cached[1], None, "cached"
+            _refresh_stack_software_later(redis, cache_key, base_url, headers, stack)
+            return cached[0], cached[1], None, "stale"
+    nodes, complete, err = await _lookup_stack_software(client, base_url, headers, stack)
+    if redis is not None and cache_key and not err:
+        await _store_stack_software(redis, cache_key, nodes, complete)
+    return nodes, complete, err, "read"
+
+
 async def _read_opencti(
     client: httpx.AsyncClient,
     base_url: str,
@@ -944,17 +1080,14 @@ async def _read_opencti(
     The stack lookup and the ``fromId`` list go in batches under OpenCTI's
     clause limit (#1811); a cap reached marks the read incomplete, never failed.
     The time of each phase is logged (#2232), so a slow view build names its slow phase.
+    Within a viewer's source read (:data:`_stack_viewer` set) the stack lookup is served from
+    that viewer's last one while it is refreshed (#4152).
     """
     started = time.perf_counter()
-    software, complete, err = await _read_stack_software(
-        client,
-        base_url,
-        headers,
-        _OCTI_STACK_SOFTWARE,
-        stack,
-        graphql=_graphql,
-        concurrency=_STACK_READ_CONCURRENCY,
-    )
+    viewer = _stack_viewer.get()
+    # Hashing an 8,000-row stack is CPU work: off the event loop.
+    cache_key = await asyncio.to_thread(stack_software_key, viewer, base_url, stack) if viewer else None
+    software, complete, err, stack_how = await _stack_software(client, base_url, headers, stack, cache_key)
     if err:
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
         _failed(err)
@@ -964,25 +1097,51 @@ async def _read_opencti(
     ids = [n["id"] for n in software if n.get("id") and match(n)]
     if not ids:
         return OpenCtiRead([], complete)
-    relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids)
-    if err:
-        logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
-        _failed(err)
-        return None
-    complete = complete and rel_complete
-    read_at = time.perf_counter()
-    remediations, fixes = await _remediations_of(client, base_url, headers, _vulnerability_ids(relations))
+    # The remediations of each relation chunk are read as soon as that chunk answers (#4152): read
+    # after every chunk, they were 0.7 to 1.0 s more of a view build on ctem.one (1,383 relations).
+    gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
+    asked: set[str] = set()
+    pending: list[asyncio.Future[tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = []
+
+    def remediate(found: list[dict[str, Any]]) -> None:
+        fresh = [vid for vid in _vulnerability_ids(found) if vid not in asked]
+        asked.update(fresh)
+        for start in range(0, len(fresh), _PAGE):
+            batch = fresh[start : start + _PAGE]
+            pending.append(asyncio.ensure_future(_remediation_batch(client, base_url, headers, batch, gate)))
+
+    try:
+        relations, rel_complete, err = await _stack_relations(client, base_url, headers, ids, on_chunk=remediate)
+        if err:
+            logger.info("CTEM cases: OpenCTI stack vulnerabilities unavailable: %s", err)
+            _failed(err)
+            return None
+        complete = complete and rel_complete
+        read_at = time.perf_counter()
+        # A chunk cut at the cap never reached *on_chunk*: its vulnerabilities are asked now.
+        remediate(relations)
+        remediations: list[dict[str, Any]] = []
+        fixes: list[dict[str, Any]] = []
+        for found_coa, found_fixes in await asyncio.gather(*pending):
+            remediations.extend(found_coa)
+            fixes.extend(found_fixes)
+    finally:
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
     built_at = time.perf_counter()
     # Pure CPU work over every relation (#2232): off the event loop, so the web worker keeps answering.
     issues = await asyncio.to_thread(opencti_issues, software, stack, relations, remediations, fixes)
     logger.info(
         "CTEM cases: OpenCTI read of %d software, %d relations, %d fixes: stack+relations %.0f ms "
-        "(stack %.0f ms, relations %.0f ms), remediations %.0f ms, issues %.0f ms (%d issues)",
+        "(stack %.0f ms %s, relations %.0f ms), remediations %.0f ms, issues %.0f ms (%d issues)",
         len(software),
         len(relations),
         len(fixes),
         (read_at - started) * 1000,
         (stack_at - started) * 1000,
+        stack_how,
         (read_at - stack_at) * 1000,
         (built_at - read_at) * 1000,
         (time.perf_counter() - built_at) * 1000,
@@ -992,7 +1151,12 @@ async def _read_opencti(
 
 
 async def _stack_relations(
-    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], ids: list[str]
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    ids: list[str],
+    *,
+    on_chunk: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], bool, str | None]:
     """The ``has`` relations of the stack Software *ids* to their vulnerabilities, at most
     :data:`OCTI_ISSUE_CAP`: ``(relations, complete, error)``.
@@ -1004,6 +1168,9 @@ async def _stack_relations(
     The ids are spread over the concurrency (:func:`_relation_chunks`): a stack that matches fewer
     Software than one chunk holds was one chunk whose pages followed one another (ctem.one, 46
     Software and 1,382 relations: three pages, 1.2 to 2.7 s); each smaller chunk now reads its own.
+
+    *on_chunk* is given the relations of each chunk read in full, as soon as it answers (#4152), so
+    the caller starts the reads that depend on them while the other chunks are still in flight.
     """
     gate = asyncio.Semaphore(_STACK_VULNS_CONCURRENCY)
 
@@ -1021,6 +1188,8 @@ async def _stack_relations(
                 info = conn.get("pageInfo") or {}
                 after = info.get("endCursor")
                 if not info.get("hasNextPage") or not after:
+                    if on_chunk is not None:
+                        on_chunk(found)
                     return found, True, None
         return found, False, None
 
@@ -1062,36 +1231,48 @@ async def _remediations_of(
     remediations: list[dict[str, Any]] = []
     fixes: list[dict[str, Any]] = []
     gate = asyncio.Semaphore(_REMEDIATION_CONCURRENCY)
-
-    async def one(ids: list[str]) -> list[tuple[Any, str | None]]:
-        batch = {"to": ids, "first": _PAGE * 2}
-        async with gate:
-            # The courses of action and the remediating Software of a batch are independent reads (#1986).
-            return list(
-                await asyncio.gather(
-                    _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
-                    _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
-                )
-            )
-
     # The batches are read at once too (#4152): one after another they were 1.5 to 2.1 s of a view
     # build on ctem.one (1,378 vulnerabilities, three batches). The answers keep the batch order.
     batches = [vuln_ids[start : start + _PAGE] for start in range(0, len(vuln_ids), _PAGE)]
-    for (data, err), (fix_data, fix_err) in await asyncio.gather(*(one(b) for b in batches)):
-        if err:  # no course of action is a known state: R2 still answers
-            logger.info("CTEM cases: OpenCTI courses of action unavailable: %s", err)
-        else:
-            remediations.extend(
-                (e or {}).get("node") or {}
-                for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-            )
-        if fix_err:  # no remediating Software is a known state: the fixed version stays unknown
-            logger.info("CTEM cases: OpenCTI remediating software unavailable: %s", fix_err)
-        else:
-            fixes.extend(
-                (e or {}).get("node") or {}
-                for e in ((fix_data or {}).get("stixCoreRelationships") or {}).get("edges") or []
-            )
+    for found_coa, found_fixes in await asyncio.gather(
+        *(_remediation_batch(client, base_url, headers, b, gate) for b in batches)
+    ):
+        remediations.extend(found_coa)
+        fixes.extend(found_fixes)
+    return remediations, fixes
+
+
+async def _remediation_batch(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    ids: list[str],
+    gate: asyncio.Semaphore,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The courses of action and the remediating Software of one batch of vulnerability *ids*, at most
+    :data:`_REMEDIATION_CONCURRENCY` batches in flight under *gate*; a failed read is a known empty state."""
+    batch = {"to": ids, "first": _PAGE * 2}
+    async with gate:
+        # The courses of action and the remediating Software of a batch are independent reads (#1986).
+        (data, err), (fix_data, fix_err) = await asyncio.gather(
+            _graphql(client, base_url, headers, _OCTI_REMEDIATIONS, batch),
+            _graphql(client, base_url, headers, _OCTI_SOFTWARE_REMEDIATES, batch),
+        )
+    remediations: list[dict[str, Any]] = []
+    fixes: list[dict[str, Any]] = []
+    if err:  # no course of action is a known state: R2 still answers
+        logger.info("CTEM cases: OpenCTI courses of action unavailable: %s", err)
+    else:
+        remediations.extend(
+            (e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
+        )
+    if fix_err:  # no remediating Software is a known state: the fixed version stays unknown
+        logger.info("CTEM cases: OpenCTI remediating software unavailable: %s", fix_err)
+    else:
+        fixes.extend(
+            (e or {}).get("node") or {}
+            for e in ((fix_data or {}).get("stixCoreRelationships") or {}).get("edges") or []
+        )
     return remediations, fixes
 
 
@@ -1313,6 +1494,7 @@ async def _read_product(
     """
     _bind_read_context(user_id, provider)
     _read_error.set(None)
+    _stack_viewer.set(str(user_id))
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             found = await read(client)
@@ -1373,6 +1555,8 @@ async def read_open_issues(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
                 )
                 creds[provider] = None
+            # Each product's credentials apart (#4152): the phase was 0.03 to 1.7 s on ctem.one.
+            lap(f"creds {provider}")
         octi = creds.get("opencti")
         aev = creds.get("openaev")
         # The two products are read at once (#1986), each in its own task: the read context
@@ -1391,7 +1575,7 @@ async def read_open_issues(
                 user_id, "openaev", lambda client: _read_openaev(client, aev_url, aev_headers, now)
             )
         await release_before_network(db)
-        lap("creds")
+        lap("release")
         answers = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
         lap("reads")
         if "opencti" in answers:
@@ -1942,18 +2126,19 @@ async def _signal_members(
         decision_unmatched_assets,
         decision_unmatched_assets_more,
     )
-    from app.services.ctem_scope_gate import signal_cve_ids
+    from app.services.ctem_scope_gate import case_cve_ids
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
     reached = {s.id: decision_primary_assets(s.decision or {}) for s in rows}
     # #2635: the inventory assets the gate matched, read from the decision at each view build, so the
     # cases opened before this change count them too (no backfill, no purge).
     matched = {s.id: decision_assets(s.decision or {}) for s in rows}
-    # The CVE ids each signal names: enriched from OpenCTI like an OpenCTI issue (#2041).
+    # The CVE ids each signal names, its advisory cve_id included (#4362): enriched from OpenCTI like
+    # an OpenCTI issue (#2041).
     cves = {
         f"signal:{s.id}": found
         for s in rows
-        if (found := signal_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
+        if (found := case_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
     }
     issues = [
         rules.SourceIssue(
@@ -1974,10 +2159,50 @@ async def _signal_members(
             first_seen_at=s.first_seen_at,
             # #2755: the running version the signal itself reports judges its CVE, never "not reported".
             installed_version=signal_running_version(s.evidence),
+            # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
+            # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
+            **signal_own_facts(s.evidence),
         )
         for s in rows
     ]
     return await _enrich_signals(db, user_id, issues, cves) if cves else issues
+
+
+#: #4362: the advisory severity words a signal's evidence may carry, as the case reads them.
+_SEVERITY_WORDS: dict[str, str] = {
+    "low": "low",
+    "medium": "medium",
+    "moderate": "medium",
+    "high": "high",
+    "critical": "critical",
+}
+
+
+def signal_own_facts(evidence: Any) -> dict[str, Any]:
+    """#4362: what a signal's own evidence says of its vulnerability, as case member fields (pure).
+
+    ``cvss`` and ``epss`` from the evidence score keys (``ctem_scope_gate.CVSS_EVIDENCE_KEYS`` /
+    ``EPSS_EVIDENCE_KEYS``), ``advisory_severity`` from ``severity`` when it is an advisory word
+    (``moderate`` read as medium), ``dependency_scope`` from ``scope``; a field it does not hold is left out.
+    """
+    from app.services.ctem_scope_gate import CVSS_EVIDENCE_KEYS, EPSS_EVIDENCE_KEYS, evidence_score
+
+    if not isinstance(evidence, dict):
+        return {}
+    out: dict[str, Any] = {}
+    cvss = evidence_score(evidence, CVSS_EVIDENCE_KEYS)
+    if cvss is not None and 0 < cvss <= 10:
+        out["cvss"] = cvss
+    epss = evidence_score(evidence, EPSS_EVIDENCE_KEYS)
+    if epss is not None and 0 <= epss <= 1:
+        out["epss"] = epss
+    severity = _SEVERITY_WORDS.get(str(evidence.get("severity") or "").strip().lower())
+    if severity:
+        out["advisory_severity"] = severity
+    scope = str(evidence.get("scope") or "").strip().lower()
+    if scope in ("runtime", "development"):
+        out["dependency_scope"] = scope
+    return out
 
 
 def signal_running_version(evidence: Any) -> str | None:
@@ -2019,6 +2244,8 @@ def enrich_signal_issues(
     OpenCTI access for the reader, OpenCTI failed: *vulns* empty), leaves those
     facts unknown: kept in ``unknown_cves`` and ``kev`` is ``None`` unless another
     of its CVEs is KEV (#2225), never "not KEV"; the member is kept either way.
+    OpenCTI's CVSS and EPSS win when it holds one; else the member keeps the score
+    its own signal carried (``signal_own_facts``, a Dependabot advisory's, #4362).
     """
     by_name: dict[str, dict[str, Any]] = {}
     for node in vulns:
@@ -2054,8 +2281,8 @@ def enrich_signal_issues(
                 kev=True if kev_cves else (None if unknown else False),
                 kev_cves=kev_cves,
                 unknown_cves=unknown,
-                cvss=max(cvss) if cvss else None,
-                epss=max(epss) if epss else None,
+                cvss=max(cvss) if cvss else issue.cvss,
+                epss=max(epss) if epss else issue.epss,
                 fixed_version=_highest(fixes),
             )
         )

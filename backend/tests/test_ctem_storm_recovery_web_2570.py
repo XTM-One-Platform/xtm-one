@@ -33,11 +33,20 @@ def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
 
     from app.api.v1 import webhooks
 
-    source = inspect.getsource(webhooks.receive_signal_source_webhook)
-    assert "ctem_signal_inbox.accept" in source
-    # OpenCTI never retries a webhook: nothing on this path records inline, nothing answers 429/503.
-    assert "ctem_signal_listeners.note_event" not in source.split('"""', 2)[2]
-    assert "status_code=429" not in source and "status_code=503" not in source
+    # #4354: the admitted delivery runs in its own function, behind the admission bound.
+    receiver = inspect.getsource(webhooks.receive_signal_source_webhook)
+    delivery = inspect.getsource(webhooks._receive_signal_source_delivery)
+    assert "await ADMISSION.enter()" in receiver
+    assert "ctem_signal_inbox.accept" in delivery
+    # OpenCTI never retries a webhook: nothing on this path records inline, nothing answers
+    # 429/503, the admission of #4354 included (a burst waits, never refused).
+    from app.services import ctem_signal_source_admission
+
+    admission = inspect.getsource(ctem_signal_source_admission)
+    assert "ctem_signal_listeners.note_event" not in receiver.split('"""', 2)[2] + delivery
+    for code in (receiver + delivery, admission):
+        assert "status_code=429" not in code and "status_code=503" not in code
+        assert "HTTP_429" not in code and "HTTP_503" not in code
 
 
 @pytest.mark.asyncio

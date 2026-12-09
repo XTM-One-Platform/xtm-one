@@ -239,7 +239,11 @@ async def test_an_orchestrator_with_the_health_check_hears_its_members_overdue_i
     assert await ensure_fleet_past_due_listener(db, fleet, agent, check)
     listener = db.rows[1]
     assert is_fleet_past_due_listener(listener)
-    assert listener.trigger_config == {"event": PAST_DUE_EVENT, "scope": "fleet", "filter": {"needs_human": False}}
+    assert listener.trigger_config == {
+        "event": PAST_DUE_EVENT,
+        "scope": "fleet",
+        "filter": {"needs_human": False, "waits_on_case_decision": {"ne": True}},
+    }
     assert "get_work_item" in listener.prompt and str(fleet.id) in listener.prompt
     assert FLEET_PAST_DUE_NAME in FLEET_HEALTH_ASSIGNMENT_NAMES
     # Born off with the check (not set up yet), idempotent.

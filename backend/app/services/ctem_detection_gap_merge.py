@@ -1,0 +1,362 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#4380: one-off merge of the detection desk's duplicate gap items, at upgrade.
+
+Before #4380 the detection desk keyed a gap by the simulation's inject and the asset
+(``openaev:detection-desk:gap:<inject>:<asset>``). Inject ids are per simulation, so every new
+simulation of the same techniques on the same host filed a second decision item for one fix. A
+gap is now keyed by what a person fixes, ``<asset>:<technique>:<root cause>``
+(:func:`app.services.ctem_cases_view.detection_gap_key`), and this repair collapses what the old
+key left behind:
+
+- the open desk gap items that share an asset, a technique and a root cause (read from the item's
+  payload, else from the case's ``detection_gap`` event that names the item; the technique is never
+  guessed from the item's text) are merged into the oldest: it takes the new key, gets a note
+  naming each merged item and its simulation, and every other one is cancelled with a result
+  naming it;
+- the case's ``detection_gap`` events stored under an ``<inject>:<asset>`` key are re-keyed to the
+  gap's identity, and an event naming a cancelled item names the kept one, so the case lists one
+  gap with every simulation as a sighting.
+
+An item whose identity cannot be read (no technique, no root cause), the per-platform
+configuration items (``...gap:no-platform-``) and an item held by a live run are left as they are.
+:func:`run_upgrade_merge` runs it once per :data:`UPGRADE_MERGE_VERSION`, at boot, one replica at
+a time under an advisory lock; the merge is idempotent, so a second run finds nothing to do.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections import defaultdict
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.utils import format_exception_message
+
+logger = logging.getLogger(__name__)
+
+#: The key prefix of a detection desk gap item (``openaev_detection_desk.REMEDIATION_PREFIX``).
+GAP_PREFIX = "openaev:detection-desk:gap:"
+#: The per-platform configuration items share the prefix and are never per-host gaps.
+CONFIGURATION_PREFIX = f"{GAP_PREFIX}no-platform-"
+#: The case event kind of a detection gap (``ctem_cases_view.DETECTION_GAP_KIND``).
+GAP_EVENT_KIND = "detection_gap"
+#: The merge rules the boot run last ran for; a new rule bumps it so the next boot merges again.
+UPGRADE_MERGE_VERSION = "4380"
+UPGRADE_MARKER_KEY = f"ctem:detection-gap-merge:{UPGRADE_MERGE_VERSION}"
+_UPGRADE_LOCK_KEY = "ctem-detection-gap-merge"
+_ROOT_CAUSE_LINE = re.compile(r"Root cause:\s*([a-z_]+)", re.IGNORECASE)
+_OPEN = ("open", "claimed", "in_progress", "blocked")
+
+
+def _legacy_parts(key: str) -> tuple[str, str] | None:
+    """``(inject, asset)`` of a pre-#4380 gap key ``<inject>:<asset>``, ``None`` for any other key. Pure."""
+    parts = key.split(":")
+    if len(parts) != 2 or not all(p.strip() for p in parts):
+        return None
+    return parts[0].strip(), parts[1].strip()
+
+
+def item_identity(
+    correlation_key: str, payload: dict[str, Any] | None, texts: list[str], event_detail: dict[str, Any] | None
+) -> tuple[str, str, str] | None:
+    """``(asset, technique, root cause)`` of one desk gap item, ``None`` when it cannot be read. Pure.
+
+    The item's own payload first (written since #4380), then the case event that names the item,
+    then the key (``<inject>:<asset>`` before #4380); the root cause may also come from the item's
+    ``Root cause:`` line. The technique is read only from the payload or the event, never from the
+    title or description (they hold the drafted rule and remediation prose): an item without one is
+    unreadable and stays apart, as the tool keeps a gap without a technique apart (``inject-<id>``).
+    """
+    from app.services.ctem_cases_view import normalised_technique
+
+    if not correlation_key.startswith(GAP_PREFIX) or correlation_key.startswith(CONFIGURATION_PREFIX):
+        return None
+    data = dict(payload or {})
+    event = dict(event_detail or {})
+    rest = correlation_key[len(GAP_PREFIX) :]
+    legacy = _legacy_parts(rest)
+    asset = str(data.get("asset_id") or event.get("asset_id") or (legacy[1] if legacy else "") or "").strip()
+    technique_text = str(data.get("technique") or event.get("technique") or "")
+    root = str(data.get("root_cause") or event.get("root_cause") or "").strip()
+    if not root:
+        found = next((m for t in texts if (m := _ROOT_CAUSE_LINE.search(t or ""))), None)
+        root = found.group(1).lower() if found else ""
+    technique = normalised_technique(technique_text) if technique_text else ""
+    if not asset or not technique or not root:
+        return None
+    return asset, technique, root
+
+
+async def _gap_events(db: AsyncSession) -> list[Any]:
+    from app.models.ctem_case import CtemCaseEvent
+
+    return list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.kind == GAP_EVENT_KIND))).scalars())
+
+
+def _detail(row: Any) -> dict[str, Any]:
+    try:
+        found = json.loads(row.evidence or "{}")
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _event_detail_by_item(events: list[Any]) -> dict[str, dict[str, Any]]:
+    """The newest proposal detail of each item a case event names, with its asset and root cause. Pure."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in sorted(events, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        to = str(row.to_value or "")
+        if to.startswith("answered:"):
+            continue
+        detail = _detail(row)
+        item = str(detail.get("item_id") or "")
+        if not item:
+            continue
+        legacy = _legacy_parts(str(row.from_value or ""))
+        out[item] = {
+            **detail,
+            "asset_id": detail.get("asset_id") or (legacy[1] if legacy else None),
+            "root_cause": to,
+        }
+    return out
+
+
+def plan_item_merges(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The merges to make: one per group of two or more items with one identity, oldest kept. Pure.
+
+    Each *items* entry carries ``id``, ``created_at``, ``scope`` (who sees it: user, workspace,
+    owner) and ``identity``; an entry without identity is left out. Each merge names ``keep``,
+    ``drop`` (oldest first) and ``identity``; a lone item whose key is still the old one is a
+    merge with no ``drop``, so it takes the new key.
+    """
+    groups: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
+    for item in items:
+        if item.get("identity") is None:
+            continue
+        groups[(*item["scope"], *item["identity"])].append(item)
+    out: list[dict[str, Any]] = []
+    for group in groups.values():
+        group.sort(key=lambda i: (i["created_at"], str(i["id"])))
+        keep, drop = group[0], group[1:]
+        new_key = f"{GAP_PREFIX}{':'.join(keep['identity'])}"[:200]
+        if not drop and keep.get("correlation_key") == new_key:
+            continue
+        out.append({"keep": keep, "drop": drop, "identity": keep["identity"], "key": new_key})
+    return out
+
+
+def plan_event_rekeys(events: list[Any], merged_into: dict[str, str]) -> list[tuple[Any, str, str | None]]:
+    """``(event, new key, new item id or None)`` for each gap event to re-key (#4380). Pure.
+
+    A proposal stored under ``<inject>:<asset>`` whose evidence names a technique takes
+    ``<asset>:<technique>:<root cause>``; an answer under the same old key follows the newest
+    proposal before it. An event naming a merged-away item names the item it was merged into.
+    """
+    from app.services.ctem_cases_view import detection_gap_key
+
+    out: list[tuple[Any, str, str | None]] = []
+    newest: dict[tuple[Any, str], str] = {}
+    for row in sorted(events, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        key = str(row.from_value or "")
+        legacy = _legacy_parts(key)
+        to = str(row.to_value or "")
+        detail = _detail(row)
+        item = str(detail.get("item_id") or "")
+        new_item = merged_into.get(item)
+        if legacy is None:
+            if new_item:
+                out.append((row, key, new_item))
+            continue
+        if to.startswith("answered:"):
+            target = newest.get((row.case_id, key))
+            if target:
+                out.append((row, target, None))
+            continue
+        technique = str(detail.get("technique") or "")
+        if not technique or not to:
+            if new_item:
+                out.append((row, key, new_item))
+            continue
+        target = detection_gap_key(legacy[1], technique, to)
+        newest[(row.case_id, key)] = target
+        out.append((row, target, new_item))
+    return out
+
+
+async def merge_duplicate_gap_items(db: AsyncSession, *, dry_run: bool = True) -> dict[str, Any]:
+    """Merge the open desk gap items sharing asset, technique and root cause; re-key the case gaps.
+
+    Dry run by default: answers the counts and writes nothing. The items are written through the
+    work item service (its note, its cancellation, its events), the case events in *db*.
+    """
+    from app.models.work_item import WorkItem
+
+    rows = list(
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.correlation_key.like(f"{GAP_PREFIX}%"),
+                    WorkItem.status.in_(_OPEN),
+                    WorkItem.action_mode.is_(None),
+                )
+            )
+        ).scalars()
+    )
+    events = await _gap_events(db)
+    by_item = _event_detail_by_item(events)
+    items = [
+        {
+            "id": str(row.id),
+            "row": row,
+            "created_at": row.created_at or datetime.min.replace(tzinfo=UTC),
+            "correlation_key": row.correlation_key,
+            "scope": (str(row.user_id), str(row.workspace_id), str(row.owner_agent_id), bool(row.is_company_managed)),
+            "identity": item_identity(
+                str(row.correlation_key or ""),
+                row.payload if isinstance(row.payload, dict) else None,
+                [row.title or "", row.description or ""],
+                by_item.get(str(row.id)),
+            ),
+        }
+        for row in rows
+        if not str(row.correlation_key or "").startswith(CONFIGURATION_PREFIX)
+    ]
+    merges = plan_item_merges(items)
+    out: dict[str, Any] = {
+        "items_read": len(items),
+        "unreadable": sum(1 for i in items if i["identity"] is None),
+        "groups": len(merges),
+        "cancelled": 0,
+        "kept_held": 0,
+        "rekeyed_items": 0,
+        "rekeyed_events": 0,
+    }
+    merged_into: dict[str, str] = {}
+    for merge in merges:
+        keep = merge["keep"]
+        if dry_run:
+            out["cancelled"] += len(merge["drop"])
+            continue
+        done = await _apply_merge(merge, by_item)
+        out["cancelled"] += len(done)
+        out["kept_held"] += len(merge["drop"]) - len(done)
+        out["rekeyed_items"] += 1
+        for dropped in done:
+            merged_into[dropped] = keep["id"]
+    rekeys = plan_event_rekeys(events, merged_into if not dry_run else {})
+    out["rekeyed_events"] = len(rekeys)
+    if dry_run:
+        return out
+    for row, key, new_item in rekeys:
+        row.from_value = key
+        if new_item:
+            detail = _detail(row)
+            detail["item_id"] = new_item
+            row.evidence = json.dumps(detail, ensure_ascii=False)
+    await db.flush()
+    logger.info("CTEM #4380 detection gap merge: %s", out)
+    return out
+
+
+async def _apply_merge(merge: dict[str, Any], by_item: dict[str, dict[str, Any]]) -> list[str]:
+    """Re-key the kept item, note what it absorbs, cancel the rest; the ids actually cancelled."""
+    from app.services.company_managed_writes import agent_writer
+    from app.services.work_item import complete_work_item, update_work_item
+
+    keep = merge["keep"]
+    row = keep["row"]
+    user = str(row.user_id) if row.user_id else None
+    writer = agent_writer(is_company_managed=bool(row.is_company_managed), agent_id=row.owner_agent_id)
+    asset, technique, root = merge["identity"]
+    done: list[str] = []
+    lines: list[str] = []
+    for dropped in merge["drop"]:
+        try:
+            await complete_work_item(
+                dropped["id"],
+                user_id=str(dropped["row"].user_id) if dropped["row"].user_id else None,
+                status="cancelled",
+                result=(
+                    f"Merged into {keep['id']}: the same detection gap ({technique}, {root}) on asset {asset}, "
+                    "seen by another simulation (#4380)."
+                ),
+                writer=writer,
+            )
+        except Exception as exc:
+            # A live run holds it, or it changed since the read: left as it is.
+            logger.info("CTEM #4380 gap merge: %s kept (%s)", dropped["id"], format_exception_message(exc))
+            continue
+        done.append(dropped["id"])
+        payload = dropped["row"].payload if isinstance(dropped["row"].payload, dict) else {}
+        simulation = payload.get("simulation_id") or (by_item.get(dropped["id"]) or {}).get("simulation_id")
+        lines.append(f"- {dropped['id']} (simulation {simulation or 'unknown'}, key {dropped['correlation_key']})")
+    note = None
+    if lines:
+        note = "Merged duplicates of this gap (#4380 upgrade); their evidence is this item's:\n" + "\n".join(lines)
+    payload = dict(row.payload or {}) if isinstance(row.payload, dict) else {}
+    payload.update({"asset_id": payload.get("asset_id") or asset, "technique": payload.get("technique") or technique})
+    payload.setdefault("root_cause", root)
+    await update_work_item(
+        keep["id"],
+        user_id=user,
+        correlation_key=merge["key"],
+        payload=payload,
+        note=note,
+        stamp_note=bool(note),
+        writer=writer,
+    )
+    return done
+
+
+async def _upgrade_done() -> bool | None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        return bool(await client.exists(UPGRADE_MARKER_KEY))
+    except Exception as exc:
+        logger.warning("CTEM detection gap merge: marker not read (%s)", format_exception_message(exc))
+        return None
+
+
+async def _mark_upgrade_done() -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
+    except Exception as exc:
+        logger.warning("CTEM detection gap merge: marker not written (%s)", format_exception_message(exc))
+
+
+async def run_upgrade_merge() -> dict[str, Any]:
+    """#4380: merge the duplicate detection gap items once per merge version, at boot. Never raises."""
+    from app.core.database import async_session
+
+    out: dict[str, Any] = {}
+    try:
+        if await _upgrade_done():
+            return out
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
+            )
+            if not taken:
+                return out
+            try:
+                async with async_session() as db:
+                    out = await merge_duplicate_gap_items(db, dry_run=False)
+                    await db.commit()
+                await _mark_upgrade_done()
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
+        logger.info("CTEM #4380 detection gap merge at upgrade: %s", out)
+    except Exception as exc:
+        logger.error("CTEM detection gap merge at upgrade not run: %s", format_exception_message(exc))
+    return out

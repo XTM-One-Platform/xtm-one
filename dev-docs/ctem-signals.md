@@ -247,7 +247,11 @@ stay open. The daily background pass "dependabot deleted alerts"
 each open member's alert by number with the same credential: a 404 while the
 listing answered closes the member through `close_signal_members` with the note
 "alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
-open alert of the same GHSA and package. A 403, an error, a listing that did not
+open alert of the same GHSA and package. A by-number read answering 200 with
+`state` `fixed`, `dismissed` or `auto_dismissed` (#4356: the closing delivery for
+that alert was missed) closes the member with the note "alert <state> at GitHub",
+with GitHub's `fixed_at` / `dismissed_at` time when present, counted as
+`closed_at_source`; a 200 `open` stays present. A 403, an error, a listing that did not
 answer or no credential closes nothing and counts an error. A run stops at its
 deadline and the next cycle goes on from the repository it stopped before.
 
@@ -870,6 +874,16 @@ source.
   (`webhooks.receive_signal_source_webhook`): integration `webhook_secret`,
   per-source throttle, delivery de-duplication, then `note_event` records the
   signal. A source that is off or unknown is ignored. No run starts here.
+- **Burst admission (#4354).** At most `CTEM_SIGNAL_SOURCE_WEBHOOK_CONCURRENCY`
+  deliveries (default 8, clamped to 1..64 and to half of
+  `DB_POOL_SIZE + DB_MAX_OVERFLOW`) are handled at once per process
+  (`ctem_signal_source_admission`); past it a delivery waits for a slot before
+  it reads the body or takes a pool connection, so a notifier burst never
+  exhausts the web pool. It is never refused (no 429, no 503): OpenCTI never
+  retries a webhook, so a refused delivery would be lost. The receiver reads
+  the integration and source in one narrow row (provider, webhook config,
+  enabled, the third-party path's organization ids), never the whole
+  provisioning `state`.
 - **Owners (#2640).** `GET /ctem-signals/sources` answers each object of a
   source with its `owner` (`Signals`) and, for a per-event trigger, its module
   `event`. The objects the fleets' assignments provisioned on the same

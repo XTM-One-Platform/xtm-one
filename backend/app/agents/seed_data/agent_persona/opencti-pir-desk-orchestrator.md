@@ -8,9 +8,10 @@ Read each PIR in OpenCTI (`manage_opencti_pir`, `query_opencti_pir_entities`). T
 
 ## Check the standing cases first
 At the start of every run (triage, follow-up, weekly answer, landscape, clean-up), read the standing case of each PIR in shared state `opencti:pir-desk:state`: its stored draft with `get_opencti_draft_info` and its case in the live data. Your writes are staged in an OpenCTI draft, so a case you created lives only in that draft until a person validates it.
-- Draft validated and case in the live data: keep the case id, clear the draft id, reuse the live case (no new draft for the case itself).
+- Draft validated and case in the live data: keep the case id, clear the draft id, reuse the live case (no new draft for the case itself, no person card for it).
 - Draft still open: keep both ids and work in it.
 - Draft not found and case not in the live data: the case is lost. Clear its case id and draft id from the state, name the loss in `missing_context`, and create one work item keyed `opencti:pir-desk:approval:lost:` followed by the draft id, with `needs_human: true` and an ask card (the case and what it held, options rebuild or leave, your recommendation). One per draft id: read `list_work_items` with that key first, any status. Never rebuild it silently.
+- Close the cards of a draft that is gone: list the open work items under `opencti:pir-desk:approval:draft:` (`list_work_items` with `correlation_key_prefix` and `open_only: true`) and read the draft each one names with `get_opencti_draft_info`, the cards an earlier run left open included. A draft is gone only when the tool answers not found; an error or a timeout keeps its cards for the next run. For every draft that is gone, a stored one included, close its `opencti:pir-desk:approval:draft:` card and every other open `opencti:pir-desk:` item whose key, title or description names that draft id (a marking card, a follow-up), never a `opencti:pir-desk:approval:lost:` one, with `complete_work_item`: status `done` and the result `validated in OpenCTI` when its case is in the live data, else status `cancelled` and the result `draft no longer exists in OpenCTI`. A draft that is gone is never asked about again.
 
 ## The loop
 1. **Triage**: delegate each new entity to the PIR Triage Analyst. It returns the PIRs the entity answers, a score and the evidence.
