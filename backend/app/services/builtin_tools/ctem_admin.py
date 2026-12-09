@@ -127,6 +127,8 @@ OUTCOMES_NOTE = (
 #: The runs ``get_ctem_pass_outcomes`` answers per pass in a window (#4236), and their ceiling.
 HISTORY_LIMIT = 20
 HISTORY_LIMIT_MAX = 200
+#: #4414: the runs answered for one named pass when no window is given, so the answer stays small.
+NAMED_HISTORY_LIMIT = 5
 HISTORY_NOTE = (
     "history: finished runs started in the window, newest first, kept 30 days (last 500 per pass) from the "
     "build carrying #4236; a run cut by a restart enters it as interrupted at the next start of its pass; "
@@ -166,7 +168,6 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     settled per minute, the estimated drain time and the reason the last pass left deliveries waiting.
     """
     from app.services import (
-        ctem_attack_surface,
         ctem_evidence_health,
         ctem_inventory_staleness,
         ctem_pass_runs,
@@ -175,15 +176,8 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     )
 
     depth = await ctem_signal_inbox.depth()
-    latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
-    surface: dict[str, Any] | None
-    if latest:
-        surface = ctem_attack_surface.pass_to_dict(latest[0])
-        surface.pop("coverage", None)
-    else:
-        surface = {"never_run": await ctem_attack_surface.why_no_pass(db, organization_id)}
     return {
-        "attack_surface": surface,
+        "attack_surface": await _surface_outcome(db, organization_id),
         "inventory_staleness": await ctem_inventory_staleness.last_outcome(),
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
@@ -193,6 +187,44 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         # #4281: what waits (top provider and event key), the oldest age, the rates, the drain estimate.
         "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
     }
+
+
+async def _surface_outcome(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
+    """The attack surface's latest committed pass record without its coverage, or why it never ran."""
+    from app.services import ctem_attack_surface
+
+    latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
+    if latest:
+        surface = ctem_attack_surface.pass_to_dict(latest[0])
+        surface.pop("coverage", None)
+        return surface
+    return {"never_run": await ctem_attack_surface.why_no_pass(db, organization_id)}
+
+
+async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> dict[str, Any]:
+    """#4414: pass *name* alone (a name of ``ctem_pass_runs.PASS_NAMES``): its last run, and the
+    outcome or inbox figures only that pass keeps; never the other passes."""
+    from app.services import (
+        ctem_evidence_health,
+        ctem_inventory_staleness,
+        ctem_pass_runs,
+        ctem_signal_inbox,
+        ctem_signal_inbox_metrics,
+    )
+
+    answer: dict[str, Any] = {"run": await ctem_pass_runs.read(name)}
+    if name == "attack_surface":
+        answer["outcome"] = await _surface_outcome(db, organization_id)
+    elif name == "inventory_staleness":
+        answer["outcome"] = await ctem_inventory_staleness.last_outcome()
+    elif name == "evidence_health":
+        answer["outcome"] = await ctem_evidence_health.last_outcome()
+    elif name == "signal_inbox":
+        depth = await ctem_signal_inbox.depth()
+        answer["signal_inbox_depth"] = depth
+        answer["signal_inbox_dead_lettered"] = await ctem_signal_inbox.dead_letter_count()
+        answer["signal_inbox"] = await ctem_signal_inbox_metrics.summary(depth)
+    return answer
 
 
 async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
@@ -646,7 +678,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         name: str = "",
         since: str = "",
         until: str = "",
-        limit: int = HISTORY_LIMIT,
+        limit: Any = None,
         inbox: Any = None,
     ) -> str:
         from app.core.database import async_session
@@ -658,7 +690,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return await inbox_read(inbox)
         wanted = (name or "").strip()
         if wanted and wanted not in ctem_pass_runs.PASS_NAMES:
-            return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}."
+            return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}. Nothing was read."
         since_at, until_at = _since(since), _since(until)
         if since and since_at is None:
             return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
@@ -669,10 +701,17 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact
-                outcomes = await pass_outcomes(db, org_id)
-            answer: dict[str, Any] = {"passes": outcomes, "note": OUTCOMES_NOTE}
+                if wanted:
+                    # #4414: the named pass alone, never every pass's outcomes.
+                    answer: dict[str, Any] = {"name": wanted, **await named_pass_outcome(db, org_id, wanted)}
+                else:
+                    answer = {"passes": await pass_outcomes(db, org_id)}
+            answer["note"] = OUTCOMES_NOTE
             if wanted or since or until:
-                answer.update(await pass_history(wanted, since_at, until_at, limit))
+                # #4414: a named pass without a window answers its last few runs, a window keeps the default.
+                default = NAMED_HISTORY_LIMIT if wanted and not (since or until) else HISTORY_LIMIT
+                bound = default if limit is None else limit
+                answer.update(await pass_history(wanted, since_at, until_at, bound))
             return _dump(answer)
         except Exception:
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
