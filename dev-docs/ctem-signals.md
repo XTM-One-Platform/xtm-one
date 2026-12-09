@@ -1274,7 +1274,11 @@ order:
      at most `MAX_READS_PER_RUN` findings per organization and run), the names
      written on its `assets` evidence, its subject and its case's
      `<kind>:finding/<id>` key moved to that asset, the views of the changed
-     verticals retired; `decision_assets` never lists `openaev finding <id>`
+     verticals retired; a finding OpenAEV locates on no named asset is flagged
+     `finding_location_read` on its evidence and never read again, and the boot
+     run records its version done only when no finding was left `unread`
+     (OpenAEV not reached) or `capped` (past the read cap), so the next boot
+     continues; `decision_assets` never lists `openaev finding <id>`
      from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,

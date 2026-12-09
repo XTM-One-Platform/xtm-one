@@ -281,8 +281,12 @@ async def test_a_legacy_finding_with_no_asset_in_its_evidence_is_located_in_open
     assert detail["assets"] == ["Deborahs-MacBook-Air"]
 
     # A second run changes nothing on the repaired row (it is no longer a pseudo subject).
+    # The finding OpenAEV answered with no location is flagged and never read again; the unread one is.
+    assert gone.evidence.get(repair.LOCATION_READ_EVIDENCE) is True
+    assert repair.LOCATION_READ_EVIDENCE not in unread.evidence
     again = await repair.repair_finding_subjects(db, uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
     assert again["located"] == 0 and again["case_keys"] == 0 and again["resubjected"] == 0
+    assert reads == ["78bc7186", "gone-1", "x-1", "x-1"] and again["unread"] == 1
     assert row.subject_ref == "Deborahs-MacBook-Air"
     assert case.keys == ["patch:vulnerability/cve-2026-1", "close_exposure:asset/deborahs-macbook-air"]
 
@@ -312,7 +316,61 @@ async def test_the_location_read_is_bounded_per_run(monkeypatch: pytest.MonkeyPa
         for n in range(5)
     ]
     out = await repair.repair_finding_subjects(_Db(rows, {}), uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
-    assert len(calls) == 2 and out["unread"] == 2 and out["no_asset"] == 5
+    assert len(calls) == 2 and out["unread"] == 2 and out["capped"] == 3 and out["no_asset"] == 5
+
+
+class _LockSession:
+    """The session ``run_upgrade_repair`` opens: the advisory lock is taken and one organization listed."""
+
+    async def __aenter__(self) -> _LockSession:
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+    async def scalar(self, *_args: Any) -> bool:
+        return True
+
+    async def execute(self, *_args: Any) -> _Result:
+        return _Result([uuid.uuid4()])
+
+    async def commit(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("counts", "marked"),
+    [
+        ({"unread": 0, "capped": 0}, True),
+        ({"unread": 1, "capped": 0}, False),
+        ({"unread": 0, "capped": 4}, False),
+    ],
+)
+async def test_the_boot_repair_is_recorded_done_only_when_no_finding_is_left_unlocated(
+    monkeypatch: pytest.MonkeyPatch, counts: dict[str, int], marked: bool
+) -> None:
+    from app.core import database
+
+    marks: list[bool] = []
+
+    async def _not_done() -> bool:
+        return False
+
+    async def _mark() -> None:
+        marks.append(True)
+
+    async def _repair(_db: Any, _org: uuid.UUID, *, dry_run: bool = True) -> dict[str, Any]:
+        return {"scanned": 1, **counts}
+
+    monkeypatch.setattr(database, "async_session", _LockSession)
+    monkeypatch.setattr(repair, "_upgrade_done", _not_done)
+    monkeypatch.setattr(repair, "_mark_upgrade_done", _mark)
+    monkeypatch.setattr(repair, "repair_finding_subjects", _repair)
+    totals = await repair.run_upgrade_repair()
+    assert totals["organizations"] == 1 and totals["unread"] == counts["unread"]
+    assert totals["capped"] == counts["capped"]
+    assert marks == ([True] if marked else [])
 
 
 @pytest.mark.asyncio
@@ -332,7 +390,8 @@ async def test_the_location_names_are_read_from_the_finding_then_its_assets(monk
 
     evidence = {INTEGRATION_EVIDENCE: "int-1"}
     assert await repair.read_location_names(evidence, "78bc7186") == ["Deborahs-MacBook-Air"]
-    assert await repair.read_location_names({}, "78bc7186") is None
+    # No integration on the evidence: it can never be read, so it is not retried at every boot.
+    assert await repair.read_location_names({}, "78bc7186") == []
 
     async def _gone(integration_id: str, finding_id: str) -> Any:
         return events.GONE

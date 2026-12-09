@@ -17,7 +17,10 @@ delivery kept only the event line) has its finding's location read once from Ope
 then the name of each of its first :data:`LOCATION_ASSETS_READ` assets), at most
 :data:`MAX_READS_PER_RUN` findings per organization and run; the names found are written on its
 evidence as ``assets`` and the first one becomes its subject. The case's ``<kind>:finding/<id>``
-key then moves to the asset key too. A finding OpenAEV does not answer is left as is and counted.
+key then moves to the asset key too. A finding OpenAEV does not answer is left as is and counted
+(``unread``), and so is one past the read cap (``capped``): the boot run records itself done only when
+both are zero, so the next boot continues. A finding OpenAEV answered with no location is flagged on
+its evidence (:data:`LOCATION_READ_EVIDENCE`) and never read again.
 
 Idempotent: a second run finds nothing to change. Dry run by default (the counts, no write).
 :func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on
@@ -54,6 +57,8 @@ _UPGRADE_LOCK_KEY = "ctem-finding-subject-repair"
 MAX_READS_PER_RUN = 200
 #: The most location assets of one finding read for their name.
 LOCATION_ASSETS_READ = 3
+#: The evidence flag of a finding OpenAEV answered with no named location: never read again.
+LOCATION_READ_EVIDENCE = "finding_location_read"
 
 
 def pseudo_case_keys(keys: list[str] | None, finding_id: str, *, finding_axis: bool = False) -> list[str]:
@@ -108,8 +113,9 @@ async def read_location_names(evidence: dict[str, Any], finding_id: str) -> list
 
     One ``GET /api/findings/{id}`` (it answers the location assets by id), then each of the first
     :data:`LOCATION_ASSETS_READ` assets read for its name, else its hostname. ``[]`` when OpenAEV
-    answers the finding is gone or locates it on no named asset, ``None`` when it was not read (no
-    integration on the evidence, OpenAEV unreachable). Never raises.
+    answers the finding is gone or locates it on no named asset, or when the evidence names no
+    integration (it can never be read), ``None`` when OpenAEV was not reached (retried at the next
+    boot). Never raises.
     """
     from app.integrations.providers.openaev._common import parse_finding
     from app.services.ctem_openaev_events import GONE, read_asset_facts
@@ -117,7 +123,7 @@ async def read_location_names(evidence: dict[str, Any], finding_id: str) -> list
 
     integration_id = _integration_of(evidence)
     if not integration_id:
-        return None
+        return []
     try:
         body = await _read(integration_id, finding_id)
         if body is GONE:
@@ -171,6 +177,7 @@ async def repair_finding_subjects(
         "case_keys": 0,
         "located": 0,
         "unread": 0,
+        "capped": 0,
         "verticals": [],
     }
     reads = 0
@@ -195,16 +202,23 @@ async def repair_finding_subjects(
             evidence = row.evidence if isinstance(row.evidence, dict) else {}
             subject = finding_subject(evidence, stored_asset_names(evidence))
             located: list[str] = []
-            if not subject and not dry_run and reads < MAX_READS_PER_RUN:
-                # Version 2: the stored evidence names no asset; OpenAEV is asked once where the finding is.
-                reads += 1
-                found = await read_location_names(evidence, finding)
-                if found is None:
-                    out["unread"] += 1
-                elif found:
-                    located = found
-                    subject = found[0]
-                    out["located"] += 1
+            nowhere = False
+            if not subject and not dry_run and not evidence.get(LOCATION_READ_EVIDENCE):
+                if reads >= MAX_READS_PER_RUN:
+                    # Past the cap: left for the next boot, which the unset marker lets run.
+                    out["capped"] += 1
+                else:
+                    # Version 2: the stored evidence names no asset; OpenAEV is asked once where the finding is.
+                    reads += 1
+                    found = await read_location_names(evidence, finding)
+                    if found is None:
+                        out["unread"] += 1
+                    elif found:
+                        located = found
+                        subject = found[0]
+                        out["located"] += 1
+                    else:
+                        nowhere = True
             if subject:
                 out["resubjected"] += 1
             else:
@@ -221,6 +235,8 @@ async def repair_finding_subjects(
                 merged = dict(evidence)
                 merged["assets"] = list(dict.fromkeys([*stored_asset_names(evidence), *located]))
                 row.evidence = merged
+            elif nowhere:
+                row.evidence = {**evidence, LOCATION_READ_EVIDENCE: True}
             if subject:
                 row.subject_ref = subject
                 row.updated_at = at
@@ -268,13 +284,15 @@ async def run_upgrade_repair() -> dict[str, int]:
     """#4418: repair the finding subjects of every organization once per repair version, at boot.
 
     One replica at a time (a session advisory lock); a run already recorded for
-    :data:`UPGRADE_REPAIR_VERSION` is skipped. The repair is idempotent, so a marker Redis could not
-    read only costs a scan that finds nothing. Never raises; answers the summed counts.
+    :data:`UPGRADE_REPAIR_VERSION` is skipped. The run is recorded only when no finding was left
+    unread or past the read cap, so the next boot continues where this one stopped. The repair is
+    idempotent, so a marker Redis could not read only costs a scan that finds nothing. Never raises;
+    answers the summed counts.
     """
     from app.core.database import async_session
     from app.models.organization import Organization
 
-    counted = ("scanned", "resubjected", "no_asset", "case_keys", "located", "unread")
+    counted = ("scanned", "resubjected", "no_asset", "case_keys", "located", "unread", "capped")
     totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(counted, 0)}
     try:
         if await _upgrade_done():
@@ -294,7 +312,8 @@ async def run_upgrade_repair() -> dict[str, int]:
                     totals["organizations"] += 1
                     for name in counted:
                         totals[name] += int(out.get(name) or 0)
-                await _mark_upgrade_done()
+                if not totals["unread"] and not totals["capped"]:
+                    await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
         logger.info("CTEM #4418 finding subject repair at upgrade: %s", totals)
