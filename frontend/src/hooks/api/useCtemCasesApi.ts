@@ -111,6 +111,9 @@ export interface CtemCaseSummary {
   opened_on?: string[];
   kev_count: number | null;
   max_cvss: number | null;
+  /** The CVSS version ("3" / "4") and source of the member giving `max_cvss` (#4442); null when unknown. */
+  max_cvss_version?: string | null;
+  max_cvss_source?: "opencti" | "advisory" | null;
   max_epss: number | null;
   /** The highest advisory severity of the members (#4362), shown when no CVSS is known; null when none or restricted. */
   max_severity?: CtemAdvisorySeverity | null;

@@ -77,6 +77,7 @@ import {
 } from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
 import { advisorySeverityText } from "./ctem/case-severity";
+import { cvssSourceText, withEpss } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
@@ -614,6 +615,18 @@ export default function CtemCaseDetail() {
   const aggregatesSubtitle = aggregatesRestricted
     ? t_i18n("Unknown: {count, plural, one {# open issue} other {# open issues}} not readable with details", { count: withoutDetails })
     : t_i18n("On the issues you can see");
+  // The case's own max CVSS names its version and source, then the highest EPSS follows (#4442).
+  const maxCvssLine =
+    maxCvss.basis === "not_scored"
+      ? // An advisory's severity says how bad it is when no member carries a CVSS (#4362).
+        kase.max_severity
+        ? advisorySeverityText(kase.max_severity, t_i18n)
+        : t_i18n("Not scored")
+      : maxCvss.basis === "facts_unread"
+        ? t_i18n("Unknown: CVE facts not readable for you")
+        : ((maxCvss.basis === "case" ? cvssSourceText(kase, t_i18n) : null) ?? aggregatesSubtitle);
+  const maxCvssSubtitle =
+    maxCvss.basis === "facts_unread" || aggregatesRestricted ? maxCvssLine : withEpss(maxCvssLine, kase.max_epss, intl.locale, t_i18n);
   // The Re-test column exists only when a member carries the OpenAEV lifecycle,
   // so an older case looks the same as before (UX round 1 on #962, B1).
   const showRetest = hasRetestData(kase.issues ?? []);
@@ -945,16 +958,7 @@ export default function CtemCaseDetail() {
           label={t_i18n("Max CVSS")}
           value={formatCount(intl.locale, maxCvss.value)}
           // The card agrees with the issues of the page; "-" always says why (#2630, UX round 1 on #2645, B1).
-          subtitle={
-            maxCvss.basis === "not_scored"
-              ? // An advisory's severity says how bad it is when no member carries a CVSS (#4362).
-                kase.max_severity
-                ? advisorySeverityText(kase.max_severity, t_i18n)
-                : t_i18n("Not scored")
-              : maxCvss.basis === "facts_unread"
-                ? t_i18n("Unknown: CVE facts not readable for you")
-                : aggregatesSubtitle
-          }
+          subtitle={maxCvssSubtitle}
         />
         <StatCard
           icon={AssetsGlyph}
