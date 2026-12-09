@@ -123,9 +123,22 @@ _CREDS_MEMO_SECONDS = 60.0
 #: integration or of the user's access reaches the CTEM reads within 300 s, under the token's own life.
 _CREDS_STALE_SECONDS = 240.0
 _CREDS_MEMO_MAX = 512
+#: Seconds since a viewer's last read during which the worker keeps that viewer's credentials
+#: resolved, re-resolving them in the background shortly before they leave the stale window
+#: (#4152). On ctem.one (build e9f0b6c) the CTEM supervision reads the case view every 900 s,
+#: longer than the 300 s window, so every sample resolved both products' credentials on the
+#: request path again (creds opencti 392 ms + openaev 769 ms of a 3.1 s products step). A held
+#: value is never older than the 300 s window: only the moment of its resolution moves.
+_CREDS_KEEP_WARM_SECONDS = 960.0
+#: Seconds before the end of the stale window the keep-warm resolution runs.
+_CREDS_WARM_LEAD_SECONDS = 30.0
 _creds_memo: dict[tuple[str, str], tuple[float, tuple[str, dict[str, str]]]] = {}
 #: The background resolution of each stale ``(user, provider)`` on this worker, one at a time.
 _CREDS_REFRESHES: dict[tuple[str, str], asyncio.Task[None]] = {}
+#: When each ``(user, provider)`` last asked for its credentials on this worker.
+_creds_used: dict[tuple[str, str], float] = {}
+#: The keep-warm task of each recently read ``(user, provider)`` on this worker, one per key.
+_CREDS_WARMERS: dict[tuple[str, str], asyncio.Task[None]] = {}
 
 
 def _hold_creds(key: tuple[str, str], at: float, creds: tuple[str, dict[str, str]] | None) -> None:
@@ -162,6 +175,41 @@ def _refresh_creds_later(key: tuple[str, str]) -> asyncio.Task[None]:
     return task
 
 
+def _keep_creds_warm(key: tuple[str, str]) -> asyncio.Task[None] | None:
+    """Re-resolve the held credentials of *key* in the background shortly before they leave the
+    stale window, as long as the viewer read within :data:`_CREDS_KEEP_WARM_SECONDS` (#4152).
+    One task per key on this worker; it ends when the viewer stops reading, loses access, or a
+    resolution fails (the next read then resolves on the request path as before)."""
+    running = _CREDS_WARMERS.get(key)
+    if running is not None and not running.done():
+        return running
+
+    async def warm() -> None:
+        while True:
+            held = _creds_memo.get(key)
+            lead = _CREDS_MEMO_SECONDS + _CREDS_STALE_SECONDS - _CREDS_WARM_LEAD_SECONDS
+            if held is None or lead <= 0:
+                return
+            await asyncio.sleep(max(1.0, held[0] + lead - time.monotonic()))
+            if time.monotonic() - _creds_used.get(key, float("-inf")) > _CREDS_KEEP_WARM_SECONDS:
+                _creds_used.pop(key, None)
+                return
+            current = _creds_memo.get(key)
+            if current is None:
+                return
+            if current[0] > held[0]:  # resolved again meanwhile: wait for the new one's end
+                continue
+            await _refresh_creds_later(key)
+            after = _creds_memo.get(key)
+            if after is None or after[0] <= current[0]:  # lost access or a failed resolution
+                return
+
+    task = asyncio.create_task(warm(), name=f"ctem-creds-warm:{key[1]}")
+    _CREDS_WARMERS[key] = task
+    task.add_done_callback(lambda t: _CREDS_WARMERS.pop(key, None) if _CREDS_WARMERS.get(key) is t else None)
+    return task
+
+
 async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[str, dict[str, str]] | None:
     """``_user_creds(db, user_id, provider, release=False)``, reused for :data:`_CREDS_MEMO_SECONDS`,
     then served up to :data:`_CREDS_STALE_SECONDS` more while resolved again in the background.
@@ -173,16 +221,22 @@ async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[
     """
     key = (str(user_id), provider)
     now = time.monotonic()
+    if key not in _creds_used and len(_creds_used) >= _CREDS_MEMO_MAX:
+        _creds_used.clear()
+    _creds_used[key] = now
     held = _creds_memo.get(key)
     if held is not None:
         age = now - held[0]
         if age < _CREDS_MEMO_SECONDS + _CREDS_STALE_SECONDS:
             if age >= _CREDS_MEMO_SECONDS:
                 _refresh_creds_later(key)
+            _keep_creds_warm(key)
             base_url, headers = held[1]
             return base_url, dict(headers)
     creds = await _user_creds(db, user_id, provider, release=False)
     _hold_creds(key, now, creds)
+    if creds is not None:
+        _keep_creds_warm(key)
     return creds
 
 
