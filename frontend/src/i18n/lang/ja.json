@@ -23825,5 +23825,19 @@
   "Trace archive": "トレースアーカイブ",
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}、{count, plural, other {#日間}}保持",
   "Expired traces are deleted, not archived": "期限切れのトレースはアーカイブされずに削除されます",
-  "Archiving": "アーカイブ中"
+  "Archiving": "アーカイブ中",
+  "You have not connected your own account on this integration yet.": "この連携にはまだご自身のアカウントを接続していません。",
+  "Your authorization expired or was revoked: connect your account again.": "認可の有効期限が切れたか取り消されました。アカウントを再接続してください。",
+  "Your connected account could not be used: connect it again.": "接続済みのアカウントを利用できませんでした。再接続してください。",
+  "Some requested permissions were not granted: authorize again and accept all of them.": "要求した権限の一部が付与されませんでした。もう一度認可し、すべて承認してください。",
+  "The integration's permissions changed: authorize again to sync.": "連携の権限が変更されました。再度認可して同期してください。",
+  "The OAuth credentials are set but nobody has authorized the connection yet.": "OAuth の認証情報は設定済みですが、まだ誰も接続を認可していません。",
+  "Configured, but the connection is not established yet.": "設定済みですが、まだ接続が確立されていません。",
+  "The connection has not been tested yet.": "接続はまだテストされていません。",
+  "The last connection test failed: the access token may have expired, authorize again.": "直近の接続テストに失敗しました。アクセストークンの有効期限が切れた可能性があります。再度認可してください。",
+  "The last connection test failed: check the integration's credentials.": "直近の接続テストに失敗しました。連携の認証情報を確認してください。",
+  "No account is connected: authorize the integration with OAuth.": "アカウントが接続されていません。OAuth で連携を認可してください。",
+  "Not connected: the integration's credentials are missing.": "未接続です。連携の認証情報がありません。",
+  "Ask an administrator to authorize it.": "管理者に認可を依頼してください。",
+  "Ask its owner to authorize it.": "所有者に認可を依頼してください。"
 }

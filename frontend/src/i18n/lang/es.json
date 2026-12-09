@@ -23825,5 +23825,19 @@
   "Trace archive": "Archivo de trazas",
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}, conservado {count, plural, one {# día} other {# días}}",
   "Expired traces are deleted, not archived": "Las trazas caducadas se eliminan, no se archivan",
-  "Archiving": "Archivando"
+  "Archiving": "Archivando",
+  "You have not connected your own account on this integration yet.": "Todavía no has conectado tu propia cuenta en esta integración.",
+  "Your authorization expired or was revoked: connect your account again.": "Tu autorización ha caducado o se ha revocado: vuelve a conectar tu cuenta.",
+  "Your connected account could not be used: connect it again.": "No se pudo usar tu cuenta conectada: vuelve a conectarla.",
+  "Some requested permissions were not granted: authorize again and accept all of them.": "Algunos permisos solicitados no se concedieron: autoriza de nuevo y acéptalos todos.",
+  "The integration's permissions changed: authorize again to sync.": "Los permisos de la integración han cambiado: autoriza de nuevo para sincronizarlos.",
+  "The OAuth credentials are set but nobody has authorized the connection yet.": "Las credenciales OAuth están definidas, pero nadie ha autorizado todavía la conexión.",
+  "Configured, but the connection is not established yet.": "Configurada, pero la conexión aún no está establecida.",
+  "The connection has not been tested yet.": "La conexión aún no se ha probado.",
+  "The last connection test failed: the access token may have expired, authorize again.": "La última prueba de conexión falló: es posible que el token de acceso haya caducado, autoriza de nuevo.",
+  "The last connection test failed: check the integration's credentials.": "La última prueba de conexión falló: revisa las credenciales de la integración.",
+  "No account is connected: authorize the integration with OAuth.": "No hay ninguna cuenta conectada: autoriza la integración con OAuth.",
+  "Not connected: the integration's credentials are missing.": "No conectada: faltan las credenciales de la integración.",
+  "Ask an administrator to authorize it.": "Pide a un administrador que la autorice.",
+  "Ask its owner to authorize it.": "Pide a su propietario que la autorice."
 }

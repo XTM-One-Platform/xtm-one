@@ -23825,5 +23825,19 @@
   "Trace archive": "Trace archive",
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}, kept {count, plural, one {# day} other {# days}}",
   "Expired traces are deleted, not archived": "Expired traces are deleted, not archived",
-  "Archiving": "Archiving"
+  "Archiving": "Archiving",
+  "You have not connected your own account on this integration yet.": "You have not connected your own account on this integration yet.",
+  "Your authorization expired or was revoked: connect your account again.": "Your authorization expired or was revoked: connect your account again.",
+  "Your connected account could not be used: connect it again.": "Your connected account could not be used: connect it again.",
+  "Some requested permissions were not granted: authorize again and accept all of them.": "Some requested permissions were not granted: authorize again and accept all of them.",
+  "The integration's permissions changed: authorize again to sync.": "The integration's permissions changed: authorize again to sync.",
+  "The OAuth credentials are set but nobody has authorized the connection yet.": "The OAuth credentials are set but nobody has authorized the connection yet.",
+  "Configured, but the connection is not established yet.": "Configured, but the connection is not established yet.",
+  "The connection has not been tested yet.": "The connection has not been tested yet.",
+  "The last connection test failed: the access token may have expired, authorize again.": "The last connection test failed: the access token may have expired, authorize again.",
+  "The last connection test failed: check the integration's credentials.": "The last connection test failed: check the integration's credentials.",
+  "No account is connected: authorize the integration with OAuth.": "No account is connected: authorize the integration with OAuth.",
+  "Not connected: the integration's credentials are missing.": "Not connected: the integration's credentials are missing.",
+  "Ask an administrator to authorize it.": "Ask an administrator to authorize it.",
+  "Ask its owner to authorize it.": "Ask its owner to authorize it."
 }
