@@ -1305,3 +1305,47 @@ from the drain's start and gets the answer on the same thread. Tests:
 `tests/test_channel_turn_cut_resume.py` (the loop drains a cut turn, a
 stopping process drains none, an error never reaches the loop),
 `tests/test_cut_turn_resume.py` (the loop calls the channel sweep).
+
+## 12. A long web turn moves to its agent's work-item inbox (#4520)
+
+Observed: a coding task asked in a web chat ran 18 minutes and 54 tool calls
+inside the turn, was cut by a stop, resumed by itself (section 11), and was cut
+again by the next stop; nothing had been pushed. A chat turn holds no claim,
+and a task longer than the gap between two rollouts keeps losing its tail
+while the person watches every step.
+
+| Before | Now |
+|---|---|
+| The whole task runs in the turn, however long | Past `CHAT_TURN_HANDOFF_TOOL_CALLS` (40) calls or `CHAT_TURN_HANDOFF_MINUTES` (15), the rest moves to a work item owned by the agent; `0` turns a bound off, an agent's `config.chat_handoff` overrides either |
+| The person reads streamed reasoning to the end | The turn ends with "Moved to background: <key>" linking `/tasks/work-items/<id>` |
+| A finished background result had no way back | The item's result is posted into the conversation when it is done or cancelled |
+
+**Who hands off.** `chat_turn_handoff.prepare_handoff`, called by
+`run_agent_chat` with `chat_handoff=True` (the web chat turn of
+`api/v1/chat.py` only: REST, channels, consults, sub-agents, evaluations and
+transfers pass nothing). Only an agent with its own `work_item` inbox for the
+same person (assignment or flow trigger, `peer_inbox_takes`: owner,
+correlation prefix, priority floor) gets one; the key is
+`<inbox prefix>chat-handoff-<conv 8>-<sha256 of the request, 12>`, so a resume
+of the same message dedupes onto the same item. Any other agent keeps the
+turn, with the checkpoint resume of section 11.
+
+**Where it stops.** The loop's `should_yield` is read at the top of an
+iteration after the checkpoint and the wind-down check, where every call has
+its result: the loop returns `HANDED_OFF_STOP_REASON` with no answer, and no
+call is cut or run twice. The item holds the request verbatim, the
+conversation link, the person's files, and each call made with the head of its
+result, with the instruction never to run them again; `payload.chat_handoff`
+names the conversation.
+
+**Back into the conversation.** `work_item._publish` passes every
+`work_item.completed` of a hand-off key to `chat_turn_handoff.deliver_result`,
+which locks the row, stores the result as an assistant message (the item's
+files attached as deliverables) and stamps `payload.chat_handoff.delivered_at`
+in the same commit: one message per item, whoever finishes it. Nothing is
+sent outside the conversation, so no quiet-hours or notification rule is
+crossed.
+
+Tests: `tests/test_chat_turn_handoff.py` (routing by inbox, thresholds and
+overrides, the item's text, the reply, the loop stopping at a boundary with
+every call answered).
