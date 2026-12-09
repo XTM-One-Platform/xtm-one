@@ -1286,7 +1286,9 @@ batch order, so the issue cap keeps the same relations. The list read logs its p
 phases of one page, #4152), so a slow `/ctem-cases` names its phase in the logs. The primary asset index of a view
 build (`_primary_asset_reach`) is read in a database session of its own while the products
 answer (`_primary_asset_reach_apart`, #4152), and the reach awaits that read instead of a
-second one. The organization's matcher stack is shared
+second one. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
+included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
+cancelled with the index when the product read fails. The organization's matcher stack is shared
 through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
 `MATCHER_STACK_TTL_SECONDS` (5 min, the `:fresh` marker), then still served up to
 `MATCHER_STACK_STALE_SECONDS` (1 h) while one pod computes the next one in the

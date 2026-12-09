@@ -2066,12 +2066,16 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     # The primary asset index needs no product answer (#4152): read in a session of its own while the
     # products answer, it was 1.0 to 2.7 s after them on ctem.one (1,673 members).
     reach = asyncio.create_task(_primary_asset_reach_apart(primary.id)) if primary is not None else None
+    # The signal members need no product answer either (#4152): read beside them in a session of their
+    # own, they were 0.6 to 2.9 s after them on ctem.one (1,934 members), their OpenCTI lookup included.
+    signals = asyncio.create_task(_signal_members_apart(primary.id, user_id)) if primary is not None else None
     try:
         read = await read_open_issues(db, user_id, vertical, members=members)
     except BaseException:
-        if reach is not None:
-            reach.cancel()
-            await asyncio.gather(reach, return_exceptions=True)
+        for task in (reach, signals):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*(t for t in (reach, signals) if t is not None), return_exceptions=True)
         raise
     lap("products")
     view = ViewerView(missing=list(read.missing), reasons=dict(read.reasons), complete=read.complete)
@@ -2084,7 +2088,13 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     closed, opened = [*read.closed, *read.looked_up], list(read.issues)
     if primary is not None:
         # #2563: a product member reaches the primary assets its software or its assets reach.
-        reached = await _reach_primary_assets(db, primary.id, [*closed, *opened], reach=reach)
+        try:
+            reached = await _reach_primary_assets(db, primary.id, [*closed, *opened], reach=reach)
+        except BaseException:
+            if signals is not None:
+                signals.cancel()
+                await asyncio.gather(signals, return_exceptions=True)
+            raise
         closed, opened = reached[: len(closed)], reached[len(closed) :]
     lap("primary assets")
     for issue in closed:
@@ -2092,8 +2102,8 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     for issue in opened:
         view.issues[issue.member_id] = issue
         view.open_ids.add(issue.member_id)
-    if primary is not None:
-        for issue in await _signal_members(db, organization_id=primary.id, user_id=user_id):
+    if signals is not None:
+        for issue in await signals:
             view.issues[issue.member_id] = issue
             view.open_ids.add(issue.member_id)
     lap("signals")
@@ -2269,6 +2279,13 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
     except Exception as exc:  # the case list never fails on the inventory links
         logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
         return pa.PrimaryAssetIndex(), {}
+
+
+async def _signal_members_apart(organization_id: uuid.UUID, user_id: str) -> list[rules.SourceIssue]:
+    """:func:`_signal_members` in a database session of its own, so a view build reads them beside its
+    product reads (#4152). An error fails the view build as the read in the request's session did."""
+    async with _open_session() as own:
+        return await _signal_members(own, organization_id=organization_id, user_id=user_id)
 
 
 async def _reach_primary_assets(
