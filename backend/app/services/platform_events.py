@@ -745,6 +745,29 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": ("correlation_key", "timer_id", "due_at", "armed_by_run_id", "payload.*"),
     },
+    "assignment.paused": {
+        "description": (
+            "An assignment was switched off (services/assignment_pause.py), raised once the pause is "
+            "committed: reason auth_quarantine (repeated integration auth failures), stale_reference (a "
+            "resource its integration reports missing), invalid_schedule (a cron that does not parse), and "
+            "the other pause reasons (user_toggle, agent_tool, panic_stop, fleet_pause...). system is true for "
+            "a pause nobody decided; a copy born switched off or a seeded row raises nothing. provider, "
+            "integration_id, consecutive_failures and run_id are set when the engine knows them. Heard by "
+            "the assignment's agent and, with scope fleet, by its fleet's orchestrator: filter reason or "
+            "system true to watch the platform's own pauses."
+        ),
+        "filter_keys": (
+            "assignment_id",
+            "agent_id",
+            "reason",
+            "system",
+            "provider",
+            "integration_id",
+            "consecutive_failures",
+            "run_id",
+            "is_company_managed",
+        ),
+    },
 }
 
 #: The events about the platform itself rather than an object someone takes
@@ -1306,6 +1329,52 @@ def background_task_data(
         "participant_agent_ids": sorted(participants),
         "object_type": "background_task",
         "object_id": _str(task_id),
+    }
+
+
+def assignment_paused_data(
+    *,
+    assignment_id: object,
+    assignment_name: str | None,
+    agent_id: object,
+    reason: str,
+    system: bool,
+    details: str | None = None,
+    paused_by_label: str | None = None,
+    owner_user_id: object = None,
+    is_company_managed: bool = False,
+    provider: str | None = None,
+    integration_id: object = None,
+    consecutive_failures: int | None = None,
+    run_id: object = None,
+) -> dict[str, Any]:
+    """The payload of ``assignment.paused`` (#4416): the assignment, its agent, why and by whom.
+
+    A personal assignment's pause reaches only its owner's assignments; a
+    company-managed one has no personal owner. The platform raises it, never
+    the agent: ``actor_agent_id`` is ``None`` so the agent's own listeners hear
+    it under ``ignore_self_triggered_events``.
+    """
+    agent = _str(agent_id)
+    return {
+        "assignment_id": _str(assignment_id),
+        "assignment_name": (assignment_name or "")[:200] or None,
+        "agent_id": agent,
+        "reason": reason,
+        "system": bool(system),
+        "details": (details or "")[:_PREVIEW_MAX_CHARS] or None,
+        "paused_by_label": (paused_by_label or "")[:200] or None,
+        "is_company_managed": bool(is_company_managed),
+        "provider": provider or None,
+        "integration_id": _str(integration_id),
+        "consecutive_failures": int(consecutive_failures) if consecutive_failures is not None else None,
+        "run_id": _str(run_id),
+        "actor_agent_id": None,
+        "participant_agent_ids": [agent] if agent else [],
+        "object_type": "assignment",
+        "object_id": _str(assignment_id),
+        "user_id": _str(owner_user_id),
+        "personal_owner_id": None if is_company_managed else _str(owner_user_id),
     }
 
 

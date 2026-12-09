@@ -2308,6 +2308,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_family_repair_task)
     _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4418: the OpenAEV finding signals whose subject was the finding id get their asset, and the
+    # pseudo exposure key of their case is replaced, once per repair version, one replica.
+    from app.services.ctem_finding_subject_repair import run_upgrade_repair as run_finding_subject_repair
+
+    _finding_subject_task = asyncio.create_task(run_finding_subject_repair(), name="ctem-finding-subject-repair")
+    _BACKGROUND_ONE_OFFS.add(_finding_subject_task)
+    _finding_subject_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
     # technique x root cause now) merged into the oldest, once per merge version, one replica.
     from app.services.ctem_detection_gap_merge import run_upgrade_merge
