@@ -31,7 +31,12 @@ Planhat field reference (commonly confused):
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, timedelta
 from typing import Any
+from urllib.parse import quote
+from uuid import uuid4
 
 from app.core.egress import egress_client
 from app.integrations.http import format_entity_list, safe_request
@@ -280,6 +285,1996 @@ def _fmt_conversation_detail(c: dict) -> str:
         f"Content: {body}\n"
         f"ID: {c.get('_id', '')}"
     )
+
+
+# ── Record tools of the other Planhat objects ─────────────────────────────
+#
+# Every Planhat object shares one REST contract: ``GET /<route>`` lists
+# (``limit``, ``offset``, ``sort``, ``select``, ``companyId``),
+# ``GET|PUT|DELETE /<route>/{id}`` read, update and delete one record,
+# ``POST /<route>`` creates one and ``PUT /<route>`` is the bulk upsert. The
+# tools of the objects beyond the first ones are generated from the
+# ``_Resource`` table below, so an object differs from another only by its route,
+# its fields and what a line of its list shows.
+
+_PH_COMPANY_HINT = "list_planhat_companies or search_planhat_companies"
+
+# Planhat counts the dates of an invoice or a timesheet in days since 1970-01-01.
+_EPOCH = date(1970, 1, 1)
+
+# (label, key, kind). An empty label prints the bare value; a key joined with
+# ``+`` prints its parts separated by a space. Kinds: ``t`` text, ``$`` whole
+# currency amount, ``m`` amount with cents, ``d`` ISO date, ``e`` epoch day,
+# ``l`` list, ``r`` list of {id, name} references, ``c`` count of a list.
+_Show = tuple[str, str, str]
+
+
+def _render(value: Any, kind: str) -> str | None:
+    """Render one field of a record, or ``None`` when it holds nothing."""
+    if value is None or value == "" or value == [] or value == {}:
+        return None
+    if kind in ("$", "m") and isinstance(value, (int, float)):
+        return f"${value:,.0f}" if kind == "$" else f"{value:,.2f}"
+    if kind == "d":
+        return str(value)[:10]
+    if kind == "e":
+        if isinstance(value, int) and not isinstance(value, bool):
+            return (_EPOCH + timedelta(days=value)).isoformat()
+        return str(value)[:10]
+    if kind == "c":
+        return str(len(value)) if isinstance(value, list) else str(value)
+    if kind in ("l", "r") and isinstance(value, list):
+        names = [
+            str(x.get("name") or x.get("email") or x.get("id") or x.get("_id") or "")
+            if isinstance(x, dict) and kind == "r"
+            else str(x)
+            for x in value
+        ]
+        return ", ".join(n for n in names if n) or None
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value)
+
+
+def _pick(entity: dict, key: str) -> Any:
+    if "+" in key:
+        return " ".join(str(entity[k]) for k in key.split("+") if entity.get(k)) or None
+    return entity.get(key)
+
+
+def _fmt_record(
+    entity: Any, show: tuple[_Show, ...], *, detail: bool, extra: str = ""
+) -> str:
+    """A one-line (list) or multi-line (detail) view of a Planhat record."""
+    if not isinstance(entity, dict):
+        return str(entity)
+    if detail:
+        lines = []
+        for label, key, kind in show:
+            rendered = _render(_pick(entity, key), kind)
+            lines.append(f"{label}: {rendered if rendered is not None else 'N/A'}")
+        if extra:
+            lines.append(extra)
+        lines.append(f"Custom: {entity.get('custom') or {}}")
+        lines.append(f"ID: {entity.get('_id', '')}")
+        return "\n".join(lines)
+    parts = []
+    for label, key, kind in show:
+        rendered = _render(_pick(entity, key), kind)
+        value = rendered if rendered is not None else "?"
+        parts.append(f"{label}: {value}" if label else value)
+    parts.append(f"ID: {entity.get('_id', '')}")
+    return " | ".join(parts)
+
+
+def _fmt_invoice_lines(invoice: dict) -> str:
+    lines = invoice.get("lineItems")
+    if not isinstance(lines, list) or not lines:
+        return ""
+    rows = []
+    for ln in lines:
+        if not isinstance(ln, dict):
+            continue
+        rows.append(
+            f"  - {ln.get('product', '?')} | Amount: {ln.get('amount', '?')} "
+            f"| From: {_render(ln.get('dateFrom'), 'e') or '?'}"
+        )
+    return "Invoice lines:\n" + "\n".join(rows) if rows else ""
+
+
+@dataclass(frozen=True)
+class _Field:
+    """One argument of a create tool and the Planhat key it fills.
+
+    ``kind``: ``string``, ``number``, ``integer``, ``boolean``, ``strings`` (a
+    list of strings), ``day`` (an ISO date sent as days since 1970-01-01),
+    ``json`` (a JSON text sent as the object it holds) or ``entries`` (record
+    ids sent as ``[{"_id": id}]``). ``ref`` names the record a required-looking
+    id points at, so a placeholder fails fast.
+    """
+
+    arg: str
+    key: str
+    desc: str
+    kind: str = "string"
+    required: bool = False
+    enum: tuple[str, ...] = ()
+    ref: str = ""
+    ref_hint: str = ""
+
+
+@dataclass(frozen=True)
+class _Resource:
+    noun: str  # "line item": tool names use "line_item"
+    plural: str  # "line items"
+    route: str  # path under the base URL
+    line: tuple[_Show, ...] = ()
+    detail: tuple[_Show, ...] = ()
+    ops: tuple[str, ...] = ("list", "get", "create", "update")
+    list_desc: str = ""
+    get_desc: str = ""
+    create_desc: str = ""
+    update_fields: str = ""
+    update_example: str = ""
+    create: tuple[_Field, ...] = ()
+    # (tool argument, query parameter, description): a list filter Planhat runs.
+    filters: tuple[tuple[str, str, str], ...] = ()
+    company_filter: bool = True
+    # (tool argument, record key, description): a list filter run here, on a
+    # wide page, because the endpoint has no such parameter.
+    local_filters: tuple[tuple[str, str, str], ...] = ()
+    max_count: int = 2000
+    sort: str = ""
+    detail_extra: Callable[[dict], str] | None = None
+    # How the record reads in a sentence when ``noun`` alone does not.
+    label: str = ""
+    plural_label: str = ""
+    # Retention order under a tool-count cap: 1 standard, 2 extended.
+    priority: int = 2
+    check_create: Callable[[dict[str, Any]], str | None] | None = None
+
+    @property
+    def text(self) -> str:
+        return self.label or self.noun
+
+    @property
+    def plural_text(self) -> str:
+        return self.plural_label or self.plural
+
+    @property
+    def cap(self) -> str:
+        return self.text[:1].upper() + self.text[1:]
+
+    @property
+    def slug(self) -> str:
+        return self.noun.replace(" ", "_")
+
+    @property
+    def plural_slug(self) -> str:
+        return self.plural.replace(" ", "_")
+
+
+def _deal_needs_a_key(payload: dict[str, Any]) -> str | None:
+    if not any(payload.get(k) for k in ("name", "externalId", "sourceId")):
+        return (
+            "Error: a Planhat deal needs a name, an external_id or a source_id "
+            "besides its company_id."
+        )
+    return None
+
+
+_PRODUCT_TYPES = ("subscription", "fee")
+
+_RESOURCES: tuple[_Resource, ...] = (
+    _Resource(
+        noun="deal",
+        plural="deals",
+        route="deals",
+        line=(
+            ("", "name", "t"),
+            ("Stage", "stage", "t"),
+            ("Owner ID", "ownerId", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("Close", "closeDate", "d"),
+            ("Company", "companyName", "t"),
+        ),
+        detail=(
+            ("Name", "name", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Stage", "stage", "t"),
+            ("Owner ID", "ownerId", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("Total", "total", "$"),
+            ("Fees", "fees", "$"),
+            ("Currency", "currency", "t"),
+            ("Close Date", "closeDate", "d"),
+            ("Renewal Date", "renewalDate", "d"),
+            ("Start Date", "startDate", "d"),
+            ("End Date", "endDate", "d"),
+            ("Subscription line items", "subscriptionsCount", "t"),
+            ("Active subscriptions", "activeSubscriptionsCount", "t"),
+            ("Fee line items", "feesCount", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+            ("Comment", "comment", "t"),
+        ),
+        list_desc=(
+            "List deals with name, stage, owner, MRR/ARR and close date. "
+            "Filter by company."
+        ),
+        get_desc=(
+            "Get one deal by ID (or 'extid-<externalId>' / 'srcid-<sourceId>'): "
+            "stage, owner, amounts, dates calculated from its line items, number "
+            "of line items, company and custom fields."
+        ),
+        create_desc=(
+            "Create a deal for a company. Requires the company ID plus a name, "
+            "an external ID or a source ID."
+        ),
+        update_fields=(
+            "name, stage, ownerId, closeDate, comment, custom fields. The start "
+            "and end dates cannot be set: they come from the line items"
+        ),
+        update_example='{"stage": "Negotiation", "closeDate": "2026-09-30"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("name", "name", "Deal name"),
+            _Field("stage", "stage", "Pipeline stage (e.g. Negotiation, Closed Won)"),
+            _Field("owner_id", "ownerId", "Planhat user _id of the deal owner"),
+            _Field("mrr", "mrr", "Monthly recurring revenue", kind="number"),
+            _Field("total", "total", "Total contract value", kind="number"),
+            _Field("currency", "currency", "Currency code, e.g. USD"),
+            _Field("close_date", "closeDate", "Expected or actual close date, YYYY-MM-DD"),
+            _Field("comment", "comment", "Free text comment"),
+            _Field("external_id", "externalId", "Deal id in your own system"),
+            _Field("source_id", "sourceId", "Deal id from an integration such as HubSpot"),
+        ),
+        check_create=_deal_needs_a_key,
+    ),
+    _Resource(
+        noun="line item",
+        plural="line items",
+        route="lineitems",
+        line=(
+            ("Product", "productName", "t"),
+            ("Type", "productType", "t"),
+            ("Status", "status", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("Value", "value", "$"),
+            ("From", "fromDate", "d"),
+            ("To", "toDate", "d"),
+            ("Deal", "dealName", "t"),
+        ),
+        detail=(
+            ("Deal", "dealName", "t"),
+            ("Deal ID", "dealId", "t"),
+            ("Company", "companyName", "t"),
+            ("Product", "productName", "t"),
+            ("Product ID", "productId", "t"),
+            ("Type", "productType", "t"),
+            ("Package", "package", "t"),
+            ("Status", "status", "t"),
+            ("From", "fromDate", "d"),
+            ("To", "toDate", "d"),
+            ("Fixed Period", "fixedPeriod", "t"),
+            ("Auto Renews", "autoRenews", "t"),
+            ("Length (months)", "length", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("Value", "value", "$"),
+            ("Currency", "currency", "t"),
+            ("Renewal Date", "renewalDate", "d"),
+            ("Renewal MRR", "renewalMrr", "$"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        filters=(("deal_id", "dealId", "Deal ID to filter by (optional)"),),
+        list_desc=(
+            "List line items (subscriptions and fees of a deal) with product, "
+            "type, MRR/ARR, value and from/to dates. Filter by company and/or deal."
+        ),
+        get_desc=(
+            "Get one line item by ID (or 'extid-<externalId>' / "
+            "'srcid-<sourceId>'): deal, product, amounts, dates, fixed period "
+            "and custom fields."
+        ),
+        create_desc=(
+            "Create a line item on a deal. Requires the deal ID and the from "
+            "date. A subscription needs an MRR (or ARR, or value), a fee needs "
+            "a value."
+        ),
+        update_fields="fromDate, toDate, mrr, value, status, productId, custom fields",
+        update_example='{"toDate": "2027-07-27", "mrr": 900}',
+        create=(
+            _Field(
+                "deal_id",
+                "dealId",
+                "Planhat deal _id",
+                required=True,
+                ref="deal",
+                ref_hint="list_planhat_deals",
+            ),
+            _Field("from_date", "fromDate", "Start date, YYYY-MM-DD", required=True),
+            _Field("to_date", "toDate", "End date, YYYY-MM-DD"),
+            _Field("mrr", "mrr", "Monthly recurring revenue", kind="number"),
+            _Field("value", "value", "Total value (a fee's amount)", kind="number"),
+            _Field("product_id", "productId", "Planhat product _id"),
+            _Field(
+                "product_type",
+                "productType",
+                "subscription (default) or fee",
+                enum=_PRODUCT_TYPES,
+            ),
+            _Field(
+                "status",
+                "status",
+                "ongoing (default), renewed or lost",
+                enum=("ongoing", "renewed", "lost"),
+            ),
+            _Field("fixed_period", "fixedPeriod", "Whether it has a fixed end date", kind="boolean"),
+            _Field("auto_renews", "autoRenews", "Whether it renews by itself", kind="boolean"),
+            _Field("length", "length", "Length in months, instead of a to date", kind="number"),
+            _Field("external_id", "externalId", "Line item id in your own system"),
+            _Field("source_id", "sourceId", "Line item id from an integration"),
+        ),
+    ),
+    _Resource(
+        noun="product",
+        plural="products",
+        route="products",
+        company_filter=False,
+        line=(
+            ("", "name", "t"),
+            ("Type", "type", "t"),
+            ("MRR", "mrr", "$"),
+            ("Value", "value", "$"),
+            ("Currency", "currency", "t"),
+            ("External ID", "externalId", "t"),
+        ),
+        detail=(
+            ("Name", "name", "t"),
+            ("Type", "type", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("Value", "value", "$"),
+            ("Currency", "currency", "t"),
+            ("Fixed Period", "fixedPeriod", "t"),
+            ("Auto Renews", "autoRenews", "t"),
+            ("Length (months)", "length", "t"),
+            ("Packages", "packages", "l"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        list_desc=(
+            "List the products of the Product Catalog with name, type, default "
+            "MRR or value and currency."
+        ),
+        get_desc=(
+            "Get one product by ID (or 'extid-<externalId>' / "
+            "'srcid-<sourceId>'): name, type, default pricing and custom fields."
+        ),
+        create_desc="Create a product in the Product Catalog: name, type and default price.",
+        update_fields="name, type, mrr, value, currency, custom fields",
+        update_example='{"mrr": 500, "currency": "EUR"}',
+        create=(
+            _Field("name", "name", "Product name", required=True),
+            _Field(
+                "product_type",
+                "type",
+                "subscription (default) or fee",
+                enum=_PRODUCT_TYPES,
+            ),
+            _Field("mrr", "mrr", "Default monthly recurring revenue", kind="number"),
+            _Field("value", "value", "Default value (a fee's amount)", kind="number"),
+            _Field("currency", "currency", "Default currency code"),
+            _Field("fixed_period", "fixedPeriod", "Fixed end date by default", kind="boolean"),
+            _Field("auto_renews", "autoRenews", "Renews by default", kind="boolean"),
+            _Field("external_id", "externalId", "Product id in your own system"),
+            _Field("source_id", "sourceId", "Product id from an integration"),
+        ),
+    ),
+    _Resource(
+        noun="invoice",
+        plural="invoices",
+        route="invoices",
+        line=(
+            ("Invoice", "invoiceNo", "t"),
+            ("Status", "status", "t"),
+            ("Total", "amountTotal", "m"),
+            ("Currency", "currency", "t"),
+            ("Date", "invoiceDate", "e"),
+            ("Due", "dueDate", "e"),
+            ("Paid", "paidDate", "e"),
+            ("Company", "cName", "t"),
+        ),
+        detail=(
+            ("Invoice", "invoiceNo", "t"),
+            ("Status", "status", "t"),
+            ("Company", "cName", "t"),
+            ("Company ID", "cId", "t"),
+            ("Total", "amountTotal", "m"),
+            ("Currency", "currency", "t"),
+            ("Invoice Date", "invoiceDate", "e"),
+            ("Due Date", "dueDate", "e"),
+            ("Paid Date", "paidDate", "e"),
+            ("Invoice Cycle", "invoiceCycle", "t"),
+            ("Emails", "emails", "l"),
+            ("External ID", "extId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        detail_extra=_fmt_invoice_lines,
+        list_desc=(
+            "List invoices with number, status, total, currency, invoice, due "
+            "and paid dates. Filter by company."
+        ),
+        get_desc=(
+            "Get one invoice by ID: total, status, dates, paid date, invoice "
+            "lines (product, amount, period) and custom fields."
+        ),
+        create_desc=(
+            "Create an invoice for a company with its dates (YYYY-MM-DD), "
+            "currency, total and invoice lines."
+        ),
+        update_fields="status, paidDate, amountTotal, dueDate, custom fields (dates are days since 1970-01-01)",
+        update_example='{"status": "paid", "paidDate": 20800}',
+        create=(
+            _Field(
+                "company_id",
+                "cId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("currency", "currency", "Currency code, e.g. USD"),
+            _Field("invoice_date", "invoiceDate", "Invoice date, YYYY-MM-DD", kind="day"),
+            _Field("due_date", "dueDate", "Due date, YYYY-MM-DD", kind="day"),
+            _Field("paid_date", "paidDate", "Paid date, YYYY-MM-DD", kind="day"),
+            _Field("amount_total", "amountTotal", "Invoice total", kind="number"),
+            _Field(
+                "line_items_json",
+                "lineItems",
+                'JSON array of invoice lines, e.g. [{"product": "Onboarding", "amount": 10000}] '
+                "(dateFrom is days since 1970-01-01)",
+                kind="json",
+            ),
+            _Field("external_id", "extId", "Invoice id in your own system"),
+            _Field("source_id", "sourceId", "Invoice id from an integration"),
+        ),
+    ),
+    _Resource(
+        noun="sale",
+        plural="sales",
+        route="sales",
+        line=(
+            ("", "product", "t"),
+            ("Value", "value", "m"),
+            ("Currency", "_currency", "t"),
+            ("Date", "salesDate", "d"),
+            ("Company", "companyName", "t"),
+        ),
+        detail=(
+            ("Product", "product", "t"),
+            ("Value", "value", "m"),
+            ("Currency", "_currency", "t"),
+            ("Date", "salesDate", "d"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        list_desc=(
+            "List one-off sales (non-recurring revenue) with value, currency, "
+            "date, product and company."
+        ),
+        get_desc="Get one sale by ID: value, currency, date, product, company and custom fields.",
+        create_desc="Create a one-off sale for a company: value, currency, date and product.",
+        update_fields="value, _currency, salesDate, product, custom fields",
+        update_example='{"value": 2500, "product": "Onboarding"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("sales_date", "salesDate", "Sale date, YYYY-MM-DD", required=True),
+            _Field("value", "value", "Sale value", kind="number", required=True),
+            _Field("currency", "_currency", "Currency code, e.g. USD", required=True),
+            _Field("product", "product", "Product name"),
+            _Field("external_id", "externalId", "Sale id in your own system"),
+            _Field("source_id", "sourceId", "Sale id from an integration"),
+        ),
+    ),
+    _Resource(
+        noun="churn",
+        plural="churn",
+        label="churn record",
+        plural_label="churn records",
+        route="churn",
+        line=(
+            ("Churn date", "churnDate", "d"),
+            ("Reasons", "reasons", "l"),
+            ("Value", "value", "m"),
+            ("Currency", "currency", "t"),
+            ("Comment", "comment", "t"),
+            ("Company", "companyName", "t"),
+        ),
+        detail=(
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Churn Date", "churnDate", "d"),
+            ("Reasons", "reasons", "l"),
+            ("Value", "value", "m"),
+            ("Currency", "currency", "t"),
+            ("Products", "products", "l"),
+            ("Comment", "comment", "t"),
+        ),
+        list_desc=(
+            "List churn records with churn date, reasons, value, currency and "
+            "comment. Filter by company."
+        ),
+        get_desc="Get one churn record by ID: date, reasons, value, products, comment and custom fields.",
+        create_desc="Log a churn record for a company: date, reasons, value, currency and comment.",
+        update_fields="churnDate, reasons, value, currency, comment, custom fields",
+        update_example='{"reasons": ["Budget cuts"], "comment": "May return"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("churn_date", "churnDate", "Churn date, YYYY-MM-DD"),
+            _Field("reasons", "reasons", "Churn reasons", kind="strings"),
+            _Field("value", "value", "Churned value", kind="number"),
+            _Field("currency", "currency", "Currency code, e.g. USD"),
+            _Field("comment", "comment", "Free text comment"),
+        ),
+    ),
+    _Resource(
+        noun="nps",
+        plural="nps",
+        label="NPS response",
+        plural_label="NPS responses",
+        route="nps",
+        line=(
+            ("Score", "score", "t"),
+            ("Type", "scoreType", "t"),
+            ("Comment", "comment", "t"),
+            ("Email", "email", "t"),
+            ("Answered", "dateAnswered", "d"),
+            ("Source", "source", "t"),
+        ),
+        detail=(
+            ("Score", "score", "t"),
+            ("Score Type", "scoreType", "t"),
+            ("Comment", "comment", "t"),
+            ("Email", "email", "t"),
+            ("Enduser ID", "euId", "t"),
+            ("Company ID", "cId", "t"),
+            ("Campaign ID", "campaignId", "t"),
+            ("Sent", "dateSent", "d"),
+            ("Answered", "dateAnswered", "d"),
+            ("Source", "source", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        filters=(
+            (
+                "expiry_days",
+                "npsExpiryDay",
+                "Only NPS answered in the last N days (Planhat's default is 360)",
+            ),
+        ),
+        list_desc=(
+            "List NPS responses with score (0-10), type, comment, end user "
+            "email, date answered and source. Filter by company."
+        ),
+        get_desc=(
+            "Get one NPS response by ID: score, score type "
+            "(promoter/passive/detractor), comment, end user, campaign and dates."
+        ),
+        create_desc="Record an NPS response. Requires the end user's email and the score.",
+        update_fields="score, comment, dateAnswered, dateSent, custom fields",
+        update_example='{"score": 9, "comment": "Great support"}',
+        max_count=10000,
+        create=(
+            _Field("email", "email", "Email of the end user who answered", required=True),
+            _Field("score", "score", "Score, 0 to 10", kind="integer", required=True),
+            _Field("comment", "comment", "Free text comment"),
+            _Field("date_answered", "dateAnswered", "Answer date, YYYY-MM-DD"),
+            _Field("source", "source", "Where the response comes from"),
+            _Field("source_id", "sourceId", "Response id in the source system"),
+        ),
+    ),
+    _Resource(
+        noun="asset",
+        plural="assets",
+        priority=1,
+        route="assets",
+        ops=("get", "create", "update"),
+        detail=(
+            ("Name", "name", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Status", "status", "t"),
+            ("Value", "value", "$"),
+            ("Currency", "_currency", "t"),
+            ("Serial Number", "serialNumber", "t"),
+            ("Install Date", "installDate", "d"),
+            ("Owner", "ownerName", "t"),
+            ("Owner ID", "ownerId", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        get_desc=(
+            "Get one asset (product instance) by ID: name, company, status, "
+            "value, install date, external ID and custom fields."
+        ),
+        create_desc="Create an asset (product instance) for a company. Requires name and company ID.",
+        update_fields="name, status, value, installDate, externalId, custom fields",
+        update_example='{"status": "active", "externalId": "inst-42"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("name", "name", "Asset name", required=True),
+            _Field("serial_number", "serialNumber", "Serial number"),
+            _Field("value", "value", "Asset value", kind="number"),
+            _Field("currency", "_currency", "Currency code"),
+            _Field("install_date", "installDate", "Install date, YYYY-MM-DD"),
+            _Field("status", "status", "Asset status"),
+            _Field("owner_id", "ownerId", "Planhat user _id of the owner"),
+            _Field("external_id", "externalId", "Asset id in your own system"),
+        ),
+    ),
+    _Resource(
+        noun="issue",
+        plural="issues",
+        route="issues",
+        line=(
+            ("", "title", "t"),
+            ("Status", "status", "t"),
+            ("Priority", "priority", "t"),
+            ("Companies", "companies", "r"),
+            ("Source", "source", "t"),
+        ),
+        detail=(
+            ("Title", "title", "t"),
+            ("Description", "description", "t"),
+            ("Status", "status", "t"),
+            ("Priority", "priority", "t"),
+            ("Source", "source", "t"),
+            ("Source URL", "sourceUrl", "t"),
+            ("Companies", "companies", "r"),
+            ("Endusers", "endusers", "r"),
+            ("Conversation IDs", "conversationIds", "l"),
+            ("MRR combined", "mrrCombined", "$"),
+            ("ARR combined", "arrCombined", "$"),
+            ("Archived", "archived", "t"),
+            ("Created", "createdAt", "d"),
+            ("Updated", "updatedAt", "d"),
+        ),
+        list_desc=(
+            "List product issues (bugs, feature requests, e.g. from Jira) with "
+            "title, status, priority and linked companies. Filter by company."
+        ),
+        get_desc=(
+            "Get one issue by ID: title, description, status, linked companies, "
+            "end users and conversations."
+        ),
+        create_desc=(
+            "Create an issue and link it to companies and end users. Requires a "
+            "title; company IDs are recommended."
+        ),
+        update_fields="title, description, status, priority, companyIds, enduserIds, custom fields",
+        update_example='{"status": "Closed", "companyIds": ["61006bc89a3e0b702ed8ea49"]}',
+        create=(
+            _Field("title", "title", "Issue title", required=True),
+            _Field("company_ids", "companyIds", "Planhat company _ids to link", kind="strings"),
+            _Field("enduser_ids", "enduserIds", "Planhat enduser _ids to link", kind="strings"),
+            _Field("description", "description", "Issue description"),
+            _Field("status", "status", "Issue status, e.g. Open"),
+            _Field("priority", "priority", "Issue priority"),
+            _Field("source", "source", "System the issue comes from, e.g. Jira"),
+            _Field("source_url", "sourceUrl", "URL of the issue in its source"),
+            _Field("source_id", "sourceId", "Issue id in its source"),
+        ),
+    ),
+    _Resource(
+        noun="project",
+        plural="projects",
+        route="projects",
+        line=(
+            ("", "name", "t"),
+            ("Company", "companyName", "t"),
+            ("Start", "startDate", "d"),
+            ("End", "endDate", "d"),
+            ("MRR", "mrr", "$"),
+        ),
+        detail=(
+            ("Name", "name", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Start Date", "startDate", "d"),
+            ("End Date", "endDate", "d"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("NRR", "nrr", "$"),
+            ("Currency", "currency", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        list_desc=(
+            "List projects (e.g. onboarding, implementation) with name, company, "
+            "dates and MRR. Filter by company."
+        ),
+        get_desc="Get one project by ID: name, company, dates, revenue and custom fields.",
+        create_desc="Create a project for a company: name, start and end dates.",
+        update_fields="name, startDate, endDate, mrr, currency, custom fields",
+        update_example='{"endDate": "2027-01-31"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("name", "name", "Project name", required=True),
+            _Field("start_date", "startDate", "Start date, YYYY-MM-DD"),
+            _Field("end_date", "endDate", "End date, YYYY-MM-DD"),
+            _Field("mrr", "mrr", "Monthly recurring revenue", kind="number"),
+            _Field("currency", "currency", "Currency code"),
+            _Field("external_id", "externalId", "Project id in your own system"),
+        ),
+    ),
+    _Resource(
+        noun="objective",
+        plural="objectives",
+        route="objectives",
+        line=(
+            ("", "name", "t"),
+            ("Health", "health", "t"),
+            ("Company", "companyName", "t"),
+        ),
+        detail=(
+            ("Name", "name", "t"),
+            ("Health", "health", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        list_desc=(
+            "List customer objectives (success plan goals) with name, health "
+            "and company. Filter by company."
+        ),
+        get_desc="Get one objective by ID: name, health, company and custom fields.",
+        create_desc="Create an objective (success plan goal) for a company.",
+        update_fields="name, health, custom fields",
+        update_example='{"health": 3, "name": "Adopt the API"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("name", "name", "Objective name", required=True),
+            _Field("health", "health", "Objective health", kind="number"),
+            _Field("external_id", "externalId", "Objective id in your own system"),
+        ),
+    ),
+    _Resource(
+        noun="campaign",
+        plural="campaigns",
+        route="campaigns",
+        line=(
+            ("", "name", "t"),
+            ("Purpose", "campaignPurpose", "t"),
+            ("Company", "companyName", "t"),
+        ),
+        detail=(
+            ("Name", "name", "t"),
+            ("Purpose", "campaignPurpose", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        list_desc="List campaigns with name, purpose and company. Filter by company.",
+        get_desc="Get one campaign by ID: name, purpose, company and custom fields.",
+        create_desc="Create a campaign for a company: name and purpose.",
+        update_fields="name, campaignPurpose, custom fields",
+        update_example='{"name": "Q4 renewal push"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("name", "name", "Campaign name", required=True),
+            _Field("campaign_purpose", "campaignPurpose", "What the campaign is for"),
+            _Field("external_id", "externalId", "Campaign id in your own system"),
+        ),
+    ),
+    _Resource(
+        noun="time entry",
+        plural="time entries",
+        route="timeentries",
+        line=(
+            ("Date", "date", "d"),
+            ("Hours", "hours", "t"),
+            ("Billable", "isBillable", "t"),
+            ("Description", "description", "t"),
+            ("Assigned", "assignedId", "t"),
+            ("Timesheet", "timesheetStatus", "t"),
+        ),
+        detail=(
+            ("Date", "date", "d"),
+            ("Hours", "hours", "t"),
+            ("Description", "description", "t"),
+            ("Billable", "isBillable", "t"),
+            ("Billing Code", "billingCode", "t"),
+            ("Time Off", "isTimeOff", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Assigned Model", "assignedModel", "t"),
+            ("Assigned ID", "assignedId", "t"),
+            ("Timesheet Status", "timesheetStatus", "t"),
+            ("Timesheet ID", "timesheetId", "t"),
+            ("Currency", "currency", "t"),
+            ("Billable Rate", "billableRate", "m"),
+            ("Total Billed", "totalBilled", "m"),
+            ("Total Cost", "totalCost", "m"),
+        ),
+        list_desc=(
+            "List time entries (hours logged) with date, hours, description, "
+            "assignee and timesheet status. Filter by company."
+        ),
+        get_desc="Get one time entry by ID: date, hours, billing, assignee and timesheet.",
+        create_desc=(
+            "Log a time entry: date and hours (0.1 to 24), optionally a company "
+            "and a description. It is assigned to the caller unless told otherwise."
+        ),
+        update_fields="date, hours, description, isBillable, billingCode, companyId, custom fields",
+        update_example='{"hours": 3.5, "description": "Workshop"}',
+        create=(
+            _Field("date", "date", "Day worked, YYYY-MM-DD", required=True),
+            _Field("hours", "hours", "Hours worked, 0.1 to 24", kind="number", required=True),
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id the time is spent on",
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("description", "description", "What was done"),
+            _Field("is_billable", "isBillable", "Whether it is billable", kind="boolean"),
+            _Field("billing_code", "billingCode", "Billing code"),
+            _Field("is_time_off", "isTimeOff", "Whether it is time off", kind="boolean"),
+            _Field("assigned_model", "assignedModel", "Model the time is assigned to (default User)"),
+            _Field("assigned_id", "assignedId", "_id of the record the time is assigned to"),
+        ),
+    ),
+    _Resource(
+        noun="timesheet",
+        plural="timesheets",
+        route="timesheets",
+        company_filter=False,
+        line=(
+            ("Status", "status", "t"),
+            ("From", "dateFrom", "e"),
+            ("To", "dateTo", "e"),
+            ("Assigned", "assignedId", "t"),
+            ("Entries", "timeEntries", "c"),
+        ),
+        detail=(
+            ("Status", "status", "t"),
+            ("From", "dateFrom", "e"),
+            ("To", "dateTo", "e"),
+            ("Assigned Model", "assignedModel", "t"),
+            ("Assigned ID", "assignedId", "t"),
+            ("Approved By", "approvedBy", "t"),
+            ("Approval Date", "dateOfApproval", "d"),
+            ("Entries", "timeEntries", "l"),
+        ),
+        list_desc=(
+            "List timesheets with assignee, period and status "
+            "(submitted, approved, returned)."
+        ),
+        get_desc="Get one timesheet by ID with its period, status and time entry IDs.",
+        create_desc=(
+            "Create a timesheet for a user over a period, from existing time "
+            "entries. It starts as submitted."
+        ),
+        update_fields="status (submitted, approved, returned), dateFrom, dateTo, timeEntries (dates are days since 1970-01-01)",
+        update_example='{"status": "approved"}',
+        create=(
+            _Field("assigned_id", "assignedId", "_id of the user the timesheet belongs to"),
+            _Field("assigned_model", "assignedModel", "Model it belongs to (User)"),
+            _Field("date_from", "dateFrom", "First day, YYYY-MM-DD", kind="day"),
+            _Field("date_to", "dateTo", "Last day, YYYY-MM-DD", kind="day"),
+            _Field("time_entry_ids", "timeEntries", "_ids of the time entries it holds", kind="entries"),
+        ),
+    ),
+    _Resource(
+        noun="user",
+        plural="users",
+        route="users",
+        company_filter=False,
+        max_count=10000,
+        line=(
+            ("", "firstName+lastName", "t"),
+            ("Email", "email", "t"),
+            ("Nickname", "nickName", "t"),
+            ("Roles", "roles", "l"),
+            ("Inactive", "inactive", "t"),
+        ),
+        detail=(
+            ("Name", "firstName+lastName", "t"),
+            ("Nickname", "nickName", "t"),
+            ("Email", "email", "t"),
+            ("Roles", "roles", "l"),
+            ("Inactive", "inactive", "t"),
+            ("Hidden", "isHidden", "t"),
+            ("External ID", "externalId", "t"),
+            ("Managers", "managers", "l"),
+            ("Teams", "teams", "l"),
+            ("Created", "createdAt", "d"),
+        ),
+        list_desc=(
+            "List Planhat team members (CSMs, owners) with name, email, "
+            "nickname, roles and active status. Use it to turn owner IDs into names."
+        ),
+        get_desc="Get one team member by ID: name, email, roles, teams and managers.",
+        create_desc=(
+            "Create a team member. Requires first name, last name, nickname and email."
+        ),
+        update_fields="firstName, lastName, nickName, roles, inactive",
+        update_example='{"inactive": true}',
+        create=(
+            _Field("first_name", "firstName", "First name", required=True),
+            _Field("last_name", "lastName", "Last name", required=True),
+            _Field("nickname", "nickName", "Nickname", required=True),
+            _Field("email", "email", "Email", required=True),
+            _Field("roles", "roles", "Roles", kind="strings"),
+            _Field("external_id", "externalId", "User id in your own system"),
+        ),
+    ),
+    _Resource(
+        noun="custom field",
+        plural="custom fields",
+        route="customfields",
+        company_filter=False,
+        local_filters=(
+            (
+                "object",
+                "parent",
+                "Object the field belongs to, e.g. company, enduser, deal (optional)",
+            ),
+        ),
+        line=(
+            ("", "name", "t"),
+            ("Object", "parent", "t"),
+            ("Type", "type", "t"),
+            ("Formula", "isFormula", "t"),
+            ("Hidden", "isHidden", "t"),
+            ("Locked", "isLocked", "t"),
+            ("Mandatory", "isMandatory", "t"),
+        ),
+        detail=(
+            ("Name", "name", "t"),
+            ("Object", "parent", "t"),
+            ("Type", "type", "t"),
+            ("List Values", "listValues", "l"),
+            ("Formula", "formula", "t"),
+            ("Featured", "isFeatured", "t"),
+            ("Hidden", "isHidden", "t"),
+            ("Locked", "isLocked", "t"),
+            ("Mandatory", "isMandatory", "t"),
+            ("Shared", "isShared", "t"),
+            ("Number Format", "numberFormat", "t"),
+        ),
+        list_desc=(
+            "List custom field definitions: name, object, type and hidden, "
+            "locked and mandatory flags. Filter by object (company, enduser, deal...)."
+        ),
+        get_desc="Get one custom field definition by ID: type, list values, formula and flags.",
+        create_desc=(
+            "Create a custom field on an object. Requires name, object and "
+            "type (number, text, rich text, checkbox, day, date, list, "
+            "multipicklist, team member, team members, rating, phone, email, "
+            "enduser, endusers, url)."
+        ),
+        update_fields="name, listValues, isHidden, isLocked, isMandatory, isFeatured",
+        update_example='{"isHidden": true}',
+        create=(
+            _Field("name", "name", "Field name", required=True),
+            _Field("object", "parent", "Object it belongs to, e.g. company, enduser, deal", required=True),
+            _Field("type", "type", "Field type, e.g. number, text, list, date", required=True),
+            _Field("list_values", "listValues", "Options of a list or multipicklist field", kind="strings"),
+            _Field("is_featured", "isFeatured", "Show it in the object's detail view", kind="boolean"),
+            _Field("is_hidden", "isHidden", "Hide it from every view", kind="boolean"),
+            _Field("is_locked", "isLocked", "Make it read-only in the app", kind="boolean"),
+            _Field("is_mandatory", "isMandatory", "Require it to create the object", kind="boolean"),
+        ),
+    ),
+    _Resource(
+        noun="license",
+        plural="licenses",
+        priority=1,
+        route="licenses",
+        ops=("get", "create", "update"),
+        detail=(
+            ("Product", "product", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("From", "fromDate", "d"),
+            ("To", "toDate", "d"),
+            ("Fixed Period", "fixedPeriod", "t"),
+            ("Auto Renews", "autoRenews", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("Value", "value", "$"),
+            ("Currency", "_currency", "t"),
+            ("Renewal Status", "renewalStatus", "t"),
+            ("Renewal Date", "renewalDate", "d"),
+            ("Days to Renewal", "renewalDaysFromNow", "t"),
+            ("Renewal Period", "renewalPeriod", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        get_desc=(
+            "Get one license by ID: product, MRR/ARR, value, from and to dates, "
+            "fixed period, renewal status, company and custom fields."
+        ),
+        create_desc=(
+            "Create a license (subscription) for a company: product, MRR or "
+            "value, from and to dates, fixed period."
+        ),
+        update_fields="product, mrr, value, fromDate, toDate, renewalStatus, custom fields",
+        update_example='{"toDate": "2027-07-27", "renewalStatus": "renewed"}',
+        create=(
+            _Field(
+                "company_id",
+                "companyId",
+                "Planhat company _id",
+                required=True,
+                ref="company",
+                ref_hint=_PH_COMPANY_HINT,
+            ),
+            _Field("from_date", "fromDate", "Start date, YYYY-MM-DD", required=True),
+            _Field("to_date", "toDate", "End date, YYYY-MM-DD"),
+            _Field("product", "product", "Product name"),
+            _Field("mrr", "mrr", "Monthly recurring revenue", kind="number"),
+            _Field("value", "value", "Total value", kind="number"),
+            _Field("currency", "_currency", "Currency code, e.g. USD"),
+            _Field("fixed_period", "fixedPeriod", "Whether it has a fixed end date", kind="boolean"),
+            _Field("auto_renews", "autoRenews", "Whether it renews by itself", kind="boolean"),
+            _Field("renewal_period", "renewalPeriod", "Renewal period in months", kind="integer"),
+            _Field("external_id", "externalId", "License id in your own system"),
+        ),
+    ),
+    _Resource(
+        noun="opportunity",
+        plural="opportunities",
+        priority=1,
+        route="opportunities",
+        ops=("get",),
+        detail=(
+            ("Title", "title", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Sales Stage", "salesStage", "t"),
+            ("Status", "status", "t"),
+            ("MRR", "mrr", "$"),
+            ("ARR", "arr", "$"),
+            ("NRR", "nrr", "$"),
+            ("Currency", "_currency", "t"),
+            ("Deal Date", "dealDate", "d"),
+            ("Close Date", "closeDate", "d"),
+            ("Landing Date", "landingDate", "d"),
+            ("Contract Length", "contractLength", "t"),
+            ("Owner ID", "ownerId", "t"),
+            ("External ID", "externalId", "t"),
+            ("Source ID", "sourceId", "t"),
+        ),
+        get_desc=(
+            "Get one opportunity by ID: title, sales stage, status, "
+            "MRR/ARR/NRR, close date, owner, company and custom fields."
+        ),
+    ),
+    _Resource(
+        noun="task",
+        plural="tasks",
+        priority=1,
+        route="tasks",
+        ops=("get",),
+        detail=(
+            ("Title", "action", "t"),
+            ("Description", "description", "t"),
+            ("Status", "status", "t"),
+            ("Archived", "isArchived", "t"),
+            ("Type", "mainType", "t"),
+            ("Start", "startTime", "d"),
+            ("Due", "endTime", "d"),
+            ("Done", "dateDone", "d"),
+            ("Owner", "ownerName", "t"),
+            ("Owner ID", "ownerId", "t"),
+            ("Company", "companyName", "t"),
+            ("Company ID", "companyId", "t"),
+            ("Endusers", "endusers", "r"),
+            ("Repeat", "repeat", "t"),
+        ),
+        get_desc=(
+            "Get one task by ID: title, full description, owner, status, start "
+            "and due dates, company, linked end users and custom fields."
+        ),
+    ),
+    _Resource(
+        noun="conversation",
+        plural="conversations",
+        route="conversations",
+        ops=("update",),
+        update_fields="subject, description, type, date, tags, endusers, custom fields",
+        update_example='{"subject": "QBR notes", "tags": ["qbr"]}',
+    ),
+)
+
+# The objects the bulk upsert and the delete reach, by the name the tool takes.
+# One table: a model absent here is refused before any request leaves.
+_BULK_MODELS: dict[str, str] = {
+    "company": "companies",
+    "enduser": "endusers",
+    "conversation": "conversations",
+    "task": "tasks",
+    "opportunity": "opportunities",
+    "license": "licenses",
+    "asset": "assets",
+    "ticket": "tickets",
+    "deal": "deals",
+    "line_item": "lineitems",
+    "product": "products",
+    "invoice": "invoices",
+    "sale": "sales",
+    "churn": "churn",
+    "nps": "nps",
+    "issue": "issues",
+    "project": "projects",
+    "objective": "objectives",
+    "campaign": "campaigns",
+    "time_entry": "timeentries",
+    "timesheet": "timesheets",
+}
+_DELETE_MODELS: dict[str, str] = {**_BULK_MODELS, "custom_field": "customfields"}
+_BULK_MAX_RECORDS = 5000
+
+
+def _path_id(raw_id: str) -> str:
+    """A record id as one URL path segment, so it can never add a segment."""
+    return quote(raw_id, safe="")
+
+
+def _load_json(raw: Any, arg: str, shape: type) -> tuple[Any, str | None]:
+    """Parse a JSON argument that must hold an object (or an array)."""
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return None, f"Error: {arg} must be valid JSON."
+    if not isinstance(value, shape):
+        want = "object" if shape is dict else "array"
+        return None, f"Error: {arg} must be a JSON {want}."
+    return value, None
+
+
+def _to_epoch_day(raw: Any, arg: str) -> tuple[int | None, str | None]:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw, None
+    try:
+        parsed = date.fromisoformat(str(raw).strip()[:10])
+    except ValueError:
+        return None, f"Error: {arg} must be an ISO date (YYYY-MM-DD)."
+    return (parsed - _EPOCH).days, None
+
+
+def _coerce(field: _Field, raw: Any) -> tuple[Any, str | None]:
+    """Turn one tool argument into the value Planhat expects."""
+    kind = field.kind
+    if kind == "day":
+        return _to_epoch_day(raw, field.arg)
+    if kind == "json":
+        return _load_json(raw, field.arg, list)
+    if kind in ("strings", "entries"):
+        if isinstance(raw, str):
+            items = [s.strip() for s in raw.split(",") if s.strip()]
+        elif isinstance(raw, list):
+            items = [str(s).strip() for s in raw if str(s).strip()]
+        else:
+            return None, f"Error: {field.arg} must be a list of strings."
+        return ([{"_id": s} for s in items] if kind == "entries" else items), None
+    if kind in ("number", "integer"):
+        if isinstance(raw, bool):
+            return None, f"Error: {field.arg} must be a number."
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            return None, f"Error: {field.arg} must be a number."
+        return (int(number) if kind == "integer" or number.is_integer() else number), None
+    if kind == "boolean":
+        if isinstance(raw, bool):
+            return raw, None
+        if str(raw).strip().lower() in ("true", "false"):
+            return str(raw).strip().lower() == "true", None
+        return None, f"Error: {field.arg} must be true or false."
+    text = str(raw).strip()
+    if field.enum and text not in field.enum:
+        return None, f"Error: {field.arg} must be one of {', '.join(field.enum)}."
+    return text, None
+
+
+def _field_schema(field: _Field) -> dict[str, Any]:
+    if field.kind == "number":
+        schema: dict[str, Any] = {"type": "number"}
+    elif field.kind == "integer":
+        schema = {"type": "integer"}
+    elif field.kind == "boolean":
+        schema = {"type": "boolean"}
+    elif field.kind in ("strings", "entries"):
+        schema = {"type": "array", "items": {"type": "string"}}
+    else:
+        schema = {"type": "string"}
+    schema["description"] = field.desc
+    if field.enum:
+        schema["enum"] = list(field.enum)
+    return schema
+
+
+def _fmt_upsert_result(data: Any, noun: str) -> str:
+    """Summarise the answer of a Planhat bulk upsert, errors first."""
+    if not isinstance(data, dict):
+        return f"Error: unexpected Planhat answer to the {noun} upsert."
+    errors = [
+        f"{label}: {data[key]}"
+        for key, label in (
+            ("createdErrors", "create errors"),
+            ("updatedErrors", "update errors"),
+            ("permissionErrors", "permission errors"),
+        )
+        if data.get(key)
+    ]
+    summary = (
+        f"Created: {data.get('created', 0)} | Updated: {data.get('updated', 0)} "
+        f"| Unchanged: {data.get('nonupdates', 0)}"
+    )
+    ids = data.get("upsertedIds") or data.get("modified")
+    parts = [summary]
+    if ids:
+        parts.append(f"IDs: {', '.join(str(i) for i in ids)}")
+    if errors:
+        return "Error: Planhat refused part of the " + noun + " upsert. " + " | ".join(parts + errors)
+    return " | ".join(parts)
+
+
+def _build_record_tools(headers: dict[str, str], executor: CallableToolExecutor) -> list[ToolDefinition]:
+    """Register and describe the tools of the objects of ``_RESOURCES``."""
+    tools: list[ToolDefinition] = []
+
+    def make_list(res: _Resource) -> None:
+        name = f"list_planhat_{res.plural_slug}"
+        known = {"count"}
+        if res.company_filter:
+            known.add("company_id")
+        known.update(arg for arg, _, _ in res.filters)
+        known.update(arg for arg, _, _ in res.local_filters)
+
+        async def list_records(**kwargs: Any) -> str:
+            count = kwargs.get("count", 20)
+            try:
+                count = max(1, min(int(count), res.max_count))
+            except (TypeError, ValueError):
+                count = 20
+            local = {
+                key: str(kwargs[arg]).strip().lower()
+                for arg, key, _ in res.local_filters
+                if isinstance(kwargs.get(arg), str) and kwargs[arg].strip()
+            }
+            params: dict[str, str] = {
+                "limit": str(min(max(count * 10, 200), res.max_count) if local else count)
+            }
+            if res.sort:
+                params["sort"] = res.sort
+            company_id = kwargs.get("company_id")
+            if res.company_filter and isinstance(company_id, str) and company_id.strip():
+                params["companyId"] = company_id.strip()
+            for arg, query_key, _ in res.filters:
+                value = kwargs.get(arg)
+                if value not in (None, ""):
+                    params[query_key] = str(value).strip()
+            async with egress_client(timeout=30) as client:
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    f"{_BASE_URL}/{res.route}",
+                    _PROVIDER,
+                    f"list {res.plural_text}",
+                    headers=headers,
+                    params=params,
+                )
+                if err:
+                    return err
+                items = resp.json()
+            if not isinstance(items, list):
+                return f"Error: unexpected Planhat answer to the {res.text} list."
+            if local:
+                items = [
+                    it
+                    for it in items
+                    if isinstance(it, dict)
+                    and all(str(it.get(k) or "").lower() == v for k, v in local.items())
+                ][:count]
+            return format_entity_list(
+                items,
+                lambda it: _fmt_record(it, res.line, detail=False),
+                noun=res.text,
+                plural=res.plural_text,
+            )
+
+        properties: dict[str, Any] = {
+            "count": {
+                "type": "integer",
+                "default": 20,
+                "description": f"Number of {res.plural_text} to return (max {res.max_count})",
+            }
+        }
+        if res.company_filter:
+            properties["company_id"] = {
+                "type": "string",
+                "description": "Company ID to filter by (optional)",
+                "default": "",
+            }
+        for arg, _, desc in res.filters:
+            properties[arg] = {
+                "type": "integer" if arg == "expiry_days" else "string",
+                "description": desc,
+            }
+        for arg, _, desc in res.local_filters:
+            properties[arg] = {"type": "string", "description": desc, "default": ""}
+        executor.register(name, _only(list_records, known))
+        tools.append(
+            ToolDefinition(
+                name=name,
+                description=res.list_desc,
+                input_schema={"type": "object", "properties": properties, "required": []},
+                source="integration:planhat",
+                priority=2,
+            )
+        )
+
+    def make_get(res: _Resource) -> None:
+        name = f"get_planhat_{res.slug}"
+        arg = f"{res.slug}_id"
+        hint = f"list_planhat_{res.plural_slug}"
+        if "list" not in res.ops:
+            hint = {
+                "opportunity": "list_planhat_opportunities",
+                "task": "list_planhat_tasks",
+                "asset": "list_planhat_assets",
+                "license": "list_planhat_licenses",
+            }.get(res.slug, hint)
+
+        async def get_record(**kwargs: Any) -> str:
+            record_id, id_error = _validate_planhat_id(kwargs.get(arg), res.text, hint, name)
+            if id_error:
+                return id_error
+            async with egress_client(timeout=30) as client:
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    f"{_BASE_URL}/{res.route}/{_path_id(record_id)}",
+                    _PROVIDER,
+                    f"get {res.text}",
+                    headers=headers,
+                )
+                if err:
+                    return err
+                data = resp.json()
+            if not isinstance(data, dict):
+                return f"Error: unexpected Planhat answer to the {res.text} read."
+            return _fmt_record(
+                data,
+                res.detail,
+                detail=True,
+                extra=res.detail_extra(data) if res.detail_extra else "",
+            )
+
+        executor.register(name, _only(get_record, {arg}))
+        tools.append(
+            ToolDefinition(
+                name=name,
+                description=res.get_desc,
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        arg: {
+                            "type": "string",
+                            "description": f"Planhat {res.text} _id (as returned by {hint})",
+                        }
+                    },
+                    "required": [arg],
+                },
+                source="integration:planhat",
+                priority=res.priority,
+            )
+        )
+
+    def make_create(res: _Resource) -> None:
+        name = f"create_planhat_{res.slug}"
+        fields = res.create
+        known = {f.arg for f in fields} | {"custom_json"}
+
+        async def create_record(**kwargs: Any) -> str:
+            payload: dict[str, Any] = {}
+            for f in fields:
+                raw = kwargs.get(f.arg)
+                if raw is None or (isinstance(raw, str) and not raw.strip()):
+                    if f.required:
+                        return f"Error: {f.arg} is required to create a Planhat {res.text}."
+                    continue
+                if f.ref:
+                    raw, id_error = _validate_planhat_id(raw, f.ref, f.ref_hint, name)
+                    if id_error:
+                        return id_error
+                value, err = _coerce(f, raw)
+                if err:
+                    return err
+                payload[f.key] = value
+            custom = kwargs.get("custom_json")
+            if custom not in (None, ""):
+                custom_obj, err = _load_json(custom, "custom_json", dict)
+                if err:
+                    return err
+                payload["custom"] = custom_obj
+            if res.check_create and (problem := res.check_create(payload)):
+                return problem
+            async with egress_client(timeout=30) as client:
+                resp, err = await safe_request(
+                    client,
+                    "post",
+                    f"{_BASE_URL}/{res.route}",
+                    _PROVIDER,
+                    f"create {res.text}",
+                    headers=headers,
+                    json=payload,
+                )
+                if err:
+                    return err
+                data = resp.json()
+            created = data.get("_id", "") if isinstance(data, dict) else ""
+            return f"{res.cap} created. ID: {created}"
+
+        properties = {f.arg: _field_schema(f) for f in fields}
+        properties["custom_json"] = {
+            "type": "string",
+            "description": 'JSON object of custom fields, e.g. {"Contract type": "Annual"} (optional)',
+        }
+        executor.register(name, _only(create_record, known))
+        tools.append(
+            ToolDefinition(
+                name=name,
+                description=res.create_desc,
+                input_schema={
+                    "type": "object",
+                    "properties": properties,
+                    "required": [f.arg for f in fields if f.required],
+                },
+                source="integration:planhat",
+                priority=2,
+            )
+        )
+
+    def make_update(res: _Resource) -> None:
+        name = f"update_planhat_{res.slug}"
+        arg = f"{res.slug}_id"
+
+        async def update_record(**kwargs: Any) -> str:
+            record_id, id_error = _validate_planhat_id(
+                kwargs.get(arg), res.text, f"list_planhat_{res.plural_slug} or get_planhat_{res.slug}", name
+            )
+            if id_error:
+                return id_error
+            data, err = _load_json(kwargs.get("data_json"), "data_json", dict)
+            if err:
+                return err
+            async with egress_client(timeout=30) as client:
+                _, err = await safe_request(
+                    client,
+                    "put",
+                    f"{_BASE_URL}/{res.route}/{_path_id(record_id)}",
+                    _PROVIDER,
+                    f"update {res.text}",
+                    headers=headers,
+                    json=data,
+                )
+                if err:
+                    return err
+            return f"{res.cap} {record_id} updated."
+
+        executor.register(name, _only(update_record, {arg, "data_json"}))
+        tools.append(
+            ToolDefinition(
+                name=name,
+                description=(
+                    f"Update a {res.text}'s fields via a JSON object: {res.update_fields}."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        arg: {"type": "string", "description": f"Planhat {res.text} _id"},
+                        "data_json": {
+                            "type": "string",
+                            "description": f"JSON object with fields to update, e.g. {res.update_example}",
+                        },
+                    },
+                    "required": [arg, "data_json"],
+                },
+                source="integration:planhat",
+                priority=2,
+            )
+        )
+
+    for res in _RESOURCES:
+        if "list" in res.ops:
+            make_list(res)
+        if "get" in res.ops:
+            make_get(res)
+        if "create" in res.ops:
+            make_create(res)
+        if "update" in res.ops:
+            make_update(res)
+
+    # ── Tools that do not fit the table ───────────────────────────────────
+
+    async def list_planhat_companies_lean(
+        status: str = "", external_id: str = "", source_id: str = "", count: int = 500
+    ) -> str:
+        """Lightweight list of companies: Planhat ID, external ID, source ID, name."""
+        params: dict[str, str] = {"limit": str(max(1, min(int(count), 5000)))}
+        for key, value in (("status", status), ("externalId", external_id), ("sourceId", source_id)):
+            if isinstance(value, str) and value.strip():
+                params[key] = value.strip()
+        async with egress_client(timeout=30) as client:
+            resp, err = await safe_request(
+                client,
+                "get",
+                f"{_BASE_URL}/leancompanies",
+                _PROVIDER,
+                "list lean companies",
+                headers=headers,
+                params=params,
+            )
+            if err:
+                return err
+            companies = resp.json()
+        if not isinstance(companies, list):
+            return "Error: unexpected Planhat answer to the lean company list."
+        return format_entity_list(
+            companies,
+            lambda c: _fmt_record(c, _LEAN_COMPANY, detail=False),
+            noun="company",
+            plural="companies",
+        )
+
+    async def get_planhat_metrics(
+        company_id: str,
+        metric_id: str = "",
+        from_date: str = "",
+        to_date: str = "",
+        count: int = 100,
+    ) -> str:
+        """Read the time-series values (usage, telemetry) of a company."""
+        company, id_error = _validate_planhat_id(
+            company_id, "company", _PH_COMPANY_HINT, "get_planhat_metrics"
+        )
+        if id_error:
+            return id_error
+        params: dict[str, str] = {"cId": company, "limit": str(max(1, min(int(count), 5000)))}
+        if isinstance(metric_id, str) and metric_id.strip():
+            params["dimid"] = metric_id.strip()
+        for key, raw, arg in (("from", from_date, "from_date"), ("to", to_date, "to_date")):
+            if isinstance(raw, str) and raw.strip():
+                days, err = _to_epoch_day(raw, arg)
+                if err:
+                    return err
+                params[key] = str(days)
+        async with egress_client(timeout=30) as client:
+            resp, err = await safe_request(
+                client,
+                "get",
+                f"{_BASE_URL}/dimensiondata",
+                _PROVIDER,
+                "get metrics",
+                headers=headers,
+                params=params,
+            )
+            if err:
+                return err
+            rows = resp.json()
+        if not isinstance(rows, list):
+            return "Error: unexpected Planhat answer to the metrics read."
+        return format_entity_list(
+            rows,
+            lambda r: _fmt_record(r, _METRIC_LINE, detail=False),
+            noun="metric value",
+            empty_msg="No metric values found for this company and period.",
+        )
+
+    async def create_planhat_ticket(
+        company_id: str,
+        email: str,
+        title: str,
+        description: str = "",
+        status: str = "",
+        severity: str = "",
+        source: str = "XTM One",
+        source_id: str = "",
+    ) -> str:
+        """Create a support ticket through Planhat's ticket bulk upsert."""
+        company, id_error = _validate_planhat_id(
+            company_id, "company", _PH_COMPANY_HINT, "create_planhat_ticket"
+        )
+        if id_error:
+            return id_error
+        if not isinstance(email, str) or not email.strip():
+            return "Error: email is required to create a Planhat ticket (Planhat drops tickets without one)."
+        if not isinstance(title, str) or not title.strip():
+            return "Error: title is required to create a Planhat ticket."
+        payload: dict[str, Any] = {
+            "companyId": company,
+            "email": email.strip(),
+            "title": title.strip(),
+            "source": source.strip() if isinstance(source, str) and source.strip() else "XTM One",
+            # Planhat matches a ticket on its source id: a new one each time.
+            "sourceId": (
+                source_id.strip()
+                if isinstance(source_id, str) and source_id.strip()
+                else f"xtm-one-{uuid4().hex}"
+            ),
+        }
+        for key, value in (("description", description), ("status", status), ("severity", severity)):
+            if isinstance(value, str) and value.strip():
+                payload[key] = value.strip()
+        async with egress_client(timeout=30) as client:
+            resp, err = await safe_request(
+                client,
+                "put",
+                f"{_BASE_URL}/tickets",
+                _PROVIDER,
+                "create ticket",
+                headers=headers,
+                json=[payload],
+            )
+            if err:
+                return err
+            data = resp.json()
+        result = _fmt_upsert_result(data, "ticket")
+        if result.startswith("Error"):
+            return result
+        if isinstance(data, dict) and not data.get("created"):
+            return f"Error: Planhat did not create the ticket. {result}"
+        return f"Ticket '{payload['title']}' created for company {company}. {result}"
+
+    async def update_planhat_ticket(ticket_id: str, data_json: str) -> str:
+        """Update a ticket through Planhat's ticket bulk upsert, matched on its _id."""
+        ticket, id_error = _validate_planhat_id(
+            ticket_id, "ticket", "list_planhat_tickets", "update_planhat_ticket"
+        )
+        if id_error:
+            return id_error
+        data, err = _load_json(data_json, "data_json", dict)
+        if err:
+            return err
+        async with egress_client(timeout=30) as client:
+            resp, err = await safe_request(
+                client,
+                "put",
+                f"{_BASE_URL}/tickets",
+                _PROVIDER,
+                "update ticket",
+                headers=headers,
+                json=[{**data, "_id": ticket}],
+            )
+            if err:
+                return err
+            result = resp.json()
+        text = _fmt_upsert_result(result, "ticket")
+        if text.startswith("Error"):
+            return text
+        if isinstance(result, dict) and not result.get("updated"):
+            return f"Ticket {ticket} was not changed (no matching ticket, or nothing to update). {text}"
+        return f"Ticket {ticket} updated."
+
+    async def bulk_upsert_planhat_records(model: str, records_json: str) -> str:
+        """Create and/or update up to 5,000 records of one object in one call."""
+        route = _BULK_MODELS.get(model.strip().lower()) if isinstance(model, str) else None
+        if route is None:
+            return f"Error: model must be one of {', '.join(sorted(_BULK_MODELS))}."
+        records, err = _load_json(records_json, "records_json", list)
+        if err:
+            return err
+        if not records or not all(isinstance(r, dict) for r in records):
+            return "Error: records_json must be a non-empty JSON array of objects."
+        if len(records) > _BULK_MAX_RECORDS:
+            return f"Error: at most {_BULK_MAX_RECORDS} records per call, got {len(records)}."
+        async with egress_client(timeout=120) as client:
+            resp, err = await safe_request(
+                client,
+                "put",
+                f"{_BASE_URL}/{route}",
+                _PROVIDER,
+                f"bulk upsert {model.strip().lower()} records",
+                headers=headers,
+                json=records,
+            )
+            if err:
+                return err
+            data = resp.json()
+        return _fmt_upsert_result(data, model.strip().lower())
+
+    async def delete_planhat_record(model: str, record_id: str) -> str:
+        """Delete one record by object and ID."""
+        route = _DELETE_MODELS.get(model.strip().lower()) if isinstance(model, str) else None
+        if route is None:
+            return f"Error: model must be one of {', '.join(sorted(_DELETE_MODELS))}."
+        record, id_error = _validate_planhat_id(
+            record_id, model.strip().lower().replace("_", " "), "the matching list_planhat_* tool", "delete_planhat_record"
+        )
+        if id_error:
+            return id_error
+        async with egress_client(timeout=30) as client:
+            _, err = await safe_request(
+                client,
+                "delete",
+                f"{_BASE_URL}/{route}/{_path_id(record)}",
+                _PROVIDER,
+                f"delete {model.strip().lower()}",
+                headers=headers,
+            )
+            if err:
+                return err
+        return f"{model.strip().lower().replace('_', ' ').capitalize()} {record} deleted."
+
+    executor.register("list_planhat_companies_lean", list_planhat_companies_lean)
+    executor.register("get_planhat_metrics", get_planhat_metrics)
+    executor.register("create_planhat_ticket", create_planhat_ticket)
+    executor.register("update_planhat_ticket", update_planhat_ticket)
+    executor.register("bulk_upsert_planhat_records", bulk_upsert_planhat_records)
+    executor.register("delete_planhat_record", delete_planhat_record)
+
+    models = sorted(_BULK_MODELS)
+    tools += [
+        ToolDefinition(
+            name="list_planhat_companies_lean",
+            description=(
+                "Lightweight list of all companies: Planhat ID, External ID, Source ID "
+                "(e.g. HubSpot) and name. Filter by status, externalId or sourceId. "
+                "Use it to match IDs across systems."
+            ),
+            priority=2,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string",
+                        "description": "Company status, e.g. customer, prospect, lost",
+                        "default": "",
+                    },
+                    "external_id": {"type": "string", "description": "Company externalId", "default": ""},
+                    "source_id": {
+                        "type": "string",
+                        "description": "Company sourceId (e.g. the HubSpot id)",
+                        "default": "",
+                    },
+                    "count": {
+                        "type": "integer",
+                        "default": 500,
+                        "description": "Number of companies to return (max 5000)",
+                    },
+                },
+                "required": [],
+            },
+            source="integration:planhat",
+        ),
+        ToolDefinition(
+            name="get_planhat_metrics",
+            description=(
+                "Get time-series metric values (usage, telemetry) for a company: "
+                "metric ID, date and value. Filter by metric and date range."
+            ),
+            priority=2,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "company_id": {"type": "string", "description": "Planhat company _id"},
+                    "metric_id": {
+                        "type": "string",
+                        "description": "Metric (dimension) ID to filter by (optional)",
+                        "default": "",
+                    },
+                    "from_date": {
+                        "type": "string",
+                        "description": "First day, YYYY-MM-DD (optional)",
+                        "default": "",
+                    },
+                    "to_date": {
+                        "type": "string",
+                        "description": "Last day, YYYY-MM-DD (optional)",
+                        "default": "",
+                    },
+                    "count": {
+                        "type": "integer",
+                        "default": 100,
+                        "description": "Number of values to return (max 5000)",
+                    },
+                },
+                "required": ["company_id"],
+            },
+            source="integration:planhat",
+        ),
+        ToolDefinition(
+            name="create_planhat_ticket",
+            description=(
+                "Create a support ticket for a company: title, description, status, "
+                "severity and the end user's email (Planhat drops a ticket without one)."
+            ),
+            priority=2,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "company_id": {"type": "string", "description": "Planhat company _id"},
+                    "email": {"type": "string", "description": "Email of the end user who raised the ticket"},
+                    "title": {"type": "string", "description": "Ticket title"},
+                    "description": {"type": "string", "description": "Ticket description", "default": ""},
+                    "status": {"type": "string", "description": "Ticket status, e.g. open", "default": ""},
+                    "severity": {"type": "string", "description": "Ticket severity", "default": ""},
+                    "source": {
+                        "type": "string",
+                        "description": "System the ticket comes from",
+                        "default": "XTM One",
+                    },
+                    "source_id": {
+                        "type": "string",
+                        "description": "Ticket id in that system (generated when omitted)",
+                        "default": "",
+                    },
+                },
+                "required": ["company_id", "email", "title"],
+            },
+            source="integration:planhat",
+        ),
+        ToolDefinition(
+            name="update_planhat_ticket",
+            description="Update a ticket's fields via a JSON object: status, title, description, severity, custom fields.",
+            priority=2,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "ticket_id": {
+                        "type": "string",
+                        "description": "Planhat ticket _id (as returned by list_planhat_tickets)",
+                    },
+                    "data_json": {
+                        "type": "string",
+                        "description": 'JSON object with fields to update, e.g. {"status": "Closed"}',
+                    },
+                },
+                "required": ["ticket_id", "data_json"],
+            },
+            source="integration:planhat",
+        ),
+        ToolDefinition(
+            name="bulk_upsert_planhat_records",
+            description=(
+                "Create and/or update up to 5,000 records of one object in a single "
+                "call. Each record is matched on _id, sourceId or externalId (an "
+                "enduser also on email); an unmatched one is created. Returns what "
+                "was created, updated and refused. Admin use: prefer the single-record "
+                "tools."
+            ),
+            priority=2,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "type": "string",
+                        "enum": models,
+                        "description": "Object the records belong to",
+                    },
+                    "records_json": {
+                        "type": "string",
+                        "description": (
+                            'JSON array of records, e.g. [{"externalId": "ext-1", "stage": "Negotiation"}]'
+                        ),
+                    },
+                },
+                "required": ["model", "records_json"],
+            },
+            source="integration:planhat",
+        ),
+        ToolDefinition(
+            name="delete_planhat_record",
+            description=(
+                "Delete one record by object and ID. Irreversible: confirm with the "
+                "user which record before calling it."
+            ),
+            priority=2,
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "type": "string",
+                        "enum": sorted(_DELETE_MODELS),
+                        "description": "Object the record belongs to",
+                    },
+                    "record_id": {"type": "string", "description": "Planhat _id of the record"},
+                },
+                "required": ["model", "record_id"],
+            },
+            source="integration:planhat",
+        ),
+    ]
+    return tools
+
+
+_LEAN_COMPANY: tuple[_Show, ...] = (
+    ("", "name", "t"),
+    ("External ID", "externalId", "t"),
+    ("Source ID", "sourceId", "t"),
+)
+
+_METRIC_LINE: tuple[_Show, ...] = (
+    ("", "time", "d"),
+    ("Metric", "dimensionId", "t"),
+    ("Value", "value", "t"),
+    ("Company", "companyName", "t"),
+)
+
+
+def _only(
+    handler: Callable[..., Any], known: set[str]
+) -> Callable[..., Any]:
+    """Drop the arguments a tool does not declare (a model sometimes invents one)."""
+
+    async def call(**kwargs: Any) -> Any:
+        return await handler(**{k: v for k, v in kwargs.items() if k in known})
+
+    return call
 
 
 # ── Tool builder ──────────────────────────────────────────────────────────
@@ -953,7 +2948,7 @@ def build_tools(
     executor.register("get_planhat_ticket", get_planhat_ticket)
     executor.register("get_planhat_conversation", get_planhat_conversation)
 
-    return [
+    base_tools = [
         # ── Company (5) ──────────────────────────────────────────────────
         ToolDefinition(
             name="list_planhat_companies",
@@ -1544,3 +3539,4 @@ def build_tools(
             source="integration:planhat",
         ),
     ]
+    return base_tools + _build_record_tools(headers, executor)
