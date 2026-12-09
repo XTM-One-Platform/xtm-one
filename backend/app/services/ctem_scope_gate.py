@@ -1024,13 +1024,17 @@ def _unmatched_evidence_assets(
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
         known |= {stable_key(pa.name), stable_key(pa.opencrq_asset_id)}
+    reacher_keys: frozenset[str] = frozenset()
     if primary_assets is not None:
-        for reacher in primary_assets.reachers:
-            known |= reacher.keys
+        # #4409 fifth reopen: the union of the inventory keys is built once per index, never per signal.
+        all_keys = getattr(primary_assets, "all_keys", None)
+        reacher_keys = (
+            all_keys() if callable(all_keys) else frozenset(k for r in primary_assets.reachers for k in r.keys)
+        )
     out: dict[str, str] = {}
     for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
         key = stable_key(value)
-        if key and key not in known:
+        if key and key not in known and key not in reacher_keys:
             out.setdefault(key, value)
     return list(out.values())
 

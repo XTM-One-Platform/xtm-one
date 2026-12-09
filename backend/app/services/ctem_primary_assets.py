@@ -916,6 +916,27 @@ class PrimaryAssetIndex:
     _cache: dict[str, frozenset[int]] = field(default_factory=dict, repr=False)
     _labels: tuple[ProductIndex, dict[str, set[int]]] | None = field(default=None, repr=False)
     _label_cache: dict[str, frozenset[str]] = field(default_factory=dict, repr=False)
+    #: #4409 fifth reopen: subject key -> indexes of the reachers holding it, built once (the reachers are set once).
+    _by_key: dict[str, list[int]] | None = field(default=None, repr=False)
+    _all_keys: frozenset[str] | None = field(default=None, repr=False)
+
+    def all_keys(self) -> frozenset[str]:
+        """#4409 fifth reopen: every key of every reacher, built once: the resolve read the union per signal."""
+        if self._all_keys is None:
+            self._all_keys = frozenset(k for r in self.reachers for k in r.keys)
+        return self._all_keys
+
+    def _holding(self, keys: set[str]) -> set[int]:
+        """#4409 fifth reopen: the indexes of the reachers holding one of *keys*."""
+        if not keys:
+            return set()
+        if self._by_key is None:
+            by_key: dict[str, list[int]] = {}
+            for i, r in enumerate(self.reachers):
+                for k in r.keys:
+                    by_key.setdefault(k, []).append(i)
+            self._by_key = by_key
+        return {i for k in keys for i in self._by_key.get(k, ())}
 
     def _running(self, ref: str, *, titles_by_word: bool = True) -> frozenset[int]:
         """Indexes of the reachers running software *ref*, cached per reference.
@@ -979,7 +1000,14 @@ class PrimaryAssetIndex:
         tails = tail_refs(software)
         refs = [(ref, is_family_word(ref)) for ref in software if ref and ref not in tails]
         out: list[tuple[Reacher, str]] = []
-        for i, reacher in enumerate(self.reachers):
+        # #4409 fifth reopen: only the reachers a reference runs or a key names can match; the loop read
+        # every reacher of the inventory per reference, twice per resolve, seconds a signal on a large one.
+        candidates = self._holding(wanted)
+        if not keys_only:
+            for ref, _is_family in refs:
+                candidates |= self._running(ref, titles_by_word=titles_by_word)
+        for i in sorted(candidates):
+            reacher = self.reachers[i]
             if keys_only and not wanted & reacher.keys:
                 continue
             named = family = ""

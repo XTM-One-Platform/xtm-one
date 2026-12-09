@@ -328,13 +328,25 @@ async def read_cves_bulk(
 
 
 async def cves_bulk(
-    db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
+    db: AsyncSession,
+    reader: uuid.UUID | None,
+    cves: list[str],
+    *,
+    release: bool = False,
+    stats: dict[str, float] | None = None,
 ) -> tuple[dict[str, tuple[list[str], list[dict[str, Any]]]], str]:
     """#4409 fourth reopen: :func:`read_cves_bulk` of *cves* with *reader*'s own OpenCTI access, in round trips of
     :data:`BULK_CVES` CVEs, :data:`BULK_CONCURRENCY` at a time, one credential lookup for all of them.
 
     Answers the CVEs of the round trips that answered (the others are absent) and ``LOOKUP_READ`` when one did.
+    #4409 fifth reopen: *stats* (when given) adds ``bulk_round_trips``, ``bulk_round_trips_answered``,
+    ``bulk_cves_answered``, ``bulk_credentials`` (seconds of the credential lookup) and ``bulk_timeouts``.
     """
+    stats = {} if stats is None else stats
+
+    def _add(name: str, value: float) -> None:
+        stats[name] = round(stats.get(name, 0.0) + value, 3)
+
     if reader is None or not cves:
         return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ
     timeout = read_timeout()
@@ -344,13 +356,22 @@ async def cves_bulk(
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
+    started = time.monotonic()
     try:
         cred = await _user_creds(db, str(reader), "opencti", release=release)
     except Exception as exc:  # unreadable credentials: nothing is guessed
         logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
         return {}, LOOKUP_NO_ACCESS
+    finally:
+        _add("bulk_credentials", time.monotonic() - started)
     if cred is None:
         return {}, LOOKUP_NO_ACCESS
+    timeout = read_timeout()
+    if timeout is None:
+        # #4409 fifth reopen: the credential lookup itself can spend the window; nothing is left to read.
+        logger.info("CTEM scope gate: OpenCTI CVE bulk lookup not read, the pass deadline has passed")
+        _add("bulk_timeouts", 1)
+        return {}, LOOKUP_FAILED
     base_url, headers = cred
     probe = attach_probe(headers, base_url)
     slots = asyncio.Semaphore(BULK_CONCURRENCY)
@@ -361,15 +382,19 @@ async def cves_bulk(
             found = await read_cves_bulk(client, base_url, probe, chunk)
         if found is not None:
             out.update(found)
+            _add("bulk_round_trips_answered", 1)
 
     chunks = [cves[i : i + BULK_CVES] for i in range(0, len(cves), BULK_CVES)]
+    _add("bulk_round_trips", len(chunks))
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             await asyncio.wait_for(asyncio.gather(*(one(client, c) for c in chunks)), timeout=timeout)
     except TimeoutError:
+        _add("bulk_timeouts", 1)
         logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup timed out after %.1fs", timeout)
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup failed: %s", format_exception_message(exc))
+    _add("bulk_cves_answered", len(out))
     return out, (LOOKUP_READ if out else LOOKUP_FAILED)
 
 
