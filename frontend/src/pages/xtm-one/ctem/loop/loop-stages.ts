@@ -47,8 +47,16 @@ const STATE_PLACE: Record<CtemSignalState, { passed: number; at: number; stopped
   case_opened: { passed: 3, at: 4, stopped: false },
 };
 
-/** The ten stages as one signal reached them. */
-export function signalLoop(signal: Pick<CtemSignal, "state" | "first_seen_at" | "decision">): LoopStageView[] {
+/**
+ * The ten stages as one signal reached them. A `case_opened` signal read with its
+ * `case_progress` (#4447) places the stages after "Case opened" from its case: the stages
+ * the case went through are passed with the time it reached them, the one it waits at is
+ * current, a closed case passes (or stops at) "Close and feed back". Without it the
+ * signal waits at Prioritize, never a guess.
+ */
+export function signalLoop(signal: Pick<CtemSignal, "state" | "first_seen_at" | "decision" | "case_progress">): LoopStageView[] {
+  const progress = signal.state === "case_opened" ? signal.case_progress : null;
+  if (progress) return caseLoop(signal, progress);
   // A confirmed signal the gate sent to a case passed the scope gate and waits
   // for the case step (CTEM-03); a confirmed one with no decision waits at the gate.
   const place =
@@ -65,6 +73,27 @@ export function signalLoop(signal: Pick<CtemSignal, "state" | "first_seen_at" | 
     if (index === 0) at = signal.first_seen_at;
     else if (status !== "not_reached" && status !== "current" && index <= place.at) at = decidedAt;
     return { key: stage.key, label: stage.label, status, at };
+  });
+}
+
+/** The stages of a `case_opened` signal placed by its case's progress (#4447). */
+function caseLoop(
+  signal: Pick<CtemSignal, "first_seen_at" | "decision">,
+  progress: NonNullable<CtemSignal["case_progress"]>,
+): LoopStageView[] {
+  const at = LOOP_STAGES.findIndex((stage) => stage.key === progress.stage);
+  const here = at < 0 ? LOOP_STAGES.findIndex((stage) => stage.key === "prioritize") : at;
+  const decidedAt = signal.decision?.decided_at ?? null;
+  const reached = progress.reached as Partial<Record<LoopStageKey, string | null>>;
+  return LOOP_STAGES.map((stage, index) => {
+    let status: LoopStageStatus = "not_reached";
+    if (index < here) status = "passed";
+    else if (index === here) status = progress.status;
+    let time: string | null = null;
+    if (index === 0) time = signal.first_seen_at;
+    else if (index <= 3) time = decidedAt;
+    else if (status !== "not_reached") time = reached[stage.key] ?? null;
+    return { key: stage.key, label: stage.label, status, at: time };
   });
 }
 

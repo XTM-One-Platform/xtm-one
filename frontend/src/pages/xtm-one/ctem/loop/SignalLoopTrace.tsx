@@ -15,6 +15,7 @@
 import { type ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
+import { ctemCaseClosedLine } from "@/hooks/api/useCtemCasesApi";
 import { signalShownState, useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
@@ -773,6 +774,8 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
   const caseLink = signalCaseLink(signal.case_id, currentCaseId);
   const formatDay = (iso: string) => formatDayIntl(intl, iso);
   const next = nextStepSentence(signal.decision, t_i18n, formatDay, signal.unmatched_retention_days);
+  const progress = signal.state === "case_opened" ? signal.case_progress : null;
+  const closeLine = progress?.stage === "close" ? ctemCaseClosedLine(progress.case_state, progress.resolution_kind) : null;
   return (
     <ol className="flex min-w-0 flex-col" aria-label={t_i18n("Loop stages")} data-testid="ctem-loop-stages">
       {stages.map((stage, index) => {
@@ -802,7 +805,9 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
                 {t_i18n(STATUS_LABEL[stage.status])}
                 {stage.at ? ` · ${formatShortDateTimeIntl(intl, stage.at)}` : ""}
                 {/* The stage where the loop stopped names why (#851 UX round 2 B4); a gate says it in its own lines below. */}
-                {!gate && (stage.status === "stopped" || stage.status === "parked") ? ` · ${decisionSentence(signal.decision, t_i18n, formatDay)}` : ""}
+                {/* #4447: the close stage of a signal's case names how the case was closed, a stop included. */}
+                {closeLine && stage.key === "close" && stage.status !== "not_reached" ? ` · ${t_i18n(closeLine)}` : ""}
+                {!gate && stage.key !== "close" && (stage.status === "stopped" || stage.status === "parked") ? ` · ${decisionSentence(signal.decision, t_i18n, formatDay)}` : ""}
               </span>
               {gate && (
                 <dl className={cn("mt-0.5 grid gap-x-3 content-caption", GATE_LABEL_GRID)} data-testid="ctem-loop-gate" data-gate={stage.key}>

@@ -61,6 +61,46 @@ describe("signalLoop", () => {
   });
 });
 
+// #4447: the stages after "Case opened" follow the signal's case, read with the signal.
+describe("signalLoop with the case's progress", () => {
+  const opened = (progress: CtemSignal["case_progress"]) =>
+    signal({ state: "case_opened", case_id: "case-1", decision: { outcome: "case", decided_at: "2026-11-21T08:06:00Z" }, case_progress: progress });
+  const statuses = (stages: ReturnType<typeof signalLoop>) => Object.fromEntries(stages.map((s) => [s.key, s.status]));
+
+  it("a case waiting on a decision passed Prioritize and Validate and waits at Decide", () => {
+    const stages = signalLoop(
+      opened({
+        stage: "decide",
+        status: "current",
+        case_state: "waiting_decision",
+        resolution_kind: null,
+        reached: { prioritize: "2026-11-21T08:07:00Z", validate: "2026-11-22T08:00:00Z", decide: "2026-11-23T08:00:00Z" },
+      }),
+    );
+    expect(statuses(stages)).toMatchObject({ case: "passed", prioritize: "passed", validate: "passed", decide: "current", mobilize: "not_reached", close: "not_reached" });
+    expect(currentStage(stages)).toMatchObject({ key: "decide", at: "2026-11-23T08:00:00Z" });
+    expect(stages.find((s) => s.key === "validate")?.at).toBe("2026-11-22T08:00:00Z");
+  });
+
+  it("a case resolved by a fix passed every stage through Close and feed back", () => {
+    const stages = signalLoop(
+      opened({ stage: "close", status: "passed", case_state: "resolved", resolution_kind: "fixed", reached: { prioritize: null, close: "2026-11-25T08:00:00Z" } }),
+    );
+    expect(stages.every((s) => s.status === "passed")).toBe(true);
+    expect(currentStage(stages)).toBeUndefined();
+    expect(stages[9]).toMatchObject({ key: "close", at: "2026-11-25T08:00:00Z" });
+  });
+
+  it("a case closed as accepted risk stops at Close and feed back", () => {
+    const stages = signalLoop(opened({ stage: "close", status: "stopped", case_state: "accepted_risk", resolution_kind: "accepted_risk", reached: {} }));
+    expect(currentStage(stages)).toMatchObject({ key: "close", status: "stopped" });
+  });
+
+  it("without the case's progress the signal waits at Prioritize as before", () => {
+    expect(currentStage(signalLoop(signal({ state: "case_opened", case_progress: null })))).toMatchObject({ key: "prioritize", status: "current" });
+  });
+});
+
 describe("SignalCounter", () => {
   it("shows every state with its count, zeros included, and opens the state clicked", () => {
     const onOpen = vi.fn();

@@ -677,6 +677,83 @@ async def signal_case_state(db: AsyncSession, signal: CtemSignal) -> str | None:
     return CASE_STATE_OPEN if state in OPEN_STATES else CASE_STATE_CLOSED
 
 
+#: The loop stage (``frontend/src/pages/xtm-one/ctem/loop/loop-stages.ts``) an open case status waits at (#4447).
+CASE_STATE_STAGE: dict[str, str] = {
+    "new": "prioritize",
+    "analyzing": "validate",
+    "waiting_decision": "decide",
+    "remediating": "mobilize",
+    "validating": "retest",
+}
+#: The loop stages after ``case opened``, in order (#4447).
+CASE_LOOP_STAGES: tuple[str, ...] = ("prioritize", "validate", "decide", "mobilize", "retest", "close")
+#: The resolution kinds that end the loop without a remediation: the close stage is a stop with its reason (#4447).
+STOP_RESOLUTIONS: frozenset[str] = frozenset({"accepted_risk", "dismissed", "not_relevant"})
+
+
+def case_progress(case: Any, events: list[Any]) -> dict[str, Any]:
+    """Where a signal's case stands in the loop stages after ``case opened`` (#4447), from its status and history.
+
+    ``stage`` is the stage the case waits at (an open status) or ``close`` (a closed one); ``status`` is
+    ``current``, ``passed`` (closed by a fix, a source close or a decision) or ``stopped`` (closed with no
+    remediation: accepted risk, dismissed, not relevant). ``reached`` names when the case first entered the
+    status of each stage, from its ``state`` events (``prioritize`` at the case's opening); a stage the
+    case skipped has no time. Read-time only, nothing stored.
+    """
+    from app.models.ctem_case import CLOSED_STATES, LEGACY_STATES
+
+    state = LEGACY_STATES.get(case.state, case.state)
+    reached: dict[str, str | None] = {"prioritize": _iso(getattr(case, "created_at", None))}
+    for event in sorted((e for e in events if e.kind == "state"), key=lambda e: e.at):
+        target = LEGACY_STATES.get(event.to_value or "", event.to_value or "")
+        stage = "close" if target in CLOSED_STATES else CASE_STATE_STAGE.get(target)
+        if stage is not None and stage not in reached:
+            reached[stage] = _iso(event.at)
+    resolution = (
+        case.resolution_kind if state == "resolved" else ("accepted_risk" if state == "accepted_risk" else None)
+    )
+    if state in CLOSED_STATES:
+        # The latest close: a case reopened and closed again ends the loop at its last close.
+        reached["close"] = _iso(getattr(case, "state_since", None)) or reached.get("close")
+        status = "stopped" if resolution in STOP_RESOLUTIONS else "passed"
+        stage = "close"
+    else:
+        stage = CASE_STATE_STAGE.get(state, "prioritize")
+        status = "current"
+        reached[stage] = _iso(getattr(case, "state_since", None)) or reached.get(stage)
+    return {
+        "stage": stage,
+        "status": status,
+        "case_state": state,
+        "resolution_kind": resolution,
+        "reached": {key: reached[key] for key in CASE_LOOP_STAGES if key in reached},
+    }
+
+
+async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: bool) -> dict[str, Any] | None:
+    """The :func:`case_progress` of *signal*'s case for the single-signal read (#4447), ``None`` without one.
+
+    Its reader already holds a CTEM right, so it reads every case-bound signal member
+    (``ctem_cases_view.signal_members``) and so the case; a demo copy (#3475) is an
+    administrator's read alone, as on ``GET /ctem-cases/{id}``.
+    """
+    if signal.case_id is None:
+        return None
+    from app.models.ctem_case import CtemCase, CtemCaseEvent
+
+    found = (await db.execute(select(CtemCase).where(CtemCase.id == signal.case_id))).scalar_one_or_none()
+    if found is None or (getattr(found, "demo", False) and not admin):
+        return None
+    events = list(
+        (
+            await db.execute(
+                select(CtemCaseEvent).where(CtemCaseEvent.case_id == found.id, CtemCaseEvent.kind == "state")
+            )
+        ).scalars()
+    )
+    return case_progress(found, events)
+
+
 def _state_condition(state: str) -> Any:
     """SQL: the signals a state filter keeps; ``case_opened`` keeps those of an open case only (#4241)."""
     if state == "case_opened":

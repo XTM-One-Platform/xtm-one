@@ -141,7 +141,16 @@ loop, and why".
 - **Live**: the dialog subscribes to the same frames as the rows (section 5);
   a stage lights within the stream latency, without a reload.
 - **Data**: `GET /api/v1/ctem-signals/{id}` (signal, decision, case id) and
-  `GET /api/v1/ctem-cases/{id}` (the case read per viewer, history). A
+  `GET /api/v1/ctem-cases/{id}` (the case read per viewer, history). The
+  signal read also carries `case_progress` (#4447, `ctem_signals.case_progress`):
+  the stage the signal's case waits at (`new` Prioritize, `analyzing` Validate,
+  `waiting_decision` Decide, `remediating` Mobilize, `validating` Re-test, a
+  closed status Close and feed back), `current`, `passed` or `stopped` (accepted
+  risk, dismissed, not relevant), the resolution kind and when the case first
+  reached each stage from its `state` history; `signalLoop` places stages 5 to
+  10 from it, so a closed case reads Close and feed back with how it closed.
+  Without it (no case, a demo case for a non-administrator) the signal waits at
+  Prioritize. Read-time only, one query per read, never on a list. A
   dedicated `GET .../loop` read is added only when a stage needs data neither
   holds; the item that needs it says so.
 - **Visibility**: the trace reads through the same API as the rows, so a
