@@ -72,3 +72,35 @@ def test_the_row_label_reads_the_summary() -> None:
         signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
     )
     assert row(_signal("world", None), {})["trigger_path_label"] == "New vulnerability published"
+
+
+def test_an_incomplete_decision_is_not_yet_reconciled() -> None:
+    """A decision parked until OpenCTI answers (``incomplete``) reads the neutral label, row and record."""
+    parked = {"outcome": "to_validate", "reason_code": "subject_unresolved", "incomplete": True}
+    record = {**parked, "reconcile": {"assets": []}}
+    assert signals.to_dict(_signal("inside", record))["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_UNRECONCILED
+    )
+    # The row reads ``incomplete`` as JSON text from SQL.
+    summary = {"outcome": "to_validate", "reason_code": "subject_unresolved", "incomplete": "true"}
+    assert signals.to_row_dict(_signal("inside", None), summary)["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_UNRECONCILED
+    )
+    complete = {**summary, "incomplete": "false"}
+    assert signals.to_row_dict(_signal("inside", None), complete)["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+    )
+
+
+def test_version_not_verified_never_reads_running() -> None:
+    """Assets joined by software name alone are kept in reconcile, but no running version is proven."""
+    record = {"outcome": "to_validate", "reason_code": "version_not_verified", "reconcile": {"assets": ["srv-01"]}}
+    assert signals.to_dict(_signal("inside", record))["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
+    )
+    summary = {"outcome": "to_validate", "reason_code": "version_not_verified", "matched_asset": "srv-01"}
+    assert signals.to_row_dict(_signal("inside", None), summary)["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
+    )
+    # The world signal keeps its label whatever the reason.
+    assert signals.to_row_dict(_signal("world", None), summary)["trigger_path_label"] == "New vulnerability published"

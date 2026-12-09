@@ -80,15 +80,34 @@ def signal_path_label(path: str, lens: str | None) -> str:
 #: inventory to its product. Before the gate decides it reads neutral; decided with no asset, it says so.
 INSIDE_VULNERABILITY_UNRECONCILED = "Vulnerability on a known product, not yet reconciled"
 INSIDE_VULNERABILITY_NOT_IN_INVENTORY = "Vulnerability on a product not found in inventory"
+#: Decided ``version_not_verified``: assets run the product, but no running version is proven vulnerable.
+INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED = "Vulnerability on a known product, version not verified"
+
+#: The reason code whose matched assets run the product without a proven vulnerable version.
+_VERSION_NOT_VERIFIED = "version_not_verified"
 
 
-def signal_row_label(path: str, lens: str | None, *, decided: bool, asset_matched: bool) -> str:
+def signal_row_label(
+    path: str, lens: str | None, *, decided: bool, asset_matched: bool, version_verified: bool = True
+) -> str:
     """The label a signal row or record shows (#4475): :func:`signal_path_label`, except a CVE's inside
-    signal, labelled by what reconcile found: nothing decided yet, a running asset matched, or none.
+    signal, labelled by what reconcile found: nothing decided yet (an incomplete decision included), a
+    running version matched, assets of the product whose version is not verified, or no asset.
     """
-    if (path, lens or "") != ("new_vulnerability", "inside") or asset_matched:
+    if (path, lens or "") != ("new_vulnerability", "inside"):
         return signal_path_label(path, lens)
-    return INSIDE_VULNERABILITY_NOT_IN_INVENTORY if decided else INSIDE_VULNERABILITY_UNRECONCILED
+    if not decided:
+        return INSIDE_VULNERABILITY_UNRECONCILED
+    if not version_verified:
+        return INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
+    return signal_path_label(path, lens) if asset_matched else INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+
+
+def _is_decided(reason_code: Any, outcome: Any, incomplete: Any) -> bool:
+    """Whether the gate decided the signal: a reason or an outcome, and the decision is not incomplete
+    (an incomplete decision is parked until OpenCTI answers, #4475).
+    """
+    return (reason_code is not None or outcome is not None) and str(incomplete).lower() != "true"
 
 
 def _decision_label(signal: CtemSignal) -> str:
@@ -99,8 +118,9 @@ def _decision_label(signal: CtemSignal) -> str:
     return signal_row_label(
         signal.trigger_path,
         signal.lens,
-        decided=decision.get("reason_code") is not None or decision.get("outcome") is not None,
+        decided=_is_decided(decision.get("reason_code"), decision.get("outcome"), decision.get("incomplete")),
         asset_matched=isinstance(assets, list) and bool(assets),
+        version_verified=decision.get("reason_code") != _VERSION_NOT_VERIFIED,
     )
 
 
@@ -1057,8 +1077,9 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
         "trigger_path_label": signal_row_label(
             signal.trigger_path,
             signal.lens,
-            decided=summary.get("reason_code") is not None or summary.get("outcome") is not None,
+            decided=_is_decided(summary.get("reason_code"), summary.get("outcome"), summary.get("incomplete")),
             asset_matched=bool(summary.get("matched_asset")),
+            version_verified=summary.get("reason_code") != _VERSION_NOT_VERIFIED,
         ),
         "lens": signal.lens,
         "source": source,

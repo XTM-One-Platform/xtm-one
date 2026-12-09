@@ -19989,6 +19989,7 @@
   "New vulnerability on a running version": "New vulnerability on a running version",
   "New vulnerability published": "New vulnerability published",
   "Vulnerability on a known product, not yet reconciled": "Vulnerability on a known product, not yet reconciled",
+  "Vulnerability on a known product, version not verified": "Vulnerability on a known product, version not verified",
   "Vulnerability on a product not found in inventory": "Vulnerability on a product not found in inventory",
   "Relevant new threat or actor": "Relevant new threat or actor",
   "Code or dependency flaw before production": "Code or dependency flaw before production",
