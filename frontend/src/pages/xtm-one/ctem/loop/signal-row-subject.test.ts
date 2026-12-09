@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { signalLensLabel, signalSubjectText } from "./signal-row-subject";
+import { SIGNALS_NARROW_QUERY, SIGNALS_WIDE_QUERY, signalLensLabel, signalPathColumnWidth, signalSubjectText } from "./signal-row-subject";
 
 const cve = { kind: "vulnerability", ref: "CVE-2026-1", label: "CVE-2026-1" };
 
@@ -23,5 +23,14 @@ describe("a CVE's world and inside signals in the Signals list (#4439)", () => {
   it("reads each lens as a word, an unknown one as stored", () => {
     expect([signalLensLabel("world"), signalLensLabel("inside"), signalLensLabel("outside")]).toEqual(["World", "Inside", "Outside"]);
     expect(signalLensLabel("other")).toBe("other");
+  });
+
+  // UX round 1 on #4449: B1 the Signal cell reads the product whole at 1080, B2 the type grows when wide.
+  it("gives Signal type width up in a narrow table and lets it grow in a wide one", () => {
+    expect(signalPathColumnWidth(true, false)).toBeLessThan(160);
+    expect(signalPathColumnWidth(false, false)).toBe(160);
+    expect(signalPathColumnWidth(false, true)).toBeUndefined();
+    expect(SIGNALS_NARROW_QUERY).toMatch(/max-width/);
+    expect(SIGNALS_WIDE_QUERY).toMatch(/min-width/);
   });
 });

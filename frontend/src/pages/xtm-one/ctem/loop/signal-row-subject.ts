@@ -16,6 +16,22 @@ export function signalLensLabel(lens: string): string {
   return (SIGNAL_LENS_LABEL as Readonly<Record<string, string>>)[lens] ?? lens;
 }
 
+/**
+ * The Signal type column width (#4439, UX r1 on #4449): `undefined` lets it share the free width
+ * with "Signal" in a wide table, so "New vulnerability published" and "... on a running version"
+ * read whole in en, fr, es and ja (B2); in a narrow table (the Lens column stepped aside, a 1080
+ * window) it gives width up so the Signal cell reads the CVE and its product whole (B1), the type
+ * cut there with its tooltip.
+ */
+export function signalPathColumnWidth(narrow: boolean, wide: boolean): number | undefined {
+  if (narrow) return 88;
+  return wide ? undefined : 160;
+}
+
+/** Window widths the Signals list changes its columns at (the table is about 236 px narrower). */
+export const SIGNALS_NARROW_QUERY = "(max-width: 1131px)";
+export const SIGNALS_WIDE_QUERY = "(min-width: 1440px)";
+
 /** The subject, then the product family an inside signal names: "CVE-X · dcs for windows". */
 export function signalSubjectText(s: Pick<CtemSignal, "subject" | "lens" | "evidence">): string {
   const name = s.subject.label || s.subject.ref;
