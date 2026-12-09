@@ -340,6 +340,11 @@ and falls back to the grouped read, so it never answers a case fixed.
   may sum above `asset_count` because an asset running two versions is in each
   row, while the three status totals still add up to `asset_count`. The
   version match line names the platform (`36.0 (macOS) on 2 asset(s)`).
+  A patch case (#4415) also serves `also_reported` `{asset id: ["<product>
+  <version>", ...]}`: per asset, the versions one reading lists beside the one
+  that decided its status (#4183), at most 20 per asset and 50 assets
+  (`more_also_reported` counts the rest); each device row and each affected
+  asset row carries its own `also_reported` list, empty when none.
 - `history` (#1694): why the versions moved, newest first (at most 10). Each
   recompute (`ctem_cases_store.apply_recompute`) compares the per-device state
   the inventory answers (`for_case(with_devices=True)`: versions, status
