@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from app.core import database
-from app.services import ctem_pass_runs, organizations
+from app.services import ctem_pass_runs, ctem_signal_inbox, ctem_signal_inbox_metrics, organizations
 from app.services.builtin_tools import ctem_admin
 from app.services.builtin_tools.ctem_admin import PASS_OUTCOMES_TOOL, build_ctem_admin_tools
 
@@ -115,6 +115,17 @@ def admin(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(database, "async_session", lambda: _Db(user))
     monkeypatch.setattr(organizations, "get_primary", _primary)
     monkeypatch.setattr(ctem_admin, "pass_outcomes", _outcomes)
+
+    async def _zero(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    async def _summary(depth: Any) -> dict[str, Any]:
+        return {"depth": depth}
+
+    # #4414: name=signal_inbox reads the inbox figures of that pass alone.
+    monkeypatch.setattr(ctem_signal_inbox, "depth", _zero)
+    monkeypatch.setattr(ctem_signal_inbox, "dead_letter_count", _zero)
+    monkeypatch.setattr(ctem_signal_inbox_metrics, "summary", _summary)
     return user
 
 
@@ -181,6 +192,28 @@ async def test_since_after_the_second_run_answers_one_and_until_bounds_the_windo
     until_second = (starts[1] + timedelta(seconds=1)).isoformat()
     runs = json.loads(await _handler(admin)(name="signal_inbox", until=until_second))["history"]["signal_inbox"]
     assert [r["started_at"] for r in runs] == [starts[1].isoformat(), starts[0].isoformat()]
+
+
+async def test_a_name_answers_that_pass_alone_bounded(
+    redis: _Redis, admin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4414: with runs kept for two passes, name=<one> answers that pass's runs only, never every pass."""
+    clock = _Clock(monkeypatch)
+    await _three_runs(clock)
+    for _ in range(8):
+        clock.tick()
+        await ctem_pass_runs.track("new_signal_recheck", {}, _ok())
+    raw = await _handler(admin)(name="new_signal_recheck")
+    answer = json.loads(raw)
+    assert "passes" not in answer and answer["name"] == "new_signal_recheck"
+    assert answer["run"]["started_at"] == clock.at.isoformat()
+    assert set(answer["history"]) == {"new_signal_recheck"}
+    assert len(answer["history"]["new_signal_recheck"]) == ctem_admin.NAMED_HISTORY_LIMIT
+    assert answer["truncated"] == ["new_signal_recheck"]
+    assert "signal_inbox" not in raw and len(raw) < 5000
+    inbox = json.loads(await _handler(admin)(name="signal_inbox"))
+    assert set(inbox["history"]) == {"signal_inbox"} and inbox["signal_inbox_depth"] == 0
+    assert "new_signal_recheck" not in json.dumps(inbox)
 
 
 async def test_a_bad_window_or_pass_answers_the_hint(redis: _Redis, admin: Any) -> None:
