@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Brain, Key, KeyRound, OctagonX, ShieldCheck, SlidersHorizontal, UserCog, Vault, type LucideIcon } from "lucide-react";
+import { LoginHistorySettingsCard } from "@/components/login-history/LoginHistorySettingsCard";
 import { SectionNav } from "@/components/ui/section-nav";
 import { useSectionParam } from "@/hooks/useSectionParam";
 import { hitlGlyph } from "@/lib/hitl";
@@ -67,7 +68,12 @@ export function SecuritySection() {
       {section === "audit" && <SecurityAuditSection />}
       {section === "options" && <SecurityOptionsSection />}
       {section === "approvals" && <ToolApprovalsSection />}
-      {section === "authentication" && <SSOConfigSection />}
+      {section === "authentication" && (
+        <div className="space-y-6">
+          <SSOConfigSection />
+          <LoginHistorySettingsCard />
+        </div>
+      )}
       {section === "provisioning" && <ProvisioningSection />}
       {section === "vaults" && <SecretVaultsSection />}
       {section === "api-keys" && <ApiKeysAdminSection />}

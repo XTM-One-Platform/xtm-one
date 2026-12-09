@@ -49,6 +49,8 @@ def _quiet_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "admin_email", _PLATFORM_ADMIN)
+    # SCIM is Enterprise Edition: the round trip runs on a licensed platform.
+    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", AsyncMock(return_value=True))
     monkeypatch.setattr("app.services.notify.notify_web_user", AsyncMock())
     # No Redis in the test: the rate limit and the cache drops are not under test.
     monkeypatch.setattr(scim, "enforce_rate_limit", AsyncMock())

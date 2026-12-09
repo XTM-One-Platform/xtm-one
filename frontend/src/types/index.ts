@@ -1675,6 +1675,15 @@ export interface ProviderCatalogItem {
   registration_editable_extra_fields?: string[] | null;
 }
 
+/** The license that keeps SSO and SCIM on ends soon (`GET /settings/sso/license-notice`, admin only). */
+export interface SSOLicenseNotice {
+  ends_at: string;
+  /** A provider is on, or password sign-in is off: sign-in changes on that date. */
+  sso: boolean;
+  /** A SCIM token is not revoked: provisioning keeps only deprovisioning. */
+  scim: boolean;
+}
+
 // SSO Configuration (admin-managed)
 export interface SSOConfig {
   oidc_enabled: boolean;
@@ -1708,6 +1717,8 @@ export interface SSOConfig {
   /** `allowed_domains` as self-registration and SSO account creation read it: lower-cased, blanks dropped.
    *  Optional for backward-compatibility with older backend payloads; read a missing value as empty. */
   allowed_domain_list?: string[];
+  /** What sign-in applies, which without a license differs from what is stored. Unset before a first save. */
+  in_force?: { oidc_enabled: boolean; saml_enabled: boolean; local_auth_enabled: boolean; registration_enabled: boolean } | null;
 }
 
 export interface SSOOIDCTestResult {
@@ -17991,4 +18002,15 @@ export interface OwnerTransferResult {
   owner_name: string | null;
   transferred: boolean;
   keep_access: boolean;
+}
+
+/** `GET /login-history`: the signed-in person's own last successful sign-ins. */
+export interface LoginHistory {
+  /** Number shown platform-wide; 0 = the history is hidden. */
+  limit: number;
+  entries: { id: string; signed_in_at: string; method: "local" | "oidc" | "saml" | "desktop" | "mcp_oauth" }[];
+}
+
+export interface LoginHistorySettings {
+  count: number;
 }

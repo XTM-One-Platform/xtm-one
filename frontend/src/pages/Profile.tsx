@@ -54,6 +54,7 @@ import { MyMemoryConsolidations } from "@/pages/profile/MemoryConsolidations";
 import { AgentAccountsSection } from "@/pages/profile/agent-accounts/AgentAccountsSection";
 import { PhonesSection } from "@/pages/profile/PhonesSection";
 import { ToolApprovalList } from "@/pages/tools/ToolApprovalList";
+import { LoginHistoryCard } from "@/components/login-history/LoginHistoryCard";
 import { isProfileTab, type ProfileTab } from "@/pages/profile/profile-tabs";
 import RouteNotFound from "@/pages/RouteNotFound";
 import { useToolApprovals } from "@/hooks/api/useToolApprovals";
@@ -398,6 +399,9 @@ export default function Profile() {
               Assistant model override: pick your own agent for the briefing /
               any stage, overriding the admin-set platform default. */}
           {isXtmOne && <CtemStageAgentsCard scope="user" />}
+
+          {/* The person's own last sign-ins (Enterprise Edition). */}
+          <LoginHistoryCard />
 
           {/* The bell's waiting work items (#9437): on by default. */}
           <WaitingWorkItemsNotifyCard />

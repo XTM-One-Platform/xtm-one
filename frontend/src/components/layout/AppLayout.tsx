@@ -5,6 +5,7 @@ import { Eye, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { Header } from "./Header";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
+import { SsoLicenseBanner } from "./SsoLicenseBanner";
 import { HealthCompanion } from "@/components/health/HealthCompanion";
 import { GlobalSearchProvider } from "./GlobalSearch";
 import { useArcade } from "@/components/arcade/arcade-context";
@@ -111,6 +112,7 @@ function AppShell() {
       >
         <Header />
         <EmergencyStopBanner />
+        <SsoLicenseBanner />
         {/* p-6 is the Content padding rules/Layout.md fixes for every product.
             Its 880 px Content minimum is not applied: with the expanded
             navbar it would scroll every page sideways at 1024 px, a width

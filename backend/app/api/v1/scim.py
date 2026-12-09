@@ -1,4 +1,15 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 """SCIM 2.0 provisioning (RFC 7643 / RFC 7644) for an identity provider such
 as Microsoft Entra, and the administrator's SCIM tokens.
@@ -10,6 +21,12 @@ Two routers, both mounted under ``/api/v1/scim``:
 - ``scim_router`` (``/v2``, a SCIM bearer token, nothing else):
   ``ServiceProviderConfig``, ``ResourceTypes``, ``Schemas``, ``Users`` and
   ``Groups``.
+
+SCIM is Enterprise Edition (``dev-docs/reference/editions.md``): without a
+licence no token can be generated (listing and revoking stay open), and ``/v2``
+answers a valid token with a 403, except what deprovisioning needs: reading
+accounts, deactivating one (a PUT or PATCH setting ``active`` false, applied
+whole) and deleting one. A lapsed licence must never stop offboarding.
 
 Every refusal on ``/v2`` is a SCIM error body (``application/scim+json``),
 never FastAPI's ``{"detail": ...}``. Every write is audited, as
@@ -36,7 +53,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_admin
+from app.api.deps import licence_required_detail, require_admin, require_agentic_ai_licensed
 from app.api.v1.helpers import parse_path_id
 from app.core.config import settings
 from app.core.database import get_db
@@ -97,7 +114,13 @@ class ScimRoute(APIRoute):
 # ---------------------------------------------------------------------------
 
 
-async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db)) -> ScimToken:
+async def _scim_licensed(db: AsyncSession) -> bool:
+    from app.api.v1.platform import is_agentic_ai_licensed
+
+    return await is_agentic_ai_licensed(db)
+
+
+async def _authenticate(request: Request, db: AsyncSession, *, licence_required: bool) -> ScimToken:
     header = request.headers.get("authorization", "")
     scheme, _, raw = header.partition(" ")
     raw = raw.strip()
@@ -110,6 +133,8 @@ async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db
     ).scalar_one_or_none()
     if token is None:
         raise s.ScimError(401, "Invalid or revoked SCIM token")
+    # Rate-limited and stamped before the licence is read: a refused call
+    # still counts, and the token list shows the identity provider calling.
     await enforce_rate_limit(
         request, "scim", limit=SCIM_RATE_LIMIT_PER_MINUTE, window_seconds=60, bucket=f"scim:{token.id}"
     )
@@ -122,7 +147,20 @@ async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db
             update(ScimToken).where(ScimToken.id == token.id).values(last_used_at=datetime.now(UTC))
         )
         await stamp.commit()
+    if licence_required and not await _scim_licensed(db):
+        raise s.ScimError(403, licence_required_detail())
     return token
+
+
+async def require_scim_token(request: Request, db: AsyncSession = Depends(get_db)) -> ScimToken:
+    """A valid SCIM token on a licensed platform."""
+    return await _authenticate(request, db, licence_required=True)
+
+
+async def require_scim_deprovisioning_token(request: Request, db: AsyncSession = Depends(get_db)) -> ScimToken:
+    """A valid SCIM token, licensed or not: only for the routes deprovisioning
+    needs (reading, deactivating and deleting accounts)."""
+    return await _authenticate(request, db, licence_required=False)
 
 
 def _base(request: Request) -> str:
@@ -301,7 +339,7 @@ async def list_users(
     startIndex: int | None = None,  # noqa: N803 - the SCIM parameter's name
     count: int | None = None,
     db: AsyncSession = Depends(get_db),
-    _: ScimToken = Depends(require_scim_token),
+    _: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     wanted = s.parse_filter(filter, {"username", "externalid", "emails.value"})
     query = select(User)
@@ -320,7 +358,10 @@ async def list_users(
 
 @scim_router.get("/Users/{user_id}")
 async def get_user(
-    user_id: str, request: Request, db: AsyncSession = Depends(get_db), _: ScimToken = Depends(require_scim_token)
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     return _scim_json(s.user_resource(await _user_or_404(db, user_id), _base(request)))
 
@@ -407,6 +448,12 @@ async def create_user(
 async def _write_user(
     request: Request, db: AsyncSession, token: ScimToken, user: User, changes: s.UserChanges
 ) -> Response:
+    # Unlicensed, only a write that deactivates the account goes through, and
+    # whole: refusing the attributes sent with it would refuse the deactivation
+    # too (Entra batches every pending change in one PATCH), and dropping them
+    # would answer as synced what was not written.
+    if changes.active is not False and not await _scim_licensed(db):
+        raise s.ScimError(403, licence_required_detail())
     changed, outcome = await _apply_user(db, user, changes, token)
     if changed:
         action = "update"
@@ -429,7 +476,10 @@ async def _write_user(
 
 @scim_router.put("/Users/{user_id}")
 async def replace_user(
-    user_id: str, request: Request, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_token)
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    token: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     user = await _user_or_404(db, user_id)
     return await _write_user(request, db, token, user, s.user_changes_from_resource(await _body(request)))
@@ -437,7 +487,10 @@ async def replace_user(
 
 @scim_router.patch("/Users/{user_id}")
 async def patch_user(
-    user_id: str, request: Request, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_token)
+    user_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    token: ScimToken = Depends(require_scim_deprovisioning_token),
 ) -> Response:
     user = await _user_or_404(db, user_id)
     return await _write_user(request, db, token, user, s.user_changes_from_patch(await _body(request)))
@@ -445,7 +498,7 @@ async def patch_user(
 
 @scim_router.delete("/Users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
-    user_id: str, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_token)
+    user_id: str, db: AsyncSession = Depends(get_db), token: ScimToken = Depends(require_scim_deprovisioning_token)
 ) -> Response:
     """Deprovision: the cascade's deactivation plus ``deprovisioned_at``. Nothing
     is purged; a later POST of the same userName links the account again."""
@@ -814,7 +867,11 @@ async def list_scim_activity(
 
 @tokens_router.post("", status_code=status.HTTP_201_CREATED)
 async def create_scim_token(
-    body: ScimTokenCreate, request: Request, admin: User = Depends(require_admin), db: AsyncSession = Depends(get_db)
+    body: ScimTokenCreate,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _licensed: None = Depends(require_agentic_ai_licensed),
 ) -> dict[str, Any]:
     """Generate a token: its raw value is in this answer and nowhere else."""
     raw = SCIM_TOKEN_PREFIX + secrets.token_urlsafe(32)
