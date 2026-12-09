@@ -609,8 +609,9 @@ def _ch_object_sweep_trace_ids_sql(before: str) -> str:
 
 async def _archive_clickhouse_window(client: Any, before: str, archive: ArchiveConfig) -> None:
     """Archive every trace started before *before*, a page at a time; raises on failure."""
-    # Interpolated pieces are a datetime literal this module built and trace ids
-    # read back from ClickHouse, quoted; nothing comes from a request.
+    # Ids and the cursor timestamp read back from ClickHouse go into the next
+    # queries, so each is parsed as a UUID or a datetime first; a ValueError
+    # stops the archive and, with it, the delete.
     after = ""
     while True:
         traces = await client.query_json_rows(
@@ -619,7 +620,10 @@ async def _archive_clickhouse_window(client: Any, before: str, archive: ArchiveC
         )
         if not traces:
             return
-        ids = ", ".join("'" + str(row["id"]).replace("'", "") + "'" for row in traces)
+        ids = ", ".join(f"'{uuid.UUID(str(row['id']))}'" for row in traces)
+        last = traces[-1]
+        last_id = uuid.UUID(str(last["id"]))
+        last_started = datetime.fromisoformat(str(last["started_at"])).strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
         batch = {str(row["id"]): ArchivedTrace(trace=dict(row)) for row in traces}
         for table, key in (("llm_spans", "spans"), ("llm_scores", "scores")):
             for row in await client.query_json_rows(
@@ -629,12 +633,7 @@ async def _archive_clickhouse_window(client: Any, before: str, archive: ArchiveC
         await archive_batch(list(batch.values()), archive)
         if len(traces) < _ARCHIVE_PAGE_SIZE:
             return
-        last = traces[-1]
-        last_id = str(last["id"]).replace("'", "")
-        after = (
-            f"AND (started_at, toString(id)) > "
-            f"(toDateTime64('{str(last['started_at'])[:23]}', 3, 'UTC'), '{last_id}')"
-        )
+        after = f"AND (started_at, toString(id)) > (toDateTime64('{last_started}', 3, 'UTC'), '{last_id}')"
 
 
 async def purge_expired_clickhouse_traces(

@@ -624,3 +624,39 @@ async def test_the_archive_pages_sort_the_way_the_cursor_compares(monkeypatch: p
     assert all("ORDER BY started_at, toString(id)" in q for q in trace_queries)
     assert f"LIMIT {trace_storage._ARCHIVE_PAGE_SIZE}" in trace_queries[0]
     assert trace_storage._ARCHIVE_PAGE_SIZE <= 100
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"id": "x\\' OR 1=1 --", "started_at": "2026-01-01 00:00:00.000"},
+        {"id": "00000000-0000-0000-0000-000000000001", "started_at": "2026-01-01') OR (1=1"},
+    ],
+)
+async def test_the_archive_refuses_a_row_it_cannot_read_as_a_uuid_and_a_timestamp(
+    monkeypatch: pytest.MonkeyPatch, row: dict
+):
+    """#1535: ids and timestamps read back from ClickHouse go into the next
+    queries, so anything that is not a UUID or a timestamp stops the archive."""
+    from app.services import trace_storage
+    from app.services.tracing.trace_archive import ArchiveConfig
+
+    queries: list[str] = []
+    page = [row] + [
+        {"id": f"00000000-0000-0000-0000-{i:012d}", "started_at": "2026-01-01 00:00:00.000"}
+        for i in range(2, trace_storage._ARCHIVE_PAGE_SIZE + 1)
+    ]
+    page.reverse()
+
+    class _Client:
+        async def query_json_rows(self, query: str):
+            queries.append(query)
+            return page if query.startswith("SELECT * FROM llm_traces") and len(queries) == 1 else []
+
+    async def _archive(_batch, _config):
+        return None
+
+    monkeypatch.setattr(trace_storage, "archive_batch", _archive)
+    with pytest.raises(ValueError):
+        await trace_storage._archive_clickhouse_window(_Client(), "now()", ArchiveConfig("trace-archive/", 30))
+    assert len(queries) == 1
