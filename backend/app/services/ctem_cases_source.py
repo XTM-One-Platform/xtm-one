@@ -2089,8 +2089,14 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     # own, they were 0.6 to 2.9 s after them on ctem.one (1,934 members), their OpenCTI lookup included.
     signals = asyncio.create_task(_signal_members_apart(primary.id, user_id)) if primary is not None else None
     # The inventory's identifier index needs no product answer either (#4152): the asset identity fold
-    # read it after the signals, 1.9 to 3.0 s on ctem.one (1,935 members).
-    identities = asyncio.create_task(_identifier_index_apart(primary.id)) if primary is not None else None
+    # read it after the signals, 1.9 to 3.0 s on ctem.one (1,935 members). Only a case whose members
+    # pass the lookup cap reads it: the fold of a smaller one looks its names up as asked (it reads the
+    # index itself in the rare case its names still pass the cap).
+    identities = (
+        asyncio.create_task(_identifier_index_apart(primary.id))
+        if primary is not None and len(members) > _asset_lookup_cap()
+        else None
+    )
     try:
         read = await read_open_issues(db, user_id, vertical, members=members)
     except BaseException:
@@ -2305,6 +2311,13 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
     except Exception as exc:  # the case list never fails on the inventory links
         logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
         return pa.PrimaryAssetIndex(), {}
+
+
+def _asset_lookup_cap() -> int:
+    """The name count above which the asset identity fold reads the whole identifier index (#4152)."""
+    from app.services import organization_asset_store as asset_store
+
+    return int(asset_store.MAX_LOOKUP_KEYS)
 
 
 async def _identifier_index_apart(organization_id: uuid.UUID) -> Any:

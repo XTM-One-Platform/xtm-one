@@ -37,8 +37,11 @@ def _wire(
     *,
     products_fail: bool = False,
     index_fails: bool = False,
+    over_cap: bool = True,
 ) -> None:
     index_started = asyncio.Event()
+    if not over_cap:
+        index_started.set()  # no index read is awaited at or under the lookup cap
 
     async def get_primary(_db: Any) -> Any:
         return SimpleNamespace(id=ORG)
@@ -99,6 +102,8 @@ def _wire(
     monkeypatch.setattr(source, "_reads_opencti", no)
     monkeypatch.setattr(source, "_reads_openaev", no)
     monkeypatch.setattr(asset_store, "identifier_index", identifier_index)
+    # One member: over a cap of 0, at a cap of 1.
+    monkeypatch.setattr(asset_store, "MAX_LOOKUP_KEYS", 0 if over_cap else 1)
     monkeypatch.setattr(ctem_case_assets, "fold_issues", fold_issues)
 
 
@@ -114,6 +119,18 @@ async def test_the_index_is_read_while_the_products_answer_and_the_fold_uses_it(
     assert events.index("index start") < events.index("products end")
     assert events.count("index start") == 1
     assert folds == [INDEX]
+    assert "opencti:a" in view.issues
+
+
+async def test_a_case_at_or_under_the_lookup_cap_reads_no_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    folds: list[Any] = []
+    _wire(monkeypatch, events, folds, over_cap=False)
+
+    view = await source.read_view(NO_DB, "user-1", "cyber")
+
+    assert "index start" not in events
+    assert folds == [None]
     assert "opencti:a" in view.issues
 
 
