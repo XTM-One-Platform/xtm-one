@@ -136,6 +136,102 @@ async def test_jira_uploads_any_file_of_the_run():
     assert _PDF in upload.content
 
 
+_JSM = "https://api.atlassian.com/ex/jira/cloud-1/rest/servicedeskapi"
+
+
+def _jsm(request: httpx.Request) -> httpx.Response:
+    path = str(request.url).split("?")[0]
+    if path == f"{_JSM}/request/SD-7" and request.method == "GET":
+        return httpx.Response(200, json={"issueKey": "SD-7", "serviceDeskId": "4"})
+    if path == f"{_JSM}/servicedesk/4/attachTemporaryFile":
+        temp = "tmp-a" if b"report.pdf" in request.content else "tmp-b"
+        return httpx.Response(201, json={"temporaryAttachments": [{"temporaryAttachmentId": temp}]})
+    if path == f"{_JSM}/request/SD-7/attachment":
+        return httpx.Response(
+            201,
+            json={
+                "comment": {"id": "301", "public": True},
+                "attachments": {
+                    "values": [
+                        {"filename": "report.pdf", "_links": {"content": f"{_JSM}/a/1"}},
+                        {"filename": "form.png", "_links": {"content": f"{_JSM}/a/2"}},
+                    ]
+                },
+            },
+        )
+    if path == f"{_JSM}/request/SD-7/comment":
+        return httpx.Response(201, json={"id": "302"})
+    return httpx.Response(404, json={})
+
+
+def _two_files():
+    from app.tools.base import FileContext, FileRef
+
+    refs = [
+        FileRef.from_bytes(data=_PDF, filename="report.pdf", content_type="application/pdf"),
+        FileRef.from_bytes(data=_PNG, filename="form.png", content_type="image/png"),
+    ]
+    return FileContext.from_file_refs(refs), [r.file_id for r in refs]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_public", [True, False])
+async def test_jsm_comment_shares_files_with_the_requester(is_public):
+    executor = _executor(jira.build_tools, "cloud-1||jira-token")
+    ctx, file_ids = _two_files()
+    executor.file_context = ctx
+    with fake_api(_jsm) as sent:
+        result = await call(
+            executor,
+            "add_jira_service_request_comment",
+            issue_key="SD-7",
+            body="Please find the files attached",
+            is_public=is_public,
+            file_ids=file_ids,
+        )
+    assert not result.is_error, result.content
+    uploads = [r for r in sent if r.url.path.endswith("/servicedesk/4/attachTemporaryFile")]
+    assert len(uploads) == 2
+    assert all(r.headers["x-atlassian-token"] == "no-check" for r in uploads)
+    assert all(r.headers["x-experimentalapi"] == "opt-in" for r in uploads)
+    assert _PDF in uploads[0].content and _PNG in uploads[1].content
+    (attach,) = [r for r in sent if r.url.path.endswith("/request/SD-7/attachment")]
+    assert json.loads(attach.content) == {
+        "temporaryAttachmentIds": ["tmp-a", "tmp-b"],
+        "public": is_public,
+        "additionalComment": {"body": "Please find the files attached"},
+    }
+    assert not any(r.url.path.endswith("/request/SD-7/comment") for r in sent)
+    assert "id: 301" in result.content
+    assert "report.pdf" in result.content and "form.png" in result.content
+
+
+@pytest.mark.asyncio
+async def test_jsm_comment_without_files_is_unchanged():
+    executor = _executor(jira.build_tools, "cloud-1||jira-token")
+    with fake_api(_jsm) as sent:
+        result = await call(
+            executor, "add_jira_service_request_comment", issue_key="SD-7", body="Hello", is_public=True
+        )
+    assert not result.is_error, result.content
+    (only,) = sent
+    assert only.url.path.endswith("/request/SD-7/comment")
+    assert json.loads(only.content) == {"body": "Hello", "public": True}
+
+
+@pytest.mark.asyncio
+async def test_jsm_comment_with_an_unknown_file_adds_nothing():
+    executor = _executor(jira.build_tools, "cloud-1||jira-token")
+    ctx, _ = _two_files()
+    executor.file_context = ctx
+    with fake_api(_jsm) as sent:
+        result = await call(
+            executor, "add_jira_service_request_comment", issue_key="SD-7", body="Hi", file_ids=["missing"]
+        )
+    assert result.is_error
+    assert sent == []
+
+
 # ---------------------------------------------------------------------------
 # Notion
 # ---------------------------------------------------------------------------
