@@ -20,6 +20,7 @@ happens and hand an undone notice to a person as a decision of their own.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from app.agents import builtin_agents as ba
@@ -96,3 +97,11 @@ def test_both_orchestrators_word_mobilize_for_what_the_fleet_can_do() -> None:
 def test_the_coordinator_returns_the_unsent_notice() -> None:
     text = (_PERSONAS / "ctem-remediation-coordinator.md").read_text(encoding="utf-8")
     assert "`owner_notice` {`recipients`, `text`, `sent`: false}" in text
+
+
+def test_the_coordinator_output_schema_accepts_the_unsent_notice() -> None:
+    path = _PERSONAS.parent / "agent_output_schema" / "ctem-remediation-coordinator.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    notice = schema["properties"]["owner_notice"]
+    assert notice["required"] == ["recipients", "text", "sent"]
+    assert "owner_notice" not in schema["required"]
