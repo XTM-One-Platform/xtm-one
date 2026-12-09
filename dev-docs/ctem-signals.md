@@ -1289,7 +1289,11 @@ order:
      `finding_location_read` on its evidence and never read again, and the boot
      run records its version done only when no finding was left `unread`
      (OpenAEV not reached) or `capped` (past the read cap), so the next boot
-     continues; `decision_assets` never lists `openaev finding <id>`
+     continues; from repair version `4418-3` one boot runs each organization
+     in passes (`_repair_organization`, at most `MAX_PASSES_PER_BOOT`,
+     `PASS_PAUSE_SECONDS` apart) until nothing is capped, stopping on a pass
+     that settles nothing, and a row whose evidence names no integration is
+     flagged with no read and takes no slot of the cap; `decision_assets` never lists `openaev finding <id>`
      from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,

@@ -237,7 +237,14 @@ async def test_a_legacy_finding_with_no_asset_in_its_evidence_is_located_in_open
         return {"78bc7186": ["Deborahs-MacBook-Air"], "gone-1": []}.get(finding_id)
 
     monkeypatch.setattr(repair, "read_location_names", _located)
-    legacy_evidence = {"event": "finding_created", "resource_type": "finding", "message": "[finding] Cve created"}
+    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+
+    legacy_evidence = {
+        "event": "finding_created",
+        "resource_type": "finding",
+        "message": "[finding] Cve created",
+        INTEGRATION_EVIDENCE: "int-1",
+    }
     case_id = uuid.uuid4()
     case = SimpleNamespace(
         id=case_id,
@@ -301,6 +308,8 @@ async def test_the_location_read_is_bounded_per_run(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(repair, "read_location_names", _located)
     monkeypatch.setattr(repair, "MAX_READS_PER_RUN", 2)
+    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+
     rows = [
         SimpleNamespace(
             id=uuid.uuid4(),
@@ -308,7 +317,7 @@ async def test_the_location_read_is_bounded_per_run(monkeypatch: pytest.MonkeyPa
             subject_kind="asset",
             subject_ref=f"openaev finding f-{n}",
             subject_label=None,
-            evidence={},
+            evidence={INTEGRATION_EVIDENCE: "int-1"},
             decision={},
             case_id=None,
             updated_at=None,
@@ -317,6 +326,89 @@ async def test_the_location_read_is_bounded_per_run(monkeypatch: pytest.MonkeyPa
     ]
     out = await repair.repair_finding_subjects(_Db(rows, {}), uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
     assert len(calls) == 2 and out["unread"] == 2 and out["capped"] == 3 and out["no_asset"] == 5
+
+
+@pytest.mark.asyncio
+async def test_a_finding_with_no_integration_is_flagged_without_a_read_or_a_cap_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Second retest of #4418: a finding that can never be read never takes a read of the cap."""
+    calls: list[str] = []
+
+    async def _located(evidence: dict[str, Any], finding_id: str) -> list[str] | None:
+        calls.append(finding_id)
+        return ["host-x"]
+
+    monkeypatch.setattr(repair, "read_location_names", _located)
+    monkeypatch.setattr(repair, "MAX_READS_PER_RUN", 1)
+    from app.services.ctem_signals import INTEGRATION_EVIDENCE
+
+    def _row(n: int, evidence: dict[str, Any]) -> Any:
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            trigger_path="new_exposure",
+            subject_kind="asset",
+            subject_ref=f"openaev finding g-{n}",
+            subject_label=None,
+            evidence=evidence,
+            decision={},
+            case_id=None,
+            updated_at=None,
+        )
+
+    orphans = [_row(n, {}) for n in range(3)]
+    readable = _row(9, {INTEGRATION_EVIDENCE: "int-1"})
+    out = await repair.repair_finding_subjects(_Db([*orphans, readable], {}), uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
+    assert calls == ["g-9"] and out["capped"] == 0 and out["located"] == 1 and out["settled"] == 4
+    assert readable.subject_ref == "host-x"
+    assert all(o.evidence.get(repair.LOCATION_READ_EVIDENCE) is True for o in orphans)
+
+
+@pytest.mark.asyncio
+async def test_the_boot_repairs_an_organization_in_passes_until_nothing_is_capped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Second retest of #4418: 2,298 of 2,501 findings were capped and left for a boot that never came."""
+    from app.core import database
+
+    left = {"capped": 5}
+    passes: list[int] = []
+
+    async def _repair(_db: Any, _org: uuid.UUID, *, dry_run: bool = True) -> dict[str, Any]:
+        settled = min(2, left["capped"])
+        left["capped"] -= settled
+        passes.append(settled)
+        return {"scanned": 7, "no_asset": 7, "located": settled, "settled": settled, "capped": left["capped"]}
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    import asyncio
+
+    monkeypatch.setattr(database, "async_session", _LockSession)
+    monkeypatch.setattr(repair, "repair_finding_subjects", _repair)
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    out = await repair._repair_organization(uuid.uuid4())
+    assert passes == [2, 2, 1] and out["passes"] == 3
+    assert out["located"] == 5 and out["capped"] == 0 and out["scanned"] == 7
+
+    # A pass that settles nothing (OpenAEV unreachable) stops the loop: the next boot retries.
+    async def _stuck(_db: Any, _org: uuid.UUID, *, dry_run: bool = True) -> dict[str, Any]:
+        return {"scanned": 3, "unread": 3, "settled": 0, "capped": 9}
+
+    monkeypatch.setattr(repair, "repair_finding_subjects", _stuck)
+    stuck = await repair._repair_organization(uuid.uuid4())
+    assert stuck["passes"] == 1 and stuck["capped"] == 9
+
+    # The pass budget bounds one boot.
+    monkeypatch.setattr(repair, "MAX_PASSES_PER_BOOT", 2)
+
+    async def _endless(_db: Any, _org: uuid.UUID, *, dry_run: bool = True) -> dict[str, Any]:
+        return {"settled": 1, "capped": 50}
+
+    monkeypatch.setattr(repair, "repair_finding_subjects", _endless)
+    bounded = await repair._repair_organization(uuid.uuid4())
+    assert bounded["passes"] == 2 and bounded["capped"] == 50
 
 
 class _LockSession:

@@ -22,6 +22,13 @@ key then moves to the asset key too. A finding OpenAEV does not answer is left a
 both are zero, so the next boot continues. A finding OpenAEV answered with no location is flagged on
 its evidence (:data:`LOCATION_READ_EVIDENCE`) and never read again.
 
+Repair version 3 (#4418 second retest): one read cap per run left most legacy findings for later boots
+(2,298 of 2,501 capped on one organization), and a boot only comes with the next deploy. The boot run
+now runs passes until no finding is capped, at most :data:`MAX_PASSES_PER_BOOT`, pausing
+:data:`PASS_PAUSE_SECONDS` between them, and stops early on a pass that settles nothing (located or
+flagged). A finding whose evidence names no integration is flagged without a read and never counts
+against the cap.
+
 Idempotent: a second run finds nothing to change. Dry run by default (the counts, no write).
 :func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on
 every organization (one replica at a time, under an advisory lock).
@@ -47,7 +54,7 @@ logger = logging.getLogger(__name__)
 #: Rows one page reads; a call reads every page.
 PAGE = 500
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4418-2"
+UPGRADE_REPAIR_VERSION = "4418-3"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:finding-subject-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-finding-subject-repair"
@@ -59,6 +66,10 @@ MAX_READS_PER_RUN = 200
 LOCATION_ASSETS_READ = 3
 #: The evidence flag of a finding OpenAEV answered with no named location: never read again.
 LOCATION_READ_EVIDENCE = "finding_location_read"
+#: The most repair passes one boot runs while findings are left past the read cap (version 3).
+MAX_PASSES_PER_BOOT = 30
+#: The pause between two passes of one boot, so OpenAEV is never read in one burst.
+PASS_PAUSE_SECONDS = 2.0
 
 
 def pseudo_case_keys(keys: list[str] | None, finding_id: str, *, finding_axis: bool = False) -> list[str]:
@@ -166,6 +177,7 @@ async def repair_finding_subjects(
 ) -> dict[str, Any]:
     """Give the OpenAEV finding signals of *organization_id* their asset subject (#4418). The caller commits."""
     from app.services.ctem_case_loop import fix_of
+    from app.services.ctem_openaev_finding_relabel import _integration_of
     from app.services.ctem_signal_listeners import finding_subject
     from app.services.ctem_signals import FINDING_REF_PREFIX, finding_ref_id
 
@@ -178,6 +190,7 @@ async def repair_finding_subjects(
         "located": 0,
         "unread": 0,
         "capped": 0,
+        "settled": 0,
         "verticals": [],
     }
     reads = 0
@@ -204,7 +217,10 @@ async def repair_finding_subjects(
             located: list[str] = []
             nowhere = False
             if not subject and not dry_run and not evidence.get(LOCATION_READ_EVIDENCE):
-                if reads >= MAX_READS_PER_RUN:
+                if not _integration_of(evidence):
+                    # No integration to read it with: flagged, never read, never counted against the cap.
+                    nowhere = True
+                elif reads >= MAX_READS_PER_RUN:
                     # Past the cap: left for the next boot, which the unset marker lets run.
                     out["capped"] += 1
                 else:
@@ -237,6 +253,8 @@ async def repair_finding_subjects(
                 row.evidence = merged
             elif nowhere:
                 row.evidence = {**evidence, LOCATION_READ_EVIDENCE: True}
+            if located or nowhere:
+                out["settled"] += 1
             if subject:
                 row.subject_ref = subject
                 row.updated_at = at
@@ -280,19 +298,52 @@ async def _mark_upgrade_done() -> None:
         logger.warning("CTEM finding subject repair: marker not written (%s)", format_exception_message(exc))
 
 
+async def _repair_organization(org_id: uuid.UUID) -> dict[str, int]:
+    """One organization repaired in passes until no finding is past the read cap (version 3).
+
+    At most :data:`MAX_PASSES_PER_BOOT` passes, :data:`PASS_PAUSE_SECONDS` apart; a pass that
+    settles nothing stops the loop (what is left is unread, retried at the next boot). Each pass
+    commits. Answers the counts of the first pass for ``scanned`` and ``no_asset`` and the sums
+    of every pass for what changed; ``capped`` and ``unread`` are the last pass's.
+    """
+    import asyncio
+
+    from app.core.database import async_session
+
+    summed = ("resubjected", "case_keys", "located", "settled")
+    out: dict[str, int] = {"passes": 0}
+    for _ in range(MAX_PASSES_PER_BOOT):
+        async with async_session() as db:
+            one = await repair_finding_subjects(db, org_id, dry_run=False)
+            await db.commit()
+        out["passes"] += 1
+        if out["passes"] == 1:
+            out["scanned"] = int(one.get("scanned") or 0)
+            out["no_asset"] = int(one.get("no_asset") or 0)
+        for name in summed:
+            out[name] = out.get(name, 0) + int(one.get(name) or 0)
+        out["unread"] = int(one.get("unread") or 0)
+        out["capped"] = int(one.get("capped") or 0)
+        if not out["capped"] or not int(one.get("settled") or 0):
+            break
+        await asyncio.sleep(PASS_PAUSE_SECONDS)
+    return out
+
+
 async def run_upgrade_repair() -> dict[str, int]:
     """#4418: repair the finding subjects of every organization once per repair version, at boot.
 
     One replica at a time (a session advisory lock); a run already recorded for
-    :data:`UPGRADE_REPAIR_VERSION` is skipped. The run is recorded only when no finding was left
-    unread or past the read cap, so the next boot continues where this one stopped. The repair is
-    idempotent, so a marker Redis could not read only costs a scan that finds nothing. Never raises;
-    answers the summed counts.
+    :data:`UPGRADE_REPAIR_VERSION` is skipped. Each organization runs in passes until no finding
+    is past the read cap (:func:`_repair_organization`). The run is recorded only when no finding
+    was left unread or past the read cap, so the next boot continues where this one stopped. The
+    repair is idempotent, so a marker Redis could not read only costs a scan that finds nothing.
+    Never raises; answers the summed counts.
     """
     from app.core.database import async_session
     from app.models.organization import Organization
 
-    counted = ("scanned", "resubjected", "no_asset", "case_keys", "located", "unread", "capped")
+    counted = ("scanned", "resubjected", "no_asset", "case_keys", "located", "settled", "unread", "capped", "passes")
     totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(counted, 0)}
     try:
         if await _upgrade_done():
@@ -306,9 +357,7 @@ async def run_upgrade_repair() -> dict[str, int]:
             try:
                 org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
                 for org_id in org_ids:
-                    async with async_session() as db:
-                        out = await repair_finding_subjects(db, org_id, dry_run=False)
-                        await db.commit()
+                    out = await _repair_organization(org_id)
                     totals["organizations"] += 1
                     for name in counted:
                         totals[name] += int(out.get(name) or 0)
