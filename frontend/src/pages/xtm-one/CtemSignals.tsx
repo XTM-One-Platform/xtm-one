@@ -377,6 +377,9 @@ function SignalsTab() {
       key: "first_seen",
       header: "First seen",
       hideable: true,
+      // Under the 4xl table width it steps aside with Lens (back from the Columns pill), so Signal
+      // type reads whole in en/fr/es/ja at a 1080 px window (lab render of #4449 on 1ad89f18).
+      hideBelow: "4xl",
       width: COLUMN_WIDTH.firstSeen,
       className: "whitespace-nowrap",
       cell: (s) => <DateTimeCell value={s.first_seen_at} />,

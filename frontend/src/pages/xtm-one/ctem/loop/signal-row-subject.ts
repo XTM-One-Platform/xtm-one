@@ -20,11 +20,11 @@ export function signalLensLabel(lens: string): string {
  * The Signal type column width (#4439, UX r1 on #4449): `undefined` lets it share the free width
  * with "Signal" in a wide table, so "New vulnerability published" and "... on a running version"
  * read whole in en, fr, es and ja (B2); in a narrow table (the Lens column stepped aside, a 1080
- * window) it gives width up so the Signal cell reads the CVE and its product whole (B1), the type
- * cut there with its tooltip.
+ * window) First seen steps aside too, so Signal type keeps 200 px (the four languages' labels read
+ * whole) and the Signal cell still reads the CVE and its product whole (B1).
  */
 export function signalPathColumnWidth(narrow: boolean, wide: boolean): number | undefined {
-  if (narrow) return 88;
+  if (narrow) return 200;
   return wide ? undefined : 160;
 }
 

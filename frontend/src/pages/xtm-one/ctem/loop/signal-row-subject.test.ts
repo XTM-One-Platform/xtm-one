@@ -27,7 +27,8 @@ describe("a CVE's world and inside signals in the Signals list (#4439)", () => {
 
   // UX round 1 on #4449: B1 the Signal cell reads the product whole at 1080, B2 the type grows when wide.
   it("gives Signal type width up in a narrow table and lets it grow in a wide one", () => {
-    expect(signalPathColumnWidth(true, false)).toBeLessThan(160);
+    // es "Nueva vulnerabilidad publicada" is 171 px: the narrow width keeps it whole.
+    expect(signalPathColumnWidth(true, false)).toBeGreaterThanOrEqual(196);
     expect(signalPathColumnWidth(false, false)).toBe(160);
     expect(signalPathColumnWidth(false, true)).toBeUndefined();
     expect(SIGNALS_NARROW_QUERY).toMatch(/max-width/);
