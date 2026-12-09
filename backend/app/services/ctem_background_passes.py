@@ -44,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 #: Seconds between two cycles of the CTEM passes on one process.
 LOOP_SECONDS = 60.0
+#: #4524 slice 3: on a new-signal backlog the loop sleeps what is left of :data:`LOOP_SECONDS` after a cycle,
+#: never less than this: a 60 s drain made the cycle ~90 s, and a whole :data:`LOOP_SECONDS` of sleep after it
+#: put the passes ~150 s apart (~2,400 decided an hour against a 4,500 target).
+BACKLOG_LOOP_MIN_SECONDS = 5.0
 #: Seconds one pass may work before it stops at its next row and commits.
 PASS_BUDGET_SECONDS = 20.0
 #: Past its budget, how long a pass is given to commit before it is cancelled.
@@ -625,7 +629,8 @@ async def run_pass(name: str, call: Pass) -> float:
     budget = pass_budget(name)
     deadline = started + budget
     try:
-        await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
+        with ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
+            await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
             "CTEM pass '%s' cancelled past its %ds budget: %s",
@@ -683,9 +688,27 @@ async def run_loop(role: str = "web") -> None:
     from app.services.background_role import web_runs_background_work
 
     while True:
+        started = time.monotonic()
+        ran = False
         try:
             if role == "worker" or await web_runs_background_work():
-                await run_cycle()
+                ran = await run_cycle()
         except Exception as e:
             logger.error("CTEM background passes error: %s", format_exception_message(e), exc_info=True)
-        await asyncio.sleep(LOOP_SECONDS)
+        await asyncio.sleep(loop_sleep(time.monotonic() - started, ran=ran))
+
+
+def loop_sleep(elapsed: float, *, ran: bool) -> float:
+    """#4524 slice 3: the seconds the loop sleeps after a cycle that took *elapsed* seconds.
+
+    :data:`LOOP_SECONDS`, except after a cycle this process ran while the new-signal backlog is high
+    (``ctem_scope_gate_store.new_backlog_high``): then what is left of :data:`LOOP_SECONDS`, never less than
+    :data:`BACKLOG_LOOP_MIN_SECONDS`, so a long drain cycle is not followed by a whole cadence of sleep.
+    """
+    if not ran:
+        return LOOP_SECONDS
+    from app.services import ctem_scope_gate_store
+
+    if not ctem_scope_gate_store.new_backlog_high():
+        return LOOP_SECONDS
+    return max(BACKLOG_LOOP_MIN_SECONDS, LOOP_SECONDS - max(0.0, elapsed))

@@ -81,6 +81,35 @@ HISTORY_FIELDS: tuple[str, ...] = (
 HEARTBEAT_SECONDS = 60
 
 _trigger: ContextVar[str] = ContextVar("ctem_pass_trigger", default="schedule")
+#: #4524 slice 3: the monotonic time past which the running pass is cancelled for its budget (``None``: no limit).
+_hard_limit: ContextVar[float | None] = ContextVar("ctem_pass_hard_limit", default=None)
+#: The slack under the hard limit within which a cancellation is read as the budget's own.
+HARD_LIMIT_SLACK_SECONDS = 0.5
+CANCELLED_PAST_BUDGET = "cancelled past its budget; what it did not reach waits for its next due run"
+CANCELLED_EARLY = "cancelled before its budget (process shutdown or caller); what it did not reach waits for its next due run"
+
+
+@contextlib.contextmanager
+def hard_limit(at: float) -> Iterator[None]:
+    """#4524 slice 3: the passes run inside the block are cancelled at monotonic time *at* for their budget."""
+    token = _hard_limit.set(at)
+    try:
+        yield
+    finally:
+        _hard_limit.reset(token)
+
+
+def cancel_error() -> str:
+    """#4524 slice 3: why a pass was cancelled: past its budget only when its hard limit was reached.
+
+    A shutdown (a rollout's SIGTERM) also cancels a running pass; it was recorded "cancelled past its
+    budget" after 45 s of a 70 s limit. Without a known limit (a pass run outside the background loop)
+    the cancellation is not the budget's either.
+    """
+    limit = _hard_limit.get()
+    if limit is not None and time.monotonic() >= limit - HARD_LIMIT_SLACK_SECONDS:
+        return CANCELLED_PAST_BUDGET
+    return CANCELLED_EARLY
 
 
 @contextlib.contextmanager
@@ -206,7 +235,7 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     try:
         result = await work
     except asyncio.CancelledError:
-        await _end(FAILED, error="cancelled past its budget; what it did not reach waits for its next due run")
+        await _end(FAILED, error=cancel_error())
         raise
     except Exception as exc:
         await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
