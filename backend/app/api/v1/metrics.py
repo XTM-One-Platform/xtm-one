@@ -396,8 +396,12 @@ async def metrics(db: AsyncSession = Depends(get_db)) -> Response:
     await _read_render_relaunches(db, platform_id)
     from app.services.ctem_signal_inbox import depth as signal_inbox_depth
 
-    # Sets xtmone_ctem_signal_inbox_depth from the inbox table, the same for every worker (#2584).
+    # Sets xtmone_ctem_signal_inbox_depth from the inbox table, the same for every worker (#2584), and the
+    # oldest-age gauge on the same predicate in the same scrape, so the pair is read at one instant (#4499).
     await signal_inbox_depth()
+    from app.services.ctem_signal_inbox_metrics import refresh_oldest_age
+
+    await refresh_oldest_age()
 
     # Generate the standard Prometheus plain-text response
     data = generate_latest(REGISTRY)

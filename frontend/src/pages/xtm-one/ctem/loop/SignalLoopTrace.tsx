@@ -33,6 +33,7 @@ import { PolicyFunnel } from "./PolicyFunnel";
 import { PrimaryAssetCards } from "./PrimaryAssetCards";
 import { EVIDENCE_HEALTH_ROW_KEYS, EVIDENCE_STATE_LABEL, evidenceHealthFacts, type EvidenceHealthFact } from "./evidence-health";
 import { signalLoop, type LoopStageView } from "./loop-stages";
+import { isPlaceholderSoftware } from "./signal-row-subject";
 import { caseDetailPath } from "../cases-kanban";
 
 const LENS_LABEL: Record<string, string> = { inside: "Inside", outside: "Outside", world: "World" };
@@ -110,7 +111,7 @@ export function signalRuleFacts(
 ): SignalRuleFact[] {
   const facts: SignalRuleFact[] = [];
   const software = evidence?.software;
-  const name = Array.isArray(software) ? software.find((s): s is string => typeof s === "string" && s.length > 0) : undefined;
+  const name = Array.isArray(software) ? software.find((s): s is string => typeof s === "string" && !isPlaceholderSoftware(s)) : undefined;
   if (name) {
     const products = decision?.reconcile?.products;
     facts.push({ key: "software", software: name, matched: Array.isArray(products) && products.length > 0, checked: Boolean(decision) });
