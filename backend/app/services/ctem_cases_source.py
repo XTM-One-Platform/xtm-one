@@ -1853,6 +1853,55 @@ async def _lookup_by_id(source: str, cred: tuple[str, dict[str, str]], ids: list
         return None
 
 
+#: The background refresh of each stale OpenCTI closed-member lookup key on this worker (#4152).
+_OPENCTI_BY_ID_REFRESHES: dict[str, asyncio.Task[None]] = {}
+
+
+def opencti_by_id_key(user_id: str, base_url: str, ids: list[str]) -> str:
+    """The cache key of *user_id*'s OpenCTI lookup of *ids* on *base_url* (pure, #4152): per viewer
+    (markings decide what each one reads) and per set of ids, so another member set never answers."""
+    digest = hashlib.sha256("\n".join(sorted(set(ids))).encode()).hexdigest()[:32]
+    url = hashlib.sha256(base_url.encode()).hexdigest()[:16]
+    return f"ctem:cases:opencti-by-id:v1:{user_id}:{url}:{digest}"
+
+
+async def _lookup_opencti_by_id_served(
+    viewer: str, cred: tuple[str, dict[str, str]], ids: list[str]
+) -> list[rules.SourceIssue] | None:
+    """The OpenCTI closed-member lookup of a viewer's source read, served from that viewer's last one,
+    fresh then stale while refreshed in the background with the viewer's own headers (#4152).
+
+    With the open read served from its cache, this by-id read (0.2 to 3.1 s for one id on ctem.one)
+    was the slowest step left on the request path of a case view. Without Redis OpenCTI is asked
+    every time; a failed lookup is never cached, so the stale one keeps answering until it expires.
+    """
+    redis = await _stack_redis()
+    if redis is None:
+        return await _lookup_by_id("opencti", cred, ids)
+    key = opencti_by_id_key(viewer, cred[0], ids)
+    cached = await _cached_opencti_read(redis, key)
+    if cached is not None:
+        if not await _stack_is_fresh(redis, key):
+
+            async def read() -> OpenCtiRead | None:
+                found = await _lookup_by_id("opencti", cred, ids)
+                return None if found is None else OpenCtiRead(found)
+
+            _refresh_read_later(
+                redis,
+                key,
+                _OPENCTI_BY_ID_REFRESHES,
+                _OPENCTI_READ_LOCK_SECONDS,
+                read,
+                lambda found: _store_opencti_read(redis, key, found),
+            )
+        return list(cached.issues)
+    found = await _lookup_by_id("opencti", cred, ids)
+    if found is not None:
+        await _store_opencti_read(redis, key, OpenCtiRead(found))
+    return found
+
+
 async def release_before_network(db: Any) -> None:
     """Hand *db*'s connection back to the pool before a product read (#2232).
 
@@ -1987,7 +2036,8 @@ async def read_open_issues(
             out.fail("openaev", REASON_NOT_CONNECTED)
             logger.info("CTEM cases: OpenAEV missing for user %s: %s", user_id, REASON_NOT_CONNECTED)
         if members:
-            await _read_closed_members(out, creds, members)
+            # A view read serves the OpenCTI lookup from the viewer's last one (#4152).
+            await _read_closed_members(out, creds, members, viewer=str(user_id))
             lap("closed lookup")
         if remap and "openaev" not in out.missing:
             await _remap_gone_openaev(db, out, creds.get("openaev"))
@@ -2007,9 +2057,17 @@ async def read_open_issues(
 
 
 async def _read_closed_members(
-    out: SourceRead, creds: dict[str, tuple[str, dict[str, str]] | None], members: list[str]
+    out: SourceRead,
+    creds: dict[str, tuple[str, dict[str, str]] | None],
+    members: list[str],
+    *,
+    viewer: str | None = None,
 ) -> None:
-    """Fill :attr:`SourceRead.closed` with the members the reader reads by id but no longer sees open."""
+    """Fill :attr:`SourceRead.closed` with the members the reader reads by id but no longer sees open.
+
+    With *viewer* (a view read), the OpenCTI lookup is served from that viewer's last one while it is
+    refreshed (#4152); without it (a case read) both products are asked live.
+    """
     open_ids = {i.member_id for i in out.issues}
     wanted: dict[str, list[str]] = {}
     for member_id in members:
@@ -2023,6 +2081,8 @@ async def _read_closed_members(
     async def timed(source: str, cred: tuple[str, dict[str, str]]) -> Any:
         begun = time.perf_counter()
         try:
+            if source == "opencti" and viewer:
+                return await _lookup_opencti_by_id_served(viewer, cred, wanted[source])
             return await _lookup_by_id(source, cred, wanted[source])
         finally:
             took[source] = (time.perf_counter() - begun) * 1000
