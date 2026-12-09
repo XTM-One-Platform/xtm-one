@@ -59,6 +59,11 @@ def read_deadline(deadline: float | None) -> Iterator[None]:
         _READ_DEADLINE.reset(token)
 
 
+def has_read_deadline() -> bool:
+    """#4409 reopen: whether a bulk pass set a read deadline (:func:`read_deadline`) for this context."""
+    return _READ_DEADLINE.get() is not None
+
+
 def read_timeout() -> float | None:
     """#4293: the seconds the next read may take, ``None`` when the read deadline has passed.
 

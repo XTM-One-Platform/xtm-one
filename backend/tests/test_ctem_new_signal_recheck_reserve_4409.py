@@ -82,7 +82,7 @@ class _Backlog:
         return False
 
     async def commit(self) -> None:
-        return None
+        self.commits = getattr(self, "commits", 0) + 1
 
 
 def _db(rows: list[Any]) -> Any:
@@ -242,3 +242,79 @@ async def test_the_read_steps_of_one_row_stop_at_the_read_deadline(monkeypatch: 
     clock.t = 0.0
     await store._with_remote_software(None, _row(0), facts, None, None)  # type: ignore[arg-type]
     assert steps == ["cve_software", "threat_software", "cve_fixes", "cve_scores"]
+
+
+# ── #4409 reopen: the resolves of the prefetch, the decisions of a stopped pass ──
+
+
+async def test_a_prefetch_resolve_ends_by_the_read_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On 0c0bd5c the prefetch still ran 22-23 s of a 15 s bound: the HTTP reads were bounded, the
+    # CPU-bound resolves around them (a worker thread, seconds each on a large profile) were not.
+    def _slow_resolve(*_a: Any, **_kw: Any) -> gate.Resolution:
+        time.sleep(0.5)
+        return gate.Resolution()
+
+    monkeypatch.setattr(gate, "resolve", _slow_resolve)
+    started = time.monotonic()
+    with ctem_cve_software.read_deadline(started + 0.05), pytest.raises(store.ReadDeadlinePassedError):
+        await store.resolve_off_loop(None, _facts(), None)
+    assert time.monotonic() - started < 0.4
+    with ctem_cve_software.read_deadline(time.monotonic() - 1), pytest.raises(store.ReadDeadlinePassedError):
+        await store.resolve_off_loop(None, _facts(), None)
+    # Outside a bulk prefetch (the record-time gate) the resolve is never cut.
+    assert isinstance(await store.resolve_off_loop(None, _facts(), None), gate.Resolution)
+
+
+async def test_a_row_whose_resolve_meets_the_deadline_is_not_prepared(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _remote(_db: Any, row: Any, *_a: Any, **_kw: Any) -> None:
+        clock.read.append(row.id)
+        clock.t += 6.0
+        if len(clock.read) == 3:
+            raise store.ReadDeadlinePassedError
+
+    monkeypatch.setattr(store, "_with_remote_software", _remote)
+    rows = [_row(n) for n in range(10)]
+    prepared = await store.prepare_cve_reads(_db(rows), rows, deadline=15.0)
+    assert prepared == 2 and clock.read == ["row-000", "row-001", "row-002"]
+
+
+async def test_a_decision_without_a_cached_read_never_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The decision step (remote=False) looked the cache up only after up to three resolves per row.
+    async def _never(*_a: Any, **_kw: Any) -> gate.Resolution:
+        raise AssertionError("resolved with nothing read for this row")
+
+    monkeypatch.setattr(store, "resolve_off_loop", _never)
+    monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: None)
+    db = _db([])
+    facts = _facts()
+    assert await store._with_cve_software(db, _row(0), facts, None, None, remote=False) is facts
+    assert await store._with_threat_software(db, _row(0), facts, None, None, remote=False) is facts
+    assert await store._with_cve_fixes(db, _row(0), facts, None, None, remote=False) is facts
+
+
+async def test_the_recheck_commits_its_decisions_as_it_goes(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A pass stopped at its own limit rolled the whole batch back and reported 0 decided: the
+    # decisions are now committed every DECIDE_CHECKPOINT_ROWS rows and counted in the progress.
+    _slow_rows(monkeypatch, clock, 0.0)
+    monkeypatch.setattr(store, "DECIDE_CHECKPOINT_ROWS", 3)
+    seen: list[dict[str, int]] = []
+    progress = store.LookupRetryProgress(selected=4, committed={"discarded": 4})  # an earlier batch
+    rows = [_row(n) for n in range(8)]
+    db = _db(rows)
+    real_commit = db.commit
+
+    async def _commit() -> None:
+        await real_commit()
+        seen.append(dict(progress.committed))
+
+    db.commit = _commit  # type: ignore[method-assign]
+    counts = await store.recheck_new(db, now=NOW, batch=8, deadline=BUDGET, progress=progress)
+    assert counts == {"to_validate": 8}
+    assert db.commits == 2
+    # Each commit counts the rows decided before it, the earlier batches kept.
+    assert progress.committed == {"discarded": 4, "to_validate": 6}
+    assert progress.outcome() == {"discarded": 4, "to_validate": 6, "deferred": 2}

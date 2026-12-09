@@ -733,15 +733,19 @@ async def _with_cve_software(
     from app.services import ctem_cve_software
 
     cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    if not cves or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
+    if not cves:
         return facts
     if not remote:
+        # #4409 reopen: the cache is looked up before the resolve: a row this session never read
+        # answers unchanged without a resolve (seconds on a large profile), as before.
         fallback = _session_hit(db, ("fallback_reader",))
         hit = _software_hit(db, ("cve_software", scenario_reader(row, fallback), tuple(cves)))
-        if hit is None:
+        if hit is None or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
             return facts
         found, how = hit
         return replace(facts, cve_software=tuple(found), cve_lookup=how)
+    if (await resolve_off_loop(profile, facts, primary_assets)).resolved:
+        return facts
     try:
         async with db.begin_nested():
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
@@ -784,15 +788,18 @@ async def _with_threat_software(
     from app.services import ctem_cve_software, ctem_threat_software
 
     threat_id = threat_opencti_id(facts)
-    if not threat_id or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
+    if not threat_id:
         return facts
     if not remote:
+        # #4409 reopen: the cache first, the resolve only for a row this session read (as above).
         fallback = _session_hit(db, ("fallback_reader",))
         hit = _software_hit(db, ("threat_software", scenario_reader(row, fallback), threat_id))
-        if hit is None:
+        if hit is None or (await resolve_off_loop(profile, facts, primary_assets)).resolved:
             return facts
         found, how = hit
         return replace(facts, threat_software=tuple(found), threat_lookup=how)
+    if (await resolve_off_loop(profile, facts, primary_assets)).resolved:
+        return facts
     try:
         async with db.begin_nested():
             fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
@@ -816,8 +823,27 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
     large profile and inventory index held the web event loop 2.5 s and more per call while
     the signal inbox pass ran (ctem.one e45ec92, loop watchdog), and every concurrent read
     (cases list, case detail, posture) stalled with it. The thread hands the loop back.
+
+    #4409 reopen: inside a bulk prefetch (``ctem_cve_software.read_deadline`` set) the wait ends by
+    the read deadline too: the HTTP reads were bounded, the resolves around them were not, and one
+    row's resolves carried a 15 s prefetch to 22-23 s on a production platform. Past it the caller
+    gets :class:`ReadDeadlinePassedError` (the thread finishes on its own; the result is not used).
     """
-    return await asyncio.to_thread(gate.resolve, profile, facts, primary_assets)
+    from app.services.ctem_cve_software import has_read_deadline, read_timeout
+
+    if not has_read_deadline():
+        return await asyncio.to_thread(gate.resolve, profile, facts, primary_assets)
+    timeout = read_timeout()
+    if timeout is None:
+        raise ReadDeadlinePassedError
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(gate.resolve, profile, facts, primary_assets), timeout=timeout)
+    except TimeoutError:
+        raise ReadDeadlinePassedError from None
+
+
+class ReadDeadlinePassedError(Exception):
+    """#4409 reopen: a prefetch resolve met the read deadline; the row is not prepared."""
 
 
 async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> list[str]:
@@ -855,6 +881,12 @@ async def _with_cve_fixes(
     """
     from app.services import ctem_cve_software
 
+    if not remote:
+        # #4409 reopen: the cache first; _needs_fixes resolves, and answers these CVEs or none.
+        probe = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+        fallback = _session_hit(db, ("fallback_reader",))
+        if not probe or _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(probe))) is None:
+            return facts
     cves = await _needs_fixes(profile, facts, primary_assets)
     if not cves:
         return facts
@@ -1200,6 +1232,9 @@ async def _prepare_rows(
             # Release the connection during the OpenCTI I/O (#2518 review), never under an open savepoint:
             # the release commits the session and would close the transaction a caller's savepoint runs in (#2781).
             await _with_remote_software(db, row, facts, profile, primary_assets, release=release, reuse_failure=True)
+        except ReadDeadlinePassedError:
+            # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
+            pass
         except Exception:
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
         if index and deadline is not None and time.monotonic() >= deadline:
@@ -1747,6 +1782,7 @@ async def _decide_again(
     deadline: float | None = None,
     phases: dict[str, float] | None = None,
     rotate: bool = False,
+    checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None = None,
 ) -> dict[str, int]:
     """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
 
@@ -1769,6 +1805,10 @@ async def _decide_again(
     prefetch stopped at, a prepared row the decision step deferred) have their ``updated_at`` moved,
     so the next pass, which selects the oldest ``new`` rows, reaches the rows behind them instead of
     reading the same ones again. A row the prefetch never reached keeps its place.
+
+    *checkpoint* (#4409 reopen, :func:`recheck_new`) is awaited with the counts so far every
+    :data:`DECIDE_CHECKPOINT_ROWS` rows decided: it commits them, so a pass its caller stops at its
+    own limit keeps (and reports) the rows already decided instead of rolling the batch back.
     """
     counts: dict[str, int] = {}
     profiles: dict[uuid.UUID, Any] = {}
@@ -1815,7 +1855,9 @@ async def _decide_again(
     if deadline is not None and rows:
         decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
     try:
-        await _decide_rows(db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap)
+        await _decide_rows(
+            db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap, checkpoint
+        )
         if rotate:
             for row in rows:
                 if row.state == "new":  # the gate never decides ``new``: a row still there was deferred
@@ -1840,13 +1882,19 @@ async def _decide_rows(
     isolate: bool,
     deadline: float | None,
     lap: Callable[[str], None],
+    checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
 
     #4409: *deadline* (the decision bound, the decide floor included) bounds the decisions and the
     OpenCRQ read alike: a read that needs more is cut, never cached, and its rows wait for the next pass.
+    #4409 reopen: *checkpoint* is awaited every :data:`DECIDE_CHECKPOINT_ROWS` rows decided.
     """
+    since = 0
     for index, row in enumerate(rows):
+        if checkpoint is not None and since >= DECIDE_CHECKPOINT_ROWS:
+            await checkpoint(dict(counts))
+            since = 0
         if deadline is not None and time.monotonic() >= deadline:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
             break
@@ -1872,6 +1920,7 @@ async def _decide_rows(
             now=at,
             remote_reads=False,
         )
+        since += 1
         if not isolate:
             await decide()
             counts[row.state] = counts.get(row.state, 0) + 1
@@ -1894,6 +1943,8 @@ DECIDE_RESERVE_SECONDS = 5.0
 #: pass deadline, never more than twice this past it: under ``ctem_background_passes.LOOKUP_RETRY_STOP_SECONDS``
 #: (5 s), so a pass that decides what it prepared still commits before its own stop.
 DECIDE_FLOOR_SECONDS = 2.0
+#: #4409 reopen: how many rows :func:`recheck_new` decides between two commits, so a stopped pass keeps them.
+DECIDE_CHECKPOINT_ROWS = 10
 
 
 async def _bulk_scenarios(db: AsyncSession, reader: uuid.UUID | None, deadline: float | None) -> gate.ScenarioIndex:
@@ -1961,7 +2012,28 @@ async def recheck_new(
     if progress is None:
         return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, rotate=True)
     progress.selected += len(rows)
-    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, phases=progress.phases, rotate=True)
+    before = dict(progress.committed)
+
+    async def _checkpoint(counts: dict[str, int]) -> None:
+        # #4409 reopen: the rows decided so far are committed and counted: a pass stopped at its own
+        # limit (``_new_signal_recheck``) keeps them and reports them, never 0 decided over a rollback.
+        await db.commit()
+        merged = dict(before)
+        for state, count in counts.items():
+            if state != "deferred":
+                merged[state] = merged.get(state, 0) + count
+        progress.committed = merged
+
+    return await _decide_again(
+        db,
+        rows,
+        now=at,
+        isolate=True,
+        deadline=deadline,
+        phases=progress.phases,
+        rotate=True,
+        checkpoint=_checkpoint,
+    )
 
 
 async def recheck_new_due() -> bool:
