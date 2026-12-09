@@ -945,6 +945,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sizing-and-reclaiming-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sizing and reclaiming disk
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#archiving-expired-traces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Archiving expired traces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#model-usage" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4218,6 +4240,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sizing-and-reclaiming-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sizing and reclaiming disk
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#archiving-expired-traces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Archiving expired traces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#model-usage" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4809,7 +4853,8 @@
 <p>While a switch is off, an agent reading traces (<code>inspect_my_traces</code>, <code>inspect_agent_traces</code>, <code>get_trace_payload</code>, and the same tools on the XTM One MCP server) is told so in the result, so it does not read a run missing from the list, or an empty input or output, as something the run did.</p>
 <h3 id="trace-payload-storage">Trace payload storage</h3>
 <p>While <code>Store full payloads</code> is on, trace payloads — the prompt, the conversation, the model's reasoning, tool arguments and results — are stored <strong>whole</strong>. They are audit material, and the trace store holds the only copy, so nothing is clipped on the way in.</p>
-<p>Large payloads are moved out of the database rather than truncated. Above <code>TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES</code> (default 1 MiB), the payload is written to object storage and the trace row keeps a pointer with the exact size, a SHA-256 digest and a short excerpt. In the <code>Traces</code> UI those payloads show a <strong>Load full payload</strong> action that fetches the complete value on demand; the panes show a bounded preview until you ask for it, so opening a trace with megabyte-sized payloads stays fast.</p>
+<p>A model call stores only what changed since the previous call of its run: the new messages and a count of the earlier ones. The system prompt and the tool list are stored once per trace. The span inspector shows the new messages and rebuilds the whole prompt on <strong>Show full prompt</strong>; the trace export and the agent trace tools carry the rebuilt prompt. A long agent loop therefore grows its trace linearly, not with the square of its length. Traces recorded before this change keep their full prompts.</p>
+<p>Large payloads are moved out of the database rather than truncated. Above <code>TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES</code>, the payload is written to object storage and the trace row keeps a pointer with the exact size, a SHA-256 digest and a short excerpt. In the <code>Traces</code> UI those payloads show a <strong>Load full payload</strong> action that fetches the complete value on demand; the panes show a bounded preview until you ask for it, so opening a trace with megabyte-sized payloads stays fast.</p>
 <p>Images and PDFs inside a payload are stored the same way, one object each: the payload keeps a reference with the blob's content type, byte size and SHA-256, and the span inspector lists them as <strong>attachments</strong> that render the actual image on demand. This is what makes the screenshot an agent received — or the chart it produced — recoverable from its trace; previously media was replaced by an <code>[image]</code> placeholder, and since the trace store holds the only copy, the picture was gone for good.</p>
 <table>
 <thead>
@@ -4821,7 +4866,7 @@
 <tbody>
 <tr>
 <td><code>TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES</code></td>
-<td>Size above which a payload goes to object storage (default 1 MiB). <code>0</code> disables offloading and always stores inline.</td>
+<td>Size above which a payload goes to object storage. Default: 64 KiB when <code>S3_SECRET_KEY</code> or <code>S3_USE_AWS_ROLE</code> is set, otherwise 1 MiB. <code>0</code> disables offloading and always stores inline.</td>
 </tr>
 <tr>
 <td><code>TRACE_PAYLOAD_HARD_MAX_BYTES</code></td>
@@ -4834,6 +4879,7 @@
 </tbody>
 </table>
 <p>Offloading requires the same object storage as file attachments (the <code>S3_*</code> settings). Everything one trace owns — offloaded payloads and media alike — lives under a <code>traces/&lt;trace_id&gt;/</code> prefix. Plan disk for both volumes accordingly. Trace retention bounds how long payloads and their objects are kept — the retention purge deletes the objects along with the rows, under both store backends.</p>
+<p>A bucket lifecycle rule may move <code>traces/</code> to a cheaper class only if it reads instantly: S3 Standard-IA, S3 Glacier Instant Retrieval or MinIO tiering keep <strong>Load full payload</strong> working. A class that needs a restore first (S3 Glacier Flexible Retrieval, Glacier Deep Archive) breaks it, so never apply one to <code>traces/</code>. Mind each class's minimum storage duration.</p>
 <div class="admonition note">
 <p class="admonition-title">Langfuse export</p>
 <p>When Langfuse is configured, the payloads exported to it still have media replaced by placeholders and long strings truncated, regardless of <code>TRACE_MEDIA_OFFLOAD_ENABLED</code>. Langfuse ingestion has its own size limits, and its SDK would otherwise upload every blob to its own separate media storage. Only the export is reduced; the durable trace keeps everything.</p>
@@ -4848,6 +4894,17 @@
 <p class="admonition-title">Why ClickHouse keeps a few extra days</p>
 <p>The ClickHouse <code>TTL</code> is deliberately set a week beyond the retention window rather than exactly on it. Offloaded payload objects can only be found through the rows that point at them, so the rows have to outlive the object purge — a <code>TTL</code> on the exact boundary would let ClickHouse drop rows before the sweep had read their pointers, orphaning objects in the bucket. In normal operation the sweep enforces the exact window and the <code>TTL</code> never fires. If the maintenance loop stays down for longer than that margin, the <code>TTL</code> still expires the rows (retention is never silently extended) but their objects are left behind; that is a storage cost, and the sweep logs when it cannot reach object storage.</p>
 </div>
+<h3 id="sizing-and-reclaiming-disk">Sizing and reclaiming disk</h3>
+<p>Steady-state size ≈ daily trace volume × retention days. Nothing is purged before the first traces reach the retention age, so the store grows for the whole window before it levels off. <code>Settings → Observability → Store size</code> shows the rows and bytes of <code>llm_traces</code> and <code>llm_spans</code>, the offloaded bytes from the latest storage report, and the steady-state estimate once 7 days of history exist. Turning <code>Store full payloads</code> off removes most of the bytes; payloads above the offload threshold live in object storage, not in the database.</p>
+<p>Each maintenance cycle (roughly hourly) deletes at most 31 days of expired traces, so cutting retention from 365 to 30 days takes about 11 cycles to apply.</p>
+<p>Deleting rows does not shrink PostgreSQL's files: the space is reused for new traces but not returned to the volume. To return it, run <code>pg_repack</code> on <code>llm_traces</code> and <code>llm_spans</code>, which works online, or <code>VACUUM FULL</code>, which locks each table for its whole run and needs a maintenance window.</p>
+<h3 id="archiving-expired-traces">Archiving expired traces</h3>
+<p>Off by default. <code>Settings → Observability → Configure → Archive expired traces</code> copies each expired trace to object storage before the purge deletes it; it needs the S3 settings. Archived traces hold prompts and answers, so personal data stays in the archive for the <strong>archive retention</strong> (365 days by default, 1 to 3650), counted from when the trace leaves the live store. The archive is still swept on that schedule after archiving is turned off, and so is a prefix it was written under before a prefix change. Erasure requests must cover the archive too.</p>
+<p>Each purge batch writes one gzip JSON Lines file per UTC day, <code>&lt;archive prefix&gt;YYYY/MM/DD/part-&lt;hash&gt;.jsonl.gz</code>, one line per trace, span and score (<code>kind</code> says which), every column as stored. Offloaded payloads are copied beside it under <code>payloads/&lt;trace_id&gt;/</code>. A trace is deleted only once its archive is written: if a write fails, nothing in the batch is deleted and the next cycle retries. Read it without the platform:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>duckdb<span class="w"> </span>-c<span class="w"> </span><span class="s2">"select kind, id, name, started_at from read_json_auto('part-*.jsonl.gz')"</span>
+</span></code></pre></div>
+<p>The archive prefix (default <code>trace-archive/</code>) must end with <code>/</code> and stay outside <code>traces/</code>. Give it its own bucket policy: server-side encryption, and access narrower than <code>traces/</code>. Unlike <code>traces/</code>, nothing reads the archive back, so a lifecycle rule may move it to a restore-first class (Glacier Flexible Retrieval, Deep Archive).</p>
+<p>With ClickHouse, the tables also carry a TTL 7 days past the retention. If the maintenance loop stops for longer, ClickHouse deletes the rows without archiving them.</p>
 <h3 id="model-usage">Model usage</h3>
 <p><code>Administration &gt; Observability &gt; Model usage</code> (the page was named LLM Analytics) charts what the AI costs and how it behaves over a window. Administrators read the whole platform; a <a href="#group-managers">group manager</a> reads the members of the groups they manage, administrators excepted.</p>
 <ul>
@@ -4922,40 +4979,40 @@
 <h3 id="sandbox-call-logs">Sandbox call logs</h3>
 <p>Every OpenSandbox-routed call (code interpreter, custom JS tool, custom Python tool) emits one additional structured line, <code>sandbox_call</code>, carrying CPU/RAM usage, execution time, egress policy, and outcome. It ships through the same stdout path as everything else above — no extra infrastructure required. The full field reference (names, types, units, when each is present) lives in <a href="../configuration/#sandbox-call-log-fields">Configuration § Sandbox call log fields</a>; this section covers how to query it once it's in Grafana.</p>
 <p>Example line (<code>LOG_FORMAT=json</code>):</p>
-<div class="highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span><span class="nt">"event"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sandbox_call"</span><span class="p">,</span><span class="w"> </span><span class="nt">"usage_type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"code_interpreter"</span><span class="p">,</span><span class="w"> </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="s2">"success"</span><span class="p">,</span><span class="w"> </span><span class="nt">"user_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"3fa85f64-5717-4562-b3fc-2c963f66afa6"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cpu_used_percentage"</span><span class="p">:</span><span class="w"> </span><span class="mf">12.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"cpu_count"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory_used_in_mib"</span><span class="p">:</span><span class="w"> </span><span class="mf">64.2</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory_total_in_mib"</span><span class="p">:</span><span class="w"> </span><span class="mf">128.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"tte_ms"</span><span class="p">:</span><span class="w"> </span><span class="mi">842</span><span class="p">,</span><span class="w"> </span><span class="nt">"egress_default_action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deny"</span><span class="p">,</span><span class="w"> </span><span class="nt">"egress_allow_list"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"info"</span><span class="p">,</span><span class="w"> </span><span class="nt">"logger"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app.services.sandbox_call_logging"</span><span class="p">,</span><span class="w"> </span><span class="nt">"timestamp"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-07-31T12:00:00.000000Z"</span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"event"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sandbox_call"</span><span class="p">,</span><span class="w"> </span><span class="nt">"usage_type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"code_interpreter"</span><span class="p">,</span><span class="w"> </span><span class="nt">"outcome"</span><span class="p">:</span><span class="w"> </span><span class="s2">"success"</span><span class="p">,</span><span class="w"> </span><span class="nt">"user_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"3fa85f64-5717-4562-b3fc-2c963f66afa6"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cpu_used_percentage"</span><span class="p">:</span><span class="w"> </span><span class="mf">12.5</span><span class="p">,</span><span class="w"> </span><span class="nt">"cpu_count"</span><span class="p">:</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory_used_in_mib"</span><span class="p">:</span><span class="w"> </span><span class="mf">64.2</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory_total_in_mib"</span><span class="p">:</span><span class="w"> </span><span class="mf">128.0</span><span class="p">,</span><span class="w"> </span><span class="nt">"tte_ms"</span><span class="p">:</span><span class="w"> </span><span class="mi">842</span><span class="p">,</span><span class="w"> </span><span class="nt">"egress_default_action"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deny"</span><span class="p">,</span><span class="w"> </span><span class="nt">"egress_allow_list"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span><span class="w"> </span><span class="nt">"level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"info"</span><span class="p">,</span><span class="w"> </span><span class="nt">"logger"</span><span class="p">:</span><span class="w"> </span><span class="s2">"app.services.sandbox_call_logging"</span><span class="p">,</span><span class="w"> </span><span class="nt">"timestamp"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-07-31T12:00:00.000000Z"</span><span class="p">}</span>
 </span></code></pre></div>
 <p>With logs shipped into Loki, these LogQL queries build directly on the fields above — swap <code>{container="platform"}</code> for whatever stream label your Promtail/Grafana Agent config actually attaches (container name, <code>job</code>, Kubernetes pod label, etc.):</p>
 <ul>
 <li><strong>All sandbox calls</strong> (base query for a Logs panel):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>{container="platform"} | json | event="sandbox_call"
+<div class="highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>{container="platform"} | json | event="sandbox_call"
 </span></code></pre></div>
 <ul>
 <li><strong>Failure rate by usage_type</strong> (stat/alert panel — ratio of failing to total calls per interval):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>sum by (usage_type) (count_over_time({container="platform"} | json | event="sandbox_call" | outcome="failure" [$__interval]))
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>/
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>sum by (usage_type) (count_over_time({container="platform"} | json | event="sandbox_call" [$__interval]))
+<div class="highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>sum by (usage_type) (count_over_time({container="platform"} | json | event="sandbox_call" | outcome="failure" [$__interval]))
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>/
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>sum by (usage_type) (count_over_time({container="platform"} | json | event="sandbox_call" [$__interval]))
 </span></code></pre></div>
 <ul>
 <li><strong>Failure breakdown by reason</strong> (table/pie panel — <code>sandbox_ready_timeout</code>, <code>sandbox_create_failed</code>, <code>sandbox_create_error</code>, <code>nonzero_exit</code>, <code>execution_error</code>):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>sum by (failure_reason) (count_over_time({container="platform"} | json | event="sandbox_call" | outcome="failure" [$__interval]))
+<div class="highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>sum by (failure_reason) (count_over_time({container="platform"} | json | event="sandbox_call" | outcome="failure" [$__interval]))
 </span></code></pre></div>
 <ul>
 <li><strong>Average execution time (TTE) per usage_type</strong> (time series panel):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>avg_over_time({container="platform"} | json | event="sandbox_call" | outcome="success" | unwrap tte_ms [5m]) by (usage_type)
+<div class="highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>avg_over_time({container="platform"} | json | event="sandbox_call" | outcome="success" | unwrap tte_ms [5m]) by (usage_type)
 </span></code></pre></div>
 <ul>
 <li><strong>CPU / memory usage trend</strong> (swap <code>cpu_used_percentage</code> for <code>memory_used_in_mib</code> or <code>memory_total_in_mib</code>):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>avg_over_time({container="platform"} | json | event="sandbox_call" | unwrap cpu_used_percentage [5m]) by (usage_type)
+<div class="highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>avg_over_time({container="platform"} | json | event="sandbox_call" | unwrap cpu_used_percentage [5m]) by (usage_type)
 </span></code></pre></div>
 <ul>
 <li><strong>Egress policy audit</strong> (confirm what's actually live, per call):</li>
 </ul>
-<div class="highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>{container="platform"} | json | event="sandbox_call" | line_format "{{.usage_type}}: {{.egress_default_action}} allow={{.egress_allow_list}}"
+<div class="highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>{container="platform"} | json | event="sandbox_call" | line_format "{{.usage_type}}: {{.egress_default_action}} allow={{.egress_allow_list}}"
 </span></code></pre></div>
 <p>CPU/RAM/TTE fields are simply absent (not <code>null</code>) on records where the sandbox never reached completion — <code>sandbox_ready_timeout</code>, <code>sandbox_create_failed</code>, and <code>sandbox_create_error</code> records have none of them. <code>unwrap</code> queries skip lines missing the unwrapped field rather than erroring, so a TTE/CPU/RAM panel naturally reflects only the calls that actually ran, without extra filtering.</p>
 <h2 id="what-to-watch">What to watch</h2>
@@ -5027,7 +5084,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 17, 2026 15:06:51 UTC"><span class="timeago" datetime="2026-11-17T15:06:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 17, 2026 15:06:51 UTC">2026-11-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 14:28:31 UTC"><span class="timeago" datetime="2026-12-09T14:28:31+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 14:28:31 UTC">2026-12-09</span>
   </span>
 
     
@@ -5054,6 +5111,11 @@
 
     
     <nav>
+      
+        <a href="https://github.com/fred-lr" class="md-author" title="@fred-lr">
+          
+          <img src="https://avatars.githubusercontent.com/u/294083249?v=4&amp;size=72" alt="fred-lr">
+        </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
           
