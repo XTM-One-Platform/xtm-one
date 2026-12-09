@@ -7150,6 +7150,16 @@ async def _build_integration_tools_inner(
                 # so this must stay provider-scoped.
                 if provider == "opencti" and context.get("autonomous"):
                     _builder_kwargs["autonomous"] = True
+                # The OpenCTI credential is the acting person's own account: the
+                # builder then pre-checks their role in chat too (#4464), never
+                # for a service account shared by everyone.
+                if provider == "opencti" and _acts_as_own_account(
+                    _row_cache.get(integration_id),
+                    _integ_auth_type,
+                    (context.get("binding_origin_map") or {}).get(binding_key)
+                    or (context.get("binding_origin_map") or {}).get(provider),
+                ):
+                    _builder_kwargs["user_credentials"] = True
                 # Platform MCP servers (/mcp/opencti) bypass the draft gate:
                 # they are stateless (a draft header set by one JSON-RPC
                 # request cannot persist to the next) so knowledge mutations
@@ -7904,6 +7914,20 @@ TEMPLATE_ORIGIN_OWN = "template_binding"
 #: from :data:`TEMPLATE_ORIGIN_OWN` so downstream logs and traces show which
 #: credentials a run actually used.
 TEMPLATE_ORIGIN_COMPANY_FALLBACK = "template_binding_company_fallback"
+
+
+def _acts_as_own_account(integration: Any, auth_type: str | None, origin: str | None) -> bool:
+    """Whether a binding's credential is the acting person's own account.
+
+    A ``per_user`` integration (each person's own credential on it), a
+    ``platform_managed`` one (a JWT minted for the acting person), or a per-user
+    (template) binding that resolved to their own integration; a service
+    account shared by everyone (a direct binding to a stored token, the
+    company-wide fallback) is not.
+    """
+    if auth_type == "platform_managed" or origin == TEMPLATE_ORIGIN_OWN:
+        return True
+    return integration is not None and is_per_user(integration)
 
 
 def is_company_wide_integration(integ: Any) -> bool:
