@@ -362,3 +362,58 @@ def test_the_owners_notification_opens_the_results_given_to_them():
 
     account_id = str(uuid.uuid4())
     assert _agent_account_route(account_id, "instruction") == f"/profile/agent-accounts/{account_id}/replies?status=to_owner"
+
+
+async def test_an_instruction_run_again_after_a_platform_stop_is_not_a_duplicate(quiet_state, monkeypatch):
+    """A cut turn is parked and run again with ``after_grace``: its first delivery was claimed already."""
+
+    async def decide(account, event, db=None):
+        return evaluate(_settings(), event, EventState(now=NOW))
+
+    async def already_claimed(*args, **_kwargs):
+        quiet_state["first"].append(args)
+        return False
+
+    monkeypatch.setattr(pipeline, "decide", decide)
+    monkeypatch.setattr(pipeline.state, "first_delivery", already_claimed)
+    assert await pipeline._owner_instruction(_account(), _instruction(), db=None) is None
+    quiet_state["first"].clear()
+    decision = await pipeline._owner_instruction(_account(), _instruction(), db=None, after_grace=True)
+    assert decision is not None and decision.owner_instruction
+    assert quiet_state["first"] == []
+
+
+async def test_the_owners_later_messages_never_cancel_a_resumed_instruction(monkeypatch):
+    """``owner_replied`` is the owner answering someone themselves; an instruction is the owner asking."""
+    decision = evaluate(_settings(), _instruction(), EventState(now=NOW))
+    account = SimpleNamespace(id=uuid.uuid4(), provider="microsoft_teams", agent_id=uuid.uuid4(), max_turns_per_hour=0)
+    replied: list = []
+
+    async def owner_replied(*args, **_kwargs):
+        replied.append(args)
+        return True
+
+    async def no_turn(*_args, **_kwargs):
+        return False
+
+    recorded: list = []
+
+    async def record(_account_id, _event, _decision, outcome, **_kwargs):
+        recorded.append(outcome)
+
+    async def session(*_args, **_kwargs):
+        return SimpleNamespace()
+
+    async def agent(*_args, **_kwargs):
+        return SimpleNamespace(enabled=True)
+
+    monkeypatch.setattr(pipeline, "_owner_replied_since", owner_replied)
+    monkeypatch.setattr(pipeline, "open_session", session)
+    monkeypatch.setattr(pipeline.state, "take_turn", no_turn)
+    monkeypatch.setattr(pipeline.activity, "record_decision", record)
+    db = SimpleNamespace(get=agent)
+    await pipeline._answer_turn(
+        db, account, _instruction(), decision, after_grace=True, progress=pipeline._AnswerProgress()
+    )
+    # Past the owner-replied check: the hour's turn was asked for (refused here, so nothing runs).
+    assert replied == [] and recorded == ["account_rate_limited"]

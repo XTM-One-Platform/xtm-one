@@ -291,14 +291,18 @@ async def _note_owner_wrote(account: AgentAccount, event: AccountEvent) -> None:
     await publish_owner_sent(account, event)
 
 
-async def _owner_instruction(account: AgentAccount, event: AccountEvent, db: AsyncSession) -> Decision | None:
+async def _owner_instruction(
+    account: AgentAccount, event: AccountEvent, db: AsyncSession, *, after_grace: bool = False
+) -> Decision | None:
     """The decision on the account's own message when it is its owner's instruction; ``None`` otherwise.
 
     A message the owner wrote that is not an instruction (``rules._own_message``)
     is the owner writing - the takeover window starts, as before. An
     instruction is not: the owner asked the agent, so it is never a reason
     to pause it for the next messages. An instruction is delivered once
-    (``state.first_delivery``), like a message of anyone else.
+    (``state.first_delivery``), like a message of anyone else; one run again
+    (*after_grace*: parked by a platform stop that cut its turn) was claimed
+    at its first delivery, so it is not claimed again.
     """
     account_id = str(account.id)
     if await _is_agent_echo(account_id, event):
@@ -307,7 +311,7 @@ async def _owner_instruction(account: AgentAccount, event: AccountEvent, db: Asy
     if decision is None or not decision.owner_instruction:
         await _note_owner_wrote(account, event)
         return None
-    if not await state.first_delivery(account_id, event.conversation_id, event.message_id):
+    if not after_grace and not await state.first_delivery(account_id, event.conversation_id, event.message_id):
         return None
     if not decision.respond:
         await activity.record_decision(account_id, event, decision, decision.reason)
@@ -501,7 +505,7 @@ async def _process_event(account_id: str, event: AccountEvent, *, after_grace: b
         if account is None:
             return
         if event.from_account:
-            instruction = await _owner_instruction(account, event, db)
+            instruction = await _owner_instruction(account, event, db, after_grace=after_grace)
             if instruction is None:
                 return
             decision = instruction
@@ -827,7 +831,12 @@ async def _answer_turn(
         await _record_failure(db, account, event, decision, str(exc))
         return
 
-    if after_grace and await _owner_replied_since(provider, session, account, event, decision):
+    # The owner's own later messages never cancel their instruction: they asked.
+    if (
+        after_grace
+        and not decision.owner_instruction
+        and await _owner_replied_since(provider, session, account, event, decision)
+    ):
         await activity.record_decision(account_id, event, decision, "owner_replied")
         return
 
