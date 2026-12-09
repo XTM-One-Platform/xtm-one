@@ -14,7 +14,12 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.services.fleets import configured_handover_reach, handover_peer_clause, lapsed_handover_targets
+from app.services.fleets import (
+    configured_handover_reach,
+    deprecated_handover_targets,
+    handover_peer_clause,
+    refresh_deprecated_handovers,
+)
 from tests.test_work_item_handed_to_owner_postgres import _fleet, _private_agent
 from tests.test_work_item_workspace_scope_postgres import _make_user, _temp_database
 
@@ -67,8 +72,9 @@ async def test_a_configured_peer_is_loaded_for_a_person_who_cannot_open_it() -> 
 
 @pytest.mark.asyncio
 async def test_a_handover_its_holders_owner_cannot_open_grants_nothing() -> None:
-    """The handover lends what the agent's owner holds: once the owner no
-    longer reaches the peer, the configuration stays and grants nothing."""
+    """The handover lends what the agent's owner holds: once access is judged
+    and the owner no longer reaches the peer, the handover is deprecated, the
+    configuration stays and grants nothing."""
     async with _temp_database() as sessions, sessions() as session:
         person = await _make_user(session, email="p4@example.com")
         holder = await _make_user(session, email="b4-owner@example.com")
@@ -76,10 +82,17 @@ async def test_a_handover_its_holders_owner_cannot_open_grants_nothing() -> None
         peer = await _private_agent(session, holder, name="Agent B4")
         source.handover_agent_ids = [str(peer.id)]
         source.handover_types = {str(peer.id): "consult"}
+        # Nothing judged yet: the stored list deprecates nothing.
         await session.commit()
+        before = await _peers(session, source, person)
 
+        await refresh_deprecated_handovers(session, holder_ids=[source.id])
+        await session.commit()
         loaded = await _peers(session, source, person)
+        deprecated = source.deprecated_handover_agent_ids
 
+    assert before == {peer.id}
+    assert deprecated == [str(peer.id)]
     assert loaded == set()
 
 
@@ -113,7 +126,7 @@ async def test_a_non_exposed_member_of_another_fleet_is_not_granted() -> None:
         await session.commit()
 
         loaded = await _peers(session, source, person)
-        lapsed = await lapsed_handover_targets(session, source, holder.id)
+        lapsed = await deprecated_handover_targets(session, source, holder.id)
 
     assert loaded == {orchestrator.id}
     # The agent page flags the refused one.
@@ -158,6 +171,13 @@ async def test_a_sandbox_copy_holds_what_its_source_holds() -> None:
         held = await configured_handover_reach(session, copy.id, copy.handover_agent_ids)
         loaded = await _peers(session, copy, person)
 
+        # Its source's deprecated handover is the copy's too.
+        source.deprecated_handover_agent_ids = [str(peer.id)]
+        await session.commit()
+        deprecated_with_source = await configured_handover_reach(session, copy.id, copy.handover_agent_ids)
+        source.deprecated_handover_agent_ids = None
+        await session.commit()
+
         # Without the copy row the copy is judged as an agent with no owner.
         await session.execute(SandboxCopy.__table__.delete())
         await session.commit()
@@ -165,4 +185,5 @@ async def test_a_sandbox_copy_holds_what_its_source_holds() -> None:
 
     assert held == {peer.id}
     assert loaded == {peer.id}
+    assert deprecated_with_source == set()
     assert orphan == set()

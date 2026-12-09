@@ -32,6 +32,7 @@ from app.services import scheduled_work_item_runner as runner
 from app.services import scheduled_work_items as swi
 from app.services.agentic_gate import AgenticVerdict
 from app.services.company_managed_writes import agent_writer
+from app.services.fleets import refresh_deprecated_handovers
 from app.tools.base import CompositeToolExecutor, ToolDefinition, ToolResult
 from tests.scratch_database import ALL_TABLES, scratch_database
 
@@ -898,8 +899,10 @@ async def test_a_handover_its_owner_no_longer_reaches_gives_no_authority(allowed
             desk_id, orchestrator_id = desk.id, orchestrator.id
 
         async def _share(user_ids):
+            # As a sharing write does: the handovers naming the desk are judged again.
             async with scratch.sessions() as db:
                 await db.execute(update(Agent).where(Agent.id == desk_id).values(shared_user_ids=user_ids))
+                await refresh_deprecated_handovers(db, target_ids=[desk_id])
                 await db.commit()
 
         due = swi.parse_due_at((datetime.now(UTC) + timedelta(hours=2)).isoformat())

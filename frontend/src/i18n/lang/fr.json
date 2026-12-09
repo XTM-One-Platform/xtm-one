@@ -17501,7 +17501,7 @@
   "Agents bound to it": "Agents qui y sont liés",
   "An agent you cannot open": "Un agent que vous ne pouvez pas ouvrir",
   "Owner no longer has access": "Le propriétaire n'a plus accès",
-  "No longer reachable": "N'est plus accessible",
+  "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "Handover obsolète : cet agent n'atteint plus sa cible, il reste inactif jusqu'à ce que la cible soit de nouveau partagée",
   "Inactive while this agent no longer reaches it; active again once it is shared back.": "Inactif tant que cet agent n'y a plus accès ; de nouveau actif une fois de nouveau partagé.",
   "Its runs refuse this integration's tools until its owner gets access back or the agent is unbound.": "Ses exécutions refusent les outils de cette intégration jusqu'à ce que son propriétaire retrouve l'accès ou que l'agent soit délié.",
   "Reaches {who}.": "Atteint {who}.",

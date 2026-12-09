@@ -1414,12 +1414,12 @@ export function GeneralSection({
                   {(agent.handover_agent_ids || [])
                     .map((haId) => {
                       const ha = allAgents?.find((a) => a.id === haId);
-                      const lapsed = agent.lapsed_handovers?.find((l) => l.id === haId);
-                      return { haId, ha, lapsed, name: ha?.name ?? lapsed?.name ?? t_i18n("Unknown agent") };
+                      const deprecated = agent.deprecated_handovers?.find((d) => d.id === haId);
+                      return { haId, ha, deprecated, name: ha?.name ?? deprecated?.name ?? t_i18n("Unknown agent") };
                     })
-                    .filter((x) => !!x.ha || !!x.lapsed)
+                    .filter((x) => !!x.ha || !!x.deprecated)
                     .sort((a, b) => a.name.localeCompare(b.name))
-                    .map(({ haId, ha, lapsed, name }) => {
+                    .map(({ haId, ha, deprecated, name }) => {
                     const HaIcon = (ha && ICON_MAP[ha.icon]) ?? Bot;
                     const hType = shownHandoverType(agent.handover_types, haId, HANDOVER_TYPES);
                     const hCfg = handoverTypeConfig(hType);
@@ -1432,9 +1432,9 @@ export function GeneralSection({
                             <p className="content-base font-medium">{name}</p>
                             {ha?.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                           </div>
-                          {lapsed && (
+                          {deprecated && (
                             <Tip content={t_i18n("Inactive while this agent no longer reaches it; active again once it is shared back.")}>
-                              <Badge variant="warning" className="content-caption shrink-0">{t_i18n("No longer reachable")}</Badge>
+                              <Badge variant="warning" className="content-caption shrink-0">{t_i18n("Deprecated")}</Badge>
                             </Tip>
                           )}
                           <Tip content={ha && consultsBackgroundDelegator(hType, ha) ? t_i18n("{name} delegates in the background: a consult may answer before its delegated tasks finish.", { name }) : undefined}>

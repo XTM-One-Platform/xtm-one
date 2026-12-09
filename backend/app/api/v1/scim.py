@@ -545,6 +545,12 @@ async def _change_members(
     for uid in to_add:
         db.add(GroupMember(group_id=group.id, user_id=uid, added_by=None, source=SCIM_SOURCE))
     await db.flush()
+    if to_add or removed:
+        from app.services.fleets import refresh_deprecated_handovers
+
+        # The members gained or lost what the group is granted: their agents'
+        # handovers are judged again.
+        await refresh_deprecated_handovers(db, owner_ids=[*to_add, *removed])
     return to_add, removed
 
 

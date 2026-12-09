@@ -5898,6 +5898,9 @@ def build_agent_builder_tool(
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
             stored_handover_agent_ids = list(getattr(agent, "handover_agent_ids", None) or [])
+            from app.services.fleets import handover_audience, refresh_after_agent_write
+
+            audience_before = handover_audience(agent)
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -7652,6 +7655,8 @@ def build_agent_builder_tool(
                         summary=f"Changed who can use agent '{agent.name}' through an agent",
                         details={"slug": agent.slug, **_share_audit},
                     )
+            # Its handovers, and those naming it, are judged again when access changed.
+            await refresh_after_agent_write(_db, agent, audience_before)
             _audience = await _agent_audience_lines(_db, agent) if _share_lines else []
 
             try:

@@ -699,6 +699,11 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
                         <p className="content-base font-medium truncate">{ha.name}</p>
                         {ha.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                       </div>
+                      {agent.deprecated_handover_agent_ids?.includes(ha.id) && (
+                        <Tip content={t_i18n("Inactive while this agent no longer reaches it; active again once it is shared back.")}>
+                          <Badge variant="warning" className="content-caption shrink-0">{t_i18n("Deprecated")}</Badge>
+                        </Tip>
+                      )}
                       <Badge variant="outline" className={cn("text-[8px] shrink-0", hCfg.color)}>{t_i18n(hCfg.label)}</Badge>
                     </div>
                   );

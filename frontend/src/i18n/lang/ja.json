@@ -17501,7 +17501,7 @@
   "Agents bound to it": "紐付けられたエージェント",
   "An agent you cannot open": "開けないエージェント",
   "Owner no longer has access": "所有者はアクセスできなくなりました",
-  "No longer reachable": "アクセスできなくなりました",
+  "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "非推奨のハンドオーバー: このエージェントは対象に到達できなくなったため、対象が再び共有されるまで無効です",
   "Inactive while this agent no longer reaches it; active again once it is shared back.": "このエージェントがアクセスできない間は無効です。再び共有されると有効になります。",
   "Its runs refuse this integration's tools until its owner gets access back or the agent is unbound.": "所有者がアクセスを取り戻すか、エージェントの紐付けが解除されるまで、その実行はこの連携のツールを拒否します。",
   "Reaches {who}.": "{who} に届きます。",

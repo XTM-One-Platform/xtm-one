@@ -1117,7 +1117,7 @@ export function ConfigTab({
     );
   };
   const startEditingHandover = () => {
-    // Every stored target starts in the draft, a lapsed one included: it is
+    // Every stored target starts in the draft, a deprecated one included: it is
     // kept unless removed, and grants again once shared back.
     const draftIds = agent.handover_agent_ids || [];
     const draftTypes = Object.fromEntries(

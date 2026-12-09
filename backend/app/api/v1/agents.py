@@ -222,8 +222,11 @@ from app.services.element_scope import normalize_scope_enforcement
 from app.services.fleets import (
     FleetActionRefusedError,
     HomeFleet,
+    deprecated_handover_targets,
+    handover_audience,
     home_fleets_of,
-    lapsed_handover_targets,
+    refresh_after_agent_write,
+    refresh_deprecated_handovers,
     refused_cross_fleet_handovers,
 )
 from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent
@@ -1374,7 +1377,7 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
-        response.lapsed_handovers = await lapsed_handover_targets(db, agent, user.id)
+        response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
     return response
 
 
@@ -1861,6 +1864,7 @@ async def update_agent(
         )
 
     old_name = agent.name
+    audience_before = handover_audience(agent)
     versioned_before = versioned_agent_values(agent)
     stored_work_item_owner_agent_ids = list(agent.work_item_owner_agent_ids or [])
     stored_trace_supervision_target_agent_ids = list(agent.trace_supervision_target_agent_ids or [])
@@ -2453,6 +2457,9 @@ async def update_agent(
     )
     if owner_transferred:
         await mirror_owner_onto_assignments(db, agent)
+
+    # Its handovers, and those naming it, are judged again when access changed.
+    await refresh_after_agent_write(db, agent, audience_before)
 
     # Public catalog toggle (admin-only for company-managed entities)
     if body.is_public_catalog is not None:
@@ -3518,15 +3525,21 @@ async def transfer_agent_owner(
     new_owner_id: str,
     keep_access: bool,
     request: Request | None = None,
+    deferred_refresh: list[Agent] | None = None,
 ) -> bool:
     """Give *agent* to *new_owner_id*: the one agent transfer, shared with the fleet transfer.
 
     The owner rule is :func:`apply_owner_transfer` with the owner allowed; the
     assignments follow the agent; a grant naming the new owner is dropped and,
-    with *keep_access*, the former owner keeps a ``config`` grant. Other
-    agents naming it are not rewritten: a run whose agent's owner no longer
-    reaches it skips it (``fleets.handover_holder_reach_clause``). The caller
+    with *keep_access*, the former owner keeps a ``config`` grant. Its
+    handovers, and those naming it, are judged again
+    (``fleets.refresh_deprecated_handovers``), never rewritten. The caller
     commits. ``False`` when the agent already belongs to *new_owner_id*.
+
+    A batch that moves several agents passes *deferred_refresh*: the agent is
+    appended there instead, and the caller refreshes them once every agent of
+    the batch has moved, so a handover between two agents that move together
+    is judged with both moved.
     """
     if is_health_agent(agent):
         raise HTTPException(status_code=403, detail=HEALTH_READ_ONLY_REFUSAL)
@@ -3546,6 +3559,10 @@ async def transfer_agent_owner(
         return False
     await mirror_owner_onto_assignments(db, agent)
     await keep_former_owner_access(db, agent, former_owner_id, keep=keep_access)
+    if deferred_refresh is not None:
+        deferred_refresh.append(agent)
+    else:
+        await refresh_deprecated_handovers(db, holder_ids=[agent.id], target_ids=[agent.id])
     return True
 
 
@@ -4764,6 +4781,7 @@ def _to_response(
         knowledge_base_permissions=a.knowledge_base_permissions or None,
         handover_agent_ids=[str(i) for i in (a.handover_agent_ids or [])],
         handover_types=a.handover_types or {},
+        deprecated_handover_agent_ids=[str(i) for i in a.deprecated_handover_agent_ids or []] or None,
         work_item_owner_agent_ids=[
             str(i) for i in (a.work_item_owner_agent_ids or [])
         ],

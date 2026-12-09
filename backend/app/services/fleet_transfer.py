@@ -25,8 +25,8 @@
 * **Members.** With ``include_agents`` (the default), every home member agent
   the former owner owns moves with the fleet through
   :func:`app.api.v1.agents.transfer_agent_owner`, the one agent transfer: its
-  assignments follow, the former owner's grant is kept on request; other
-  agents naming it are not rewritten. A member someone else owns, a company-managed or a
+  assignments follow, the former owner's grant is kept on request; the
+  handovers of and to the moved agents are judged again once all have moved. A member someone else owns, a company-managed or a
   built-in one stays where it is and is named in ``agents_kept``.
 * **Former owner.** ``keep_access`` leaves a ``config`` grant on the fleet and
   on every agent that moved.
@@ -57,7 +57,7 @@ from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.fleets import unique_fleet_slug
+from app.services.fleets import refresh_deprecated_handovers, unique_fleet_slug
 from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_fleet
 
 
@@ -121,6 +121,7 @@ async def transfer_fleet(
             .with_for_update(of=Agent)
         )
     ).scalars().all()
+    moved: list[Agent] = []
     for agent in members:
         movable = (
             include_agents
@@ -138,8 +139,11 @@ async def transfer_fleet(
             new_owner_id=new_owner_id,
             keep_access=keep_access,
             request=request,
+            deferred_refresh=moved,
         )
         result.agents_transferred.append(agent.name)
+    moved_ids = [agent.id for agent in moved]
+    await refresh_deprecated_handovers(db, holder_ids=moved_ids, target_ids=moved_ids)
 
     new_owner = await db.get(User, fleet.user_id)
     workspace = await db.get(Workspace, fleet.workspace_id)

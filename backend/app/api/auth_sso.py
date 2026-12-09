@@ -707,6 +707,7 @@ async def _sync_user_groups(
                 user.email,
                 len(removed),
             )
+            await _refresh_member_handovers(db, user)
         return bool(removed)
 
     # Resolve group IDs — find existing groups by name (or old UUID name)
@@ -756,7 +757,16 @@ async def _sync_user_groups(
             len(to_retag),
             len(to_remove),
         )
+    if to_add or to_remove:
+        await _refresh_member_handovers(db, user)
     return bool(to_add or to_remove)
+
+
+async def _refresh_member_handovers(db: AsyncSession, user: User) -> None:
+    """The user's groups changed: their agents' handovers are judged again."""
+    from app.services.fleets import refresh_deprecated_handovers
+
+    await refresh_deprecated_handovers(db, owner_ids=[user.id])
 
 
 async def _rename_uuid_groups(
@@ -1397,6 +1407,10 @@ async def oidc_callback(
                     f"'{user.role}' (asserted by XTM Hub)"
                 ),
             )
+    from app.services.fleets import refresh_deprecated_handovers
+
+    # Groups and role may have changed: the user's agents' handovers are judged again.
+    await refresh_deprecated_handovers(db, owner_ids=[user.id])
     await log_audit(
         db,
         user=user,
@@ -1650,6 +1664,10 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
             membership_changed.add(user.id)
 
     try:
+        from app.services.fleets import refresh_deprecated_handovers
+
+        # Groups and role may have changed: the user's agents' handovers are judged again.
+        await refresh_deprecated_handovers(db, owner_ids=[user.id])
         await log_audit(
             db,
             user=user,

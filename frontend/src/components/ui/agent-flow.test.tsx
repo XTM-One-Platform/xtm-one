@@ -72,6 +72,23 @@ describe("AgentFlowGraph edge scope", () => {
   });
 });
 
+describe("AgentFlowGraph deprecated handovers", () => {
+  it("draws a deprecated handover dotted and still, the others as before", () => {
+    const agents = [{ ...agent("a", ["b", "c"]), deprecated_handover_agent_ids: ["c"] } as Agent, agent("b"), agent("c")];
+    const { container } = renderWithProviders(<AgentFlowGraph agents={agents} />);
+    // Each drawn edge by its name, with whether it is dashed.
+    const dashedByName = Object.fromEntries(
+      [...container.querySelectorAll("path[data-edge-id][aria-label]")].map((p) => [
+        p.getAttribute("aria-label"),
+        p.getAttribute("data-edge-dashed"),
+      ]),
+    );
+    const named = (target: string) => Object.entries(dashedByName).find(([name]) => name.includes(`to ${target}`))?.[1];
+    expect(named("C")).toBe("true");
+    expect(named("B")).toBeNull();
+  });
+});
+
 describe("AgentFlowGraph fillHeight", () => {
   // A card taller than the canvas: the svg is drawn 1000 px wide and 700 px
   // tall, so the view must hold 980 units down (1.4 units per px), not 600.

@@ -412,12 +412,15 @@ class AgentResponse(BaseModel):
     #: back or the binding is removed. Sent by ``GET /agents/{id}`` only;
     #: ``None`` on list responses.
     orphaned_integrations: list[dict] | None = None
-    #: The handover targets it no longer reaches ({id, name}): its owner may
-    #: not open them, or, on a company-managed agent, they are no longer
-    #: company-managed, or the fleet exposure rule refuses them; the name
-    #: only for one the viewer may open. Kept, granting nothing until shared back. Sent by
-    #: ``GET /agents/{id}`` to a viewer who may edit it; ``None`` otherwise.
-    lapsed_handovers: list[dict] | None = None
+    #: The handover targets it keeps but no longer reaches, as stored: its
+    #: owner lost access to them, or, on a company-managed agent, they are no
+    #: longer company-managed. Deprecated: they grant nothing until shared back.
+    deprecated_handover_agent_ids: list[str] | None = None
+    #: The handover targets it holds that grant nothing ({id, name}): the
+    #: deprecated ones and those the fleet exposure rule refuses; the name
+    #: only for one the viewer may open. Sent by ``GET /agents/{id}`` to a
+    #: viewer who may edit it; ``None`` otherwise.
+    deprecated_handovers: list[dict] | None = None
     integration_template_bindings: list[str] | None = None
     mcp_server_ids: list[str] | None = None
     custom_tool_ids: list[str] | None = None

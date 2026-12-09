@@ -1163,11 +1163,16 @@ async def prune_group_grants(db: AsyncSession, group_id: uuid.UUID) -> int:
     (``provider_access.apply_provider_access``). Group grants are matched
     exactly, as :func:`get_group_permission` matches them; the text
     ``contains`` only narrows which rows are loaded. LLMProviderConfig has
-    group ids and no permission map.
+    group ids and no permission map. The handovers naming a pruned agent are
+    then judged again (``fleets.refresh_deprecated_handovers``).
     """
+    from app.models.agent import Agent
+    from app.services.fleets import refresh_deprecated_handovers
+
     await db.execute(select(Group.id).where(Group.id == group_id).with_for_update())
     target = str(group_id)
     changed = 0
+    pruned_agents: list[uuid.UUID] = []
 
     for model_cls in share_grant_models("shared_group_ids"):
         result = await db.execute(
@@ -1189,7 +1194,10 @@ async def prune_group_grants(db: AsyncSession, group_id: uuid.UUID) -> int:
                 entity.shared_group_permissions = {
                     key: value for key, value in perms.items() if key != target
                 } or None
+            if isinstance(entity, Agent):
+                pruned_agents.append(entity.id)
             changed += 1
+    await refresh_deprecated_handovers(db, target_ids=pruned_agents)
     return changed
 
 

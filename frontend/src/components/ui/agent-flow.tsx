@@ -1482,6 +1482,12 @@ export function AgentFlowGraph({
   const ghostNodesRef = useRef(ghostNodes);
   ghostNodesRef.current = ghostNodes;
   const ghostKey = useMemo(() => (ghostNodes ? [...ghostNodes.keys()].sort().join(",") : ""), [ghostNodes]);
+  // A deprecated handover (its agent no longer reaches the target): kept in the
+  // configuration, granting nothing, drawn dotted and still with its own tooltip.
+  const deprecatedEdgeIds = useMemo(
+    () => new Set(agents.flatMap(a => (a.deprecated_handover_agent_ids ?? []).map(t => `${a.id}->${t}`))),
+    [agents],
+  );
   // The nodes the graph can draw: a focused id that is none of them (a stale
   // `?focus=` link, a deleted agent) focuses nothing.
   const graphIds = useMemo(() => {
@@ -2977,12 +2983,15 @@ export function AgentFlowGraph({
             // A liaison is an integration binding: drawn, never edited here.
             const srcEditable = (src?.isEditable ?? false) && !a2aCfg && !isViewOnlyId(edge.targetId) && !isViewOnlyId(edge.sourceId);
             // A dashed edge (a cross-fleet handover not governed or not exposed): dotted and still.
-            const isDashed = !!dashedEdgeIds?.has(`${edge.sourceId}->${edge.targetId}`);
-            const dashedTip = !isDashed
-              ? undefined
-              : typeof dashedEdgeTooltip === "function"
-                ? dashedEdgeTooltip(`${edge.sourceId}->${edge.targetId}`)
-                : dashedEdgeTooltip;
+            const isDeprecated = deprecatedEdgeIds.has(`${edge.sourceId}->${edge.targetId}`);
+            const isDashed = isDeprecated || !!dashedEdgeIds?.has(`${edge.sourceId}->${edge.targetId}`);
+            const dashedTip = isDeprecated
+              ? t_i18n("Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back")
+              : !isDashed
+                ? undefined
+                : typeof dashedEdgeTooltip === "function"
+                  ? dashedEdgeTooltip(`${edge.sourceId}->${edge.targetId}`)
+                  : dashedEdgeTooltip;
             const typeCfg = a2aCfg ?? handoverTypeConfig(edge.handoverType);
             // A darker shade and a higher rest opacity on the light canvas,
             // so an edge keeps 3:1 against it.

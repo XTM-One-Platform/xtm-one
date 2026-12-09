@@ -555,7 +555,7 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "finds the platform-seeded fleet-health-advisory skill by its slug tag to bind it "
         "to a fleet orchestrator during the fleet seed; answers no row to a caller, never a caller tier (#11700)"
     ),
-    ("services/fleets.py", "_holder_reaches"): (
+    ("services/fleets.py", "handover_holder_reach_clause"): (
         "whether a company-managed agent's configured handover still holds: its target "
         "must be company-managed too, the binding rule; the agent's tier, never a caller's"
     ),

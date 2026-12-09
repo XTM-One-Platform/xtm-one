@@ -41,6 +41,7 @@ from app.api import auth_sso, deps
 from app.api.v1 import agents as agents_api
 from app.api.v1 import groups as groups_api
 from app.api.v1 import scim as scim_api
+from app.api.v1 import users as users_api
 from app.api.v1.helpers import get_user_group_ids
 from app.core.database import get_db
 from app.models.agent import Agent
@@ -51,7 +52,7 @@ from app.services import work_item as wi_service
 from app.services.builtin_tools import build_agent_builder_tool, load_work_item_peers
 from app.services.company_managed_writes import agent_writer
 from app.services.fleet_runs import active_handover_target_clause
-from app.services.fleets import configured_handover_reach, handover_peer_clause
+from app.services.fleets import configured_handover_reach, handover_peer_clause, refresh_deprecated_handovers
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
 from tests.test_work_item_workspace_scope_postgres import _pointed_at_db
@@ -73,6 +74,7 @@ async def _client(session_factory: async_sessionmaker, user: User) -> AsyncItera
     app = FastAPI()
     app.include_router(agents_api.router, prefix="/api/v1/agents")
     app.include_router(groups_api.router, prefix="/api/v1/groups")
+    app.include_router(users_api.router, prefix="/api/v1/users")
 
     async def _get_db():
         async with session_factory() as db:
@@ -349,7 +351,7 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
         with pytest.raises(wi_service.OwnerAgentUnreachableError, match="Onboarding"):
             await _hand_off(sessions, ids["alice"], alice, target_id)
         reasons = _skip_reasons(caplog, target_id)
-        assert any("does not reach its target" in r for r in reasons), reasons
+        assert any("deprecated" in r for r in reasons), reasons
         assert any("Work-item peer" in r and "does not reach it" in r for r in reasons), reasons
         assert await _run_peers(sessions, ids["marie"], marie) == {target_id}
 
@@ -364,8 +366,9 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
             assert resent.status_code == 200, resent.text
             assert resent.json()["handover_agent_ids"] == [str(target_id), str(other_id)]
             read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
-            # Flagged, unnamed: Alice may no longer open it.
-            assert read["lapsed_handovers"] == [{"id": str(target_id), "name": None}]
+            # Deprecated, unnamed: Alice may no longer open it.
+            assert read["deprecated_handover_agent_ids"] == [str(target_id)]
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None}]
             hidden = await client.put(
                 f"/api/v1/agents/{ids['alice']}",
                 json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},
@@ -397,6 +400,10 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
         assert await _run_peers(sessions, ids["alice"], alice) == {target_id, other_id}
         assert await _roster(sessions, ids["alice"], alice) == [str(target_id)]
         assert (await _hand_off(sessions, ids["alice"], alice, target_id))["title"] == "hand-off"
+        async with _client(sessions, alice) as client:
+            read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
+            assert read["deprecated_handover_agent_ids"] is None
+            assert read["deprecated_handovers"] == []
 
 
 async def test_an_agent_shared_with_a_non_owner_skips_what_its_owner_lost() -> None:
@@ -532,8 +539,8 @@ async def test_making_a_company_managed_agent_private_keeps_every_list() -> None
             )
             assert renamed.status_code == 200, renamed.text
             read = (await client.get(f"/api/v1/agents/{company_id}")).json()
-            assert read["lapsed_handovers"] == [{"id": str(target_id), "name": "Onboarding"}]
-            assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["lapsed_handovers"] == []
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding"}]
+            assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["deprecated_handovers"] == []
         rebound = await _tool(
             admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
         )
@@ -563,6 +570,7 @@ async def test_a_company_managed_agent_keeps_a_company_managed_target_its_creato
             company = _pointing_at(marie, "Company desk", target, is_company_managed=True)
             maries = _pointing_at(marie, "Marie desk", target)
             db.add_all([company, maries])
+            await refresh_deprecated_handovers(db, holder_ids=[company.id, maries.id])
             await db.commit()
             target_id, company_id, maries_id = target.id, company.id, maries.id
 
@@ -620,6 +628,40 @@ async def test_leaving_a_group_keeps_the_former_members_lists_and_their_runs_ski
         assert not await _reaches("Omar")
         for desk in ids.values():
             assert await _references(sessions, desk, target_id) == ALL_KEPT
+
+
+async def test_a_role_change_deprecates_and_restores_an_administrators_handovers() -> None:
+    """An administrator reaches every agent: demoted, their agent's handover
+    to an agent they were never given is deprecated; promoted back, active."""
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            admin = await _user(db, "Admin", admin=True)
+            lea = await _user(db, "Lea", admin=True)
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            leas = _pointing_at(lea, "Lea desk", target)
+            db.add(leas)
+            await db.commit()
+            target_id, leas_id = target.id, leas.id
+
+        async def _deprecated() -> list | None:
+            async with sessions() as session:
+                return (await session.get(Agent, leas_id)).deprecated_handover_agent_ids
+
+        async with _client(sessions, admin) as client:
+            demoted = await client.put(f"/api/v1/users/{lea.id}/role", json={"role": "user"})
+            assert demoted.status_code == 200, demoted.text
+        assert await _deprecated() == [str(target_id)]
+        assert await _run_peers(sessions, leas_id, lea) == set()
+        assert await _references(sessions, leas_id, target_id) == ALL_KEPT
+
+        async with _client(sessions, admin) as client:
+            promoted = await client.put(f"/api/v1/users/{lea.id}/role", json={"role": "admin"})
+            assert promoted.status_code == 200, promoted.text
+        assert await _deprecated() is None
+        assert await _run_peers(sessions, leas_id, lea) == {target_id}
 
 
 async def test_deleting_a_group_keeps_its_members_lists() -> None:

@@ -904,6 +904,10 @@ async def add_members(
         after_commit.add(
             invalidate_membership_quota_cache, [member.user_id for member in added]
         )
+        from app.services.fleets import refresh_deprecated_handovers
+
+        # The new members' agents' handovers are judged again with this group.
+        await refresh_deprecated_handovers(db, owner_ids=[uuid.UUID(m.user_id) for m in added])
         names = ", ".join(m.full_name for m in added)
         await log_audit(
             db,
@@ -969,5 +973,9 @@ async def remove_member(
     )
 
     await db.delete(member)
+    from app.services.fleets import refresh_deprecated_handovers
+
+    # The user's agents' handovers are judged again without this group.
+    await refresh_deprecated_handovers(db, owner_ids=[uid])
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
