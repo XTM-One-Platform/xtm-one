@@ -33,7 +33,7 @@ export function IntegrationBindingStatusIcon({ integration }: { integration: Int
   const { t_i18n } = useFormatter();
   const { user, isAdmin } = useAuth();
   const health = integrationHealth(integration, user?.id, isAdmin);
-  const cfg = INTEGRATION_STATUS[health.status] ?? INTEGRATION_STATUS.disconnected;
+  const cfg = INTEGRATION_STATUS[health.displayed] ?? INTEGRATION_STATUS.disconnected;
   const Icon = cfg.icon;
   const label = health.reason ? `${t_i18n(cfg.label)}. ${t_i18n(HEALTH_TEXT[health.reason])}` : t_i18n(cfg.label);
   return (
@@ -65,9 +65,9 @@ export function IntegrationBindingIssue({
   const health = integrationHealth(integration, user?.id, isAdmin);
   if (!health.reason) return null;
 
-  const cfg = INTEGRATION_STATUS[health.status] ?? INTEGRATION_STATUS.disconnected;
+  const cfg = INTEGRATION_STATUS[health.displayed] ?? INTEGRATION_STATUS.disconnected;
   const ownAccount = integration.credential_mode === "per_user" && !!integration.uses_own_credential;
-  const reauthorize = health.status === "reauthorize" || health.status === "error" || (!ownAccount && integration.has_access_token);
+  const reauthorize = health.displayed === "reauthorize" || health.displayed === "error" || (!ownAccount && integration.has_access_token);
   const provider = INTEGRATION_PROVIDER_NAMES[integration.provider] ?? integration.provider;
 
   let authorizeLabel = reauthorize ? t_i18n("Re-authorize") : t_i18n("Authorize");
@@ -78,7 +78,7 @@ export function IntegrationBindingIssue({
       data-slot="integration-binding-issue"
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-elevation-subtle-soft px-3 py-2"
     >
-      <p className={cn("content-caption min-w-0 flex-1", health.status === "error" ? "text-feedback-error-primary" : "text-feedback-warning-primary")}>
+      <p className={cn("content-caption min-w-0 flex-1", health.displayed === "error" ? "text-feedback-error-primary" : "text-feedback-warning-primary")}>
         {t_i18n(HEALTH_TEXT[health.reason])}
         {health.authorizeHint && <> {t_i18n(HEALTH_TEXT[health.authorizeHint])}</>}
       </p>

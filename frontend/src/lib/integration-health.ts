@@ -29,12 +29,13 @@ type HealthCode = keyof typeof HEALTH_TEXT;
 
 /**
  * Why a bound integration cannot serve its agent as things stand, and what the
- * viewer can do about it from where they are. `status` is a key of
- * `INTEGRATION_STATUS`; `reason` says what is wrong (read it
+ * viewer can do about it from where they are. `displayed` is the
+ * status to show, a key of `INTEGRATION_STATUS`; `reason` says what is wrong (read it
  * through `HEALTH_TEXT`), null when nothing is.
  */
 export interface IntegrationHealth {
-  status: string;
+  /** The status to show: the Integrations page's, or the viewer's own account's. */
+  displayed: string;
   reason: HealthCode | null;
   /** An OAuth sign-in is what would resolve it. */
   needsOAuth: boolean;
@@ -44,7 +45,7 @@ export interface IntegrationHealth {
   authorizeHint: HealthCode | null;
 }
 
-const HEALTHY: IntegrationHealth = { status: "connected", reason: null, needsOAuth: false, canAuthorize: false, authorizeHint: null };
+const HEALTHY: IntegrationHealth = { displayed: "connected", reason: null, needsOAuth: false, canAuthorize: false, authorizeHint: null };
 
 type HealthInput = Pick<
   Integration,
@@ -110,7 +111,7 @@ export function integrationHealth(
   const needsOAuth = oauth && (status === "reauthorize" || status === "configured" || status === "disconnected" || status === "error");
   const canAuthorize = needsOAuth && (ownAccount || canAuthorizeIntegration(integration, userId, isAdmin));
   return {
-    status,
+    displayed: status,
     reason,
     needsOAuth,
     canAuthorize,
