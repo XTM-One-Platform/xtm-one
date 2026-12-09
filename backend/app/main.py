@@ -2355,6 +2355,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_case_decision_task)
     _case_decision_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4435: the cases whose flagged agent-based decision the loop cancelled before its replacement
+    # could be filed get one loop run, once per repair version (a Redis marker, one replica).
+    from app.services.ctem_decision_executor import run_upgrade_repair as run_executor_refile_repair
+
+    _executor_refile_task = asyncio.create_task(run_executor_refile_repair(), name="ctem-executor-refile-repair")
+    _BACKGROUND_ONE_OFFS.add(_executor_refile_task)
+    _executor_refile_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing

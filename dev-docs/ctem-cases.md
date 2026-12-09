@@ -616,6 +616,13 @@ open agent-based decisions are noted and flagged (`payload.agent_not_in_use`,
 file them again with executor options (restore the sensor, confirm the device
 retired, accept the gap). One pass covers every sibling case; a decision
 already flagged writes nothing. No answer from OpenAEV keeps the agent rule.
+The loop's cancel of a flagged decision is the platform's ask, never a
+person's cancel (#4435): `ctem_case_loop.held_decision` and the stall sweep
+leave a cancelled item carrying `agent_not_in_use` out, so the replacement is
+filed; a person's cancel or answer still holds under #4312. A boot repair
+(`ctem_decision_executor.run_upgrade_repair`, once per repair version) asks one
+loop run for each open case whose flagged decision was cancelled before that
+fix and is still the newest item of its key.
 `get_openaev_asset` prints each agent's executor, active flag, last seen and
 deployment mode, and `asset_last_seen_source`. The daily inventory
 evaluation runs this rule (`daily_blind_spot_pass`, committed page by page)

@@ -228,6 +228,7 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
     from app.services.ctem_case_loop import FACT_EVENT_KINDS
+    from app.services.ctem_decision_executor import FLAG_KEY
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     # Two levels deep: the case row and the decision row come from the enclosing queries.
@@ -255,6 +256,8 @@ def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
             WorkItem.completed_at.is_not(None),
             # A cancel the platform wrote (#4388) is never a person's.
             WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
+            # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
+            WorkItem.payload[FLAG_KEY].as_string().is_(None),
             ~fact_since,
         )
         .correlate(CtemCase)
