@@ -17,8 +17,8 @@ export type CaseScopeChip = (typeof CASE_SCOPES)[number];
  * A scope a link names that no chip draws (#4492): `in_work`, the open cases not waiting for a
  * decision, the "In work" figure of the home exposure funnel (`caseBranch` in exposure-funnel.ts).
  */
-export const CASE_LINK_SCOPES = ["in_work"] as const;
-export type CaseLinkScope = (typeof CASE_LINK_SCOPES)[number];
+const CASE_LINK_SCOPES = ["in_work"] as const;
+type CaseLinkScope = (typeof CASE_LINK_SCOPES)[number];
 export type CaseScope = CaseScopeChip | CaseLinkScope | CtemCaseState;
 
 /** The toggles, combinable with the scope and with each other. */

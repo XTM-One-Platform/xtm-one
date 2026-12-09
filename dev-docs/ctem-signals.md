@@ -789,7 +789,12 @@ scores dropped first).
    `list_ctem_signals`, XTM One mode only.
 3. **API**: `POST /api/v1/ctem-signals` (answers `created` and the signal),
    `GET /api/v1/ctem-signals?state=&trigger_path=&lens=&limit=&offset=`
-   (newest sighting first, `total`, `counts` by state),
+   (newest sighting first, `total`, `counts` by state; #4492: `state` also takes
+   the home exposure funnel stage views `in_scope` and `validated`, several counted
+   states at once with `total` their sum (`SIGNAL_STAGE_VIEWS`, frontend
+   `CTEM_SIGNAL_STAGE_VIEWS`), and `recorded_since` keeps the signals created at
+   or after it, the 72 h number tile's window, so every home figure opens the rows
+   it counts),
    `GET /api/v1/ctem-signals/{id}`, `GET /api/v1/ctem-signals/paths`.
 
 ### 4.1 The Signals list, paged on the server (#3158)

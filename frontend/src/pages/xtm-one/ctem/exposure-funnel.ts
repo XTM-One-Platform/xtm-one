@@ -46,7 +46,7 @@ export const STAGE_STATES: Record<ExposureFunnelStageKey, readonly string[] | nu
  * The Signals list filter each stage opens (#4492, retest FAIL of #4501): its exact states, so the list
  * holds the rows the figure counts. `null`: every signal.
  */
-export const STAGE_LIST_FILTER: Record<ExposureFunnelStageKey, CtemSignalListFilter | null> = {
+const STAGE_LIST_FILTER: Record<ExposureFunnelStageKey, CtemSignalListFilter | null> = {
   signals: null,
   in_scope: "in_scope",
   validated: "validated",

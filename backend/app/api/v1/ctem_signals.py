@@ -537,7 +537,9 @@ async def list_ctem_signals(
     case_id: uuid.UUID | None = Query(default=None),
     source_provider: list[str] | None = Query(default=None),
     since: datetime | None = Query(default=None),
-    recorded_since: datetime | None = Query(default=None, description="Keep the signals created at or after it (#4492)"),
+    recorded_since: datetime | None = Query(
+        default=None, description="Keep the signals created at or after it (#4492)"
+    ),
     q: str | None = Query(default=None, max_length=signals.MAX_SEARCH_CHARS),
     sort: Literal[signals.SIGNAL_SORTS] | None = Query(default=None),  # type: ignore[valid-type]
     direction: Literal["asc", "desc"] | None = Query(default=None),
