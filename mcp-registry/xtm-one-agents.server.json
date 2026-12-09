@@ -4,13 +4,13 @@
   "title": "XTM One agents",
   "description": "The XTM One agents you can use, each a tool that runs the agent on your request",
   "version": "0.0.0",
-  "websiteUrl": "https://docs.xtmone.io/latest/usage/resources/mcp-catalogs/",
+  "websiteUrl": "https://filigran.io/docs/xtm-one/build/mcp-servers/",
   "icons": [
     {
-      "src": "https://docs.xtmone.io/latest/assets/images/favicon.png",
-      "mimeType": "image/png",
+      "src": "https://filigran.io/docs/assets/favicon.svg",
+      "mimeType": "image/svg+xml",
       "sizes": [
-        "520x520"
+        "any"
       ]
     }
   ],

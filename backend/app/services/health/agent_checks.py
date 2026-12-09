@@ -77,7 +77,7 @@ MODULE = "agents"
 #: How often the agent checks run (section 3, "Scheduling").
 AGENT_CHECK_INTERVAL = timedelta(minutes=15)
 #: Where a finding of these checks is explained.
-DOC_LINK = docs_url("administration/health", "agent-checks")
+DOC_LINK = docs_url("xtm-one/administer/platform-health")
 
 
 AgentRead = Callable[[AsyncSession, datetime, list[uuid.UUID]], Awaitable[list[CheckResult]]]

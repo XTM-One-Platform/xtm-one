@@ -4,12 +4,12 @@ Thank you for reading this documentation and considering making your contributio
 
 In order to help you understand the project, where we are heading and how you can contribute, below are several resources and answers.
 
-Do not hesitate to shoot us an [email](mailto:contact@filigran.io) or join us on our [Slack channel](https://community.filigran.io). Most of the articles below are an introduction for our [detailed documentation](https://docs.xtmone.io/).
+Do not hesitate to shoot us an [email](mailto:contact@filigran.io) or join us on our [Slack channel](https://community.filigran.io). Most of the articles below are an introduction for our [detailed documentation](https://filigran.io/docs/xtm-one/).
 
 
 ## Why contribute?
 
-XTM One is the open source, AI-native cockpit for threat-informed defense. It connects [OpenCTI](https://filigran.io/platform/opencti/) (cyber threat intelligence) and [OpenAEV](https://filigran.io/platform/openaev/) (adversarial exposure validation) to help security teams understand their threats, validate their defenses and operationalize Continuous Threat Exposure Management (CTEM). If you want to know more about XTM One, you can read the [detailed documentation](https://docs.xtmone.io/).
+XTM One is the open source, AI-native cockpit for threat-informed defense. It connects [OpenCTI](https://filigran.io/platform/opencti/) (cyber threat intelligence) and [OpenAEV](https://filigran.io/platform/openaev/) (adversarial exposure validation) to help security teams understand their threats, validate their defenses and operationalize Continuous Threat Exposure Management (CTEM). If you want to know more about XTM One, you can read the [detailed documentation](https://filigran.io/docs/xtm-one/).
 
 Whether you are an organisation or an individual working or studying in the field of cybersecurity and cyberdefense, or simply as an individual looking for a technical challenge, contributing to the XTM One project may represent a great opportunity for you.
 
@@ -48,7 +48,7 @@ For general suggestions or questions about the project or the documentation, you
 
 * You can look through opened issues and help triage them (ask for more information, suggest workarounds, suggest labels, flag issues etc.)
 
-* If you are interested in contributing to developing XTM One, please refer to the [detailed documentation](https://docs.xtmone.io/). It can be either to fix an issue which is meaningful to you, or to develop a feature requested by others.
+* If you are interested in contributing to developing XTM One, please refer to the [detailed documentation](https://filigran.io/docs/xtm-one/). It can be either to fix an issue which is meaningful to you, or to develop a feature requested by others.
 
 ### Issue titles and labels
 

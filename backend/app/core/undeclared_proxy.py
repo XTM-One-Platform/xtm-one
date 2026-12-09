@@ -50,7 +50,7 @@ WARNING_INTERVAL_SECONDS = 24 * 60 * 60
 _REPEAT_NOTE = "Said once a day for the whole platform; the security audit (Settings > Access and security) reports it too."
 
 CLIENT_ADDRESSES_DOCS_URL = (
-    "https://xtm-one-platform.github.io/xtm-one/latest/deployment/configuration/#client-addresses-in-the-audit-trail"
+    "https://filigran.io/docs/deploy/configure/xtm-one/"
 )
 
 #: A process that keeps seeing the same sighting writes the marker again this
