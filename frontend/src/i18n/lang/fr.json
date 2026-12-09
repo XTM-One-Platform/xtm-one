@@ -21165,6 +21165,7 @@
   "Affected assets": "Actifs concernés",
   "Version source: none yet": "Source de version : aucune pour l’instant",
   "Not in the inventory": "Absent de l’inventaire",
+  "Several inventory assets match": "Plusieurs actifs de l’inventaire correspondent",
   "Other names": "Autres noms",
   "Also named {names}": "Aussi nommé {names}",
   "Product not seen on this asset": "Produit non vu sur cet actif",
@@ -23761,5 +23762,6 @@
   "Delete document (its content can never be embedded)": "Supprimer le document (son contenu ne pourra jamais être embarqué)",
   "Delete this document?": "Supprimer ce document ?",
   "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} ne contient aucun texte pouvant être embarqué : un nouveau ré-embarquement échouerait encore. Le supprimer efface l’erreur.",
-  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# document ne contient} other {# documents ne contiennent}} aucun texte pouvant être embarqué, un nouveau ré-embarquement échouerait encore : {count, plural, one {supprimez-le} other {supprimez-les}} depuis la liste des documents."
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# document ne contient} other {# documents ne contiennent}} aucun texte pouvant être embarqué, un nouveau ré-embarquement échouerait encore : {count, plural, one {supprimez-le} other {supprimez-les}} depuis la liste des documents.",
+  "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# actif de l’inventaire porte ce nom} other {# actifs de l’inventaire portent ce nom : aucun n’est choisi}}"
 }
