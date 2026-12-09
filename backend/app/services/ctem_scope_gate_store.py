@@ -2378,7 +2378,7 @@ SCORE_MISSING_CODE = "score_missing"
 
 
 def _score_missing_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
-    """The selection of :func:`recheck_score_missing`, shared with its count."""
+    """The selection of :func:`recheck_score_missing`."""
     return (
         CtemSignal.organization_id == organization_id,
         CtemSignal.state == "watchlist",
@@ -2386,14 +2386,6 @@ def _score_missing_filter(organization_id: uuid.UUID, since: datetime) -> tuple[
         CtemSignal.updated_at < since,
         CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
     )
-
-
-async def count_score_missing(db: AsyncSession, *, organization_id: uuid.UUID, since: datetime) -> int:
-    """#4442: how many signals :func:`recheck_score_missing` still has to decide (same filter)."""
-    total = await db.scalar(
-        select(func.count()).select_from(CtemSignal).where(*_score_missing_filter(organization_id, since))
-    )
-    return int(total or 0)
 
 
 async def recheck_score_missing(
