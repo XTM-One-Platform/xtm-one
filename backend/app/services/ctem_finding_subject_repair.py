@@ -65,12 +65,18 @@ def stored_asset_names(evidence: dict[str, Any]) -> list[str]:
     The live listener takes the named assets of the finding's location before the host its value
     names (:func:`~app.services.ctem_signal_listeners.finding_subject`). The stored evidence keeps
     them in ``assets``, where an asset OpenAEV answered no name for is its id: an id is left out, so
-    the repair picks the subject the live path picks.
+    the repair picks the subject the live path picks. A ``computer`` or ``asset`` finding whose value
+    is no host name also has that value in ``assets``, before the location's; the live path never
+    passes it as named, so it is left out too (the stored value is cut at 300 characters).
     """
     values = evidence.get("assets")
+    kind = str(evidence.get("finding_type") or "").strip().lower()
+    own_value = str(evidence.get("finding_value") or "").strip() if kind in {"computer", "asset"} else ""
     out: list[str] = []
     for value in values if isinstance(values, list) else []:
         text_value = str(value or "").strip()
+        if own_value and text_value[:300] == own_value:
+            continue
         if text_value and not _UUID_RE.match(text_value) and text_value not in out:
             out.append(text_value)
     return out

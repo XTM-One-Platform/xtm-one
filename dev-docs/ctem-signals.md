@@ -1266,7 +1266,8 @@ order:
      `<kind>:finding/<id>` and the case views never list as an affected asset;
      `ctem_finding_subject_repair` re-subjects the rows stored before, once per
      repair version at boot, with the same order (the named assets of the
-     stored evidence, `stored_asset_names`, an unnamed asset id left out, before
+     stored evidence, `stored_asset_names`, an unnamed asset id and the own value
+     of a `computer` or `asset` finding left out, before
      the host its value names), and swaps their case's pseudo exposure key,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,

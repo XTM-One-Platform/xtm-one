@@ -119,6 +119,22 @@ def test_the_repair_takes_the_named_asset_before_the_host_the_value_names() -> N
     assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
 
 
+@pytest.mark.parametrize("finding_type", ["computer", "asset"])
+def test_the_repair_leaves_a_computer_value_out_of_the_named_assets(finding_type: str) -> None:
+    """A computer or asset value that is no host name is in the stored assets, never a named asset."""
+    raw = {
+        "finding_id": "f-12",
+        "finding_type": finding_type,
+        "finding_value": "DC01",
+        "finding_assets": [{"asset_id": "a-2", "asset_name": "dc01-endpoint"}],
+    }
+    fields = _fields(raw)
+    assert fields["ref"] == "dc01-endpoint"
+    named = repair.stored_asset_names(fields["evidence"])
+    assert named == ["dc01-endpoint"]
+    assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
+
+
 def test_the_stored_asset_names_leave_an_unnamed_asset_id_out() -> None:
     evidence = {"assets": ["3f2b1c4d-0000-4000-8000-000000000001", "host-b", "host-b", ""]}
     assert repair.stored_asset_names(evidence) == ["host-b"]
