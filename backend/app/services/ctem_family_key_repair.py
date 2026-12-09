@@ -15,6 +15,8 @@ left as it is and its group is merged around it only when it is the target.
 one (``linux 42f0d3d8aa (<c741433faa)``) or a placeholder version (``libexpat 0``) split, since
 ``software_family`` drops them now; a sibling whose key held the version and whose evidence named no
 ``software_versions`` gives its key's family as its version, so no version is lost in the merge.
+#4438: the siblings a servicing branch (``microsoft sql server 2022 (gdr)``) or an architecture
+(``... 2022 for x64-based systems (cu28)``) split are merged the same way.
 :func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on every
 organization (one replica at a time, under an advisory lock).
 
@@ -49,7 +51,8 @@ TARGET_LOOKUP_BATCH = 500
 #: The states this repair may merge away; anything else (``case_opened``) stays as it is.
 MERGEABLE_STATES: frozenset[str] = frozenset({"new", "confirmed", "to_validate", "watchlist", "discarded"})
 #: #4367: the family rules the boot repair last ran for; a new rule bumps it so the next boot merges again.
-UPGRADE_REPAIR_VERSION = "4367"
+#: #4438: servicing branches (``(gdr)``, ``(cu28)``) and architecture phrases left the family.
+UPGRADE_REPAIR_VERSION = "4438"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:family-key-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-family-key-repair"

@@ -423,6 +423,13 @@ def _version_core(token: str) -> str:
 _COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
 #: #4367: the values a source writes for "no version" (``libexpat 0 (<=2.8.3)``), never a release number.
 PLACEHOLDER_VERSIONS: frozenset[str] = frozenset({"0", "0.0", "*", "-"})
+#: #4438: a bracketed servicing branch OpenCTI names a Microsoft release by (``(gdr)``, ``(cu28)``, ``(sp3)``).
+_SERVICING_BRANCH = re.compile(r"[(\[](?:gdr|rtm|qfe|esu|cu\d+|sp\d+)[)\]]")
+#: #4438: the architecture a reference names after its product words (``for x64-based systems``, ``x86``).
+_ARCHITECTURE = re.compile(
+    r"\s+for\s+(?:x64|x86|32-bit|64-bit|arm64|itanium)(?:[- ]based)?\s+systems\b"
+    r"|\s+[(\[]?(?:x64|x86|arm64)[)\]]?(?=\s|$)"
+)
 
 
 def _commit_id(token: str) -> bool:
@@ -444,9 +451,10 @@ def _family_drops(token: str) -> bool:
     A version (``4.0.249.14``, ``(105.0.5176.1)``), a commit id with or without a range operator or a
     bracket around it (``bbe7bd72...``, ``(<c741433f...)``, ``(b8c56a3f11)``) and a placeholder version
     (``0``, ``0.0``, ``*``, ``-``) are dropped; a bare release integer (``2019``, ``11``) is kept.
+    #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``, ``(sp3)``, ``(rtm)``) is dropped too.
     """
     core = _version_core(token)
-    if core in PLACEHOLDER_VERSIONS:
+    if core in PLACEHOLDER_VERSIONS or _SERVICING_BRANCH.fullmatch(token.rstrip(",")):
         return True
     bound = core.lstrip("<>=!~^").strip()
     if _commit_id(bound):
@@ -465,13 +473,19 @@ def software_family(ref: str) -> str:
     #4367: a commit id (``linux bbe7bd72...``), a range bound or bracket that is one
     (``linux 42f0d3d8aa (<c741433faa)``) and a placeholder version (``libexpat 0 (<=2.8.3)``) are
     dropped too, so one CVE and product are one family whatever version form the source wrote.
+
+    #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``) and an architecture phrase
+    (``for x64-based systems``, ``x64``) are dropped as well, the release integer kept:
+    ``Microsoft SQL Server 2022 for x64-based systems (CU28) 16.0.0`` is ``microsoft sql server 2022``.
     """
     text = str(ref or "").strip()
     if text.lower().startswith("cpe:"):
         parts = text.lower().split(":")
         start = 3 if text.lower().startswith("cpe:2.3:") else 2
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
-    tokens = _name_part(text).strip().lower().split()
+    name = _name_part(text).strip().lower()
+    head, _, rest = name.partition(" ")
+    tokens = (head + " " + _ARCHITECTURE.sub("", " " + rest).strip()).split() if rest else [head]
     while len(tokens) > 1 and _family_drops(tokens[-1]):
         tokens.pop()
     return " ".join(tokens)
