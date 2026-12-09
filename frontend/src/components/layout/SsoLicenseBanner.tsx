@@ -21,7 +21,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * deactivates and deletes accounts.
  */
 import { Link } from "react-router-dom";
-import { TriangleAlert } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { useMe } from "@/hooks/api/useAuthApi";
 import { useSsoLicenseNotice } from "@/hooks/api/useSsoApi";
 import { useFormatter } from "@/i18n";
@@ -37,9 +37,9 @@ export function SsoLicenseBanner() {
     <div
       role="alert"
       data-testid="sso-license-banner"
-      className="flex items-start gap-3 border-b border-feedback-warning-primary/40 bg-feedback-warning-primary/15 px-4 py-2.5 content-base text-feedback-warning-primary sm:px-6"
+      className="flex items-start gap-3 border-b border-feedback-alert-primary/30 bg-warning-box px-4 py-2.5 content-base text-feedback-warning-primary sm:px-6"
     >
-      <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+      <Icon name="triangle-alert" size={16} className="mt-0.5 shrink-0" />
       <div className="min-w-0 flex-1 leading-relaxed">
         <span className="font-semibold">{t_i18n("The license ends on {date}.", { date: formatDate(notice.ends_at) })}</span>
         {notice.sso && <span> {t_i18n("Single sign-on then stops: users sign in with a password.")}</span>}
