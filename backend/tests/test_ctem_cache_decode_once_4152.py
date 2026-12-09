@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""A cached matcher stack or OpenCTI read is decoded once per write on a worker (#4152).
+
+On ctem.one (build f0312d2) a cached source read still spent 0.9 to 2.3 s in its stack step and
+2.8 s serving a stale OpenCTI read: both decoded a large JSON value on the event loop at every
+read. The writer now sets a ``:gen`` marker beside the value; a reader keeps the decoded value
+until the marker changes and decodes off the loop.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.services import ctem_cases_source as source
+
+
+class _CountingRedis:
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+        self.value_reads: dict[str, int] = {}
+
+    async def get(self, key: str) -> Any:
+        if not key.endswith(":gen"):
+            self.value_reads[key] = self.value_reads.get(key, 0) + 1
+        return self.data.get(key)
+
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        if nx and key in self.data:
+            return False
+        self.data[key] = value
+        return True
+
+    async def delete(self, key: str) -> None:
+        self.data.pop(key, None)
+
+
+@pytest.mark.asyncio
+async def test_a_stored_stack_is_decoded_once_until_it_is_written_again() -> None:
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-decode-once:1"
+    await source._store_stack(redis, key, [{"label": "Chrome"}])
+
+    first = await source._cached_stack(redis, key)
+    second = await source._cached_stack(redis, key)
+    assert first == second == [{"label": "Chrome"}]
+    assert redis.value_reads[key] == 1  # the second read only checked the marker
+    assert first is not second  # each caller gets a list of its own
+
+    await source._store_stack(redis, key, [{"label": "Firefox"}])
+    assert await source._cached_stack(redis, key) == [{"label": "Firefox"}]
+    assert redis.value_reads[key] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_value_without_a_marker_is_decoded_at_each_read() -> None:
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-no-marker:1"
+    redis.data[key] = '[{"label": "Chrome"}]'
+
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]
+    assert redis.value_reads[key] == 2
+
+
+@pytest.mark.asyncio
+async def test_an_invalid_value_is_never_kept() -> None:
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-invalid:1"
+    redis.data[key] = "not json"
+    redis.data[f"{key}:gen"] = "g1"
+
+    assert await source._cached_stack(redis, key) is None
+    assert key not in source._DECODED
+
+
+@pytest.mark.asyncio
+async def test_a_stored_opencti_read_is_decoded_once_until_it_is_written_again() -> None:
+    redis = _CountingRedis()
+    key = "ctem:cases:opencti-read:test-decode-once"
+    await source._store_opencti_read(redis, key, source.OpenCtiRead([], True))
+
+    first = await source._cached_opencti_read(redis, key)
+    second = await source._cached_opencti_read(redis, key)
+    assert first is not None and second is not None
+    assert first.complete and second.complete
+    assert first.issues is not second.issues
+    assert redis.value_reads[key] == 1
+
+    await source._store_opencti_read(redis, key, source.OpenCtiRead([], False))
+    third = await source._cached_opencti_read(redis, key)
+    assert third is not None and third.complete is False
+    assert redis.value_reads[key] == 2
+
+
+@pytest.mark.asyncio
+async def test_the_decoded_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source, "_DECODED", {})
+    redis = _CountingRedis()
+    for n in range(source._DECODED_MAX + 5):
+        await source._store_stack(redis, f"ctem:cases:matcher-stack:v2:test-bound:{n}", [{"n": n}])
+        await source._cached_stack(redis, f"ctem:cases:matcher-stack:v2:test-bound:{n}")
+    assert len(source._DECODED) == source._DECODED_MAX
+    assert "ctem:cases:matcher-stack:v2:test-bound:0" not in source._DECODED

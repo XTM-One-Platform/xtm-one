@@ -1276,7 +1276,11 @@ through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
 background (#4152), so only a cold cache computes it on the build. The CTEM passes keep it
 warm (`matcher stack warm-up`, `ctem_cases_source.warm_matcher_stack`, #4152): each cycle starts
 that background refresh when the `:fresh` marker is gone, so a cold pod or a new profile version
-no longer computes the stack on a view build (4 to 15 s on ctem.one). With none, the read waits
+no longer computes the stack on a view build (4 to 15 s on ctem.one). The stack and each
+viewer's cached OpenCTI read are written with a `:gen` marker beside the value (#4152): a worker
+keeps the decoded value (`_DECODED`, at most `_DECODED_MAX` keys) until the marker changes and
+decodes off the event loop, so a cached read no longer decodes 7,686 stack entries or 1,379
+issues on the loop at every view build (0.9 to 2.8 s on ctem.one). With none, the read waits
 `LIST_BUILD_WAIT_SECONDS` (2 s, #2139: a 503 held 10 s was no fail-fast answer) for that build, then answers 503 with
 `Retry-After` (`LIST_RETRY_AFTER_SECONDS`, 30 s): never a whole view build on
 the request (400 s on a large tenant). When another pod holds the build, the wait

@@ -436,19 +436,67 @@ async def _stack_redis() -> Any | None:
         return None
 
 
-async def _cached_stack(client: Any, key: str) -> list[dict[str, Any]] | None:
+#: Cache values this worker already decoded (#4152), keyed by Redis key: ``(generation, value)``.
+#: Decoding the 7,686-entry matcher stack and a 1,379-issue OpenCTI read on the event loop was 0.9 to
+#: 2.8 s of every cached source read on ctem.one; the value is decoded again only when its
+#: ``:gen`` marker changes, and then off the loop.
+_DECODED: dict[str, tuple[str, Any]] = {}
+#: Keys :data:`_DECODED` holds at most (one stack, one read per viewer and product).
+_DECODED_MAX = 64
+
+
+def _new_generation() -> str:
+    return uuid.uuid4().hex
+
+
+async def _store_with_generation(client: Any, key: str, payload: str, ex: int) -> None:
+    """Write *payload* under *key* and a new ``:gen`` marker beside it (#4152), same expiry."""
+    await client.set(key, payload, ex=ex)
+    await client.set(f"{key}:gen", _new_generation(), ex=ex)
+
+
+async def _decoded(client: Any, key: str, decode: Callable[[str], Any], what: str) -> Any | None:
+    """The value of *key* decoded by *decode* (``None``: absent, unreadable or invalid), kept on this
+    worker for as long as the ``:gen`` marker *key*'s writer sets is unchanged (#4152).
+
+    A value without a marker (written before it existed) is decoded at each read, off the loop.
+    """
+    try:
+        generation = await client.get(f"{key}:gen")
+    except Exception:
+        generation = None
+    if generation is not None:
+        held = _DECODED.get(key)
+        if held is not None and held[0] == generation:
+            return held[1]
     try:
         raw = await client.get(key)
     except Exception:
-        logger.info("CTEM cases: matcher stack cache unreadable", exc_info=True)
+        logger.info("CTEM cases: %s cache unreadable", what, exc_info=True)
         return None
     if raw is None:
         return None
+    value = await asyncio.to_thread(decode, raw)
+    if value is not None and generation is not None:
+        _DECODED.pop(key, None)
+        while len(_DECODED) >= _DECODED_MAX:
+            _DECODED.pop(next(iter(_DECODED)))
+        _DECODED[key] = (generation, value)
+    return value
+
+
+def _decode_stack(raw: str) -> list[dict[str, Any]] | None:
     try:
         value = json.loads(raw)
     except (TypeError, ValueError):
         return None
     return value if isinstance(value, list) else None
+
+
+async def _cached_stack(client: Any, key: str) -> list[dict[str, Any]] | None:
+    value = await _decoded(client, key, _decode_stack, "matcher stack")
+    # A copy of the list: a caller never changes the one this worker keeps.
+    return list(value) if value is not None else None
 
 
 async def _stack_is_fresh(client: Any, key: str) -> bool:
@@ -465,7 +513,9 @@ async def _stack_is_fresh(client: Any, key: str) -> bool:
 async def _store_stack(client: Any, key: str, stack: list[dict[str, Any]]) -> None:
     """Cache *stack*: served for :data:`MATCHER_STACK_STALE_SECONDS`, fresh for the TTL (#4152)."""
     try:
-        await client.set(key, json.dumps(stack), ex=MATCHER_STACK_STALE_SECONDS)
+        # Encoding the stack is CPU work: off the event loop (#4152).
+        payload = await asyncio.to_thread(json.dumps, stack)
+        await _store_with_generation(client, key, payload, MATCHER_STACK_STALE_SECONDS)
         await client.set(f"{key}:fresh", "1", ex=MATCHER_STACK_TTL_SECONDS)
     except Exception:
         logger.info("CTEM cases: matcher stack not cached", exc_info=True)
@@ -1089,16 +1139,9 @@ def opencti_read_key(stack_key: str) -> str:
     return stack_key.replace("ctem:cases:stack-software:", "ctem:cases:opencti-read:", 1)
 
 
-async def _cached_opencti_read(client: Any, key: str) -> OpenCtiRead | None:
+def _decode_opencti_read(raw: str) -> OpenCtiRead | None:
     from app.services.ctem_cases_view import _issue_from_json
 
-    try:
-        raw = await client.get(key)
-    except Exception:
-        logger.info("CTEM cases: OpenCTI read cache unreadable", exc_info=True)
-        return None
-    if raw is None:
-        return None
     try:
         value = json.loads(raw)
         if not isinstance(value, dict) or not isinstance(value.get("issues"), list):
@@ -1107,6 +1150,12 @@ async def _cached_opencti_read(client: Any, key: str) -> OpenCtiRead | None:
     except (TypeError, ValueError):
         return None
     return OpenCtiRead(issues, bool(value.get("complete")))
+
+
+async def _cached_opencti_read(client: Any, key: str) -> OpenCtiRead | None:
+    found = await _decoded(client, key, _decode_opencti_read, "OpenCTI read")
+    # A list of its own: a caller never changes the one this worker keeps.
+    return OpenCtiRead(list(found.issues), found.complete) if found is not None else None
 
 
 async def _store_opencti_read(
@@ -1124,7 +1173,7 @@ async def _store_opencti_read(
         payload = await asyncio.to_thread(
             lambda: json.dumps({"issues": [_issue_json(i) for i in found.issues], "complete": found.complete})
         )
-        await client.set(key, payload, ex=stale_seconds)
+        await _store_with_generation(client, key, payload, stale_seconds)
         await client.set(f"{key}:fresh", "1", ex=fresh_seconds)
     except Exception:
         logger.info("CTEM cases: source read not cached", exc_info=True)
