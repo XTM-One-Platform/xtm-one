@@ -507,12 +507,16 @@ async def apply(
 
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4466"
+UPGRADE_REPAIR_VERSION = "4442"
 #: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"
 #: Pages one organization's boot run walks at most (200 cases each); the rest waits for an admin call.
 UPGRADE_PAGES = 10
+#: #4442: batches of ``score_missing`` watchlist signals one organization's boot run decides again at most.
+SCORE_MISSING_PAGES = 10
+#: #4442: the signals one such batch decides again.
+SCORE_MISSING_BATCH = 200
 
 
 async def _upgrade_done() -> bool | None:
@@ -536,8 +540,40 @@ async def _mark_upgrade_done() -> None:
         logger.warning("CTEM vulnerability policy backfill: marker not written (%s)", format_exception_message(exc))
 
 
+async def _recheck_score_missing(organization_id: uuid.UUID, since: datetime) -> int:
+    """#4442: the ``score_missing`` signals of one organization decided again, batch by batch.
+
+    Each batch commits on its own; a batch that raises is logged and ends the organization's
+    walk (the next boot of a new repair version, or the gate's next sighting, takes the rest).
+    Answers the signals decided.
+    """
+    from app.core.database import async_session
+
+    decided = 0
+    for _ in range(SCORE_MISSING_PAGES):
+        try:
+            async with async_session() as db:
+                counts = await store.recheck_score_missing(
+                    db, organization_id=organization_id, since=since, batch=SCORE_MISSING_BATCH
+                )
+                await db.commit()
+        except Exception as exc:
+            logger.warning("CTEM #4442 score_missing recheck stopped: %s", format_exception_message(exc))
+            break
+        done = sum(count for state, count in counts.items() if state not in ("deferred", "failed"))
+        decided += done
+        if sum(counts.values()) < SCORE_MISSING_BATCH or not done:
+            break
+    return decided
+
+
 async def run_upgrade_repair() -> dict[str, int]:
     """#4444: apply the vulnerability policy to the open vulnerability cases once per repair version, at boot.
+
+    #4442: first, per organization, the ``code_flaw`` / ``new_vulnerability`` watchlist signals held
+    with no score read (``score_missing``) are decided again with the effective CVSS (v4, then v3,
+    then v2), at most :data:`SCORE_MISSING_PAGES` batches; then the open cases are re-decided, so a
+    case whose members were let through on "no score read" is weighed on its v4 score.
 
     One replica at a time (a session advisory lock); a run already recorded for
     :data:`UPGRADE_REPAIR_VERSION` is skipped. Each page commits on its own and publishes its case
@@ -553,7 +589,8 @@ async def run_upgrade_repair() -> dict[str, int]:
     from app.services import ctem_case_loop as loop
 
     names = ("cases_read", "re_decided", "close_proposed", "unchanged", "errors")
-    totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(names, 0)}
+    totals: dict[str, int] = {"organizations": 0, "score_missing_decided": 0, **dict.fromkeys(names, 0)}
+    since = datetime.now(UTC)
     try:
         if await _upgrade_done():
             return totals
@@ -566,6 +603,7 @@ async def run_upgrade_repair() -> dict[str, int]:
             try:
                 org_ids = list((await lock_db.execute(select(Organization.id))).scalars())
                 for org_id in org_ids:
+                    totals["score_missing_decided"] += await _recheck_score_missing(org_id, since)
                     cursor: str | None = None
                     for _ in range(UPGRADE_PAGES):
                         async with async_session() as db:

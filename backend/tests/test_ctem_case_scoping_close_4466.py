@@ -137,5 +137,6 @@ def test_the_opencti_fallback_reads_v4_then_v3_then_v2() -> None:
 
 
 def test_the_boot_pass_runs_again_for_this_rule() -> None:
-    assert backfill.UPGRADE_REPAIR_VERSION == "4466"
-    assert backfill.UPGRADE_MARKER_KEY.endswith(":4466")
+    # #4442 bumped the version again (score_missing signals decided again first); the pass reruns.
+    assert backfill.UPGRADE_REPAIR_VERSION not in ("4444", "4466")
+    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")

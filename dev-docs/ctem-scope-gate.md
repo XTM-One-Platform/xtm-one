@@ -127,6 +127,15 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `unchanged`, `errors` (a case that raises is rolled back alone) and
   `next_cursor`. It reads no OpenCTI software remotely beyond the prefetch and
   adds nothing to `new_signal_recheck`.
+  #4442: the boot run (repair version `4442`) first decides again, per
+  organization, the `code_flaw` / `new_vulnerability` watchlist signals held
+  with `score_missing` (`ctem_scope_gate_store.recheck_score_missing`, 10
+  batches of 200, oldest first, each signal in its own savepoint): before
+  #4442 the gate read OpenCTI's CVSS v3 only, so a CVE scored in v4 alone was
+  "no score read". They are now weighed on the effective CVSS (v4, then v3,
+  then v2); a signal still unscored keeps `score_missing`, one the gate confirms
+  waits for the case sweep. Then the open cases are re-decided as above. The
+  totals add `score_missing_decided`.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.
