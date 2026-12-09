@@ -504,6 +504,30 @@ _STIX_METADATA_PROPS: dict[str, Any] = {
 #: field is no input field of the type, its value goes in ``customFieldValues``.
 _CUSTOM_FIELD_PREFIX = "x_opencti_cf_"
 
+#: The generic field patch of a STIX domain object.
+_GENERIC_FIELD_PATCH = """
+mutation UpdateSDO($id: ID!, $input: [EditInput]!) {
+    stixDomainObjectEdit(id: $id) {
+        fieldPatch(input: $input) { id entity_type updated_at }
+    }
+}
+"""
+#: Types whose own patch mutation applies rules the generic one skips, as
+#: ``entity_type -> (result key, mutation)``. An indicator's
+#: (``indicatorEditField``) restarts its decay from the new score and moves
+#: ``valid_until``; patched generically, a raised score keeps the old decay
+#: base and the decay manager revokes the indicator again.
+_TYPED_FIELD_PATCH: dict[str, tuple[str, str]] = {
+    "Indicator": (
+        "indicatorFieldPatch",
+        """
+mutation IndicatorFieldPatch($id: ID!, $input: [EditInput!]!) {
+    indicatorFieldPatch(id: $id, input: $input) { id entity_type updated_at }
+}
+""",
+    ),
+}
+
 #: Input fields that choose WHICH object a creation writes rather than what it
 #: holds: ``update`` force-merges every matching existing entity (an
 #: irreversible merge, guarded in ``merge_opencti_entities``), and the STIX ids
@@ -2720,25 +2744,27 @@ def register_knowledge(
             "value": [_custom_field_edit_value(definition, values)],
         }, None
 
-    async def _stored_updated_at(client: Any, root: str, object_id: str) -> str | None:
-        """The object's ``updated_at`` before a field patch, None when it cannot be read.
+    async def _stored_state(client: Any, root: str, object_id: str) -> tuple[str | None, str | None]:
+        """The object's ``updated_at`` and ``entity_type`` before a field patch; None when unread.
 
         OpenCTI drops an edit input equal to the stored value and returns the
         element untouched (``rebuildAndMergeInputFromExistingData``), so an
         ``updated_at`` that did not move across the patch is a write that
-        changed nothing.
+        changed nothing. The type picks the type's own patch mutation when it
+        has one (``_TYPED_FIELD_PATCH``).
         """
         data, err = await _graphql(
             client,
             base_url,
             headers,
-            f"query StoredUpdatedAt($id: String!) {{ {root}(id: $id) {{ updated_at }} }}",
+            f"query StoredUpdatedAt($id: String!) {{ {root}(id: $id) {{ updated_at entity_type }} }}",
             {"id": object_id},
         )
         if err:
-            return None
-        stamp = (data.get(root) or {}).get("updated_at")
-        return str(stamp) if stamp else None
+            return None, None
+        row = data.get(root) or {}
+        stamp, entity_type = row.get("updated_at"), row.get("entity_type")
+        return (str(stamp) if stamp else None), (str(entity_type) if entity_type else None)
 
     def _patch_answer(key: str, target: str, before: str | None, result: dict[str, Any]) -> str:
         """``Updated`` for a write that moved ``updated_at``, ``No change`` for one OpenCTI skipped."""
@@ -2755,18 +2781,16 @@ def register_knowledge(
         value: str | list[str],
     ) -> str:
         """Update a field on a STIX domain object, a custom field (x_opencti_cf_...) included."""
-        query = """
-        mutation UpdateSDO($id: ID!, $input: [EditInput]!) {
-            stixDomainObjectEdit(id: $id) {
-                fieldPatch(input: $input) { id entity_type updated_at }
-            }
-        }
-        """
         edit, refused = await _field_edit("stixCoreObject", entity_id, key, value)
         if refused:
             return refused
         async with _client(headers, timeout=30) as client:
-            before = await _stored_updated_at(client, "stixCoreObject", entity_id)
+            before, entity_type = await _stored_state(client, "stixCoreObject", entity_id)
+            # A type with its own patch mutation applies the type's rules on an
+            # edit (an indicator's score restarts its decay); the generic SDO
+            # patch writes the field and skips them.
+            typed = _TYPED_FIELD_PATCH.get(entity_type or "")
+            query = typed[1] if typed else _GENERIC_FIELD_PATCH
             data, err = await _graphql(
                 client,
                 base_url,
@@ -2779,7 +2803,11 @@ def register_knowledge(
             )
         if err:
             return err
-        result = (data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {}
+        result = (
+            (data.get(typed[0]) or {})
+            if typed
+            else ((data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {})
+        )
         target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
         return _patch_answer(key, target, before, result)
 
@@ -2802,7 +2830,7 @@ def register_knowledge(
         if refused:
             return refused
         async with _client(headers, timeout=30) as client:
-            before = await _stored_updated_at(client, "stixCoreRelationship", relationship_id)
+            before, _ = await _stored_state(client, "stixCoreRelationship", relationship_id)
             data, err = await _graphql(
                 client,
                 base_url,
