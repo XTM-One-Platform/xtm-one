@@ -68,13 +68,26 @@ def decision_primary_assets(decision: Any) -> list[dict[str, str]]:
     return [{"name": n, "basis": b} for n, b in out.items()]
 
 
+def proven_hop(hop: Any) -> bool:
+    """Whether a chain hop proves its asset is exposed (#4420): a running version verified, or a
+    link a person or OpenCRQ recorded (``manual``, ``opencrq``, :data:`PROVEN_SOURCES`).
+
+    A ``rule`` link with no version verified (a name, a CPE or a family met in the inventory, a
+    hop recorded before ``version_verified`` existed) is a possible exposure: it stays in the
+    decision record as context and is never one of the case's assets.
+    """
+    return isinstance(hop, dict) and (
+        bool(hop.get("version_verified")) or str(hop.get("source") or "") in PROVEN_SOURCES
+    )
+
+
 def decision_assets(decision: Any) -> list[str]:
     """The inventory assets a gate decision matched, each name once, in order (#2635).
 
-    The assets the reconcile resolved the subject to (``reconcile.assets``), then the
-    assets of the chains that reached a primary asset (``reconcile.primary_assets``
-    and each scope source's kept ``chain``): the assets a case opened from the
-    signal is about, so the case counts them instead of an empty list.
+    The assets the reconcile resolved the subject to (``reconcile.assets``, the hosts the
+    evidence names), then the assets of the chains that reached a primary asset
+    (``reconcile.primary_assets`` and each scope source's kept ``chain``) whose hop proves
+    the exposure (:func:`proven_hop`): the assets a case opened from the signal is about.
     """
     if not isinstance(decision, dict):
         return []
@@ -91,19 +104,11 @@ def decision_assets(decision: Any) -> list[str]:
     for entry in sources:
         if isinstance(entry, dict) and isinstance(entry.get("chain"), list):
             hops += entry["chain"]
-    # #3198: a threat case's assets come from the hops that set its criticality; a name-only hop
-    # (no version verified, matched by a software name alone, #2780) stays a possible exposure in
-    # the record and is never one of the case's assets.
-    # #3949: a vulnerability case likewise: ``Python`` met inside ``python-hyper brotlicffi`` proves no exposure.
-    raw_inputs = decision.get("inputs")
-    name_proof_paths = ("relevant_threat", "new_vulnerability")
-    threat = isinstance(raw_inputs, dict) and raw_inputs.get("trigger_path") in name_proof_paths
-    names += [
-        hop.get("asset")
-        for hop in hops
-        if isinstance(hop, dict)
-        and not (threat and not hop.get("version_verified") and hop.get("reference") and hop.get("match") == "name")
-    ]
+    # #3198, #3949, #4420: on every trigger path, a rule-only hop with no version verified (a name
+    # match, ``Python`` met inside ``python-hyper brotlicffi``, an OpenAEV signal's group of
+    # workstations) is a possible exposure in the record, never one of the case's assets. Read at
+    # each view build, so the cases built before this change are cleaned with no backfill.
+    names += [hop.get("asset") for hop in hops if proven_hop(hop)]
     return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
 
 
