@@ -226,6 +226,9 @@ class _SyncDb:
 
     async def execute(self, stmt):
         rendered = str(stmt)
+        if "FROM agents" in rendered:
+            # The handovers judged again after the sync: no agent here.
+            return _Rows([])
         if "FROM group_members" in rendered:
             return _Rows(self.memberships)
         if "groups.auto_join IS true" in rendered:
@@ -327,7 +330,10 @@ class _ScriptedDb:
         self.added: list = []
         self.deleted: list = []
 
-    async def execute(self, _stmt):
+    async def execute(self, stmt):
+        if "FROM agents" in str(stmt):
+            # The handovers judged again after the merge: no agent here.
+            return _Rows([])
         return _Rows(self._answers.pop(0))
 
     def add(self, obj):
@@ -402,6 +408,10 @@ class _Result:
     def all(self):
         # No group has auto join on in this fake (#1901).
         return []
+
+    def scalars(self):
+        # The handovers judged again at sign-in: no agent here.
+        return self
 
 
 class _AcsDb:
