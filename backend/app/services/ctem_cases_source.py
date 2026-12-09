@@ -1109,18 +1109,66 @@ async def _cached_opencti_read(client: Any, key: str) -> OpenCtiRead | None:
     return OpenCtiRead(issues, bool(value.get("complete")))
 
 
-async def _store_opencti_read(client: Any, key: str, found: OpenCtiRead) -> None:
-    """Keep a read: served for :data:`OPENCTI_READ_STALE_SECONDS`, fresh for the TTL (#4152)."""
+async def _store_opencti_read(
+    client: Any,
+    key: str,
+    found: OpenCtiRead,
+    *,
+    fresh_seconds: int = OPENCTI_READ_TTL_SECONDS,
+    stale_seconds: int = OPENCTI_READ_STALE_SECONDS,
+) -> None:
+    """Keep a read: served for *stale_seconds*, fresh for *fresh_seconds* (#4152)."""
     from app.services.ctem_cases_view import _issue_json
 
     try:
         payload = await asyncio.to_thread(
             lambda: json.dumps({"issues": [_issue_json(i) for i in found.issues], "complete": found.complete})
         )
-        await client.set(key, payload, ex=OPENCTI_READ_STALE_SECONDS)
-        await client.set(f"{key}:fresh", "1", ex=OPENCTI_READ_TTL_SECONDS)
+        await client.set(key, payload, ex=stale_seconds)
+        await client.set(f"{key}:fresh", "1", ex=fresh_seconds)
     except Exception:
-        logger.info("CTEM cases: OpenCTI read not cached", exc_info=True)
+        logger.info("CTEM cases: source read not cached", exc_info=True)
+
+
+def _refresh_read_later(
+    client: Any,
+    key: str,
+    refreshes: dict[str, asyncio.Task[None]],
+    lock_seconds: int,
+    read: Callable[[], Awaitable[OpenCtiRead | None]],
+    store_read: Callable[[OpenCtiRead], Awaitable[None]],
+) -> asyncio.Task[None]:
+    """Run *read* again in the background, once per *key* on this worker (*refreshes*) and once across
+    pods (``SET NX`` for *lock_seconds*), the stale read answering meanwhile (#4152). A failed read is
+    never stored: the stale one keeps answering until it expires."""
+    running = refreshes.get(key)
+    if running is not None:
+        return running
+
+    async def refresh() -> None:
+        lock_key = f"{key}:lock"
+        try:
+            owner = bool(await client.set(lock_key, "1", ex=lock_seconds, nx=True))
+        except Exception:
+            return
+        if not owner:
+            return  # another pod reads it: its answer replaces the stale one
+        try:
+            found = await read()
+            if found is not None:
+                await store_read(found)
+        except Exception:
+            logger.info("CTEM cases: source read refresh failed", exc_info=True)
+        finally:
+            try:
+                await client.delete(lock_key)
+            except Exception:
+                logger.info("CTEM cases: source read lock not released", exc_info=True)
+
+    task = asyncio.create_task(refresh(), name=f"ctem-source-read-refresh:{key}")
+    refreshes[key] = task
+    task.add_done_callback(lambda _t: refreshes.pop(key, None))
+    return task
 
 
 def _refresh_opencti_read_later(
@@ -1131,38 +1179,20 @@ def _refresh_opencti_read_later(
     stack: list[dict[str, Any]],
     stack_key: str,
 ) -> asyncio.Task[None]:
-    """Read the OpenCTI issues of *key* again in the background with the viewer's *headers*, once per
-    key on this worker and once across pods (``SET NX``), the stale read answering meanwhile (#4152).
-    A failed read is never stored: the stale one keeps answering until it expires."""
-    running = _OPENCTI_READ_REFRESHES.get(key)
-    if running is not None:
-        return running
+    """Read the OpenCTI issues of *key* again in the background with the viewer's *headers* (#4152)."""
 
-    async def refresh() -> None:
-        lock_key = f"{key}:lock"
-        try:
-            owner = bool(await client.set(lock_key, "1", ex=_OPENCTI_READ_LOCK_SECONDS, nx=True))
-        except Exception:
-            return
-        if not owner:
-            return  # another pod reads it: its answer replaces the stale one
-        try:
-            async with httpx.AsyncClient(timeout=30) as http:
-                found = await _read_opencti_live(http, base_url, headers, stack, stack_key)
-            if found is not None:
-                await _store_opencti_read(client, key, found)
-        except Exception:
-            logger.info("CTEM cases: OpenCTI read refresh failed", exc_info=True)
-        finally:
-            try:
-                await client.delete(lock_key)
-            except Exception:
-                logger.info("CTEM cases: OpenCTI read lock not released", exc_info=True)
+    async def read() -> OpenCtiRead | None:
+        async with httpx.AsyncClient(timeout=30) as http:
+            return await _read_opencti_live(http, base_url, headers, stack, stack_key)
 
-    task = asyncio.create_task(refresh(), name=f"ctem-opencti-read-refresh:{key}")
-    _OPENCTI_READ_REFRESHES[key] = task
-    task.add_done_callback(lambda _t: _OPENCTI_READ_REFRESHES.pop(key, None))
-    return task
+    return _refresh_read_later(
+        client,
+        key,
+        _OPENCTI_READ_REFRESHES,
+        _OPENCTI_READ_LOCK_SECONDS,
+        read,
+        lambda found: _store_opencti_read(client, key, found),
+    )
 
 
 async def _read_opencti(
@@ -1494,6 +1524,79 @@ async def _read_openaev(
     return openaev_issues([f for f in findings[:AEV_FINDING_CAP] if _seen_since(f, since_at)])
 
 
+#: Seconds a viewer's OpenAEV findings read is fresh, then served stale while the next one is read in
+#: the background with the viewer's own headers (#4152): with OpenCTI served from its cache, this search
+#: (0.6 to 2.7 s on ctem.one) was the products step of a case view. The window is 90 days wide, so a
+#: finding seen in the last minutes reaches the viewer at the read after the refresh.
+OPENAEV_READ_TTL_SECONDS = OPENCTI_READ_TTL_SECONDS
+OPENAEV_READ_STALE_SECONDS = OPENCTI_READ_STALE_SECONDS
+#: The background refresh of each stale OpenAEV read key on this worker (#4152), one at a time.
+_OPENAEV_READ_REFRESHES: dict[str, asyncio.Task[None]] = {}
+
+
+def openaev_read_key(user_id: str, base_url: str) -> str:
+    """The cache key of *user_id*'s OpenAEV findings read on *base_url* (pure, #4152): per viewer,
+    since OpenAEV answers each user the findings their grants reach."""
+    url = hashlib.sha256(base_url.encode()).hexdigest()[:16]
+    return f"ctem:cases:openaev-read:v1:{user_id}:{url}"
+
+
+async def _read_openaev_served(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], now: datetime
+) -> list[rules.SourceIssue] | None:
+    """The open OpenAEV findings of :func:`_read_openaev`, within a viewer's source read served from
+    that viewer's last one, fresh then stale while refreshed (#4152). Outside one, or without Redis,
+    OpenAEV is asked every time; a failed read is never cached."""
+    viewer = _stack_viewer.get()
+    redis = await _stack_redis() if viewer else None
+    if not viewer or redis is None:
+        return await _read_openaev(client, base_url, headers, now)
+    started = time.perf_counter()
+    key = openaev_read_key(viewer, base_url)
+    cached = await _cached_opencti_read(redis, key)
+    if cached is not None:
+        how = "cached"
+        if not await _stack_is_fresh(redis, key):
+            how = "stale"
+
+            async def read() -> OpenCtiRead | None:
+                async with httpx.AsyncClient(timeout=30) as http:
+                    found = await _read_openaev(http, base_url, headers, datetime.now(UTC))
+                return None if found is None else OpenCtiRead(found)
+
+            _refresh_read_later(
+                redis,
+                key,
+                _OPENAEV_READ_REFRESHES,
+                _OPENCTI_READ_LOCK_SECONDS,
+                read,
+                lambda found: _store_opencti_read(
+                    redis,
+                    key,
+                    found,
+                    fresh_seconds=OPENAEV_READ_TTL_SECONDS,
+                    stale_seconds=OPENAEV_READ_STALE_SECONDS,
+                ),
+            )
+        logger.info(
+            "CTEM cases: OpenAEV read of %d findings served %s in %.0f ms",
+            len(cached.issues),
+            how,
+            (time.perf_counter() - started) * 1000,
+        )
+        return list(cached.issues)
+    found = await _read_openaev(client, base_url, headers, now)
+    if found is not None:
+        await _store_opencti_read(
+            redis,
+            key,
+            OpenCtiRead(found),
+            fresh_seconds=OPENAEV_READ_TTL_SECONDS,
+            stale_seconds=OPENAEV_READ_STALE_SECONDS,
+        )
+    return found
+
+
 def _seen_since(raw: dict[str, Any], since: datetime) -> bool:
     """Whether a search row was detected in the window (OpenAEV #9846).
 
@@ -1705,7 +1808,7 @@ async def read_open_issues(
         if aev:
             aev_url, aev_headers = aev
             reads["openaev"] = _read_product(
-                user_id, "openaev", lambda client: _read_openaev(client, aev_url, aev_headers, now)
+                user_id, "openaev", lambda client: _read_openaev_served(client, aev_url, aev_headers, now)
             )
         await release_before_network(db)
         lap("release")
