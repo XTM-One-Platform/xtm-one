@@ -1675,6 +1675,15 @@ export interface ProviderCatalogItem {
   registration_editable_extra_fields?: string[] | null;
 }
 
+/** The license that keeps SSO and SCIM on ends soon (`GET /settings/sso/license-notice`, admin only). */
+export interface SSOLicenseNotice {
+  ends_at: string;
+  /** A provider is on, or password sign-in is off: sign-in changes on that date. */
+  sso: boolean;
+  /** A SCIM token is not revoked: provisioning keeps only deprovisioning. */
+  scim: boolean;
+}
+
 // SSO Configuration (admin-managed)
 export interface SSOConfig {
   oidc_enabled: boolean;
@@ -1708,6 +1717,8 @@ export interface SSOConfig {
   /** `allowed_domains` as self-registration and SSO account creation read it: lower-cased, blanks dropped.
    *  Optional for backward-compatibility with older backend payloads; read a missing value as empty. */
   allowed_domain_list?: string[];
+  /** What sign-in applies, which without a license differs from what is stored. Unset before a first save. */
+  in_force?: { oidc_enabled: boolean; saml_enabled: boolean; local_auth_enabled: boolean; registration_enabled: boolean } | null;
 }
 
 export interface SSOOIDCTestResult {
@@ -5791,9 +5802,7 @@ export type CtemWidgetId =
   | "stats_coverage"
   | "fleets_row"
   | "prioritization_funnel"
-  | "cases"
-  | "exposure_funnel"
-  | "number_tiles";
+  | "cases";
 
 /** Where a widget sits on a dashboard grid, in grid units
  *  (`components/dashboard-grid`). */
@@ -8813,6 +8822,23 @@ export interface EvaluationRun {
   // The launch that created the run; null on a run stored before
   // launches were recorded, listed by the minute it was created instead.
   launch_id?: string | null;
+}
+
+/** One launch of an evaluation and its runs, newest first (`GET /evaluations/{id}/launches`). */
+interface EvaluationLaunch {
+  /** The backend's `launch_key`: `launch:`, `comparison:` or `minute:` (runs stored before launches). */
+  key: string;
+  /** Newest first; past the server's bound per launch, only the newest. */
+  runs: EvaluationRun[];
+  /** Every run of the launch: more than `runs` holds when the launch is past the bound. */
+  run_count: number;
+}
+
+/** A page of the Activity tab's launches, newest first by their latest run. */
+export interface EvaluationLaunchPage {
+  launches: EvaluationLaunch[];
+  /** The evaluation's launches, every page together. */
+  total: number;
 }
 
 /** One step of the legacy per-result execution timeline (`execution_details.traces`). */
@@ -17993,4 +18019,15 @@ export interface OwnerTransferResult {
   owner_name: string | null;
   transferred: boolean;
   keep_access: boolean;
+}
+
+/** `GET /login-history`: the signed-in person's own last successful sign-ins. */
+export interface LoginHistory {
+  /** Number shown platform-wide; 0 = the history is hidden. */
+  limit: number;
+  entries: { id: string; signed_in_at: string; method: "local" | "oidc" | "saml" | "desktop" | "mcp_oauth" }[];
+}
+
+export interface LoginHistorySettings {
+  count: number;
 }
