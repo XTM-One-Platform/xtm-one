@@ -1284,6 +1284,9 @@ async def _prepare_rows(
     """:func:`prepare_cve_reads` under its read deadline."""
     _forget_failures(db)
     release = release and not _in_savepoint(db)
+    # #4409 fourth reopen: the CVE software and scores of every row in a few round trips first, so the
+    # per-row reads below are cache hits instead of one OpenCTI credential lookup and 2-4 calls per row.
+    await _prefetch_cves_bulk(db, rows, profiles=profiles, release=release, deadline=deadline, states=states)
     for index, row in enumerate(rows):
         # #4409: the deadline is read before every row; only the first row is read whatever the clock
         # (#3044), so a pass always decides something.
@@ -1325,6 +1328,83 @@ async def _prepare_rows(
             # the deadline refused as failed. Its reads that answered stay in the kept cache for the next pass.
             return index
     return len(rows)
+
+
+#: #4409 fourth reopen: the share of the prefetch window the bulk CVE read may take; the rest is the rows' own work.
+BULK_READ_SHARE = 0.5
+
+
+async def _prefetch_cves_bulk(
+    db: AsyncSession,
+    rows: list[CtemSignal],
+    *,
+    profiles: dict[uuid.UUID, Any] | None,
+    release: bool,
+    deadline: float | None,
+    states: tuple[str, ...],
+) -> int:
+    """#4409 fourth reopen: the CVE software and scores of *rows*, read for all of them at once; never raises.
+
+    One prefetch read 2 to 4 OpenCTI calls per row, each with its own credential lookup, so a 15 s window
+    prepared one row. Here the CVEs of every row not yet cached are read per reader in round trips of
+    ``ctem_cve_software.BULK_CVES`` CVEs (a bounded concurrent pool), within :data:`BULK_READ_SHARE` of
+    the window, and each row's answer lands under the very key :func:`_with_cve_software` and
+    :func:`_with_cve_scores` read (shared across the passes of a bulk caller, :func:`shared_reads`).
+    A CVE OpenCTI did not answer is left uncached: its row reads it one by one, as before. Answers the
+    number of row keys seeded.
+    """
+    from app.services import ctem_cve_software
+
+    try:
+        async with db.begin_nested():
+            fallback = await _session_cached(db, ("fallback_reader",), lambda: default_scenario_reader(db))
+        wanted: dict[Any, set[str]] = {}
+        keys: list[tuple[str, Any, tuple[str, ...]]] = []
+        for row in rows:
+            if row.state not in states:
+                continue
+            facts = facts_of(row)
+            if not isinstance(facts, gate.SignalFacts):
+                continue
+            reader = scenario_reader(row, fallback)
+            cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+            if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
+                keys.append(("cve_software", reader, tuple(cves)))
+            profile = (profiles or {}).get(row.organization_id)
+            scored = _needs_scores(profile, facts) if profile is not None else []
+            if scored and _session_hit(db, ("cve_scores", reader, tuple(scored))) is None:
+                keys.append(("cve_scores", reader, tuple(scored)))
+        for _kind, reader, cves in keys:
+            wanted.setdefault(reader, set()).update(c.strip().upper() for c in cves[: ctem_cve_software.MAX_CVES])
+        if not wanted:
+            return 0
+        bound = deadline
+        if deadline is not None:
+            bound = time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
+        found: dict[Any, dict[str, tuple[list[str], list[dict[str, Any]]]]] = {}
+        with ctem_cve_software.read_deadline(bound):
+            for reader, cves in wanted.items():
+                answer, _how = await ctem_cve_software.cves_bulk(db, reader, sorted(cves), release=release)
+                found[reader] = answer
+        seeded = 0
+        for kind, reader, cves in dict.fromkeys(keys):
+            known = found.get(reader) or {}
+            parts = [known.get(c.strip().upper()) for c in cves[: ctem_cve_software.MAX_CVES]]
+            if any(part is None for part in parts):
+                continue
+            if kind == "cve_software":
+                names: list[str] = []
+                for software, _nodes in parts:  # type: ignore[misc]
+                    names += [name for name in software if name not in names]
+                _session_put(db, (kind, reader, cves), (tuple(names), gate.LOOKUP_READ))
+            else:
+                nodes = [node for _software, part in parts for node in part]  # type: ignore[misc]
+                _session_put(db, (kind, reader, cves), (ctem_cve_software.highest_scores(nodes), gate.LOOKUP_READ))
+            seeded += 1
+        return seeded
+    except Exception:
+        logger.warning("CTEM scope gate: bulk CVE prefetch not taken", exc_info=True)
+        return 0
 
 
 def dismissed(row: CtemSignal) -> bool:
