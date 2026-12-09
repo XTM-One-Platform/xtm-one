@@ -70,6 +70,9 @@ _DRAFT_REQUIRED_TOOLS: set[str] = {
     "add_opencti_to_container",
     "remove_opencti_from_container",
     "promote_opencti_observable",
+    # One background task for many objects (background_tasks.py, #4531):
+    # OpenCTI records the request's draft on the task and applies it there.
+    "create_opencti_background_task",
 }
 
 _DRAFT_REQUIRED_MSG = (
