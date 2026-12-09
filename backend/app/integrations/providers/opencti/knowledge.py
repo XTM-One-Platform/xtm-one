@@ -212,6 +212,89 @@ _SCO_ORDERING_ALIASES: dict[str, str] = {
     "created": "created_at",
     "modified": "updated_at",
 }
+# The keys of OpenCTI's ``StixCoreRelationshipsOrdering`` enum (#4532).
+_REL_ORDERINGS: tuple[str, ...] = (
+    "entity_type",
+    "relationship_type",
+    "confidence",
+    "start_time",
+    "stop_time",
+    "created",
+    "modified",
+    "created_at",
+    "updated_at",
+    "objectMarking",
+    "objectLabel",
+    "killChainPhase",
+    "toName",
+    "toValidFrom",
+    "toValidUntil",
+    "toObservableValue",
+    "toPatternType",
+    "x_opencti_workflow_id",
+    "createdBy",
+    "creator",
+    "_score",
+)
+_REL_ORDERING_ALIASES: dict[str, str] = {
+    **_ORDERING_ALIASES_COMMON,
+    "type": "relationship_type",
+    "label": "objectLabel",
+    "start": "start_time",
+    "stop": "stop_time",
+    "target": "toName",
+}
+
+#: Relationship types, lower case (#4532). ``stixDomainObjects`` ignores a
+#: type that is no domain object and answers every domain object instead, so
+#: ``list_opencti_entities`` refuses these and names the relationship tool.
+_RELATIONSHIP_TYPE_NAMES: frozenset[str] = frozenset(
+    {
+        "relationship", "stix-relationship", "stix-core-relationship", "stix-sighting-relationship",
+        "stix-ref-relationship", "sighting", "targets", "uses", "located-at", "related-to",
+        "technology-from", "technology-to", "technology", "transferred-to", "demonstrates", "mitigates",
+        "impersonates", "indicates", "comes-after", "attributed-to", "variant-of", "part-of",
+        "employed-by", "resides-in", "citizen-of", "national-of", "drops", "delivers", "compromises",
+        "belongs-to", "based-on", "communicates-with", "amplifies", "analyses-of", "authored-by",
+        "beacons-to", "characterizes", "consists-of", "interpreted-by", "controls", "cooperates-with",
+        "derived-from", "downloads", "has", "owns", "hosts", "publishes", "duplicate-of", "contains",
+        "exfiltrates-to", "exploits", "investigates", "originates-from", "participates-in", "detects",
+        "remediates", "resolves-to", "revoked-by", "subnarrative-of", "subtechnique-of", "known-as",
+        "reports-to", "supports", "has-covered",
+    }
+)  # fmt: skip
+
+
+def _relationship_type_refusal(types: Any) -> str | None:
+    """The error of a relationship type given to ``list_opencti_entities``, ``None`` otherwise."""
+    wanted = [types] if isinstance(types, str) else list(types or [])
+    found = [str(t).strip() for t in wanted if str(t).strip().lower() in _RELATIONSHIP_TYPE_NAMES]
+    if not found:
+        return None
+    return (
+        f"Error: {', '.join(found)} is a relationship type, not a domain object type: "
+        "list_opencti_entities lists domain objects only. List or count relationships with "
+        "list_opencti_relationships (relationship_types, filters, count_only; entity_id optional)."
+    )
+
+
+def _relationship_record(node: dict[str, Any]) -> dict[str, Any]:
+    """One relationship as a flat record for ``structured`` and ``to_workset`` splits."""
+    ends = {side: node.get(side) or {} for side in ("from", "to")}
+    creators = ", ".join(str(c.get("name")) for c in node.get("creators") or [] if c and c.get("name"))
+    return {
+        "id": node.get("id"),
+        "relationship_type": node.get("relationship_type"),
+        "from_id": ends["from"].get("id"),
+        "from_type": ends["from"].get("entity_type"),
+        "to_id": ends["to"].get("id"),
+        "to_type": ends["to"].get("entity_type"),
+        "start_time": node.get("start_time"),
+        "stop_time": node.get("stop_time"),
+        "confidence": node.get("confidence"),
+        "created_at": node.get("created_at"),
+        "creator": creators or None,
+    }
 
 
 def _default_ordering(search: str | None) -> str:
@@ -2207,6 +2290,8 @@ def register_knowledge(
         an assignment's gate check and for a ``to_workset`` JSON split, one
         workset item per object.
         """
+        if (refused := _relationship_type_refusal(types)) is not None:
+            return refused
         if (routed := await _label_type_route(types, search, limit)) is not None:
             return routed
         order_by, order_err = _resolve_ordering(
@@ -2344,55 +2429,105 @@ def register_knowledge(
     # ── 6. List STIX core relationships ───────────────────────────────
 
     async def list_opencti_relationships(
-        entity_id: str,
+        entity_id: str = "",
         relationship_type: str = "",
         from_types: list[str] | None = None,
         to_types: list[str] | None = None,
         limit: int = 20,
-    ) -> str:
-        """List relationships of a specific entity."""
+        relationship_types: list[str] | None = None,
+        filters: str = "",
+        order_by: str = "",
+        order_mode: str = "desc",
+        after: str = "",
+        count_only: bool = False,
+    ) -> str | ToolResult:
+        """List or count STIX core relationships, of one entity or platform-wide (#4532).
+
+        Without ``entity_id`` the call reads the whole platform, narrowed by
+        ``filters`` (an OpenCTI FilterGroup), types and ends. ``count_only``
+        answers ``pageInfo.globalCount`` alone; otherwise one page of
+        relationships with the end cursor to pass as ``after``, and one flat
+        record per relationship in ``structured``.
+        """
+        order_by, order_err = _resolve_ordering(
+            order_by or "created_at", _REL_ORDERINGS, _REL_ORDERING_ALIASES, "StixCoreRelationshipsOrdering"
+        )
+        if order_err:
+            return order_err
+        mode = (order_mode or "desc").strip().lower()
+        if mode not in ("asc", "desc"):
+            return f"Error: order_mode '{order_mode}' must be asc or desc."
+        selection = (
+            "pageInfo { globalCount }"
+            if count_only
+            else "edges { node {" + _RELATIONSHIP_FIELDS + " creators { id name } } } "
+            "pageInfo { endCursor hasNextPage globalCount }"
+        )
         query = (
             "query ListRels($fromOrToId: [String], "
             "$relationship_type: [String], $fromTypes: [String], "
-            "$toTypes: [String], $first: Int, "
+            "$toTypes: [String], $first: Int, $after: ID, $filters: FilterGroup, "
             "$orderBy: StixCoreRelationshipsOrdering, $orderMode: OrderingMode) {"
             "  stixCoreRelationships(fromOrToId: $fromOrToId, "
             "    relationship_type: $relationship_type, fromTypes: $fromTypes, "
-            "    toTypes: $toTypes, first: $first, "
+            "    toTypes: $toTypes, first: $first, after: $after, filters: $filters, "
             "    orderBy: $orderBy, orderMode: $orderMode) {"
-            "    edges { node {" + _RELATIONSHIP_FIELDS + "} }"
-            "    pageInfo { globalCount }"
+            "    " + selection + ""
             "  }"
             "}"
         )
         variables: dict[str, Any] = {
-            "fromOrToId": [entity_id],
-            "first": min(limit, 50),
-            "orderBy": "created_at",
-            "orderMode": "desc",
+            "first": 1 if count_only else max(1, min(limit, 50)),
+            "orderBy": order_by,
+            "orderMode": mode,
         }
-        if relationship_type:
-            variables["relationship_type"] = [relationship_type]
+        if entity_id:
+            variables["fromOrToId"] = [entity_id]
+        rel_types = [t for t in [relationship_type, *(relationship_types or [])] if t and str(t).strip()]
+        if rel_types:
+            variables["relationship_type"] = list(dict.fromkeys(rel_types))
         if from_types:
             variables["fromTypes"] = from_types
         if to_types:
             variables["toTypes"] = to_types
+        if after and not count_only:
+            variables["after"] = after
+        if filters:
+            try:
+                parsed = json.loads(filters)
+            except json.JSONDecodeError:
+                return "Error: 'filters' must be a valid JSON string (OpenCTI FilterGroup format)."
+            if not isinstance(parsed, dict):
+                return "Error: 'filters' must be an OpenCTI FilterGroup object (mode, filters, filterGroups)."
+            variables["filters"] = parsed
         async with _client(headers, timeout=30) as client:
             data, err = await _graphql(client, base_url, headers, query, variables)
         if err:
-            return err
+            return await _filter_key_hint(err, base_url, headers) if filters else err
+        connection = (data or {}).get("stixCoreRelationships") or {}
+        page_info = connection.get("pageInfo") or {}
+        scope = f" of entity '{entity_id}'" if entity_id else ""
+        if count_only:
+            total = int(page_info.get("globalCount") or 0)
+            text = f"{total} relationship(s){scope} match."
+            return ToolResult(tool_call_id="", content=text, structured={"count": total})
         nodes = _edges(data, "stixCoreRelationships")
-        total = (
-            data.get("stixCoreRelationships", {})
-            .get("pageInfo", {})
-            .get("globalCount", len(nodes))
-        )
-        return format_entity_list(
+        total = page_info.get("globalCount", len(nodes))
+        empty = f"No relationships found for entity '{entity_id}'." if entity_id else "No relationships found."
+        text = format_entity_list(
             nodes,
             partial(_format_relationship, base_url=base_url),
             noun="relationship",
             total=total,
-            empty_msg=f"No relationships found for entity '{entity_id}'.",
+            empty_msg=empty,
+        )
+        cursor = page_info.get("endCursor") if page_info.get("hasNextPage") else None
+        if cursor:
+            text = f"{text}\nNext page: call again with after='{cursor}'."
+        return ToolResult(
+            tool_call_id="",
+            content=text,
+            structured=[_relationship_record(node) for node in nodes],
         )
 
     # ── 7. Create STIX core relationship ──────────────────────────────
@@ -7597,18 +7732,16 @@ def register_knowledge(
         ToolDefinition(
             name="list_opencti_relationships",
             description=(
-                "List STIX core relationships of a specific entity. Shows what the entity "
-                "is related to (e.g. 'indicates', 'uses', 'targets', 'attributed-to', "
-                "'related-to', 'mitigates', 'delivers', 'exploits'). "
-                "Returns source and target entity names, relationship type, and confidence."
-                + _RELATIONSHIP_LISTING_CUT_NOTE
+                "List or count STIX core relationships, of one entity or platform-wide by filters "
+                "(e.g. 'indicates', 'uses', 'targets'). Returns source and target, type, confidence; "
+                "pages with 'after'." + _RELATIONSHIP_LISTING_CUT_NOTE
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "entity_id": {
                         "type": "string",
-                        "description": "The entity's OpenCTI ID",
+                        "description": "An entity's OpenCTI ID (optional): its relationships only",
                     },
                     "relationship_type": {
                         "type": "string",
@@ -7631,8 +7764,32 @@ def register_knowledge(
                         "description": "Filter target entity types (optional)",
                     },
                     "limit": {"type": "integer", "default": 20},
+                    "relationship_types": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Several relationship types (optional)",
+                    },
+                    "filters": {
+                        "type": "string",
+                        "description": (
+                            "OpenCTI FilterGroup as JSON string (optional), e.g. on creator_id, start_time; "
+                            "rejected keys are named in the error"
+                        ),
+                        "default": "",
+                    },
+                    "order_by": {
+                        "type": "string",
+                        "description": "A StixCoreRelationshipsOrdering key (default created_at)",
+                    },
+                    "order_mode": {"type": "string", "enum": ["asc", "desc"], "default": "desc"},
+                    "after": {"type": "string", "description": "Cursor of the next page", "default": ""},
+                    "count_only": {
+                        "type": "boolean",
+                        "description": "Answer the total only, no relationships",
+                        "default": False,
+                    },
                 },
-                "required": ["entity_id"],
+                "required": [],
             },
             source="integration:opencti",
             priority=1,
