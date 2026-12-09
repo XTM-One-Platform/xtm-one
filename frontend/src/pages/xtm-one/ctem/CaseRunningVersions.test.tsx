@@ -383,13 +383,33 @@ describe("CaseRunningVersions with vulnerable ranges (#4360)", () => {
     expect(within(against).queryByText(/11\.0\.10 or later/)).toBeNull();
   });
 
-  it("names the fix of a passed range and leaves a not affected row empty (UX r1 B1 on #4372)", () => {
+  it("names no per-row fix past a range and leaves a not affected row empty (#4441, was UX r1 B1 on #4372)", () => {
     draw({ productLabel: "next", fixedVersion: "11.0.10", versions: WITH_RANGES });
     const rows = screen.getAllByTestId("ctem-case-running-version-row");
     const past = rows.find((r) => r.textContent?.includes("10.2.8"))!;
-    expect(past).toHaveTextContent("10.2.7");
+    expect(past).not.toHaveTextContent("10.2.7");
+    expect(past).not.toHaveTextContent("Not known");
     const outside = rows.find((r) => r.textContent?.includes("3.1.5"))!;
     expect(outside).not.toHaveTextContent("Not known");
+  });
+
+  it("states the upgrade target once and names no fix on a row past it (#4441)", () => {
+    const withTarget: CtemCaseRunningVersions = {
+      ...WITH_RANGES,
+      upgrade_target: "12.0.2",
+      versions: [
+        { version: "10.11.0", asset_count: 1, sources: ["github"], status: "below_fixed", fixed_version: "12.0.2", advisories: ["CVE-2026-0001", "GHSA-bbbb-bbbb-bbbb"], manifests: [{ manifest_path: "yarn.lock", scope: "runtime" }] },
+        { version: "13.2.3", asset_count: 1, sources: ["github"], status: "fixed", fixed_version: "12.0.2", manifests: [{ manifest_path: "yarn.lock", scope: "runtime" }] },
+      ],
+    };
+    draw({ productLabel: "pkg", fixedVersion: "12.0.2", versions: withTarget });
+    expect(screen.getByTestId("ctem-case-upgrade-target").textContent).toBe("Upgrade target: 12.0.2");
+    const rows = screen.getAllByTestId("ctem-case-running-version-row");
+    const past = rows.find((r) => r.textContent?.includes("13.2.3"))!;
+    expect(past).not.toHaveTextContent("12.0.2");
+    expect(within(past).getByTestId("ctem-case-version-manifest")).toHaveTextContent("yarn.lock (runtime)");
+    const below = rows.find((r) => r.textContent?.includes("10.11.0"))!;
+    expect(within(below).getByTestId("ctem-case-version-status").getAttribute("data-advisories")).toBe("CVE-2026-0001 GHSA-bbbb-bbbb-bbbb");
   });
 
   it("draws one manifest on one line with +N for the others (UX r1 B3 on #4372)", () => {

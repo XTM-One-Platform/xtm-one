@@ -23762,5 +23762,7 @@
   "Delete document (its content can never be embedded)": "Delete document (its content can never be embedded)",
   "Delete this document?": "Delete this document?",
   "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.",
-  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list."
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.",
+  "Upgrade target: {version}": "Upgrade target: {version}",
+  "Advisories: {list}": "Advisories: {list}"
 }

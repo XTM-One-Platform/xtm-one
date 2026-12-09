@@ -91,12 +91,21 @@ def test_only_versions_inside_a_range_are_below_the_fix() -> None:
     assert rows["11.0.10"]["status"] == "fixed"
     assert rows["10.2.6"]["manifests"] == [{"manifest_path": "apps/web/yarn.lock", "scope": "runtime"}]
     assert rows["11.0.8"]["manifests"] == [{"manifest_path": "apps/docs/package-lock.json", "scope": "development"}]
-    assert "manifests" not in rows["3.1.5"]
+    # #4441: a row outside every range still names where the dependency is declared.
+    assert rows["3.1.5"]["manifests"] == [
+        {"manifest_path": "apps/web/yarn.lock", "scope": "runtime"},
+        {"manifest_path": "apps/docs/package-lock.json", "scope": "development"},
+    ]
+    assert rows["11.0.10"]["manifests"] == rows["3.1.5"]["manifests"]
     assert len(answer["fixed_ranges"]) == 2
 
 
-def test_a_version_past_a_range_names_that_range_fix() -> None:
-    """UX r1 B1 on #4372: 10.2.8 is past the 10.x range and names 10.2.7, never "Not known"."""
+def test_a_version_past_a_range_below_the_target_is_not_affected() -> None:
+    """#4441 (was UX r1 B1 on #4372): 10.2.8 is past the 10.x range but below the target 11.0.10.
+
+    It is outside every range, so not affected, and names no fix of its own: a per-row 10.2.7 beside
+    "Fixed or later" contradicted the case's target. 11.0.10, on the target, is fixed.
+    """
     answer = versions.running_versions(
         _rows("3.1.5", "10.2.8", "11.0.10"),
         product_label="next",
@@ -105,8 +114,9 @@ def test_a_version_past_a_range_names_that_range_fix() -> None:
     )
     assert answer is not None
     rows = _by_version(answer)
-    assert rows["10.2.8"]["status"] == "fixed" and rows["10.2.8"]["fixed_version"] == "10.2.7"
-    assert rows["11.0.10"]["status"] == "fixed" and rows["11.0.10"]["fixed_version"] == "11.0.10"
+    assert rows["10.2.8"]["status"] == versions.NOT_AFFECTED and "fixed_version" not in rows["10.2.8"]
+    assert rows["11.0.10"]["status"] == "fixed" and "fixed_version" not in rows["11.0.10"]
+    assert answer["upgrade_target"] == "11.0.10"
     assert rows["3.1.5"]["status"] == versions.NOT_AFFECTED and "fixed_version" not in rows["3.1.5"]
 
 
@@ -195,7 +205,7 @@ def test_affected_assets_card_reads_the_same_ranges_as_running_versions() -> Non
         rows, product_label="next", fixed_version="11.0.10", fixed_ranges=versions.signal_fix_ranges(EVIDENCES)
     )
     assert {name: entry["status"] for name, entry in by_asset.items()} == {
-        "vpn-gw-01": "fixed",
+        "vpn-gw-01": versions.NOT_AFFECTED,
         "fs-paris-01": versions.NOT_AFFECTED,
         "web-01": "below_fixed",
         "docs-01": "fixed",
