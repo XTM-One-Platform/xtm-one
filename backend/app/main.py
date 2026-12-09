@@ -2332,6 +2332,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
     _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4444: the open code_flaw / new_vulnerability cases opened before #4125 re-decided under the
+    # vulnerability policy of today, once per repair version (a Redis marker, one replica).
+    from app.services.ctem_scope_gate_backfill import run_upgrade_repair as run_vulnerability_backfill
+
+    _vuln_backfill_task = asyncio.create_task(run_vulnerability_backfill(), name="ctem-vulnerability-backfill")
+    _BACKGROUND_ONE_OFFS.add(_vuln_backfill_task)
+    _vuln_backfill_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
     from app.services.ctem_copy_simulation import run_upgrade_sweep
 
