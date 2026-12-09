@@ -210,8 +210,11 @@ def test_the_pass_settings_say_the_cadence_it_runs_on(monkeypatch: pytest.Monkey
     assert high["cadence_seconds"] == store.RECHECK_NEW_BACKLOG_SECONDS
     assert high["budget_seconds"] == store.RECHECK_NEW_BACKLOG_BUDGET_SECONDS
     assert high["backlog_high"] is True
+    assert high["backlog_rows"] == store.RECHECK_NEW_BACKLOG_ROWS + 1
+    assert high["backlog_threshold"] == store.RECHECK_NEW_BACKLOG_ROWS
     monkeypatch.setattr(store, "_new_backlog", 0)
     low = ctem_pass_runs.new_signal_recheck_settings()
     assert low["cadence_seconds"] == store.RECHECK_NEW_SECONDS
     assert low["budget_seconds"] == min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS)
     assert low["backlog_high"] is False
+    assert low["backlog_rows"] == 0
