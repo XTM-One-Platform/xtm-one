@@ -151,7 +151,9 @@ async def test_each_viewer_has_its_own_read_and_outside_a_viewer_nothing_is_cach
         finally:
             source._stack_viewer.reset(token)
     assert len(calls) == 3
-    assert {k for k in redis.data if k.startswith("ctem:cases:openaev-read:") and not k.endswith(":fresh")} == {
+    assert {
+        k for k in redis.data if k.startswith("ctem:cases:openaev-read:") and not k.endswith((":fresh", ":gen"))
+    } == {
         source.openaev_read_key("u1", "http://aev"),
         source.openaev_read_key("u2", "http://aev"),
     }
