@@ -13,7 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-import { ExternalLink } from "lucide-react";
+import { Icon } from "@filigran/design-system";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Tip } from "@/components/ui/tooltip";
@@ -90,13 +90,13 @@ export function IntegrationBindingIssue({
           disabled={authorizing}
           onClick={() => onAuthorize(integration.id)}
         >
-          <ExternalLink className="h-3.5 w-3.5" />
+          <Icon name="external-link" size={16} aria-hidden />
           {authorizeLabel}
         </Button>
       ) : (
         <Button asChild size="sm" variant="ghost" className="shrink-0 gap-1.5">
           <Link to={`/integrations/${integration.id}`}>
-            <ExternalLink className="h-3.5 w-3.5" />
+            <Icon name="external-link" size={16} aria-hidden />
             {t_i18n("Open the integration")}
           </Link>
         </Button>
