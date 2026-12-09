@@ -3,7 +3,7 @@
 Four columns with constant defaults: a metadata-only change, no rewrite.
 
 Revision ID: t1535archive01
-Revises: x3286launch01
+Revises: z3612ssopwd01
 """
 
 from collections.abc import Sequence
@@ -16,7 +16,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "t1535archive01"
 # NOT a constant: must always be main's CURRENT head, re-pointed whenever main
 # gains a migration (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "x3286launch01"
+down_revision: str | Sequence[str] | None = "z3612ssopwd01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
