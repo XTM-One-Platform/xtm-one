@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from datetime import time as dtime
 from typing import TYPE_CHECKING, Any
@@ -46,7 +46,13 @@ MODES = ("on_behalf", "ai_user")
 #: What a provider's conversations are (``AccountProvider.kind``): chats, or the emails of a mailbox.
 KINDS = ("chat", "mailbox")
 RESPONSE_MODES = ("auto", "approval", "shadow")
-TRIGGERS = ("mention", "any")
+#: ``owner_instruction``: the rule only listens; a turn starts when the account's
+#: owner, writing from the account, mentions the account itself with an instruction.
+TRIGGERS = ("mention", "any", "owner_instruction")
+#: Where the result of an owner's instruction goes: ``agent`` - the agent reads it
+#: from the instruction's wording (``instructions.output_schema``); ``owner`` - to
+#: the owner alone, never posted; ``conversation`` - posted in the conversation.
+OWNER_INSTRUCTION_DESTINATIONS = ("agent", "owner", "conversation")
 REPLY_POLICIES = ("always", "decide")
 ACTIONS = ("respond", "ignore")
 LABEL_POSITIONS = ("prefix", "suffix")
@@ -208,6 +214,8 @@ def _check_capabilities(
     """Refuse what the provider cannot serve: a rule naming it would be stored and never match."""
     if capabilities is None:
         return
+    if rule["trigger"] == "owner_instruction" and not getattr(capabilities, "owner_instructions", False):
+        raise RuleError(f"{where}: on this platform the account's owner cannot instruct the agent from a message.")
     supported = provider_conversation_types(capabilities)
     for kind in rule["conversation_types"]:
         if kind not in supported:
@@ -266,6 +274,12 @@ def normalize_rule(
             raw.get("exclude_senders"), f"{where}: excluded people", keys=("name", "email")
         ),
         "trigger": _choice(raw.get("trigger"), TRIGGERS, f"{where}: the trigger", "mention"),
+        "owner_instruction_destination": _choice(
+            raw.get("owner_instruction_destination"),
+            OWNER_INSTRUCTION_DESTINATIONS,
+            f"{where}: where the result of an instruction goes",
+            "agent",
+        ),
         "reply": _choice(raw.get("reply"), REPLY_POLICIES, f"{where}: the reply policy", "always"),
         "continue_threads": raw.get("continue_threads", True) is not False,
         # Opt-in: the rule also hears what an application wrote (a newsletter,
@@ -594,6 +608,10 @@ class Decision:
     #: Who the sender was found to be, when a rule names groups (the pipeline sets it,
     #: never the engine): ``{"known", "emails", "groups"}``, the groups the rules name only.
     sender: dict[str, Any] | None = None
+    #: The message is the account owner's instruction (``trigger: owner_instruction``).
+    owner_instruction: bool = False
+    #: Where the instruction's result goes (``OWNER_INSTRUCTION_DESTINATIONS``), for an instruction.
+    destination: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -605,6 +623,8 @@ class Decision:
             "must_reply": self.must_reply,
             "addressed": self.addressed,
             "thread_continuation": self.thread_continuation,
+            "owner_instruction": self.owner_instruction,
+            "destination": self.destination,
             "response_mode": self.response_mode,
             "ai_label": self.ai_label,
             "grace_period_seconds": self.grace_period_seconds,
@@ -628,6 +648,9 @@ REASONS = (
     "owner_takeover",
     "rate_limited",
     "account_rate_limited",
+    # Someone else wrote in a conversation an ``owner_instruction`` rule listens
+    # to: heard for the context of the owner's next instruction, never answered.
+    "awaiting_owner_instruction",
 )
 
 
@@ -704,7 +727,7 @@ def evaluate(settings: AccountSettings, event: AccountEvent, state: EventState |
     if not settings.has_agent:
         return Decision(False, "no_agent")
     if event.from_account:
-        return Decision(False, "own_message")
+        return _own_message(settings, event, state)
     # A conversation no rule reaches is said so, whoever wrote in it: an app
     # posting in a channel nobody asked to follow is not the reason it is left.
     if not any(rule.get("enabled", True) and _conversation_in_scope(rule, event) for rule in settings.rules):
@@ -722,10 +745,16 @@ def evaluate(settings: AccountSettings, event: AccountEvent, state: EventState |
 
     addressed = event.mentions_account or event.conversation_type == "direct"
     unaddressed_in_scope = False
+    listening = False
     for rule in settings.rules:
         if not rule.get("enabled", True) or not _in_scope(rule, event, state.sender_group_ids):
             continue
         if event.from_application and not _hears_automated(rule):
+            continue
+        if rule.get("trigger") == "owner_instruction":
+            # Only the owner's own instruction starts a turn under it
+            # (``_own_message``): anyone else is heard, never answered.
+            listening = True
             continue
         continuation = (
             not addressed and state.thread_active and bool(rule.get("continue_threads", True))
@@ -749,7 +778,48 @@ def evaluate(settings: AccountSettings, event: AccountEvent, state: EventState |
         if settings.max_turns_per_hour > 0 and state.turns_last_hour >= settings.max_turns_per_hour:
             return _refused(decision, "account_rate_limited")
         return decision
-    return Decision(False, "not_addressed" if unaddressed_in_scope else "no_matching_rule", addressed=addressed)
+    reason = (
+        "awaiting_owner_instruction" if listening else "not_addressed" if unaddressed_in_scope else "no_matching_rule"
+    )
+    return Decision(False, reason, addressed=addressed)
+
+
+def _own_message(settings: AccountSettings, event: AccountEvent, state: EventState) -> Decision:
+    """A message the account wrote: the owner's instruction, or nothing to answer.
+
+    It is an instruction when the owner mentions the account itself (``@me``)
+    in a conversation an enabled ``owner_instruction`` rule reaches: the first
+    such rule decides. Who wrote it is what the platform authenticated (the
+    account's own sign-in), never what the text says; a post of the agent
+    (``agent_post``, ``from_agent_account``) is never one. The owner asks, so
+    neither the active hours, the owner takeover nor the grace period hold it;
+    the account's turns per hour do. Every other rule is about the other
+    people of the conversation, and none of them reads the account's own message.
+    """
+    if not event.mentions_account or event.from_agent_account or state.agent_post or not event.text.strip():
+        return Decision(False, "own_message")
+    for rule in settings.rules:
+        if (
+            not rule.get("enabled", True)
+            or rule.get("trigger") != "owner_instruction"
+            or not _conversation_in_scope(rule, event)
+        ):
+            continue
+        if rule.get("action", "respond") == "ignore":
+            return Decision(
+                False, "ignored_by_rule", rule_id=rule.get("id"), rule_name=rule.get("name") or None, addressed=True
+            )
+        decision = replace(
+            _respond(settings, rule, addressed=True, continuation=False),
+            must_reply=True,
+            grace_period_seconds=0,
+            owner_instruction=True,
+            destination=rule.get("owner_instruction_destination") or "agent",
+        )
+        if settings.max_turns_per_hour > 0 and state.turns_last_hour >= settings.max_turns_per_hour:
+            return _refused(decision, "account_rate_limited")
+        return decision
+    return Decision(False, "own_message")
 
 
 def _respond(settings: AccountSettings, rule: dict[str, Any], *, addressed: bool, continuation: bool) -> Decision:
@@ -786,6 +856,8 @@ def _refused(decision: Decision, reason: str) -> Decision:
         response_mode=decision.response_mode,
         ai_label=decision.ai_label,
         grace_period_seconds=decision.grace_period_seconds,
+        owner_instruction=decision.owner_instruction,
+        destination=decision.destination,
     )
 
 
@@ -844,7 +916,8 @@ def listening_plan(settings: AccountSettings) -> ListeningPlan:
         if not rule.get("enabled", True) or rule.get("action", "respond") != "respond":
             continue
         types = rule.get("conversation_types") or CONVERSATION_TYPES
-        mentions_only = rule.get("trigger", "mention") == "mention"
+        # An owner's instruction mentions the account: a channel's mentions bring it.
+        mentions_only = rule.get("trigger", "mention") in ("mention", "owner_instruction")
         if "direct" in types or "group" in types:
             chats = True
         if "channel" not in types:
@@ -899,6 +972,9 @@ def follows_channel_threads(settings: AccountSettings, channel_id: str) -> bool:
     for rule in settings.rules:
         if not rule.get("enabled", True) or rule.get("action", "respond") != "respond":
             continue
+        if rule.get("trigger") == "owner_instruction":
+            # Its answers follow the owner's instructions, never a thread.
+            continue
         if not rule.get("continue_threads", True) or "channel" not in (rule.get("conversation_types") or CONVERSATION_TYPES):
             continue
         conversations = rule.get("conversations") or []
@@ -923,6 +999,24 @@ def rule_group_names(settings: AccountSettings) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # The AI label
 # ---------------------------------------------------------------------------
+
+
+#: The color of a reply's text on a platform that colors it, by why it was posted
+#: (a name of the platform's palette: ``teams_format.TEAMS_TEXT_COLORS``): a
+#: delegate answering someone, and an answer the owner's instruction asked for
+#: in the conversation. Never the only signal: the AI label and the owner's
+#: notification still say it.
+REPLY_COLORS = {"on_behalf": "blue", "owner_instruction": "green"}
+
+
+def reply_color(mode: str, *, owner_instruction: bool) -> str | None:
+    """The color a reply of an account in *mode* is posted in; ``None``: the platform's own.
+
+    An AI user is the agent: its replies are its own words, uncolored.
+    """
+    if owner_instruction:
+        return REPLY_COLORS["owner_instruction"]
+    return REPLY_COLORS["on_behalf"] if mode == "on_behalf" else None
 
 
 def label_text(mode: str, custom: str | None, account_name: str | None) -> str:

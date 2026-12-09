@@ -147,8 +147,10 @@ async def mark_owner_active(account_id: str, conversation_id: str, minutes: int)
         logger.debug("Could not record the owner taking over", exc_info=True)
 
 
-async def mark_replied(account_id: str, *, conversation_id: str, thread_id: str, message_id: str) -> None:
-    """The agent answered in *thread_id*: follow-ups continue it, the hour counts it."""
+async def mark_replied(
+    account_id: str, *, conversation_id: str, thread_id: str, message_id: str, continue_thread: bool = True
+) -> None:
+    """The agent answered in *thread_id*: follow-ups continue it (unless not *continue_thread*), the hour counts it."""
     redis = await _redis()
     if redis is None:
         return
@@ -156,7 +158,8 @@ async def mark_replied(account_id: str, *, conversation_id: str, thread_id: str,
     replies = _key("replies", account_id, conversation_id)
     try:
         pipe = redis.pipeline()
-        pipe.set(_key("thread", account_id, thread_id), "1", ex=THREAD_ACTIVE_TTL_SECONDS)
+        if continue_thread:
+            pipe.set(_key("thread", account_id, thread_id), "1", ex=THREAD_ACTIVE_TTL_SECONDS)
         pipe.zadd(replies, {f"{now}:{message_id}": now})
         pipe.zremrangebyscore(replies, 0, now - REPLY_WINDOW_SECONDS)
         pipe.expire(replies, REPLY_WINDOW_SECONDS)
