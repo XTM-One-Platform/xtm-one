@@ -123,17 +123,21 @@ const STATE_FILL: Record<string, string> = {
   validating: "#2dd4bf",
 };
 
+const HOUR_MS = 3600 * 1000;
+
 export function NumberTilesCard() {
   const { t_i18n, intl } = useFormatter();
   const now = useNow();
   const { data: cases } = useCtemCases({ throwOnError: false });
   const { data: overview } = useCtemCasesOverview();
-  const { data: byDay } = useCtemSignalCounts(["recorded_day", "state"]);
+  // The last 7 days only, from the start of an hour so the query key holds for the hour.
+  const since = new Date(Math.floor(now / HOUR_MS) * HOUR_MS - 7 * 24 * HOUR_MS).toISOString();
+  const { data: byHour } = useCtemSignalCounts(["recorded_hour", "state"], since);
   const n = (v: number) => formatCount(intl.locale, v);
 
   const figures = useMemo(
-    () => tileFigures({ cases: cases?.cases ?? [], dayRows: byDay?.rows ?? [], now, inScope: STAGE_STATES.in_scope ?? [], dueFlags: caseDueFlags }),
-    [cases, byDay, now],
+    () => tileFigures({ cases: cases?.cases ?? [], hourRows: byHour?.rows ?? [], now, inScope: STAGE_STATES.in_scope ?? [], dueFlags: caseDueFlags }),
+    [cases, byHour, now],
   );
   const waiting = overview?.waiting;
   const waitingAge =

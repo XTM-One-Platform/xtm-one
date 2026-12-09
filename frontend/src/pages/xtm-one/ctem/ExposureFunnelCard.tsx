@@ -136,7 +136,11 @@ export function ExposureFunnelCard() {
       const label = paths?.paths.find((p) => p.id === key)?.label;
       return label ? t_i18n(label) : key;
     }
-    return CTEM_PRODUCT_INFO[key]?.name ?? INTEGRATION_PROVIDER_NAMES[key] ?? key;
+    // A source several providers saw is stored joined (`shodan+censys`, #4013): name each provider.
+    return key
+      .split("+")
+      .map((p) => CTEM_PRODUCT_INFO[p]?.name ?? INTEGRATION_PROVIDER_NAMES[p] ?? p)
+      .join(" + ");
   };
 
   const definitions = (

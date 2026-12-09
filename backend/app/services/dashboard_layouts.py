@@ -47,15 +47,15 @@ CTEM_DASHBOARD_WIDGETS: tuple[str, ...] = (
     "coverage_matrix",
     "exposure_stats",
     "value_band",
+    "exposure_funnel",
     "act_now",
+    "cases",
+    "number_tiles",
     "lifecycle_band",
     "stats_coverage",
     "done_for_you",
     "fleets_row",
     "prioritization_funnel",
-    "cases",
-    "exposure_funnel",
-    "number_tiles",
 )
 """Every widget of the CTEM command center (``value_band``: the v2 value band, C2 slice V1;
 ``act_now``: the v2 Act now queue, C2 slice V2; ``done_for_you``: the v2 timeline, C2 slice V3;

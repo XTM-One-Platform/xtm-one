@@ -26,7 +26,8 @@ import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { Tip } from "@/components/ui/tooltip";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { cn } from "@/lib/utils";
+import { cn, exactMetricValue, formatMetricValue } from "@/lib/utils";
+import { MetricInfo } from "@/components/ui/metric-info";
 import {
   CTEM_BAND_CONFIG, CTEM_VERTICAL_CONFIG, CTEM_STAGE_KEYS,
   type CtemStageKey, type CtemVerticalKey,
@@ -323,6 +324,30 @@ export default function CtemStageDetail() {
             />
           ))}
         </div>
+      )}
+
+      {/* The other verticals (FIMI, Fraud) have no phase widgets yet: their stage facts stay listed, so the
+          vertical switcher never opens an empty phase (review on #4501). */}
+      {validStage && !phaseMetrics && (data.facts ?? []).length > 0 && (
+        <Card data-testid="ctem-stage-facts">
+          <CardContent className="p-5 space-y-3">
+            <h2 className="font-semibold">{t_i18n("Metrics")}</h2>
+            <ul className={cn("grid gap-x-6 gap-y-2 sm:grid-cols-2", dim && "opacity-60")}>
+              {(data.facts ?? []).map((fact) => (
+                <li key={fact.label} className="flex items-baseline justify-between gap-3">
+                  <span className="flex min-w-0 items-center gap-1 truncate content-compact text-default-secondary">
+                    {t_i18n(fact.label)}
+                    <MetricInfo label={fact.label} />
+                  </span>
+                  <span className="font-semibold tabular-nums" title={exactMetricValue(fact.value)}>
+                    {formatMetricValue(fact.value)}
+                    {fact.unit === "%" && typeof fact.value === "number" ? "%" : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       )}
 
       {/* Row 2: the AI assessment (60%) and the cases opened in this phase (40%), stretched to one height. */}

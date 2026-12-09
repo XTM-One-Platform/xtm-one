@@ -4,7 +4,8 @@
  * The figures of the home number tiles (#4492), pure so each tile and the list
  * it opens agree: overdue cases by state (the Cases list's own `overdue`
  * flag), signals kept in scope in the last 72 h against the 72 h before
- * (signal counts by recorded day and state), and cases resolved in the last
+ * (signal counts by recorded hour and state, rolling windows from the current
+ * hour, so the tile reads 72 h whatever the time of day), and cases resolved in the last
  * day against the day before (the case's `state_since`).
  */
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
@@ -21,13 +22,14 @@ export interface TileFigures {
 
 export function tileFigures({
   cases,
-  dayRows,
+  hourRows,
   now,
   inScope,
   dueFlags,
 }: {
   cases: readonly Pick<CtemCaseSummary, "state" | "state_since" | "due_at" | "accepted_until">[];
-  dayRows: readonly CtemSignalCountRow[];
+  /** Signal counts by `recorded_hour` and `state`, the last 7 days at least. */
+  hourRows: readonly CtemSignalCountRow[];
   now: number;
   inScope: readonly string[];
   dueFlags: (c: Pick<CtemCaseSummary, "state" | "due_at" | "accepted_until">, now: number) => string[];
@@ -50,24 +52,26 @@ export function tileFigures({
     }
   }
 
-  // Signals by UTC day: the last three days against the three before, and the seven last days for the trend.
-  const startOfToday = Math.floor(now / DAY_MS) * DAY_MS;
+  // Signals by UTC hour, rolling from the current hour: the last 72 h against the 72 h before, and seven
+  // 24 h slices for the trend.
+  const currentHour = Math.floor(now / HOUR_MS) * HOUR_MS;
   const daily = Array.from({ length: 7 }, () => 0);
   let current = 0;
   let previous = 0;
   let received = 0;
-  for (const row of dayRows) {
-    if (!row.recorded_day) continue;
-    const day = Math.floor(Date.parse(row.recorded_day) / DAY_MS) * DAY_MS;
-    const ago = Math.round((startOfToday - day) / DAY_MS);
+  for (const row of hourRows) {
+    if (!row.recorded_hour) continue;
+    const hour = Math.floor(Date.parse(row.recorded_hour) / HOUR_MS) * HOUR_MS;
+    const ago = Math.round((currentHour - hour) / HOUR_MS);
+    if (ago < 0) continue;
     const kept = row.state != null && inScope.includes(row.state);
-    if (ago >= 0 && ago < 3) {
+    if (ago < 72) {
       received += row.count;
       if (kept) current += row.count;
-    } else if (ago >= 3 && ago < 6 && kept) {
+    } else if (ago < 144 && kept) {
       previous += row.count;
     }
-    if (kept && ago >= 0 && ago < 7) daily[6 - ago] += row.count;
+    if (kept && ago < 168) daily[6 - Math.floor(ago / 24)] += row.count;
   }
   return {
     overdue: { total: overdueTotal, byState },
