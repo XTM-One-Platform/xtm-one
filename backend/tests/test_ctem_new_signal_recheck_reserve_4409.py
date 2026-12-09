@@ -420,6 +420,7 @@ async def test_drain_new_selects_fewer_rows_after_a_pass_that_decided_nothing(
     progress = store.LookupRetryProgress()
     await store.drain_new(_db(rows), now=NOW, batch=500, deadline=BUDGET, progress=progress, budget_seconds=0.0)
     assert progress.selected == store.DECIDE_CHECKPOINT_ROWS
-    # Its own outcome sizes the next pass: all decided, the whole batch again.
+    # Its own outcome sizes the next pass: all decided, twice its batch (#4524: never straight back to 500).
     assert store._previous_new_pass is progress
-    assert store._adaptive_batch(500, progress) == 500
+    assert progress.batch == store.DECIDE_CHECKPOINT_ROWS
+    assert store._adaptive_batch(500, progress) == 2 * store.DECIDE_CHECKPOINT_ROWS

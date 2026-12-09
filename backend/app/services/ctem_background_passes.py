@@ -609,17 +609,28 @@ async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, di
     return out
 
 
+def pass_budget(name: str) -> float:
+    """#4524: the seconds pass *name* may work: :data:`PASS_BUDGET_SECONDS`, longer for the new-signal recheck
+    while its backlog is high (``ctem_scope_gate_store.new_recheck_budget``); every other pass keeps its own."""
+    if name != "new-signal recheck":
+        return PASS_BUDGET_SECONDS
+    from app.services import ctem_scope_gate_store
+
+    return ctem_scope_gate_store.new_recheck_budget(PASS_BUDGET_SECONDS)
+
+
 async def run_pass(name: str, call: Pass) -> float:
     """One pass within its deadline; its duration. A pass past the deadline and the grace is cancelled."""
     started = time.monotonic()
-    deadline = started + PASS_BUDGET_SECONDS
+    budget = pass_budget(name)
+    deadline = started + budget
     try:
-        await asyncio.wait_for(call(deadline), timeout=PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS)
+        await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
             "CTEM pass '%s' cancelled past its %ds budget: %s",
             name,
-            int(PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS),
+            int(budget + PASS_GRACE_SECONDS),
             cancel_note(name),
         )
         await _record_cancel(name)
