@@ -20,6 +20,7 @@ import {
   exposureFlowLayout,
   exposureHairlinePath,
   exposureStrandPath,
+  EXPOSURE_FLOW_HEIGHT,
   strandReach,
   STAGE_HREF,
   STAGE_STATES,
@@ -133,8 +134,27 @@ describe("drop label placement (#4492 D2)", () => {
     for (const width of [123, 152, 236]) {
       const left = dropLabelLeft(last, width, layout.width);
       if (left >= last.labelX) continue;
-      for (const d of [exposureHairlinePath(layout, last, left), exposureStrandPath(layout, last, left)]) {
-        expect(rightMost(d)).toBeLessThanOrEqual(Math.max(left - 4, last.x + 4) + 0.05);
+      expect(rightMost(exposureHairlinePath(layout, last, left))).toBeLessThanOrEqual(Math.max(left - 4, last.x + 4) + 0.05);
+      // Over its split the strand bends above the label row instead: the round-2 case below asserts it on the row.
+      if (left >= last.x + 8) expect(rightMost(exposureStrandPath(layout, last, left))).toBeLessThanOrEqual(left - 4 + 0.05);
+    }
+  });
+
+  it("draws no strand point on the label row at or right of a label moved over its split (UX round 2, B2)", () => {
+    const layout = exposureFlowLayout(buildExposureFunnel(ROWS, "source"), 809);
+    const last = layout.steps[layout.steps.length - 1];
+    // A last stage that drops something (the round-2 lab simulated 2 confirmed signals).
+    const dropped = { ...last, strand: Math.max(last.strand, 8) };
+    const row = dropped.labelY ?? EXPOSURE_FLOW_HEIGHT;
+    /** Every coordinate pair a path names, control points included. */
+    const points = (d: string) => [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+    // en (about 123 px), fr (152 px) and ja (161 px) labels, as rendered in the round-2 lab at 1080.
+    for (const width of [123, 152, 161, 236]) {
+      const left = dropLabelLeft(dropped, width, layout.width);
+      for (const d of [exposureStrandPath(layout, dropped, left), exposureHairlinePath(layout, dropped, left)]) {
+        for (const [x, y] of points(d)) {
+          if (y >= row - 10 && y <= row + 10) expect(x).toBeLessThan(left);
+        }
       }
     }
   });
