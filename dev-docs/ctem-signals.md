@@ -251,7 +251,17 @@ open alert of the same GHSA and package. A by-number read answering 200 with
 `state` `fixed`, `dismissed` or `auto_dismissed` (#4356: the closing delivery for
 that alert was missed) closes the member with the note "alert <state> at GitHub",
 with GitHub's `fixed_at` / `dismissed_at` time when present, counted as
-`closed_at_source`; a 200 `open` stays present. A 403, an error, a listing that did not
+`closed_at_source`; a 200 `open` stays present. A `fixed` or `auto_dismissed` alert
+goes through the manifest guard of the webhook path first (`ctem_dependabot_close_guard.check`
+on the REST alert body): a pin still in the vulnerable range records a
+`source_contradiction` and keeps the member open (counted `contradicted`), a patched
+pin closes with the guard's note, an unread manifest closes nothing and counts an
+error; a person's `dismissed` closes as it reads. Whatever the source, the last
+member closing never resolves a case whose `ctem:remediation:<case>` decision is
+open, nor a patch or upgrade case whose running versions still read an asset below
+the fixed version: the rescan is stored inconclusive with a `note` event ("close
+proposed" or "close held") and the case keeps its state and its work
+(`ctem_case_loop.source_close_hold`). A 403, an error, a listing that did not
 answer or no credential closes nothing and counts an error. A run stops at its
 deadline and the next cycle goes on from the repository it stopped before.
 
