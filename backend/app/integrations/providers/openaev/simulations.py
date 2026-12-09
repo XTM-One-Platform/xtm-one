@@ -55,6 +55,7 @@ from ._common import (
     _simulation_state_lines,
     _with_scope_hint,
     aev_ui_url,
+    delete_with_read_back,
     destructive_without_cleanup,
     json_answer,
     read_contract_payload,
@@ -535,13 +536,17 @@ def register(
         if action == "delete":
             if not exercise_id:
                 return "exercise_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"/api/exercises/{exercise_id}",
+            err, confirmed = await delete_with_read_back(
+                base_url,
+                headers,
+                f"/api/exercises/{exercise_id}",
                 "delete simulation",
+                what=f"simulation {exercise_id}",
+                api=_api,
             )
             if err:
                 return err
-            return f"Deleted simulation {exercise_id}. {FINDINGS_KEPT_AS_HISTORY}"
+            return f"Deleted simulation {exercise_id}{confirmed}. {FINDINGS_KEPT_AS_HISTORY}"
 
         if action == "duplicate":
             if not exercise_id:
