@@ -271,7 +271,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    prefetch ran past it, and every prepared row would be deferred), and
    `recheck_new` moves the `updated_at` of the rows it reached but left `new`,
    so the next pass reaches the rows behind them instead
-   of reading the same oldest rows again. `recheck_lookup_failed` decides its rows
+   of reading the same oldest rows again. #4409 reopen: inside the prefetch,
+   `resolve_off_loop` (the CPU-bound resolve in a worker thread) waits no longer
+   than the read deadline either and raises `ReadDeadlinePassedError`, so the row is
+   not prepared (the resolves around the bounded reads had carried a 15 s
+   prefetch to 22-23 s); the decision step (`remote=False`) looks the session
+   cache up before any resolve, so a row with nothing read costs no resolve; and
+   `recheck_new` commits its decisions every `DECIDE_CHECKPOINT_ROWS` (10) rows
+   and counts them in the pass progress, so a pass stopped at its own limit
+   keeps and reports what it decided instead of rolling the batch back.
+   `recheck_lookup_failed` decides its rows
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the
    selection by its backoff, so a pass under a slow OpenCTI keeps what it decided
