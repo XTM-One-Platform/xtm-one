@@ -471,3 +471,39 @@ async def test_dispatcher_leaves_small_payloads_alone(storage, monkeypatch):
     _, queued_spans = dispatcher._queue.get_nowait()
     assert queued_spans[0].output is output
     assert storage.objects == {}
+
+
+# ---------------------------------------------------------------------------
+# Offload threshold default (#1535, FR-009)
+# ---------------------------------------------------------------------------
+
+
+def _settings(monkeypatch, **overrides):
+    from app.core.config import Settings
+
+    for name in ("TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES", "S3_SECRET_KEY", "S3_USE_AWS_ROLE"):
+        monkeypatch.delenv(name, raising=False)
+    return Settings(_env_file=None, **overrides)
+
+
+def test_object_storage_lowers_the_default_threshold_to_64_kib(monkeypatch):
+    assert _settings(monkeypatch, s3_secret_key="secret").trace_payload_offload_threshold_bytes == 65_536
+    assert _settings(monkeypatch, s3_use_aws_role=True).trace_payload_offload_threshold_bytes == 65_536
+
+
+def test_an_explicit_threshold_wins_over_the_object_storage_default(monkeypatch):
+    configured = _settings(monkeypatch, s3_secret_key="secret", trace_payload_offload_threshold_bytes=1_048_576)
+
+    assert configured.trace_payload_offload_threshold_bytes == 1_048_576
+
+
+def test_without_object_storage_the_threshold_stays_1_mib(monkeypatch):
+    configured = _settings(monkeypatch)
+
+    assert configured.object_storage_configured is False
+    assert configured.trace_payload_offload_threshold_bytes == 1_048_576
+
+
+def test_object_storage_configured_reads_the_secret_or_the_role(monkeypatch):
+    assert _settings(monkeypatch, s3_secret_key="secret").object_storage_configured is True
+    assert _settings(monkeypatch, s3_use_aws_role=True).object_storage_configured is True

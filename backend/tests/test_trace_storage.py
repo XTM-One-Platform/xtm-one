@@ -720,3 +720,34 @@ async def test_marking_no_day_takes_no_lock():
     await trace_storage.mark_daily_stats_stale(db, [])
 
     assert db.calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_archive_ends_the_read_transaction_before_each_upload(monkeypatch):
+    """#1535: the object-storage copies can take minutes; a transaction left
+    open across them holds back vacuum of the very rows this purge frees."""
+    from app.services import trace_storage
+    from app.services.tracing.trace_archive import ArchiveConfig
+
+    events: list[str] = []
+
+    class _DB:
+        async def rollback(self):
+            events.append("rollback")
+
+    async def _rows(_db, ids):
+        events.append(f"read {len(ids)}")
+        return []
+
+    async def _upload(_batch, _config):
+        events.append("upload")
+
+    monkeypatch.setattr(trace_storage, "_archive_rows", _rows)
+    monkeypatch.setattr(trace_storage, "archive_batch", _upload)
+    ids = list(range(trace_storage._ARCHIVE_PAGE_SIZE + 1))
+
+    await trace_storage._archive_batch_ids(_DB(), ids, ArchiveConfig("trace-archive/", 30))
+
+    assert events == [
+        f"read {trace_storage._ARCHIVE_PAGE_SIZE}", "rollback", "upload", "read 1", "rollback", "upload",
+    ]

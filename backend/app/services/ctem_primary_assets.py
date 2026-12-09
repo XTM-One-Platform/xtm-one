@@ -21,6 +21,7 @@ role and source), the decision record's evidence.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Iterable, Sequence
@@ -967,6 +968,38 @@ class PrimaryAssetIndex:
     #: #4409 fifth reopen: subject key -> indexes of the reachers holding it, built once (the reachers are set once).
     _by_key: dict[str, list[int]] | None = field(default=None, repr=False)
     _all_keys: frozenset[str] | None = field(default=None, repr=False)
+    #: #4152: (profile names, software, asset keys) -> what a case member reaches, kept with the index so a
+    #: view build that reads an unchanged index answers its members from the last build's matching.
+    member_reach: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = field(default_factory=dict, repr=False)
+
+    def fingerprint(self) -> str:
+        """#4152: a digest of what the index holds, in no read order, so two reads of unchanged links,
+        records and installed software answer the same one (the matching caches stay valid across them)."""
+        rows = sorted(
+            repr(
+                (
+                    r.name,
+                    sorted(r.keys),
+                    sorted(r.products.items()),
+                    r.os_family,
+                    sorted(r.versioned),
+                    sorted((label, sorted(found)) for label, found in r.versions.items()),
+                    sorted(r.os_builds),
+                    r.repository,
+                    sorted(
+                        (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
+                        for link, kind, through in r.links
+                    ),
+                )
+            )
+            for r in self.reachers
+        )
+        digest = hashlib.blake2b(digest_size=16)
+        digest.update(repr((self.loaded, self.truncated)).encode())
+        for row in rows:
+            digest.update(row.encode())
+            digest.update(b"\x00")
+        return digest.hexdigest()
 
     def all_keys(self) -> frozenset[str]:
         """#4409 fifth reopen: every key of every reacher, built once: the resolve read the union per signal."""

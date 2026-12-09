@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.framing import ANOMALY_KIND_CONFIRMATION_SEEKING
+from app.services.evaluation.launch_key import launch_key
 from app.services.evaluation.metric_package import (
     HIGHER_IS_BETTER,
     LOWER_IS_BETTER,
@@ -501,17 +502,6 @@ def add_up_costs(costs: Collection[RunLlmCost]) -> RunLlmCost:
     )
 
 
-def batch_key(run: CostRun) -> str:
-    """The Activity tab's grouping (``launchKey`` in the frontend): the launch that created
-    the run; for a run recorded before launches were, its placebo comparison, else the
-    minute it started in and its reason."""
-    if run.launch_id is not None:
-        return f"launch:{run.launch_id}"
-    if run.placebo_comparison_id is not None:
-        return f"comparison:{run.placebo_comparison_id}"
-    return f"minute:{run.created_at.replace(second=0, microsecond=0).isoformat()}|{run.trigger_reason}"
-
-
 def summarize_evaluation_costs(
     runs: Sequence[CostRun], costs: dict[uuid.UUID, RunLlmCost]
 ) -> EvaluationLlmCost:
@@ -522,7 +512,7 @@ def summarize_evaluation_costs(
     total = add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in finished])
     batches: dict[str, list[CostRun]] = {}
     for run in runs:
-        batches.setdefault(batch_key(run), []).append(run)
+        batches.setdefault(launch_key(run), []).append(run)
     closed = [
         BatchLlmCost(
             started_at=min(run.created_at for run in members),

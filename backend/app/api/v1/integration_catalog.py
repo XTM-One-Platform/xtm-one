@@ -770,10 +770,49 @@ _PLANHAT_GUIDE_PERMISSIONS = [
         "scope": "Licenses",
         "description": "Read subscription/license data with MRR and renewal info",
     },
-    {"scope": "Assets", "description": "Read product assets/instances"},
+    {
+        "scope": "Assets",
+        "description": "Create, read, update product assets/instances",
+    },
     {
         "scope": "Tickets",
-        "description": "Read support tickets with status and severity",
+        "description": "Create, read, update support tickets with status and severity",
+    },
+    {
+        "scope": "Deals and Line Items",
+        "description": "Read deals and their line items (subscriptions and fees); create and update them when the agents may write revenue",
+    },
+    {
+        "scope": "Products, Invoices and Sales",
+        "description": "Read the product catalog, invoices and one-off sales; create and update them when the agents may write revenue",
+    },
+    {
+        "scope": "Churn and NPS",
+        "description": "Read, log and update churn records and NPS responses",
+    },
+    {
+        "scope": "Issues",
+        "description": "Read, create, update product issues linked to companies and end users",
+    },
+    {
+        "scope": "Projects, Objectives and Campaigns",
+        "description": "Read, create, update customer delivery records",
+    },
+    {
+        "scope": "Time Entries and Timesheets",
+        "description": "Read, create, update logged hours and timesheets",
+    },
+    {
+        "scope": "Users and Custom Fields",
+        "description": "Read team members and custom field definitions; create and update them",
+    },
+    {
+        "scope": "Metrics",
+        "description": "Read a company's metric (usage, telemetry) values",
+    },
+    {
+        "scope": "Delete",
+        "description": "Delete a record (only if you want the agents to be able to)",
     },
 ]
 
@@ -6300,7 +6339,7 @@ PROVIDER_CATALOG = {
     },
     "planhat": {
         "name": "Planhat",
-        "description": "Customer Success: Companies, Endusers, Conversations, Tasks, Opportunities, Licenses, Assets, Tickets",
+        "description": "Customer Success: Companies, Endusers, Conversations, Tasks, Opportunities, Licenses, Deals, Line Items, Invoices, Churn, NPS, Assets, Tickets, Issues, Projects, Time Entries, Users and more",
         "logo": "/logos/planhat.svg",
         "category": "integration",
         "integration_category": "business_operations",

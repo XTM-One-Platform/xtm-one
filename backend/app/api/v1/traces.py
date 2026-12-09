@@ -77,6 +77,13 @@ from app.services.tracing.payload_offload import (
     payload_size_bytes,
     resolve_payload,
 )
+from app.services.tracing.prompt_chain import (
+    REGISTRY_KEY,
+    is_format2,
+    rebuild_inputs,
+    rebuild_stored_span,
+    resolve_stored,
+)
 from app.services.tracing.read_store import (
     ANALYTICS_ERRORS_DEFAULT_LIMIT,
     ANALYTICS_ERRORS_MAX_LIMIT,
@@ -701,6 +708,32 @@ def _json_bytes(payload: Any) -> bytes:
     ).encode("utf-8")
 
 
+async def _rebuilt_span_inputs(trace: LLMTrace, spans: list[LLMSpan]) -> dict[str, dict]:
+    """The full input of each format-2 generation span of *trace*. Never raises."""
+    # Only spans that may be chained: an inline format-2 input, or an offloaded
+    # one, and only in a trace that has a prompt registry (written after #1535).
+    generation_ids = [
+        str(span.id)
+        for span in spans
+        if span.type == "GENERATION" and (is_format2(span.input) or is_offload_envelope(span.input))
+    ]
+    if not generation_ids:
+        return {}
+    try:
+        trace_input = await resolve_stored(trace.input)
+        if not isinstance(trace_input, dict) or REGISTRY_KEY not in trace_input:
+            return {}
+        return await rebuild_inputs(
+            trace_input,
+            {str(span.id): span.input for span in spans},
+            generation_ids,
+            resolve=resolve_stored,
+        )
+    except Exception as exc:
+        logger.warning("Trace %s: prompts not rebuilt for export: %s", trace.id, format_exception_message(exc))
+        return {}
+
+
 def _trace_export_base_dir(trace_id: uuid.UUID, index: int) -> str:
     return f"traces/{index:04d}-{trace_id}"
 
@@ -712,14 +745,21 @@ def _write_trace_bundle_entry(
     spans: list[LLMSpanSchema],
     scores: list[LLMScoreSchema],
     index: int,
+    rebuilt_inputs: dict[str, dict] | None = None,
 ) -> None:
     trace_uuid = parse_uuid(trace.id, label="trace_id")
     base_dir = _trace_export_base_dir(trace_uuid, index)
     zf.writestr(f"{base_dir}/trace.json", _json_bytes(trace.model_dump(mode="json")))
-    zf.writestr(
-        f"{base_dir}/spans.json",
-        _json_bytes([item.model_dump(mode="json") for item in spans]),
-    )
+    rebuilt_inputs = rebuilt_inputs or {}
+    span_dicts = []
+    for item in spans:
+        data = item.model_dump(mode="json")
+        if item.id in rebuilt_inputs:
+            # A format-2 span stores only what changed since the previous
+            # call: the bundle carries the full prompt so it reads offline.
+            data["rebuilt_input"] = rebuilt_inputs[item.id]
+        span_dicts.append(data)
+    zf.writestr(f"{base_dir}/spans.json", _json_bytes(span_dicts))
     zf.writestr(
         f"{base_dir}/scores.json",
         _json_bytes([item.model_dump(mode="json") for item in scores]),
@@ -1722,9 +1762,10 @@ async def export_session_trace_bundle(
 
             for offset, row in enumerate(batch_rows):
                 trace = row[0]
+                trace_spans = grouped_spans.get(str(trace.id), [])
                 spans = _build_trace_span_items(
                     trace,
-                    grouped_spans.get(str(trace.id), []),
+                    trace_spans,
                     agent_name=row.agent_name,
                 )
                 scores = [_score_to_response(item) for item in grouped_scores.get(str(trace.id), [])]
@@ -1745,6 +1786,7 @@ async def export_session_trace_bundle(
                     spans=spans,
                     scores=scores,
                     index=len(exported_trace_ids) + offset + 1,
+                    rebuilt_inputs=await _rebuilt_span_inputs(trace, trace_spans),
                 )
 
             exported_trace_ids.extend(str(trace_id) for trace_id in batch_trace_ids)
@@ -1884,6 +1926,7 @@ async def export_trace_bundle(
             spans=span_items,
             scores=score_items,
             index=1,
+            rebuilt_inputs=await _rebuilt_span_inputs(trace, spans),
         )
 
     filename = f"trace_bundle_{parsed_trace_id}.zip"
@@ -2201,6 +2244,7 @@ async def get_span_payload(
     trace_id: str,
     span_id: str,
     field: str = Query("output", description="input | output | metadata"),
+    rebuild: bool = Query(False, description="input of a model call: the full prompt it received"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     trace_store: TraceReadStore = Depends(require_trace_read_store),
@@ -2208,7 +2252,9 @@ async def get_span_payload(
     """Return one of a span's payload fields in full.
 
     The synthetic trace-root span (``t-<trace_id>``) carries the trace's own
-    payloads, so it resolves against the trace row.
+    payloads, so it resolves against the trace row. With *rebuild*, a model
+    call's input (format 2: only what changed since the previous call) comes
+    back as the whole prompt; on any other span the flag is ignored.
     """
     checked_field = _validated_payload_field(field)
     parsed_trace_id = parse_path_id(trace_id, not_found_detail="Trace not found")
@@ -2231,6 +2277,29 @@ async def get_span_payload(
         span_id=parse_path_id(span_id, not_found_detail="Span not found for this trace"),
     )
     raw = span.metadata_json if checked_field == "metadata" else getattr(span, checked_field)
+    if rebuild and checked_field == "input" and span.type == "GENERATION":
+        resolved, rebuilt = await rebuild_stored_span(
+            raw,
+            trace.input,
+            str(span.id),
+            lambda: trace_store.get_generation_inputs(
+                db, user=user, user_group_ids=user_group_ids, trace_id=trace.id
+            ),
+        )
+        offloaded = is_offload_envelope(raw)
+        if rebuilt is not None:
+            return PayloadResponse(
+                field=checked_field, offloaded=offloaded, size_bytes=payload_size_bytes(rebuilt), value=rebuilt
+            )
+        if offloaded and resolved is not raw:
+            # Already fetched for the format check: never download it twice.
+            return PayloadResponse(
+                field=checked_field,
+                offloaded=True,
+                size_bytes=raw.get("size_bytes"),
+                sha256=raw.get("sha256"),
+                value=resolved,
+            )
     return await _payload_response(raw, checked_field)
 
 

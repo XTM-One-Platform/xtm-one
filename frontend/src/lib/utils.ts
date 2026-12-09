@@ -974,3 +974,16 @@ export function modelOptionLabel(
 ): string {
   return `${m.model} (${providerDisplayName(m.provider, m.provider_id, providers)})`;
 }
+
+/** `12.3 GB` from bytes. */
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes)) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
