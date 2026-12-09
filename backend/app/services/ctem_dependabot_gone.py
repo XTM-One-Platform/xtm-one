@@ -448,7 +448,10 @@ async def run_pass(
     guard: Guard | None = None,
     contradict: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
-    """One run over the repositories after *after*, in name order; the counts and where it stopped.
+    """One run over the repositories from *after* on, in name order; the counts and where it stopped.
+
+    *after* is a previous run's ``stopped_at``: a repository that run did not finish (not started,
+    or cut by the deadline inside it), so it is read again here (#4506 review); its closes are idempotent.
 
     *archived* answers the close reason of a repository the inventory states archived (#4330),
     ``""`` otherwise; read only when GitHub refuses the listing for that reason. *reopen*
@@ -487,7 +490,7 @@ async def run_pass(
     }
     pending = ctem_case_loop.PendingEvents()
     stopped_at = ""
-    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r > after]
+    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r >= after]
     for index, repository in enumerate(names):
         if index >= MAX_REPOSITORIES or (deadline is not None and time.monotonic() >= deadline):
             stopped_at = repository

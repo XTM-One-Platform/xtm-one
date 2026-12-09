@@ -143,6 +143,56 @@ async def test_a_guard_read_past_the_deadline_and_its_grace_is_given_up(
 
 
 @pytest.mark.asyncio
+async def test_the_next_run_from_stopped_at_reads_the_cut_repository_again(
+    closed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def still_open(_db: Any, _org: Any) -> dict[str, list[gone.Member]]:
+        return {
+            REPO: [
+                gone.Member(external_id=f"123:{n}", repository=REPO, number=str(n), ghsa_id="GHSA-x", package="glob")
+                for n in (7, 8)
+                if f"123:{n}" not in closed
+            ]
+        }
+
+    monkeypatch.setattr(gone, "open_members", still_open)
+    guarded: list[int] = []
+
+    async def slow(payload: Any) -> close_guard.Verdict:
+        guarded.append(payload["alert"]["number"])
+        await asyncio.sleep(0.1)
+        return close_guard.Verdict(close_guard.CLOSE, "patched")
+
+    first = await gone.run_pass(
+        _Db(),  # type: ignore[arg-type]
+        ORG,
+        _get,
+        deadline=time.monotonic() + 0.05,
+        close=_close(closed),
+        guard=slow,
+        contradict=_never,
+    )
+    assert first["stopped_at"] == REPO and closed == ["123:7"]
+
+    async def fast(payload: Any) -> close_guard.Verdict:
+        guarded.append(payload["alert"]["number"])
+        return close_guard.Verdict(close_guard.CLOSE, "patched")
+
+    second = await gone.run_pass(
+        _Db(),  # type: ignore[arg-type]
+        ORG,
+        _get,
+        after=first["stopped_at"],
+        close=_close(closed),
+        guard=fast,
+        contradict=_never,
+    )
+    assert guarded == [7, 8]
+    assert closed == ["123:7", "123:8"]
+    assert second["repositories"] == 1 and second["stopped_at"] == ""
+
+
+@pytest.mark.asyncio
 async def test_without_a_deadline_every_member_is_guarded(closed: Any) -> None:
     async def guard(_payload: Any) -> close_guard.Verdict:
         return close_guard.Verdict(close_guard.CLOSE, "patched")
