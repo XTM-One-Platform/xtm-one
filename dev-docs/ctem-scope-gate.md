@@ -112,7 +112,8 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   `ctem_scope_gate_backfill.apply`) is its write side, run once per repair
   version at boot (`run_upgrade_repair`, Redis marker, advisory lock, 10 pages
   of 200 cases per organization): an open `code_flaw` / `new_vulnerability`
-  case in `new`, `analyzing` or `waiting_decision` with no validation plan,
+  case in `new`, `analyzing` or `waiting_decision` (with a validation plan too,
+  #4466: the plan ends with a history note, counted in `validation_plans_ended`),
   whose every signal today's gate keeps out on a vulnerability reason
   (`score_below_policy`, `below_severity_floor`, `dev_dependency`; never
   `score_missing`), on a settled OpenCTI score read (`reconcile.score_lookup`

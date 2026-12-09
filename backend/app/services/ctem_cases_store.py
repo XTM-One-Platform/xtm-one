@@ -736,6 +736,11 @@ async def update_case(
                 at=now,
             )
         )
+        if rules.ends_validation_plan(bool(getattr(case, "validation_plan", False)), state, resolution_kind):
+            # A scoping close owes no re-test (#4466): the plan ends, named in the history.
+            case.validation_plan = False
+            ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
+            db.add(_event(case.id, actor, "note", reason=ended[:2000], at=now))
         case.state = state
         case.state_since = now
         if resolution_kind is not None:

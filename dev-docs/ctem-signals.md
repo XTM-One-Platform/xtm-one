@@ -798,16 +798,27 @@ The Signals page reads one page at a time; it never downloads every signal.
   (repeat the parameter: any of them); `q` searches the subject label and
   reference, the source key and product name, and the type label
   (`search_condition`, case-insensitive); `sort` is one of `last_seen`
-  (default, newest first), `first_seen`, `subject`, `path`, `source`,
+  (default, newest first), `first_seen`, `subject`, `path`, `lens`, `source`,
   `state`, `case`, with `direction` `asc` or `desc`, the id last so a page
   never repeats or skips a row.
 - **`view=row`.** The compact row (`to_row_dict`): no decision record and no
   evidence body, about 1 KB instead of up to 75 KB. Its `decision` keeps the
   keys the state chip and the reason sentence read (`reason_code`, `outcome`,
   `reason_params`, `decided_at`, `incomplete`, `lookup_retry`,
-  `reconcile.threat_lookup` and `cve_lookup`), its `evidence` the `link`. The
+  `reconcile.threat_lookup` and `cve_lookup`), its `evidence` the `link` and
+  `software` (the first product family an inside signal names). The
   JSON keys are read on the page's ids only, never on the rows an OFFSET
   skips. The loop trace reads the whole record by id.
+- **A CVE's world and inside signals (#4439).** One CVE gives a `world`
+  signal (the vulnerability object) and one `inside` signal per product
+  family it relates to; both carry the CVE id as subject. The list shows a
+  Lens column (World, Inside, Outside; sortable, in the CSV) and the Signal
+  cell names the product of an inside row (`CVE-X · dcs for windows`). The
+  type label follows the lens (`signal_path_label`, `PATH_LENS_LABELS`):
+  `new_vulnerability` seen through the world lens reads "New vulnerability
+  published", through the inside lens "New vulnerability on a running
+  version"; the filter options keep the path's own label. No dedupe key and
+  no setting change.
 - **`facets=true`.** `facets` beside the page (`signal_facets`, three
   GROUP BY queries): `trigger_path` counts under every filter but the path,
   `source` under every filter but the source (the faceted count of the
@@ -1278,7 +1289,11 @@ order:
      `finding_location_read` on its evidence and never read again, and the boot
      run records its version done only when no finding was left `unread`
      (OpenAEV not reached) or `capped` (past the read cap), so the next boot
-     continues; `decision_assets` never lists `openaev finding <id>`
+     continues; from repair version `4418-3` one boot runs each organization
+     in passes (`_repair_organization`, at most `MAX_PASSES_PER_BOOT`,
+     `PASS_PAUSE_SECONDS` apart) until nothing is capped, stopping on a pass
+     that settles nothing, and a row whose evidence names no integration is
+     flagged with no read and takes no slot of the cap; `decision_assets` never lists `openaev finding <id>`
      from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,

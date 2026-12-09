@@ -698,10 +698,11 @@ async def apply_ctem_vulnerability_policy(
 ) -> dict[str, Any]:
     """#4444: the write side of the preview: re-decide the open vulnerability cases opened before #4125.
 
-    A ``new`` / ``analyzing`` / ``waiting_decision`` case (no validation plan) whose every signal
-    today's vulnerability policy keeps out resolves ``not_relevant`` with each signal's new decision;
-    one whose gate waits for a person gets the close proposed in its history. Answers ``re_decided``,
-    ``close_proposed``, ``unchanged``, ``errors`` and ``next_cursor``, one page per call within 60 s.
+    A ``new`` / ``analyzing`` / ``waiting_decision`` case whose every signal today's vulnerability
+    policy keeps out resolves ``not_relevant`` with each signal's new decision, a validation plan ended
+    with a history note (#4466); one whose gate waits for a person gets the close proposed in its
+    history. Answers ``re_decided``, ``close_proposed``, ``unchanged``, ``errors``,
+    ``validation_plans_ended`` and ``next_cursor``, one page per call within 60 s.
     """
     _require_xtm_one()
     from app.services import ctem_scope_gate_backfill as backfill
