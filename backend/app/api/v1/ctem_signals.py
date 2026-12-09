@@ -1475,6 +1475,8 @@ async def get_ctem_signal(
     shape = signals.to_dict(row)
     # #4277: the trace drawer's chip reads "Case closed" for a signal of a closed case, as its list row does.
     shape["case_state"] = await signals.signal_case_state(db, row)
+    # #4447: the loop trace places the stages after "Case opened" from the case's status and history.
+    shape["case_progress"] = await signals.signal_case_progress(db, row, admin=bool(getattr(user, "is_admin", False)))
     if row.state == "to_validate":
         # #4282: a parked signal is never deleted, so its window is 0 whatever the setting says
         # (the loop trace then reads its inventory sentence, never "Deleted if not seen").

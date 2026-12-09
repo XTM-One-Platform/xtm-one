@@ -54,6 +54,8 @@ const CTEM_RESOLVED_CLOSE_LINE: Readonly<Record<string, string>> = {
   dismissed: "Case dismissed by a person",
   mitigated: "Case closed as mitigated",
   accepted_risk: "Case closed, risk accepted",
+  closed_at_source: "Case closed at source",
+  retired: "Case closed, every member retired",
 };
 
 /**

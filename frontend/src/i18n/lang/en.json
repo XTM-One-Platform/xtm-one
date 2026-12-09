@@ -17775,6 +17775,8 @@
   "Case closed as not exposed": "Case closed as not exposed",
   "Case closed as fixed": "Case closed as fixed",
   "Case closed": "Case closed",
+  "Case closed at source": "Case closed at source",
+  "Case closed, every member retired": "Case closed, every member retired",
   "{count, plural, =0 {No open case} one {# open case} other {# open cases}}": "{count, plural, =0 {No open case} one {# open case} other {# open cases}}",
   "Open cases: the issues above grouped by the fix they share, needing attention or in progress.": "Open cases: the issues above grouped by the fix they share, needing attention or in progress.",
   "Not available yet": "Not available yet",

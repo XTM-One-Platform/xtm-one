@@ -152,3 +152,25 @@ async def test_a_signal_read_by_id_says_the_state_of_its_case_as_its_row_does() 
 
     assert by_id == {closed.id: "closed", opened.id: "open", None: None}
     assert by_id == row_case_state
+
+
+async def test_a_signal_read_by_id_carries_the_progress_of_its_case() -> None:
+    """#4447: ``case_progress`` places the stages after "Case opened"; a demo case is an administrator's read."""
+    async with _database() as sessions, sessions() as session:
+        org, closed, opened = await _world(session)
+        closed.resolution_kind = "fixed"
+        await session.commit()
+        rows, _total, _counts = await signals.list_signals(session, organization_id=org, recorded_by=None)
+        by_case = {row.case_id: await signals.signal_case_progress(session, row, admin=False) for row in rows}
+        closed_id, opened_id = closed.id, opened.id
+        member = next(row for row in rows if row.case_id == opened_id)
+        opened.demo = True
+        await session.flush()
+        hidden = await signals.signal_case_progress(session, member, admin=False)
+        shown = await signals.signal_case_progress(session, member, admin=True)
+
+    assert by_case[None] is None
+    assert (by_case[closed_id]["stage"], by_case[closed_id]["status"]) == ("close", "passed")
+    assert by_case[closed_id]["resolution_kind"] == "fixed"
+    assert (by_case[opened_id]["stage"], by_case[opened_id]["status"]) == ("mobilize", "current")
+    assert hidden is None and shown is not None and shown["stage"] == "mobilize"

@@ -66,6 +66,17 @@ export interface CtemDecisionRecord {
   lookup_retry?: "scheduled" | "exhausted";
 }
 
+/** Where a signal's case stands in the loop stages after "Case opened" (`case_progress` in backend/app/services/ctem_signals.py, #4447). */
+interface CtemSignalCaseProgress {
+  stage: "prioritize" | "validate" | "decide" | "mobilize" | "retest" | "close";
+  status: "current" | "passed" | "stopped";
+  case_state: string;
+  /** A closed case's resolution kind (`accepted_risk` for an accepted risk), else null. */
+  resolution_kind: string | null;
+  /** When the case first entered each stage it went through, by stage key. */
+  reached: Partial<Record<"prioritize" | "validate" | "decide" | "mobilize" | "retest" | "close", string | null>>;
+}
+
 /** One signal as the API answers it (`to_dict` in backend/app/services/ctem_signals.py). */
 export interface CtemSignal {
   id: string;
@@ -86,6 +97,8 @@ export interface CtemSignal {
   case_id: string | null;
   /** #4241: on a list row, "open" or "closed" by the state of the signal's case, null for a signal in no case. */
   case_state?: "open" | "closed" | null;
+  /** #4447: on one signal read by id, where its case stands in the loop stages after "Case opened"; null without a case it may read. */
+  case_progress?: CtemSignalCaseProgress | null;
   recorded_via: string;
   /** #2726: on one unmatched signal read by id, the days after which an unseen one is deleted (0: kept). */
   unmatched_retention_days?: number;
