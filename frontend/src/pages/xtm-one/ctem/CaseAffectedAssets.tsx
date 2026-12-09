@@ -276,8 +276,10 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       key: "cvss",
       header: "Max CVSS",
       align: "right",
-      // The score with the version it was read in when the row names it (#4442).
-      cell: (a) => cvssCellText(a.max_cvss, a.max_cvss_version, intl.locale, t_i18n),
+      // The score with the version it was read in when the row names it (#4442), kept on one line.
+      cell: (a) => (a.max_cvss == null ? null : (
+        <span className="whitespace-nowrap">{cvssCellText(a.max_cvss, a.max_cvss_version, intl.locale, t_i18n)}</span>
+      )),
       sortValue: (a) => a.max_cvss ?? -1,
       csv: (a) => a.max_cvss ?? "",
       firstSort: "desc",

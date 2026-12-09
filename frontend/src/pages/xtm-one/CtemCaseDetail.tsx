@@ -719,8 +719,10 @@ export default function CtemCaseDetail() {
       key: "cvss",
       header: "CVSS",
       align: "right",
-      // The score with the version it was read in when the row names it (#4442).
-      cell: (r) => (isRestrictedIssue(r.issue) ? null : cvssCellText(r.issue.cvss, r.issue.cvss_version, intl.locale, t_i18n)),
+      // The score with the version it was read in when the row names it (#4442), kept on one line.
+      cell: (r) => (isRestrictedIssue(r.issue) || r.issue.cvss == null ? null : (
+        <span className="whitespace-nowrap">{cvssCellText(r.issue.cvss, r.issue.cvss_version, intl.locale, t_i18n)}</span>
+      )),
       sortValue: (r) => (isRestrictedIssue(r.issue) ? -1 : (r.issue.cvss ?? -1)),
       csv: (r) => (isRestrictedIssue(r.issue) ? "" : (r.issue.cvss ?? "")),
       firstSort: "desc",
