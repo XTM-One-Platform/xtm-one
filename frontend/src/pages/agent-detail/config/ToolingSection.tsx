@@ -16,7 +16,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Cog, Terminal, Sparkles, Wrench, GraduationCap,
-  Building2, CheckCircle2, XCircle, Plus, Hash, Filter, Users,
+  Building2, CheckCircle2, Plus, Hash, Filter, Users,
   ChevronRight, AlertTriangle, Lock, ShieldAlert,
   ListTodo, Bot, Activity, Undo2 } from "lucide-react";
 import { ProviderLogo } from "@/components/ui/provider-logo";
@@ -42,6 +42,8 @@ import { isA2AProvider, useA2AExposure } from "@/hooks/api/useA2AApi";
 import { A2ARunAs } from "./A2ARunAs";
 import { A2APartnerFleetReads } from "./A2APartnerFleetReads";
 import { EmailSignaturesCard } from "./EmailSignaturesCard";
+import { IntegrationBindingIssue, IntegrationBindingStatusIcon } from "./IntegrationBindingStatus";
+import { useIntegrationOAuth } from "@/pages/integration-detail/useIntegrationOAuth";
 import { NewBuiltinToolsNotice } from "./NewBuiltinToolsNotice";
 import { A2AUnavailableNotice } from "@/components/ui/a2a-unavailable-notice";
 import {
@@ -271,6 +273,8 @@ export function ToolingSection({
   // company-managed instance exists to cover users who have not connected their
   // own account. Keyed by provider for O(1) lookup in the card list.
   const { data: perUserReadiness } = usePerUserReadiness();
+  // One sign-in for every bound integration's row; its dialog renders once below.
+  const oauth = useIntegrationOAuth();
   const readinessByProvider = useMemo(
     () => Object.fromEntries((perUserReadiness?.providers ?? []).map((p) => [p.provider, p])),
     [perUserReadiness],
@@ -291,6 +295,7 @@ export function ToolingSection({
 
   return (
     <>
+      {oauth.dialog}
       {/* Integration bindings */}
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0 p-4 pb-3">
@@ -577,8 +582,9 @@ export function ToolingSection({
                               <span className="text-[9px] font-medium rounded-sm px-1.5 py-0.5 shrink-0 text-feedback-warning-tertiary bg-feedback-alert-primary/10">{t_i18n("{count, plural, one {# tool} other {# tools}}", { count: scopedTools.length })}</span>
                             )}
                             <LiveWritesBadge mode={agent.integration_live_writes?.[integId]} />
-                            {integ.status === "connected" ? <CheckCircle2 className="h-4 w-4 text-feedback-success-primary shrink-0" /> : <XCircle className="h-4 w-4 text-feedback-error-primary shrink-0" />}
+                            <IntegrationBindingStatusIcon integration={integ} />
                           </div>
+                          <IntegrationBindingIssue integration={integ} onAuthorize={oauth.start} authorizing={oauth.pendingId === integ.id} />
                         </div>
                       );
                     })}

@@ -44,7 +44,8 @@ import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { pickSharingChange } from "@/lib/credential-exposure";
 import { invalidHeaderReason } from "@/lib/invalid-header-error";
-import { useUpdateMCPServer, useRefreshMCPTools, useTestMCPTool, useAuthorizeMCPServer, useDisconnectMyMCPCredential } from "@/hooks/api/useMCPServerApi";
+import { useUpdateMCPServer, useRefreshMCPTools, useTestMCPTool, useDisconnectMyMCPCredential } from "@/hooks/api/useMCPServerApi";
+import { useMCPServerOAuth } from "./useMCPServerOAuth";
 import { TRANSPORT_DISPLAY_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
@@ -793,25 +794,14 @@ function OAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: boolea
  */
 function MyOAuthAccountCard({ srv }: { srv: MCPServer }) {
   const { t_i18n } = useFormatter();
-  const authorize = useAuthorizeMCPServer();
+  const oauth = useMCPServerOAuth();
   const disconnect = useDisconnectMyMCPCredential();
   const { toast } = useToast();
   const status = srv.my_oauth_status ?? "disconnected";
   const isConnected = status === "connected";
   const isError = status === "error";
 
-  const handleConnect = () => {
-    authorize.mutate(srv.id, {
-      onSuccess: (data) => {
-        if (data.authorize_url) {
-          window.location.href = data.authorize_url;
-        }
-      },
-      onError: (err) => {
-        toast({ title: t_i18n("OAuth failed"), description: err.message || t_i18n("Could not start authorization flow."), variant: "error" });
-      },
-    });
-  };
+  const handleConnect = () => oauth.start(srv.id);
 
   const handleDisconnect = () => {
     disconnect.mutate(srv.id, {
@@ -860,9 +850,9 @@ function MyOAuthAccountCard({ srv }: { srv: MCPServer }) {
           </div>
         </div>
 
-        <Button className="w-full gap-2" onClick={handleConnect} disabled={authorize.isPending}>
+        <Button className="w-full gap-2" onClick={handleConnect} disabled={oauth.isPending}>
           <ExternalLink className="h-4 w-4" />
-          {authorize.isPending
+          {oauth.isPending
             ? t_i18n("Redirecting...")
             : isConnected || isError
               ? t_i18n("Connect again")
@@ -881,24 +871,12 @@ function MyOAuthAccountCard({ srv }: { srv: MCPServer }) {
 
 function SharedOAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: boolean }) {
   const { t_i18n } = useFormatter();
-  const authorize = useAuthorizeMCPServer();
-  const { toast } = useToast();
+  const oauth = useMCPServerOAuth();
 
   // The backend resolves the endpoints and registers an OAuth client on the
   // fly when none is configured, so this button is the whole flow: no client
   // ID has to exist before it is pressed.
-  const handleAuthorize = () => {
-    authorize.mutate(srv.id, {
-      onSuccess: (data) => {
-        if (data.authorize_url) {
-          window.location.href = data.authorize_url;
-        }
-      },
-      onError: (err) => {
-        toast({ title: t_i18n("OAuth failed"), description: err.message || t_i18n("Could not start authorization flow."), variant: "error" });
-      },
-    });
-  };
+  const handleAuthorize = () => oauth.start(srv.id);
 
   const isConnected = srv.oauth_status === "connected";
   const isError = srv.oauth_status === "error";
@@ -953,9 +931,9 @@ function SharedOAuthStatusCard({ srv, canManage }: { srv: MCPServer; canManage: 
         </div>
 
         {canManage && (
-          <Button className="w-full gap-2" onClick={handleAuthorize} disabled={authorize.isPending}>
+          <Button className="w-full gap-2" onClick={handleAuthorize} disabled={oauth.isPending}>
             <ExternalLink className="h-4 w-4" />
-            {authorize.isPending
+            {oauth.isPending
               ? t_i18n("Redirecting...")
               : isConnected
                 ? t_i18n("Re-authorize")
