@@ -2419,6 +2419,7 @@ async def _signal_members(
         decision_unmatched_assets_more,
     )
     from app.services.ctem_scope_gate import case_cve_ids
+    from app.services.ctem_signals import finding_ref_id
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
     reached = {s.id: decision_primary_assets(s.decision or {}) for s in rows}
@@ -2439,7 +2440,15 @@ async def _signal_members(
             name=(s.subject_label or s.subject_ref or s.trigger_path)[:300],
             assets=tuple(
                 dict.fromkeys(
-                    [*((s.subject_ref,) if s.subject_kind == "asset" and s.subject_ref else ()), *matched[s.id]]
+                    [
+                        # #4418: an OpenAEV finding id is never an affected asset.
+                        *(
+                            (s.subject_ref,)
+                            if s.subject_kind == "asset" and s.subject_ref and not finding_ref_id(s.subject_ref)
+                            else ()
+                        ),
+                        *matched[s.id],
+                    ]
                 )
             ),
             primary_assets=tuple(j["name"] for j in reached[s.id]),

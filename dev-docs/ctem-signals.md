@@ -1258,7 +1258,14 @@ order:
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
      a second resync adds nothing; #3208: it also carries `finding_type`,
      `finding_value` and `finding_assets`, which `_openaev_signal` turns into the
-     `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on,
+     `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on;
+     #4418: the signal's `subject_ref` is the asset the finding is on
+     (`finding_subject`: a named asset of its location, else the host, IP or URL
+     its value names, else its asset), never `openaev finding <id>`; a finding
+     that names no asset keeps that reference, which the case loop keys as
+     `<kind>:finding/<id>` and the case views never list as an affected asset;
+     `ctem_finding_subject_repair` re-subjects the rows stored before, once per
+     repair version at boot, and swaps their case's pseudo exposure key,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,
      `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the

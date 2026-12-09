@@ -2373,7 +2373,8 @@ def inventory_additions(profile: Any, rows: list[Any]) -> dict[str, list[Any]]:
         if row.state != "to_validate":
             continue
         if row.subject_kind == "asset":
-            key = gate.stable_key(row.subject_ref)[:200]
+            # #4418: an OpenAEV finding id is no inventory asset.
+            key = "" if signals.finding_ref_id(row.subject_ref) else gate.stable_key(row.subject_ref)[:200]
             if key and key not in have_assets:
                 have_assets.add(key)
                 assets.append(key)
