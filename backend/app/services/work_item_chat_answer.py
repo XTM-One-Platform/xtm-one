@@ -37,12 +37,15 @@ conversation.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
 from sqlalchemy import and_, select
 
 from app.core.utils import safe_uuid
+
+logger = logging.getLogger(__name__)
 
 #: The decisions surface a chat answer is recorded under (``decision_router.SURFACES``).
 CHAT_SURFACE = "chat"
@@ -189,26 +192,31 @@ async def answer_in_conversation(
         answer_surface.reset(token)
     if item is None:
         raise ChatAnswerRefusedError("the item is not readable by the person of this conversation")
-    async with async_session() as db:
-        person = await db.get(User, uid)
-        if person is not None:
-            await log_audit(
-                db,
-                user=person,
-                action=AUDIT_ACTION,
-                entity_type="work_item",
-                entity_id=wid,
-                entity_name=str(item.get("title") or "")[:255],
-                summary=f"Answered work item {item.get('title')} in a chat with agent {agent_name}: {words}"[:1000],
-                details={
-                    "agent_id": str(aid),
-                    "conversation_id": str(cid),
-                    "conversation_link": link,
-                    "option": (option or "").strip() or None,
-                    "surface": CHAT_SURFACE,
-                },
-            )
-            await db.commit()
+    # The answer is stored by now: the audit row is best-effort, so a failure
+    # writing it never reports a recorded answer as not recorded.
+    try:
+        async with async_session() as db:
+            person = await db.get(User, uid)
+            if person is not None:
+                await log_audit(
+                    db,
+                    user=person,
+                    action=AUDIT_ACTION,
+                    entity_type="work_item",
+                    entity_id=wid,
+                    entity_name=str(item.get("title") or "")[:255],
+                    summary=f"Answered work item {item.get('title')} in a chat with agent {agent_name}: {words}"[:1000],
+                    details={
+                        "agent_id": str(aid),
+                        "conversation_id": str(cid),
+                        "conversation_link": link,
+                        "option": (option or "").strip() or None,
+                        "surface": CHAT_SURFACE,
+                    },
+                )
+                await db.commit()
+    except Exception:
+        logger.exception("audit row %s of work item %s not written; the answer is recorded", AUDIT_ACTION, wid)
     return item
 
 

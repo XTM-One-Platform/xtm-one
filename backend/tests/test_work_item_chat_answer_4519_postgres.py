@@ -101,6 +101,37 @@ async def test_the_recipient_answers_in_chat_and_the_item_goes_back_to_its_owner
 
 
 @pytest.mark.asyncio
+async def test_an_audit_failure_still_reports_the_recorded_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _broken_audit(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("audit store down")
+
+    monkeypatch.setattr("app.services.audit.log_audit", _broken_audit)
+    async with _temp_database() as sessions:
+        async with sessions() as session:
+            person = await _make_user(session, email="audit@example.com")
+            agent = await _make_agent(session)
+            item = _asked(person, agent, "ship it?")
+            session.add(item)
+            conversation = await _conversation(session, person, agent, "go for ship")
+            await session.commit()
+            item_id, cid = str(item.id), str(conversation.id)
+
+        async with _pointed_at_db(sessions):
+            answered = await chat_answer.answer_in_conversation(
+                work_item_id=item_id,
+                agent_id=str(agent.id),
+                user_id=str(person.id),
+                conversation_id=cid,
+                quote="go for ship",
+                option="ship",
+            )
+            view = await wi_service.get_work_item(item_id, user_id=str(person.id))
+
+    assert answered is not None
+    assert view is not None and view["needs_human"] is False and view["payload"]["answer"]["text"] == "go for ship"
+
+
+@pytest.mark.asyncio
 async def test_another_person_another_agent_or_an_invented_quote_is_refused() -> None:
     async with _temp_database() as sessions:
         async with sessions() as session:
