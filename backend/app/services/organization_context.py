@@ -813,6 +813,11 @@ class TicketingSync(BaseModel):
     labels: list[str] = Field(default_factory=list, max_length=20)
     #: Case severity to the system's priority value (Jira priority name, ServiceNow urgency 1-3).
     priority_map: dict[str, str] = Field(default_factory=dict)
+    #: Jira only (#4483): a project field id (``customfield_NNNNN``) to its value per case severity,
+    #: e.g. the project's own Severity field, so a P1 ticket never keeps the field's default.
+    field_map: dict[str, dict[str, str]] = Field(default_factory=dict, max_length=10)
+    #: Jira only (#4483): the accountId every new ticket is assigned to, checked assignable at save.
+    assignee: str = Field(default="", max_length=128)
     #: The ticket's own status name to a case ticket status (open, in_progress, done, cancelled),
     #: read before the system's default categories.
     status_map: dict[str, str] = Field(default_factory=dict)
@@ -824,6 +829,23 @@ class TicketingSync(BaseModel):
     due_date_from_sla: bool = True
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
+
+    @field_validator("field_map")
+    @classmethod
+    def _field_map_shape(cls, value: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+        """Each key a Jira custom field id, each value a map of case severities to a non-empty value."""
+        cleaned: dict[str, dict[str, str]] = {}
+        for field_id, by_severity in value.items():
+            key = str(field_id).strip()
+            if not re.fullmatch(r"customfield_\d{1,9}", key):
+                raise ValueError(f"field_map key {key!r} is not a Jira custom field id (customfield_NNNNN)")
+            unknown = sorted(set(by_severity) - {"P1", "P2", "P3"})
+            if unknown:
+                raise ValueError(f"field_map.{key} keys are P1, P2, P3, not {', '.join(unknown)}")
+            kept = {s: str(v).strip()[:255] for s, v in by_severity.items() if str(v or "").strip()}
+            if kept:
+                cleaned[key] = kept
+        return cleaned
 
 
 class AttackSurfacePass(BaseModel):
