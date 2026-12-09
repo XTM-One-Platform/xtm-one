@@ -289,6 +289,9 @@ async def test_a_hanging_opencrq_read_defers_the_rows_by_the_deadline(
     monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: uuid.UUID(int=7))
     monkeypatch.setattr(store, "_with_remote_software", _no_remote)
     monkeypatch.setattr(store, "DECIDE_RESERVE_SECONDS", 0.1)
+    # #4409: the OpenCRQ read ends by the decision bound (the pass deadline, or the decide floor past
+    # the prefetch when that is later): a floor under the deadline keeps the bound on the deadline here.
+    monkeypatch.setattr(store, "DECIDE_FLOOR_SECONDS", 0.1)
     rows = [_row(n) for n in range(10)]
     db = _Db(rows)
     monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))

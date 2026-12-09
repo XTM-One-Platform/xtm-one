@@ -266,8 +266,11 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    between the read steps of a row and after each row; a row it cut mid-read is
    not prepared. The rows prepared are decided even when the prefetch ran into
    the pass deadline (`DECIDE_FLOOR_SECONDS`, at most twice that past it, inside
-   the pass's own stop), and `recheck_new` moves the `updated_at` of the rows it
-   reached but left `new`, so the next pass reaches the rows behind them instead
+   the pass's own stop), the OpenCRQ scenario read of that step bounded by the
+   same decision bound (on the pass deadline it would get no time once the
+   prefetch ran past it, and every prepared row would be deferred), and
+   `recheck_new` moves the `updated_at` of the rows it reached but left `new`,
+   so the next pass reaches the rows behind them instead
    of reading the same oldest rows again. `recheck_lookup_failed` decides its rows
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the

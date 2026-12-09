@@ -1808,14 +1808,14 @@ async def _decide_again(
     # #4409: the rows prepared are decided even when the prefetch ran into the pass deadline (one
     # row's local work around its bounded reads can carry it past its own stop): the decision step
     # keeps at least DECIDE_FLOOR_SECONDS, so the reads already taken are never thrown away with
-    # the session and the same oldest rows are not read again from zero on the next pass.
+    # the session and the same oldest rows are not read again from zero on the next pass. The OpenCRQ
+    # read of the decision step ends by the same bound: on the pass deadline it would get no time at
+    # all once the prefetch ran past it, and every prepared row would be deferred again.
     decide_by = deadline
     if deadline is not None and rows:
         decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
     try:
-        await _decide_rows(
-            db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap, read_by=deadline
-        )
+        await _decide_rows(db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap)
         if rotate:
             for row in rows:
                 if row.state == "new":  # the gate never decides ``new``: a row still there was deferred
@@ -1840,13 +1840,11 @@ async def _decide_rows(
     isolate: bool,
     deadline: float | None,
     lap: Callable[[str], None],
-    *,
-    read_by: float | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
 
-    #4409: *deadline* bounds the decisions; *read_by* (the pass deadline, when given) bounds the OpenCRQ
-    read, which the decide floor never extends: a read that needs more waits for the next pass.
+    #4409: *deadline* (the decision bound, the decide floor included) bounds the decisions and the
+    OpenCRQ read alike: a read that needs more is cut, never cached, and its rows wait for the next pass.
     """
     for index, row in enumerate(rows):
         if deadline is not None and time.monotonic() >= deadline:
@@ -1857,7 +1855,7 @@ async def _decide_rows(
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
             lap("decide")
-            by_reader[reader] = await _bulk_scenarios(db, reader, deadline if read_by is None else read_by)
+            by_reader[reader] = await _bulk_scenarios(db, reader, deadline)
             lap("scenarios")
         if by_reader[reader].note == SCENARIOS_TIMED_OUT:
             # #4293 reopen: the OpenCRQ read ran out of the pass's time: the row waits for the next

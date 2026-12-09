@@ -93,12 +93,16 @@ def _db(rows: list[Any]) -> Any:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """A fake monotonic clock and no I/O: the profile, link index and OpenCRQ reads answer at once."""
-    now = SimpleNamespace(t=0.0, decided=[], read=[])
+    now = SimpleNamespace(t=0.0, decided=[], read=[], timeouts=[])
 
     async def _none(*_a: Any, **_kw: Any) -> None:
         return None
 
-    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> gate.ScenarioIndex:
+    async def _scenarios(_db: Any, *, user_id: Any, timeout: float | None = None) -> gate.ScenarioIndex:
+        # As the OpenCRQ read does: no time left answers a cut read, never a scenario index.
+        now.timeouts.append(timeout)
+        if timeout is not None and timeout <= 0:
+            return gate.ScenarioIndex(note=store.SCENARIOS_TIMED_OUT)
         return gate.ScenarioIndex()
 
     async def _evaluate(_db: Any, row: Any, **_kw: Any) -> None:
@@ -159,6 +163,8 @@ async def test_a_row_that_overruns_the_pass_deadline_never_throws_the_prepared_r
     # Before #4409 the decision met the deadline on its first row and deferred every row.
     assert clock.decided == ["row-000", "row-001"]
     assert counts == {"to_validate": 2, "deferred": 8}
+    # The OpenCRQ read of the decision step had time of its own, though the pass deadline had passed.
+    assert clock.timeouts and all(t is not None and t > 0 for t in clock.timeouts)
 
 
 async def test_the_next_pass_selects_rows_the_previous_one_never_saw(
