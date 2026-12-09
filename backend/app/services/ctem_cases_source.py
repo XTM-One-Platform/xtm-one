@@ -116,12 +116,55 @@ def _failed(err: str | None) -> None:
 #: keeps 9 minutes, longer than any source read. A change of the integration or of the user's
 #: access reaches the CTEM reads within this window.
 _CREDS_MEMO_SECONDS = 60.0
+#: Seconds past :data:`_CREDS_MEMO_SECONDS` held credentials still answer while they are resolved
+#: again in the background (#4152). On ctem.one (build 67318a9) a viewer back after more than a
+#: minute paid the resolution on the request path again, 1.3 to 3.5 s of the products step. A token
+#: served at most 300 s old keeps 5 of its 10 minutes, longer than any source read; a change of the
+#: integration or of the user's access reaches the CTEM reads within 300 s, under the token's own life.
+_CREDS_STALE_SECONDS = 240.0
 _CREDS_MEMO_MAX = 512
 _creds_memo: dict[tuple[str, str], tuple[float, tuple[str, dict[str, str]]]] = {}
+#: The background resolution of each stale ``(user, provider)`` on this worker, one at a time.
+_CREDS_REFRESHES: dict[tuple[str, str], asyncio.Task[None]] = {}
+
+
+def _hold_creds(key: tuple[str, str], at: float, creds: tuple[str, dict[str, str]] | None) -> None:
+    """Keep *creds* for *key* resolved at *at*, or forget *key* when nothing was resolved."""
+    if creds is None:
+        _creds_memo.pop(key, None)
+        return
+    if len(_creds_memo) >= _CREDS_MEMO_MAX:
+        _creds_memo.clear()
+    _creds_memo[key] = (at, (creds[0], dict(creds[1])))
+
+
+def _refresh_creds_later(key: tuple[str, str]) -> asyncio.Task[None]:
+    """Resolve the credentials of *key* again with a session of their own, once per key on this
+    worker (#4152); the held ones answer meanwhile. A failed resolution keeps them until they
+    leave the stale window, a viewer who lost access is forgotten."""
+    running = _CREDS_REFRESHES.get(key)
+    if running is not None:
+        return running
+    user_id, provider = key
+
+    async def refresh() -> None:
+        try:
+            async with _open_session() as db:
+                creds = await _user_creds(db, user_id, provider, release=False)
+        except Exception:
+            logger.info("CTEM cases: credentials refresh failed for %s", provider, exc_info=True)
+            return
+        _hold_creds(key, time.monotonic(), creds)
+
+    task = asyncio.create_task(refresh(), name=f"ctem-creds-refresh:{provider}")
+    _CREDS_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _CREDS_REFRESHES.pop(key, None))
+    return task
 
 
 async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[str, dict[str, str]] | None:
-    """``_user_creds(db, user_id, provider, release=False)``, reused for :data:`_CREDS_MEMO_SECONDS`.
+    """``_user_creds(db, user_id, provider, release=False)``, reused for :data:`_CREDS_MEMO_SECONDS`,
+    then served up to :data:`_CREDS_STALE_SECONDS` more while resolved again in the background.
 
     On ctem.one (build 3eab5b2) the credentials of one product took 1.2 to 4.5 s of a view build
     under pool pressure: four queries (role, groups, integration, registration) and the user's
@@ -131,16 +174,15 @@ async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[
     key = (str(user_id), provider)
     now = time.monotonic()
     held = _creds_memo.get(key)
-    if held is not None and now - held[0] < _CREDS_MEMO_SECONDS:
-        base_url, headers = held[1]
-        return base_url, dict(headers)
+    if held is not None:
+        age = now - held[0]
+        if age < _CREDS_MEMO_SECONDS + _CREDS_STALE_SECONDS:
+            if age >= _CREDS_MEMO_SECONDS:
+                _refresh_creds_later(key)
+            base_url, headers = held[1]
+            return base_url, dict(headers)
     creds = await _user_creds(db, user_id, provider, release=False)
-    if creds is None:
-        _creds_memo.pop(key, None)
-        return None
-    if len(_creds_memo) >= _CREDS_MEMO_MAX:
-        _creds_memo.clear()
-    _creds_memo[key] = (now, (creds[0], dict(creds[1])))
+    _hold_creds(key, now, creds)
     return creds
 
 
