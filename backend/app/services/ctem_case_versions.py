@@ -59,6 +59,11 @@ MAX_ASSETS = 500
 MAX_INVENTORY_JOIN_ROWS = 20_000
 #: The most asset ids a version row carries; the rest are counted in ``more_asset_ids``.
 MAX_ROW_ASSET_IDS = 20
+#: The most other versions one asset lists in ``also_reported`` (#4415).
+MAX_ALSO_REPORTED = 20
+#: The most assets a patch case answer names in its ``also_reported`` map; the rest are counted in
+#: ``more_also_reported`` (#4415).
+MAX_ALSO_REPORTED_ASSETS = 50
 UNKNOWN = "unknown"
 #: Why an asset whose platform has no applicable fixed version is not compared (#1572).
 FIX_NOT_KNOWN_FOR_PLATFORM = "fix not known for this platform"
@@ -741,6 +746,22 @@ def affected_text(ranges: Iterable[Mapping[str, Any]]) -> str | None:
     return "; ".join(parts) or None
 
 
+def _bounded_also_reported(versions: Iterable[str]) -> list[str]:
+    """The distinct *versions* an asset also reports, sorted, at most :data:`MAX_ALSO_REPORTED` (pure, #4415)."""
+    return sorted(dict.fromkeys(str(v) for v in versions if v))[:MAX_ALSO_REPORTED]
+
+
+def also_reported_map(devices: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """``{also_reported: {asset: [...]}, more_also_reported: N}`` of a patch case's devices (pure, #4415).
+
+    The answer read without devices (the case page's running versions, ``get_ctem_case``) still names,
+    per asset, the versions one reading lists beside the one that decided; an empty map when no asset does.
+    """
+    named = {str(a): list(d["also_reported"]) for a, d in sorted(devices.items()) if d.get("also_reported")}
+    shown = dict(list(named.items())[:MAX_ALSO_REPORTED_ASSETS])
+    return {"also_reported": shown, "more_also_reported": len(named) - len(shown)}
+
+
 def _also_reported(versions: Iterable[str], runs: str | None) -> dict[str, list[str]]:
     """``{also_reported: [...]}``: the versions one reading lists beside the one that decided (#4183)."""
     others = sorted(v for v in versions if runs and v != runs)
@@ -852,8 +873,12 @@ def merge_product_answers(
         read = True
         for asset, device in (read_one.get("devices") or {}).items():
             fixes[product] = fixed
-            entry = devices.setdefault(str(asset), {"versions": [], "status": None, "sources": []})
+            entry = devices.setdefault(str(asset), {"versions": [], "status": None, "sources": [], "also_reported": []})
             entry["versions"] += [f"{product} {v}" for v in device.get("versions") or ()]
+            # #4415: the versions one reading lists beside the one that decided, named per product.
+            entry["also_reported"] = _bounded_also_reported(
+                [*entry["also_reported"], *(f"{product} {v}" for v in device.get("also_reported") or ())]
+            )
             entry["sources"] = sorted({*entry["sources"], *(str(s) for s in device.get("sources") or ())})
             status = device.get("status")
             if status in _RANK and (entry["status"] is None or _RANK[status] < _RANK[entry["status"]]):
@@ -892,6 +917,7 @@ def merge_product_answers(
         "assets_on_fixed": statuses.count("fixed"),
         "assets_not_comparable": sum(1 for s in statuses if s not in ("below_fixed", "fixed")),
         "assets_fix_not_known_for_platform": 0,
+        **also_reported_map(devices),
     }
     if lined:
         # #3954: the fixes of each product fixed on several release lines, lowest line first.
@@ -1864,8 +1890,14 @@ async def _patch_assets(db: AsyncSession, case: Any, answer: dict[str, Any]) -> 
             for name, state in states.items():
                 seen = state["seen"]
                 shown.setdefault(name, state["shown"])
-                entry = merged.setdefault(name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": []})
+                entry = merged.setdefault(
+                    name, {"asset_id": seen.get("asset_id"), "versions": [], "sources": [], "also_reported": []}
+                )
                 entry["versions"] += [f"{product} {v}" for v in seen.get("versions") or ()]
+                # #4415: the versions one reading lists beside the one that decided, named per product.
+                entry["also_reported"] = _bounded_also_reported(
+                    [*entry["also_reported"], *(f"{product} {v}" for v in seen.get("also_reported") or ())]
+                )
                 entry["sources"] = sorted({*entry["sources"], *(seen.get("sources") or ())})
                 reading = state["reading"]
                 if reading and (
