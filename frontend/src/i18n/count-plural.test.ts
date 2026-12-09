@@ -84,6 +84,10 @@ const BARE: Record<string, string> = {
  * ("sur la dernière exécution" with no run).
  */
 const NEVER_ZERO: Record<string, string> = {
+  "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}":
+    "Built only for the deprecated handover targets the reader may not open, when there is at least one (deprecatedTargetsLabel, hidden > 0).",
+  "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}":
+    "The agent page's banner renders nothing without a deprecated handover (DeprecatedHandoversNotice, deprecated.length === 0 returns null).",
   "{count, plural, one {Show the data store behind it} other {Show the # data stores behind it}}":
     "The evidence toggle of a data context group is drawn only when the group has evidence (CaseDataContext, evidence.length > 0).",
   "{count, plural, one {Every hour} other {Every # hours}}":
