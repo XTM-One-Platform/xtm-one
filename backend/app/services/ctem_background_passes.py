@@ -173,6 +173,9 @@ async def _lookup_retry(deadline: float) -> None:
 
     if await _paused():
         return
+    # #4524 slice 5: on a ``new`` backlog, once per slot: its cycle time goes to the drain.
+    if not await ctem_scope_gate_store.lookup_retry_due():
+        return
 
     async def _work() -> dict[str, Any]:
         progress = ctem_scope_gate_store.LookupRetryProgress()

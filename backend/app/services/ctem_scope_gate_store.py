@@ -2185,7 +2185,8 @@ async def _decide_again(
     if not prefetched:
         # #3044: the reads stop with time left to decide; only the rows prepared are decided, the rest
         # are deferred, so a slow OpenCTI never leaves a pass that decided nothing (every row deferred).
-        until = None if deadline is None else deadline - DECIDE_RESERVE_SECONDS
+        # #4524 slice 5: a large batch keeps 0.1 s a row to decide what it prepares, never only the fixed reserve.
+        until = None if deadline is None else deadline - decide_reserve(len(rows), deadline - time.monotonic())
         # #4409 fifth reopen: the bulk CVE read's figures go into the pass phases (``bulk_*``).
         bulk: dict[str, float] = {}
         if phases is not None:
@@ -2376,7 +2377,11 @@ RECHECK_NEW_BACKLOG_BUDGET_SECONDS = 60.0
 #: budget in its prefetch (54 s) and left the decision step its 5 s reserve: 184 rows prepared, 63 decided, the
 #: rest read again on the next pass; batches of 10 rows decided 201 in the same budget (ctem.one, 9f6682f).
 #: Small batches interleave reads and decisions, so the deadline cuts at most one batch of prepared rows.
-RECHECK_NEW_BACKLOG_BATCH = 50
+#: #4524 slice 5: invariant, batch x decide cost (0.06-0.1 s a row on ctem.one) <= DECIDE_RESERVE_SECONDS, so
+#: every row a batch prepares is decided in the reserve and none is rotated back undecided.
+RECHECK_NEW_BACKLOG_BATCH = 25
+#: #4524 slice 5: the decide cost per row :func:`_decide_again` keeps time for after its prefetch (seconds).
+DECIDE_SECONDS_PER_ROW = 0.1
 #: #4524: the ``new`` rows past the grace the last drain pass of this process counted (``None`` before a count).
 _new_backlog: int | None = None
 
@@ -2484,6 +2489,18 @@ async def recheck_new(
     )
 
 
+def decide_reserve(rows: int, left: float | None = None) -> float:
+    """#4524 slice 5: the seconds kept after the prefetch to decide *rows* prepared rows.
+
+    :data:`DECIDE_SECONDS_PER_ROW` a row, never under :data:`DECIDE_RESERVE_SECONDS`, and never over half of
+    the *left* seconds to the deadline (when given), so a large batch still prepares rows to decide.
+    """
+    wanted = DECIDE_SECONDS_PER_ROW * max(0, int(rows))
+    if left is not None:
+        wanted = min(wanted, max(0.0, left) / 2)
+    return max(DECIDE_RESERVE_SECONDS, wanted)
+
+
 def backlog_batch(size: int) -> int:
     """#4524 slice 4: *size*, capped at :data:`RECHECK_NEW_BACKLOG_BATCH` while the backlog is high."""
     return min(size, RECHECK_NEW_BACKLOG_BATCH) if new_backlog_high() else size
@@ -2497,6 +2514,24 @@ async def recheck_new_due() -> bool:
         client = await redis_client()
         return bool(await client.set("ctem:signals:recheck-new", "1", nx=True, ex=new_recheck_cadence()))
     except Exception:  # no Redis: every tick drains; the recheck is idempotent past the grace
+        return True
+
+
+#: #4524 slice 5: while the ``new`` backlog is high the lookup retry runs once per this many seconds: it took
+#: 16-25 s of every cycle for 0-31 rows on ctem.one, time the drain of ``new`` needs.
+LOOKUP_RETRY_BACKLOG_SECONDS = 600
+
+
+async def lookup_retry_due() -> bool:
+    """#4524 slice 5: True when the lookup retry runs this cycle: always, but once a slot on a ``new`` backlog."""
+    if not new_backlog_high():
+        return True
+    try:
+        from app.core.redis import redis_client
+
+        client = await redis_client()
+        return bool(await client.set("ctem:signals:lookup-retry", "1", nx=True, ex=LOOKUP_RETRY_BACKLOG_SECONDS))
+    except Exception:  # no Redis: every cycle retries, as before
         return True
 
 
@@ -2544,6 +2579,8 @@ async def drain_new(
             _new_backlog = counted
         size = backlog_batch(size)
         progress.batch = size
+        # #4524 slice 5: the batch size in the pass phases, so a reading never derives it from sums.
+        progress.phases["batch"] = float(size)
         budget_seconds = new_recheck_budget(budget_seconds)
     started = clock()
     totals: dict[str, int] = {}
