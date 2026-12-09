@@ -506,7 +506,7 @@ _RESOURCES: tuple[_Resource, ...] = (
             "Filter by company."
         ),
         get_desc=(
-            "Get one deal by ID (or 'extid-<externalId>' / 'srcid-<sourceId>'): "
+            "Get one deal by ID (or 'extid-EXTERNAL_ID' / 'srcid-SOURCE_ID'): "
             "stage, owner, amounts, dates calculated from its line items, number "
             "of line items, company and custom fields."
         ),
@@ -585,8 +585,8 @@ _RESOURCES: tuple[_Resource, ...] = (
             "type, MRR/ARR, value and from/to dates. Filter by company and/or deal."
         ),
         get_desc=(
-            "Get one line item by ID (or 'extid-<externalId>' / "
-            "'srcid-<sourceId>'): deal, product, amounts, dates, fixed period "
+            "Get one line item by ID (or 'extid-EXTERNAL_ID' / "
+            "'srcid-SOURCE_ID'): deal, product, amounts, dates, fixed period "
             "and custom fields."
         ),
         create_desc=(
@@ -661,8 +661,8 @@ _RESOURCES: tuple[_Resource, ...] = (
             "MRR or value and currency."
         ),
         get_desc=(
-            "Get one product by ID (or 'extid-<externalId>' / "
-            "'srcid-<sourceId>'): name, type, default pricing and custom fields."
+            "Get one product by ID (or 'extid-EXTERNAL_ID' / "
+            "'srcid-SOURCE_ID'): name, type, default pricing and custom fields."
         ),
         create_desc="Create a product in the Product Catalog: name, type and default price.",
         update_fields="name, type, mrr, value, currency, custom fields",
