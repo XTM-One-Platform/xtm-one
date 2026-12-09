@@ -23857,5 +23857,7 @@
   "Automation playbooks": "Playbooks d'automatisation",
   "Retest the validations that failed or passed in part": "Retester les validations échouées ou partiellement réussies",
   "Loop speed and SLA": "Vitesse de la boucle et SLA",
-  "How fast cases move from a signal to a proven fix": "À quelle vitesse les dossiers passent d'un signal à un correctif prouvé"
+  "How fast cases move from a signal to a proven fix": "À quelle vitesse les dossiers passent d'un signal à un correctif prouvé",
+  "Scope breadth": "Étendue du périmètre",
+  "Not read yet: {labels}": "Pas encore lu : {labels}"
 }
