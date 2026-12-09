@@ -205,6 +205,29 @@ async def read_cve_scores(
     return highest_scores(nodes)
 
 
+#: #4409 fourth reopen: the CVEs a bulk prefetch reads per OpenCTI round trip, and the round trips in flight.
+BULK_CVES = 50
+BULK_CONCURRENCY = 4
+#: Most ``has`` relations one bulk round trip reads (``MAX_RELATIONS`` per CVE list of a row before).
+BULK_MAX_RELATIONS = 5000
+
+_OCTI_VULNS_BULK = """
+query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
+  vulnerabilities(filters: $filters, first: $first) {
+    edges { node { id name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev } }
+  }
+}
+"""
+
+_OCTI_CVE_SOFTWARE_BY_CVE = """
+query CtemGateCveSoftwareByCve($to: [String], $first: Int) {
+  stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first) {
+    edges { node { from { ... on Software { name cpe } } to { ... on Vulnerability { name } } } }
+  }
+}
+"""
+
+
 def software_names(relations: list[dict[str, Any]]) -> list[str]:
     """The names and CPEs of the Software in *relations*, each once, in order (pure)."""
     out: list[str] = []
@@ -251,6 +274,104 @@ async def read_cve_software(
         (e or {}).get("node") or {} for e in ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
     ]
     return software_names(relations)
+
+
+async def read_cves_bulk(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
+) -> dict[str, tuple[list[str], list[dict[str, Any]]]] | None:
+    """#4409 fourth reopen: per CVE (upper case) ``(software names, score nodes)`` of many *cves* in two round trips.
+
+    The same reads as :func:`read_cve_software` and :func:`read_cve_scores`, for the CVEs of many signals
+    at once: every CVE asked is answered (empty when OpenCTI does not hold it); ``None`` when OpenCTI fails.
+    """
+    from app.integrations.providers.opencti._common import _graphql
+    from app.services.ctem_metrics_collector import _fg
+
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        _OCTI_VULNS_BULK,
+        {"filters": _fg([{"key": ["name"], "values": cves}]), "first": len(cves) * 2},
+    )
+    if err:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk lookup unavailable: %s", err)
+        return None
+    out: dict[str, tuple[list[str], list[dict[str, Any]]]] = {str(c).strip().upper(): ([], []) for c in cves}
+    ids: set[str] = set()
+    for edge in ((data or {}).get("vulnerabilities") or {}).get("edges") or []:
+        node = (edge or {}).get("node") or {}
+        name = str(node.get("name") or "").strip().upper()
+        if name in out:
+            out[name][1].append(node)
+            if node.get("id"):
+                ids.add(str(node["id"]))
+    if not ids:
+        return out
+    first = min(BULK_MAX_RELATIONS, MAX_RELATIONS * len(ids))
+    variables = {"to": sorted(ids), "first": first}
+    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_SOFTWARE_BY_CVE, variables)
+    if err:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk software unavailable: %s", err)
+        return None
+    relations = _relations(data)
+    if len(relations) >= first:
+        # A full page may have cut a CVE's software: those rows are read one by one, as before.
+        logger.info("CTEM scope gate: OpenCTI CVE bulk software cut at %d relations, read per signal", first)
+        return None
+    for rel in relations:
+        name = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
+        if name in out:
+            for value in software_names([rel]):
+                if value not in out[name][0]:
+                    out[name][0].append(value)
+    return out
+
+
+async def cves_bulk(
+    db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
+) -> tuple[dict[str, tuple[list[str], list[dict[str, Any]]]], str]:
+    """#4409 fourth reopen: :func:`read_cves_bulk` of *cves* with *reader*'s own OpenCTI access, in round trips of
+    :data:`BULK_CVES` CVEs, :data:`BULK_CONCURRENCY` at a time, one credential lookup for all of them.
+
+    Answers the CVEs of the round trips that answered (the others are absent) and ``LOOKUP_READ`` when one did.
+    """
+    if reader is None or not cves:
+        return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk lookup not read, the pass deadline has passed")
+        return {}, LOOKUP_FAILED
+    from app.integrations.providers.opencti.capabilities import attach_probe
+    from app.services.ctem_metrics_collector import _user_creds
+
+    try:
+        cred = await _user_creds(db, str(reader), "opencti", release=release)
+    except Exception as exc:  # unreadable credentials: nothing is guessed
+        logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
+        return {}, LOOKUP_NO_ACCESS
+    if cred is None:
+        return {}, LOOKUP_NO_ACCESS
+    base_url, headers = cred
+    probe = attach_probe(headers, base_url)
+    slots = asyncio.Semaphore(BULK_CONCURRENCY)
+    out: dict[str, tuple[list[str], list[dict[str, Any]]]] = {}
+
+    async def one(client: httpx.AsyncClient, chunk: list[str]) -> None:
+        async with slots:
+            found = await read_cves_bulk(client, base_url, probe, chunk)
+        if found is not None:
+            out.update(found)
+
+    chunks = [cves[i : i + BULK_CVES] for i in range(0, len(cves), BULK_CVES)]
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            await asyncio.wait_for(asyncio.gather(*(one(client, c) for c in chunks)), timeout=timeout)
+    except TimeoutError:
+        logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup timed out after %.1fs", timeout)
+    except Exception as exc:
+        logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup failed: %s", format_exception_message(exc))
+    return out, (LOOKUP_READ if out else LOOKUP_FAILED)
 
 
 def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:
