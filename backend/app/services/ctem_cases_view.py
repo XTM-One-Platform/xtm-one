@@ -1440,6 +1440,9 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "opened_on": agg["opened_on"],
         "kev_count": agg["kev_count"],
         "max_cvss": agg["max_cvss"],
+        # #4442: the CVSS version ("3", "4") and source (opencti, advisory) of max_cvss, null with it.
+        "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
+        "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
         # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
         # known, and whether every member is a development dependency; null with restricted details.

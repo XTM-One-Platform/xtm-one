@@ -938,18 +938,37 @@ def _score_number(value: object) -> float | None:
     return number if number > 0 else None
 
 
-def dependabot_cvss(advisory: Mapping[str, Any]) -> float | None:
-    """The CVSS base score of a Dependabot alert's advisory, ``None`` when it gives none (#4362, pure).
+def _vector_version(entry: Mapping[str, Any]) -> str | None:
+    """The CVSS major version a ``vector_string`` names (``CVSS:3.1/...`` is ``3``), else ``None``."""
+    vector = _text(entry.get("vector_string"))
+    if vector.upper().startswith("CVSS:"):
+        major = vector[5:].split(".", 1)[0].split("/", 1)[0].strip()
+        return major if major.isdigit() else None
+    return None
 
-    ``cvss_severities`` v4 first, then v3, then the legacy ``cvss``; GitHub writes a score of 0 when
-    the advisory is not scored, read as none.
+
+def dependabot_cvss_scored(advisory: Mapping[str, Any]) -> tuple[float, str | None] | None:
+    """The CVSS base score of an advisory and its major version (``4``, ``3``), ``None`` when unscored (#4442, pure).
+
+    ``cvss_severities`` v4 first, then v3, then the legacy ``cvss`` (its version read from its vector);
+    GitHub writes a score of 0 when the advisory is not scored in a version, read as none.
     """
     severities = _dict(advisory.get("cvss_severities"))
-    for entry in (severities.get("cvss_v4"), severities.get("cvss_v3"), advisory.get("cvss")):
-        score = _score_number(_dict(entry).get("score"))
+    for entry, version in (
+        (_dict(severities.get("cvss_v4")), "4"),
+        (_dict(severities.get("cvss_v3")), "3"),
+        (_dict(advisory.get("cvss")), None),
+    ):
+        score = _score_number(entry.get("score"))
         if score is not None:
-            return score
+            return score, version or _vector_version(entry)
     return None
+
+
+def dependabot_cvss(advisory: Mapping[str, Any]) -> float | None:
+    """The CVSS base score of a Dependabot alert's advisory, ``None`` when it gives none (#4362, pure)."""
+    scored = dependabot_cvss_scored(advisory)
+    return scored[0] if scored else None
 
 
 def dependabot_epss(advisory: Mapping[str, Any]) -> float | None:
@@ -961,6 +980,24 @@ def dependabot_epss(advisory: Mapping[str, Any]) -> float | None:
         if score is not None and score <= 1:
             return score
     return None
+
+
+def advisory_score_evidence(advisory: Mapping[str, Any]) -> dict[str, Any]:
+    """The evidence score keys an advisory gives (#4362, #4442, pure): CVSS, its version, EPSS.
+
+    Read from a Dependabot alert's ``security_advisory`` or from GitHub's global advisory
+    (``GET /advisories/{ghsa_id}``), which share these fields; a score it does not give is left out.
+    """
+    out: dict[str, Any] = {}
+    scored = dependabot_cvss_scored(advisory)
+    if scored is not None:
+        out["cvss_base_score"] = scored[0]
+        if scored[1]:
+            out["cvss_version"] = scored[1]
+    epss = dependabot_epss(advisory)
+    if epss is not None:
+        out["epss"] = epss
+    return out
 
 
 def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -999,13 +1036,9 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
         "alert_url": _text(alert.get("html_url")),
     }
     evidence.update({k: v for k, v in facts.items() if v})
-    # #4362: the advisory's own scores, read by the case when OpenCTI holds none for the CVE.
-    cvss = dependabot_cvss(advisory)
-    if cvss is not None:
-        evidence["cvss_base_score"] = cvss
-    epss = dependabot_epss(advisory)
-    if epss is not None:
-        evidence["epss"] = epss
+    # #4362: the advisory's own scores, read by the case when OpenCTI holds none for the CVE; #4442: with
+    # the CVSS version the score comes from.
+    evidence.update(advisory_score_evidence(advisory))
     fixed = _text(patched.get("identifier"))[:100]
     if fixed:
         evidence["fixed_version"] = fixed

@@ -94,6 +94,12 @@ class Member:
     number: str
     ghsa_id: str = ""
     package: str = ""
+    #: #4442: the advisory score keys its evidence holds now, ``((key, value), ...)``.
+    scores: tuple[tuple[str, Any], ...] = ()
+
+
+#: #4442: the evidence keys the advisory's scores are kept under (``advisory_score_evidence``).
+SCORE_KEYS: tuple[str, ...] = ("cvss_base_score", "cvss_version", "epss")
 
 
 @dataclass
@@ -152,7 +158,50 @@ def member_of(external_id: str | None, evidence: Mapping[str, Any] | None) -> Me
         number=number,
         ghsa_id=_text(evidence.get("ghsa_id")),
         package=_text(evidence.get("affected_package")),
+        scores=tuple((k, evidence[k]) for k in SCORE_KEYS if k in evidence),
     )
+
+
+def score_refresh(member: Member, alert: Mapping[str, Any] | None) -> dict[str, Any]:
+    """#4442: the advisory score keys *alert* gives that *member*'s evidence lacks or holds otherwise (pure).
+
+    A signal stored before #4370 kept no CVSS, and one stored before #4442 no CVSS version; the
+    daily pass reads the repository's open alerts anyway, so their advisory fills the evidence in.
+    A score the advisory no longer gives is kept, never erased.
+    """
+    from app.services.ctem_signal_listeners import advisory_score_evidence
+
+    if not isinstance(alert, Mapping):
+        return {}
+    fresh = advisory_score_evidence(_obj(alert.get("security_advisory")))
+    held = dict(member.scores)
+    return {k: v for k, v in fresh.items() if held.get(k) != v}
+
+
+async def refresh_scores(db: AsyncSession, organization_id: uuid.UUID, members: list[Member], listing: Listing) -> int:
+    """#4442: write the advisory scores of the open alerts into their members' signal evidence; how many changed."""
+    from app.models.ctem_signal import CtemSignal
+
+    by_number = {_text(a.get("number")): a for a in listing.open_alerts}
+    changed = 0
+    for member in members:
+        delta = score_refresh(member, by_number.get(member.number))
+        if not delta:
+            continue
+        rows = (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == "github",
+                    CtemSignal.source_external_id == member.external_id,
+                )
+            )
+        ).scalars()
+        for row in rows:
+            # A new dict, so the JSON column is written.
+            row.evidence = {**(row.evidence if isinstance(row.evidence, dict) else {}), **delta}
+            changed += 1
+    return changed
 
 
 def _obj(value: Any) -> Mapping[str, Any]:
@@ -391,6 +440,7 @@ async def run_pass(
         "archived": 0,
         "reopened": 0,
         "closed_at_source": 0,
+        "scores_refreshed": 0,
         "errors": 0,
     }
     pending = ctem_case_loop.PendingEvents()
@@ -404,6 +454,8 @@ async def run_pass(
         listing, reads = await read_repository(get, repository, members)
         reason = await archived(repository) if listing.archived else ""
         closes, errors = decide(members, listing, reads, reason) if members else ([], 0)
+        if members and listing.ok:
+            counts["scores_refreshed"] += await refresh_scores(db, organization_id, members, listing)
         if not members and not listing.ok and not listing.archived:
             # A repository read only for its closed members: its listing failing is one error.
             errors = 1

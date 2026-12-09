@@ -169,7 +169,7 @@ query CtemCaseStackVulns($from: [String], $first: Int, $after: ID) {
       from { ... on StixCyberObservable { id } }
       to { ... on Vulnerability {
         id standard_id name created_at
-        x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev
+        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
       } }
     } }
   }
@@ -185,7 +185,7 @@ query CtemCaseScopedVulns($from: [String], $to: [String], $first: Int, $after: I
       from { ... on StixCyberObservable { id } }
       to { ... on Vulnerability {
         id standard_id name created_at
-        x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev
+        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
       } }
     } }
   }
@@ -208,7 +208,7 @@ query CtemCaseVulnsById($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
     edges { node {
       id name created_at
-      x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev
+      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
     } }
   }
 }
@@ -220,7 +220,7 @@ query CtemCaseSignalVulns($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
     edges { node {
       id name
-      x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev
+      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
     } }
   }
 }
@@ -300,6 +300,25 @@ def _float(value: Any) -> float | None:
         return float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def opencti_cvss(node: Mapping[str, Any]) -> tuple[float | None, str | None]:
+    """#4442: an OpenCTI Vulnerability's CVSS base score and its major version (pure).
+
+    v3 (``x_opencti_cvss_base_score``) when above 0, else v4 (``x_opencti_cvss_v4_base_score``), the
+    field the CVE connector fills from NVD ``cvssMetricV40``; a score of 0 is no score.
+    """
+    for key, version in (("x_opencti_cvss_base_score", "3"), ("x_opencti_cvss_v4_base_score", "4")):
+        score = _float(node.get(key))
+        if score is not None and 0 < score <= 10:
+            return score, version
+    return None, None
+
+
+def _opencti_cvss_fields(node: Mapping[str, Any]) -> dict[str, Any]:
+    """#4442: the member fields of :func:`opencti_cvss`, sourced from OpenCTI when it gives a score."""
+    score, version = opencti_cvss(node)
+    return {"cvss": score, "cvss_version": version, "cvss_source": "opencti" if score is not None else None}
 
 
 def _when(value: Any) -> datetime | None:
@@ -879,7 +898,7 @@ def opencti_issues(
                 vendor=entry["vendor"] or None,
                 course_of_action_id=coa[0] if coa else None,
                 course_of_action_name=coa[1] if coa else None,
-                cvss=_float(vuln.get("x_opencti_cvss_base_score")),
+                **_opencti_cvss_fields(vuln),
                 epss=_float(vuln.get("x_opencti_epss_score")),
                 kev=bool(vuln.get("x_opencti_cisa_kev")),
                 first_seen_at=_when(vuln.get("created_at")),
@@ -1688,7 +1707,7 @@ async def _read_opencti_by_id(
                     external_id=node["id"],
                     name=name[:300],
                     cve=name if name.upper().startswith("CVE-") else None,
-                    cvss=_float(node.get("x_opencti_cvss_base_score")),
+                    **_opencti_cvss_fields(node),
                     epss=_float(node.get("x_opencti_epss_score")),
                     kev=bool(node.get("x_opencti_cisa_kev")),
                     first_seen_at=_when(node.get("created_at")),
@@ -2494,6 +2513,11 @@ def signal_own_facts(evidence: Any) -> dict[str, Any]:
     cvss = evidence_score(evidence, CVSS_EVIDENCE_KEYS)
     if cvss is not None and 0 < cvss <= 10:
         out["cvss"] = cvss
+        # #4442: the advisory's own score, with the version the listener recorded when it did.
+        out["cvss_source"] = "advisory"
+        version = str(evidence.get("cvss_version") or "").strip()
+        if version in ("3", "4"):
+            out["cvss_version"] = version
     epss = evidence_score(evidence, EPSS_EVIDENCE_KEYS)
     if epss is not None and 0 <= epss <= 1:
         out["epss"] = epss
@@ -2570,7 +2594,9 @@ def enrich_signal_issues(
         kev_cves = tuple(
             dict.fromkeys(c.upper() for c in named if c in by_name and by_name[c].get("x_opencti_cisa_kev"))
         )
-        cvss = [v for n in known if (v := _float(n.get("x_opencti_cvss_base_score"))) is not None]
+        # #4442: v3 when above 0, else v4; the highest of the member's CVEs names its version.
+        scored = [s for n in known if (s := opencti_cvss(n))[0] is not None]
+        best = max(scored, key=lambda s: s[0] or 0.0, default=None)
         epss = [v for n in known if (v := _float(n.get("x_opencti_epss_score"))) is not None]
         fixes = [
             f for n in known if (f := fixed_versions.version_from_course_of_action(coa_name.get(n["id"]))) is not None
@@ -2582,7 +2608,9 @@ def enrich_signal_issues(
                 kev=True if kev_cves else (None if unknown else False),
                 kev_cves=kev_cves,
                 unknown_cves=unknown,
-                cvss=max(cvss) if cvss else issue.cvss,
+                cvss=best[0] if best else issue.cvss,
+                cvss_version=best[1] if best else issue.cvss_version,
+                cvss_source="opencti" if best else issue.cvss_source,
                 epss=max(epss) if epss else issue.epss,
                 fixed_version=_highest(fixes),
             )
