@@ -1036,6 +1036,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#single-sign-on-and-scim-provisioning-require-enterprise-edition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single sign-on and SCIM provisioning require Enterprise Edition
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#opensandbox-server-docker-compose" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3992,6 +4003,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#single-sign-on-and-scim-provisioning-require-enterprise-edition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single sign-on and SCIM provisioning require Enterprise Edition
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#opensandbox-server-docker-compose" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4236,6 +4258,10 @@
 </tbody>
 </table>
 <h2 id="version-notes">Version notes</h2>
+<h3 id="single-sign-on-and-scim-provisioning-require-enterprise-edition">Single sign-on and SCIM provisioning require Enterprise Edition</h3>
+<p>OpenID Connect, SAML and XTM Hub sign-in now need a Filigran license or a connected Enterprise Edition platform. On a deployment with neither, the sign-in page stops offering them after the upgrade and password sign-in is on, even where it had been turned off. The stored configuration is kept and applies again with a license.</p>
+<p>Before upgrading such a deployment, either activate Enterprise Edition, or check that you can sign in with the bootstrap administrator (<code>ADMIN_EMAIL</code> and <code>ADMIN_PASSWORD</code>). People whose account was created through SSO have no password: give them one from their user page, or let them use <code>Forgot password</code> if email delivery is configured. Such a password works only until Enterprise Edition is active again. See <a href="../authentication/#sso-without-a-license">SSO without a license</a>.</p>
+<p>SCIM provisioning needs Enterprise Edition too. Without it, the identity provider can no longer create, change or reactivate accounts or groups (<code>403</code>) and no new token can be generated; accounts already provisioned are kept, and existing tokens can still be revoked. Offboarding keeps working: accounts the identity provider deactivates or deletes are still deactivated here. See <a href="../scim-provisioning/#without-a-license">SCIM without a license</a>.</p>
 <h3 id="opensandbox-server-docker-compose">OpenSandbox server (Docker Compose)</h3>
 <p>The <code>opensandbox</code> service of <code>docker-compose.yml</code> is opt-in again: it starts only with the <code>opensandbox</code> profile. A deployment that does not use OpenSandbox has nothing to set; remove the container an earlier release started (it restarts in a loop when <code>OPENSANDBOX_API_KEY</code> is unset) with <code>docker compose --profile opensandbox rm -sf opensandbox</code>. A deployment that uses it sets <code>COMPOSE_PROFILES=opensandbox</code> and <code>OPENSANDBOX_API_KEY</code> in <code>.env</code> before <code>docker compose up -d</code>. See <a href="../configuration/#running-the-opensandbox-server-itself">Running the OpenSandbox server itself</a>.</p>
 <p><code>docker-compose.yml</code> now forwards <code>CUSTOM_TOOL_SANDBOX</code> and the <code>OPENSANDBOX_*</code> connection variables of <code>.env</code> to the platform and the workers; before, they never reached a container and the platform stayed on <code>auto</code>. Check your <code>.env</code> before upgrading: a <code>CUSTOM_TOOL_SANDBOX=opensandbox</code> line (<code>.env.sample</code> ships one) now takes effect, so either enable the <code>opensandbox</code> profile or remove the line. An override file that set these variables for the <code>platform</code>, <code>worker</code> and <code>worker-preview</code> services can drop them.</p>
@@ -4299,7 +4325,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 20, 2026 11:44:26 UTC"><span class="timeago" datetime="2026-11-20T11:44:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 20, 2026 11:44:26 UTC">2026-11-20</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 13:33:24 UTC"><span class="timeago" datetime="2026-12-09T13:33:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 13:33:24 UTC">2026-12-09</span>
   </span>
 
     
@@ -4326,6 +4352,11 @@
 
     
     <nav>
+      
+        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
+          
+          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
+        </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
           

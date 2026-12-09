@@ -4391,7 +4391,7 @@
 <p><code>Forgot password?</code> always answers that a link was sent, whether an email went out or not, so the page cannot be used to find out which accounts exist.</p>
 <ul>
 <li><strong>No mail server is configured.</strong> Without <code>SMTP_HOSTNAME</code>, no email is sent: a self-service request only logs <code>SMTP not configured — cannot email password reset</code>, and sending a reset link or an invitation from the UI fails with an error saying email delivery is not configured. Set the <code>SMTP_*</code> variables (see <a href="../configuration/#email-smtp">Configuration</a>) and restart.</li>
-<li><strong>The account cannot get a link.</strong> A disabled account, an address with no account, or an account that only signs in through SSO gets no link. An SSO user changes their password at their identity provider.</li>
+<li><strong>The account cannot get a link.</strong> A disabled account, an address with no account, or, while the platform is licensed, an account that only signs in through SSO gets no link: an SSO user changes their password at their identity provider. Without a license such an account may be given one, until the platform is licensed again (see <a href="../authentication/#sso-without-a-license">SSO without a license</a>).</li>
 <li><strong>The mail server refuses the message.</strong> Check the <code>platform</code> logs for the SMTP error, and that <code>SMTP_STARTTLS</code> or <code>SMTP_USE_TLS</code> matches the server's port (587 or 465).</li>
 <li><strong>The link expired.</strong> A reset link is valid for <code>PASSWORD_RESET_EXPIRE_HOURS</code> (24 hours by default) and works once.</li>
 </ul>
@@ -4512,7 +4512,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="November 17, 2026 15:06:51 UTC"><span class="timeago" datetime="2026-11-17T15:06:51+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="November 17, 2026 15:06:51 UTC">2026-11-17</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 13:33:24 UTC"><span class="timeago" datetime="2026-12-09T13:33:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 13:33:24 UTC">2026-12-09</span>
   </span>
 
     
@@ -4539,6 +4539,11 @@
 
     
     <nav>
+      
+        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
+          
+          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
+        </a>
       
         <a href="https://github.com/Letullier-Thibert" class="md-author" title="@Letullier-Thibert">
           
