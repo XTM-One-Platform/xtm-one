@@ -23803,5 +23803,6 @@
   "The license ends on {date}.": "ライセンスは{date}に終了します。",
   "Single sign-on then stops: users sign in with a password.": "その時点でシングルサインオンは停止し、ユーザーはパスワードでサインインします。",
   "SCIM provisioning then only deactivates and deletes accounts.": "その時点でSCIMプロビジョニングはアカウントの無効化と削除のみを行います。",
-  "Renew the license": "ライセンスを更新"
+  "Renew the license": "ライセンスを更新",
+  "This card lists the newest {shown} of the launch's {total, plural, one {# run} other {# runs}}; its actions apply to those.": "このカードには起動の {total, plural, other {# 件の実行}}のうち最新の {shown} 件を表示しています。操作はそれらに適用されます。"
 }

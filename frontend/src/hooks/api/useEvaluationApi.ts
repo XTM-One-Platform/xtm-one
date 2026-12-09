@@ -38,6 +38,7 @@ import type {
   EvaluationComparison,
   MetricCatalogEntry,
   EvaluationDetail,
+  EvaluationLaunchPage,
   EvaluationRun,
   EvaluationRunDetail,
   PlaceboComparison,
@@ -526,7 +527,39 @@ export function useEvaluationRuns(
 }
 
 /**
- * Total number of runs for an evaluation, for the Activity pagination. Keyed
+ * A page of the evaluation's launches with every run of each (the Activity tab's
+ * cards): `limit` and `offset` count launches, so a launch is never cut across
+ * pages. Keyed under `["evaluation-runs", evaluationId, ...]` so every run
+ * mutation's invalidation refreshes it.
+ */
+export function useEvaluationLaunches(
+  evaluationId: string,
+  limit: number,
+  offset: number,
+  options?: {
+    refetchInterval?: number | false;
+    /** Quality metrics whose figure each completed run carries (`metric_values`, `metric_counts`). */
+    metricKeys?: readonly string[];
+    /** Each finished run carries its estimated LLM cost (`llm_cost`). */
+    includeCost?: boolean;
+  },
+) {
+  const metricKeys = options?.metricKeys ?? [];
+  const metricParams = metricKeys.map((key) => `&metric_keys=${encodeURIComponent(key)}`).join("");
+  const includeCost = !!options?.includeCost;
+  return useQuery<EvaluationLaunchPage>({
+    queryKey: ["evaluation-runs", evaluationId, "launches", limit, offset, metricKeys.join(","), includeCost],
+    queryFn: () =>
+      api.get(
+        `/evaluations/${evaluationId}/launches?limit=${limit}&offset=${offset}${metricParams}${includeCost ? "&include_cost=true" : ""}`,
+      ),
+    enabled: !!evaluationId,
+    refetchInterval: options?.refetchInterval,
+  });
+}
+
+/**
+ * Total number of runs for an evaluation, the Activity tab's total. Keyed
  * under `["evaluation-runs", evaluationId, ...]` so every run mutation's
  * invalidation (trigger, delete, cancel, replay) refreshes it too.
  */

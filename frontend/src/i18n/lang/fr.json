@@ -23803,5 +23803,6 @@
   "The license ends on {date}.": "La licence prend fin le {date}.",
   "Single sign-on then stops: users sign in with a password.": "L'authentification unique s'arrête alors : les utilisateurs se connectent avec un mot de passe.",
   "SCIM provisioning then only deactivates and deletes accounts.": "Le provisionnement SCIM ne fait alors plus que désactiver et supprimer des comptes.",
-  "Renew the license": "Renouveler la licence"
+  "Renew the license": "Renouveler la licence",
+  "This card lists the newest {shown} of the launch's {total, plural, one {# run} other {# runs}}; its actions apply to those.": "Cette carte liste les {shown} plus récents des {total, plural, one {# run} other {# runs}} du lancement ; ses actions s'appliquent à ceux-là."
 }
