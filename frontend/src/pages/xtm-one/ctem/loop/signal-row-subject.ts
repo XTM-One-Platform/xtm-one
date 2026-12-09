@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * What a Signals list row names (#4439): a CVE gives one world signal (the vulnerability
+ * published) and one inside signal per product family that runs it. Both carry the CVE id as
+ * their subject, so the row adds the product family an inside signal names, and the list shows
+ * the lens, else the two read as one row twice.
+ */
+import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
+
+/** The lens words, as the loop trace header draws them. @i18n-keys */
+export const SIGNAL_LENS_LABEL = { inside: "Inside", outside: "Outside", world: "World" } as const;
+
+/** The English lens word of a signal (translated by the caller), the stored value when unknown. */
+export function signalLensLabel(lens: string): string {
+  return (SIGNAL_LENS_LABEL as Readonly<Record<string, string>>)[lens] ?? lens;
+}
+
+/** The subject, then the product family an inside signal names: "CVE-X · dcs for windows". */
+export function signalSubjectText(s: Pick<CtemSignal, "subject" | "lens" | "evidence">): string {
+  const name = s.subject.label || s.subject.ref;
+  const software = s.evidence?.software;
+  const product = s.lens === "inside" && Array.isArray(software) ? String(software[0] ?? "").trim() : "";
+  return product && product.toLowerCase() !== name.toLowerCase() ? `${name} · ${product}` : name;
+}

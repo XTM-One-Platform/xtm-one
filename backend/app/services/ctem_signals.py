@@ -63,6 +63,19 @@ PATH_CATALOG: dict[str, tuple[str, str]] = {
     "blind_spot": ("Blind spot or coverage gap", "inside"),
 }
 
+#: #4439: a path's label seen through another lens than its usual one. A CVE's world signal (the
+#: vulnerability published) and its inside signal (a product family that runs it) share path 1:
+#: only the inside one is on a running version. The filter options keep the path's own label.
+PATH_LENS_LABELS: dict[tuple[str, str], str] = {
+    ("new_vulnerability", "world"): "New vulnerability published",
+}
+
+
+def signal_path_label(path: str, lens: str | None) -> str:
+    """The label of a signal's trigger path through its lens (#4439), else the path's catalog label."""
+    return PATH_LENS_LABELS.get((path, lens or "")) or PATH_CATALOG.get(path, ("", ""))[0]
+
+
 #: The subject kinds a path takes (#2797); a path absent here takes any kind of SUBJECT_KINDS.
 #: Path 2 is a threat (an intrusion set, actor, campaign, malware or a sighted indicator): a CVE
 #: on a running product is path 1, where the case reads the fixed version and verifies the exposure.
@@ -692,7 +705,7 @@ def _empty_state_counts() -> dict[str, int]:
 
 
 #: The sorts the signal list takes (#3158), each a column of ``ctem_signals``; ``last_seen`` is the default.
-SIGNAL_SORTS: tuple[str, ...] = ("last_seen", "first_seen", "subject", "path", "source", "state", "case")
+SIGNAL_SORTS: tuple[str, ...] = ("last_seen", "first_seen", "subject", "path", "lens", "source", "state", "case")
 #: The longest search term the list takes.
 MAX_SEARCH_CHARS = 200
 
@@ -744,6 +757,7 @@ def _sort_columns(sort: str | None, direction: str | None) -> list[Any]:
         "first_seen": CtemSignal.first_seen_at,
         "subject": func.lower(func.coalesce(CtemSignal.subject_label, CtemSignal.subject_ref)),
         "path": CtemSignal.trigger_path,
+        "lens": CtemSignal.lens,
         "source": CtemSignal.source_provider,
         "state": CtemSignal.state,
         "case": CtemSignal.case_id.is_not(None),
@@ -886,6 +900,8 @@ _ROW_SUMMARY: dict[str, Any] = {
     "cve_lookup": CtemSignal.decision[("reconcile", "cve_lookup")].as_string(),
     "link": CtemSignal.evidence["link"].as_string(),
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
+    # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
+    "software": CtemSignal.evidence[("software", 0)].as_string(),
 }
 
 
@@ -915,7 +931,9 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     ``outcome``, ``reason_params``, the OpenCTI lookup flags); ``evidence`` holds its ``link`` only.
     The whole record is ``GET /ctem-signals/{id}`` (:func:`to_dict`).
     """
-    evidence = {"link": summary["link"]} if summary.get("link") else {}
+    evidence: dict[str, Any] = {"link": summary["link"]} if summary.get("link") else {}
+    if summary.get("software"):
+        evidence["software"] = [summary["software"]]
     source: dict[str, Any] = {
         "provider": signal.source_provider,
         "providers": provider_keys(signal.source_provider),
@@ -929,7 +947,7 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": PATH_CATALOG.get(signal.trigger_path, ("", ""))[0],
+        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
         "lens": signal.lens,
         "source": source,
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
@@ -1432,7 +1450,7 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": PATH_CATALOG.get(signal.trigger_path, ("", ""))[0],
+        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
         "lens": signal.lens,
         "source": _source_shape(signal),
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},

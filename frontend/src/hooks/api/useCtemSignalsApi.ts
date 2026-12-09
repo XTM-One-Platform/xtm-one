@@ -80,7 +80,8 @@ export interface CtemSignal {
   first_seen_at: string | null;
   last_seen_at: string | null;
   seen_count: number;
-  evidence: { link?: string } & Record<string, unknown>;
+  /** #4439: a list row carries `software`, the product family an inside signal names, beside `link`. */
+  evidence: { link?: string; software?: string[] } & Record<string, unknown>;
   state: CtemSignalState;
   decision: CtemDecisionRecord | null;
   case_id: string | null;
@@ -219,6 +220,7 @@ export interface CtemSignalPageQuery {
 const SIGNAL_SORT_OF_COLUMN: Record<string, string> = {
   subject: "subject",
   path: "path",
+  lens: "lens",
   source: "source",
   state: "state",
   first_seen: "first_seen",

@@ -487,7 +487,7 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
 
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
-    from app.services.ctem_signals import PATH_CATALOG, finding_ref_id, provider_name
+    from app.services.ctem_signals import finding_ref_id, provider_name, signal_path_label
 
     # What the row's "Open in <Module>" pivot needs (#1357): the source's own id of the object, and
     # the link to it the delivery carried (OpenCRQ, OpenCTI: link; OpenAEV: platform_url), http(s) only.
@@ -503,7 +503,7 @@ def signal_detail(signal: Any) -> dict[str, Any]:
     return {
         "name": (signal.subject_label or signal.subject_ref or None),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": PATH_CATALOG.get(signal.trigger_path, ("", ""))[0] or None,
+        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens) or None,
         "lens": signal.lens,
         "source_provider": signal.source_provider,
         "source_name": provider_name(signal.source_provider),

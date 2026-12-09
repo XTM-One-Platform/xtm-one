@@ -62,7 +62,8 @@ import { CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
 import { LoopTraceSheet } from "./ctem/loop/LoopTraceSheet";
 import { SignalsSummaryStrip } from "./ctem/loop/SignalsSummaryStrip";
-import { connectedCount, PATH_ICON } from "./ctem/loop/signal-sources";
+import { connectedCount, LENS_ICON, PATH_ICON } from "./ctem/loop/signal-sources";
+import { signalLensLabel, signalSubjectText } from "./ctem/loop/signal-row-subject";
 import { readSignalsView, SIGNAL_SOURCES_PATH, SIGNALS_PARAMS, SIGNALS_PATH, SIGNALS_TABLE_URL_KEY, selectAllScope } from "./ctem/loop/signals-route";
 
 type StateFilter = CtemSignalFilterState | "all";
@@ -77,7 +78,7 @@ const DEFAULT_SORT = { key: "first_seen", direction: "desc" } as const;
  * 844 px at a 1080 px window, en and fr, without a sideways scroll; "Signal" takes what is
  * left. "Case" steps aside under the 6xl container width (back from the Columns pill).
  */
-const COLUMN_WIDTH = { path: 160, source: 130, state: 220, firstSeen: 140, case: 104 } as const;
+const COLUMN_WIDTH = { path: 160, lens: 104, source: 130, state: 220, firstSeen: 140, case: 104 } as const;
 
 export default function CtemSignals() {
   const { tab } = useParams();
@@ -305,11 +306,27 @@ function SignalsTab() {
       header: "Signal",
       cell: (s) => (
         <span className="block min-w-0" data-signal-open={s.id === view.signal ? "" : undefined}>
-          <TruncatedText text={s.subject.label || s.subject.ref} className="font-medium" />
+          <TruncatedText text={signalSubjectText(s)} className="font-medium" />
         </span>
       ),
       sortValue: (s) => (s.subject.label || s.subject.ref).toLowerCase(),
-      csv: (s) => s.subject.label || s.subject.ref,
+      csv: (s) => signalSubjectText(s),
+    },
+    {
+      // #4439: the lens the signal was seen through, so a CVE's world and inside signals differ at a glance.
+      key: "lens",
+      header: "Lens",
+      hideable: true,
+      hideBelow: "4xl",
+      width: COLUMN_WIDTH.lens,
+      cell: (s) => (
+        <span className="flex min-w-0 items-center gap-1.5" data-testid="ctem-signal-lens-cell" data-lens={s.lens}>
+          <Icon name={(LENS_ICON[s.lens as keyof typeof LENS_ICON] ?? "activity") as IconName} size={16} className="shrink-0 text-default-secondary" aria-hidden />
+          <TruncatedText text={t_i18n(signalLensLabel(s.lens))} />
+        </span>
+      ),
+      sortValue: (s) => s.lens,
+      csv: (s) => t_i18n(signalLensLabel(s.lens)),
     },
     {
       key: "path",
