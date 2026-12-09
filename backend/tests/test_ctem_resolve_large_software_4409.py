@@ -39,6 +39,14 @@ _REFS = [
     "Server",
     "Agent",
     "Gateway",
+    "Windows 10",
+    "Windows 10 Version 22H2 for x64-based Systems",
+    "Windows 10 Version 21H2 for 32-bit Systems",
+    "Microsoft Windows 10",
+    "Office Online Server",
+    "Microsoft Office",
+    "SQL Server 2022",
+    "Microsoft SQL Server 2022 for x64-based systems (CU28) 16.0.0",
 ]
 
 
@@ -107,3 +115,33 @@ def test_a_thousand_software_names_resolve_in_well_under_a_second() -> None:
     pa.generic_refs(list(software))
     gate.resolve(profile, facts, pa.PrimaryAssetIndex(loaded=True, reachers=[]))
     assert time.monotonic() - started < 2.0
+
+
+def test_a_thousand_names_sharing_common_words_resolve_in_well_under_a_second() -> None:
+    """Review of #4486: every reference shares ``windows`` / ``microsoft`` / ``server``, as on a real
+    Windows CVE; the candidates are the values holding every name word of the reference, not any one."""
+    software = [f"Microsoft Windows Server {2000 + j % 25} Build{j} for x64-based Systems" for j in range(500)] + [
+        f"Microsoft Office {j} Server Edition" for j in range(500)
+    ]
+    profile = OrganizationProfile(software=[SoftwareEntry(product=f"Windows Server Tool{i}") for i in range(500)])
+    facts = gate.SignalFacts(
+        trigger_path="new_vulnerability",
+        lens="world",
+        subject_kind="vulnerability",
+        subject_ref="CVE-2026-0002",
+        source_provider="opencti",
+        evidence={"cve": "CVE-2026-0002"},
+        cve_software=tuple(software),
+    )
+    started = time.monotonic()
+    pa.tail_refs(software)
+    pa.generic_refs(software)
+    gate.resolve(profile, facts, pa.PrimaryAssetIndex(loaded=True, reachers=[]))
+    assert time.monotonic() - started < 2.0
+
+
+def test_sharing_keeps_every_value_a_pair_scan_would_match() -> None:
+    index = pa.ProductIndex(_REFS)
+    for ref in _REFS:
+        expected = {other for other in index.values if pa.product_matches(ref, other)}
+        assert expected <= set(index.sharing(ref)), ref

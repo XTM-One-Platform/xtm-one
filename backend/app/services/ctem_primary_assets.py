@@ -858,17 +858,30 @@ class ProductIndex:
                 self._by_token.setdefault(token, []).append(i)
 
     def sharing(self, text: Any) -> list[str]:
-        """#4409 sixth reopen: the values sharing a word with *text*, the untokened ones and the generic CPEs.
+        """#4409 sixth reopen: the values that may be named by *text*, the untokened ones and the generic CPEs.
 
-        In insertion order. Every whole-word match of *text* against a value, in either direction, keeps
-        a word of each a word of the other, so a scan of these answers as a scan of every value would
-        (a generic *text* CPE, matched by its vendor, answers every value).
+        In insertion order. *text* is the product side of the match (``product_matches(text, value)``,
+        the gate's ``_product_matches(text, value)``): every such match keeps each name word of *text*
+        a word of the value (whole word, full name, or a title run), so only the values holding all of
+        them are read: the posting lists of those words are intersected, rarest first, and a word the
+        whole list shares (``windows``, ``tool``) no longer brings every value back. A CPE *text*, or
+        one with no name word, keeps the values sharing any of its words (a generic CPE: every value).
         """
         text = str(text or "")
         if not text.strip():
             return []
         if _generic_cpe(text) is not None:
             return list(self.values)
+        words = set() if text.strip().lower().startswith("cpe:") else set(_name_words(text)[0])
+        if words:
+            postings = sorted((self._by_token.get(word, ()) for word in words), key=len)
+            found = set(postings[0])
+            for posting in postings[1:]:
+                if not found:
+                    break
+                found.intersection_update(posting)
+            found.update(self._untokened)
+            return [self.values[i] for i in sorted(found)]
         found = set(self._untokened)
         for token in set(_TOKEN.findall(_haystack(text))) | set(_TOKEN.findall(_needle(text))):
             found.update(self._by_token.get(token, ()))
