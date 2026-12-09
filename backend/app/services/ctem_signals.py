@@ -1219,6 +1219,7 @@ COUNT_DIMENSIONS: tuple[str, ...] = (
     "case_state",
     "recorded_hour",
     "recorded_day",
+    "lens",
 )
 
 
@@ -1267,6 +1268,7 @@ async def count_signals(
     of a closed case under :data:`CASE_CLOSED_COUNT` and the ``case_opened`` filter keeps the signals
     of an open case only; ``case_state`` groups by the state of the signal's case (#4241).
     ``recorded_hour`` and ``recorded_day`` (#4281) bucket on the signal's creation time, UTC.
+    ``lens`` groups by the signal's lens (inside, outside, world): the home exposure funnel by lens.
     """
     dimensions = list(dict.fromkeys(group_by))
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
@@ -1284,6 +1286,7 @@ async def count_signals(
         "case_state": _case_state_column(),
         "recorded_hour": _recorded_column("hour"),
         "recorded_day": _recorded_column("day"),
+        "lens": CtemSignal.lens,
     }
     chosen = [columns[d] for d in dimensions]
     statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
