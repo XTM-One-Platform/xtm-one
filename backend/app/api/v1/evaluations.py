@@ -6098,6 +6098,9 @@ async def list_launches(
     in_evaluation = EvaluationRun.evaluation_id == eid
     total = (await db.execute(select(func.count(func.distinct(key))).where(in_evaluation))).scalar_one()
     latest = func.max(EvaluationRun.created_at)
+    # Newest launch first, by its latest run. Two launches whose latest runs share a
+    # timestamp tie there: the key breaks the tie so every request orders them the
+    # same, and an offset never lists a launch on two pages or on none.
     run_counts: dict[str, int] = {
         launch: count
         for launch, count in (
