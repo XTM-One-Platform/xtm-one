@@ -12,13 +12,6 @@ the signal now opens (dropped when the case already holds it). A signal whose ev
 asset keeps the finding id as its reference, which the case views never show as an asset; its
 case key moves to ``<kind>:finding/<id>``. The dedupe key, state, decision and dates never change.
 
-Repair version 2 (#4418 retest): a legacy signal whose stored evidence names no asset (an older
-delivery kept only the event line) has its finding's location read once from OpenAEV (the finding,
-then the name of each of its first :data:`LOCATION_ASSETS_READ` assets), at most
-:data:`MAX_READS_PER_RUN` findings per organization and run; the names found are written on its
-evidence as ``assets`` and the first one becomes its subject. The case's ``<kind>:finding/<id>``
-key then moves to the asset key too. A finding OpenAEV does not answer is left as is and counted.
-
 Idempotent: a second run finds nothing to change. Dry run by default (the counts, no write).
 :func:`run_upgrade_repair` runs it once per build of :data:`UPGRADE_REPAIR_VERSION`, at boot, on
 every organization (one replica at a time, under an advisory lock).
@@ -44,35 +37,21 @@ logger = logging.getLogger(__name__)
 #: Rows one page reads; a call reads every page.
 PAGE = 500
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4418-2"
+UPGRADE_REPAIR_VERSION = "4418"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:finding-subject-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-finding-subject-repair"
 
 
-#: The most findings one organization has read from OpenAEV in one repair run (version 2).
-MAX_READS_PER_RUN = 200
-#: The most location assets of one finding read for their name.
-LOCATION_ASSETS_READ = 3
-
-
-def pseudo_case_keys(keys: list[str] | None, finding_id: str, *, finding_axis: bool = False) -> list[str]:
-    """The keys of *keys* that put *finding_id* on the asset axis (``<kind>:asset/openaev finding <id>``, pure).
-
-    With *finding_axis*, also the ``<kind>:finding/<id>`` key the finding opened while it named no
-    asset: the signal now has one, so that key moves to the asset's.
-    """
+def pseudo_case_keys(keys: list[str] | None, finding_id: str) -> list[str]:
+    """The keys of *keys* that put *finding_id* on the asset axis (``<kind>:asset/openaev finding <id>``, pure)."""
     from app.services.ctem_signals import finding_ref_id
 
     wanted = finding_id.strip().lower()
     out: list[str] = []
     for key in keys or []:
         head, sep, subject = str(key).partition("/")
-        if not sep:
-            continue
-        on_asset = head.endswith(":asset") and (finding_ref_id(subject) or "").lower() == wanted
-        on_finding = finding_axis and head.endswith(":finding") and subject.strip().lower() == wanted
-        if on_asset or on_finding:
+        if sep and head.endswith(":asset") and (finding_ref_id(subject) or "").lower() == wanted:
             out.append(key)
     return out
 
@@ -86,51 +65,21 @@ def stored_asset_names(evidence: dict[str, Any]) -> list[str]:
     The live listener takes the named assets of the finding's location before the host its value
     names (:func:`~app.services.ctem_signal_listeners.finding_subject`). The stored evidence keeps
     them in ``assets``, where an asset OpenAEV answered no name for is its id: an id is left out, so
-    the repair picks the subject the live path picks.
+    the repair picks the subject the live path picks. A ``computer`` or ``asset`` finding whose value
+    is no host name also has that value in ``assets``, before the location's; the live path never
+    passes it as named, so it is left out too (the stored value is cut at 300 characters).
     """
     values = evidence.get("assets")
+    kind = str(evidence.get("finding_type") or "").strip().lower()
+    own_value = str(evidence.get("finding_value") or "").strip() if kind in {"computer", "asset"} else ""
     out: list[str] = []
     for value in values if isinstance(values, list) else []:
         text_value = str(value or "").strip()
+        if own_value and text_value[:300] == own_value:
+            continue
         if text_value and not _UUID_RE.match(text_value) and text_value not in out:
             out.append(text_value)
     return out
-
-
-async def read_location_names(evidence: dict[str, Any], finding_id: str) -> list[str] | None:
-    """The names of the assets OpenAEV locates *finding_id* on (version 2 of the repair).
-
-    One ``GET /api/findings/{id}`` (it answers the location assets by id), then each of the first
-    :data:`LOCATION_ASSETS_READ` assets read for its name, else its hostname. ``[]`` when OpenAEV
-    answers the finding is gone or locates it on no named asset, ``None`` when it was not read (no
-    integration on the evidence, OpenAEV unreachable). Never raises.
-    """
-    from app.integrations.providers.openaev._common import parse_finding
-    from app.services.ctem_openaev_events import GONE, read_asset_facts
-    from app.services.ctem_openaev_finding_relabel import _integration_of, _read
-
-    integration_id = _integration_of(evidence)
-    if not integration_id:
-        return None
-    try:
-        body = await _read(integration_id, finding_id)
-        if body is GONE:
-            return []
-        finding = parse_finding(body) if isinstance(body, dict) else None
-        if finding is None:
-            return None
-        names = [n for _i, n in finding.assets if n]
-        for asset_id in [i for i, n in finding.assets if i and not n][:LOCATION_ASSETS_READ]:
-            facts = await read_asset_facts(integration_id, asset_id)
-            name = str((facts or {}).get("asset_name") or (facts or {}).get("asset_hostname") or "").strip()
-            if name:
-                names.append(name[:300])
-    except Exception as exc:
-        logger.warning(
-            "CTEM #4418 repair: finding %s location not read (%s)", finding_id, format_exception_message(exc)
-        )
-        return None
-    return list(dict.fromkeys(names))
 
 
 def replaced_keys(keys: list[str] | None, stale: list[str], new: str) -> list[str]:
@@ -157,18 +106,7 @@ async def repair_finding_subjects(
     from app.services.ctem_signal_listeners import finding_subject
     from app.services.ctem_signals import FINDING_REF_PREFIX, finding_ref_id
 
-    out: dict[str, Any] = {
-        "dry_run": dry_run,
-        "scanned": 0,
-        "resubjected": 0,
-        "no_asset": 0,
-        "case_keys": 0,
-        "located": 0,
-        "unread": 0,
-        "verticals": [],
-    }
-    reads = 0
-    verticals: set[str] = set()
+    out: dict[str, Any] = {"dry_run": dry_run, "scanned": 0, "resubjected": 0, "no_asset": 0, "case_keys": 0}
     at = now or datetime.now(UTC)
     size = max(1, int(page))
     after: uuid.UUID | None = None
@@ -188,33 +126,16 @@ async def repair_finding_subjects(
             out["scanned"] += 1
             evidence = row.evidence if isinstance(row.evidence, dict) else {}
             subject = finding_subject(evidence, stored_asset_names(evidence))
-            located: list[str] = []
-            if not subject and not dry_run and reads < MAX_READS_PER_RUN:
-                # Version 2: the stored evidence names no asset; OpenAEV is asked once where the finding is.
-                reads += 1
-                found = await read_location_names(evidence, finding)
-                if found is None:
-                    out["unread"] += 1
-                elif found:
-                    located = found
-                    subject = found[0]
-                    out["located"] += 1
             if subject:
                 out["resubjected"] += 1
             else:
                 out["no_asset"] += 1
             case = await db.get(CtemCase, row.case_id) if row.case_id else None
-            stale = pseudo_case_keys(case.keys if case else None, finding, finding_axis=bool(subject))
+            stale = pseudo_case_keys(case.keys if case else None, finding)
             if stale:
                 out["case_keys"] += 1
-            if case is not None and (subject or stale):
-                verticals.add(str(getattr(case, "vertical", None) or "cyber"))
             if dry_run:
                 continue
-            if located:
-                merged = dict(evidence)
-                merged["assets"] = list(dict.fromkeys([*stored_asset_names(evidence), *located]))
-                row.evidence = merged
             if subject:
                 row.subject_ref = subject
                 row.updated_at = at
@@ -225,13 +146,6 @@ async def repair_finding_subjects(
         if len(rows) < size:
             break
         after = rows[-1].id
-    out["verticals"] = sorted(verticals)
-    if not dry_run and verticals:
-        from app.services.ctem_cases_view import forget_all_views
-
-        # The cached case views listed the pseudo row: the next read of each viewer rebuilds them.
-        for vertical in sorted(verticals):
-            await forget_all_views(vertical)
     logger.info("CTEM #4418 finding subject repair: %s", out)
     return out
 
@@ -268,8 +182,7 @@ async def run_upgrade_repair() -> dict[str, int]:
     from app.core.database import async_session
     from app.models.organization import Organization
 
-    counted = ("scanned", "resubjected", "no_asset", "case_keys", "located", "unread")
-    totals: dict[str, int] = {"organizations": 0, **dict.fromkeys(counted, 0)}
+    totals: dict[str, int] = {"organizations": 0, "scanned": 0, "resubjected": 0, "no_asset": 0, "case_keys": 0}
     try:
         if await _upgrade_done():
             return totals
@@ -286,7 +199,7 @@ async def run_upgrade_repair() -> dict[str, int]:
                         out = await repair_finding_subjects(db, org_id, dry_run=False)
                         await db.commit()
                     totals["organizations"] += 1
-                    for name in counted:
+                    for name in ("scanned", "resubjected", "no_asset", "case_keys"):
                         totals[name] += int(out.get(name) or 0)
                 await _mark_upgrade_done()
             finally:
@@ -297,11 +210,4 @@ async def run_upgrade_repair() -> dict[str, int]:
     return totals
 
 
-__all__ = [
-    "pseudo_case_keys",
-    "read_location_names",
-    "repair_finding_subjects",
-    "replaced_keys",
-    "run_upgrade_repair",
-    "stored_asset_names",
-]
+__all__ = ["pseudo_case_keys", "repair_finding_subjects", "replaced_keys", "run_upgrade_repair", "stored_asset_names"]

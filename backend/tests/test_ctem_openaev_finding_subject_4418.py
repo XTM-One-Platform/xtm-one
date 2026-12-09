@@ -13,7 +13,6 @@ import pytest
 from app.services import ctem_case_loop as loop
 from app.services import ctem_cases_view as view
 from app.services import ctem_finding_subject_repair as repair
-from app.services import ctem_primary_assets as primary
 from app.services import ctem_signal_listeners as listeners
 from app.services import ctem_signal_resync as resync
 from app.services.ctem_signals import finding_ref_id
@@ -120,36 +119,26 @@ def test_the_repair_takes_the_named_asset_before_the_host_the_value_names() -> N
     assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
 
 
+@pytest.mark.parametrize("finding_type", ["computer", "asset"])
+def test_the_repair_leaves_a_computer_value_out_of_the_named_assets(finding_type: str) -> None:
+    """A computer or asset value that is no host name is in the stored assets, never a named asset."""
+    raw = {
+        "finding_id": "f-12",
+        "finding_type": finding_type,
+        "finding_value": "DC01",
+        "finding_assets": [{"asset_id": "a-2", "asset_name": "dc01-endpoint"}],
+    }
+    fields = _fields(raw)
+    assert fields["ref"] == "dc01-endpoint"
+    named = repair.stored_asset_names(fields["evidence"])
+    assert named == ["dc01-endpoint"]
+    assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
+
+
 def test_the_stored_asset_names_leave_an_unnamed_asset_id_out() -> None:
     evidence = {"assets": ["3f2b1c4d-0000-4000-8000-000000000001", "host-b", "host-b", ""]}
     assert repair.stored_asset_names(evidence) == ["host-b"]
     assert repair.stored_asset_names({}) == []
-
-
-@pytest.fixture(autouse=True)
-def _no_view_cache(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The repair retires the cached case views it changed; here the retired verticals are recorded."""
-    retired: list[str] = []
-
-    async def _forget(vertical: str) -> None:
-        retired.append(vertical)
-
-    monkeypatch.setattr(view, "forget_all_views", _forget)
-    return retired
-
-
-def test_an_older_decision_matching_the_finding_id_lists_no_pseudo_asset() -> None:
-    """Retest of #4418: a decision stored before the fix matched ``openaev finding <id>`` as an asset."""
-    decision = {"reconcile": {"assets": ["openaev finding 78bc7186", "mac-endpoint-1"]}}
-    assert primary.decision_assets(decision) == ["mac-endpoint-1"]
-
-
-def test_the_pseudo_finding_key_moves_once_the_finding_has_an_asset() -> None:
-    keys = ["close_exposure:finding/f-12", "close_exposure:asset/host-a"]
-    assert repair.pseudo_case_keys(keys, "f-12") == []
-    stale = repair.pseudo_case_keys(keys, "f-12", finding_axis=True)
-    assert stale == ["close_exposure:finding/f-12"]
-    assert repair.replaced_keys(keys, stale, "close_exposure:asset/host-a") == ["close_exposure:asset/host-a"]
 
 
 class _Result:
@@ -207,119 +196,3 @@ async def test_the_repair_resubjects_and_merges_the_case_key_and_a_second_run_ch
     again = await repair.repair_finding_subjects(db, uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
     assert again["resubjected"] == 0 and again["case_keys"] == 0
     assert case.keys == ["close_exposure:asset/host-a"]
-
-
-@pytest.mark.asyncio
-async def test_a_legacy_finding_with_no_asset_in_its_evidence_is_located_in_openaev_once(
-    monkeypatch: pytest.MonkeyPatch, _no_view_cache: list[str]
-) -> None:
-    """Retest of #4418: the stored evidence holds only the event line; OpenAEV names the location."""
-    reads: list[str] = []
-
-    async def _located(evidence: dict[str, Any], finding_id: str) -> list[str] | None:
-        reads.append(finding_id)
-        return {"78bc7186": ["Deborahs-MacBook-Air"], "gone-1": []}.get(finding_id)
-
-    monkeypatch.setattr(repair, "read_location_names", _located)
-    legacy_evidence = {"event": "finding_created", "resource_type": "finding", "message": "[finding] Cve created"}
-    case_id = uuid.uuid4()
-    case = SimpleNamespace(
-        id=case_id,
-        vertical="cyber",
-        keys=["patch:vulnerability/cve-2026-1", "close_exposure:finding/78bc7186"],
-    )
-    row = SimpleNamespace(
-        id=uuid.uuid4(),
-        trigger_path="new_exposure",
-        subject_kind="asset",
-        subject_ref="openaev finding 78bc7186",
-        subject_label="CVE-2026-1",
-        evidence=dict(legacy_evidence),
-        decision={},
-        case_id=case_id,
-        updated_at=None,
-    )
-    gone = SimpleNamespace(
-        **{**vars(row), "id": uuid.uuid4(), "subject_ref": "openaev finding gone-1", "case_id": None}
-    )
-    unread = SimpleNamespace(**{**vars(row), "id": uuid.uuid4(), "subject_ref": "openaev finding x-1", "case_id": None})
-    db = _Db([row, gone, unread], {case_id: case})
-
-    dry = await repair.repair_finding_subjects(db, uuid.uuid4())  # type: ignore[arg-type]
-    assert reads == [] and dry["no_asset"] == 3 and row.subject_ref == "openaev finding 78bc7186"
-
-    applied = await repair.repair_finding_subjects(db, uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
-    assert reads == ["78bc7186", "gone-1", "x-1"]
-    assert applied["located"] == 1 and applied["unread"] == 1 and applied["no_asset"] == 2
-    assert row.subject_ref == "Deborahs-MacBook-Air"
-    assert row.evidence["assets"] == ["Deborahs-MacBook-Air"]
-    assert row.evidence["message"] == legacy_evidence["message"]
-    assert case.keys == ["patch:vulnerability/cve-2026-1", "close_exposure:asset/deborahs-macbook-air"]
-    assert _no_view_cache == ["cyber"]
-    # The case view now lists the real host from the signal, never the finding id.
-    detail = view.signal_detail(
-        SimpleNamespace(
-            **vars(row), first_seen_at=None, source_provider="openaev", source_external_id="78bc7186", lens="outside"
-        )
-    )
-    assert detail["assets"] == ["Deborahs-MacBook-Air"]
-
-    # A second run changes nothing on the repaired row (it is no longer a pseudo subject).
-    again = await repair.repair_finding_subjects(db, uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
-    assert again["located"] == 0 and again["case_keys"] == 0 and again["resubjected"] == 0
-    assert row.subject_ref == "Deborahs-MacBook-Air"
-    assert case.keys == ["patch:vulnerability/cve-2026-1", "close_exposure:asset/deborahs-macbook-air"]
-
-
-@pytest.mark.asyncio
-async def test_the_location_read_is_bounded_per_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-
-    async def _located(evidence: dict[str, Any], finding_id: str) -> list[str] | None:
-        calls.append(finding_id)
-        return None
-
-    monkeypatch.setattr(repair, "read_location_names", _located)
-    monkeypatch.setattr(repair, "MAX_READS_PER_RUN", 2)
-    rows = [
-        SimpleNamespace(
-            id=uuid.uuid4(),
-            trigger_path="new_exposure",
-            subject_kind="asset",
-            subject_ref=f"openaev finding f-{n}",
-            subject_label=None,
-            evidence={},
-            decision={},
-            case_id=None,
-            updated_at=None,
-        )
-        for n in range(5)
-    ]
-    out = await repair.repair_finding_subjects(_Db(rows, {}), uuid.uuid4(), dry_run=False)  # type: ignore[arg-type]
-    assert len(calls) == 2 and out["unread"] == 2 and out["no_asset"] == 5
-
-
-@pytest.mark.asyncio
-async def test_the_location_names_are_read_from_the_finding_then_its_assets(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_openaev_events as events
-    from app.services import ctem_openaev_finding_relabel as relabel
-
-    async def _read(integration_id: str, finding_id: str) -> Any:
-        return {"finding_id": finding_id, "finding_type": "cve", "finding_assets": ["a-1", "a-2"]}
-
-    async def _facts(integration_id: str, asset_id: str) -> dict[str, Any] | None:
-        return {"a-1": {"asset_name": "Deborahs-MacBook-Air"}, "a-2": {}}.get(asset_id)
-
-    monkeypatch.setattr(relabel, "_read", _read)
-    monkeypatch.setattr(events, "read_asset_facts", _facts)
-    from app.services.ctem_signals import INTEGRATION_EVIDENCE
-
-    evidence = {INTEGRATION_EVIDENCE: "int-1"}
-    assert await repair.read_location_names(evidence, "78bc7186") == ["Deborahs-MacBook-Air"]
-    assert await repair.read_location_names({}, "78bc7186") is None
-
-    async def _gone(integration_id: str, finding_id: str) -> Any:
-        return events.GONE
-
-    monkeypatch.setattr(relabel, "_read", _gone)
-    assert await repair.read_location_names(evidence, "78bc7186") == []
