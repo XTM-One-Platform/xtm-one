@@ -5439,6 +5439,26 @@ async def run_agent_chat(
 
             if await holds_delegation(db, agent.id):
                 composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
+            # The person a decision of this agent waits for may answer it here (#4519): only in their
+            # own conversation with the agent, never in a consult, an evaluation or an account's turn.
+            if (
+                conversation_id
+                and delegation_depth == 0
+                and not _evaluation_chain
+                and not identity_from_platform
+                and is_valid_uuid(user_id)
+            ):
+                from app.services.builtin_tools.decision_chat_answer import (
+                    build_decision_chat_answer_tools,
+                    offers_chat_answer,
+                )
+
+                if await offers_chat_answer(agent.id, user_id):
+                    composite.add_tools(
+                        *build_decision_chat_answer_tools(
+                            agent_id=str(agent.id), user_id=user_id, conversation_id=str(conversation_id)
+                        )
+                    )
 
         # --- Cross-run shared-state tools (built-in, opt-in) ---
         if "shared_state" in agent_builtin_tool_ids:

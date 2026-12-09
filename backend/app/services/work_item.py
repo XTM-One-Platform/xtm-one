@@ -3445,7 +3445,8 @@ def _refuse_work_on_finished_item(item: WorkItem, status: str | None) -> None:
 DECISION_LIFT_REFUSAL = (
     "this item waits for a person's decision (needs_human): an agent's write cannot put it back to work "
     "without an answer, because no answer would be recorded and the listeners that apply answers would "
-    "never hear it. Answer it with answer_decision_as_delegate when a decision delegation covers you; "
+    "never hear it. Answer it with answer_decision_as_delegate when a decision delegation covers you, or "
+    "with record_decision_answer when its recipient answered it in their chat with you; "
     "otherwise the person answers it from its card. To withdraw the question, set status cancelled and "
     "file it again. Nothing was written"
 )
@@ -5515,6 +5516,7 @@ async def answer_work_item(
     answered_by: str | None = None,
     acting_as: str | None = None,
     writer: CompanyManagedWriter,
+    in_conversation: dict[str, str] | None = None,
 ) -> dict | None:
     """A person answers the decision an item waits for (#9437, slice 3).
 
@@ -5533,6 +5535,12 @@ async def answer_work_item(
     *acting_as* names a component answering on the person's behalf (a boot
     handoff, a delegated agent): stored as ``payload.answer.actor`` and the
     note reads "ANSWERED by <acting_as> on behalf of <answered_by>" (#2891).
+
+    *in_conversation* is set when the recipient gave the answer in a chat with
+    the item's owning agent (#4519, ``work_item_chat_answer``): its
+    ``conversation_id``, ``conversation_link`` and ``agent`` are stored on
+    ``payload.answer`` with ``via: chat``, and the note reads "ANSWERED in chat
+    by <answered_by>: ... (conversation <link>)".
 
     Raises :class:`WorkItemNotWaitingError` when the item does not wait for
     a person (not ``needs_human``, or finished) and ``ValueError`` for an
@@ -5594,6 +5602,11 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        if in_conversation:
+            answer["via"] = "chat"
+            for field in ("conversation_id", "conversation_link", "agent"):
+                if in_conversation.get(field):
+                    answer[field] = in_conversation[field]
         from app.services.fleet_health_cards import past_due_answer_fields
 
         # A fleet health past_due card's answer carries the due date its option or text names (#4304).
@@ -5646,6 +5659,12 @@ async def answer_work_item(
         who = f" by {answered_by}" if answered_by else ""
         if acting_as:
             who = f" by {acting_as} on behalf of {answered_by or 'a person'}"
+        if in_conversation:
+            # Answered in a chat with the owning agent (#4519): the note names where, and links it.
+            who = f" in chat{who}"
+            link = in_conversation.get("conversation_link")
+            if link:
+                said = f"{said} (conversation {link})"
         if keeps_waiting(chosen):
             # "Keep waiting" (#1719): the answer is recorded, the item stays as it
             # is, still waiting with its ask and blockers, and nothing dispatches it.

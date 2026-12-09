@@ -305,6 +305,25 @@ delegation, an administrator who no longer is one, or a decision outside the
 scope answers nothing. A delegation never changes a fleet's autonomy level or
 its pins.
 
+**A decision answered in chat (#4519).** The recipient of a `needs_human`
+work item may answer it in their own conversation with the agent that owns
+the item ("go for B") instead of on its card. That agent is then offered
+`record_decision_answer` (item id, the person's words as `quote`, the option
+key), and only then: in a person's own conversation (no consult, evaluation,
+agent account turn or anonymous visitor) with an agent that owns at least one
+item waiting for that person. The person, the agent and the conversation are
+bound from the turn, never from the model or the message text
+(`services/work_item_chat_answer.py`). The answer is refused unless the item
+is owned by that agent, the person is its recipient (`recipient_clause`), the
+conversation is the person's, and the quote is in one of their latest 20
+messages of it, so the stored text is verbatim. It then goes through
+`answer_work_item` like a card answer, under the surface `chat`:
+`payload.answer` carries `via: chat`, `conversation_id`,
+`conversation_link` and `agent`, the note reads "ANSWERED in chat by <person>:
+... (conversation <link>)", `needs_human` clears and the item reopens to its
+owner's inbox; one audit row `answer_in_chat` names the agent and the
+conversation. Answers on the card or in Teams are unchanged.
+
 An answer given on a person's behalf names its real actor (#2891):
 `answer_decision(..., acting_as=...)` carries it to every engine. A work item
 stores it as `payload.answer.actor` and its note reads "ANSWERED by <actor> on
