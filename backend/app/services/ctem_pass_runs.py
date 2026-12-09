@@ -363,8 +363,10 @@ def new_signal_recheck_settings() -> dict[str, Any]:
         "grace_minutes": int(store.UNDECIDED_GRACE.total_seconds() // 60),
         "cadence_seconds": store.new_recheck_cadence(),
         "budget_seconds": store.new_recheck_budget(min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS)),
-        # #4524: the backlog the drain last counted (capped) and whether it runs on its backlog cadence.
-        "backlog_rows": store.RECHECK_NEW_BACKLOG_ROWS,
+        # #4524: the backlog the drain last counted (capped at the threshold + 1), the threshold, and
+        # whether it runs on its backlog cadence.
+        "backlog_rows": store.new_backlog_count(),
+        "backlog_threshold": store.RECHECK_NEW_BACKLOG_ROWS,
         "backlog_high": store.new_backlog_high(),
     }
 
