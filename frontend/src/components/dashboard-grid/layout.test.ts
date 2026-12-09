@@ -18,7 +18,18 @@ import * as grid from "./layout.ts";
 // grid keeps its places (the briefing its v1 one, under the KPI row) and the
 // v2 sections go below it, so no two overlap.
 type Id = keyof typeof CTEM_WIDGETS;
-const V2_SECTIONS = new Set<string>(["value_band", "act_now", "done_for_you", "lifecycle_band", "stats_coverage", "fleets_row", "prioritization_funnel", "cases"]);
+const V2_SECTIONS = new Set<string>([
+  "value_band",
+  "act_now",
+  "done_for_you",
+  "lifecycle_band",
+  "stats_coverage",
+  "fleets_row",
+  "prioritization_funnel",
+  "cases",
+  "exposure_funnel",
+  "number_tiles",
+]);
 const V1_PLACES: Partial<Record<string, Partial<grid.WidgetSpec>>> = { briefing: { y: 16, h: 8 } };
 const registry = Object.fromEntries(
   Object.entries(CTEM_WIDGETS).map(([id, { hidden: _hidden, catalogWhenSkipped: _catalog, ...spec }]) => [
@@ -40,7 +51,7 @@ const ids = (layout: { items: { i: string }[] }) => layout.items.map((item) => i
 
 test("the default layout shows every widget, in its default place, inside the grid", () => {
   const layout = defaultLayout();
-  assert.equal(CTEM_WIDGET_IDS.length, 30);
+  assert.equal(CTEM_WIDGET_IDS.length, 32);
   assert.deepEqual(ids(layout), CTEM_WIDGET_IDS);
   assert.deepEqual(layout.hidden, []);
   for (const item of layout.items) {

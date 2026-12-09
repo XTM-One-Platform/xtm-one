@@ -10,13 +10,12 @@
  * source (default), lens or signal type (trigger path), and every figure opens
  * the list it counts.
  */
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { InfoTip } from "@/components/ui/info-tip";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { Tip } from "@/components/ui/tooltip";
 import { useCtemCasesOverview } from "@/hooks/api/useCtemCasesApi";
 import { useCtemSignalCounts, useCtemSignalPaths } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
@@ -29,7 +28,12 @@ import { casesListHref } from "./cases-due";
 import {
   buildExposureFunnel,
   caseBranch,
+  EXPOSURE_FLOW_HEIGHT,
   EXPOSURE_FUNNEL_BREAKDOWNS,
+  exposureFlowLayout,
+  exposureHairlinePath,
+  exposureLinePath,
+  exposureStrandPath,
   OTHER_KEY,
   type ExposureFunnelBreakdown,
   type ExposureFunnelStageKey,
@@ -88,14 +92,33 @@ function lineHref(breakdown: ExposureFunnelBreakdown, line: string): string | nu
   return `${signalsHref()}?${SIGNALS_TABLE_URL_KEY}f_source=${encodeURIComponent(line)}`;
 }
 
-/** The bar height of a stage: the square root of its share, so 50,000 and 1,000 both stay visible. */
-function barPct(total: number, first: number): number {
-  if (first <= 0 || total <= 0) return 0;
-  return Math.max(6, Math.round(Math.sqrt(total / first) * 100));
+/** The width of the flow box, measured before the first paint and on every resize. */
+function useFlowWidth() {
+  const observer = useRef<ResizeObserver | null>(null);
+  const [width, setWidth] = useState(0);
+  const attach = useCallback((node: HTMLDivElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    if (!node) return;
+    const first = Math.round(node.getBoundingClientRect().width);
+    if (first > 0) setWidth(first);
+    if (typeof ResizeObserver === "undefined") return;
+    const next = new ResizeObserver((entries) => {
+      const measured = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (measured > 0) setWidth(measured);
+    });
+    next.observe(node);
+    observer.current = next;
+  }, []);
+  return { attach, width };
 }
+
+/** Width the flow is laid out at before its box is measured (tests, first render). */
+const FLOW_FALLBACK_WIDTH = 900;
 
 export function ExposureFunnelCard() {
   const { t_i18n, intl } = useFormatter();
+  const flow = useFlowWidth();
   const [breakdown, setBreakdown] = useState<ExposureFunnelBreakdown>("source");
   const counts = useCtemSignalCounts(["state", breakdown]);
   const { data: overview } = useCtemCasesOverview();
@@ -105,6 +128,7 @@ export function ExposureFunnelCard() {
   const model = buildExposureFunnel(counts.data?.rows ?? [], breakdown);
   const first = model.stages[0]?.total ?? 0;
   const branch = caseBranch(overview?.counts);
+  const layout = exposureFlowLayout(model, flow.width || FLOW_FALLBACK_WIDTH);
   const lineLabel = (key: string): string => {
     if (key === OTHER_KEY) return t_i18n("Other");
     if (breakdown === "lens") return key in LENS_LABEL ? t_i18n(LENS_LABEL[key as keyof typeof LENS_LABEL]) : key;
@@ -169,39 +193,85 @@ export function ExposureFunnelCard() {
           </p>
         ) : (
           <div className="flex min-h-0 flex-1 gap-3" aria-busy={counts.isLoading}>
-            {/* The four stages: count, name, drop, and the band split on the same lines. */}
-            <ol className="grid min-w-0 flex-1 grid-cols-4 gap-3">
-              {model.stages.map((stage) => (
-                <li key={stage.key} className="flex min-w-0 flex-col gap-1.5" data-testid={`ctem-exposure-funnel-stage-${stage.key}`}>
-                  <Link to={STAGE_HREF[stage.key]} className={cn(LINK, "flex flex-col")}>
-                    <span className="text-xl font-semibold tabular-nums" data-testid={`ctem-exposure-funnel-total-${stage.key}`}>
-                      {n(stage.total)}
-                    </span>
-                    <span className="content-compact text-default-secondary">{t_i18n(STAGE_LABEL[stage.key])}</span>
-                  </Link>
-                  <div className="flex min-h-24 flex-1 items-center">
-                    <div
-                      className="flex w-full flex-col overflow-hidden rounded-sm"
-                      style={{ height: `${barPct(stage.total, first)}%` }}
-                      aria-hidden="true"
+            {/* The flow (Sam, 9 Dec 2026): one thin band split on the breakdown lines, narrowing at
+                each stage; what a stage drops peels off as a thin strand to its label below. */}
+            <div ref={flow.attach} className="relative min-w-0 flex-1" style={{ height: EXPOSURE_FLOW_HEIGHT }} data-testid="ctem-exposure-funnel-flow">
+              <svg
+                className="absolute inset-0 h-full w-full"
+                viewBox={`0 0 ${layout.width} ${EXPOSURE_FLOW_HEIGHT}`}
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {model.lines.map((line, i) => {
+                  const d = exposureLinePath(layout, model, i);
+                  return d ? (
+                    <path key={line} d={d} style={{ fill: LINE_FILL[i % LINE_FILL.length] }} data-testid={`ctem-exposure-funnel-band-${i}`}>
+                      <title>{`${lineLabel(line)}: ${n(model.stages[0].byLine[i])}`}</title>
+                    </path>
+                  ) : null;
+                })}
+                {layout.steps.map((step) =>
+                  step.labelY === null ? null : step.strand > 0 ? (
+                    <path
+                      key={step.key}
+                      d={exposureStrandPath(layout, step)}
+                      className="fill-feedback-neutral-secondary"
+                      fillOpacity={0.55}
+                      data-testid={`ctem-exposure-funnel-strand-${step.key}`}
+                    />
+                  ) : (
+                    <path
+                      key={step.key}
+                      d={exposureHairlinePath(layout, step)}
+                      className="fill-none stroke-current text-default-secondary"
+                      strokeOpacity={0.6}
+                      strokeWidth={1.5}
+                      strokeDasharray="4 4"
+                      data-testid={`ctem-exposure-funnel-strand-${step.key}`}
+                    />
+                  ),
+                )}
+              </svg>
+
+              {/* The four stages: count and name above the band, each opening its list. */}
+              <ol>
+                {model.stages.map((stage, index) => {
+                  const step = layout.steps[index];
+                  return (
+                    <li
+                      key={stage.key}
+                      className="absolute top-0"
+                      style={{ left: step?.x ?? 0, width: Math.max(layout.pitch - 8, 0) }}
+                      data-testid={`ctem-exposure-funnel-stage-${stage.key}`}
                     >
-                      {stage.byLine.map((value, i) =>
-                        value > 0 ? (
-                          <Tip key={model.lines[i]} content={`${lineLabel(model.lines[i])}: ${n(value)}`}>
-                            <span className="block w-full" style={{ flexGrow: value, background: LINE_FILL[i % LINE_FILL.length] }} />
-                          </Tip>
-                        ) : null,
-                      )}
-                    </div>
-                  </div>
-                  {stage.drop != null && stage.key !== "signals" && (
-                    <span className="content-caption text-default-secondary" data-testid={`ctem-exposure-funnel-drop-${stage.key}`}>
-                      {t_i18n("{reason}: -{count}", { count: n(stage.drop), reason: t_i18n(DROP_LABEL[stage.key]) })}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ol>
+                      <Link to={STAGE_HREF[stage.key]} className={cn(LINK, "flex flex-col")}>
+                        <span className="text-xl font-semibold tabular-nums" data-testid={`ctem-exposure-funnel-total-${stage.key}`}>
+                          {n(stage.total)}
+                        </span>
+                        <span className="truncate content-compact text-default-secondary">{t_i18n(STAGE_LABEL[stage.key])}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {/* What each stage dropped: count and reason at the end of its strand. */}
+              {model.stages.map((stage, index) => {
+                const step = layout.steps[index];
+                if (!step || step.labelY === null || stage.drop == null || stage.key === "signals") return null;
+                return (
+                  <span
+                    key={stage.key}
+                    className="absolute flex h-5 items-center gap-1 whitespace-nowrap content-caption text-default-secondary"
+                    style={{ left: step.labelX, top: step.labelY - 10 }}
+                    data-testid={`ctem-exposure-funnel-drop-${stage.key}`}
+                  >
+                    <span className="font-semibold tabular-nums text-default-primary">{n(stage.drop)}</span>
+                    {t_i18n(DROP_LABEL[stage.key])}
+                  </span>
+                );
+              })}
+            </div>
 
             {/* The branch: open cases, waiting for a decision and in work; closed cases beside. */}
             <div className="flex w-52 shrink-0 flex-col justify-center gap-2" data-testid="ctem-exposure-funnel-branch">

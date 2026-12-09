@@ -69,7 +69,7 @@ import { kpiDensity, kpiLayout, kpiShowsIcon, listCapacity } from "@/components/
 import { WidgetSized } from "@/components/dashboard-grid/widget-size";
 import { useWidgetSize } from "@/components/dashboard-grid/widget-size-context";
 import { useDashboardLayoutState } from "@/hooks/useDashboardLayoutState";
-import { CTEM_WIDGETS, valueBandCarriesTopLine, withActNowHeight, withClosedFleetActivity, withContentHeight } from "./ctem/dashboard-layout";
+import { CTEM_WIDGETS, valueBandCarriesTopLine, withActNowHeight, withClosedFleetActivity, withContentHeight, withEqualRowHeights } from "./ctem/dashboard-layout";
 import { heroDensity } from "./ctem/widget-density";
 import { DEMO_ACTIVITY, demoPosture, demoStageByKey, demoBriefing } from "./ctem/ctem-demo";
 import { DashboardNotices } from "./DashboardNotices";
@@ -659,7 +659,8 @@ export default function CtemCommandCenter({
     const base = withContentHeight(closed, "briefing", briefingPx);
     const sized = withContentHeight(withActNowHeight(base, actNowPx), "done_for_you", doneForYouPx);
     const stats = withContentHeight(withContentHeight(sized, "lifecycle_band", lifecyclePx), "stats_coverage", statsCoveragePx);
-    return withContentHeight(stats, "fleets_row", fleetsRowPx);
+    // Cards side by side end on the same line (Sam, 9 Dec 2026).
+    return withEqualRowHeights(withContentHeight(stats, "fleets_row", fleetsRowPx));
   }, [fleetActivityClosed, customizing, dashboardLayout, briefingPx, actNowPx, doneForYouPx, lifecyclePx, statsCoveragePx, fleetsRowPx]);
   // A saved layout that shows the v1 hero keeps the greeting and the pills in
   // it: one h1 and one pill set on the page (UX round 1 on #10534, B1).

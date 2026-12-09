@@ -18173,6 +18173,7 @@
   "low business impact": "bajo impacto de negocio",
   "deprioritized by policy": "despriorizadas por la política",
   "Open cases": "Casos abiertos",
+  "Closed cases": "Casos cerrados",
   "Layer": "Capa",
   "{count, plural, one {# resolved} other {# resolved}}": "{count, plural, one {# resuelto} other {# resueltos}}",
   "{count, plural, one {# accepted risk} other {# accepted risk}}": "{count, plural, one {# riesgo aceptado} other {# riesgos aceptados}}",

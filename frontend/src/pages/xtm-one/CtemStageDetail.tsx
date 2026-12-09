@@ -325,10 +325,10 @@ export default function CtemStageDetail() {
         </div>
       )}
 
-      {/* Row 2: the AI assessment (60%) and the cases opened in this phase (40%). */}
+      {/* Row 2: the AI assessment (60%) and the cases opened in this phase (40%), stretched to one height. */}
       <div className="grid gap-5 lg:grid-cols-5">
         {/* AI assessment - the actionable centerpiece */}
-        <Card className="lg:col-span-3 overflow-hidden border-accent/20">
+        <Card className="lg:col-span-3 h-full overflow-hidden border-accent/20">
           <CardContent className="p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 space-y-0.5">
@@ -448,7 +448,7 @@ export default function CtemStageDetail() {
 
         {/* The cases opened in this phase (#1621), 40% of the row. */}
         {validStage && vertical === "cyber" && (
-          <div className="lg:col-span-2 min-w-0">
+          <div className="lg:col-span-2 flex min-w-0 flex-col [&>*]:flex-1">
             <CasesInPhaseCard stage={stage as (typeof CTEM_STAGE_KEYS)[number]} backTo={`/ctem/${stage}`} />
           </div>
         )}

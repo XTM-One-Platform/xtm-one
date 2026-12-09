@@ -4,7 +4,17 @@
 import { describe, expect, it } from "vitest";
 
 import type { CtemSignalCountRow } from "@/hooks/api/useCtemSignalsApi";
-import { buildExposureFunnel, caseBranch, MAX_BREAKDOWN_LINES, OTHER_KEY } from "./exposure-funnel";
+import {
+  buildExposureFunnel,
+  caseBranch,
+  EXPOSURE_FLOW_BAND,
+  EXPOSURE_FLOW_MIN_STRAND,
+  exposureFlowLayout,
+  exposureLinePath,
+  exposureStrandPath,
+  MAX_BREAKDOWN_LINES,
+  OTHER_KEY,
+} from "./exposure-funnel";
 
 const ROWS: CtemSignalCountRow[] = [
   { state: "new", source: "opencti", count: 40 },
@@ -51,6 +61,38 @@ describe("buildExposureFunnel", () => {
     const { stages, lines } = buildExposureFunnel([], "lens");
     expect(lines).toEqual([]);
     expect(stages.map((s) => s.total)).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("exposureFlowLayout (thin band, drop strands, Sam 9 Dec 2026)", () => {
+  it("starts thin, narrows at each stage and peels a strand off for each drop", () => {
+    const model = buildExposureFunnel(ROWS, "source");
+    const layout = exposureFlowLayout(model, 800);
+    expect(layout.steps).toHaveLength(4);
+    expect(layout.steps[0].height).toBe(EXPOSURE_FLOW_BAND);
+    expect(layout.steps[0].strand).toBe(0);
+    for (let i = 1; i < layout.steps.length; i += 1) {
+      const step = layout.steps[i];
+      expect(step.height).toBeLessThanOrEqual(layout.steps[i - 1].height);
+      expect(step.strand).toBeGreaterThanOrEqual(EXPOSURE_FLOW_MIN_STRAND);
+      expect(step.kept + step.strand).toBeCloseTo(step.entered);
+      expect(step.height).toBeGreaterThanOrEqual(step.kept);
+      expect(exposureStrandPath(layout, step)).toMatch(/^M[\d.]+,[\d.]+ C/);
+    }
+  });
+
+  it("draws no strand where nothing dropped, and one band path per line", () => {
+    const rows: CtemSignalCountRow[] = [{ state: "case_opened", source: "opencti", count: 5 }];
+    const model = buildExposureFunnel(rows, "source");
+    const layout = exposureFlowLayout(model, 600);
+    expect(layout.steps.slice(1).every((s) => s.strand === 0)).toBe(true);
+    expect(exposureLinePath(layout, model, 0)).toMatch(/Z$/);
+    expect(exposureLinePath(layout, model, 1)).toBeNull();
+  });
+
+  it("lays nothing out on no signal", () => {
+    const layout = exposureFlowLayout(buildExposureFunnel([], "source"), 600);
+    expect(layout.steps.every((s) => s.height === 0 && s.strand === 0)).toBe(true);
   });
 });
 

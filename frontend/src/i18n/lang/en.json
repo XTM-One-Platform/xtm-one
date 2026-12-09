@@ -18173,6 +18173,7 @@
   "low business impact": "low business impact",
   "deprioritized by policy": "deprioritized by policy",
   "Open cases": "Open cases",
+  "Closed cases": "Closed cases",
   "Layer": "Layer",
   "{count, plural, one {# resolved} other {# resolved}}": "{count, plural, one {# resolved} other {# resolved}}",
   "{count, plural, one {# accepted risk} other {# accepted risk}}": "{count, plural, one {# accepted risk} other {# accepted risk}}",
