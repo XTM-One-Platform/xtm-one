@@ -110,16 +110,37 @@ def _is_decided(reason_code: Any, outcome: Any, incomplete: Any) -> bool:
     return (reason_code is not None or outcome is not None) and str(incomplete).lower() != "true"
 
 
+#: The reconcile lists that place a subject in inventory (#4475 review): profile assets, asset groups,
+#: named primary assets, products, shipped repositories and owned domains. A CVE reached only through
+#: the inventory links leaves ``assets`` empty and fills ``primary_assets`` (``primary_assets_total``).
+RECONCILE_REACH_KEYS: tuple[str, ...] = (
+    "assets",
+    "asset_groups",
+    "primary_assets_named",
+    "products",
+    "repositories",
+    "hosted_under",
+)
+
+
+def reconcile_reached(reconcile: Any) -> bool:
+    """Whether reconcile placed the subject in inventory through any reach field (#4475 review)."""
+    if not isinstance(reconcile, dict):
+        return False
+    if any(isinstance(reconcile.get(key), list) and reconcile.get(key) for key in RECONCILE_REACH_KEYS):
+        return True
+    total = reconcile.get("primary_assets_total")
+    return isinstance(total, int) and total > 0
+
+
 def _decision_label(signal: CtemSignal) -> str:
     """The :func:`signal_row_label` of a whole signal record, read from its decision."""
     decision = signal.decision if isinstance(signal.decision, dict) else {}
-    reconcile = decision.get("reconcile")
-    assets = reconcile.get("assets") if isinstance(reconcile, dict) else None
     return signal_row_label(
         signal.trigger_path,
         signal.lens,
         decided=_is_decided(decision.get("reason_code"), decision.get("outcome"), decision.get("incomplete")),
-        asset_matched=isinstance(assets, list) and bool(assets),
+        asset_matched=reconcile_reached(decision.get("reconcile")),
         version_verified=decision.get("reason_code") != _VERSION_NOT_VERIFIED,
     )
 
@@ -1027,9 +1048,22 @@ _ROW_SUMMARY: dict[str, Any] = {
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
     "software": CtemSignal.evidence[("software", 0)].as_string(),
-    # #4475: the first asset reconcile matched, so an inside CVE signal reads "on a running version" only then.
-    "matched_asset": CtemSignal.decision[("reconcile", "assets", 0)].as_string(),
+    # #4475: the first entry of each reconcile reach list and the primary asset count, so an inside CVE
+    # signal reads "on a running version" only once reconcile placed it in inventory (any reach field).
+    **{f"reach_{key}": CtemSignal.decision[("reconcile", key, 0)].as_string() for key in RECONCILE_REACH_KEYS},
+    "reach_primary_assets_total": CtemSignal.decision[("reconcile", "primary_assets_total")].as_string(),
 }
+
+
+def _row_reached(summary: dict[str, Any]) -> bool:
+    """Whether a list row's summary shows reconcile placed the subject in inventory (#4475 review)."""
+    if any(summary.get(f"reach_{key}") for key in RECONCILE_REACH_KEYS):
+        return True
+    total = summary.get("reach_primary_assets_total")
+    try:
+        return int(str(total)) > 0
+    except ValueError:
+        return False
 
 
 def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
@@ -1078,7 +1112,7 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
             signal.trigger_path,
             signal.lens,
             decided=_is_decided(summary.get("reason_code"), summary.get("outcome"), summary.get("incomplete")),
-            asset_matched=bool(summary.get("matched_asset")),
+            asset_matched=_row_reached(summary),
             version_verified=summary.get("reason_code") != _VERSION_NOT_VERIFIED,
         ),
         "lens": signal.lens,

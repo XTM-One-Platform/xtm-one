@@ -66,7 +66,7 @@ def test_the_record_label_reads_the_decision() -> None:
 def test_the_row_label_reads_the_summary() -> None:
     row = signals.to_row_dict
     assert row(_signal("inside", None), {})["trigger_path_label"] == signals.INSIDE_VULNERABILITY_UNRECONCILED
-    matched = {"outcome": "confirmed", "reason_code": "x", "matched_asset": "srv-01"}
+    matched = {"outcome": "confirmed", "reason_code": "x", "reach_assets": "srv-01"}
     assert row(_signal("inside", None), matched)["trigger_path_label"] == RUNNING
     assert row(_signal("inside", None), {"outcome": "discarded", "reason_code": "x"})["trigger_path_label"] == (
         signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
@@ -98,9 +98,41 @@ def test_version_not_verified_never_reads_running() -> None:
     assert signals.to_dict(_signal("inside", record))["trigger_path_label"] == (
         signals.INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
     )
-    summary = {"outcome": "to_validate", "reason_code": "version_not_verified", "matched_asset": "srv-01"}
+    summary = {"outcome": "to_validate", "reason_code": "version_not_verified", "reach_assets": "srv-01"}
     assert signals.to_row_dict(_signal("inside", None), summary)["trigger_path_label"] == (
         signals.INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
     )
     # The world signal keeps its label whatever the reason.
     assert signals.to_row_dict(_signal("world", None), summary)["trigger_path_label"] == "New vulnerability published"
+
+
+def test_a_reach_without_profile_assets_reads_running() -> None:
+    """Review of #4481: inventory software reaches primary assets and leaves ``assets`` empty; any reach
+    field places the signal in inventory, and only a decision that resolved nothing reads not found.
+    """
+    reaches: list[dict[str, Any]] = [
+        {"assets": [], "primary_assets": [{"key": "pa"}], "primary_assets_total": 1},
+        {"assets": [], "products": ["nginx"]},
+        {"assets": [], "repositories": ["acme/app"]},
+        {"assets": [], "asset_groups": ["web"]},
+        {"assets": [], "primary_assets_named": ["billing"]},
+        {"assets": [], "hosted_under": ["corp.example"]},
+    ]
+    for reconcile in reaches:
+        record = {"outcome": "case", "reason_code": "x", "reconcile": reconcile}
+        assert signals.to_dict(_signal("inside", record))["trigger_path_label"] == RUNNING, reconcile
+    for key in signals.RECONCILE_REACH_KEYS:
+        summary = {"outcome": "case", "reason_code": "x", f"reach_{key}": "v"}
+        assert signals.to_row_dict(_signal("inside", None), summary)["trigger_path_label"] == RUNNING, key
+    total = {"outcome": "case", "reason_code": "x", "reach_primary_assets_total": "2"}
+    assert signals.to_row_dict(_signal("inside", None), total)["trigger_path_label"] == RUNNING
+    # A decision that resolved nothing keeps the not-in-inventory label, record and row.
+    unresolved = {"outcome": "discarded", "reason_code": "subject_unresolved"}
+    nothing = {**unresolved, "reconcile": {"assets": [], "primary_assets_total": 0}}
+    assert signals.to_dict(_signal("inside", nothing))["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+    )
+    row = {**unresolved, "reach_primary_assets_total": "0"}
+    assert signals.to_row_dict(_signal("inside", None), row)["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+    )
