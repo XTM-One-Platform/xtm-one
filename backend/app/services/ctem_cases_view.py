@@ -487,7 +487,7 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
 
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
-    from app.services.ctem_signals import PATH_CATALOG, provider_name
+    from app.services.ctem_signals import PATH_CATALOG, finding_ref_id, provider_name
 
     # What the row's "Open in <Module>" pivot needs (#1357): the source's own id of the object, and
     # the link to it the delivery carried (OpenCRQ, OpenCTI: link; OpenAEV: platform_url), http(s) only.
@@ -510,7 +510,12 @@ def signal_detail(signal: Any) -> dict[str, Any]:
         "source_external_id": _pivot_id(signal, evidence),
         "source_link": link,
         "subject_kind": signal.subject_kind,
-        "assets": [signal.subject_ref] if signal.subject_kind == "asset" and signal.subject_ref else [],
+        # #4418: an OpenAEV finding id is never shown as an affected asset.
+        "assets": (
+            [signal.subject_ref]
+            if signal.subject_kind == "asset" and signal.subject_ref and not finding_ref_id(signal.subject_ref)
+            else []
+        ),
         "first_seen_at": signal.first_seen_at.isoformat() if signal.first_seen_at else None,
     }
 

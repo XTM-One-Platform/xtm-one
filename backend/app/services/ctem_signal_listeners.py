@@ -578,6 +578,10 @@ def finding_meta(finding: Any) -> dict[str, Any]:
         meta["finding_value"] = finding.value
     if finding.asset_labels:
         meta["finding_assets"] = list(finding.asset_labels)
+    # #4418: the assets of its location OpenAEV named (a GET answers their ids alone).
+    named = [n for _i, n in getattr(finding, "assets", ()) if n]
+    if named:
+        meta["finding_asset_names"] = list(dict.fromkeys(named))
     # #4292: what a text finding is about (``discovered_hosts``), the first word of its label.
     name = str(getattr(finding, "name", "") or "").strip()
     if name:
@@ -669,6 +673,31 @@ def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
         if _text(name):
             out.setdefault("assets", []).append(_text(name))
     return {k: list(dict.fromkeys(v)) for k, v in out.items()}
+
+
+#: #4418: the evidence keys of a finding that name its asset, in the order the subject is taken from
+#: after the named assets of its location: the host, IP or URL its value names, then its assets (an
+#: OpenAEV asset id when OpenAEV answered no name).
+FINDING_SUBJECT_KEYS: tuple[str, ...] = ("hostnames", "ips", "urls", "assets")
+
+
+def finding_subject(evidence: Mapping[str, Any], named: Any = ()) -> str | None:
+    """#4418: the asset an OpenAEV finding signal is about (pure).
+
+    The first *named* asset of the finding's location, else the first host, IP or URL its value
+    names, else the first asset of its evidence; ``None`` when it names none (the signal then keeps
+    the finding id, which is never an asset).
+    """
+    for value in named if isinstance(named, list | tuple) else []:
+        if _text(value):
+            return _text(value)[:300]
+    for key in FINDING_SUBJECT_KEYS:
+        values = evidence.get(key)
+        for value in values if isinstance(values, list) else []:
+            text = _text(value)[:300]
+            if text:
+                return text
+    return None
 
 
 def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -812,9 +841,10 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     url = _text(meta.get("platform_url"))
     if url:
         evidence["platform_url"] = url
+    ref = f"openaev {kind or 'object'} {external_id}"
     if kind == "finding":
-        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on;
-        # the reference and the dedupe key stay the finding id.
+        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on.
+        # #4418: the subject is the asset the finding is on, the dedupe key stays the finding id.
         finding_type = _text(meta.get("finding_type"))
         if finding_type:
             evidence["finding_type"] = finding_type[:300]
@@ -828,6 +858,7 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         if _text(meta.get("finding_name")):
             evidence["finding_name"] = _text(meta.get("finding_name"))[:300]
         evidence.update(finding_evidence(meta))
+        ref = finding_subject(evidence, meta.get("finding_asset_names")) or ref
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
         # the inventory row another source holds for the same machine; the dedupe key stays the id.
@@ -847,7 +878,7 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence[DISPLAY_LABEL] = True
     return {
         "external_id": external_id,
-        "ref": f"openaev {kind or 'object'} {external_id}",
+        "ref": ref,
         "label": message or None,
         "evidence": evidence,
     }

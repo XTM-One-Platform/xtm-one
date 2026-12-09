@@ -318,7 +318,12 @@ def fix_of(signal: CtemSignal) -> CaseFix:
             fixed_version=fixed or None,
             aliases=(legacy,) if legacy != key else (),
         )
-    key = _bounded_key(f"{kind}:{signal.subject_kind}/{_norm(signal.subject_ref)}")
+    from app.services.ctem_signals import finding_ref_id
+
+    finding = finding_ref_id(signal.subject_ref)
+    # #4418: an OpenAEV finding that names no asset keys on the finding, never on the asset axis.
+    axis = "finding" if finding else signal.subject_kind
+    key = _bounded_key(f"{kind}:{axis}/{_norm(finding or signal.subject_ref)}")
     if kind == "manual" and signal.subject_kind == "vulnerability":
         exposure = _manual_exposure_key(signal)
         if exposure:
