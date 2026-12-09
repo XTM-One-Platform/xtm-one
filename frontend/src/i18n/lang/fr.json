@@ -18127,6 +18127,7 @@
   "low business impact": "faible impact métier",
   "deprioritized by policy": "dépriorisées par la politique",
   "Open cases": "Cas ouverts",
+  "Closed cases": "Cas clos",
   "Layer": "Couche",
   "{count, plural, one {# resolved} other {# resolved}}": "{count, plural, one {# résolu} other {# résolus}}",
   "{count, plural, one {# accepted risk} other {# accepted risk}}": "{count, plural, one {# risque accepté} other {# risques acceptés}}",
