@@ -10,7 +10,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { CTEM_WIDGETS, FLEET_ACTIVITY_CLOSED_ROWS, rowsForHeight, withActNowHeight, withClosedFleetActivity, withContentHeight } from "./dashboard-layout.ts";
+import {
+  CTEM_WIDGETS,
+  FLEET_ACTIVITY_CLOSED_ROWS,
+  rowsForHeight,
+  withActNowHeight,
+  withClosedFleetActivity,
+  withContentHeight,
+  withEqualRowHeights,
+} from "./dashboard-layout.ts";
 import { defaultLayout, type WidgetSpec } from "../../../components/dashboard-grid/layout.ts";
 import { cellHeight, kpiDensity, kpiLayout, kpiShowsIcon, listCapacity } from "../../../components/dashboard-grid/widget-density.ts";
 import { COPILOT_WIDGETS } from "../../dashboard/copilot-dashboard-layout.ts";
@@ -219,7 +227,8 @@ test("the act now card is drawn at the height of its rows, and Show all grows it
 });
 
 test("the Done for you timeline is drawn at the height of its lanes (C2 V3)", () => {
-  const base = defaultLayout(CTEM_WIDGETS);
+  // Off the default layout since #4492: drawn where a person added it back.
+  const base = everyWidget();
   const card = base.items.find((item) => item.i === "done_for_you");
   assert.ok(card);
   assert.equal(withContentHeight(base, "done_for_you", null), base);
@@ -227,6 +236,28 @@ test("the Done for you timeline is drawn at the height of its lanes (C2 V3)", ()
   const drawn = withContentHeight(base, "done_for_you", 190);
   const short = drawn.items.find((item) => item.i === "done_for_you");
   assert.ok(short && short.h < card.h && cellHeight(short.h) >= 190);
-  // Only it moves: the act now card above keeps its place.
-  assert.deepEqual(drawn.items.find((item) => item.i === "act_now"), base.items.find((item) => item.i === "act_now"));
+  // Only it and what is under it move: the stats card above keeps its place.
+  const above = base.items.find((item) => item.i === "stats_coverage");
+  assert.ok(above && above.y + above.h <= card.y);
+  assert.deepEqual(drawn.items.find((item) => item.i === "stats_coverage"), above);
+});
+
+test("cards side by side are drawn as tall as the tallest one, and what is under them moves down (Sam, 9 Dec 2026)", () => {
+  const base = defaultLayout(CTEM_WIDGETS);
+  // Act now drawn taller than Cases (its rows), Cases left at its default.
+  const sized = withActNowHeight(base, cellHeight(14));
+  const act = sized.items.find((item) => item.i === "act_now");
+  const cases = sized.items.find((item) => item.i === "cases");
+  assert.ok(act && cases && act.y === cases.y && act.h > cases.h);
+  const equal = withEqualRowHeights(sized);
+  const act2 = equal.items.find((item) => item.i === "act_now");
+  const cases2 = equal.items.find((item) => item.i === "cases");
+  assert.ok(act2 && cases2);
+  assert.equal(cases2.h, act2.h);
+  // Nothing overlaps once stretched.
+  for (const a of equal.items)
+    for (const b of equal.items)
+      if (a !== b) assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), `${a.i} overlaps ${b.i}`);
+  // Already equal: the same layout.
+  assert.equal(withEqualRowHeights(equal), equal);
 });

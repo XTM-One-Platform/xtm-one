@@ -35,7 +35,6 @@ import { Spinner } from "@filigran/design-system";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tip } from "@/components/ui/tooltip";
 import { useCtemStageAssessments } from "@/hooks/api/useCtemMetricsApi";
-import type { CtemSignalFilterState, CtemSignalStateCounts } from "@/hooks/api/useCtemSignalsApi";
 import type { AiLockReason } from "@/hooks/useAiLockReason";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
@@ -47,7 +46,6 @@ import type { CtemBand, CtemStage, CtemVertical } from "@/types";
 import { MiniTrend } from "./ctem-viz";
 import { CtemScoreTip } from "./CtemScoreTip";
 import { LifecycleHeader } from "./LifecycleHeader";
-import { SignalCounter } from "./loop/SignalCounter";
 import { assessmentBusy } from "./landing-refresh";
 import { casesListHref } from "./cases-due";
 import { historyWindow, seriesChange } from "./trend-window";
@@ -99,15 +97,6 @@ export interface LifecycleBandProps {
   now?: Date;
   /** The posture behind every column is being rebuilt (#12183). */
   refreshing?: boolean;
-  /**
-   * The CTEM signals by state (CTEM-01-UI): a compact counter under the ring
-   * key, each count opening the signal list of the loop trace. Absent outside
-   * XTM One mode or before the first read.
-   */
-  signals?: {
-    counts: CtemSignalStateCounts;
-    onOpen: (state: CtemSignalFilterState | null) => void;
-  } | null;
   /**
    * The open cases of each stage and those waiting for a decision (`GET /ctem-cases/overview`, #1621),
    * and the accepted risks for the Governance & Risk column: one footer line per column. Absent
@@ -363,7 +352,7 @@ function RowAction({ children, onClick, href }: { children: ReactNode; onClick?:
 
 export function LifecycleBandCard({
   stages, live, covered, total, history, vertical, aiLockReason, opencrq,
-  onExport, onConnect, onContentHeight, posture = null, now, refreshing = false, signals = null, cases = null,
+  onExport, onConnect, onContentHeight, posture = null, now, refreshing = false, cases = null,
 }: LifecycleBandProps) {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
@@ -418,27 +407,20 @@ export function LifecycleBandCard({
     <Card className="@container flex flex-col" data-testid="ctem-lifecycle-band">
       <CardContent ref={contentRef} className="flex flex-col gap-3 p-4">
         <LifecycleHeader live={live} covered={covered} total={total} onExport={onExport} />
-        {/* Signals first: they start the loop (#1189). Then the ring key, once for the strip, short labels on
-            one row; the definitions are in the tooltips. Wide card: the key at the right end of the row; narrower:
-            the signals on a line of their own, the key on the next one, both on the card's left edge. */}
+        {/* The ring key, once for the strip, on the card's left edge (#4492: the signals moved to the
+            exposure funnel); the definitions are in the tooltips. */}
         <div className="flex flex-wrap items-center gap-4 content-caption text-default-secondary" data-testid="ctem-story-key">
-          {signals && (
-            <span className="flex min-w-0 basis-full items-center gap-1 @5xl:basis-auto" data-testid="ctem-story-key-signals">
-              {/* The signal sources are a tab of the Signals page the counter opens (#1263): no icon of their own here. */}
-              <SignalCounter counts={signals.counts} onOpen={signals.onOpen} />
-            </span>
-          )}
-          <span className="flex flex-wrap items-center gap-4 @5xl:ml-auto" data-testid="ctem-story-key-rings">
-          <Tip content={measuredHelp}>
-            <span className="inline-flex items-center gap-1.5" tabIndex={0}>
-              <Icon name="database" size={16} /> {t_i18n("Outer ring: Measured (quantitative)")}
-            </span>
-          </Tip>
-          <Tip content={contextHelp}>
-            <span className="inline-flex items-center gap-1.5" tabIndex={0}>
-              <Icon name="building-2" size={16} /> {t_i18n("Inner ring: In your context (qualitative)")}
-            </span>
-          </Tip>
+          <span className="flex flex-wrap items-center gap-4" data-testid="ctem-story-key-rings">
+            <Tip content={measuredHelp}>
+              <span className="inline-flex items-center gap-1.5" tabIndex={0}>
+                <Icon name="database" size={16} /> {t_i18n("Outer ring: Measured (quantitative)")}
+              </span>
+            </Tip>
+            <Tip content={contextHelp}>
+              <span className="inline-flex items-center gap-1.5" tabIndex={0}>
+                <Icon name="building-2" size={16} /> {t_i18n("Inner ring: In your context (qualitative)")}
+              </span>
+            </Tip>
           </span>
         </div>
         <div className="relative">

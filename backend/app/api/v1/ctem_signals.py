@@ -108,6 +108,36 @@ async def _organization_id(db: AsyncSession) -> uuid.UUID:
     return primary.id
 
 
+@router.get("/counts")
+async def count_ctem_signals(
+    group_by: list[str] = Query(default=["state"]),
+    recorded_since: datetime | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The signals the caller sees, counted by one or more ``COUNT_DIMENSIONS``, no signal rows.
+
+    The home exposure funnel reads its stages from it, by source, lens or trigger path, so each
+    stage nests in the one before it (``dev-docs/ctem-signals.md``). 422 on an unknown dimension.
+    *recorded_since* keeps the signals created at or after it: the number tiles read their hourly
+    buckets over the last 7 days only, never the whole history.
+    """
+    _require_xtm_one()
+    organization_id = await _organization_id(db)
+    reader = await _reader(db, user)
+    try:
+        total, rows = await signals.count_signals(
+            db,
+            organization_id=organization_id,
+            recorded_by=reader,
+            group_by=group_by,
+            recorded_since=recorded_since,
+        )
+    except signals.SignalError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"total": total, "group_by": list(dict.fromkeys(group_by)), "rows": rows}
+
+
 @router.get("/paths")
 async def list_ctem_signal_paths(
     db: AsyncSession = Depends(get_db),

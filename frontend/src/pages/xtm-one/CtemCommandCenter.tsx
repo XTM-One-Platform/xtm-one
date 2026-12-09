@@ -69,7 +69,7 @@ import { kpiDensity, kpiLayout, kpiShowsIcon, listCapacity } from "@/components/
 import { WidgetSized } from "@/components/dashboard-grid/widget-size";
 import { useWidgetSize } from "@/components/dashboard-grid/widget-size-context";
 import { useDashboardLayoutState } from "@/hooks/useDashboardLayoutState";
-import { CTEM_WIDGETS, valueBandCarriesTopLine, withActNowHeight, withClosedFleetActivity, withContentHeight } from "./ctem/dashboard-layout";
+import { CTEM_WIDGETS, valueBandCarriesTopLine, withActNowHeight, withClosedFleetActivity, withContentHeight, withEqualRowHeights } from "./ctem/dashboard-layout";
 import { heroDensity } from "./ctem/widget-density";
 import { DEMO_ACTIVITY, demoPosture, demoStageByKey, demoBriefing } from "./ctem/ctem-demo";
 import { DashboardNotices } from "./DashboardNotices";
@@ -94,12 +94,14 @@ import { LifecycleHeader } from "./ctem/LifecycleHeader";
 import { ActivityFeed } from "./ctem/ActivityFeed";
 import { ActivityRow } from "./ctem/ActivityRow";
 import { deterministicActivity, feedCapacity, mergeActivity, signalActivity } from "./ctem/activity-feed";
-import { useRecentCtemSignals, type CtemSignalFilterState } from "@/hooks/api/useCtemSignalsApi";
+import { useRecentCtemSignals } from "@/hooks/api/useCtemSignalsApi";
 import { signalsHref } from "./ctem/loop/signals-route";
 import { CoverageMatrixCard } from "./ctem/CoverageMatrixCard";
 import { ExposureStatsCard } from "./ctem/ExposureStatsCard";
 import { ValueBandCard } from "./ctem/ValueBandCard";
-import { historyWindow, periodChange, seriesChange } from "./ctem/trend-window";
+import { ExposureFunnelCard } from "./ctem/ExposureFunnelCard";
+import { NumberTilesCard } from "./ctem/NumberTilesCard";
+import { historyWindow, periodChange } from "./ctem/trend-window";
 import { DashboardContextBar } from "./ctem/DashboardContextBar";
 import { WidgetSettingsDialog } from "./ctem/WidgetSettingsDialog";
 import {
@@ -594,13 +596,6 @@ export default function CtemCommandCenter({
   const activityEvents = useMemo(() => mergeActivity(signalEvents, deterministicEvents), [signalEvents, deterministicEvents]);
   // The signals of the loop are a page (#1263): a feed row opens its loop trace there.
   const openSignalTrace = useCallback((signalId: string) => navigate(signalsHref({ signal: signalId })), [navigate]);
-  // CTEM-01-UI: the signals counter of the lifecycle card opens the Signals
-  // page filtered on the state clicked.
-  const openSignalList = useCallback((state: CtemSignalFilterState | null) => navigate(signalsHref({ state })), [navigate]);
-  const signalCounter = useMemo(
-    () => (recentSignals ? { counts: recentSignals.counts, onOpen: openSignalList } : null),
-    [recentSignals, openSignalList],
-  );
   // The open cases of each stage (#1621): one footer line per lifecycle column, no read per column.
   const { data: casesOverview } = useCtemCasesOverview();
   const lifecycleCases = useMemo(
@@ -664,7 +659,8 @@ export default function CtemCommandCenter({
     const base = withContentHeight(closed, "briefing", briefingPx);
     const sized = withContentHeight(withActNowHeight(base, actNowPx), "done_for_you", doneForYouPx);
     const stats = withContentHeight(withContentHeight(sized, "lifecycle_band", lifecyclePx), "stats_coverage", statsCoveragePx);
-    return withContentHeight(stats, "fleets_row", fleetsRowPx);
+    // Cards side by side end on the same line (Sam, 9 Dec 2026).
+    return withEqualRowHeights(withContentHeight(stats, "fleets_row", fleetsRowPx));
   }, [fleetActivityClosed, customizing, dashboardLayout, briefingPx, actNowPx, doneForYouPx, lifecyclePx, statsCoveragePx, fleetsRowPx]);
   // A saved layout that shows the v1 hero keeps the greeting and the pills in
   // it: one h1 and one pill set on the page (UX round 1 on #10534, B1).
@@ -781,11 +777,6 @@ export default function CtemCommandCenter({
   const ownPeriods = overriddenWidgets(dashboardLayout);
   // The one period delta of the page: the hero badge and the value band read it (C2 V1, UX r1 B4).
   const postureChange = periodChange(posture?.posture_score ?? null, compositeHistory);
-  // The hero's top risk tile (S2b of #11547): the known-exploited count per
-  // recorded day, read from the same key as the figure shown (tailored to the
-  // software inventory, or every KEV), so the line never mixes the two populations.
-  const kevHistoryKey = posture?.headline?.kev_tailored_count != null ? "kev_tailored_count" : "kev_count";
-  const kevHistory = histPoints.map((p) => p.stage_metrics?.prioritization?.[kevHistoryKey] ?? null);
   const h = posture?.headline;
   const demoH = demoP.headline;
 
@@ -1128,8 +1119,6 @@ export default function CtemCommandCenter({
           const d = heroDensity(size);
           const postureBand = CTEM_BAND_CONFIG[posture?.posture_band ?? "unknown"] ?? CTEM_BAND_CONFIG.unknown;
           const orgBand = CTEM_BAND_CONFIG[qualitativePosture.band] ?? CTEM_BAND_CONFIG.unknown;
-          const kevTrend = seriesChange(kevHistory);
-          const kevLabel = kevTailored !== null ? t_i18n("Known-exploited in your software") : t_i18n("Known-exploited exposures");
           const scoreCells: CtemHeaderStat[] = live
             ? [
                 {
@@ -1154,8 +1143,12 @@ export default function CtemCommandCenter({
                   ),
                 },
                 {
+                  // The organization score is read in the same dialog as the
+                  // posture (Sam, 9 Dec 2026): the cell opens it.
                   id: "organization",
                   label: t_i18n("Organization"),
+                  title: t_i18n("How the Exposure Posture is computed"),
+                  onOpen: () => setPostureExplainOpen(true),
                   value: <span className={orgBand.color}>{qualitativePosture.score ?? "--"}</span>,
                   sub:
                     qualitativePosture.score != null ? (
@@ -1164,38 +1157,6 @@ export default function CtemCommandCenter({
                       <span className="text-default-secondary">{t_i18n("No organization context")}</span>
                     ) : undefined,
                 },
-                ...(vertical === "cyber"
-                  ? [
-                      octiPresent && kevShown != null
-                        ? {
-                            id: "top-risk",
-                            label: t_i18n("Top risk"),
-                            title: `${t_i18n("Top risk")}: ${kevLabel}`,
-                            onOpen: () => navigate("/ctem/prioritization"),
-                            value: (
-                              <span className={kevShown > 0 ? "text-feedback-error-primary" : undefined}>{formatCompactNumber(kevShown)}</span>
-                            ),
-                            sub:
-                              kevTrend.change != null ? (
-                                <span
-                                  // Fewer known-exploited exposures is better.
-                                  className={kevTrend.change < 0 ? "text-feedback-success-primary" : kevTrend.change > 0 ? "text-feedback-error-primary" : "text-default-secondary"}
-                                  aria-label={t_i18n("{delta} since the start of the period", { delta: signedDelta(kevTrend.change) })}
-                                >
-                                  {signedDelta(kevTrend.change)}
-                                </span>
-                              ) : undefined,
-                          }
-                        : {
-                            id: "top-risk",
-                            label: t_i18n("Top risk"),
-                            title: t_i18n("Connect OpenCTI"),
-                            onOpen: () => setConnectProduct("opencti"),
-                            value: <span className="text-default-secondary">--</span>,
-                            sub: <span className="text-accent">{t_i18n("Connect OpenCTI")}</span>,
-                          },
-                    ]
-                  : []),
               ]
             : [];
           const orbit = (
@@ -1791,7 +1752,6 @@ export default function CtemCommandCenter({
           target: postureTarget,
         } : null}
         refreshing={postureRefreshing}
-        signals={signalCounter}
         cases={lifecycleCases}
       />
     ),
@@ -1857,6 +1817,10 @@ export default function CtemCommandCenter({
     })(),
     // The CTEM Cases counts by state (#11545 S5a), each opening the Cases list on it.
     cases: <CasesCountsCard configured={!contextMissing || aevPresent} onConnectOpenAev={() => setConnectProduct("openaev")} />,
+    // The exposure funnel (#4492): every signal down to the open cases, by source, lens or type.
+    exposure_funnel: <ExposureFunnelCard />,
+    // The four number tiles (#4492): each figure opens the list it counts.
+    number_tiles: <NumberTilesCard />,
   };
 
   // Each widget's name, for its edit overlay and the catalog of removed ones.
@@ -1891,6 +1855,8 @@ export default function CtemCommandCenter({
     fleets_row: t_i18n("Fleets row"),
     prioritization_funnel: t_i18n("Prioritization funnel"),
     cases: t_i18n("Cases"),
+    exposure_funnel: t_i18n("Exposure funnel"),
+    number_tiles: t_i18n("Number tiles"),
   };
 
   return (
