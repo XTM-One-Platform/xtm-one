@@ -149,3 +149,16 @@ test.describe.serial('Trace Explorer — the backend\'s half of the contract', (
     ).toBe(true);
   });
 });
+
+test('the store size readout carries what Settings → Observability renders (#1535)', async () => {
+  await withAdmin(async (apiCtx, headers) => {
+    const resp = await apiCtx.get('/api/v1/settings/observability/storage', { headers });
+    expect(resp.status()).toBe(200);
+    const size = await resp.json();
+    for (const key of ['backend', 'tables', 'offloaded_bytes', 'history_days', 'retention_days', 'steady_state_bytes_estimate']) {
+      expect(size).toHaveProperty(key);
+    }
+    const names = size.tables.filter((t: { store: string }) => t.store === 'postgres').map((t: { name: string }) => t.name);
+    expect(names).toEqual(['llm_traces', 'llm_spans']);
+  });
+});

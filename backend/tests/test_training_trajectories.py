@@ -316,13 +316,14 @@ def test_a_trace_keeps_the_tool_schemas_only_when_asked():
         ToolDefinition(name=schema["name"], description=schema["description"], input_schema=schema["parameters"])
         for schema in SCHEMAS
     ]
-    assert _run_two_calls(_open_trace(), tools) == {"agent": "Extractor"}
+    assert lft.TOOL_SCHEMAS_KEY not in _run_two_calls(_open_trace(), tools)
 
     asked = _open_trace()
     lft.keep_tool_schemas(asked)
     stored = _run_two_calls(asked, tools)
     # Each tool once, in the order the run was first offered it, beside the trace's own input.
-    assert stored == {"agent": "Extractor", lft.TOOL_SCHEMAS_KEY: SCHEMAS}
+    assert stored["agent"] == "Extractor"
+    assert stored[lft.TOOL_SCHEMAS_KEY] == SCHEMAS
     # What the trace kept is what a trajectory renders the tools from.
     trajectory = trajectory_from_trace(_transcript(), "The bundle.", stored[lft.TOOL_SCHEMAS_KEY])
     assert [tool["function"]["name"] for tool in trajectory.tools] == ["lookup", "export"]
@@ -620,3 +621,35 @@ async def test_the_runs_that_scored_well_become_a_dataset_a_job_trains_on():
         # A dataset that holds no trajectory trains as before.
         assert (await training_data.freeze_split(s, pool, 0.5, 42)).trajectories == {}
         assert isinstance(selection.kept[0].trajectory, Trajectory)
+
+
+async def test_a_format2_last_call_gives_the_whole_transcript():
+    """#1535: the last call stores only what changed; the trajectory still sees every message."""
+    from app.services.evaluation.training import trajectories
+    from app.services.tracing import prompt_chain
+
+    root = _open_trace()
+    iteration = lft.start_iteration_span(iteration=1, parent_ctx=root)
+    first = [{"role": "system", "content": "Extract."}, {"role": "user", "content": "the bundle"}]
+    last = [*first, {"role": "assistant", "content": "looking"}, {"role": "user", "content": "go on"}]
+    for sent in (first, last):
+        gen = lft.start_llm_generation(iteration, model="m", messages=sent)
+        lft.end_generation(gen, output="ok", usage={"input_tokens": 1, "output_tokens": 1}, model="m")
+    lft.end_span(iteration, output="done")
+    with patch("app.services.tracing.dispatcher.submit_trace_for_flush") as submit:
+        lft.end_trace(root, output="done", usage={"input_tokens": 2, "output_tokens": 2}, model="m")
+    trace, spans = submit.call_args.args
+    call = [span for span in spans if span.name == "llm_call"][-1]
+    assert prompt_chain.is_format2(call.input) and call.input["prior_message_count"] == 2
+
+    async def span_inputs():
+        return {str(span.id): span.input for span in spans}
+
+    full = await trajectories.full_call_input(call.input, trace.input, str(call.id), span_inputs)
+    assert full["messages"] == last
+
+    async def without_first():
+        return {str(call.id): call.input}
+
+    with pytest.raises(trajectories.NoTrajectoryError):
+        await trajectories.full_call_input(call.input, trace.input, str(call.id), without_first)

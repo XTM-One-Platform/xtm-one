@@ -50,6 +50,7 @@ import {
   useLangfuseConfig,
   useObservabilityConfig,
   useTestLangfuse,
+  useTraceStoreSize,
   useUpdateLangfuseConfig,
   useUpdateObservabilityConfig,
 } from "@/hooks/api/useSettingsApi";
@@ -74,10 +75,17 @@ import {
   MIN_TRACE_RETENTION_DAYS,
   TRACE_RETENTION_DEFAULT_DAYS,
   parseTraceRetentionDays,
+  parseTraceArchiveDays,
+  parseTraceArchivePrefix,
+  MIN_TRACE_ARCHIVE_DAYS,
+  MAX_TRACE_ARCHIVE_DAYS,
+  TRACE_ARCHIVE_DEFAULT_DAYS,
+  TRACE_ARCHIVE_DEFAULT_PREFIX,
 } from "@/lib/trace-retention";
-import { cn, formatDateTime } from "@/lib/utils";
+import { cn, formatBytes, formatDateTime } from "@/lib/utils";
+import { formatCount } from "@/lib/number-format";
 import { useFormatter } from "@/i18n";
-import { Spinner } from "@filigran/design-system";
+import { Icon, Spinner } from "@filigran/design-system";
 
 function coordinationInputsFrom(values: CoordinationRetention): Record<CoordinationRetentionKey, string> {
   return Object.fromEntries(COORDINATION_RETENTION_KEYS.map((key) => [key, String(values[key])])) as Record<
@@ -116,6 +124,13 @@ export function ObservabilitySection() {
   const traceRetentionDays = parseTraceRetentionDays(traceRetentionInput);
   const traceRetentionInvalid = traceRetentionDays === null;
   const [traceStorePayloads, setTraceStorePayloads] = useState(true);
+  const [traceArchiveEnabled, setTraceArchiveEnabled] = useState(false);
+  const [traceArchivePrefixInput, setTraceArchivePrefixInput] = useState(TRACE_ARCHIVE_DEFAULT_PREFIX);
+  const [traceArchiveDaysInput, setTraceArchiveDaysInput] = useState(String(TRACE_ARCHIVE_DEFAULT_DAYS));
+  const traceArchivePrefixRef = useRef<HTMLInputElement | null>(null);
+  const traceArchiveDaysRef = useRef<HTMLInputElement | null>(null);
+  const traceArchivePrefix = parseTraceArchivePrefix(traceArchivePrefixInput);
+  const traceArchiveDays = parseTraceArchiveDays(traceArchiveDaysInput);
   // Kept as typed, never clamped: a value out of the bounds shows an inline error and blocks Save.
   const [auditLogRetentionInput, setAuditLogRetentionInput] = useState(String(AUDIT_LOG_RETENTION_DEFAULT_DAYS));
   const auditLogRetentionRef = useRef<HTMLInputElement | null>(null);
@@ -206,6 +221,9 @@ export function ObservabilitySection() {
     setTraceStorageEnabled(config.trace_storage_enabled);
     setTraceRetentionInput(String(config.trace_retention_days));
     setTraceStorePayloads(config.trace_store_payloads);
+    setTraceArchiveEnabled(config.trace_archive_enabled);
+    setTraceArchivePrefixInput(config.trace_archive_prefix);
+    setTraceArchiveDaysInput(String(config.trace_archive_retention_days));
     setAuditLogRetentionInput(String(config.audit_log_retention_days));
     const next = coordinationInputsFrom({ ...COORDINATION_RETENTION_DEFAULTS, ...(config.coordination_retention ?? {}) });
     setCoordinationInputs((current) => keepCoordinationInputs(current, next));
@@ -224,6 +242,9 @@ export function ObservabilitySection() {
       setTraceStorageEnabled(config.trace_storage_enabled);
       setTraceRetentionInput(String(config.trace_retention_days));
       setTraceStorePayloads(config.trace_store_payloads);
+      setTraceArchiveEnabled(config.trace_archive_enabled);
+      setTraceArchivePrefixInput(config.trace_archive_prefix);
+      setTraceArchiveDaysInput(String(config.trace_archive_retention_days));
       setAuditLogRetentionInput(String(config.audit_log_retention_days));
       const next = coordinationInputsFrom({ ...COORDINATION_RETENTION_DEFAULTS, ...(config.coordination_retention ?? {}) });
       setCoordinationInputs((current) => keepCoordinationInputs(current, next));
@@ -254,6 +275,14 @@ export function ObservabilitySection() {
       auditLogRetentionRef.current?.focus();
       return;
     }
+    if (traceArchivePrefix === null) {
+      traceArchivePrefixRef.current?.focus();
+      return;
+    }
+    if (traceArchiveDays === null) {
+      traceArchiveDaysRef.current?.focus();
+      return;
+    }
     const invalidCoordination = COORDINATION_RETENTION_KEYS.find((key) => coordinationDays[key] === null);
     if (invalidCoordination) {
       coordinationRefs.current[invalidCoordination]?.focus();
@@ -264,6 +293,9 @@ export function ObservabilitySection() {
         trace_storage_enabled: traceStorageEnabled,
         trace_retention_days: traceRetentionDays,
         trace_store_payloads: traceStorePayloads,
+        trace_archive_enabled: traceArchiveEnabled,
+        trace_archive_prefix: traceArchivePrefix,
+        trace_archive_retention_days: traceArchiveDays,
         audit_log_retention_days: auditLogRetentionDays,
         coordination_retention: coordinationDays as CoordinationRetention,
       });
@@ -415,6 +447,28 @@ export function ObservabilitySection() {
                   {config?.trace_store_payloads ? t_i18n("Storing") : t_i18n("Not storing")}
                 </Badge>
               </div>
+
+              <div className="flex items-center justify-between rounded-sm bg-elevation-default p-4" data-testid="observability-trace-archive-row">
+                <div className="flex items-center gap-3">
+                  <Icon name="folder" size={20} aria-hidden className="text-default-secondary" />
+                  <div>
+                    <p className="content-base font-medium">{t_i18n("Trace archive")}</p>
+                    <p className="content-compact text-default-secondary">
+                      {config?.trace_archive_enabled
+                        ? t_i18n("{prefix}, kept {count, plural, one {# day} other {# days}}", {
+                            prefix: config.trace_archive_prefix,
+                            count: config.trace_archive_retention_days,
+                          })
+                        : t_i18n("Expired traces are deleted, not archived")}
+                    </p>
+                  </div>
+                </div>
+                <Badge variant={config?.trace_archive_enabled ? "success" : "outline"} className="content-caption">
+                  {config?.trace_archive_enabled ? t_i18n("Archiving") : t_i18n("Off")}
+                </Badge>
+              </div>
+
+              {isAdmin ? <TraceStoreSizeBlock /> : null}
             </div>
 
             <div className="space-y-3 border-t border-elevation-subtle-soft pt-4">
@@ -612,6 +666,93 @@ export function ObservabilitySection() {
                 checked={traceStorePayloads}
                 onCheckedChange={setTraceStorePayloads}
               />
+
+              <SettingsSwitchField
+                id="observability-trace-archive"
+                label={t_i18n("Archive expired traces")}
+                helper={
+                  config?.object_storage_configured
+                    ? t_i18n("Traces past the retention are copied to object storage before they are deleted.")
+                    : t_i18n("Needs object storage: set the S3 settings to turn this on.")
+                }
+                info={t_i18n(
+                  "Each day's expired traces are written as compressed JSON lines under the archive prefix, with their offloaded payloads. Nothing is deleted until its archive is written.",
+                )}
+                checked={traceArchiveEnabled}
+                disabled={!config?.object_storage_configured && !traceArchiveEnabled}
+                onCheckedChange={setTraceArchiveEnabled}
+              />
+
+              {traceArchiveEnabled ? (
+                <>
+                  <div
+                    className="flex items-start gap-2 rounded-sm border border-feedback-alert-primary/30 bg-warning-box p-3 content-compact text-default-primary"
+                    data-testid="observability-trace-archive-note"
+                  >
+                    <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>
+                      {t_i18n(
+                        "Archived traces hold prompts and answers, so personal data stays in the archive until its own retention deletes it.",
+                      )}
+                    </span>
+                  </div>
+
+                  <SettingsField
+                    id="observability-trace-archive-prefix"
+                    label={t_i18n("Archive prefix")}
+                    helper={t_i18n("Folder in the bucket. Ends with /, outside traces/.")}
+                    error={
+                      traceArchivePrefix === null
+                        ? t_i18n("Enter a prefix that ends with /, does not start with / and is not under traces/.")
+                        : undefined
+                    }
+                    className="max-w-sm"
+                  >
+                    <Input
+                      ref={traceArchivePrefixRef}
+                      id="observability-trace-archive-prefix"
+                      aria-labelledby={settingsFieldLabelId("observability-trace-archive-prefix")}
+                      aria-describedby={settingsFieldHintId("observability-trace-archive-prefix")}
+                      aria-invalid={traceArchivePrefix === null || undefined}
+                      maxLength={255}
+                      value={traceArchivePrefixInput}
+                      onChange={(event) => setTraceArchivePrefixInput(event.target.value)}
+                    />
+                  </SettingsField>
+
+                  <SettingsField
+                    id="observability-trace-archive-days"
+                    label={t_i18n("Archive retention (days)")}
+                    helper={t_i18n("Days an expired trace stays in the archive. Allowed range: {min} to {max}.", {
+                      min: MIN_TRACE_ARCHIVE_DAYS,
+                      max: MAX_TRACE_ARCHIVE_DAYS,
+                    })}
+                    error={
+                      traceArchiveDays === null
+                        ? t_i18n("Enter a number of days from {min} to {max}.", {
+                            min: MIN_TRACE_ARCHIVE_DAYS,
+                            max: MAX_TRACE_ARCHIVE_DAYS,
+                          })
+                        : undefined
+                    }
+                    className="max-w-sm"
+                  >
+                    <Input
+                      ref={traceArchiveDaysRef}
+                      id="observability-trace-archive-days"
+                      aria-labelledby={settingsFieldLabelId("observability-trace-archive-days")}
+                      aria-describedby={settingsFieldHintId("observability-trace-archive-days")}
+                      aria-invalid={traceArchiveDays === null || undefined}
+                      type="number"
+                      inputMode="numeric"
+                      min={MIN_TRACE_ARCHIVE_DAYS}
+                      max={MAX_TRACE_ARCHIVE_DAYS}
+                      value={traceArchiveDaysInput}
+                      onChange={(event) => setTraceArchiveDaysInput(event.target.value)}
+                    />
+                  </SettingsField>
+                </>
+              ) : null}
 
               {!traceStorePayloads ? (
                 <div className="flex items-start gap-2 rounded-sm border border-feedback-alert-primary/30 bg-feedback-alert-primary/10 p-3 content-compact text-feedback-warning-tertiary">
@@ -849,5 +990,56 @@ export function ObservabilitySection() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** Rows, bytes and steady-state estimate of the trace store (#1535, FR-010). */
+function TraceStoreSizeBlock() {
+  const { t_i18n, locale } = useFormatter();
+  const { data: size, isLoading, isError } = useTraceStoreSize();
+
+  return (
+    <div className="space-y-2 rounded-sm bg-elevation-default p-4" data-testid="observability-store-size">
+      <div className="flex items-center gap-3">
+        <HardDrive className="h-5 w-5 text-default-secondary" />
+        <p className="content-base font-medium">{t_i18n("Store size")}</p>
+      </div>
+      {isLoading ? (
+        <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} />
+      ) : isError || !size ? (
+        <p className="content-compact text-default-secondary">{t_i18n("The trace store size could not be read.")}</p>
+      ) : (
+        <div className="space-y-1 content-compact text-default-secondary">
+          {size.tables.map((table) => (
+            <p key={`${table.store}-${table.name}`}>
+              {t_i18n("{table} ({store}): {rows} rows, {bytes}", {
+                table: table.name,
+                store: table.store === "clickhouse" ? "ClickHouse" : "PostgreSQL",
+                rows: formatCount(locale, table.rows_estimate),
+                bytes: formatBytes(table.bytes),
+              })}
+            </p>
+          ))}
+          <p>
+            {size.offloaded_bytes == null
+              ? t_i18n("Offloaded payloads: not measured. Run a storage report to measure them.")
+              : t_i18n("Offloaded payloads: {bytes}, measured {when}", {
+                  bytes: formatBytes(size.offloaded_bytes),
+                  when: size.offloaded_measured_at ? formatDateTime(size.offloaded_measured_at) : "—",
+                })}
+          </p>
+          <p className="text-default-primary">
+            {size.steady_state_bytes_estimate == null
+              ? t_i18n("Not enough history for an estimate: {count, plural, one {# day} other {# days}} recorded, 7 needed.", {
+                  count: size.history_days,
+                })
+              : t_i18n("Estimated size at {retention, plural, one {# day} other {# days}} of retention: {bytes}", {
+                  retention: size.retention_days,
+                  bytes: formatBytes(size.steady_state_bytes_estimate),
+                })}
+          </p>
+        </div>
+      )}
+    </div>
   );
 }

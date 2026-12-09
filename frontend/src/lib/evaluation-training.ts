@@ -153,18 +153,7 @@ export function formatMetric(value: number | null | undefined): string {
   return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(4).replace(/\.?0+$/, "");
 }
 
-/** `12.3 GB` from bytes. */
-export function formatBytes(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes)) return "—";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
+export { formatBytes } from "@/lib/utils";
 
 export const TRAINING_STATUS_VARIANT: Record<TrainingJobStatus, "default" | "secondary" | "success" | "warning" | "destructive" | "cyan"> = {
   draft: "secondary",

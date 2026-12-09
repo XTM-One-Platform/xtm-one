@@ -37,7 +37,10 @@ an administrator, else nothing is read or changed.
   ``POST /ctem-signals/{id}/evaluate``.
 - ``count_ctem_signals``: the signals counted by trigger path, state, gate
   ``reason_code``, source or the hour of the latest decision, no rows
-  (``ctem_signals.count_signals``).
+  (``ctem_signals.count_signals``). Since #4500 ``recorded_since`` filters on
+  the creation time the ``recorded_*`` buckets read (``since`` stays the last
+  sighting, which moves), and the answer names the time each filter and bucket
+  reads (``time_basis``).
 - ``get_ctem_pass_outcomes``: the last outcome of each scheduled pass, read
   only (#3042): what ``run_ctem_pass`` answers, without running one; since
   #3059 also each pass's last run (``ctem_pass_runs``: start, end, duration,
@@ -86,6 +89,12 @@ COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
 REPAIR_TOOL = "repair_ctem_signals"
+#: The time each filter and bucket of ``count_ctem_signals`` reads (#4500), echoed in the answer.
+COUNT_TIME_BASIS: dict[str, str] = {
+    "since": "last_seen_at: the latest sighting, moves forward on every re-sighting",
+    "recorded_since, recorded_hour, recorded_day": "created_at: when the signal was recorded, UTC",
+    "decided_since, decided_hour": "decision.decided_at: the latest gate decision, UTC",
+}
 #: The deliveries of the claim order the inbox read answers (#4281).
 INBOX_HEAD = 10
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
@@ -606,12 +615,16 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         since: str = "",
         cve: str = "",
         decided_since: str = "",
+        recorded_since: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_signals as signals
 
         from .ctem_signals import _since
 
+        recorded_from = _since(recorded_since)
+        if recorded_since and recorded_from is None:
+            return "recorded_since must be an ISO-8601 date or time, e.g. 2026-11-20T08:00:00Z."
         since_at = _since(since)
         if since and since_at is None:
             return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
@@ -635,8 +648,16 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     since=since_at,
                     cve=cve or None,
                     decided_since=decided_at,
+                    recorded_since=recorded_from,
                 )
-            return _dump({"total": total, "group_by": list(dict.fromkeys(group_by or ["state"])), "rows": rows})
+            return _dump(
+                {
+                    "total": total,
+                    "group_by": list(dict.fromkeys(group_by or ["state"])),
+                    "rows": rows,
+                    "time_basis": COUNT_TIME_BASIS,
+                }
+            )
         except signals.SignalError as exc:
             return f"Refused: {exc}."
         except Exception:
@@ -832,9 +853,10 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                     "trigger_path": {"enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
-                    "since": {"type": "string", "description": "ISO-8601 last seen."},
+                    "since": {"type": "string"},
                     "cve": {"type": "string"},
                     "decided_since": {"type": "string"},
+                    "recorded_since": {"type": "string"},
                 },
                 "required": [],
             },

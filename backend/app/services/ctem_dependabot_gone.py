@@ -44,6 +44,7 @@ open member closes is resolved on a provider re-scan, as for any close at source
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -447,7 +448,10 @@ async def run_pass(
     guard: Guard | None = None,
     contradict: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
-    """One run over the repositories after *after*, in name order; the counts and where it stopped.
+    """One run over the repositories from *after* on, in name order; the counts and where it stopped.
+
+    *after* is a previous run's ``stopped_at``: a repository that run did not finish (not started,
+    or cut by the deadline inside it), so it is read again here (#4506 review); its closes are idempotent.
 
     *archived* answers the close reason of a repository the inventory states archived (#4330),
     ``""`` otherwise; read only when GitHub refuses the listing for that reason. *reopen*
@@ -486,7 +490,7 @@ async def run_pass(
     }
     pending = ctem_case_loop.PendingEvents()
     stopped_at = ""
-    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r > after]
+    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r >= after]
     for index, repository in enumerate(names):
         if index >= MAX_REPOSITORIES or (deadline is not None and time.monotonic() >= deadline):
             stopped_at = repository
@@ -503,13 +507,25 @@ async def run_pass(
         counts["repositories"] += 1
         counts["read"] += len(reads)
         counts["errors"] += errors
+        cut = False
         for item in closes:
             note = item.reason
             if item.evidence == CLOSED_EVIDENCE:
                 number = item.external_id.rpartition(":")[2]
                 payload = guarded_payload(repository, listing.closed_alerts.get(number))
                 if payload is not None:
-                    verdict = await guard(payload)
+                    # #4502 review: each guard read is a manifest fetch, inside a pass whose deadline was
+                    # only read between repositories. Past it the repository stops here and commits what
+                    # it closed; its other members are read again at the next round (idempotent).
+                    if deadline is not None and time.monotonic() >= deadline:
+                        cut = True
+                        break
+                    try:
+                        verdict = await _bounded(guard(payload), deadline)
+                    except TimeoutError:
+                        counts["errors"] += 1
+                        cut = True
+                        break
                     action = getattr(verdict, "action", close_guard.UNREAD)
                     if action == close_guard.CONTRADICTION:
                         counts["contradicted"] += await contradict(
@@ -541,6 +557,10 @@ async def run_pass(
                 counts["closed_at_source"] += closed
             elif closed and "superseded by" in item.reason:
                 counts["superseded"] += closed
+        if cut:
+            await db.commit()
+            stopped_at = repository
+            break
         for item in to_reopen(closed_by_repository.get(repository, []), listing):
             counts["reopened"] += await reopen(
                 db,
@@ -554,6 +574,17 @@ async def run_pass(
     await ctem_case_loop.publish_pending(pending)
     counts["stopped_at"] = stopped_at
     return counts
+
+
+#: Past the pass deadline, how long one guard read may still run before it is given up (inside the cycle's grace).
+GUARD_GRACE_SECONDS = 5.0
+
+
+async def _bounded(read: Awaitable[Any], deadline: float | None) -> Any:
+    """*read*, given up with :class:`TimeoutError` once the deadline and the guard grace have run."""
+    if deadline is None:
+        return await read
+    return await asyncio.wait_for(read, timeout=max(deadline - time.monotonic(), 0.0) + GUARD_GRACE_SECONDS)
 
 
 def github_get(token: str, client: Any) -> Get:

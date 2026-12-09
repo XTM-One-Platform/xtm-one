@@ -537,16 +537,26 @@ class FileStorageService:
             removed += len(chunk) - len(refused)
         return removed
 
-    async def list_object_names(self, prefix: str, *, recursive: bool = True) -> list[str]:
+    async def copy(self, source: str, destination: str) -> None:
+        """Server-side copy within the bucket; raises on any failure (the trace archive
+        deletes the source only once every copy succeeded)."""
+        from minio.commonconfig import CopySource
+
+        await asyncio.to_thread(
+            lambda: self.client.copy_object(self._bucket, destination, CopySource(self._bucket, source))
+        )
+
+    async def list_object_names(self, prefix: str, *, recursive: bool = True, strict: bool = False) -> list[str]:
         """Object names under ``prefix``, recursively by default.
 
         Used by trace retention to sweep everything one trace owns under its
         ``traces/<trace_id>/`` prefix. ``recursive=False`` lists one level: the
         objects directly under ``prefix`` and each sub-prefix once, ending in
         ``/``, so a caller can find the groups without listing every object in
-        them. Returns an empty list on a storage
-        error rather than raising: callers use this for best-effort cleanup,
-        where an unreachable bucket must not abort the deletion it accompanies.
+        them. Returns an empty list on a storage error rather than raising,
+        unless ``strict``, which propagates it: callers use this for best-effort
+        cleanup, where an unreachable bucket must not abort the deletion it
+        accompanies.
         """
         if not prefix:
             return []
@@ -560,6 +570,9 @@ class FileStorageService:
                 if obj.object_name
             ]
 
+        if strict:
+            # The trace archive: a listing that hid an error would skip copies.
+            return await asyncio.to_thread(_sync_list)
         try:
             return await asyncio.to_thread(_sync_list)
         except Exception as exc:

@@ -24,7 +24,14 @@ vi.mock("@/hooks/api/useChatApi", () => ({
     },
   }),
 }));
-vi.mock("@/hooks/api/useAgentApi", () => ({ useAgents: () => ({ data: [] }), useSubAgentTasks: () => ({ data: [] }) }));
+
+const picked = vi.hoisted(() => ({ agent: undefined as unknown }));
+
+vi.mock("@/hooks/api/useAgentApi", () => ({
+  useAgents: () => ({ data: [] }),
+  useSubAgentTasks: () => ({ data: [] }),
+  useAgent: () => ({ data: picked.agent }),
+}));
 
 const handedOver = {
   id: "conv-1",
@@ -81,5 +88,29 @@ describe("ConversationBanner, an agent the user cannot use", () => {
     banner({});
     expect(screen.queryByRole("button", { name: "Continue with another agent" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Change default agent" })).toBeNull();
+  });
+});
+
+describe("ConversationBanner, an agent with a deprecated handover", () => {
+  const banner = (agentId: string | null) =>
+    renderWithProviders(
+      <MemoryRouter>
+        <ConversationBanner conversation={undefined} agentId={agentId} working={false} aiOff={false} onReturned={() => {}} />
+      </MemoryRouter>,
+    );
+
+  it("says which handover is inactive, naming only a target the user may open", () => {
+    picked.agent = { id: "a-1", deprecated_handovers: [{ id: "a-2", name: "Triage" }, { id: "a-3", name: null }] };
+    banner("a-1");
+    const notice = screen.getByTestId("deprecated-handovers-use-notice");
+    expect(notice.textContent).toContain("Triage");
+    expect(notice.textContent).toContain("an agent you cannot open");
+    expect(notice.textContent).not.toContain("a-3");
+  });
+
+  it("says nothing when every handover is active", () => {
+    picked.agent = { id: "a-1", deprecated_handovers: [] };
+    banner("a-1");
+    expect(screen.queryByTestId("deprecated-handovers-use-notice")).toBeNull();
   });
 });

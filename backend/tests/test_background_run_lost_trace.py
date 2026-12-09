@@ -42,6 +42,7 @@ class _FakeRedis:
     def __init__(self):
         self.values: dict[str, str] = {}
         self.lists: dict[str, list[str]] = {}
+        self.hashes: dict[str, dict[str, str]] = {}
 
     async def set(self, key, value, ex=None):
         self.values[key] = value
@@ -52,6 +53,13 @@ class _FakeRedis:
     async def delete(self, key):
         self.values.pop(key, None)
         self.lists.pop(key, None)
+        self.hashes.pop(key, None)
+
+    async def hset(self, key, mapping):
+        self.hashes.setdefault(key, {}).update(mapping)
+
+    async def hgetall(self, key):
+        return dict(self.hashes.get(key, {}))
 
     async def rpush(self, key, value):
         self.lists.setdefault(key, []).append(value)
@@ -368,3 +376,28 @@ async def test_a_rerun_of_the_task_starts_a_fresh_checkpoint(flushed, local_only
     trace, spans = flushed[0]
     assert trace.id == second["local_trace_id"]
     assert spans == []
+
+
+async def test_a_lost_run_keeps_the_prompts_its_model_calls_reference(flushed, local_only_tracing):
+    """FR-003b: a lost run's format-2 spans rebuild from what the checkpoint kept."""
+    from app.services.tracing import prompt_chain
+
+    task = _task()
+    prompt = [{"role": "system", "content": "You work in the background."}, {"role": "user", "content": "go"}]
+    with background_run.recording_spans(task.id):
+        ctx = await lft.trace_llm_call(SimpleNamespace(), name="agent-chat:worker", user_id="u", source="worker")
+        iteration = lft.start_iteration_span(iteration=1, parent_ctx=ctx)
+        for sent in (prompt, [*prompt, {"role": "assistant", "content": "done"}]):
+            gen = lft.start_llm_generation(iteration, model="m", messages=sent)
+            lft.end_generation(gen, output="ok", usage={"input_tokens": 1, "output_tokens": 1}, model="m")
+    await _settle()
+
+    assert background_run.record_lost_background_run(task, reason="lease lost") is True
+    await _settle()
+
+    trace, spans = flushed[0]
+    assert trace.input["task_description"] == "do the thing"
+    calls = [span for span in spans if span.name == "llm_call"]
+    rebuilt = await prompt_chain.rebuild_input(trace.input, {str(s.id): s.input for s in spans}, str(calls[-1].id))
+    assert rebuilt["messages"] == [*prompt, {"role": "assistant", "content": "done"}]
+    assert rebuilt["earlier_context_unavailable"] is False

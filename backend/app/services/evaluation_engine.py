@@ -1723,6 +1723,17 @@ def _recover_reused_agent_duration_ms(
     return max(agent_duration_ms, recovered)
 
 
+async def _resolved_output(value: Any) -> Any:
+    """A tool output, fetched when offloaded; the pointer (with its excerpt) if the fetch fails."""
+    from app.services.tracing import payload_offload
+
+    try:
+        return await payload_offload.resolve_payload(value)
+    except Exception as exc:
+        logger.warning("Judge context: offloaded tool output not read: %s", format_exception_message(exc))
+        return value
+
+
 async def _load_tool_calls_from_trace_ids(
     db: AsyncSession,
     trace_ids: list[str],
@@ -1756,7 +1767,7 @@ async def _load_tool_calls_from_trace_ids(
     calls: list[dict] = []
     for span in spans:
         tool_name = span.name or "tool"
-        tool_output = span.output
+        tool_output = await _resolved_output(span.output)
         calls.append(
             {
                 "type": "tool",

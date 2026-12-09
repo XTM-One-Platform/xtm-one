@@ -13,11 +13,11 @@ import socket
 import uuid
 from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 from urllib.parse import urlparse, urlsplit
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 if TYPE_CHECKING:
     from app.models.general_assistant_config import GeneralAssistantConfig
@@ -5394,6 +5394,24 @@ class CoordinationRetention(BaseModel):
     ctem_signal_unmatched_days: int | None = Field(default=None, ge=0, le=3650)
 
 
+class TraceStoreTableSize(BaseModel):
+    store: Literal["postgres", "clickhouse"]
+    name: str
+    rows_estimate: int
+    bytes: int
+    steady_state_bytes_estimate: int | None = None
+
+
+class TraceStoreSizeResponse(BaseModel):
+    backend: str
+    tables: list[TraceStoreTableSize]
+    offloaded_bytes: int | None = None
+    offloaded_measured_at: str | None = None
+    history_days: int
+    retention_days: int
+    steady_state_bytes_estimate: int | None = None
+
+
 class ObservabilityConfigResponse(BaseModel):
     trace_store_provider: str
     trace_store_health_status: str
@@ -5410,6 +5428,11 @@ class ObservabilityConfigResponse(BaseModel):
     pricing_stale: bool
     pricing_staleness_days: int | None = None
     models_without_pricing: list[str] = Field(default_factory=list)
+    trace_archive_enabled: bool = False
+    trace_archive_prefix: str = "trace-archive/"
+    trace_archive_retention_days: int = 365
+    #: Archiving needs it (FR-015): the UI disables the switch without it.
+    object_storage_configured: bool = False
 
 
 class ObservabilityConfigUpdate(BaseModel):
@@ -5420,6 +5443,21 @@ class ObservabilityConfigUpdate(BaseModel):
     audit_log_retention_days: int | None = Field(default=None, ge=30, le=3650)
     #: The coordination retention windows; unchanged when absent.
     coordination_retention: CoordinationRetention | None = None
+    #: Trace archive (#1535); each unchanged when absent.
+    trace_archive_enabled: bool | None = None
+    trace_archive_prefix: str | None = Field(default=None, max_length=255)
+    trace_archive_retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+    @field_validator("trace_archive_prefix")
+    @classmethod
+    def _archive_prefix(cls, value: str | None) -> str | None:
+        # Outside traces/: the live purge deletes under traces/<trace_id>/, and
+        # bucket policies tell the two apart by prefix.
+        if value is None:
+            return None
+        if not value.endswith("/") or value.startswith("/") or value.startswith("traces/"):
+            raise ValueError("The archive prefix ends with '/', does not start with '/', and is not under traces/.")
+        return value
 
 
 class WorkspaceKnowledgeConfig(BaseModel):
@@ -5808,6 +5846,10 @@ async def _build_observability_config_response(
     ) = await _resolve_trace_store_health(trace_store_provider)
 
     return ObservabilityConfigResponse(
+        trace_archive_enabled=bool(getattr(ps, "trace_archive_enabled", False)),
+        trace_archive_prefix=getattr(ps, "trace_archive_prefix", None) or "trace-archive/",
+        trace_archive_retention_days=int(getattr(ps, "trace_archive_retention_days", None) or 365),
+        object_storage_configured=app_settings.object_storage_configured,
         trace_store_provider=trace_store_provider,
         trace_store_health_status=trace_store_health_status,
         trace_store_health_message=trace_store_health_message,
@@ -6577,6 +6619,26 @@ async def sync_brand_asset_source(
     return await _brand_asset_source_response(db, await _sync_brand_asset_source())
 
 
+@router.get("/observability/storage", response_model=TraceStoreSizeResponse)
+async def get_trace_store_size(
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Trace store rows, bytes and steady-state estimate (admin only, #1535)."""
+    from app.api.v1.platform_settings_helpers import get_platform_settings as _load_ps
+    from app.services.tracing.store import build_trace_read_store, get_trace_store_provider
+    from app.services.tracing.store_size import build_report
+
+    provider = get_trace_store_provider()
+    health, message = await _resolve_trace_store_health(provider)
+    if health != "healthy":
+        raise HTTPException(status_code=503, detail=message)
+    ps = await _load_ps(db)
+    retention = 90 if ps.trace_retention_days is None else int(ps.trace_retention_days)
+    store = build_trace_read_store() if provider == "clickhouse" else None
+    return await build_report(db, provider=provider, retention_days=retention, clickhouse=store)
+
+
 @router.put("/observability", response_model=ObservabilityConfigResponse)
 async def update_observability_config(
     body: ObservabilityConfigUpdate,
@@ -6603,10 +6665,24 @@ async def update_observability_config(
     previous_audit_retention_days = audit_log_retention_days(
         getattr(ps, "audit_log_retention_days", None)
     )
+    from app.core.config import settings as app_settings
+
+    turning_on = body.trace_archive_enabled and not getattr(ps, "trace_archive_enabled", False)
+    if turning_on and not app_settings.object_storage_configured:
+        raise HTTPException(status_code=422, detail="Archiving needs object storage (S3 settings).")
     ps.trace_storage_enabled = body.trace_storage_enabled
     ps.trace_retention_days = body.trace_retention_days
     ps.trace_store_payloads = body.trace_store_payloads
     audit_details: dict = {}
+    if body.trace_archive_prefix is not None and body.trace_archive_prefix != ps.trace_archive_prefix:
+        # What the old prefix holds still has to age out (autonomous sweep).
+        kept = [p for p in ps.trace_archive_previous_prefixes or [] if p != body.trace_archive_prefix]
+        ps.trace_archive_previous_prefixes = [*kept, ps.trace_archive_prefix]
+    for field in ("trace_archive_enabled", "trace_archive_prefix", "trace_archive_retention_days"):
+        value = getattr(body, field)
+        if value is not None and value != getattr(ps, field, None):
+            audit_details[field] = {"from": getattr(ps, field, None), "to": value}
+            setattr(ps, field, value)
     if body.audit_log_retention_days is not None:
         ps.audit_log_retention_days = body.audit_log_retention_days
         if body.audit_log_retention_days != previous_audit_retention_days:
