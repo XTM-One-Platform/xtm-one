@@ -2472,10 +2472,16 @@ class FlowWalker:
             outputs["handover_agent_id"] = handover_agent_id
         if occurrences and _edges_from(self.graph, node["id"], "handover"):
             handles = ["handover", "out"]
+        # The agent's deprecated handovers: the step went without them and says so.
+        from app.services.fleets import _as_uuids, deprecated_handover_ids, deprecated_handovers_notice
+
+        configured = {target for target in _as_uuids(agent.handover_agent_ids) if target != agent.id}
+        deprecated = len(await deprecated_handover_ids(self.db, agent.id) & configured) if configured else 0
         return _NodeResult(
             outputs=outputs,
             next_handles=handles,
             handover_types=handover_types if occurrences else None,
+            warning=deprecated_handovers_notice(deprecated, "text") or None,
         )
 
     async def _trigger_file_refs(self) -> list:

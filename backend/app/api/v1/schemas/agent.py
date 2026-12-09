@@ -346,6 +346,16 @@ class AgentFleetRef(BaseModel):
     is_exposed: bool = False
 
 
+
+class DeprecatedHandoverAgent(BaseModel):
+    """An agent the caller may edit that holds deprecated handovers: the home page's notice."""
+
+    id: str
+    name: str
+    #: How many of its handovers are deprecated.
+    count: int
+
+
 class AgentResponse(BaseModel):
     id: str
     user_id: str | None = None

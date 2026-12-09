@@ -366,6 +366,9 @@ class _Result:
     def all(self):
         return list(self._rows)
 
+    def first(self):
+        return None
+
 
 class _Session:
     """Serves the run, its assignment and its agent, then the agent's peers."""

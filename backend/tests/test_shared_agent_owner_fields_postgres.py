@@ -733,3 +733,51 @@ async def test_merging_a_uuid_named_group_into_its_named_twin_drops_its_grants()
         assert await _references(sessions, to_id_id, via_id_id) == ALL_KEPT
         assert await _run_peers(sessions, to_id_id, marie) == set()
         assert await _run_peers(sessions, to_name_id, marie) == {via_name_id}
+
+
+async def test_the_home_notice_lists_the_agents_an_editor_holds_with_a_deprecated_handover() -> None:
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            dave = await _user(db, "Dave")
+            admin = await _user(db, "Admin", admin=True)
+            target = _agent(sam, "Onboarding", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"})
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(
+                alice,
+                "Alice desk",
+                target,
+                shared_user_ids=[str(carol.id), str(dave.id)],
+                shared_user_permissions={str(carol.id): "config", str(dave.id): "read_only"},
+            )
+            db.add(desk)
+            await db.commit()
+            target_id, desk_id = target.id, desk.id
+
+        async with _client(sessions, alice) as client:
+            assert (await client.get("/api/v1/agents/deprecated-handovers")).json() == []
+
+        async with _client(sessions, sam) as client:
+            removed = await client.put(f"/api/v1/agents/{target_id}", json={"shared_user_ids": None})
+            assert removed.status_code == 200, removed.text
+
+        expected = [{"id": str(desk_id), "name": "Alice desk", "count": 1}]
+        for editor in (alice, carol):
+            async with _client(sessions, editor) as client:
+                listed = await client.get("/api/v1/agents/deprecated-handovers")
+                assert listed.status_code == 200, listed.text
+                assert listed.json() == expected
+        # A read-only grantee cannot remove the handover, and an administrator
+        # gets the library's three tiers, not every agent.
+        for reader in (dave, admin):
+            async with _client(sessions, reader) as client:
+                assert (await client.get("/api/v1/agents/deprecated-handovers")).json() == []
+
+        # Whoever uses the agent is told which handover is inactive, the
+        # target named only for a viewer who may open it.
+        async with _client(sessions, dave) as client:
+            page = (await client.get(f"/api/v1/agents/{desk_id}")).json()
+            assert page["deprecated_handovers"] == [{"id": str(target_id), "name": None}]

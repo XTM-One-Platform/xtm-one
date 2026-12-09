@@ -25,6 +25,7 @@ import { saveBlobAs } from "@/lib/utils";
 import { invalidateApprovalUsage } from "@/hooks/api/useToolApprovals";
 import type {
   Agent,
+  DeprecatedHandoverAgent,
   VariableNeedingValue,
   AgentTemplate,
   AgentWizardAssistResponse,
@@ -81,6 +82,17 @@ export function useAgents(options?: EntityListOptions) {
   return useQuery<Agent[]>({
     queryKey: entityListKey(["agents"], scope),
     queryFn: () => api.get(entityListPath("/agents", scope)),
+  });
+}
+
+/**
+ * The agents the reader may edit that hold a deprecated handover, `{id, name, count}` each:
+ * the home page's notice. Keyed under `agents`, so an agent write refreshes it.
+ */
+export function useAgentsWithDeprecatedHandovers() {
+  return useQuery<DeprecatedHandoverAgent[]>({
+    queryKey: ["agents", "deprecated-handovers"],
+    queryFn: () => api.get("/agents/deprecated-handovers"),
   });
 }
 

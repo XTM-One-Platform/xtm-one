@@ -2170,6 +2170,14 @@ export type BudgetLimitKey =
   | "max_duration_seconds";
 
 // Agents
+/** An agent the reader may edit that holds deprecated handovers (GET /agents/deprecated-handovers). */
+export interface DeprecatedHandoverAgent {
+  id: string;
+  name: string;
+  /** How many of its handovers are deprecated. */
+  count: number;
+}
+
 export interface Agent {
   id: string;
   user_id: string | null;
@@ -2232,7 +2240,7 @@ export interface Agent {
   orphaned_integrations?: { id: string; name: string; provider: string }[] | null;
   /** Its handover targets that grant nothing (deprecated, or refused by the
    *  fleet exposure rule), named only when the viewer may open them. Sent by
-   *  GET /agents/{id} to a viewer who may edit it. */
+   *  GET /agents/{id}. */
   deprecated_handovers?: { id: string; name: string | null }[] | null;
   integration_template_bindings: string[] | null;
   mcp_server_ids: string[] | null;

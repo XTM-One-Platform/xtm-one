@@ -20,6 +20,7 @@ import { useFormatter } from "@/i18n";
 import { useAgents, useSubAgentTasks } from "@/hooks/api/useAgentApi";
 import { useAwaitedWork, useReturnToSource, useSharedConversations } from "@/hooks/api/useChatApi";
 import { conversationAgentId } from "@/lib/general-assistant-stand-in";
+import { DeprecatedHandoversUseNotice } from "@/pages/agent-detail/DeprecatedHandoversNotice";
 import { AwaitedWorkBanner } from "@/pages/chat/AwaitedWorkBanner";
 import { BackgroundTasksBanner } from "@/pages/chat/BackgroundTasksBanner";
 import { ChannelContinuityBanner } from "@/pages/chat/ChannelContinuityBanner";
@@ -29,8 +30,8 @@ import type { ConversationDetail, ConversationListItem } from "@/types";
 /**
  * Above the thread: what holds for the conversation as a whole - shared with
  * the user read-only, continued in
- * Slack or Teams, handed over by another agent, and the work it waits
- * on (background tasks, #6046).
+ * Slack or Teams, handed over by another agent, the agent's inactive
+ * handovers, and the work it waits on (background tasks, #6046).
  */
 export function ConversationBanner({
   conversation,
@@ -98,6 +99,7 @@ export function ConversationBanner({
           </Button>
         </div>
       )}
+      {!readOnly && <DeprecatedHandoversUseNotice agentId={agentId} className="rounded-none border-x-0 border-t-0 px-4" />}
       <BackgroundTasksBanner activeBgTasks={activeBgTasks} bgTasks={bgTasks} />
       {!working && <AwaitedWorkBanner items={awaitedWork ?? []} />}
     </>

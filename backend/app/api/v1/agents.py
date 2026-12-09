@@ -106,6 +106,7 @@ from app.api.v1.schemas.agent import (
     BuiltinToolsNoticeResponse,
     ConfirmAgentImportRequest,
     CreateAgentRequest,
+    DeprecatedHandoverAgent,
     DuplicateAgentResponse,
     ExportFormat,
     ImportAgentFileCheckResponse,
@@ -1256,6 +1257,34 @@ async def channel_routing_summary(
     return routing
 
 
+@router.get("/deprecated-handovers", response_model=list[DeprecatedHandoverAgent])
+async def list_agents_with_deprecated_handovers(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The agents the caller may edit that hold a deprecated handover.
+
+    The home page's notice: ``{id, name, count}`` each, name order. The
+    agents are those the library lists (own, shared, company-managed; no
+    administrator bypass) that the caller may edit, since only an editor can
+    remove a handover. A deprecated handover is one its agent no longer
+    reaches (``fleets.refresh_deprecated_handovers``): it grants nothing until
+    the target is shared back.
+    """
+    user_group_ids = await get_user_group_ids(db, user.id)
+    query = user_visible_query(Agent, user.id, user_group_ids).where(
+        Agent.deprecated_handover_agent_ids.isnot(None),
+        hidden_rows_excluded(Agent),
+    )
+    agents = (await db.execute(query)).scalars().all()
+    held = [
+        DeprecatedHandoverAgent(id=str(a.id), name=a.name, count=len(a.deprecated_handover_agent_ids or []))
+        for a in agents
+        if a.deprecated_handover_agent_ids and can_manage(user, a, user_group_ids)
+    ]
+    return sorted(held, key=lambda item: (item.name.lower(), item.id))
+
+
 @router.get("/budget-policy", response_model=BudgetPolicyResponse)
 async def get_budget_policy(
     user: User = Depends(get_current_user),
@@ -1377,7 +1406,10 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
-        response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
+    # Its handovers that grant nothing: the agent page says so to an editor,
+    # and chat, assignments and flows to whoever uses it. A target is named
+    # only when this viewer may open it.
+    response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
     return response
 
 

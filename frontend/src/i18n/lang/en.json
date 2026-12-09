@@ -1950,7 +1950,6 @@
   "Completed": "Completed",
   "Fail when the operation answers with an error": "Fail when the operation answers with an error",
   "Take the error path when the operation answers with an error, for example a lookup that finds nothing. Off: the step completes and passes the answer on as its result.": "Take the error path when the operation answers with an error, for example a lookup that finds nothing. Off: the step completes and passes the answer on as its result.",
-  "Completed, but the operation answered with an error:": "Completed, but the operation answered with an error:",
   "Completed assignment results and analytics refresh updates will appear here": "Completed assignment results and analytics refresh updates will appear here",
   "Completeness": "Completeness",
   "Compliance": "Compliance",
@@ -22968,5 +22967,15 @@
   "These members stay with their owner: {names}.": "These members stay with their owner: {names}.",
   "Fleet transferred": "Fleet transferred",
   "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.",
-  "The fleet's agents are still loading. Try again in a moment.": "The fleet's agents are still loading. Try again in a moment."
+  "The fleet's agents are still loading. Try again in a moment.": "The fleet's agents are still loading. Try again in a moment.",
+  "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}": "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}",
+  "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}": "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}",
+  "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}": "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}",
+  "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}": "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}",
+  "Remove handover": "Remove handover",
+  "Completed with a warning:": "Completed with a warning:",
+  "{count, plural, one {# agent has a deprecated handover} other {# agents have deprecated handovers}}": "{count, plural, one {# agent has a deprecated handover} other {# agents have deprecated handovers}}",
+  "Each of these agents no longer reaches some of its handover targets: those handovers are inactive until the targets are shared back.": "Each of these agents no longer reaches some of its handover targets: those handovers are inactive until the targets are shared back.",
+  "{count, plural, one {(# handover)} other {(# handovers)}}": "{count, plural, one {(# handover)} other {(# handovers)}}",
+  "{count, plural, one {and # more agent} other {and # more agents}}": "{count, plural, one {and # more agent} other {and # more agents}}"
 }

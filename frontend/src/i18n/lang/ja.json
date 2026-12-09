@@ -1947,7 +1947,6 @@
   "Completed": "完了",
   "Fail when the operation answers with an error": "操作がエラーを返したら失敗にする",
   "Take the error path when the operation answers with an error, for example a lookup that finds nothing. Off: the step completes and passes the answer on as its result.": "操作がエラーを返したとき（例: 何も見つからない検索）にエラー出力へ進みます。オフの場合、ステップは完了し、その応答を結果として渡します。",
-  "Completed, but the operation answered with an error:": "完了しましたが、操作はエラーを返しました:",
   "Completed assignment results and analytics refresh updates will appear here": "完了したアサインメントの結果と分析更新がここに表示されます",
   "Completeness": "網羅性",
   "Compliance": "コンプライアンス",
@@ -22968,5 +22967,15 @@
   "These members stay with their owner: {names}.": "次のメンバーは所有者のもとに残ります: {names}。",
   "Fleet transferred": "フリートを移管しました",
   "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "フリートのエージェントを読み込めなかったため、移管されるエージェントを確認できません。再試行するか、エージェントの移管をオフにしてください。",
-  "The fleet's agents are still loading. Try again in a moment.": "フリートのエージェントを読み込み中です。しばらくしてから再試行してください。"
+  "The fleet's agents are still loading. Try again in a moment.": "フリートのエージェントを読み込み中です。しばらくしてから再試行してください。",
+  "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}": "{count, plural, other {開けないエージェント #件}}",
+  "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}": "{count, plural, other {{targets} へのハンドオーバーは無効です: このエージェントはもう対象に到達できません。}}",
+  "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}": "{count, plural, other {対象の所有者に再共有を依頼するか、ハンドオーバーを削除してください。}}",
+  "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}": "{count, plural, other {このエージェントのハンドオーバー #件が非推奨です}}",
+  "Remove handover": "ハンドオーバーを削除",
+  "Completed with a warning:": "警告付きで完了:",
+  "{count, plural, one {# agent has a deprecated handover} other {# agents have deprecated handovers}}": "{count, plural, other {#件のエージェントに非推奨のハンドオーバーがあります}}",
+  "Each of these agents no longer reaches some of its handover targets: those handovers are inactive until the targets are shared back.": "これらのエージェントは、一部のハンドオーバー対象にもう到達できません。対象が再共有されるまで、それらのハンドオーバーは無効です。",
+  "{count, plural, one {(# handover)} other {(# handovers)}}": "{count, plural, other {(ハンドオーバー #件)}}",
+  "{count, plural, one {and # more agent} other {and # more agents}}": "{count, plural, other {ほか #件のエージェント}}"
 }

@@ -1947,7 +1947,6 @@
   "Completed": "Terminé",
   "Fail when the operation answers with an error": "Échouer quand l'opération répond par une erreur",
   "Take the error path when the operation answers with an error, for example a lookup that finds nothing. Off: the step completes and passes the answer on as its result.": "Suivre la sortie d'erreur quand l'opération répond par une erreur, par exemple une recherche qui ne trouve rien. Désactivé : l'étape se termine et transmet la réponse comme résultat.",
-  "Completed, but the operation answered with an error:": "Terminé, mais l'opération a répondu par une erreur :",
   "Completed assignment results and analytics refresh updates will appear here": "Les résultats des assignations terminées et les mises à jour d'analytique apparaîtront ici",
   "Completeness": "Exhaustivité",
   "Compliance": "Conformité",
@@ -22968,5 +22967,15 @@
   "These members stay with their owner: {names}.": "Ces membres restent à leur propriétaire : {names}.",
   "Fleet transferred": "Flotte transférée",
   "The fleet's agents could not be loaded, so the ones that move cannot be checked. Try again, or switch off moving them.": "Les agents de la flotte n'ont pas pu être chargés : ceux qui changent de propriétaire ne peuvent pas être vérifiés. Réessayez, ou désactivez leur transfert.",
-  "The fleet's agents are still loading. Try again in a moment.": "Les agents de la flotte sont encore en cours de chargement. Réessayez dans un instant."
+  "The fleet's agents are still loading. Try again in a moment.": "Les agents de la flotte sont encore en cours de chargement. Réessayez dans un instant.",
+  "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}": "{count, plural, one {un agent que vous ne pouvez pas ouvrir} other {# agents que vous ne pouvez pas ouvrir}}",
+  "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}": "{count, plural, one {Le handover vers {targets} est inactif : cet agent ne l'atteint plus.} other {Les handovers vers {targets} sont inactifs : cet agent ne les atteint plus.}}",
+  "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}": "{count, plural, one {Demandez au propriétaire de la cible de la repartager, ou supprimez le handover.} other {Demandez aux propriétaires des cibles de les repartager, ou supprimez les handovers.}}",
+  "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}": "{count, plural, one {Un handover de cet agent est obsolète} other {# handovers de cet agent sont obsolètes}}",
+  "Remove handover": "Supprimer le handover",
+  "Completed with a warning:": "Terminé avec un avertissement :",
+  "{count, plural, one {# agent has a deprecated handover} other {# agents have deprecated handovers}}": "{count, plural, one {# agent a un handover obsolète} other {# agents ont des handovers obsolètes}}",
+  "Each of these agents no longer reaches some of its handover targets: those handovers are inactive until the targets are shared back.": "Chacun de ces agents n'atteint plus certaines cibles de ses handovers : ces handovers restent inactifs jusqu'à ce que les cibles soient repartagées.",
+  "{count, plural, one {(# handover)} other {(# handovers)}}": "{count, plural, one {(# handover)} other {(# handovers)}}",
+  "{count, plural, one {and # more agent} other {and # more agents}}": "{count, plural, one {et # autre agent} other {et # autres agents}}"
 }

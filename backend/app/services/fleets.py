@@ -1759,6 +1759,26 @@ async def configured_handover_reach(
     return {t for t in targets if t not in hidden and t not in deprecated}
 
 
+def deprecated_handovers_notice(count: int, output_format: str) -> str:
+    """The run notice for *count* deprecated handovers of the agent that ran.
+
+    Shown on the run's result (assignments) and on the agent step (flows).
+    It names no target: whoever reads the run may not be allowed to open it.
+    Empty when *count* is 0.
+    """
+    if count <= 0:
+        return ""
+    heading = "Inactive handovers"
+    body = (
+        f"{count} of this agent's handovers are deprecated"
+        if count > 1
+        else "One of this agent's handovers is deprecated"
+    ) + ": it no longer reaches the target, so this run went without it until the target is shared back."
+    if output_format == "html":
+        return f"<p><strong>{heading}:</strong> {body}</p>"
+    return f"⚠️ {heading}: {body}"
+
+
 async def deprecated_handover_ids(db: AsyncSession, agent_id: uuid.UUID) -> set[uuid.UUID]:
     """The deprecated handover targets of the agent *agent_id*, as stored.
 
@@ -1777,7 +1797,7 @@ async def deprecated_handover_ids(db: AsyncSession, agent_id: uuid.UUID) -> set[
     ).first()
     if row is None:
         return set()
-    stored, is_sandbox, configured = row
+    stored, is_sandbox, configured = row.deprecated_handover_agent_ids, row.is_sandbox, row.handover_agent_ids
     if is_sandbox:
         origin = (
             await db.execute(
