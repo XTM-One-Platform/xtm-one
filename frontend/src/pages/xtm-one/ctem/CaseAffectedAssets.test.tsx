@@ -89,6 +89,26 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(within(ghost).queryByRole("link")).toBeNull();
   });
 
+  it("says several inventory assets match a name two inventory assets carry, never that it is not in the inventory (#4417)", () => {
+    draw({
+      version_source: "inventory",
+      asset_count: 2,
+      more_assets: 0,
+      assets: [
+        { name: "srv-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: false, ambiguous: true, inventory_matches: 2 },
+        { name: "ghost-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: null, in_inventory: false },
+      ],
+    });
+    const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
+    const row = (name: string) => rows.find((r) => within(r).queryByText(name))!;
+    const twin = row("srv-01");
+    expect(within(twin).getByText("Several inventory assets match")).toBeInTheDocument();
+    expect(within(twin).queryByText("Not in the inventory")).toBeNull();
+    // None of the matches is guessed: the row opens nothing.
+    expect(within(twin).queryByRole("link")).toBeNull();
+    expect(within(row("ghost-01")).getByText("Not in the inventory")).toBeInTheDocument();
+  });
+
   it("keeps the routed inventory row to one tab stop, the source marks included (UX r1 B1 on #1361)", () => {
     draw(FROM_INVENTORY);
     const rows = screen.getAllByTestId("ctem-case-affected-asset-row");

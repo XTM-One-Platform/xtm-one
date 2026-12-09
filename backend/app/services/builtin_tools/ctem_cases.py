@@ -816,6 +816,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
+        if rendered.get("assets_not_in_inventory"):
+            # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
+            rendered["assets_not_in_inventory"] = await case_assets.drop_ambiguous_names(
+                db, getattr(case, "organization_id", None), rendered["assets_not_in_inventory"]
+            )
         return case, rows, rendered
 
     async def _view_only(db: AsyncSession, rows: list[Any], vertical: str) -> str | None:

@@ -20,7 +20,10 @@ records them with their provenance:
   gate card, so a hostname match is shown as inferred;
 - :func:`enrich_source_ids`: the module ids of rows stored before #2448;
 - :func:`resolve_named_rows`: the inventory id and module ids of the rows the
-  issues name (#2492), resolved at read time;
+  issues name (#2492), resolved at read time; a name several inventory assets
+  carry is marked ``ambiguous`` with its match count, never guessed (#4417);
+- :func:`drop_ambiguous_names`: the case-level "not in the inventory" hosts
+  without those several inventory assets carry (#4417);
 - :func:`inventory_names`, :func:`fold_names` and :func:`fold_issue` (#4295): the
   names an issue gives one host (its record name, its hostname, its FQDN) folded
   to that inventory asset, once, with the other names as ``asset_aliases``;
@@ -81,13 +84,19 @@ def asset_key(value: object) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
-async def resolve_names(
-    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
-) -> dict[str, dict[str, Any]] | None:
-    """Per folded name, the one canonical asset it names: ``{asset_id, name, sources, source_ids}``.
+#: The most inventory ids an ambiguous name keeps (#4417): the count is whole, the ids are a sample.
+AMBIGUOUS_IDS_CAP = 10
 
-    A name that matches several assets is left out (ambiguous, never guessed).
-    ``None`` when the store cannot be read: the caller then flags nothing.
+
+async def lookup_names(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]] | None:
+    """Per folded name, the one asset it names, and apart the names several assets carry (#4417).
+
+    ``(single, ambiguous)``: *single* maps a name to ``{asset_id, name, sources, source_ids}`` as
+    :func:`resolve_names` answers it; *ambiguous* maps a name that matches several assets to
+    ``{count, asset_ids}`` (``asset_ids`` capped at :data:`AMBIGUOUS_IDS_CAP`), never one guessed
+    match. A name no asset carries is in neither. ``None`` when the store cannot be read.
     """
     from app.models.organization_asset import OrganizationAsset
 
@@ -112,7 +121,7 @@ async def resolve_names(
     except Exception:  # the store never breaks a validation write
         logger.info("CTEM case asset resolution unavailable", exc_info=True)
         return None
-    return {
+    resolved = {
         k: {
             "asset_id": str(r[0]),
             "name": str(r[1]),
@@ -121,6 +130,42 @@ async def resolve_names(
         }
         for k, r in single.items()
     }
+    ambiguous = {
+        k: {"count": len(v), "asset_ids": sorted(str(r[0]) for r in v)[:AMBIGUOUS_IDS_CAP]}
+        for k, v in by_key.items()
+        if len(v) > 1
+    }
+    return resolved, ambiguous
+
+
+async def resolve_names(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
+) -> dict[str, dict[str, Any]] | None:
+    """Per folded name, the one canonical asset it names: ``{asset_id, name, sources, source_ids}``.
+
+    A name that matches several assets is left out (ambiguous, never guessed; :func:`lookup_names`
+    names them apart). ``None`` when the store cannot be read: the caller then flags nothing.
+    """
+    found = await lookup_names(db, organization_id, names)
+    return None if found is None else found[0]
+
+
+async def drop_ambiguous_names(
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[Any] | None
+) -> list[str]:
+    """The *names* without those several inventory assets carry (#4417).
+
+    The case-level "not in the inventory" list names hosts the inventory lacks: a host two
+    unreconciled source records carry is held, so it is never listed missing. The order and
+    spelling are kept; a store that cannot be read keeps every name.
+    """
+    listed = [str(n) for n in names or () if str(n or "").strip()]
+    if not listed:
+        return listed
+    found = await lookup_names(db, organization_id, listed)
+    if found is None or not found[1]:
+        return listed
+    return [n for n in listed if asset_key(n)[:300] not in found[1]]
 
 
 async def _source_ids(db: AsyncSession, asset_ids: Iterable[Any]) -> dict[str, list[dict[str, str]]]:
@@ -189,8 +234,10 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
     One lookup for every row of the read (:func:`resolve_names`). A row whose
     name matches exactly one asset gets ``asset_id``, ``id_space``, ``sources``
     and ``source_ids``, its ``name`` and ``provenance`` kept; a name that matches
-    none or several stays name-only with ``resolved: false``, never guessed. A
-    store that cannot be read leaves the rows as they are. No stored data changes.
+    none or several stays name-only with ``resolved: false``, never guessed. A name
+    several assets carry also gets ``ambiguous: true`` and ``inventory_matches`` (the
+    count), so the page never says it is not in the inventory (#4417). A store that
+    cannot be read leaves the rows as they are. No stored data changes.
     """
     targets = [
         r
@@ -202,13 +249,19 @@ async def resolve_named_rows(db: AsyncSession, organization_id: uuid.UUID | None
     ]
     if not targets:
         return
-    resolved = await resolve_names(db, organization_id, [str(r["name"]) for r in targets])
-    if resolved is None:
+    found = await lookup_names(db, organization_id, [str(r["name"]) for r in targets])
+    if found is None:
         return
+    resolved, ambiguous = found
     for row in targets:
-        hit = resolved.get(asset_key(row["name"])[:300])
+        key = asset_key(row["name"])[:300]
+        hit = resolved.get(key)
         if hit is None:
             row["resolved"] = False
+            several = ambiguous.get(key)
+            if several is not None:
+                row["ambiguous"] = True
+                row["inventory_matches"] = int(several["count"])
             continue
         row["asset_id"] = hit["asset_id"]
         row["id_space"] = ID_SPACE
@@ -222,7 +275,7 @@ def mark_inventory_rows(rows: Iterable[Any] | None) -> None:
     Run after :func:`resolve_named_rows`: a row that carries an ``asset_id`` names an inventory asset, so it
     is ``in_inventory`` and opens that asset, whether or not the inventory reads the case's product on it
     (``product_read`` says that). A row whose name matched no asset, or several, keeps ``in_inventory``
-    false and no link: never guessed.
+    false and no link: never guessed; one that matched several carries ``ambiguous`` (#4417).
     """
     for row in rows or ():
         if isinstance(row, dict) and row.get("asset_id"):

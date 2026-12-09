@@ -587,6 +587,10 @@ export interface CtemCaseAffectedAsset {
   max_cvss: number | null;
   /** Whether the inventory holds an asset of that name (#4039: resolved by name, exactly one match, whatever it runs). */
   in_inventory?: boolean;
+  /** #4417: set when several inventory assets carry this name; none is guessed, so the row opens nothing. */
+  ambiguous?: boolean;
+  /** #4417: how many inventory assets carry this name, with `ambiguous`. */
+  inventory_matches?: number;
   /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
   product_read?: boolean;
   /** The other names the issues give this inventory asset (hostname, FQDN, IP), folded to this one row (#4295). */
