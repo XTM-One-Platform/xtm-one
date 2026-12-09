@@ -136,13 +136,19 @@ def _age_case(now: datetime) -> Any:
     return case(*whens, else_=AGE_BUCKETS[-1][0])
 
 
+def _waiting(row: Any) -> Any:
+    """The rows still waiting for the drain: dead-lettered ones apart, the predicate of the depth gauge (#4499)."""
+    return row.dead_lettered_at.is_(None)
+
+
 async def composition(
     db: Any, group_by: list[str] | tuple[str, ...], *, limit: int = ROWS_MAX, now: datetime | None = None
 ) -> dict[str, Any]:
     """The waiting deliveries counted per combination of *group_by* (:data:`DIMENSIONS`), no payload.
 
     Each row carries its count and the oldest and newest ``created_at``; rows sorted by count, the
-    largest first, at most *limit* (``truncated`` says more were left out). ``total`` counts every row.
+    largest first, at most *limit* (``truncated`` says more were left out). ``total`` counts every
+    waiting row. Dead-lettered rows are left out, as ``ctem_signal_inbox.depth`` leaves them (#4499).
     """
     from sqlalchemy import func, select
 
@@ -164,6 +170,7 @@ async def composition(
     bound = min(max(int(limit or ROWS_MAX), 1), ROWS_MAX)
     statement = (
         select(*chosen, func.count(), func.min(CtemSignalInbox.created_at), func.max(CtemSignalInbox.created_at))
+        .where(_waiting(CtemSignalInbox))
         .group_by(*chosen)
         .order_by(func.count().desc())
         .limit(bound + 1)
@@ -182,7 +189,11 @@ async def composition(
     truncated = len(rows) > bound
     rows = rows[:bound]
     total, oldest_at = (
-        await db.execute(select(func.count(), func.min(CtemSignalInbox.created_at)).select_from(CtemSignalInbox))
+        await db.execute(
+            select(func.count(), func.min(CtemSignalInbox.created_at))
+            .select_from(CtemSignalInbox)
+            .where(_waiting(CtemSignalInbox))
+        )
     ).one()
     if "integration_id" in dimensions:
         names = await _integration_names(db, {str(r["integration_id"]) for r in rows})
@@ -200,7 +211,10 @@ async def composition(
 
 
 async def head(db: Any, limit: int = 20, *, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The first deliveries of the drain's claim order (fewest attempts, then the oldest), no payload."""
+    """The first deliveries of the drain's claim order (fewest attempts, then the oldest), no payload.
+
+    Dead-lettered rows are left out: the drain never claims them (#4499).
+    """
     from sqlalchemy import select
 
     from app.models.ctem_signal_inbox import CtemSignalInbox
@@ -216,6 +230,7 @@ async def head(db: Any, limit: int = 20, *, now: datetime | None = None) -> list
             CtemSignalInbox.attempts,
             CtemSignalInbox.created_at,
         )
+        .where(_waiting(CtemSignalInbox))
         .order_by(CtemSignalInbox.attempts, CtemSignalInbox.created_at)
         .limit(bound)
     )
@@ -340,8 +355,9 @@ async def refresh_oldest_age(*, now: datetime | None = None) -> float | None:
     """Set :data:`OLDEST_AGE_GAUGE` from the live inbox, 0 when it is empty; called on every inbox pass.
 
     One ``min(created_at)`` read on the intake engine (the column is indexed), so the series follows
-    the backlog between admin reads and drops to 0 once it drains. Answers the age, ``None`` when the
-    database cannot be read (the gauge is then left as it was); never raises.
+    the backlog between admin reads and drops to 0 once it drains. Dead-lettered rows are left out, the
+    predicate of the depth gauge, so a dead letter never ages the gauge (#4499). Answers the age,
+    ``None`` when the database cannot be read (the gauge is then left as it was); never raises.
     """
     from sqlalchemy import func, select
 
@@ -350,7 +366,9 @@ async def refresh_oldest_age(*, now: datetime | None = None) -> float | None:
 
     try:
         async with intake_session() as db:
-            oldest_at = (await db.execute(select(func.min(CtemSignalInbox.created_at)))).scalar_one_or_none()
+            oldest_at = (
+                await db.execute(select(func.min(CtemSignalInbox.created_at)).where(_waiting(CtemSignalInbox)))
+            ).scalar_one_or_none()
     except Exception:
         logger.debug("CTEM signal inbox: oldest age not read", exc_info=True)
         return None

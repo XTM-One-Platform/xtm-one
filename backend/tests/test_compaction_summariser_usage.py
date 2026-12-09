@@ -39,6 +39,7 @@ from app.llm.base import BaseLLMProvider, ChatMessage, ChatResponse, retry_llm_c
 from app.services import langfuse_tracing as lft
 from app.services.tracing.cost_calculator import ModelPrice, calculate_costs
 from app.services.tracing.local_sink import LocalPGSink
+from app.services.tracing.prompt_chain import rebuild_input
 from app.tools import agent_loop as al
 from app.tools.base import (
     CallableToolExecutor,
@@ -327,7 +328,9 @@ async def test_a_run_that_compacts_once_records_the_summariser_once(on_token):
     rows_by_id = {row.id: row for row in rows}
     assert rows_by_id[compaction.parent_span_id].name == "iteration-1"
     assert compaction.metadata_json["observation_kind"] == _COMPACTION
-    assert compaction.input["messages"][0]["content"] == al._IN_LOOP_COMPACTION_SYSTEM_PROMPT
+    # Stored as a delta (#1535): read it the way the trace readers do.
+    rebuilt = await rebuild_input(trace_row.input, {g.id: g.input for g in generations}, compaction.id)
+    assert rebuilt["messages"][0]["content"] == al._IN_LOOP_COMPACTION_SYSTEM_PROMPT
     assert compaction.output == _SUMMARY_TEXT
     assert compaction.total_cost == calculate_costs(lft._normalize_usage(_SUMMARY), _price())["total_cost"]
     # The root trace and its generations agree.

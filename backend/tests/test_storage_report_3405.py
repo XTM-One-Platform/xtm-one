@@ -194,3 +194,34 @@ def test_the_tool_is_admin_only_and_reads_a_run(monkeypatch):
     assert json.loads(asyncio.run(handler(prefix="chat/")))["prefix"] == "chat/"
     assert json.loads(asyncio.run(handler(run_id="r1")))["bytes"] == 9
     assert asyncio.run(handler(run_id="r2")).startswith("Error: no storage report r2")
+
+
+def test_latest_is_the_last_whole_store_report(monkeypatch: Any) -> None:
+    """The trace store size readout reads it (#1535): a prefix report covers part of the store only."""
+    redis = _Redis()
+
+    async def client():
+        return redis
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def build(_db, *, prefix=""):
+        return {"bytes": 1 if prefix else 9, "categories": []}
+
+    monkeypatch.setattr("app.core.redis.redis_client", client)
+    monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
+    monkeypatch.setattr(storage_report, "build", build)
+
+    async def scenario():
+        assert await storage_report.latest() is None
+        await storage_report.run({"run_id": "whole", "prefix": ""})
+        await storage_report.run({"run_id": "part", "prefix": "traces/"})
+        return await storage_report.latest()
+
+    latest = asyncio.run(scenario())
+    assert latest is not None and latest["run_id"] == "whole" and latest["bytes"] == 9

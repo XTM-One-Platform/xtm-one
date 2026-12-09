@@ -1633,6 +1633,15 @@ class IdentifierIndex:
         return (kind, found) if found else ("", [])
 
 
+def owner_value(fields: Any) -> Any:
+    """The SQL text of the ``owner`` field's value in an asset's ``fields`` (``NULL`` when absent, #4152).
+
+    ``fields->'owner'->>'value'``: a field stored as a ``FieldValue.as_dict`` object reads its value; a
+    bare scalar or a missing entry reads ``NULL``, as the Python read of the whole object answered.
+    """
+    return fields["owner"]["value"].astext
+
+
 async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> IdentifierIndex:
     """The merged inventory of *organization_id* by identifier, for :meth:`IdentifierIndex.match` (#4233)."""
     out = IdentifierIndex()
@@ -1657,14 +1666,16 @@ async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> Iden
         for key in _hostname_fqdns(identifiers):
             out.held.setdefault(("fqdn", key), set()).add(asset_id)
     asset = OrganizationAsset
-    for asset_id, name, name_key, fields in (
+    # The owner alone is read out of ``fields`` (#4152): the whole JSONB of every asset was decoded on the
+    # event loop for one value, a 2.5 to 3.3 s web loop stall beside the product reads on ctem.one.
+    for asset_id, name, name_key, owner in (
         await db.execute(
-            select(asset.id, asset.name, asset.name_key, asset.fields).where(asset.organization_id == organization_id)
+            select(asset.id, asset.name, asset.name_key, owner_value(asset.fields)).where(
+                asset.organization_id == organization_id
+            )
         )
     ).all():
         out.by_name.setdefault(name_key, set()).add(asset_id)
-        entry = (fields or {}).get("owner")
-        owner = entry.get("value") if isinstance(entry, Mapping) else None
         out.assets[asset_id] = InventoryIdentity(
             id=asset_id,
             name=str(name or ""),

@@ -48,6 +48,7 @@ from app.services.tracing.payload_offload import (
     delete_object_names,
     delete_trace_objects,
 )
+from app.services.tracing.trace_archive import ArchiveConfig, ArchivedTrace, archive_batch
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +315,38 @@ async def _traces_needing_object_sweep(db: AsyncSession, trace_ids: list) -> lis
         return []
 
 
-async def purge_expired_traces(db: AsyncSession, retention_days: int) -> int:
+# Traces per archive part: each is read with every span's inline payloads and
+# gzipped in memory, so a full 1,000-trace purge batch is too much at once.
+_ARCHIVE_PAGE_SIZE = 100
+
+
+async def _archive_rows(db: AsyncSession, trace_ids: list) -> list[ArchivedTrace]:
+    """The batch's trace, span and score rows, every column as stored."""
+
+    async def _rows(sql: str) -> list[dict[str, Any]]:
+        return [dict(row) for row in (await db.execute(text(sql), {"ids": trace_ids})).mappings().all()]
+
+    traces = {str(row["id"]): ArchivedTrace(trace=row) for row in await _rows("SELECT * FROM llm_traces WHERE id = ANY(:ids)")}
+    for row in await _rows("SELECT * FROM llm_spans WHERE trace_id = ANY(:ids) ORDER BY position, started_at"):
+        traces[str(row["trace_id"])].spans.append(row)
+    for row in await _rows("SELECT * FROM llm_scores WHERE trace_id = ANY(:ids) ORDER BY created_at"):
+        traces[str(row["trace_id"])].scores.append(row)
+    return list(traces.values())
+
+
+async def _archive_batch_ids(db: AsyncSession, trace_ids: list, archive: ArchiveConfig) -> None:
+    """Archive the traces a page at a time; raises on failure."""
+    for start in range(0, len(trace_ids), _ARCHIVE_PAGE_SIZE):
+        rows = await _archive_rows(db, trace_ids[start : start + _ARCHIVE_PAGE_SIZE])
+        # Rows are plain dicts: end the read before the uploads, which can take
+        # minutes and would otherwise hold back vacuum of the rows being freed.
+        await db.rollback()
+        await archive_batch(rows, archive)
+
+
+async def purge_expired_traces(
+    db: AsyncSession, retention_days: int, archive: ArchiveConfig | None = None
+) -> int:
     """Delete expired traces in batches and return the number of deleted rows.
 
     Never deletes a day whose aggregate is missing: the rollup is the only thing
@@ -380,6 +412,11 @@ async def purge_expired_traces(db: AsyncSession, retention_days: int) -> int:
             sweep_ids = (
                 await _traces_needing_object_sweep(db, batch_ids) if owns_objects else []
             )
+            if archive is not None and owns_objects:
+                # Before the DELETE, and raising: a batch whose archive failed
+                # keeps its rows and objects for the next cycle (FR-013). Under
+                # ClickHouse the archive is written by that purge instead.
+                await _archive_batch_ids(db, batch_ids, archive)
 
             result = await db.execute(
                 text("DELETE FROM llm_traces WHERE id = ANY(:ids)"),
@@ -578,10 +615,40 @@ def _ch_object_sweep_trace_ids_sql(before: str) -> str:
     )
 
 
+async def _archive_clickhouse_window(client: Any, before: str, archive: ArchiveConfig) -> None:
+    """Archive every trace started before *before*, a page at a time; raises on failure."""
+    # Ids and the cursor timestamp read back from ClickHouse go into the next
+    # queries, so each is parsed as a UUID or a datetime first; a ValueError
+    # stops the archive and, with it, the delete.
+    after = ""
+    while True:
+        traces = await client.query_json_rows(
+            f"SELECT * FROM llm_traces WHERE started_at < {before} {after} "  # noqa: S608
+            f"ORDER BY started_at, toString(id) LIMIT {_ARCHIVE_PAGE_SIZE}"
+        )
+        if not traces:
+            return
+        ids = ", ".join(f"'{uuid.UUID(str(row['id']))}'" for row in traces)
+        last = traces[-1]
+        last_id = uuid.UUID(str(last["id"]))
+        last_started = datetime.fromisoformat(str(last["started_at"])).strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+        batch = {str(row["id"]): ArchivedTrace(trace=dict(row)) for row in traces}
+        for table, key in (("llm_spans", "spans"), ("llm_scores", "scores")):
+            for row in await client.query_json_rows(
+                f"SELECT * FROM {table} WHERE toString(trace_id) IN ({ids})"  # noqa: S608
+            ):
+                getattr(batch[str(row["trace_id"])], key).append(dict(row))
+        await archive_batch(list(batch.values()), archive)
+        if len(traces) < _ARCHIVE_PAGE_SIZE:
+            return
+        after = f"AND (started_at, toString(id)) > (toDateTime64('{last_started}', 3, 'UTC'), '{last_id}')"
+
+
 async def purge_expired_clickhouse_traces(
     retention_days: int,
     *,
     client_factory: Callable[[], Any] | None = None,
+    archive: ArchiveConfig | None = None,
 ) -> int:
     """Delete expired ClickHouse traces and their offloaded payload objects.
 
@@ -647,6 +714,11 @@ async def purge_expired_clickhouse_traces(
             for row in await client.query_json_rows(_ch_object_sweep_trace_ids_sql(before))
             if row.get("trace_id")
         ]
+
+        if archive is not None:
+            # Before the mutation, and raising: on failure nothing is deleted
+            # and the next cycle retries the window (FR-013).
+            await _archive_clickhouse_window(client, before, archive)
 
         for table, time_column in _CH_OFFLOAD_TABLES:
             await client.execute(

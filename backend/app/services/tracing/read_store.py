@@ -1147,6 +1147,9 @@ class TraceReadStore(Protocol):
     async def get_trace_span(self, db: AsyncSession, **kwargs) -> LLMSpan:
         pass
 
+    async def get_generation_inputs(self, db: AsyncSession, **kwargs) -> dict[str, Any]:
+        pass
+
     async def get_spans_for_trace_ids(self, db: AsyncSession, **kwargs) -> dict[str, list[LLMSpan]]:
         pass
 
@@ -1599,6 +1602,24 @@ class PostgresTraceReadStore:
         if span is None:
             raise HTTPException(status_code=404, detail="Span not found for this trace")
         return span
+
+    async def get_generation_inputs(
+        self,
+        db: AsyncSession,
+        *,
+        user: User,
+        user_group_ids: list[str],
+        trace_id: uuid.UUID,
+    ) -> dict[str, Any]:
+        """The stored input of each model-call span of a visible trace, keyed by span id.
+
+        Only the two columns a prompt rebuild reads (#1535), not whole span rows.
+        """
+        trace = await self._get_visible_trace(db, user=user, user_group_ids=user_group_ids, trace_id=trace_id)
+        result = await db.execute(
+            select(LLMSpan.id, LLMSpan.input).where(LLMSpan.trace_id == trace.id, LLMSpan.type == "GENERATION")
+        )
+        return {str(span_id): stored for span_id, stored in result.all()}
 
     async def get_spans_for_trace_ids(
         self,
@@ -3288,6 +3309,40 @@ class ClickHouseTraceReadStore:
         if not rows:
             raise HTTPException(status_code=404, detail="Span not found for this trace")
         return self._span_from_row(rows[0])
+
+    async def table_sizes(self, tables: tuple[str, ...]) -> list[dict[str, Any]]:
+        """Rows and on-disk bytes of *tables* from their active parts (store size, #1535)."""
+        names = ", ".join(self._sql_quote(name) for name in tables)
+        rows = await self._query_clickhouse(
+            "SELECT table, sum(rows) AS rows, sum(bytes_on_disk) AS bytes FROM system.parts "
+            f"WHERE active AND database = currentDatabase() AND table IN ({names}) GROUP BY table"
+        )
+        found = {str(row.get("table")): row for row in rows}
+        return [
+            {
+                "store": "clickhouse",
+                "name": name,
+                "rows_estimate": int((found.get(name) or {}).get("rows") or 0),
+                "bytes": int((found.get(name) or {}).get("bytes") or 0),
+            }
+            for name in tables
+        ]
+
+    async def get_generation_inputs(
+        self,
+        db: AsyncSession,
+        *,
+        user: User,
+        user_group_ids: list[str],
+        trace_id: uuid.UUID,
+    ) -> dict[str, Any]:
+        """The stored input of each model-call span (see the Postgres counterpart)."""
+        trace = await self._get_visible_trace(db, user=user, user_group_ids=user_group_ids, trace_id=trace_id)
+        rows = await self._query_clickhouse(
+            "SELECT toString(id) AS id, input FROM llm_spans "
+            f"WHERE toString(trace_id) = {self._sql_quote(str(trace.id))} AND type = 'GENERATION'"
+        )
+        return {str(row.get("id")): self._maybe_parse_json(row.get("input")) for row in rows}
 
     async def get_spans_for_trace_ids(
         self,

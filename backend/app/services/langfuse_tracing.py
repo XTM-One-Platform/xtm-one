@@ -689,12 +689,81 @@ def _record_tool_schemas(parent_ctx: dict | None, tools: list | None) -> None:
 
 
 def _input_with_tool_schemas(ctx: dict) -> Any:
-    """The trace's input, with the tool schemas the run recorded, if any."""
+    """The trace's input, with the tool schemas and prompt registry the run recorded, if any."""
     local_input = ctx.get("local_input")
     schemas = ctx.get(_LOCAL_TOOL_SCHEMAS)
-    if not schemas:
+    registry = ctx.get(_LOCAL_PROMPT_REGISTRY)
+    if not schemas and not registry:
         return local_input
-    return {**(local_input if isinstance(local_input, dict) else {}), TOOL_SCHEMAS_KEY: list(schemas.values())}
+    merged = dict(local_input if isinstance(local_input, dict) else {})
+    if schemas:
+        merged[TOOL_SCHEMAS_KEY] = list(schemas.values())
+    if registry:
+        from app.services.tracing.prompt_chain import REGISTRY_KEY
+
+        merged[REGISTRY_KEY] = dict(registry)
+    return merged
+
+
+#: Root-ctx keys of the format-2 generation inputs (``tracing/prompt_chain.py``):
+#: the system prompts and tool lists the trace's calls reference, and the last
+#: call of each chain.
+_LOCAL_PROMPT_REGISTRY = "local_prompt_registry"
+_LOCAL_PROMPT_CHAINS = "local_prompt_chains"
+#: Sentinel: no separate local input, store the observation's input payload.
+_NO_LOCAL_INPUT: Any = object()
+
+
+def _start_generation(
+    parent_ctx: dict | None,
+    *,
+    name: str,
+    input_payload: dict,
+    chain: str | None,
+    metadata: dict,
+    model: str | None,
+    log_label: str,
+    local_payload: dict | None = None,
+) -> dict | None:
+    """Open a generation whose durable input is format 2 (``prompt_chain``).
+
+    Langfuse receives *input_payload* as before; the local span stores
+    *local_payload* (default: the same payload) encoded against the trace's
+    prompt registry and, with a *chain*, against that chain's previous call.
+    Never raises: an encoding failure stores the payload as it is.
+    """
+    effective_parent = parent_ctx or get_current_trace_ctx()
+    root = _root_local_context(effective_parent)
+    span_id = uuid.uuid4()
+    local_input: Any = _NO_LOCAL_INPUT
+    if root is not None:
+        try:
+            # Lazy: the tracing package imports this module (local_sink).
+            from app.services.tracing import prompt_chain
+
+            local_input = prompt_chain.encode_generation_input(
+                _to_jsonable(local_payload if local_payload is not None else input_payload),
+                registry=root.setdefault(_LOCAL_PROMPT_REGISTRY, {}),
+                chains=root.setdefault(_LOCAL_PROMPT_CHAINS, {}),
+                chain=chain,
+                span_id=str(span_id),
+            )
+            _checkpoint_prompt_registry(root)
+        except Exception as exc:
+            logger.debug("%s: format-2 encoding failed: %s", log_label, format_exception_message(exc), exc_info=True)
+            local_input = _NO_LOCAL_INPUT
+    return _start_child_observation(
+        parent_ctx,
+        as_type="generation",
+        name=name,
+        span_type="GENERATION",
+        input_payload=input_payload,
+        metadata=metadata,
+        model=model,
+        log_label=log_label,
+        local_input=local_input,
+        local_span_id=span_id,
+    )
 
 
 def build_trace_input(
@@ -2138,6 +2207,22 @@ def _checkpoint_background_run_span(root_ctx: dict, span_record: dict[str, Any])
         logger.debug("Background run span not checkpointed: %s", format_exception_message(exc))
 
 
+def _checkpoint_prompt_registry(root_ctx: dict) -> None:
+    """Add a background turn's new prompt-registry entries to its checkpoint. Never raises.
+
+    A lost run's trace is rebuilt from the checkpoint, not from this ctx: without
+    the entries its format-2 spans could not be read (FR-003b).
+    """
+    try:
+        from app.services.tracing.background_run import current_span_recorder
+
+        recorder = current_span_recorder()
+        if recorder is not None and recorder.trace_id is not None and recorder.trace_id == root_ctx.get("local_trace_id"):
+            recorder.record_prompt_registry(root_ctx.get(_LOCAL_PROMPT_REGISTRY) or {})
+    except Exception as exc:
+        logger.debug("Background run prompt registry not checkpointed: %s", format_exception_message(exc))
+
+
 def _root_local_context(ctx: dict | None) -> dict | None:
     current = ctx
     while isinstance(current, dict):
@@ -2382,13 +2467,16 @@ def _build_local_span_context(
     model: str | None = None,
     tool_call_id: str | None = None,
     tool_arguments: Any = None,
+    local_input: Any = _NO_LOCAL_INPUT,
+    local_span_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     root_ctx = _root_local_context(parent_ctx)
     local_started_at = datetime.now(UTC)
-    local_input = _to_jsonable(input_payload)
+    if local_input is _NO_LOCAL_INPUT:
+        local_input = _to_jsonable(input_payload)
     local_metadata = _to_jsonable(metadata or {})
     ctx: dict[str, Any] = {
-        "local_span_id": uuid.uuid4(),
+        "local_span_id": local_span_id or uuid.uuid4(),
         "local_parent_span_id": (
             parent_ctx.get("local_span_id")
             if isinstance(parent_ctx, dict)
@@ -2798,7 +2886,9 @@ def _start_child_observation(
     ``end_generation`` consume.  Callers supply only what actually differs:
     the observation kind, its name, and its already-built input / metadata.
 
-    *input_payload* is what the durable local span stores verbatim; the copy
+    *input_payload* is what the durable local span stores, unless a
+    ``local_input`` in *local_kwargs* replaces it (a generation's format-2
+    delta, ``prompt_chain``); the copy
     handed to the Langfuse SDK is sanitized, and additionally bounded when
     *bound_export* is set (payloads that can carry whole tool arguments).
 
@@ -3108,16 +3198,17 @@ def start_llm_generation(
     if metadata:
         meta.update(metadata)
     _record_tool_schemas(parent_ctx, tools)
-    return _start_child_observation(
+    from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
+
+    return _start_generation(
         parent_ctx,
-        as_type="generation",
         name="llm_call",
-        span_type="GENERATION",
         input_payload=build_trace_input(
             messages=messages,
             system_prompt=system_prompt,
             tools=tools,
         ),
+        chain=AGENT_LOOP_CHAIN,
         metadata=meta,
         model=model,
         log_label="start_llm_generation",
@@ -3155,6 +3246,44 @@ def _elapsed_ms(started_at: Any, at: Any) -> float | None:
     return round(max(0.0, (at - started_at).total_seconds() * 1000.0), 1)
 
 
+def _start_loop_side_generation(
+    parent_iter_ctx: dict,
+    *,
+    name: str,
+    input_payload: dict,
+    messages: list | None,
+    extra: dict | None,
+    metadata: dict,
+    model: str | None,
+    log_label: str,
+) -> dict | None:
+    """A continuation or empty-response retry: Langfuse keeps its delta payload,
+    the durable span joins the agent loop's chain when *messages* is given."""
+    if messages is None:
+        return _start_child_observation(
+            parent_iter_ctx,
+            as_type="generation",
+            name=name,
+            span_type="GENERATION",
+            input_payload=input_payload,
+            metadata=metadata,
+            model=model,
+            log_label=log_label,
+        )
+    from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
+
+    return _start_generation(
+        parent_iter_ctx,
+        name=name,
+        input_payload=input_payload,
+        chain=AGENT_LOOP_CHAIN,
+        metadata=metadata,
+        model=model,
+        log_label=log_label,
+        local_payload=build_trace_input(messages=messages, extra=extra),
+    )
+
+
 def start_continuation_generation(
     parent_iter_ctx: dict | None,
     *,
@@ -3162,6 +3291,7 @@ def start_continuation_generation(
     model: str | None,
     delta_messages: list | None = None,
     prior_message_count: int | None = None,
+    messages: list | None = None,
     metadata: dict | None = None,
 ) -> dict | None:
     """Open a generation for a ``max_tokens`` continuation of a prior call.
@@ -3178,6 +3308,9 @@ def start_continuation_generation(
     the iteration generation, so duplicating it would inflate trace
     storage without adding debug value.
 
+    The durable span stores *messages* (the full list sent) on the agent
+    loop's chain instead, which keeps only what changed (``prompt_chain``).
+
     Closed via ``end_span`` exactly like other generations (output +
     usage on success, ``error=`` on failure).
 
@@ -3193,12 +3326,12 @@ def start_continuation_generation(
     meta: dict = {"observation_kind": CONTINUATION_OBSERVATION_KIND, "attempt": n}
     if metadata:
         meta.update(metadata)
-    return _start_child_observation(
+    return _start_loop_side_generation(
         parent_iter_ctx,
-        as_type="generation",
         name=f"attempt:continuation:{n}",
-        span_type="GENERATION",
         input_payload=input_payload,
+        messages=messages,
+        extra={"continuation_attempt": n},
         metadata=meta,
         model=model,
         log_label=f"start_continuation_generation (n={n})",
@@ -3211,6 +3344,7 @@ def start_empty_response_retry_generation(
     model: str | None,
     delta_messages: list | None = None,
     prior_message_count: int | None = None,
+    messages: list | None = None,
     metadata: dict | None = None,
 ) -> dict | None:
     """Open a generation for the one-shot rescue LLM call that fires
@@ -3224,7 +3358,8 @@ def start_empty_response_retry_generation(
 
     Input carries only the appended ``_EMPTY_RESPONSE_RETRY`` system
     message plus a ``prior_message_count`` marker, mirroring the
-    continuation generation contract.  Closed via ``end_span``.
+    continuation generation contract; the durable span stores *messages*
+    on the agent loop's chain, as a continuation does.  Closed via ``end_span``.
 
     Returns ``None`` when ``parent_iter_ctx`` is missing or has no
     span — safe to invoke unconditionally.
@@ -3237,12 +3372,12 @@ def start_empty_response_retry_generation(
     meta: dict = {"observation_kind": EMPTY_RESPONSE_RETRY_OBSERVATION_KIND}
     if metadata:
         meta.update(metadata)
-    return _start_child_observation(
+    return _start_loop_side_generation(
         parent_iter_ctx,
-        as_type="generation",
         name="attempt:empty_response_retry",
-        span_type="GENERATION",
         input_payload=input_payload,
+        messages=messages,
+        extra=None,
         metadata=meta,
         model=model,
         log_label="start_empty_response_retry_generation",
@@ -3278,12 +3413,11 @@ def start_activation_gate_generation(
     meta: dict = {"observation_kind": "activation_gate"}
     if metadata:
         meta.update(metadata)
-    return _start_child_observation(
+    return _start_generation(
         parent_ctx,
-        as_type="generation",
         name="activation-gate",
-        span_type="GENERATION",
         input_payload=build_trace_input(messages=messages, system_prompt=system_prompt),
+        chain=None,
         metadata=meta,
         model=model,
         log_label="start_activation_gate_generation",
@@ -3435,6 +3569,7 @@ def start_direct_generation(
     system_prompt: str | None = None,
     metadata: dict | None = None,
     name: str = "llm_call",
+    chain: str | None = None,
 ) -> dict | None:
     """Open a generation observation directly under the trace root.
 
@@ -3450,16 +3585,15 @@ def start_direct_generation(
     meta: dict = {"observation_kind": "direct_generation"}
     if metadata:
         meta.update(metadata)
-    return _start_child_observation(
+    return _start_generation(
         parent_ctx,
-        as_type="generation",
         name=name,
-        span_type="GENERATION",
         input_payload=build_trace_input(
             messages=messages,
             system_prompt=system_prompt,
             tools=tools,
         ),
+        chain=chain,
         metadata=meta,
         model=model,
         log_label="start_direct_generation",

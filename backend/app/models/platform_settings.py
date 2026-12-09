@@ -441,6 +441,21 @@ class PlatformSettings(Base):
     trace_retention_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=90, server_default="90"
     )
+    # Opt-in archive of expired traces to object storage before the purge
+    # deletes them (#1535, services/tracing/trace_archive.py).
+    trace_archive_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    trace_archive_prefix: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="trace-archive/", server_default="trace-archive/"
+    )
+    trace_archive_retention_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=365, server_default="365"
+    )
+    # Prefixes archived under before a change: still swept until they age out.
+    trace_archive_previous_prefixes: Mapped[list] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'::json")
+    )
     # Days an audit log entry is kept before the hourly purge deletes it
     # (services/audit_retention.py).
     audit_log_retention_days: Mapped[int] = mapped_column(
