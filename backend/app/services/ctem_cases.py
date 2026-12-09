@@ -725,6 +725,19 @@ def passing(validation: dict[str, Any] | None) -> bool:
     )
 
 
+#: The history note written when a scoping close ends a case's validation plan (#4466).
+VALIDATION_PLAN_ENDED = "validation plan ended: closed as not relevant (scoping), no re-test owed"
+
+
+def ends_validation_plan(validation_plan: bool, target: str, resolution_kind: str | None) -> bool:
+    """Whether a move to *target* with *resolution_kind* ends the case's validation plan (#4466, pure).
+
+    A ``resolved`` close as ``not_relevant`` says the case is out of scope: no re-test is owed, so the
+    plan ends with the close (a history note names it) and a later reopen starts without one.
+    """
+    return bool(validation_plan) and target == "resolved" and resolution_kind == NOT_RELEVANT
+
+
 def check_transition(
     *,
     current: str,
@@ -761,6 +774,9 @@ def check_transition(
     works is missing or stale: an agent resolves it only on a passing
     validation reference or an answered ``ctem.close_without_retest``, never
     on a declared control (#2937); ``not_relevant`` (scoping) stays open to it.
+    A ``resolved`` close with ``resolution_kind`` ``not_relevant`` is a scoping verdict, not a fix claim
+    (#4466): the validation-plan guard does not apply to it (evidence is still required); the plan ends
+    with the close (:func:`ends_validation_plan`).
     """
     if target not in CASE_STATES:
         raise CaseRuleError(f"unknown state {target!r}")
@@ -787,7 +803,8 @@ def check_transition(
         raise CaseRuleError("resolving a case needs evidence (a ticket, a change or a validation run)")
     proven = passing(latest_validation(validations))
     decided = actor_kind == "user" or close_without_retest_answered
-    if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided:
+    scoping = target == "resolved" and resolution_kind == NOT_RELEVANT
+    if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided and not scoping:
         raise CaseRuleError("this case has a validation plan: it closes only on a passing validation reference")
     if (
         target == "resolved"

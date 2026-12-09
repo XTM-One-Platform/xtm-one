@@ -88,9 +88,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     w = SimpleNamespace(cases=[], members={}, others={}, held=set(), proposed=[], cancelled=[], raises=set())
 
     async def _page(_db: Any, *, organization_id: Any, after: Any, size: int) -> Any:
-        live = sorted(
-            (c for c in w.cases if c.state in backfill.APPLY_STATES and not c.validation_plan), key=lambda c: c.id
-        )
+        live = sorted((c for c in w.cases if c.state in backfill.APPLY_STATES), key=lambda c: c.id)
         rest = [c for c in live if after is None or c.id > after]
         return len(live), rest[:size]
 
@@ -232,10 +230,57 @@ async def test_a_held_gate_gets_the_close_proposed_never_made(world: SimpleNames
 
 async def test_a_person_decided_case_is_never_read(world: SimpleNamespace) -> None:
     remediating = _add(world, _CVSS_LOW, state="remediating")
-    planned = _add(world, _CVSS_LOW, validation_plan=True)
     out = await _apply()
     assert out["cases_total"] == 0
-    assert remediating.state == "remediating" and planned.state == "waiting_decision"
+    assert remediating.state == "remediating"
+
+
+#: #4466: CVSS v4 below the floor (the newest version is read first).
+_CVSS_V4_63 = (
+    "watchlist",
+    "score_below_policy",
+    [{"rule": "cvss_min", "value": 6.3, "threshold": 7.0, "passed": False}],
+)
+_CVSS_V4_69 = (
+    "watchlist",
+    "score_below_policy",
+    [{"rule": "cvss_min", "value": 6.9, "threshold": 7.0, "passed": False}],
+)
+
+
+async def test_a_case_with_a_validation_plan_below_the_policy_closes_and_its_plan_ends(world: SimpleNamespace) -> None:
+    db = _Db()
+    planned = _add(world, _CVSS_V4_63, _CVSS_V4_69, validation_plan=True, validations=[{"result": "failed"}])
+    out = await backfill.apply(db, organization_id=ORG, user_id=None)  # type: ignore[arg-type]
+    assert out["re_decided"] == 1 and out["validation_plans_ended"] == 1
+    assert (planned.state, planned.resolution_kind, planned.validation_plan) == ("resolved", "not_relevant", False)
+    assert world.cancelled == [planned.id] and out["gates_cancelled"] == 1
+    notes = [r for r in db.added if getattr(r, "kind", None) == "note"]
+    assert (
+        len(notes) == 1
+        and "validation plan ended" in notes[0].reason
+        and "cvss_min=6.3 (threshold 7.0)" in notes[0].reason
+    )
+
+
+async def test_a_planned_case_with_one_member_at_the_floor_stays_open(world: SimpleNamespace) -> None:
+    kept = _add(
+        world,
+        _CVSS_V4_63,
+        ("case", "in_scope", [{"rule": "cvss_min", "value": 7.1, "passed": True}]),
+        validation_plan=True,
+    )
+    out = await _apply()
+    assert out["unchanged"] == 1 and out["validation_plans_ended"] == 0
+    assert kept.state == "waiting_decision" and kept.validation_plan is True and world.cancelled == []
+
+
+async def test_a_second_pass_over_a_planned_case_changes_nothing(world: SimpleNamespace) -> None:
+    _add(world, _CVSS_V4_63, validation_plan=True)
+    first = await _apply()
+    second = await _apply()
+    assert first["re_decided"] == 1
+    assert second["cases_total"] == 0 and second["re_decided"] == 0 and second["validation_plans_ended"] == 0
 
 
 async def test_a_case_that_raises_is_counted_and_the_pass_goes_on(world: SimpleNamespace) -> None:

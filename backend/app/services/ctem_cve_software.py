@@ -136,7 +136,12 @@ FIX_SOURCE_NONE = "none"
 _OCTI_VULN_SCORES = """
 query CtemGateCveScores($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
-    edges { node { name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev } }
+    edges {
+      node {
+        name x_opencti_cvss_v4_base_score x_opencti_cvss_base_score x_opencti_cvss_v2_base_score
+        x_opencti_epss_score x_opencti_cisa_kev
+      }
+    }
   }
 }
 """
@@ -151,9 +156,29 @@ def _number(value: Any) -> float | None:
         return None
 
 
+#: #4466: the OpenCTI CVSS base score fields, newest version first (v4, v3, v2).
+CVSS_FIELDS: tuple[str, ...] = (
+    "x_opencti_cvss_v4_base_score",
+    "x_opencti_cvss_base_score",
+    "x_opencti_cvss_v2_base_score",
+)
+
+
+def node_cvss(node: dict[str, Any]) -> float | None:
+    """#4466: a Vulnerability's CVSS base score, newest version first (v4 > v3 > v2); 0 is no score (pure)."""
+    for key in CVSS_FIELDS:
+        score = _number((node or {}).get(key))
+        if score is not None and 0 < score <= 10:
+            return score
+    return None
+
+
 def highest_scores(nodes: list[dict[str, Any]]) -> tuple[float | None, float | None, bool]:
-    """#2631: the highest CVSS and EPSS of *nodes*, and whether one is in CISA KEV (pure)."""
-    cvss = [v for n in nodes if (v := _number((n or {}).get("x_opencti_cvss_base_score"))) is not None]
+    """#2631: the highest CVSS and EPSS of *nodes*, and whether one is in CISA KEV (pure).
+
+    Each node's CVSS is its newest version (:func:`node_cvss`, #4466).
+    """
+    cvss = [v for n in nodes if (v := node_cvss(n)) is not None]
     epss = [v for n in nodes if (v := _number((n or {}).get("x_opencti_epss_score"))) is not None]
     kev = any((n or {}).get("x_opencti_cisa_kev") is True for n in nodes)
     return (max(cvss) if cvss else None, max(epss) if epss else None, kev)
