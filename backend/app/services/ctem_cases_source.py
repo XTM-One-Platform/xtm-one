@@ -462,14 +462,21 @@ _DECODED: dict[str, tuple[str, Any]] = {}
 _DECODED_MAX = 64
 
 
-def _new_generation() -> str:
-    return uuid.uuid4().hex
+def _payload_generation(payload: str) -> str:
+    """The ``:gen`` marker of *payload*: its content digest (pure, #4152).
+
+    A refresh that writes the same value again keeps the marker, so no worker decodes it again:
+    with a new marker per write, every 300 s refresh made each pod decode the unchanged stack and
+    OpenCTI read once more, 2.1 to 2.8 s of the stack step on a busy loop on ctem.one.
+    """
+    return hashlib.blake2b(payload.encode(), digest_size=16).hexdigest()
 
 
 async def _store_with_generation(client: Any, key: str, payload: str, ex: int) -> None:
-    """Write *payload* under *key* and a new ``:gen`` marker beside it (#4152), same expiry."""
+    """Write *payload* under *key* and its ``:gen`` marker beside it (#4152), same expiry."""
+    generation = await asyncio.to_thread(_payload_generation, payload)
     await client.set(key, payload, ex=ex)
-    await client.set(f"{key}:gen", _new_generation(), ex=ex)
+    await client.set(f"{key}:gen", generation, ex=ex)
 
 
 async def _decoded(client: Any, key: str, decode: Callable[[str], Any], what: str) -> Any | None:

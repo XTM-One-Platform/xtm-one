@@ -1335,7 +1335,9 @@ no longer computes the stack on a view build (4 to 15 s on ctem.one). The stack 
 viewer's cached OpenCTI read are written with a `:gen` marker beside the value (#4152): a worker
 keeps the decoded value (`_DECODED`, at most `_DECODED_MAX` keys) until the marker changes and
 decodes off the event loop, so a cached read no longer decodes 7,686 stack entries or 1,379
-issues on the loop at every view build (0.9 to 2.8 s on ctem.one). With none, the read waits
+issues on the loop at every view build (0.9 to 2.8 s on ctem.one). The marker is the value's
+content digest, so a refresh that writes an unchanged stack or read keeps it and no worker
+decodes it again (2.1 to 2.8 s stack steps after each 300 s refresh on ctem.one 45f4821). With none, the read waits
 `LIST_BUILD_WAIT_SECONDS` (2 s, #2139: a 503 held 10 s was no fail-fast answer) for that build, then answers 503 with
 `Retry-After` (`LIST_RETRY_AFTER_SECONDS`, 30 s): never a whole view build on
 the request (400 s on a large tenant). When another pod holds the build, the wait
