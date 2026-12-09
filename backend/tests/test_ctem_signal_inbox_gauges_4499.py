@@ -44,14 +44,14 @@ class _Table:
         sql = _sql(statement)
         self.statements.append(sql)
         chosen = self._chosen(sql)
-        if "min(" in sql and "count(" in sql:
+        if "GROUP BY" in sql or "ORDER BY" in sql:
+            return SimpleNamespace(all=list)
+        if "min(" in sql and "count(" in sql and "GROUP BY" not in sql:
             oldest = min((r[0] for r in chosen), default=None)
             return SimpleNamespace(one=lambda: (len(chosen), oldest))
         if "min(" in sql:
             oldest = min((r[0] for r in chosen), default=None)
             return SimpleNamespace(scalar_one_or_none=lambda: oldest)
-        if "GROUP BY" in sql or "ORDER BY" in sql:
-            return SimpleNamespace(all=list)
         return SimpleNamespace(scalar_one=lambda: len(chosen))
 
     async def __aenter__(self) -> _Table:
