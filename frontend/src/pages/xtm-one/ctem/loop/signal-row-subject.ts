@@ -32,10 +32,27 @@ export function signalPathColumnWidth(narrow: boolean, wide: boolean): number | 
 export const SIGNALS_NARROW_QUERY = "(max-width: 1131px)";
 export const SIGNALS_WIDE_QUERY = "(min-width: 1440px)";
 
+/** #4514: the words a source writes for "no product", as the backend's `is_placeholder_software` reads them. */
+const PLACEHOLDER_SOFTWARE_WORDS = new Set(["n/a", "na", "unknown", "unspecified", "none", "-", "*", "0", "0.0"]);
+
+/**
+ * Whether a software name names no product (#4514): every word, brackets removed, is a placeholder
+ * (`n/a n/a (n/a)`, `N/A`, `unknown`, an empty name). Signals stored before the fix still carry it.
+ */
+export function isPlaceholderSoftware(name: string): boolean {
+  return name
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w) => w.replace(/^[()[\]{},;]+|[()[\]{},;]+$/g, ""))
+    .every((w) => w === "" || PLACEHOLDER_SOFTWARE_WORDS.has(w));
+}
+
 /** The subject, then the product family an inside signal names: "CVE-X · dcs for windows". */
 export function signalSubjectText(s: Pick<CtemSignal, "subject" | "lens" | "evidence">): string {
   const name = s.subject.label || s.subject.ref;
   const software = s.evidence?.software;
-  const product = s.lens === "inside" && Array.isArray(software) ? String(software[0] ?? "").trim() : "";
+  const first = s.lens === "inside" && Array.isArray(software) ? String(software[0] ?? "").trim() : "";
+  const product = isPlaceholderSoftware(first) ? "" : first;
   return product && product.toLowerCase() !== name.toLowerCase() ? `${name} · ${product}` : name;
 }

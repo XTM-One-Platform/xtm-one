@@ -18,6 +18,10 @@ describe("a CVE's world and inside signals in the Signals list (#4439)", () => {
     expect(signalSubjectText({ subject: cve, lens: "inside", evidence: {} })).toBe("CVE-2026-1");
     expect(signalSubjectText({ subject: { ...cve, label: "" }, lens: "inside", evidence: { software: ["cve-2026-1"] } })).toBe("CVE-2026-1");
     expect(signalSubjectText({ subject: cve, lens: "world", evidence: { software: ["dcs for windows"] } })).toBe("CVE-2026-1");
+    // #4514: a placeholder product (stored before the fix) is no product.
+    expect(signalSubjectText({ subject: cve, lens: "inside", evidence: { software: ["n/a n/a (n/a)"] } })).toBe("CVE-2026-1");
+    expect(signalSubjectText({ subject: cve, lens: "inside", evidence: { software: ["N/A"] } })).toBe("CVE-2026-1");
+    expect(signalSubjectText({ subject: cve, lens: "inside", evidence: { software: ["unknown"] } })).toBe("CVE-2026-1");
   });
 
   it("reads each lens as a word, an unknown one as stored", () => {
