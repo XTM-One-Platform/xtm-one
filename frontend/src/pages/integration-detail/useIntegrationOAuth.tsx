@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useToast } from "@/components/ui/toast";
 import { useAuthorizeIntegration } from "@/hooks/api/useIntegrationApi";
 import { useFormatter } from "@/i18n";
+import { safeHttpUrl } from "@/lib/safe-url";
 import type { DeviceAuthorization } from "@/types";
 import { DeviceAuthorizationDialog } from "./DeviceAuthorizationDialog";
 
@@ -30,7 +31,11 @@ export function useIntegrationOAuth(): {
         if (data.device_authorization) {
           setDevice({ integrationId, flow: data.device_authorization });
         } else if (data.authorize_url) {
-          window.location.href = data.authorize_url;
+          // Followed only as the web address it must be: never a `javascript:`
+          // or `data:` value, whatever the response carries.
+          const url = safeHttpUrl(data.authorize_url);
+          if (url) window.location.assign(url);
+          else toast({ title: t_i18n("OAuth failed"), description: t_i18n("Could not start authorization flow."), variant: "error" });
         }
       },
       onError: (err) => {
