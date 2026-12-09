@@ -3243,8 +3243,15 @@ async def held_decision(
     ``(status, completed_at)`` of that work item, else None. Such a decision is not filed
     again by ``sla_breached``, ``stalled`` or a later run until a new validation result, a new
     signal or member, or a reopen.
+
+    A cancel the platform asked for never holds: one it wrote itself (#4388), and the cancel of a
+    decision the executor re-scope flagged (``payload.agent_not_in_use``, #4391), which the platform
+    asks the loop to cancel and file again with executor options (#4435).
     """
+    from sqlalchemy import or_
+
     from app.models.work_item import WorkItem
+    from app.services.ctem_decision_executor import FLAG_KEY
     from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     row = (
@@ -3256,6 +3263,8 @@ async def held_decision(
                 WorkItem.completed_at.is_not(None),
                 # A cancel the platform wrote (#4388) is never a person's.
                 WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
+                # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
+                or_(WorkItem.status == "done", WorkItem.payload[FLAG_KEY].as_string().is_(None)),
             )
             .order_by(WorkItem.completed_at.desc())
             .limit(1)
