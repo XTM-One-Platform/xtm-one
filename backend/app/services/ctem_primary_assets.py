@@ -639,8 +639,26 @@ def tail_refs(software: Iterable[str]) -> frozenset[str]:
     ``Gateway`` beside ``Panabit Smart Application Gateway`` is the generic last word OpenCTI keeps as
     a second Software name: it reaches nothing on its own (``JetBrains Gateway``, a ``Gateway`` app).
     """
+    # #4409 sixth reopen: linear, never a pair scan: a CVE OpenCTI relates to a thousand Software read
+    # 2 million pairs per resolve (seconds), and the prefetch resolves a row up to three times.
     refs = [str(r) for r in software if str(r or "").strip()]
-    return frozenset(ref for ref in refs if any(other != ref and tail_word_only(ref, other) for other in refs))
+    words_of: dict[str, str] = {}
+    for ref in refs:
+        word = _TOKEN.findall(_needle(ref))
+        if len(word) == 1 and word[0] in GENERIC_PRODUCT_WORDS:
+            words_of[ref] = word[0]
+    if not words_of:
+        return frozenset()
+    closers: dict[str, set[str]] = {}
+    for other in dict.fromkeys(refs):
+        text = other.strip()
+        if text.lower().startswith("cpe:"):
+            text = _haystack(text)
+        words = [w for w in _name_words(text)[0] if not w.isdigit()]
+        if len(words) >= 2 and words[0] != words[-1]:
+            closers.setdefault(words[-1], set()).add(other)
+    # The same answer as a scan of every pair with :func:`tail_word_only`: another reference closes it.
+    return frozenset(ref for ref, word in words_of.items() if closers.get(word, set()) - {ref})
 
 
 def product_matches(product: str, ref: str, *, family_exact: bool = True, ref_exact: bool = True) -> bool:
@@ -838,6 +856,23 @@ class ProductIndex:
                 self._untokened.append(i)
             for token in set(_TOKEN.findall(_haystack(value))):
                 self._by_token.setdefault(token, []).append(i)
+
+    def sharing(self, text: Any) -> list[str]:
+        """#4409 sixth reopen: the values sharing a word with *text*, the untokened ones and the generic CPEs.
+
+        In insertion order. Every whole-word match of *text* against a value, in either direction, keeps
+        a word of each a word of the other, so a scan of these answers as a scan of every value would
+        (a generic *text* CPE, matched by its vendor, answers every value).
+        """
+        text = str(text or "")
+        if not text.strip():
+            return []
+        if _generic_cpe(text) is not None:
+            return list(self.values)
+        found = set(self._untokened)
+        for token in set(_TOKEN.findall(_haystack(text))) | set(_TOKEN.findall(_needle(text))):
+            found.update(self._by_token.get(token, ()))
+        return [self.values[i] for i in sorted(found)]
 
     def matching(self, ref: Any) -> list[str]:
         """The values matching *ref* in either direction, in insertion order."""
@@ -1219,9 +1254,19 @@ def generic_refs(software: list[str]) -> frozenset[str]:
     CVE record repeats, not an affected product, so a match through it alone is never version-verified.
     """
     refs = [str(r) for r in software if str(r or "").strip()]
-    return frozenset(
-        ref for ref in refs if any(_needle(other) != _needle(ref) and product_matches(ref, other) for other in refs)
-    )
+    if len(refs) < 2:
+        return frozenset()
+    # #4409 sixth reopen: only the references sharing a word with *ref* are read (ProductIndex), never every
+    # pair: a CVE with a thousand Software names cost a million product matches per resolve.
+    index = ProductIndex(refs)
+    out: set[str] = set()
+    for ref in dict.fromkeys(refs):
+        needle = _needle(ref)
+        for other in index.sharing(ref):
+            if _needle(other) != needle and product_matches(ref, other):
+                out.add(ref)
+                break
+    return frozenset(out)
 
 
 def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> bool:

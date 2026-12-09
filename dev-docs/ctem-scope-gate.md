@@ -331,6 +331,14 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    got) and the slowest row's seconds, `slowest_row` and
    `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
    `decide`, `inventory`).
+   #4409 sixth reopen: with the bulk read answering in about a second, the
+   prefetch still held its whole window on one row: a CVE that OpenCTI relates
+   to hundreds of Software names made each `gate.resolve` scan every pair of
+   references (`tail_refs`, `generic_refs`), every profile software row against
+   every reference and every repository asset against every reference, seconds
+   per resolve, and the prefetch resolves a row up to three times. Those scans
+   now read only the references sharing a word with the row
+   (`ProductIndex.sharing`) or the repository token, with the same answers.
    `recheck_lookup_failed` decides its rows
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the
