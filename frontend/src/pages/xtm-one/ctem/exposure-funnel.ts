@@ -22,19 +22,55 @@
  * the same way, so the rows of each stage add up to its total.
  */
 import { CTEM_OPEN_CASE_STATES } from "@/hooks/api/useCtemCasesApi";
-import type { CtemSignalCountRow } from "@/hooks/api/useCtemSignalsApi";
+import { CTEM_SIGNAL_STAGE_VIEWS, type CtemSignalCountRow, type CtemSignalListFilter } from "@/hooks/api/useCtemSignalsApi";
+
+import { casesListHref } from "./cases-due";
+import { signalsHref } from "./loop/signals-route";
 
 export type ExposureFunnelStageKey = "signals" | "in_scope" | "validated" | "in_case";
 
 const EXPOSURE_FUNNEL_STAGES: readonly ExposureFunnelStageKey[] = ["signals", "in_scope", "validated", "in_case"];
 
-/** The signal states each stage holds (the counted state: `case_closed` apart from `case_opened`). */
+/**
+ * The signal states each stage holds (the counted state: `case_closed` apart from `case_opened`). In scope and
+ * Validated are the Signals list's stage views, so a stage counts and opens one definition (#4492 retest).
+ */
 export const STAGE_STATES: Record<ExposureFunnelStageKey, readonly string[] | null> = {
   signals: null,
-  in_scope: ["to_validate", "watchlist", "confirmed", "case_opened", "case_closed"],
-  validated: ["confirmed", "case_opened", "case_closed"],
+  in_scope: CTEM_SIGNAL_STAGE_VIEWS.in_scope,
+  validated: CTEM_SIGNAL_STAGE_VIEWS.validated,
   in_case: ["case_opened"],
 };
+
+/**
+ * The Signals list filter each stage opens (#4492, retest FAIL of #4501): its exact states, so the list
+ * holds the rows the figure counts. `null`: every signal.
+ */
+export const STAGE_LIST_FILTER: Record<ExposureFunnelStageKey, CtemSignalListFilter | null> = {
+  signals: null,
+  in_scope: "in_scope",
+  validated: "validated",
+  in_case: "case_opened",
+};
+
+/** The list each stage figure opens: the Signals tab on {@link STAGE_LIST_FILTER}, so its total equals the figure. */
+export const STAGE_HREF: Record<ExposureFunnelStageKey, string> = {
+  signals: signalsHref(),
+  in_scope: signalsHref({ state: STAGE_LIST_FILTER.in_scope }),
+  validated: signalsHref({ state: STAGE_LIST_FILTER.validated }),
+  in_case: signalsHref({ state: STAGE_LIST_FILTER.in_case }),
+};
+
+/**
+ * The branch links (#4492): open cases, waiting for a decision, and in work, the open cases not waiting
+ * (`in_work`, the same split as {@link caseBranch}), never the whole Cases list.
+ */
+export const BRANCH_HREF = {
+  open: "/ctem/cases",
+  waiting: casesListHref({ state: "waiting_decision" }),
+  inWork: casesListHref({ state: "in_work" }),
+  resolved: casesListHref({ state: "resolved" }),
+} as const;
 
 /** How the first band is split: the dimension of `GET /ctem-signals/counts`. */
 export type ExposureFunnelBreakdown = "source" | "lens" | "trigger_path";
@@ -195,6 +231,18 @@ export function exposureFlowLayout(model: ExposureFunnelModel, width: number): E
     steps.push({ key: stage.key, x, height, kept, entered, strand, labelY, labelX });
   });
   return { width, pitch, steps };
+}
+
+/**
+ * The left edge of a drop label `labelWidth` px wide (measured), so it ends inside the flow box: at its
+ * strand's end when it fits, else moved left until its right edge meets the flow's right edge, never past
+ * the flow's left edge (#4492, retest FAIL of #4501: at 1080 the last label ran 31 px past the flow and
+ * over the branch's "In work" link). Each label sits on its own staircase row, so a label moved left
+ * never meets another one; a label wider than the whole flow is ellipsized by the card.
+ */
+export function dropLabelLeft(step: Pick<ExposureFlowStep, "labelX">, labelWidth: number, width: number): number {
+  if (!(labelWidth > 0) || step.labelX + labelWidth <= width) return step.labelX;
+  return Math.max(width - labelWidth, 0);
 }
 
 const px = (value: number) => value.toFixed(1);

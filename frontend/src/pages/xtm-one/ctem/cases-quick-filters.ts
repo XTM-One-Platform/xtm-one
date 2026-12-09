@@ -13,7 +13,13 @@ import { caseDueFlags } from "./cases-due";
 /** The scopes a chip sets; a link may also name one status (`?state=remediating`). */
 export const CASE_SCOPES = ["open", "waiting_decision", "closed", "all"] as const;
 export type CaseScopeChip = (typeof CASE_SCOPES)[number];
-export type CaseScope = CaseScopeChip | CtemCaseState;
+/**
+ * A scope a link names that no chip draws (#4492): `in_work`, the open cases not waiting for a
+ * decision, the "In work" figure of the home exposure funnel (`caseBranch` in exposure-funnel.ts).
+ */
+export const CASE_LINK_SCOPES = ["in_work"] as const;
+export type CaseLinkScope = (typeof CASE_LINK_SCOPES)[number];
+export type CaseScope = CaseScopeChip | CaseLinkScope | CtemCaseState;
 
 /** The toggles, combinable with the scope and with each other. */
 export const CASE_TOGGLES = ["mine", "unassigned", "overdue", "critical_high"] as const;
@@ -66,6 +72,7 @@ const LEGACY_SCOPES: ReadonlySet<string> = new Set(["needs_attention", "in_progr
 export function readCaseScope(param: string | null): CaseScope {
   if (!param || LEGACY_SCOPES.has(param)) return "open";
   if ((CASE_SCOPES as readonly string[]).includes(param)) return param as CaseScopeChip;
+  if ((CASE_LINK_SCOPES as readonly string[]).includes(param)) return param as CaseLinkScope;
   if ((CTEM_CASE_STATES as readonly string[]).includes(param)) return param as CtemCaseState;
   return "open";
 }
@@ -102,6 +109,7 @@ export function migrateLegacyCaseToggles(params: URLSearchParams): URLSearchPara
 function inCaseScope(scope: CaseScope, c: Pick<CtemCaseSummary, "state">): boolean {
   if (scope === "all") return true;
   if (scope === "open") return isOpenCaseState(c.state);
+  if (scope === "in_work") return isOpenCaseState(c.state) && c.state !== "waiting_decision";
   if (scope === "closed") return c.state === "resolved" || c.state === "accepted_risk";
   return c.state === scope;
 }

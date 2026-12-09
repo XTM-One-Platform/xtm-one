@@ -40,8 +40,10 @@ import { useCompactToolbar, useMediaQuery } from "@/hooks/useCompactToolbar";
 import { Tip } from "@/components/ui/tooltip";
 import {
   CTEM_SIGNAL_FILTER_STATES,
+  isSignalStageView,
   readEverySignal,
   signalCountsTotal,
+  signalFilterMembers,
   signalShownState,
   useAddCtemSignalsToInventory,
   useCtemSignalPage,
@@ -53,6 +55,7 @@ import {
   type CtemSignalFilterState,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -154,8 +157,11 @@ function SignalSourcesPage() {
  */
 const BULK_BUTTON_TYPE = "px-2 font-content-compact text-content-compact leading-content-compact tracking-content-compact font-medium";
 
+/** The home funnel stage a Signals link may name (#4492). @i18n-keys */
+const STAGE_VIEW_LABEL = { in_scope: "In scope", validated: "Validated" } as const;
+
 function SignalsTab() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const [params, setParams] = useSearchParams();
   const view = readSignalsView(params);
   const { data: pathData } = useCtemSignalPaths();
@@ -166,6 +172,7 @@ function SignalsTab() {
   const table = readTableState(params, SIGNALS_TABLE_URL_KEY, { sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) });
   const pageQuery = {
     state: view.state,
+    recordedSince: view.recordedSince,
     triggerPaths: table.filters.path ?? [],
     sources: table.filters.source ?? [],
     q: table.search,
@@ -197,11 +204,13 @@ function SignalsTab() {
   // Under that scope the server's total is every signal "select all" reaches (the state and one path).
   const stateTotal = view.state && data && scope ? data.total : 0;
   // A signal of a case (open or closed, #4241) is never triaged, so the case_closed view offers no "select all".
-  const matchingFilter = view.state && view.state !== "case_closed" && scope ? { state: view.state, ...scope } : null;
+  // A funnel stage view or a recorded-since window (#4492) is no triage filter either: the selection stays by row.
+  const triageState = view.state && view.state !== "case_closed" && !isSignalStageView(view.state) && !view.recordedSince ? view.state : null;
+  const matchingFilter = triageState && scope ? { state: triageState, ...scope } : null;
   useEffect(() => {
     setSelected([]);
     setAllMatching(false);
-  }, [view.state, scopeKey]);
+  }, [view.state, view.recordedSince, scopeKey]);
   const selectedRows = signals.filter((s) => selected.includes(s.id));
   const anyDismissed = selectedRows.some((s) => s.decision?.reason_code === "dismissed_by_user");
   const anyOpen = allMatching ? view.state !== "discarded" : selectedRows.some((s) => s.decision?.reason_code !== "dismissed_by_user");
@@ -430,7 +439,8 @@ function SignalsTab() {
         selection="radio"
         overflow="menu"
         ariaLabel={t_i18n("Filter by state")}
-        value={view.state ?? "all"}
+        // A funnel stage view (#4492) is several states at once: no single tab is selected, the line below names it.
+        value={isSignalStageView(view.state) ? ("" as StateFilter) : (view.state ?? "all")}
         onChange={(next) => setParam(SIGNALS_PARAMS.state, next === "all" ? null : next)}
         options={[
           { key: "all", label: "All", count: all, countPending: all === undefined },
@@ -445,6 +455,31 @@ function SignalsTab() {
       {/* The trace opens in the side sheet, out of the page flow: the table stays the page's last
           block, keeps its fit-to-viewport scroller and the open row in view, and the page never
           scrolls (UX r2 B1 on #1272; an inline card above the table dropped it out of its fit mode). */}
+      {/* #4492: a home figure opens the rows it counts; the view it names is said here and cleared in one click. */}
+      {(isSignalStageView(view.state) || view.recordedSince) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 content-compact text-default-secondary" data-testid="ctem-signals-funnel-view">
+          {isSignalStageView(view.state) && <span>{t_i18n("Exposure funnel stage: {stage}", { stage: t_i18n(STAGE_VIEW_LABEL[view.state]) })}</span>}
+          {view.recordedSince && (
+            <span>{t_i18n("Recorded since {time}", { time: intl.formatDate(new Date(view.recordedSince), { dateStyle: "medium", timeStyle: "short" }) })}</span>
+          )}
+          <FilterClearButton
+            data-testid="ctem-signals-funnel-view-clear"
+            onClick={() =>
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  if (isSignalStageView(next.get(SIGNALS_PARAMS.state))) next.delete(SIGNALS_PARAMS.state);
+                  next.delete(SIGNALS_PARAMS.recordedSince);
+                  return next;
+                },
+                { replace: true },
+              )
+            }
+          >
+            {t_i18n("Clear")}
+          </FilterClearButton>
+        </div>
+      )}
       <LoopTraceSheet signalId={view.signal} onClose={() => setParam(SIGNALS_PARAMS.signal, null)} />
       <DataTable
         rows={signals}
@@ -457,7 +492,7 @@ function SignalsTab() {
         defaultPageSize={PAGE_SIZE}
         rowLines={2}
         server={{ total: data?.total ?? 0 }}
-        totalAll={view.state ? counts?.[view.state] : all}
+        totalAll={view.state ? (counts ? signalFilterMembers(view.state).reduce((sum, s) => sum + (counts[s] ?? 0), 0) : undefined) : all}
         searchPlaceholder={t_i18n("Search signal, type or source")}
         filtersInPill
         // Each option with its icon (the Sources view's) and how many signals it keeps under the

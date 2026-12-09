@@ -7,7 +7,7 @@
  * URL (`state`, `path`, the table's `s_` keys) and so does the open loop trace (`signal`),
  * so every view is a link.
  */
-import { CTEM_SIGNAL_FILTER_STATES, type CtemSignalFilterState } from "@/hooks/api/useCtemSignalsApi";
+import { CTEM_SIGNAL_FILTER_STATES, isSignalStageView, type CtemSignalListFilter } from "@/hooks/api/useCtemSignalsApi";
 
 export const SIGNALS_PATH = "/ctem/signals";
 export const SIGNAL_SOURCES_PATH = "/ctem/signals/sources";
@@ -17,7 +17,12 @@ export const SIGNAL_SOURCES_PATH = "/ctem/signals/sources";
 export const SIGNALS_TABLE_URL_KEY = "s_";
 
 /** The query parameters of the Signals tab: the trigger path is the table's own filter, read by the server too. */
-export const SIGNALS_PARAMS = { state: "state", path: `${SIGNALS_TABLE_URL_KEY}f_path`, signal: "signal" } as const;
+export const SIGNALS_PARAMS = {
+  state: "state",
+  path: `${SIGNALS_TABLE_URL_KEY}f_path`,
+  signal: "signal",
+  recordedSince: "recorded_since",
+} as const;
 
 /**
  * What "select all" may send beside the state (#1505, review on #1521): the server filters by
@@ -35,11 +40,16 @@ export function selectAllScope(params: URLSearchParams): { trigger_path?: string
 }
 
 export interface SignalsView {
-  /** A stored state, or `case_closed`: the signals of a closed case (#4241). */
-  state?: CtemSignalFilterState | null;
+  /**
+   * A stored state, `case_closed` (the signals of a closed case, #4241), or a stage view of the home
+   * exposure funnel (`in_scope`, `validated`: several states at once, #4492).
+   */
+  state?: CtemSignalListFilter | null;
   path?: string | null;
   /** The signal whose loop trace is open. */
   signal?: string | null;
+  /** Only the signals created at or after it (ISO): the window of the 72 h number tile (#4492). */
+  recordedSince?: string | null;
 }
 
 /** The link to the Signals tab on these filters. */
@@ -48,18 +58,22 @@ export function signalsHref(view: SignalsView = {}): string {
   if (view.state) params.set(SIGNALS_PARAMS.state, view.state);
   if (view.path) params.set(SIGNALS_PARAMS.path, view.path);
   if (view.signal) params.set(SIGNALS_PARAMS.signal, view.signal);
+  if (view.recordedSince) params.set(SIGNALS_PARAMS.recordedSince, view.recordedSince);
   const query = params.toString();
   return query ? `${SIGNALS_PATH}?${query}` : SIGNALS_PATH;
 }
 
-/** The view a Signals tab URL names; an unknown state reads as every state. */
+/** The view a Signals tab URL names; an unknown state reads as every state, an unreadable time as none. */
 export function readSignalsView(params: URLSearchParams): Required<SignalsView> {
   const rawState = params.get(SIGNALS_PARAMS.state);
-  const state = CTEM_SIGNAL_FILTER_STATES.find((s) => s === rawState) ?? null;
+  const state = isSignalStageView(rawState) ? rawState : (CTEM_SIGNAL_FILTER_STATES.find((s) => s === rawState) ?? null);
+  const rawSince = params.get(SIGNALS_PARAMS.recordedSince);
+  const recordedSince = rawSince && !Number.isNaN(Date.parse(rawSince)) ? rawSince : null;
   return {
     state,
     path: params.get(SIGNALS_PARAMS.path) || null,
     signal: params.get(SIGNALS_PARAMS.signal) || null,
+    recordedSince,
   };
 }
 

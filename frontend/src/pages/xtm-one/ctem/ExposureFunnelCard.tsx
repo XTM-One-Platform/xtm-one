@@ -24,17 +24,19 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 
-import { casesListHref } from "./cases-due";
 import {
   buildExposureFunnel,
   caseBranch,
+  dropLabelLeft,
   EXPOSURE_FLOW_HEIGHT,
   EXPOSURE_FUNNEL_BREAKDOWNS,
   exposureFlowLayout,
   exposureHairlinePath,
   exposureLinePath,
   exposureStrandPath,
+  BRANCH_HREF,
   OTHER_KEY,
+  STAGE_HREF,
   type ExposureFunnelBreakdown,
   type ExposureFunnelStageKey,
 } from "./exposure-funnel";
@@ -64,14 +66,6 @@ const BREAKDOWN_LABEL = {
 
 /** The lens names. @i18n-keys */
 const LENS_LABEL = { inside: "Inside", outside: "Outside", world: "World" } as const;
-
-/** The list each stage opens: the Signals tab on the state that best names it. */
-const STAGE_HREF: Record<ExposureFunnelStageKey, string> = {
-  signals: signalsHref(),
-  in_scope: signalsHref({ state: "to_validate" }),
-  validated: signalsHref({ state: "confirmed" }),
-  in_case: signalsHref({ state: "case_opened" }),
-};
 
 /** One fill per breakdown line, in order; the last one is the summed Other line. */
 const LINE_FILL = [
@@ -119,6 +113,13 @@ const FLOW_FALLBACK_WIDTH = 900;
 export function ExposureFunnelCard() {
   const { t_i18n, intl } = useFormatter();
   const flow = useFlowWidth();
+  // The measured width of each drop label (DOM scrollWidth, 13.aq), so the last one is kept inside the flow.
+  const [labelWidths, setLabelWidths] = useState<Partial<Record<ExposureFunnelStageKey, number>>>({});
+  const measureLabel = (key: ExposureFunnelStageKey) => (node: HTMLSpanElement | null) => {
+    if (!node) return;
+    const measured = node.scrollWidth;
+    setLabelWidths((prev) => (prev[key] === measured ? prev : { ...prev, [key]: measured }));
+  };
   const [breakdown, setBreakdown] = useState<ExposureFunnelBreakdown>("source");
   const counts = useCtemSignalCounts(["state", breakdown]);
   const { data: overview } = useCtemCasesOverview();
@@ -263,11 +264,15 @@ export function ExposureFunnelCard() {
               {model.stages.map((stage, index) => {
                 const step = layout.steps[index];
                 if (!step || step.labelY === null || stage.drop == null || stage.key === "signals") return null;
+                // Kept inside the flow box (#4492, retest FAIL of #4501): past the flow's right edge it moves
+                // left on its own row; only a label wider than the whole flow is ellipsized.
+                const left = dropLabelLeft(step, labelWidths[stage.key] ?? 0, layout.width);
                 return (
                   <span
                     key={stage.key}
-                    className="absolute flex h-5 items-center gap-1 whitespace-nowrap content-caption text-default-secondary"
-                    style={{ left: step.labelX, top: step.labelY - 10 }}
+                    ref={measureLabel(stage.key)}
+                    className="absolute flex h-5 items-center gap-1 overflow-hidden text-ellipsis whitespace-nowrap content-caption text-default-secondary"
+                    style={{ left, top: step.labelY - 10, maxWidth: layout.width }}
                     data-testid={`ctem-exposure-funnel-drop-${stage.key}`}
                   >
                     <span className="font-semibold tabular-nums text-default-primary">{n(stage.drop)}</span>
@@ -279,14 +284,14 @@ export function ExposureFunnelCard() {
 
             {/* The branch: open cases, waiting for a decision and in work; closed cases beside. */}
             <div className="flex w-52 shrink-0 flex-col justify-center gap-2" data-testid="ctem-exposure-funnel-branch">
-              <Link to={"/ctem/cases"} className={cn(LINK, "rounded-sm border border-accent/40 p-3")}>
+              <Link to={BRANCH_HREF.open} className={cn(LINK, "rounded-sm border border-accent/40 p-3")}>
                 <span className="block text-xl font-semibold tabular-nums" data-testid="ctem-exposure-funnel-open-cases">
                   {n(branch.open)}
                 </span>
                 <span className="content-compact text-default-secondary">{t_i18n("Open cases")}</span>
               </Link>
               <Link
-                to={casesListHref({ state: "waiting_decision" })}
+                to={BRANCH_HREF.waiting}
                 className={cn(LINK, "border-l-2 border-feedback-error-primary pl-3")}
                 data-testid="ctem-exposure-funnel-waiting"
               >
@@ -294,14 +299,14 @@ export function ExposureFunnelCard() {
                 <span className="content-compact text-default-secondary">{t_i18n("Waiting for decision")}</span>
               </Link>
               <Link
-                to={"/ctem/cases"}
+                to={BRANCH_HREF.inWork}
                 className={cn(LINK, "border-l-2 border-feedback-info-primary pl-3")}
                 data-testid="ctem-exposure-funnel-in-work"
               >
                 <span className="font-semibold tabular-nums">{n(branch.inWork)}</span>{" "}
                 <span className="content-compact text-default-secondary">{t_i18n("In work")}</span>
               </Link>
-              <Link to={casesListHref({ state: "resolved" })} className={cn(LINK, "content-caption text-accent")}>
+              <Link to={BRANCH_HREF.resolved} className={cn(LINK, "content-caption text-accent")}>
                 {t_i18n("{resolved} resolved, {watching} watching, {accepted} accepted risk", {
                   resolved: n(branch.resolved),
                   watching: n(branch.watching),

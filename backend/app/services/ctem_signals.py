@@ -715,6 +715,14 @@ CASE_CLOSED_COUNT = "case_closed"
 #: The states a list or a count filters on: the stored states, and :data:`CASE_CLOSED_COUNT` for the
 #: ``case_opened`` signals of a closed case, so the count a tab shows opens its own rows (UX r1 B1 on #4262).
 SIGNAL_FILTER_STATES: tuple[str, ...] = (*SIGNAL_STATES, CASE_CLOSED_COUNT)
+#: The stage views of the home exposure funnel (#4492): a list filter that keeps several counted states
+#: at once, so each stage figure opens exactly the rows it counts (frontend ``CTEM_SIGNAL_STAGE_VIEWS``).
+SIGNAL_STAGE_VIEWS: dict[str, tuple[str, ...]] = {
+    "in_scope": ("to_validate", "watchlist", "confirmed", "case_opened", CASE_CLOSED_COUNT),
+    "validated": ("confirmed", "case_opened", CASE_CLOSED_COUNT),
+}
+#: Every value the list's ``state`` filter takes: a counted state or a stage view (#4492).
+SIGNAL_LIST_FILTERS: tuple[str, ...] = (*SIGNAL_FILTER_STATES, *SIGNAL_STAGE_VIEWS)
 #: The ``case_state`` values :func:`count_signals` groups by (#4241): ``None`` for a signal in no case.
 CASE_STATE_OPEN = "open"
 CASE_STATE_CLOSED = "closed"
@@ -837,7 +845,12 @@ async def signal_case_progress(db: AsyncSession, signal: CtemSignal, *, admin: b
 
 
 def _state_condition(state: str) -> Any:
-    """SQL: the signals a state filter keeps; ``case_opened`` keeps those of an open case only (#4241)."""
+    """SQL: the signals a state filter keeps; ``case_opened`` keeps those of an open case only (#4241).
+
+    A stage view (:data:`SIGNAL_STAGE_VIEWS`, #4492) keeps any of its counted states.
+    """
+    if state in SIGNAL_STAGE_VIEWS:
+        return or_(*(_state_condition(member) for member in SIGNAL_STAGE_VIEWS[state]))
     if state == "case_opened":
         return and_(CtemSignal.state == "case_opened", _case_open_condition())
     if state == CASE_CLOSED_COUNT:
@@ -924,7 +937,11 @@ def _filtered(
     reason_code: str | None,
     cve: str | None,
     q: str | None,
+    recorded_since: datetime | None = None,
 ) -> Any:
+    if recorded_since is not None:
+        # The signals created at or after it (#4492): the 72 h number tile opens the rows it counts.
+        statement = statement.where(CtemSignal.created_at >= recorded_since)
     if cve and cve.strip():
         statement = statement.where(cve_condition(cve))
     if reason_code and reason_code.strip():
@@ -948,7 +965,7 @@ def _filtered(
 
 def _check_filters(state: str | None, trigger_paths: list[str], lens: str | None) -> None:
     for name, values, allowed in (
-        ("state", [state] if state is not None else [], SIGNAL_FILTER_STATES),
+        ("state", [state] if state is not None else [], SIGNAL_LIST_FILTERS),
         ("trigger_path", trigger_paths, TRIGGER_PATHS),
         ("lens", [lens] if lens is not None else [], LENSES),
     ):
@@ -975,6 +992,7 @@ async def list_signals(
     sort: str | None = None,
     direction: str | None = None,
     compact: bool = False,
+    recorded_since: datetime | None = None,
 ) -> tuple[list[Any], int, dict[str, int]]:
     """One page of signals, newest sighting first, the total and the counts by state.
 
@@ -987,6 +1005,8 @@ async def list_signals(
     (:func:`cve_condition`, #2880); ``q`` a search (:func:`search_condition`); ``sort`` one of
     :data:`SIGNAL_SORTS` and ``direction`` ``asc`` or ``desc`` (#3158). ``compact`` answers
     :func:`to_row_dict` shapes instead of rows, the decision record and the evidence never loaded.
+    ``state`` may name a stage view (:data:`SIGNAL_STAGE_VIEWS`); ``recorded_since`` keeps the
+    signals created at or after it (#4492).
     """
     paths = _values(trigger_path)
     _check_filters(state, paths, lens)
@@ -1000,6 +1020,7 @@ async def list_signals(
         reason_code=reason_code,
         cve=cve,
         q=q,
+        recorded_since=recorded_since,
     )
     # #4241: a case_opened signal of a closed case counts under case_closed, never as live work.
     counted_state = _counted_state_column()
@@ -1008,7 +1029,7 @@ async def list_signals(
     for value, number in (await db.execute(counted)).all():
         counts[value] = int(number)
     page = base.where(_state_condition(state)) if state else base
-    total = counts.get(state, 0) if state else sum(counts.values())
+    total = sum(counts.get(s, 0) for s in SIGNAL_STAGE_VIEWS.get(state, (state,))) if state else sum(counts.values())
     order = _sort_columns(sort, direction)
     page = page.order_by(*order).limit(max(1, min(int(limit), MAX_PAGE))).offset(max(0, int(offset)))
     if compact:
@@ -1144,6 +1165,7 @@ async def signal_facets(
     lens: str | None = None,
     case_id: uuid.UUID | None = None,
     since: datetime | None = None,
+    recorded_since: datetime | None = None,
 ) -> dict[str, dict[str, int]]:
     """The counts the Signals table's Filters panel draws, computed by the server (#3158).
 
@@ -1175,6 +1197,7 @@ async def signal_facets(
             reason_code=None,
             cve=None,
             q=q if with_table and with_search else None,
+            recorded_since=recorded_since,
         )
         if state and with_table:
             statement = statement.where(_state_condition(state))

@@ -23925,5 +23925,7 @@
   "No account is connected: authorize the integration with OAuth.": "No account is connected: authorize the integration with OAuth.",
   "Not connected: the integration's credentials are missing.": "Not connected: the integration's credentials are missing.",
   "Ask an administrator to authorize it.": "Ask an administrator to authorize it.",
-  "Ask its owner to authorize it.": "Ask its owner to authorize it."
+  "Ask its owner to authorize it.": "Ask its owner to authorize it.",
+  "Exposure funnel stage: {stage}": "Exposure funnel stage: {stage}",
+  "Recorded since {time}": "Recorded since {time}"
 }

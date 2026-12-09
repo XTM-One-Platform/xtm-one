@@ -11,8 +11,26 @@
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import type { CtemSignalCountRow } from "@/hooks/api/useCtemSignalsApi";
 
+import { signalsHref } from "./loop/signals-route";
+
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+
+/** The hourly buckets the 72 h tile sums: the current hour and the 71 before it. */
+const NEW_SIGNALS_HOURS = 72;
+
+/** The start (ISO) of the 72 h window {@link tileFigures} counts at `now`: the first hour bucket it sums. */
+export function newSignalsSince(now: number): string {
+  return new Date(Math.floor(now / HOUR_MS) * HOUR_MS - (NEW_SIGNALS_HOURS - 1) * HOUR_MS).toISOString();
+}
+
+/**
+ * The list the "New signals in scope (72 h)" tile opens (#4492, retest FAIL of #4501: it opened every
+ * to-validate signal): the in-scope stage view, created in the tile's own window, so its total is the figure.
+ */
+export function newSignalsHref(now: number): string {
+  return signalsHref({ state: "in_scope", recordedSince: newSignalsSince(now) });
+}
 
 export interface TileFigures {
   overdue: { total: number; byState: Partial<Record<string, number>> };
@@ -65,7 +83,7 @@ export function tileFigures({
     const ago = Math.round((currentHour - hour) / HOUR_MS);
     if (ago < 0) continue;
     const kept = row.state != null && inScope.includes(row.state);
-    if (ago < 72) {
+    if (ago < NEW_SIGNALS_HOURS) {
       received += row.count;
       if (kept) current += row.count;
     } else if (ago < 144 && kept) {
