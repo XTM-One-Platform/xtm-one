@@ -329,13 +329,40 @@ class FixResolver:
     def known(self) -> bool:
         return bool(self.generic or self.by_platform or self.lines or self.ranges)
 
+    @property
+    def target(self) -> str | None:
+        """The case's upgrade target over its vulnerable ranges (#4441): the highest fix, else ``None``.
+
+        A version on or above it is ``fixed``; a version outside every range but below it is
+        :data:`NOT_AFFECTED`, so a row never reads "Fixed or later" beside a fix the case does not target.
+        """
+        fixes = [str(r.get("fixed_version") or "") for r in self.ranges] + [self.generic or ""]
+        known = [f for f in fixes if fixed_versions.parse_version(f) is not None]
+        return max(known, key=lambda f: fixed_versions.parse_version(f) or ()) if known else None
+
     def matching_ranges(self, version: str) -> list[dict[str, Any]]:
         """The vulnerable ranges *version* falls in (#4360), ``[]`` when none or no range is kept."""
         return [r for r in self.ranges if fixed_versions.in_range(version, r.get("range"))]
 
     def range_fix(self, version: str) -> str | None:
-        """The smallest fix of the ranges *version* falls in (#4360), else ``None``."""
-        return fixed_versions.smallest_fix_above((r.get("fixed_version") for r in self.matching_ranges(version)), None)
+        """The smallest fix that takes *version* out of every vulnerable range (#4360, #4441), else ``None``.
+
+        A fix that another range still names vulnerable is no fix (12.0.1 under ``>= 10.10.1, <= 12.0.1``):
+        the row names the next one, so a row never names as its fix a version another row reads below it.
+        Without such a fix, the smallest fix of the ranges *version* falls in.
+        """
+        matching = self.matching_ranges(version)
+        if not matching:
+            return None
+        above = [
+            str(r.get("fixed_version") or "")
+            for r in self.ranges
+            if (fixed_versions.compare_versions(str(r.get("fixed_version") or ""), version) or 0) > 0
+        ]
+        clear = [f for f in above if not self.matching_ranges(f)]
+        return fixed_versions.smallest_fix_above(clear, None) or fixed_versions.smallest_fix_above(
+            (r.get("fixed_version") for r in matching), None
+        )
 
     def _past_a_range(self, version: str) -> bool:
         """Whether *version* is on or above the fix of a range whose lower bounds it meets: upgraded out of it."""
@@ -377,7 +404,10 @@ class FixResolver:
                 return "not_comparable", None
             if self.matching_ranges(version):
                 return "below_fixed", None
-            return ("fixed" if self._past_a_range(version) else NOT_AFFECTED), None
+            # #4441: "fixed" only on or above the case's target; outside every range below it is not affected.
+            target = self.target
+            on_target = target is not None and (fixed_versions.compare_versions(version, target) or 0) >= 0
+            return ("fixed" if on_target and self._past_a_range(version) else NOT_AFFECTED), None
         if self.lines:
             line_fix = self.line_fix(version)
             if line_fix is None:
@@ -587,8 +617,9 @@ def running_versions(
             for asset in entry["assets"]:
                 asset_seen.setdefault(asset, []).append((entry["version"], status, reason))
         ids = sorted(entry["assets"])
+        # #4441: a row outside every range names no fix of its own: the card states the target once.
         row_fix = (
-            (resolver.range_fix(entry["version"]) or resolver.passed_range_fix(entry["version"]))
+            resolver.range_fix(entry["version"])
             if resolver.ranges
             else resolver.line_fix(entry["version"])
             if resolver.lines
@@ -607,7 +638,7 @@ def running_versions(
                 **({"status": status} if status else {}),
                 **({"status_reason": reason} if reason else {}),
                 **({"fixed_version": row_fix} if row_fix else {}),
-                **_row_manifests(resolver.matching_ranges(entry["version"]) if resolver.ranges else ()),
+                **(_range_row_facts(resolver, entry["version"]) if resolver.ranges else {}),
             }
         )
     asset_status: dict[str, str] = {}
@@ -646,9 +677,11 @@ def running_versions(
         answer["fixed_lines"] = list(resolver.lines)
     if resolver.ranges:
         answer["fixed_ranges"] = [
-            {k: str(r[k]) for k in ("range", "fixed_version", "manifest_path", "scope") if r.get(k)}
+            {k: str(r[k]) for k in ("range", "fixed_version", "manifest_path", "scope", "advisory") if r.get(k)}
             for r in resolver.ranges
         ]
+        if resolver.target:
+            answer["upgrade_target"] = resolver.target
     if resolver.by_platform:
         answer["fixed_versions"] = {
             str(p): str(v).strip()
@@ -693,6 +726,26 @@ def running_versions(
     return answer
 
 
+def _range_row_facts(resolver: FixResolver, version: str) -> dict[str, list[Any]]:
+    """The manifests and advisories of one row of a package case (#4360, #4441).
+
+    A version inside ranges names their manifests and advisories. A version outside every range
+    still names where the dependency is declared: the manifests of the ranges it was upgraded out
+    of, else every manifest of the case's advisories (the inventory row carries no manifest of its
+    own); it names no advisory.
+    """
+    matching = resolver.matching_ranges(version)
+    if matching:
+        advisories = list(dict.fromkeys(str(r["advisory"]) for r in matching if r.get("advisory")))
+        return {**_row_manifests(matching), **({"advisories": advisories} if advisories else {})}
+    passed = [
+        r
+        for r in resolver.ranges
+        if fixed_versions.compare_versions(version, str(r.get("fixed_version") or "")) in (0, 1)
+    ]
+    return _row_manifests(passed) or _row_manifests(resolver.ranges)
+
+
 def _row_manifests(ranges: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, str]]]:
     """``{manifests: [{manifest_path, scope}]}`` of the vulnerable ranges a version falls in (#4360), ``{}`` when none."""
     seen: list[dict[str, str]] = []
@@ -729,6 +782,10 @@ def signal_fix_ranges(evidences: Iterable[Mapping[str, Any]]) -> list[dict[str, 
             value = str(evidence.get(key) or "").strip()
             if value:
                 row[key] = value
+        # #4441: the advisory a below-fix row falls in, its CVE id else its GHSA id.
+        advisory = str(evidence.get("cve_id") or evidence.get("ghsa_id") or "").strip()
+        if advisory:
+            row["advisory"] = advisory
         if row not in out:
             out.append(row)
     return out

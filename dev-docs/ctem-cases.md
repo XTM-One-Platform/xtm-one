@@ -279,6 +279,16 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
+A package case whose signals carry Dependabot vulnerable ranges reads each
+version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
+inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
+ranges), `not_affected` outside every range below it. A below-fix row names
+the advisories it falls in (`advisories`, CVE id else GHSA id) and the smallest
+fix no range still holds (`fixed_version`); a row outside every range names no
+fix of its own and still carries the case's `manifests` (the ranges it left,
+else all of them), so the card states the target once and every row names its
+lockfile.
+
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
 `product_label` with its single `fixed_version`, is read against its own fix

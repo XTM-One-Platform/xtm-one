@@ -105,6 +105,24 @@ export function SourceMark({ source: raw }: { source: string }) {
   );
 }
 
+/** A below-fix status with the advisories whose range holds the version in its tooltip (#4441); tab stop as SourceMark. */
+function AdvisoryStatus({ label, advisories }: { label: string; advisories: string[] }) {
+  const { t_i18n, intl } = useFormatter();
+  const tabIndex = useTriggerTabIndex();
+  return (
+    <Tip content={t_i18n("Advisories: {list}", { list: intl.formatList(advisories, { type: "conjunction" }) })}>
+      <span
+        className={`whitespace-nowrap ${TIP_WRAP_FOCUS_RING}`}
+        tabIndex={tabIndex}
+        data-testid="ctem-case-version-status"
+        data-advisories={advisories.join(" ")}
+      >
+        {label}
+      </span>
+    </Tip>
+  );
+}
+
 /** A row's sources, its named sources only: a row served without them reads as none, never a crash (#3316). */
 function sourcesOf(row: CtemCaseRunningVersion): string[] {
   return (row.sources ?? []).filter((s): s is string => typeof s === "string" && s.length > 0);
@@ -188,8 +206,10 @@ export function CaseRunningVersions({
           {
             key: "fixed",
             header: "Fixed version",
-            // A version outside every vulnerable range has no fix to name: an empty cell (UX r1 B1 on #4372).
-            cell: (r: CtemCaseRunningVersion) => (r.status === "not_affected" ? null : (r.fixed_version ?? t_i18n("Not known"))),
+            // A version outside every vulnerable range has no fix to name: an empty cell (UX r1 B1 on #4372). Against ranges, a
+            // row on the target names none either: the target is stated once above the table (#4441).
+            cell: (r: CtemCaseRunningVersion) =>
+              r.status === "not_affected" || (withRanges && r.status === "fixed") ? null : (r.fixed_version ?? t_i18n("Not known")),
             sortValue: (r: CtemCaseRunningVersion) => r.fixed_version ?? "",
             csv: (r: CtemCaseRunningVersion) => r.fixed_version ?? "",
             hideable: true,
@@ -214,7 +234,9 @@ export function CaseRunningVersions({
             // A platform with no known fix reads so, never "Not comparable" alone (#1572). One whole line, never cut:
             // a cap cut opposite statuses to one prefix in ja (UX r3 B1 on #4372); the short labels fit 1080 instead.
             cell: (r: CtemCaseRunningVersion) =>
-              !r.status ? null : (
+              !r.status ? null : (r.advisories?.length ?? 0) > 0 ? (
+                <AdvisoryStatus label={t_i18n(VERSION_STATUS_LABEL[r.status])} advisories={r.advisories ?? []} />
+              ) : (
                 <span className="whitespace-nowrap" data-testid="ctem-case-version-status">
                   {r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM ? t_i18n("Fix not known") : t_i18n(VERSION_STATUS_LABEL[r.status])}
                 </span>
@@ -326,6 +348,12 @@ export function CaseRunningVersions({
               // Counted against the vulnerable ranges (UX r1 B2 on #4372): an asset past the fix of its
               // range is not counted as running the case's highest fix, and the ones outside every range are said.
               <>
+                {versions.upgrade_target && (
+                  // The case's target, stated once: the rows past it read "Fixed or later" against it (#4441).
+                  <li className="text-default-secondary" data-testid="ctem-case-upgrade-target">
+                    {t_i18n("Upgrade target: {version}", { version: versions.upgrade_target })}
+                  </li>
+                )}
                 <li className="font-medium" data-testid="ctem-case-assets-in-range">
                   {t_i18n("{count, plural, =0 {No asset runs a version inside a vulnerable range} one {# asset still runs a version inside a vulnerable range} other {# assets still run a version inside a vulnerable range}}", {
                     count: versions.assets_below_fixed ?? 0,
