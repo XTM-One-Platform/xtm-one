@@ -151,10 +151,23 @@ async def _members(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUI
 
 
 async def member_ids(db: AsyncSession, *, organization_id: uuid.UUID, vertical: str) -> list[str]:
-    """Every member id of the organization's cases (what a source read looks up by id)."""
-    cases = await _scope_cases(db, organization_id, vertical)
-    members = await _members(db, [c.id for c in cases])
-    return sorted({f"{r.source}:{r.external_id}" for rows in members.values() for r in rows})
+    """Every member id of the organization's cases (what a source read looks up by id).
+
+    One query of the two member columns (#4152): the read loaded every case of the vertical whole
+    (its JSON columns included) and then every member row, 0.2 to 3.1 s on ctem.one (1,939 members).
+    A demo case is left out, as :func:`_scope_cases` leaves it out.
+    """
+    query = (
+        select(CtemCaseIssue.source, CtemCaseIssue.external_id)
+        .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.vertical == vertical,
+            CtemCase.demo.is_(False),
+        )
+        .distinct()
+    )
+    return sorted({f"{source}:{external_id}" for source, external_id in (await db.execute(query)).all()})
 
 
 async def apply_recompute(
