@@ -27,6 +27,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -828,18 +829,56 @@ async def resolve_off_loop(profile: Any, facts: gate.SignalFacts, primary_assets
     the read deadline too: the HTTP reads were bounded, the resolves around them were not, and one
     row's resolves carried a 15 s prefetch to 22-23 s on a production platform. Past it the caller
     gets :class:`ReadDeadlinePassedError` (the thread finishes on its own; the result is not used).
+
+    #4409 second reopen: one resolve per profile, index and facts (:func:`_resolve_task`): a row's decision ran
+    the resolve its prefetch already ran, three to four times, seconds each, and the threads a deadline
+    left behind kept the executor busy; the call waits on the shared task, whose result lands for the next.
     """
     from app.services.ctem_cve_software import has_read_deadline, read_timeout
 
     if not has_read_deadline():
-        return await asyncio.to_thread(gate.resolve, profile, facts, primary_assets)
+        return await asyncio.shield(_resolve_task(profile, facts, primary_assets))
     timeout = read_timeout()
     if timeout is None:
         raise ReadDeadlinePassedError
     try:
-        return await asyncio.wait_for(asyncio.to_thread(gate.resolve, profile, facts, primary_assets), timeout=timeout)
+        return await asyncio.wait_for(asyncio.shield(_resolve_task(profile, facts, primary_assets)), timeout=timeout)
     except TimeoutError:
         raise ReadDeadlinePassedError from None
+
+
+#: #4409 second reopen: how many resolves :func:`_resolve_task` keeps (oldest dropped first).
+RESOLVE_MEMO_SIZE = 1024
+_RESOLVE_MEMO: OrderedDict[tuple[int, int, str], tuple[Any, Any, asyncio.Future[gate.Resolution]]] = OrderedDict()
+
+
+def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) -> asyncio.Future[gate.Resolution]:
+    """#4409 second reopen: the resolve of *facts* on *profile* and *primary_assets*, started once and shared.
+
+    Keyed by the identity of the profile and index (held, so an id is never reused under the entry) and the
+    facts' text; a task of another event loop, cancelled or failed, is started again. No profile (a
+    caller without one) is never kept.
+    """
+    run = partial(gate.resolve, profile, facts, primary_assets)
+    if profile is None:
+        return asyncio.ensure_future(asyncio.to_thread(run))
+    key = (id(profile), id(primary_assets), repr(facts))
+    loop = asyncio.get_running_loop()
+    held = _RESOLVE_MEMO.get(key)
+    if held is not None and held[0] is profile and held[1] is primary_assets:
+        task = held[2]
+        failed = task.done() and (task.cancelled() or task.exception() is not None)
+        if task.get_loop() is loop and not failed:
+            _RESOLVE_MEMO.move_to_end(key)
+            return task
+    task = asyncio.ensure_future(asyncio.to_thread(run))
+    # A resolve no caller waits for any more (cut by a deadline) still has its failure read, never logged as lost.
+    task.add_done_callback(lambda done: done.cancelled() or done.exception())
+    _RESOLVE_MEMO[key] = (profile, primary_assets, task)
+    _RESOLVE_MEMO.move_to_end(key)
+    while len(_RESOLVE_MEMO) > RESOLVE_MEMO_SIZE:
+        _RESOLVE_MEMO.popitem(last=False)
+    return task
 
 
 class ReadDeadlinePassedError(Exception):
@@ -1293,6 +1332,8 @@ async def evaluate(
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
         facts = await _with_repository_scope(db, facts)
     related = await related_signals(db, row)
+    # #4409 second reopen: the resolve the reads above already ran for these facts is reused, never run again.
+    resolution = await resolve_off_loop(profile, facts, primary_assets) if isinstance(facts, gate.SignalFacts) else None
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
     decision = await asyncio.to_thread(
         partial(
@@ -1303,6 +1344,7 @@ async def evaluate(
             scenarios=scenarios,
             primary_assets=primary_assets,
             today=at.date(),
+            resolution=resolution,
         )
     )
     decision.record["decided_at"] = at.isoformat()
@@ -1889,12 +1931,21 @@ async def _decide_rows(
     #4409: *deadline* (the decision bound, the decide floor included) bounds the decisions and the
     OpenCRQ read alike: a read that needs more is cut, never cached, and its rows wait for the next pass.
     #4409 reopen: *checkpoint* is awaited every :data:`DECIDE_CHECKPOINT_ROWS` rows decided.
+    #4409 second reopen: and after any row decided once :data:`DECIDE_CHECKPOINT_SECONDS` passed since the
+    last commit: one row's decision took seconds on a production profile, the pass was stopped before its
+    tenth row and rolled every decision back (0 committed, ``deferred 500``).
     """
     since = 0
+    last_commit = time.monotonic()
     for index, row in enumerate(rows):
-        if checkpoint is not None and since >= DECIDE_CHECKPOINT_ROWS:
+        if (
+            checkpoint is not None
+            and since
+            and (since >= DECIDE_CHECKPOINT_ROWS or time.monotonic() - last_commit >= DECIDE_CHECKPOINT_SECONDS)
+        ):
             await checkpoint(dict(counts))
             since = 0
+            last_commit = time.monotonic()
         if deadline is not None and time.monotonic() >= deadline:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
             break
@@ -1945,6 +1996,9 @@ DECIDE_RESERVE_SECONDS = 5.0
 DECIDE_FLOOR_SECONDS = 2.0
 #: #4409 reopen: how many rows :func:`recheck_new` decides between two commits, so a stopped pass keeps them.
 DECIDE_CHECKPOINT_ROWS = 10
+#: #4409 second reopen: past this many seconds since the last commit, :func:`recheck_new` commits after the
+#: next row decided, so a pass whose rows decide slowly keeps each one before its own stop.
+DECIDE_CHECKPOINT_SECONDS = 1.0
 
 
 async def _bulk_scenarios(db: AsyncSession, reader: uuid.UUID | None, deadline: float | None) -> gate.ScenarioIndex:
@@ -2073,8 +2127,15 @@ async def drain_new(
 
     #4349: *progress* (when given) is kept current as the batches are committed, so the pass that
     stops this call at its own limit (``_new_signal_recheck``) still knows what landed.
+
+    #4409 second reopen: with *progress*, a pass after one that left rows it selected undecided selects
+    fewer (:func:`_adaptive_batch`): the prefetch then ends early and leaves its time to the decisions.
     """
+    global _previous_new_pass
     size = max(1, int(batch))
+    if progress is not None:
+        size = _adaptive_batch(size, _previous_new_pass)
+        _previous_new_pass = progress
     started = clock()
     totals: dict[str, int] = {}
     batches = 0
@@ -2097,6 +2158,25 @@ async def drain_new(
     if batches:
         totals["batches"] = batches
     return totals
+
+
+#: #4409 second reopen: the progress of the last :func:`drain_new` pass of this process (its next pass sizes by it).
+_previous_new_pass: LookupRetryProgress | None = None
+
+
+def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
+    """#4409 second reopen: *size*, or fewer rows when *previous* left rows it selected undecided.
+
+    A production pass selected 500 rows, spent 15 s preparing them and decided none in what was left:
+    the next pass selects twice what the last one decided, never under :data:`DECIDE_CHECKPOINT_ROWS`,
+    and the whole *size* again once a pass decides everything it selected.
+    """
+    if previous is None or previous.selected <= 0:
+        return size
+    decided = sum(count for state, count in previous.committed.items() if state != "deferred")
+    if decided >= previous.selected:
+        return size
+    return min(size, max(DECIDE_CHECKPOINT_ROWS, 2 * decided))
 
 
 #: The watchlist reasons an inventory link or a software change can lift (#1591 S3).

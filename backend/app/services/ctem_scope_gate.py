@@ -1360,16 +1360,20 @@ def decide(
     scenarios: ScenarioIndex | None = None,
     primary_assets: PrimaryAssetIndex | None = None,
     today: date,
+    resolution: Resolution | None = None,
 ) -> Decision:
     """Both gates on one signal; the record lists every input it read.
 
     *primary_assets* (#1591 S3) is the organization's inventory link index
     (``ctem_primary_assets.load_index``); every path that decides passes it.
+    *resolution* (#4409 second reopen): ``resolve(profile, facts, primary_assets)`` the caller already
+    ran, so a bulk pass resolves each signal once; read only, never changed here.
     """
     related = list(related or [])
     scenarios = scenarios or ScenarioIndex()
     policy = profile.prioritization_policy
-    resolution = resolve(profile, facts, primary_assets)
+    if resolution is None:
+        resolution = resolve(profile, facts, primary_assets)
     # #2542: every decision says how each OpenCTI software read went, never None; a read the subject
     # needed and OpenCTI did not answer leaves an unresolved decision incomplete (retried by the store).
     cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(_cve_ids(facts)), resolved=resolution.resolved)

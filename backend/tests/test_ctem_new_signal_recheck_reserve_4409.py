@@ -318,3 +318,108 @@ async def test_the_recheck_commits_its_decisions_as_it_goes(
     # Each commit counts the rows decided before it, the earlier batches kept.
     assert progress.committed == {"discarded": 4, "to_validate": 6}
     assert progress.outcome() == {"discarded": 4, "to_validate": 6, "deferred": 2}
+
+
+# ── #4409 second reopen: a stopped pass whose rows decide slowly, the batch after a pass that decided nothing ──
+
+
+async def test_a_stopped_pass_with_a_slow_decide_still_commits_rows(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On f0312d2: prefetch 14-15 s, then 10-12 s of decisions stopped by the pass before the tenth row:
+    # nothing committed, deferred 500. Each decision now takes seconds: it is committed after its row.
+    _slow_rows(monkeypatch, clock, 0.05)  # the prefetch spends its 15 s bound on 300 rows
+
+    async def _slow_evaluate(_db: Any, row: Any, **_kw: Any) -> None:
+        clock.t += 3.0
+        clock.decided.append(row.id)
+        row.state = "to_validate"
+        row.updated_at = NOW
+
+    monkeypatch.setattr(store, "evaluate", _slow_evaluate)
+    progress = store.LookupRetryProgress()
+    rows = [_row(n) for n in range(500)]
+    db = _db(rows)
+    counts = await store.recheck_new(db, now=NOW, batch=500, deadline=BUDGET, progress=progress)
+    decided = counts.get("to_validate", 0)
+    assert decided == 2 and counts["deferred"] == 498
+    # Before the second reopen nothing was committed below DECIDE_CHECKPOINT_ROWS rows: each slow row is now
+    # committed after it, before the pass's own stop, and counted in the outcome a stopped pass reports.
+    assert db.commits == 2
+    assert progress.outcome() == {"to_validate": 2, "deferred": 498}
+
+
+async def test_the_same_facts_are_resolved_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The decision step ran up to four resolves per row (seconds each on a production profile), the same
+    # the prefetch had run: one resolve per profile, index and facts now serves them all.
+    calls: list[str] = []
+
+    def _resolve(_profile: Any, facts: Any, _assets: Any) -> gate.Resolution:
+        calls.append(facts.subject_ref)
+        time.sleep(0.05)
+        return gate.Resolution()
+
+    monkeypatch.setattr(gate, "resolve", _resolve)
+    monkeypatch.setattr(store, "_RESOLVE_MEMO", store.OrderedDict())
+    profile, assets = object(), object()
+    facts = _facts()
+    first = await store.resolve_off_loop(profile, facts, assets)
+    for _ in range(3):
+        assert await store.resolve_off_loop(profile, _facts(), assets) is first
+    with ctem_cve_software.read_deadline(time.monotonic() + 5):
+        assert await store.resolve_off_loop(profile, facts, assets) is first
+    assert calls == ["CVE-2026-0001"]
+    # Another profile or other facts resolve again.
+    await store.resolve_off_loop(object(), facts, assets)
+    other = gate.SignalFacts(**{**facts.__dict__, "subject_ref": "CVE-2026-0002"})
+    await store.resolve_off_loop(profile, other, assets)
+    assert calls == ["CVE-2026-0001", "CVE-2026-0001", "CVE-2026-0002"]
+
+
+async def test_a_resolve_cut_by_the_deadline_serves_the_next_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The thread a deadline left behind is no orphan: the decision of the same row waits on it.
+    calls: list[int] = []
+
+    def _resolve(*_a: Any) -> gate.Resolution:
+        calls.append(1)
+        time.sleep(0.3)
+        return gate.Resolution()
+
+    monkeypatch.setattr(gate, "resolve", _resolve)
+    monkeypatch.setattr(store, "_RESOLVE_MEMO", store.OrderedDict())
+    profile, assets, facts = object(), object(), _facts()
+    with ctem_cve_software.read_deadline(time.monotonic() + 0.05), pytest.raises(store.ReadDeadlinePassedError):
+        await store.resolve_off_loop(profile, facts, assets)
+    assert isinstance(await store.resolve_off_loop(profile, facts, assets), gate.Resolution)
+    assert calls == [1]
+
+
+def test_decide_takes_the_resolution_given() -> None:
+    import inspect
+
+    assert "resolution" in inspect.signature(gate.decide).parameters
+
+
+def test_the_batch_after_a_pass_that_left_rows_undecided_is_smaller() -> None:
+    full = store.RECHECK_NEW_BATCH
+    assert store._adaptive_batch(500, None) == 500
+    nothing = store.LookupRetryProgress(selected=500, committed={})
+    assert store._adaptive_batch(500, nothing) == store.DECIDE_CHECKPOINT_ROWS
+    some = store.LookupRetryProgress(selected=500, committed={"to_validate": 30, "deferred": 470})
+    assert store._adaptive_batch(500, some) == 60
+    every = store.LookupRetryProgress(selected=40, committed={"to_validate": 40})
+    assert store._adaptive_batch(full, every) == full
+
+
+async def test_drain_new_selects_fewer_rows_after_a_pass_that_decided_nothing(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "_previous_new_pass", store.LookupRetryProgress(selected=500, committed={}))
+    _slow_rows(monkeypatch, clock, 0.0)
+    rows = [_row(n) for n in range(100)]
+    progress = store.LookupRetryProgress()
+    await store.drain_new(_db(rows), now=NOW, batch=500, deadline=BUDGET, progress=progress, budget_seconds=0.0)
+    assert progress.selected == store.DECIDE_CHECKPOINT_ROWS
+    # Its own outcome sizes the next pass: all decided, the whole batch again.
+    assert store._previous_new_pass is progress
+    assert store._adaptive_batch(500, progress) == 500
