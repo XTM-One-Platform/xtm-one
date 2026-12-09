@@ -76,6 +76,34 @@ def signal_path_label(path: str, lens: str | None) -> str:
     return PATH_LENS_LABELS.get((path, lens or "")) or PATH_CATALOG.get(path, ("", ""))[0]
 
 
+#: #4475: a CVE's inside signal (path 1) is "on a running version" only once reconcile matched an asset of
+#: inventory to its product. Before the gate decides it reads neutral; decided with no asset, it says so.
+INSIDE_VULNERABILITY_UNRECONCILED = "Vulnerability on a known product, not yet reconciled"
+INSIDE_VULNERABILITY_NOT_IN_INVENTORY = "Vulnerability on a product not found in inventory"
+
+
+def signal_row_label(path: str, lens: str | None, *, decided: bool, asset_matched: bool) -> str:
+    """The label a signal row or record shows (#4475): :func:`signal_path_label`, except a CVE's inside
+    signal, labelled by what reconcile found: nothing decided yet, a running asset matched, or none.
+    """
+    if (path, lens or "") != ("new_vulnerability", "inside") or asset_matched:
+        return signal_path_label(path, lens)
+    return INSIDE_VULNERABILITY_NOT_IN_INVENTORY if decided else INSIDE_VULNERABILITY_UNRECONCILED
+
+
+def _decision_label(signal: CtemSignal) -> str:
+    """The :func:`signal_row_label` of a whole signal record, read from its decision."""
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    reconcile = decision.get("reconcile")
+    assets = reconcile.get("assets") if isinstance(reconcile, dict) else None
+    return signal_row_label(
+        signal.trigger_path,
+        signal.lens,
+        decided=decision.get("reason_code") is not None or decision.get("outcome") is not None,
+        asset_matched=isinstance(assets, list) and bool(assets),
+    )
+
+
 #: The subject kinds a path takes (#2797); a path absent here takes any kind of SUBJECT_KINDS.
 #: Path 2 is a threat (an intrusion set, actor, campaign, malware or a sighted indicator): a CVE
 #: on a running product is path 1, where the case reads the fixed version and verifies the exposure.
@@ -979,6 +1007,8 @@ _ROW_SUMMARY: dict[str, Any] = {
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
     "software": CtemSignal.evidence[("software", 0)].as_string(),
+    # #4475: the first asset reconcile matched, so an inside CVE signal reads "on a running version" only then.
+    "matched_asset": CtemSignal.decision[("reconcile", "assets", 0)].as_string(),
 }
 
 
@@ -1024,7 +1054,12 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
+        "trigger_path_label": signal_row_label(
+            signal.trigger_path,
+            signal.lens,
+            decided=summary.get("reason_code") is not None or summary.get("outcome") is not None,
+            asset_matched=bool(summary.get("matched_asset")),
+        ),
         "lens": signal.lens,
         "source": source,
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
@@ -1527,7 +1562,7 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
+        "trigger_path_label": _decision_label(signal),
         "lens": signal.lens,
         "source": _source_shape(signal),
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},

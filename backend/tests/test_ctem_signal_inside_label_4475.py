@@ -1,0 +1,74 @@
+"""#4475: a CVE's inside signal reads "on a running version" only once reconcile matched a running asset."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from app.models.ctem_signal import CtemSignal
+from app.services import ctem_signals as signals
+
+RUNNING = "New vulnerability on a running version"
+
+
+def _signal(lens: str, decision: dict[str, Any] | None) -> CtemSignal:
+    now = datetime(2026, 12, 9, tzinfo=UTC)
+    return CtemSignal(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        trigger_path="new_vulnerability",
+        lens=lens,
+        source_provider="opencti",
+        source_external_id="v1",
+        subject_kind="vulnerability",
+        subject_ref="CVE-2026-1",
+        subject_label="CVE-2026-1",
+        evidence={"cve": "CVE-2026-1"},
+        dedupe_key=f"k-{lens}",
+        state="new",
+        decision=decision,
+        seen_count=1,
+        observed_at=now,
+        first_seen_at=now,
+        last_seen_at=now,
+        created_at=now,
+    )
+
+
+def test_the_inside_label_follows_what_reconcile_found() -> None:
+    label = signals.signal_row_label
+    assert label("new_vulnerability", "inside", decided=False, asset_matched=False) == (
+        signals.INSIDE_VULNERABILITY_UNRECONCILED
+    )
+    assert label("new_vulnerability", "inside", decided=True, asset_matched=True) == RUNNING
+    assert label("new_vulnerability", "inside", decided=True, asset_matched=False) == (
+        signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+    )
+    # The world signal and every other path keep their (path, lens) label.
+    assert label("new_vulnerability", "world", decided=False, asset_matched=False) == "New vulnerability published"
+    assert label("new_exposure", "outside", decided=False, asset_matched=False) == "New exposure"
+    # The filter options keep the path's catalog label.
+    assert signals.PATH_CATALOG["new_vulnerability"][0] == RUNNING
+
+
+def test_the_record_label_reads_the_decision() -> None:
+    assert signals.to_dict(_signal("inside", None))["trigger_path_label"] == signals.INSIDE_VULNERABILITY_UNRECONCILED
+    matched = {"outcome": "confirmed", "reason_code": "x", "reconcile": {"assets": ["srv-01"]}}
+    assert signals.to_dict(_signal("inside", matched))["trigger_path_label"] == RUNNING
+    none = {"outcome": "discarded", "reason_code": "x", "reconcile": {"assets": []}}
+    assert signals.to_dict(_signal("inside", none))["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+    )
+    assert signals.to_dict(_signal("world", none))["trigger_path_label"] == "New vulnerability published"
+
+
+def test_the_row_label_reads_the_summary() -> None:
+    row = signals.to_row_dict
+    assert row(_signal("inside", None), {})["trigger_path_label"] == signals.INSIDE_VULNERABILITY_UNRECONCILED
+    matched = {"outcome": "confirmed", "reason_code": "x", "matched_asset": "srv-01"}
+    assert row(_signal("inside", None), matched)["trigger_path_label"] == RUNNING
+    assert row(_signal("inside", None), {"outcome": "discarded", "reason_code": "x"})["trigger_path_label"] == (
+        signals.INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+    )
+    assert row(_signal("world", None), {})["trigger_path_label"] == "New vulnerability published"

@@ -19988,6 +19988,8 @@
   "Watchlist": "Watchlist",
   "New vulnerability on a running version": "New vulnerability on a running version",
   "New vulnerability published": "New vulnerability published",
+  "Vulnerability on a known product, not yet reconciled": "Vulnerability on a known product, not yet reconciled",
+  "Vulnerability on a product not found in inventory": "Vulnerability on a product not found in inventory",
   "Relevant new threat or actor": "Relevant new threat or actor",
   "Code or dependency flaw before production": "Code or dependency flaw before production",
   "Proven exploitable to a primary asset": "Proven exploitable to a primary asset",

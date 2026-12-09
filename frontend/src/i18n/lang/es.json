@@ -19988,6 +19988,8 @@
   "Watchlist": "En observación",
   "New vulnerability on a running version": "Nueva vulnerabilidad en una versión en uso",
   "New vulnerability published": "Nueva vulnerabilidad publicada",
+  "Vulnerability on a known product, not yet reconciled": "Vulnerabilidad en un producto conocido, aún no conciliada",
+  "Vulnerability on a product not found in inventory": "Vulnerabilidad en un producto que no está en el inventario",
   "Relevant new threat or actor": "Nueva amenaza o actor relevante",
   "Code or dependency flaw before production": "Fallo de código o de dependencia antes de producción",
   "Proven exploitable to a primary asset": "Explotación demostrada hasta un activo primario",
