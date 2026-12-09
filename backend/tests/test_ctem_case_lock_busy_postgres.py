@@ -29,6 +29,7 @@ from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_cases_view as view_of
 from app.services.builtin_tools import build_ctem_case_tools
+from app.services.ctem_case_audit import readable_note
 from app.tools.base import ToolCall
 
 pytestmark = pytest.mark.integration
@@ -96,6 +97,11 @@ def _caller(name: str = "update_ctem_case") -> Callable[..., Awaitable[str]]:
     return call
 
 
+def _as_written(note: str) -> str:
+    """An agent note as stored: the readable-note guard splits a long first line, nothing is dropped (#4361)."""
+    return readable_note(note.strip())
+
+
 async def _notes(sessions: async_sessionmaker[AsyncSession], case_id: uuid.UUID) -> list[str]:
     async with sessions() as session:
         rows = (
@@ -153,7 +159,9 @@ async def test_two_parallel_long_notes_on_one_case_are_both_written_whole(world:
         first, second = "a" * 12_000, "b" * 12_000
         answers = await asyncio.gather(call(case_id=str(case_id), note=first), call(case_id=str(case_id), note=second))
         assert all('"updated"' in a for a in answers), answers
-        assert sorted(await _notes(sessions, case_id)) == [first, second]
+        stored = sorted(await _notes(sessions, case_id))
+        assert stored == sorted([_as_written(first), _as_written(second)])
+        assert [s.replace("\n", "") for s in stored] == [first, second]
 
 
 async def test_a_fifty_thousand_character_note_is_stored_whole(world: SimpleNamespace) -> None:
@@ -162,4 +170,6 @@ async def test_a_fifty_thousand_character_note_is_stored_whole(world: SimpleName
         note = "evidence " * 6_000
         answer = await _caller()(case_id=str(case_id), note=note)
         assert '"updated"' in answer, answer
-        assert await _notes(sessions, case_id) == [note.strip()]
+        stored = await _notes(sessions, case_id)
+        assert stored == [_as_written(note)]
+        assert len(stored[0]) == len(note.strip())

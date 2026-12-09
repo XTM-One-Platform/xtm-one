@@ -1694,7 +1694,7 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
     ``decide_ctem_case_remediation`` writes them on the case whoever decided; the
     ticket the Mobilize step opens carries them. Empty when none was chosen or none given.
     """
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_remediation_decision as decision_rules
@@ -1705,7 +1705,8 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
             .where(
                 CtemCaseEvent.case_id == case_id,
                 CtemCaseEvent.kind == "note",
-                CtemCaseEvent.reason.like("Remediation option %"),
+                # The markdown note (#4361) and the older plain one read the same.
+                or_(*(CtemCaseEvent.reason.like(p) for p in decision_rules.DECIDED_NOTE_LIKE)),
             )
             .order_by(CtemCaseEvent.at.desc())
             .limit(1)

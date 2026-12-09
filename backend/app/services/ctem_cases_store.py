@@ -703,7 +703,13 @@ async def update_case(
         )
         case.due_at = due_at
     if note and note.strip():
-        db.add(_event(case.id, actor, "note", reason=note.strip(), at=now))
+        text_ = note.strip()
+        if actor_kind == "agent":
+            from app.services.ctem_case_audit import readable_note
+
+            # Written for a person (#4361): ids, keys and tool names to the References line, a headline first.
+            text_ = readable_note(text_, now=now) or text_
+        db.add(_event(case.id, actor, "note", reason=text_, at=now))
         from app.services import ctem_case_loop as loop
 
         # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.

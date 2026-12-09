@@ -13,9 +13,12 @@ import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
 import type { IconName } from "@filigran/design-system";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { toolDisplayName } from "@/lib/constants";
 import { AUDIT_PHASE_LABEL, type AuditRow } from "@/lib/ctem-case-audit";
+import { GATE_LABEL } from "./case-gates";
 import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, caseEventIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
@@ -36,6 +39,89 @@ interface CaseEventDialogProps {
   history?: readonly CtemCaseEvent[];
   /** Where the run page goes back to. */
   backTo: string;
+}
+
+/** One entry of a note's References line, read for a person (UX round 1 on #4375, B2). */
+interface NoteReference {
+  /** The marker the prose carries (`[1]`), null on a line written before the markers. */
+  marker: string | null;
+  kind: "run" | "work_item" | "gate" | "tool" | "other";
+  /** The raw id or key: a tooltip or a link target, never visible text. */
+  id: string;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REFERENCES_LINE = /\n*^References:[ \t]*(.+?)\s*$/im;
+
+function referenceOf(entry: string): NoteReference | null {
+  const marked = /^\[(\d+)\]\s*(.*)$/.exec(entry.trim());
+  const marker = marked ? `[${marked[1]}]` : null;
+  const rest = (marked ? marked[2] : entry).trim().replace(/\.$/, "");
+  if (!rest) return null;
+  // A legacy entry may still read "via <tool>" or "the run <id>": "via" names a tool.
+  const named = /^(?:the\s+)?(decision item|work item|item|task|run|gate|key|tool|via)\s+(\S+)$/i.exec(rest);
+  const word = named?.[1].toLowerCase() === "via" ? "tool" : (named?.[1].toLowerCase() ?? "");
+  const id = named ? named[2] : rest;
+  if (word === "run" || word === "task") return { marker, kind: "run", id };
+  if (word.endsWith("item")) return { marker, kind: "work_item", id };
+  if (word === "gate" || /^ctem(\.[a-z0-9_]+)+$/i.test(id)) return { marker, kind: "gate", id };
+  if (word === "tool" || /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(id)) return { marker, kind: "tool", id };
+  if (/^[a-z][a-z0-9_-]*:\S+$/i.test(id)) return { marker, kind: "work_item", id };
+  return { marker, kind: "other", id };
+}
+
+/**
+ * A note split into its prose and its trailing `References:` line (`ctem_case_audit.readable_note`):
+ * the dialog draws the references as a section, by name, the raw ids kept for a tooltip (B2).
+ */
+function splitNoteReferences(note: string): { prose: string; references: NoteReference[] } {
+  const match = REFERENCES_LINE.exec(note);
+  if (!match) return { prose: note, references: [] };
+  const references = match[1]
+    .split(/;\s*/)
+    .map(referenceOf)
+    .filter((r): r is NoteReference => r !== null);
+  if (references.length === 0) return { prose: note, references: [] };
+  return { prose: (note.slice(0, match.index) + note.slice(match.index + match[0].length)).trim(), references };
+}
+
+function NoteReferences({ references, backTo }: { references: NoteReference[]; backTo: string }) {
+  const { t_i18n } = useFormatter();
+  const label = (ref: NoteReference): string => {
+    if (ref.kind === "run") return t_i18n("Run");
+    if (ref.kind === "work_item") return t_i18n("Work item");
+    if (ref.kind === "gate") return GATE_LABEL[ref.id] ? t_i18n(GATE_LABEL[ref.id]) : t_i18n("Gate");
+    if (ref.kind === "tool") return toolDisplayName(ref.id, t_i18n);
+    return t_i18n("Reference");
+  };
+  const href = (ref: NoteReference): string | null => {
+    if (!UUID.test(ref.id)) return null;
+    if (ref.kind === "run") return `/operations/executions/${ref.id}`;
+    if (ref.kind === "work_item") return `/tasks/work-items/${ref.id}`;
+    return null;
+  };
+  return (
+    <section className="flex flex-col gap-1" aria-label={t_i18n("References")} data-testid="ctem-case-event-references">
+      <h4 className="content-compact text-default-secondary">{t_i18n("References")}</h4>
+      <ul className="flex flex-col gap-0.5 content-compact">
+        {references.map((ref, i) => {
+          const to = href(ref);
+          return (
+            <li key={`${ref.id}-${i}`} className="flex min-w-0 items-baseline gap-1.5" title={ref.id}>
+              {ref.marker && <span className="text-default-secondary">{ref.marker}</span>}
+              {to ? (
+                <RouterLink to={to} state={{ backTo, backLabel: "Back to Case" }} className="font-medium text-accent hover:underline">
+                  {label(ref)}
+                </RouterLink>
+              ) : (
+                <span>{label(ref)}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 /** One fact of the dialog: its icon and label, then its value. */
@@ -70,7 +156,8 @@ export function CaseEventDialog({
   const run = row?.kind === "run" ? row.run : null;
   const change = event && event.kind !== "gate" ? changeText(event) : null;
   const record = event?.kind === "gate" && event.from ? gateRecordOf(gates, event.from) : null;
-  const note = event?.kind === "note" ? (event.reason ?? "").trim() || (event.headline ?? "").trim() : "";
+  const fullNote = event?.kind === "note" ? (event.reason ?? "").trim() || (event.headline ?? "").trim() : "";
+  const { prose: note, references } = splitNoteReferences(fullNote);
   // The member in words, never its id (#1936): a signal by its name, an issue by its CVE.
   const issue = event ? eventIssueLabel(event, t_i18n) : null;
   // An applied change's evidence is its `{ids, rollback}` JSON, drawn in words on the
@@ -144,11 +231,12 @@ export function CaseEventDialog({
                     <CaseIcon name={caseEventIcon("note")} />
                     {t_i18n("Note")}
                   </h4>
-                  <p className="whitespace-pre-wrap" data-testid="ctem-case-event-note">
-                    {note}
-                  </p>
+                  {/* Markdown, HTML shown as typed and never run (#4361, #4375 B3): older plain notes keep their line breaks. */}
+                  <MarkdownText text={note} breaks htmlAsText className="content-base" testId="ctem-case-event-note" />
                 </section>
               )}
+
+              {references.length > 0 && <NoteReferences references={references} backTo={backTo} />}
 
               {record && (
                 <GateDecisionRecord

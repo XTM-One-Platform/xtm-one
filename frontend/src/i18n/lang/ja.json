@@ -12513,6 +12513,7 @@
   "The secret can be read.": "シークレットを読み取れます。",
   "The secret cannot be read: {reason}": "シークレットを読み取れません: {reason}",
   "Reference": "参照",
+  "References": "参照",
   "Paste a reference instead": "代わりに参照を貼り付ける",
   "Use this secret": "このシークレットを使用",
   "The reference names a vault provider an administrator disabled.": "参照が、管理者が無効にしたボールトプロバイダーを指しています。",

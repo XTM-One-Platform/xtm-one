@@ -12513,6 +12513,7 @@
   "The secret can be read.": "Le secret peut être lu.",
   "The secret cannot be read: {reason}": "Le secret ne peut pas être lu : {reason}",
   "Reference": "Référence",
+  "References": "Références",
   "Paste a reference instead": "Coller une référence à la place",
   "Use this secret": "Utiliser ce secret",
   "The reference names a vault provider an administrator disabled.": "La référence désigne un fournisseur de coffre qu'un administrateur a désactivé.",
