@@ -48,6 +48,7 @@ from app.core.utils import format_exception_message
 from app.integrations.providers.openaev._common import Finding, _api, _search_body, parse_finding
 from app.integrations.providers.opencti._common import _graphql
 from app.integrations.providers.opencti.capabilities import attach_probe
+from app.integrations.providers.opencti.cvss import opencti_cvss as shared_opencti_cvss
 from app.services import ctem_cases as rules
 from app.services import ctem_cases_store as store
 from app.services import ctem_fixed_version as fixed_versions
@@ -169,7 +170,7 @@ query CtemCaseStackVulns($from: [String], $first: Int, $after: ID) {
       from { ... on StixCyberObservable { id } }
       to { ... on Vulnerability {
         id standard_id name created_at
-        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
+        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
       } }
     } }
   }
@@ -185,7 +186,7 @@ query CtemCaseScopedVulns($from: [String], $to: [String], $first: Int, $after: I
       from { ... on StixCyberObservable { id } }
       to { ... on Vulnerability {
         id standard_id name created_at
-        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
+        x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
       } }
     } }
   }
@@ -208,7 +209,7 @@ query CtemCaseVulnsById($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
     edges { node {
       id name created_at
-      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
+      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
     } }
   }
 }
@@ -220,7 +221,7 @@ query CtemCaseSignalVulns($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
     edges { node {
       id name
-      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_epss_score x_opencti_cisa_kev
+      x_opencti_cvss_base_score x_opencti_cvss_v4_base_score x_opencti_cvss_v2_base_score x_opencti_epss_score x_opencti_cisa_kev
     } }
   }
 }
@@ -303,16 +304,13 @@ def _float(value: Any) -> float | None:
 
 
 def opencti_cvss(node: Mapping[str, Any]) -> tuple[float | None, str | None]:
-    """#4442: an OpenCTI Vulnerability's CVSS base score and its major version (pure).
+    """#4442: an OpenCTI Vulnerability's effective CVSS base score and its major version (pure).
 
-    v3 (``x_opencti_cvss_base_score``) when above 0, else v4 (``x_opencti_cvss_v4_base_score``), the
-    field the CVE connector fills from NVD ``cvssMetricV40``; a score of 0 is no score.
+    v4, then v3, then v2 (:func:`app.integrations.providers.opencti.cvss.opencti_cvss`, the one
+    order the scope gate and the OpenCTI tools read too); a score of 0 is no score.
     """
-    for key, version in (("x_opencti_cvss_base_score", "3"), ("x_opencti_cvss_v4_base_score", "4")):
-        score = _float(node.get(key))
-        if score is not None and 0 < score <= 10:
-            return score, version
-    return None, None
+    scored = shared_opencti_cvss(node)
+    return scored.score, scored.version
 
 
 def _opencti_cvss_fields(node: Mapping[str, Any]) -> dict[str, Any]:

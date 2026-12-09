@@ -894,6 +894,7 @@ _RESOLVE_IGNORED_FACTS: dict[str, Any] = {
     "cve_epss": None,
     "cve_kev": False,
     "cve_cvss_source": "",
+    "cve_cvss_version": "",
     "cve_epss_source": "",
     "score_lookup": "",
     "opencrq_score_lookup": "",
@@ -1037,10 +1038,14 @@ async def _with_cve_scores(
         return facts
 
     def scored(found: Any, how: str) -> gate.SignalFacts:
-        cvss, epss, kev = found if isinstance(found, tuple) and len(found) == 3 else (None, None, False)
+        # #4442: the fourth value is the CVSS major version (v4, then v3, then v2); a 3-tuple has none.
+        values = found if isinstance(found, tuple) and len(found) in (3, 4) else (None, None, False)
+        cvss, epss, kev = values[:3]
+        version = values[3] if len(values) == 4 else None
         return replace(
             facts,
             cve_cvss=cvss,
+            cve_cvss_version=str(version or "") if cvss is not None else "",
             cve_epss=epss,
             cve_kev=bool(kev),
             cve_cvss_source="opencti",
@@ -1109,7 +1114,7 @@ def with_opencrq_scores(facts: gate.SignalFacts, found: Any, how: str) -> gate.S
     cvss, epss = found if isinstance(found, tuple) and len(found) == 2 else (None, None)
     changes: dict[str, Any] = {"opencrq_score_lookup": how}
     if facts.cve_cvss is None and cvss is not None:
-        changes.update(cve_cvss=cvss, cve_cvss_source="opencrq")
+        changes.update(cve_cvss=cvss, cve_cvss_source="opencrq", cve_cvss_version="")
     if facts.cve_epss is None and epss is not None:
         changes.update(cve_epss=epss, cve_epss_source="opencrq")
     return replace(facts, **changes)

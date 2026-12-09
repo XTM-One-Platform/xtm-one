@@ -408,11 +408,17 @@ and falls back to the grouped read, so it never answers a case fixed.
   `max_cvss` and `max_epss` are `null` with `members_facts_unread` and
   `facts_reason` (`ctem_cases_view.FACTS_UNREAD_REASON`), never "0 KEV" or
   "no CVSS"; `aggregates_restricted` keeps its scope meaning.
-- CVSS version and source (#4442): a member's `cvss` is OpenCTI's v3
-  (`x_opencti_cvss_base_score`) when above 0, else its v4
-  (`x_opencti_cvss_v4_base_score`, `ctem_cases_source.opencti_cvss`); OpenCTI
-  wins over the signal's own advisory score (`signal_own_facts`, v4 first,
-  0 read as none). The member keeps `cvss_version` (`"3"` / `"4"`, `null` when
+- CVSS version and source (#4442): one effective CVSS everywhere, v4, then
+  v3, then v2, a score of 0 read as none
+  (`app/integrations/providers/opencti/cvss.py`: `effective_cvss`,
+  `opencti_cvss` over `x_opencti_cvss_v4_base_score`,
+  `x_opencti_cvss_base_score`, `x_opencti_cvss_v2_base_score`). The case
+  read, the scope gate's OpenCTI score read (`ctem_cve_software.highest_scores`,
+  its `cvss_min` check records `version`), the OpenCTI signal evidence
+  (`cvss_base_score`, `cvss_version`) and the OpenCTI tools' entity text (one
+  `CVSS vN` line per version scored) use it. OpenCTI wins over the signal's
+  own advisory score (`signal_own_facts`, v4 first). The member keeps
+  `cvss_version` (`"4"` / `"3"` / `"2"`, `null` when
   the legacy advisory score names no vector) and `cvss_source` (`opencti` /
   `advisory`); the summary returns `max_cvss_version` and `max_cvss_source` of
   the member giving `max_cvss`. The daily Dependabot pass

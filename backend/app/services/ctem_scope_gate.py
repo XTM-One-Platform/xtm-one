@@ -135,6 +135,8 @@ class SignalFacts:
     #: the recorder's OpenCRQ CVE knowledge base read for a score OpenCTI does not hold.
     cve_cvss_source: str = ""
     cve_epss_source: str = ""
+    #: #4442: the CVSS major version ``cve_cvss`` was read in (``"4"``, ``"3"``, ``"2"``), ``""`` when unknown.
+    cve_cvss_version: str = ""
     #: #2631: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     score_lookup: str = ""
     #: #2966: how the OpenCRQ score read went: ``""`` not attempted, ``"read"``, else why it could not answer.
@@ -372,12 +374,17 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
         ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
     ):
         value = _score(facts.evidence, keys)
-        if value is not None:
+        if value is not None and (name != "cvss" or value > 0):
             out[name], out[f"{name}_source"] = value, "evidence"
         elif remote is not None:
             out[name], out[f"{name}_source"] = remote, source or "opencti"
         else:
             out[name], out[f"{name}_source"] = None, None
+    # #4442: the CVSS major version the score was read in (v4, then v3, then v2), None when unknown.
+    if out["cvss_source"] == "evidence":
+        out["cvss_version"] = str(facts.evidence.get("cvss_version") or "").strip() or None
+    else:
+        out["cvss_version"] = facts.cve_cvss_version or None if out["cvss"] is not None else None
     out["kev"] = _kev(facts.evidence) or facts.cve_kev
     return out
 
@@ -1664,15 +1671,16 @@ def decide(
                         )
                     continue
                 passed = value >= minimum
-                checks.append(
-                    {
-                        "rule": rule,
-                        "value": value,
-                        "threshold": minimum,
-                        "passed": passed,
-                        "source": scores[f"{name}_source"],
-                    }
-                )
+                check = {
+                    "rule": rule,
+                    "value": value,
+                    "threshold": minimum,
+                    "passed": passed,
+                    "source": scores[f"{name}_source"],
+                }
+                if name == "cvss" and scores.get("cvss_version"):
+                    check["version"] = scores["cvss_version"]  # #4442
+                checks.append(check)
                 if not passed:
                     return done(
                         "watchlist",

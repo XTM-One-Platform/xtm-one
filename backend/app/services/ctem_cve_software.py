@@ -29,6 +29,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.integrations.providers.opencti.cvss import Cvss, highest_cvss, opencti_cvss
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,12 @@ FIX_SOURCE_NONE = "none"
 _OCTI_VULN_SCORES = """
 query CtemGateCveScores($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
-    edges { node { name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev } }
+    edges {
+      node {
+        name x_opencti_cvss_v4_base_score x_opencti_cvss_base_score x_opencti_cvss_v2_base_score
+        x_opencti_epss_score x_opencti_cisa_kev
+      }
+    }
   }
 }
 """
@@ -151,18 +157,28 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def highest_cvss_of(nodes: list[dict[str, Any]]) -> Cvss:
+    """#4442: the highest effective CVSS (v4, then v3, then v2 per node) of *nodes*, with its version (pure)."""
+    return highest_cvss(opencti_cvss(n or {}) for n in nodes)
+
+
 def highest_scores(nodes: list[dict[str, Any]]) -> tuple[float | None, float | None, bool]:
-    """#2631: the highest CVSS and EPSS of *nodes*, and whether one is in CISA KEV (pure)."""
-    cvss = [v for n in nodes if (v := _number((n or {}).get("x_opencti_cvss_base_score"))) is not None]
+    """#2631: the highest CVSS and EPSS of *nodes*, and whether one is in CISA KEV (pure).
+
+    #4442: each node's CVSS is its effective score (v4, then v3, then v2; 0 is no score).
+    """
     epss = [v for n in nodes if (v := _number((n or {}).get("x_opencti_epss_score"))) is not None]
     kev = any((n or {}).get("x_opencti_cisa_kev") is True for n in nodes)
-    return (max(cvss) if cvss else None, max(epss) if epss else None, kev)
+    return (highest_cvss_of(nodes).score, max(epss) if epss else None, kev)
 
 
 async def read_cve_scores(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
-) -> tuple[float | None, float | None, bool] | None:
-    """#2631: the CVSS, EPSS and KEV OpenCTI holds on *cves*; ``None`` when OpenCTI fails."""
+) -> tuple[float | None, float | None, bool, str | None] | None:
+    """#2631: the CVSS, EPSS and KEV OpenCTI holds on *cves*, and the CVSS major version (#4442).
+
+    ``None`` when OpenCTI fails.
+    """
     from app.integrations.providers.opencti._common import _graphql
     from app.services.ctem_metrics_collector import _fg
 
@@ -177,7 +193,7 @@ async def read_cve_scores(
         logger.info("CTEM scope gate: OpenCTI CVE scores unavailable: %s", err)
         return None
     nodes = [(e or {}).get("node") or {} for e in ((data or {}).get("vulnerabilities") or {}).get("edges") or []]
-    return highest_scores(nodes)
+    return (*highest_scores(nodes), highest_cvss_of(nodes).version)
 
 
 def software_names(relations: list[dict[str, Any]]) -> list[str]:
@@ -401,13 +417,13 @@ async def _read_with_access(
 
 async def cve_scores(
     db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
-) -> tuple[tuple[float | None, float | None, bool], str]:
-    """#2631: ``((cvss, epss, kev), how the read went)`` for *cves*, read with *reader*'s own access.
+) -> tuple[tuple[float | None, float | None, bool, str | None], str]:
+    """#2631: ``((cvss, epss, kev, cvss version), how the read went)`` for *cves*, with *reader*'s access.
 
     *release* as :func:`cve_software`.
     """
     found, how = await _read_with_access(db, reader, cves, read_cve_scores, release=release, what="CVE scores")
-    return (found if found is not None else (None, None, False)), how
+    return (found if found is not None else (None, None, False, None)), how
 
 
 async def cve_fixes(
