@@ -125,6 +125,12 @@ async def test_the_pass_closes_a_member_closed_at_source_and_counts_it(monkeypat
     from app.services import ctem_case_loop
 
     monkeypatch.setattr(ctem_case_loop, "publish_pending", publish)
+    from app.services import ctem_dependabot_close_guard as close_guard
+
+    async def patched(_payload: Any) -> close_guard.Verdict:
+        # #4493: the manifest guard reads the pin patched, so the close goes on with its note.
+        return close_guard.Verdict(close_guard.CLOSE, "closed at source: glob 9.0.0 in package-lock.json")
+
     get = _get(
         {
             LISTING: (200, [{"number": 5, "state": "open"}]),
@@ -132,9 +138,13 @@ async def test_the_pass_closes_a_member_closed_at_source_and_counts_it(monkeypat
             "/alerts/7": (404, None),
         }
     )
-    counts = await gone.run_pass(_Db(), ORG, get, close=close)  # type: ignore[arg-type]
+    counts = await gone.run_pass(_Db(), ORG, get, close=close, guard=patched)  # type: ignore[arg-type]
     assert closed == [
-        ("123:6", f"alert fixed at GitHub on 2026-12-08T13:00:00Z: {REPO} alert 6"),
+        (
+            "123:6",
+            f"alert fixed at GitHub on 2026-12-08T13:00:00Z: {REPO} alert 6;"
+            " closed at source: glob 9.0.0 in package-lock.json",
+        ),
         ("123:7", f"alert deleted at GitHub: {REPO} alert 7"),
     ]
     assert counts["closed"] == 2 and counts["closed_at_source"] == 1 and counts["superseded"] == 0
