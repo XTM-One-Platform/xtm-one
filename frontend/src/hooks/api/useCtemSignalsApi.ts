@@ -720,6 +720,25 @@ export function useStartCtemSignalPurge() {
   });
 }
 
+/** A dimension `GET /ctem-signals/counts` groups by (`COUNT_DIMENSIONS` of `services/ctem_signals.py`). */
+export type CtemSignalCountDimension = "trigger_path" | "state" | "source" | "lens" | "recorded_day";
+
+/** One row of the counts: the value of each dimension asked, and its count. */
+export type CtemSignalCountRow = Partial<Record<CtemSignalCountDimension, string | null>> & { count: number };
+
+/** The signals the caller sees, counted by the dimensions given (the home exposure funnel, #4492). */
+export function useCtemSignalCounts(groupBy: CtemSignalCountDimension[]) {
+  const query = groupBy.map((d) => `group_by=${d}`).join("&");
+  return useQuery<{ total: number; group_by: CtemSignalCountDimension[]; rows: CtemSignalCountRow[] }>({
+    queryKey: ["ctem-signals", "counts", ...groupBy],
+    queryFn: () => api.get(`/ctem-signals/counts?${query}`),
+    retry: ctemCasesRetry,
+    refetchInterval: (q) => ctemCasesPollInterval(q.state.status, q.state.error),
+    placeholderData: keepPreviousData,
+    throwOnError: false,
+  });
+}
+
 /** The 12 trigger paths with their counts, for the Discovery stage's signals card. */
 export function useCtemSignalPaths() {
   return useQuery<{ paths: CtemSignalPath[] }>({

@@ -54,12 +54,15 @@ CTEM_DASHBOARD_WIDGETS: tuple[str, ...] = (
     "fleets_row",
     "prioritization_funnel",
     "cases",
+    "exposure_funnel",
+    "number_tiles",
 )
 """Every widget of the CTEM command center (``value_band``: the v2 value band, C2 slice V1;
 ``act_now``: the v2 Act now queue, C2 slice V2; ``done_for_you``: the v2 timeline, C2 slice V3;
 ``lifecycle_band``: the v2 stage chips, C2 slice V4; ``stats_coverage``: the v2 stats and coverage, C2 slice V5;
 ``fleets_row``: the v2 fleets row, C2 slice V6; ``prioritization_funnel``: the compact
-prioritization funnel, #11546; ``cases``: the CTEM Cases counts by state, #11545 S5a)."""
+prioritization funnel, #11546; ``cases``: the CTEM Cases counts by state, #11545 S5a; ``exposure_funnel``:
+every signal down to the open cases, #4492; ``number_tiles``: the four actionable figures, #4492)."""
 
 COPILOT_DASHBOARD_WIDGETS: tuple[str, ...] = (
     "hero",

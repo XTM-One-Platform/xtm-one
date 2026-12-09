@@ -5791,7 +5791,9 @@ export type CtemWidgetId =
   | "stats_coverage"
   | "fleets_row"
   | "prioritization_funnel"
-  | "cases";
+  | "cases"
+  | "exposure_funnel"
+  | "number_tiles";
 
 /** Where a widget sits on a dashboard grid, in grid units
  *  (`components/dashboard-grid`). */
