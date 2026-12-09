@@ -241,6 +241,8 @@ async def query_platform_metrics(db: Any, scope: InsightScope, args: dict[str, A
     series = str(args.get("series") or "").strip()
     if db is not None and (not series or series.startswith(RENDER_RELAUNCH_SERIES)):
         await _refresh_render_relaunches(db)
+    if not series or series.startswith(SIGNAL_INBOX_SERIES):
+        await _refresh_signal_inbox()
     return {**scope.header(), **read_metrics(series, _labels_arg(args.get("labels")))}
 
 
@@ -256,3 +258,19 @@ async def _refresh_render_relaunches(db: Any) -> None:
         await refresh_render_relaunches(db)
     except Exception as exc:  # the registry is served as it stands
         logger.warning("Render relaunch gauges not refreshed: %s", exc)
+
+
+#: The signal inbox gauges: the depth is set at scrape time and the oldest age by the inbox pass, so the
+#: process that answers may hold a stale default; all three are read again from the table first (#4499).
+SIGNAL_INBOX_SERIES = "xtmone_ctem_signal_inbox"
+
+
+async def _refresh_signal_inbox() -> None:
+    from app.services import ctem_signal_inbox, ctem_signal_inbox_metrics
+
+    try:  # each reader never raises and leaves its gauge as it was when the table cannot be read
+        await ctem_signal_inbox.depth()
+        await ctem_signal_inbox.dead_letter_count()
+        await ctem_signal_inbox_metrics.refresh_oldest_age()
+    except Exception as exc:  # the registry is served as it stands
+        logger.warning("Signal inbox gauges not refreshed: %s", exc)
