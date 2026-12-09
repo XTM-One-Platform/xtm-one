@@ -26,7 +26,7 @@ import type { CtemSignalCountRow } from "@/hooks/api/useCtemSignalsApi";
 
 export type ExposureFunnelStageKey = "signals" | "in_scope" | "validated" | "in_case";
 
-export const EXPOSURE_FUNNEL_STAGES: readonly ExposureFunnelStageKey[] = ["signals", "in_scope", "validated", "in_case"];
+const EXPOSURE_FUNNEL_STAGES: readonly ExposureFunnelStageKey[] = ["signals", "in_scope", "validated", "in_case"];
 
 /** The signal states each stage holds (the counted state: `case_closed` apart from `case_opened`). */
 export const STAGE_STATES: Record<ExposureFunnelStageKey, readonly string[] | null> = {
@@ -34,13 +34,6 @@ export const STAGE_STATES: Record<ExposureFunnelStageKey, readonly string[] | nu
   in_scope: ["to_validate", "watchlist", "confirmed", "case_opened", "case_closed"],
   validated: ["confirmed", "case_opened", "case_closed"],
   in_case: ["case_opened"],
-};
-
-/** What leaves the funnel between a stage and the next, by the state the signal reads. */
-export const STAGE_DROP_STATES: Record<Exclude<ExposureFunnelStageKey, "signals">, readonly string[]> = {
-  in_scope: ["new", "discarded"],
-  validated: ["to_validate", "watchlist"],
-  in_case: ["confirmed", "case_closed"],
 };
 
 /** How the first band is split: the dimension of `GET /ctem-signals/counts`. */
@@ -54,7 +47,7 @@ export const MAX_BREAKDOWN_LINES = 6;
 /** The key of the summed line past {@link MAX_BREAKDOWN_LINES}. */
 export const OTHER_KEY = "__other__";
 
-export interface ExposureFunnelStage {
+interface ExposureFunnelStage {
   key: ExposureFunnelStageKey;
   total: number;
   /** What this stage removed from the stage above it; null on the first. */

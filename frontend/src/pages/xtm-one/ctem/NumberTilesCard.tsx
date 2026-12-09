@@ -157,7 +157,7 @@ export function NumberTilesCard() {
           id="overdue"
           title={t_i18n("Cases past their SLA")}
           value={n(figures.overdue.total)}
-          context={t_i18n("of {open} open cases", { open: n(overview?.open ?? 0) })}
+          context={t_i18n("{count, plural, one {of # open case} other {of # open cases}}", { count: overview?.open ?? 0 })}
           goodWhenDown
           segments={CTEM_OPEN_CASE_STATES.map((s) => ({
             key: s,
@@ -171,7 +171,7 @@ export function NumberTilesCard() {
           id="new-signals"
           title={t_i18n("New signals in scope (72 h)")}
           value={n(figures.newSignals.current)}
-          context={t_i18n("of {count} signals received in 72 h", { count: n(figures.newSignals.received) })}
+          context={t_i18n("{count, plural, one {of # signal received in 72 h} other {of # signals received in 72 h}}", { count: figures.newSignals.received })}
           delta={figures.newSignals.current - figures.newSignals.previous}
           goodWhenDown
           spark={figures.newSignals.daily}
@@ -181,7 +181,7 @@ export function NumberTilesCard() {
           id="resolved"
           title={t_i18n("Cases resolved since yesterday")}
           value={n(figures.resolved.lastDay)}
-          context={t_i18n("{count} in the last {days} days", {
+          context={t_i18n("{count} in the last {days, plural, one {# day} other {# days}}", {
             count: n(overview?.funnel.resolved_recent ?? figures.resolved.window),
             days: overview?.funnel.resolved_window_days ?? 30,
           })}

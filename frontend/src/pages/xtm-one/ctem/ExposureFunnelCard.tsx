@@ -37,29 +37,29 @@ import {
 import { SIGNALS_TABLE_URL_KEY, signalsHref } from "./loop/signals-route";
 
 /** The stage names and what each holds. @i18n-keys */
-const STAGE_LABEL: Record<ExposureFunnelStageKey, string> = {
+const STAGE_LABEL = {
   signals: "Signals",
   in_scope: "In scope",
   validated: "Validated",
   in_case: "In an open case",
-};
+} as const;
 
 /** What drops before each stage. @i18n-keys */
-const DROP_LABEL: Record<Exclude<ExposureFunnelStageKey, "signals">, string> = {
-  in_scope: "not new or out of scope",
+const DROP_LABEL = {
+  in_scope: "new or out of scope",
   validated: "to validate or on the watchlist",
   in_case: "confirmed, no open case",
-};
+} as const;
 
 /** The switch of the breakdown. @i18n-keys */
-const BREAKDOWN_LABEL: Record<ExposureFunnelBreakdown, string> = {
+const BREAKDOWN_LABEL = {
   source: "By source",
   lens: "By lens",
   trigger_path: "By signal type",
-};
+} as const;
 
 /** The lens names. @i18n-keys */
-const LENS_LABEL: Record<string, string> = { inside: "Inside", outside: "Outside", world: "World" };
+const LENS_LABEL = { inside: "Inside", outside: "Outside", world: "World" } as const;
 
 /** The list each stage opens: the Signals tab on the state that best names it. */
 const STAGE_HREF: Record<ExposureFunnelStageKey, string> = {
@@ -107,7 +107,7 @@ export function ExposureFunnelCard() {
   const branch = caseBranch(overview?.counts);
   const lineLabel = (key: string): string => {
     if (key === OTHER_KEY) return t_i18n("Other");
-    if (breakdown === "lens") return t_i18n(LENS_LABEL[key] ?? key);
+    if (breakdown === "lens") return key in LENS_LABEL ? t_i18n(LENS_LABEL[key as keyof typeof LENS_LABEL]) : key;
     if (breakdown === "trigger_path") {
       const label = paths?.paths.find((p) => p.id === key)?.label;
       return label ? t_i18n(label) : key;
@@ -196,7 +196,7 @@ export function ExposureFunnelCard() {
                   </div>
                   {stage.drop != null && stage.key !== "signals" && (
                     <span className="content-caption text-default-secondary" data-testid={`ctem-exposure-funnel-drop-${stage.key}`}>
-                      {t_i18n("-{count} {reason}", { count: n(stage.drop), reason: t_i18n(DROP_LABEL[stage.key]) })}
+                      {t_i18n("{reason}: -{count}", { count: n(stage.drop), reason: t_i18n(DROP_LABEL[stage.key]) })}
                     </span>
                   )}
                 </li>
