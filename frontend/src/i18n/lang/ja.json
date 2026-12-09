@@ -18127,6 +18127,7 @@
   "low business impact": "ビジネス影響が低い",
   "deprioritized by policy": "ポリシーで優先度を下げた",
   "Open cases": "未解決のケース",
+  "Closed cases": "クローズ済みのケース",
   "Layer": "レイヤー",
   "{count, plural, one {# resolved} other {# resolved}}": "{count, plural, other {解決済み # 件}}",
   "{count, plural, one {# accepted risk} other {# accepted risk}}": "{count, plural, other {リスク受容 # 件}}",
