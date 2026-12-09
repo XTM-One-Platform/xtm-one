@@ -9,7 +9,7 @@
 import type { CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 
 /** The lens words, as the loop trace header draws them. @i18n-keys */
-export const SIGNAL_LENS_LABEL = { inside: "Inside", outside: "Outside", world: "World" } as const;
+const SIGNAL_LENS_LABEL = { inside: "Inside", outside: "Outside", world: "World" } as const;
 
 /** The English lens word of a signal (translated by the caller), the stored value when unknown. */
 export function signalLensLabel(lens: string): string {
