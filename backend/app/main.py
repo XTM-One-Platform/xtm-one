@@ -2339,6 +2339,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_merged_work_task)
     _merged_work_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4388: the cards filed before one person, one open decision per CTEM case, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.work_item_case_decision_fold import run_upgrade_repair as run_case_decision_repair
+
+    _case_decision_task = asyncio.create_task(run_case_decision_repair(), name="ctem-case-decision-fold")
+    _BACKGROUND_ONE_OFFS.add(_case_decision_task)
+    _case_decision_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing

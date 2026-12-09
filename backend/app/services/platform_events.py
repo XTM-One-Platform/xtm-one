@@ -364,10 +364,11 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
             "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
-            "recipients were reminded, never ask again). Filter on owner_agent_id, "
-            "correlation_key (starts_with), priority or needs_human."
+            "recipients were reminded, never ask again) and waits_on_case_decision (it waits on an open "
+            "decision of its CTEM case alone, which got a note: file no card, #4388). Filter on owner_agent_id, "
+            "correlation_key (starts_with), priority, needs_human or waits_on_case_decision."
         ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human"),
+        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human", "waits_on_case_decision"),
     },
     "work_item.needs_human": {
         "description": (
