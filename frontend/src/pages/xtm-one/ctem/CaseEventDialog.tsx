@@ -22,6 +22,7 @@ import { GATE_LABEL } from "./case-gates";
 import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, caseEventIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
+import { evidenceRequestStep } from "./case-events";
 
 interface CaseEventDialogProps {
   /** The row shown; null closes the dialog. */
@@ -162,7 +163,9 @@ export function CaseEventDialog({
   // An applied change's evidence is its `{ids, rollback}` JSON, drawn in words on the
   // Mobilization card: never printed raw here (UX round 1 on #2076, B2).
   const evidence =
-    event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change"
+    event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change" &&
+    // A request the platform closed says so in the title, never its stored marker (#4352).
+    evidenceRequestStep(event) !== "closed"
       ? event.evidence
       : null;
   // Each thing said once (UX round 1 on #1708, B1): a gate row's record says what happened

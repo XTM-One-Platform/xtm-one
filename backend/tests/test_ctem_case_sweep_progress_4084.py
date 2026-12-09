@@ -184,7 +184,7 @@ async def test_a_complete_sweep_counts_every_step(monkeypatch: pytest.MonkeyPatc
 async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch: pytest.MonkeyPatch, world: dict[str, Any], caplog: Any
 ) -> None:
-    from app.services import ctem_cases_store, ctem_decision_groups
+    from app.services import ctem_cases_store, ctem_decision_groups, ctem_retest_launches
 
     async def idle(*_a: Any, **_k: Any) -> dict[str, int]:
         return {"opened": 0, "steps_done": len(loop.SWEEP_STEPS)}
@@ -198,6 +198,7 @@ async def test_a_complete_sweep_with_nothing_to_do_is_still_logged(
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", nothing)
     monkeypatch.setattr(ctem_decision_groups, "consolidate", nothing)
     monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", nothing)
+    monkeypatch.setattr(ctem_retest_launches, "fold_open_launches", nothing)
     world["recheck_seconds"] = 0.0
     with caplog.at_level(logging.INFO, logger=passes.logger.name):
         await passes._case_sweep(time.monotonic() + 5)

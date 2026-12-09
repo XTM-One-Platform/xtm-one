@@ -364,10 +364,11 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
             "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
-            "recipients were reminded, never ask again). Filter on owner_agent_id, "
-            "correlation_key (starts_with), priority or needs_human."
+            "recipients were reminded, never ask again) and waits_on_case_decision (it waits on an open "
+            "decision of its CTEM case alone, which got a note: file no card, #4388). Filter on owner_agent_id, "
+            "correlation_key (starts_with), priority, needs_human or waits_on_case_decision."
         ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human"),
+        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human", "waits_on_case_decision"),
     },
     "work_item.needs_human": {
         "description": (
@@ -624,6 +625,16 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
     },
+    "ctem_case.rescope_requested": {
+        "description": (
+            "A person or a supervising run asked the loop to run again on one open CTEM case (#4353), e.g. after "
+            "an approved re-scope: update_ctem_case request_loop with a reason, written on the case history "
+            "(loop_requested), once per case within 10 minutes. Read the reason and the newest scoping note, "
+            "run the loop from its next step. Payload: case_id, vertical, state, trigger_path, requested_by. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requested_by"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -772,6 +783,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.retargeted",
         "ctem_case.deadline_at_risk",
         "ctem_case.owner_changed",
+        "ctem_case.rescope_requested",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",

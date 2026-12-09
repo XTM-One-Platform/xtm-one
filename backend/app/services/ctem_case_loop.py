@@ -67,6 +67,12 @@ CASE_RETARGETED = "ctem_case.retargeted"
 CASE_DEADLINE_AT_RISK = "ctem_case.deadline_at_risk"
 #: A case changed owner (#4053): a person (Start, a reassignment) or the fleet that runs it.
 CASE_OWNER_CHANGED = "ctem_case.owner_changed"
+#: A person or a supervising run asked the loop to run again on one open case (#4353), e.g. an approved re-scope.
+CASE_RESCOPE_REQUESTED = "ctem_case.rescope_requested"
+#: The case history kind written with it: actor, reason.
+LOOP_REQUESTED = "loop_requested"
+#: A second ask on the same case within this window raises nothing and writes nothing (#4353).
+LOOP_REQUEST_WINDOW = timedelta(minutes=10)
 #: ``owner_kind`` of :data:`CASE_OWNER_CHANGED`: the person owning the case, or the fleet running it.
 OWNER_KIND_PERSON = "person"
 OWNER_KIND_FLEET = "fleet"
@@ -79,6 +85,7 @@ CASE_EVENTS: tuple[str, ...] = (
     CASE_RETARGETED,
     CASE_DEADLINE_AT_RISK,
     CASE_OWNER_CHANGED,
+    CASE_RESCOPE_REQUESTED,
 )
 
 #: SLA per severity when the decision record carries none (dev-docs/ctem-scope-gate.md section 4).
@@ -798,6 +805,50 @@ def queue_retargeted(
     data["to_version"] = new
     data["decision_ids"] = sorted(str(getattr(item, "id", "")) for item in flagged if getattr(item, "id", None))
     events.add(CASE_RETARGETED, data, _event_id(CASE_RETARGETED, case, new))
+    return True
+
+
+def recent_loop_request(history: list[Any], now: datetime) -> datetime | None:
+    """When the newest ``loop_requested`` row of *history* was written, if within :data:`LOOP_REQUEST_WINDOW` of *now*."""
+    newest: datetime | None = None
+    for event in history:
+        if getattr(event, "kind", None) != LOOP_REQUESTED:
+            continue
+        at = rules.as_utc(getattr(event, "at", None))
+        if at is not None and (newest is None or at > newest):
+            newest = at
+    if newest is None or now - newest >= LOOP_REQUEST_WINDOW:
+        return None
+    return newest
+
+
+def request_loop(
+    db: AsyncSession,
+    events: PendingEvents | None,
+    case: CtemCase,
+    *,
+    actor: str,
+    reason: str,
+    history: list[Any],
+    now: datetime,
+) -> bool:
+    """Ask the loop to run again on one open *case* (#4353); whether asked.
+
+    A state change alone raises no event, and a case whose remediation decision a person keeps
+    open is never raised ``stalled``: an approved re-scope had no way to start the loop. This
+    writes one ``loop_requested`` row (actor, reason) and queues ``ctem_case.rescope_requested``,
+    raised by the caller's ``publish_pending`` after its commit. A second ask within
+    :data:`LOOP_REQUEST_WINDOW` (a retry, a double click) writes and raises nothing. The caller
+    has checked the case is open and readable by *actor*.
+    """
+    if recent_loop_request(history, now) is not None:
+        return False
+    text = " ".join((reason or "").split())[:2000]
+    db.add(_event(case.id, actor, LOOP_REQUESTED, now, reason=text or None))
+    if events is not None:
+        data = case_data(case)
+        data["requested_by"] = actor
+        events.add(CASE_RESCOPE_REQUESTED, data, _event_id(CASE_RESCOPE_REQUESTED, case, now.isoformat()))
     return True
 
 
@@ -2704,6 +2755,108 @@ async def close_signal_members(
     return closed
 
 
+#: The reason a member reopens on when its source reopens the object (#4363).
+REOPENED_AT_SOURCE = "reopened at source"
+
+
+async def _closed_by_source(db: AsyncSession, case: CtemCase) -> bool:
+    """Whether *case* is resolved by a source close (#4363): the platform's provider re-scan, nothing else.
+
+    The newest state event moved it to ``resolved`` as the system, and the newest validation
+    entry is a passing :data:`RESCAN_KIND`. A person's close (accepted risk, a resolve by hand)
+    or a check that proved the fix is never undone by a source reopening its object.
+    """
+    if case.state != "resolved":
+        return False
+    validations = [v for v in (case.validations or []) if isinstance(v, dict)]
+    if not validations or validations[-1].get("kind") != RESCAN_KIND or validations[-1].get("result") != "passed":
+        return False
+    last = (
+        await db.execute(
+            select(CtemCaseEvent)
+            .where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "state")
+            .order_by(CtemCaseEvent.at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return last is not None and last.to_value == "resolved" and last.actor == rules.SYSTEM_ACTOR
+
+
+async def reopen_signal_members(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    external_id: str,
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+    note: str | None = None,
+) -> int:
+    """The source reopened its object: reopen the closed case members of its signals (#4363).
+
+    The mirror of :func:`close_signal_members`. Each closed member a signal recorded
+    for *external_id* holds is set open again with an ``issue_reopened`` event whose
+    reason is *note* (the delivery). A case resolved by a source close
+    (:func:`_closed_by_source`) reopens to ``ctem_case_status.reopen_target`` and
+    raises ``ctem_case.reopened``; any other closed case (accepted risk, a person's
+    resolve) keeps its state, the member counting under ``open_at_source_count``. A
+    member already open writes nothing. How many members reopened. The caller commits.
+    """
+    if not (provider or "").strip() or not (external_id or "").strip():
+        return 0
+    now = now or datetime.now(UTC)
+    signals = (
+        (
+            await db.execute(
+                select(CtemSignal).where(
+                    CtemSignal.organization_id == organization_id,
+                    CtemSignal.source_provider == provider,
+                    CtemSignal.source_external_id == external_id,
+                    CtemSignal.case_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    reopened = 0
+    for signal in signals:
+        case_id = signal.case_id
+        if case_id is None:
+            continue
+        member = (
+            await db.execute(
+                select(CtemCaseIssue).where(
+                    CtemCaseIssue.case_id == case_id,
+                    CtemCaseIssue.source == SIGNAL_SOURCE,
+                    CtemCaseIssue.external_id == str(signal.id),
+                    CtemCaseIssue.open.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
+        if member is None:
+            continue
+        case = await locked_case(db, case_id)
+        if case is None:
+            continue
+        member.open = True
+        reopened += 1
+        reason = (note or f"{REOPENED_AT_SOURCE}: {provider} {external_id}")[:300]
+        db.add(_event(case_id, rules.SYSTEM_ACTOR, "issue_reopened", now, issue=f"{SIGNAL_SOURCE}:{signal.id}", reason=reason))
+        if case.state in OPEN_STATES or not await _closed_by_source(db, case):
+            await db.flush()
+            continue
+        db.add(_transition(case, case_status.reopen_target(case), now, reason=reason))
+        case.resolution_kind = None
+        logger.info("CTEM case %s reopened: %s", case.id, reason)
+        if events is not None:
+            events.add(CASE_REOPENED, case_data(case), _event_id(CASE_REOPENED, case, f"source-reopen:{signal.id}:{now.isoformat()}"))
+            events.verticals.add(case.vertical)
+            events.frame(case, "state", now)
+        await db.flush()
+    return reopened
+
+
 #: The case event kind of a source that says fixed while the code still pins the vulnerable version (#4207).
 SOURCE_CONTRADICTION = "source_contradiction"
 
@@ -3087,6 +3240,7 @@ async def held_decision(
     signal or member, or a reopen.
     """
     from app.models.work_item import WorkItem
+    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
 
     row = (
         await db.execute(
@@ -3095,6 +3249,8 @@ async def held_decision(
                 WorkItem.correlation_key == key,
                 WorkItem.status.in_(("done", "cancelled")),
                 WorkItem.completed_at.is_not(None),
+                # A cancel the platform wrote (#4388) is never a person's.
+                WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
             )
             .order_by(WorkItem.completed_at.desc())
             .limit(1)
@@ -3140,6 +3296,7 @@ async def sweep(
     """
     from app.services import ctem_case_opening as case_opening
     from app.services.ctem_case_asset_retire import close_retired_asset_cases
+    from app.services.ctem_case_demo import expire_demo_cards
     from app.services.ctem_case_drift_declared import close_declared_drift_cases
     from app.services.ctem_case_owner import backfill_owners
     from app.services.ctem_case_stall import sweep_stalled
@@ -3160,6 +3317,7 @@ async def sweep(
         "repaired": 0,
         "evidence_waits": 0,
         "deadline_risks": 0,
+        "demo_cards_expired": 0,
     }
     postgres = _is_postgres(db)
     # #2558: every writer that takes several key locks (this sweep, a drain pass, a recompute) holds the
@@ -3264,6 +3422,8 @@ async def sweep(
     async def _stall() -> None:
         # #1736: an open case no gate and no reminder waits on is raised once per stall window.
         counts["stalled"] = await sweep_stalled(db, events=events, now=now, actor=rules.SYSTEM_ACTOR)
+        # #4385: a demo copy's gate card left unanswered past its lifetime is cancelled with a note on the copy.
+        counts["demo_cards_expired"] = await expire_demo_cards(db, now=now)
 
     async def _deadline_risks() -> None:
         # #3975: an open post-quantum readiness case covering a requirement at risk or overdue raises a decision.

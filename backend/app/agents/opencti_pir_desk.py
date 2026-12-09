@@ -53,11 +53,13 @@ LANDSCAPE_REPORTER = "opencti-landscape-reporter"
 FLEET_SLUG = "opencti-pir-desk"
 FLEET_NAME = "PIR intelligence desk"
 
+#: Namespace of every key the desk writes: its shared state and its work items.
+KEY_PREFIX = "opencti:pir-desk:"
 #: Shared state of the fleet: the standing case of each PIR, last answers, counters.
-STATE_KEY = "opencti:pir-desk:state"
+STATE_KEY = f"{KEY_PREFIX}state"
 #: Work-item key prefix of the approval items (indicator revocations, draft validations,
 #: lost standing cases): every key under it wakes the "Gate answered" listener.
-APPROVAL_PREFIX = "opencti:pir-desk:approval:"
+APPROVAL_PREFIX = f"{KEY_PREFIX}approval:"
 #: #3256: one needs_human item per OpenCTI draft the desk staged (the standing case, a hunt
 #: package, a detection set), keyed by this prefix and the draft id, so the work reaches the
 #: live graph only once a person validates it and a draft is never asked about twice.
@@ -67,7 +69,11 @@ DRAFT_APPROVAL_PREFIX = f"{APPROVAL_PREFIX}draft:"
 LOST_CASE_PREFIX = f"{APPROVAL_PREFIX}lost:"
 #: Work-item key prefix of an unfinished hunt package or detection set the orchestrator
 #: resumes itself (#2659): owned by it and taken by its "Follow-up due" inbox.
-FOLLOWUP_PREFIX = "opencti:pir-desk:followup:"
+FOLLOWUP_PREFIX = f"{KEY_PREFIX}followup:"
+#: #4382: the results a card of a draft gone from OpenCTI is closed with: done when the
+#: draft was validated (its case is in the live data), cancelled when it was deleted.
+DRAFT_VALIDATED_RESULT = "validated in OpenCTI"
+DRAFT_GONE_RESULT = "draft no longer exists in OpenCTI"
 #: The assignment that drains the follow-up items.
 FOLLOWUP_DUE = "Follow-up due"
 
@@ -280,19 +286,38 @@ _DRAFT_APPROVAL = (
     f"{STATE_KEY}."
 )
 
+#: #4382: a draft deleted or validated in OpenCTI closes the cards that ask about it, so a
+#: person is never asked to decide on a draft that no longer exists. Read at every run, so the
+#: cards left open before the fix (no lifecycle tied to the draft) are closed by the first run.
+_DRAFT_CARDS_CHECK = (
+    "Then reconcile the open draft cards: list_work_items with correlation_key_prefix "
+    f"{DRAFT_APPROVAL_PREFIX} and open_only true, and read the draft each one names with "
+    "get_opencti_draft_info, the cards an earlier run left open included. A draft reads gone only "
+    "when the tool answers not found (an error or a timeout is not an answer: keep its cards and "
+    "read it at the next run). For every draft that reads gone, a stored one included, close every "
+    f"open card of it: the item keyed {DRAFT_APPROVAL_PREFIX} followed by its id, and every other "
+    f"open item under {KEY_PREFIX} whose key, title or description names that draft id (a marking "
+    "card, a follow-up; list_work_items with correlation_key_prefix "
+    f"{KEY_PREFIX} and open_only true), except a key under {LOST_CASE_PREFIX}. Close each with "
+    "complete_work_item: status done and the result "
+    f"'{DRAFT_VALIDATED_RESULT}' when its case is in the live data, else status cancelled and the "
+    f"result '{DRAFT_GONE_RESULT}'. A draft that reads gone is never asked about again. "
+)
+
 #: #3256: read at the start of every desk run, so a lost draft is named instead of silently
 #: rebuilt.
 _CASE_CHECK = (
     "Before anything else, check the standing case of each PIR in shared state "
     f"{STATE_KEY}: read its stored draft with get_opencti_draft_info and its case in the live data. "
-    "When the draft reads not found and the case is not in the live data, the case is lost: clear "
+    + _DRAFT_CARDS_CHECK
+    + "When the draft reads not found and the case is not in the live data, the case is lost: clear "
     "its case id and draft id from the state, name the loss in missing_context, and create one "
     f"work item keyed {LOST_CASE_PREFIX} followed by the draft id, with dedupe true, dedupe_by "
     "key, needs_human true and a complete ask card saying the standing case was lost with its "
     "draft and what it held (options: rebuild it, or leave it), never more than one per draft id "
     "(read list_work_items with that correlation key first, any status); do not rebuild it "
     "silently. When the draft was validated and the case is in the live data, keep the case id, "
-    "clear the draft id and reuse the live case.\n"
+    "clear the draft id and reuse the live case: no person card for it.\n"
 )
 
 _COMMON = {

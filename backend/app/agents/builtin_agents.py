@@ -3259,6 +3259,8 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
     "ctem_case.retargeted",
     # #3975: an open post-quantum readiness case covers a requirement whose deadline is at risk or passed.
     "ctem_case.deadline_at_risk",
+    # #4353: a person or a supervising run asked the loop to run again on the case (an approved re-scope).
+    "ctem_case.rescope_requested",
 )
 
 # ── A person's answer to a waiting gate resumes the case (#1388) ──
@@ -3509,6 +3511,10 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
             "each stale decision with a note naming its replacement and file it again for the case's current "
             "fixed version with the case's current flaws, never editing its question in place. "
+            "On ctem_case.rescope_requested (requested_by asked the loop to run again, e.g. an approved re-scope): "
+            "add a note to that work item, re-read the case with get_ctem_case, read the reason on its newest "
+            "loop_requested history row and its newest scoping note, and run the loop again from the step they name; "
+            "a held ctem:remediation: decision stays held (never filed again unless the case's facts changed). "
             "On ctem_case.deadline_at_risk (a post-quantum compliance requirement the case covers is at_risk or "
             "overdue: requirement, requirement_status and deadline in the trigger): add a note to that work item "
             "and file one needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "

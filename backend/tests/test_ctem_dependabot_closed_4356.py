@@ -108,7 +108,11 @@ async def test_the_pass_closes_a_member_closed_at_source_and_counts_it(monkeypat
     async def members(_db: Any, _org: Any) -> dict[str, list[gone.Member]]:
         return {REPO: [_member("5"), _member("6"), _member("7")]}
 
+    async def no_closed_members(_db: Any, _org: Any) -> dict[str, list[gone.Member]]:
+        return {}
+
     monkeypatch.setattr(gone, "open_members", members)
+    monkeypatch.setattr(gone, "closed_members", no_closed_members)
     closed: list[tuple[str, str]] = []
 
     async def close(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: str) -> int:

@@ -85,6 +85,10 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
   budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
   evidence ``pass name:count``, the summary says what the cancellation left.
+* ``ctem_pass_stalled``: same fleets, while a CTEM decide pass (the new-signal
+  recheck, the lookup retry) decided 0 rows on each of its newest runs and left
+  rows waiting every time (#4349, :func:`app.services.ctem_pass_runs.stalled_passes`);
+  evidence ``pass name:deferred``.
 * ``runs_expired_before_start``: member runs of the last :data:`UNSTARTED_WINDOW`
   that ended without any worker starting them (``stop_reason`` ``expired_not_started``
   or ``superseded``, #4347), per assignment with their oldest and newest end;
@@ -178,6 +182,7 @@ FINDING_FIX: dict[str, str] = {
     "shared_agent_without_lending": FIX_OWNER,
     "case_deliveries_dropped": FIX_OWNER,
     "ctem_pass_cancelled": FIX_OWNER,
+    "ctem_pass_stalled": FIX_OWNER,
     "runs_expired_before_start": FIX_OWNER,
     "worker_starvation": FIX_OWNER,
 }
@@ -249,6 +254,10 @@ FINDING_ADVICE: dict[str, str] = {
     "ctem_pass_cancelled": (
         "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
         "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
+    ),
+    "ctem_pass_stalled": (
+        "A CTEM decide pass ends every run with rows deferred and none decided, so its backlog waits. Read "
+        "get_ctem_pass_outcomes: the phases of its outcome name the step that spends the budget."
     ),
     "runs_expired_before_start": (
         "No worker took these runs in time (a worker outage or a saturated pool): an expired event run is "
@@ -691,6 +700,7 @@ async def _assignment_findings(
     out += await _dropped_delivery_findings([r[0] for r in rows])
     if any(_hears_case_events(trigger, config) for _aid, trigger, config, *_rest in rows):
         out += await _cancelled_pass_findings()
+        out += await _stalled_pass_findings()
     return out
 
 
@@ -784,6 +794,21 @@ async def _cancelled_pass_findings() -> list[FleetFinding]:
     return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
 
 
+async def _stalled_pass_findings() -> list[FleetFinding]:
+    """#4349: the CTEM decide passes whose newest runs decided nothing while rows waited for them."""
+    from app.services.ctem_pass_runs import stalled_passes
+
+    stalled = await stalled_passes()
+    if not stalled:
+        return []
+    parts = [
+        f"'{name}' decided 0 rows on its last {s['runs']} runs, {s['deferred']} left waiting"
+        for name, s in sorted(stalled.items())
+    ]
+    summary = f"{len(stalled)} CTEM decide pass(es) stalled: " + "; ".join(parts)
+    return [_finding("ctem_pass_stalled", summary, [f"{name}:{s['deferred']}" for name, s in sorted(stalled.items())])]
+
+
 def _last_at_text(last_at: object) -> str:
     """#4076: ', last at HH:MMZ' for a cancellation's epoch seconds, so a reader sees when they stopped."""
     try:
@@ -856,6 +881,12 @@ async def _work_item_findings(
         )
     ).all()
     past_due = [wid for wid, human in overdue if not human]
+    if past_due:
+        # Late only because it waits on its case's open decision: not an owner's question (#4388).
+        from app.services.work_item_case_decision_fold import items_waiting_on_case_decision
+
+        behind = await items_waiting_on_case_decision(db, past_due)
+        past_due = [wid for wid in past_due if wid not in behind]
     if past_due:
         out.append(_finding("past_due", f"{len(past_due)} open item(s) past their due date", past_due))
     # A person's open decision past its due date: its card is the decision (remind, never a new card).

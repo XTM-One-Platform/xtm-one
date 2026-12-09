@@ -38,9 +38,11 @@ of the inventory, rules only:
   a case whose chosen remediation option names owner preconditions keeps its
   state too (#2947): the archive is the fix being applied, a person closes it;
 - a case with an open gate decision whose gate waits for a person at the owning
-  fleet's autonomy level (``full_gates``, or a ``wait`` pin) is never resolved by
-  this pass (#3802): the close is proposed in the case history once and the
-  person decides;
+  fleet's autonomy level (``full_gates``, or a ``wait`` pin) is resolved by this
+  pass only on a lifecycle tag its source wrote (``asset archived``: the code
+  host's archive flag, #4381 and the #4330 ruling), its held decisions cancelled
+  with the evidence and the read time; a removal (a deleted record in the change
+  log) is proposed in the case history once and the person decides (#3802);
 - the case is resolved ``not_exposed`` with the evidence ``asset archived`` or
   ``asset removed`` and raises ``ctem_case.resolved``; the history names the
   record (id, source) and the status read; each open decision item of the case
@@ -104,6 +106,8 @@ PROPOSED_CLOSE_OPTION = "close_proposed"
 PROPOSED_CLOSE_PAYLOAD = "proposed_close"
 #: The result of the decision item whose person accepted the proposed close (#4194).
 PROPOSED_CLOSE_RESULT = "Closed: CTEM case {case_id} resolved {resolution}, {evidence}, on the answer of {who}."
+#: What the cancelled decision of a case resolved through a held gate on its source's lifecycle fact says (#4381).
+SOURCE_CLOSE = "closed on its source's evidence through the held gate (#4381)"
 #: The reason of a heal reopen (#3802).
 HEAL_REASON = "reopened: closed as asset archived on an activity status, no lifecycle fact in the inventory (#3802)"
 
@@ -555,12 +559,15 @@ def close_option(*, evidence: str, reason: str, resolution: str) -> dict[str, st
     return {"key": PROPOSED_CLOSE_OPTION, "label": label, "effect": effect[:MAX_EFFECT_CHARS]}
 
 
-def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None:
+def with_close_option(ask: Any, option: dict[str, str], *, recommend: bool = True) -> dict[str, Any] | None:
     """*ask* with the close *option* recommended, ``None`` when it already offers it readably (pure, #4194).
 
     A full ask (``decision_ask.MAX_OPTIONS``) gives up its last option for it: the person
     always sees the close the platform concluded. A close option already offered whose text
     a person cannot read (an id written before #4350) is replaced by *option* in place.
+
+    With *recommend* false (#4371) the gate owner's recommendation stays: the close is one more
+    option, and a full ask gives up its last option that is not the recommended one.
     """
     from app.services.decision_ask import MAX_OPTIONS
 
@@ -578,6 +585,13 @@ def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None
             options[i] = {**options[i], "label": option["label"], "effect": option["effect"]}
         base["options"] = options
         return base
+    if not recommend:
+        kept = str(base.get("recommendation") or "").casefold()
+        while len(options) >= MAX_OPTIONS:
+            spare = [i for i, o in enumerate(options) if str(o.get("key", "")).casefold() != kept]
+            options.pop(spare[-1] if spare else len(options) - 1)
+        base["options"] = [*options, option]
+        return base
     options = [*options[: MAX_OPTIONS - 1], option]
     base["options"] = options
     base["recommendation"] = PROPOSED_CLOSE_OPTION
@@ -585,9 +599,11 @@ def with_close_option(ask: Any, option: dict[str, str]) -> dict[str, Any] | None
 
 
 async def offer_close_on_decisions(
-    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str
+    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str, recommend: bool = True
 ) -> int:
     """Add the proposed close, recommended, to every open decision of *case*; how many decisions changed (#4194).
+
+    With *recommend* false (#4371) each decision keeps its own recommendation.
 
     Idempotent: a decision that already offers it is left as it is, so a second sweep adds
     nothing and a case proposed before the fix gets it at the next sweep. A grouped decision
@@ -598,7 +614,7 @@ async def offer_close_on_decisions(
     option = close_option(evidence=evidence, reason=reason, resolution=resolution)
     changed = 0
     for item in await _open_decisions(db, case.id):
-        ask = with_close_option(item.ask, option)
+        ask = with_close_option(item.ask, option, recommend=recommend)
         if ask is None:
             continue
         # #4350: the card is checked before it is stored, as the create path does (#3262): a text
@@ -667,11 +683,23 @@ async def repair_close_cards(db: AsyncSession) -> list[str]:
 
 
 async def propose_close(
-    db: AsyncSession, case: CtemCase, *, reason: str, evidence: str, resolution: str, now: datetime
+    db: AsyncSession,
+    case: CtemCase,
+    *,
+    reason: str,
+    evidence: str,
+    resolution: str,
+    now: datetime,
+    recommend: bool = True,
 ) -> bool:
-    """The close a held gate decides (#3802, #4194): the history note once, the close option on every open decision."""
+    """The close a held gate decides (#3802, #4194): the history note once, the close option on every open decision.
+
+    *recommend* false (#4371) leaves each decision's own recommendation in place.
+    """
     noted = await _propose_close(db, case, reason=reason, evidence=evidence, now=now)
-    offered = await offer_close_on_decisions(db, case, reason=reason, evidence=evidence, resolution=resolution)
+    offered = await offer_close_on_decisions(
+        db, case, reason=reason, evidence=evidence, resolution=resolution, recommend=recommend
+    )
     return noted or offered > 0
 
 
@@ -922,8 +950,12 @@ async def _close_batch(
         evidence = REMOVED if all(r.evidence == REMOVED for r, _ in found) else ARCHIVED
         subject = ", ".join(dict.fromkeys(s for _, s in found))
         reason = _reason(found[0][0], subject) if len(found) == 1 else f"{evidence}: {subject}"[:300]
-        if await _gate_holds(db, case):
-            # #3802: a gate that waits for a person is never bypassed: the close is proposed, the person decides.
+        held = await _gate_holds(db, case)
+        if held and not all(r.evidence == ARCHIVED for r, _ in found):
+            # #3802: a gate that waits for a person is never bypassed on a removal inferred from the change
+            # log: the close is proposed, the person decides. A lifecycle tag the code host or the source
+            # wrote (archived, decommissioned, retired) is the source's own fact and resolves through the
+            # held gate (#4381, the #4330 ruling).
             if await propose_close(db, case, reason=reason, evidence=evidence, resolution=RESOLUTION, now=now):
                 logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
             continue
@@ -942,7 +974,13 @@ async def _close_batch(
             )
         db.add(loop._transition(case, "resolved", now, reason=reason, evidence=evidence))
         case.resolution_kind = RESOLUTION
-        cancelled = await _cancel_decisions(db, case, evidence=evidence, subject=subject, now=now)
+        cancelled = await _cancel_decisions(
+            db,
+            case,
+            evidence=f"{evidence}, read {now.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}, {SOURCE_CLOSE}" if held else evidence,
+            subject=reason if held else subject,
+            now=now,
+        )
         resolved += 1
         logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", case.id, reason, cancelled)
         if events is not None:

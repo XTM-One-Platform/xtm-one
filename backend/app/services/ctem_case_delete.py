@@ -382,6 +382,24 @@ async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
         )
 
 
+async def _cancel_past_due_cards(db: AsyncSession, items: list[Any], result: str, *, now: datetime) -> list[Any]:
+    """Cancel the open fleet health ``past_due`` cards about the cancelled *items* (#4383); their ids.
+
+    A card filed as a plain decision (no ``blocked_on``) is not reached by the
+    :func:`_waiting_items` walk, and this bulk write never goes through the work item
+    service that supersedes the cards of an item it ends. Same session, same result as
+    the items; a card in hand (answered, or claimed by a run) is left to its run; the
+    cards' status events are raised once the caller commits.
+    """
+    if not items:
+        return []
+    from app.services.fleet_health_cards import cancel_past_due_cards_about, publish_after_commit
+
+    previous = await cancel_past_due_cards_about(db, [i.id for i in items], result, now=now, skip=[i.id for i in items])
+    publish_after_commit(db, previous)
+    return list(previous)
+
+
 async def cancel_case_work(
     db: AsyncSession,
     case: Any,
@@ -397,7 +415,9 @@ async def cancel_case_work(
 
     The case's work items are those :func:`_belongs_to` names and the open items that wait on
     them through ``blocked_on`` (:func:`_waiting_items`, #4202): a past-due advisory on the
-    case's loop item, a gate-release item on its gate.
+    case's loop item, a gate-release item on its gate. The fleet health ``past_due`` cards
+    about any item it cancels end too, with the same result, whether or not they wait on it
+    (:func:`_cancel_past_due_cards`, #4383); a card in hand stays with its run.
 
     The one write of the three paths that end a case: a delete, a resolve on a retired
     asset and a person's (or an agent's) move into a closed state. Every item is
@@ -434,6 +454,7 @@ async def cancel_case_work(
         item.needs_human = False
         item.completed_at = now
         item.result = item_result.strip()
+    await _cancel_past_due_cards(db, items, item_result.strip(), now=now)
     if count_decision:
         await _record_decisions(db, items)
     groups = [

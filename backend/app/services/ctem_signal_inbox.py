@@ -588,6 +588,25 @@ async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None
 _prepare_task: asyncio.Task[Any] | None = None
 
 
+def shared_gate_reads() -> dict[tuple[Any, ...], tuple[float, Any]]:
+    """#4349: the gate reads the drain keeps, for the scope gate's decide passes to share; capped as the drain caps it."""
+    if len(_SHARED_GATE_READS) > SHARED_GATE_READS_MAX:
+        _SHARED_GATE_READS.clear()
+    return _SHARED_GATE_READS
+
+
+async def gate_reads_ready(deadline: float) -> bool:
+    """#4349: :func:`_gate_reads_ready` for the decide passes (``new_signal_recheck``, ``lookup_retry``), ended by *deadline*.
+
+    Called inside ``shared_reads(shared_gate_reads())``. A wait cut by *deadline* answers ``False``;
+    the build it started keeps running in its own task and serves the next pass.
+    """
+    try:
+        return await asyncio.wait_for(_gate_reads_ready(deadline), timeout=max(0.0, deadline - time.monotonic()))
+    except TimeoutError:
+        return False
+
+
 async def _gate_reads_ready(deadline: float) -> bool:
     """#4172: whether the drain may record: the kept gate reads are fresh, built again ahead of expiry.
 
