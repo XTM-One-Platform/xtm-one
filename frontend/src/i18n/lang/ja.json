@@ -23827,5 +23827,6 @@
   "Trace archive": "トレースアーカイブ",
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}、{count, plural, other {#日間}}保持",
   "Expired traces are deleted, not archived": "期限切れのトレースはアーカイブされずに削除されます",
-  "Archiving": "アーカイブ中"
+  "Archiving": "アーカイブ中",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "非推奨のハンドオーバー先: 引き継ぐエージェントはもうこの対象に到達できないため、再共有されるまでハンドオーバーは無効です。"
 }

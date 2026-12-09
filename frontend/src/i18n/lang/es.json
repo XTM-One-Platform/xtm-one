@@ -23827,5 +23827,6 @@
   "Trace archive": "Archivo de trazas",
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}, conservado {count, plural, one {# día} other {# días}}",
   "Expired traces are deleted, not archived": "Las trazas caducadas se eliminan, no se archivan",
-  "Archiving": "Archivando"
+  "Archiving": "Archivando",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Destino de handover obsoleto: el agente que le transfiere ya no lo alcanza, por lo que el handover queda inactivo hasta que se vuelva a compartir."
 }
