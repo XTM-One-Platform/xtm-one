@@ -23827,6 +23827,7 @@
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}、{count, plural, other {#日間}}保持",
   "Expired traces are deleted, not archived": "期限切れのトレースはアーカイブされずに削除されます",
   "Archiving": "アーカイブ中",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "非推奨のハンドオーバー先: 引き継ぐエージェントはもうこの対象に到達できないため、再共有されるまでハンドオーバーは無効です。",
   "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}": "{count, plural, other {開けないエージェント #件}}",
   "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}": "{count, plural, other {{targets} へのハンドオーバーは無効です: このエージェントはもう対象に到達できません。}}",
   "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}": "{count, plural, other {対象の所有者に再共有を依頼するか、ハンドオーバーを削除してください。}}",

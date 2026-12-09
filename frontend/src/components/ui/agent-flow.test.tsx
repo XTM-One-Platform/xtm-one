@@ -87,6 +87,21 @@ describe("AgentFlowGraph deprecated handovers", () => {
     expect(named("C")).toBe("true");
     expect(named("B")).toBeNull();
   });
+
+  it("keeps a deprecated handover to an agent the viewer cannot open, to an unreachable node that opens nothing", async () => {
+    const onNavigateToAgent = vi.fn();
+    // "hidden" is none of the agents the viewer gets.
+    const agents = [{ ...agent("a", ["b", "hidden"]), deprecated_handover_agent_ids: ["hidden"] } as Agent, agent("b")];
+    const { container } = renderWithProviders(<AgentFlowGraph agents={agents} onNavigateToAgent={onNavigateToAgent} />);
+    const edge = container.querySelector('path[data-edge-id][aria-label="Handover A to An agent you cannot open, all types"]');
+    expect(edge?.getAttribute("data-edge-dashed")).toBe("true");
+    const node = [...container.querySelectorAll("[aria-label]")].find((el) => el.getAttribute("aria-label")?.startsWith("An agent you cannot open · Unreachable"));
+    expect(node).toBeTruthy();
+    fireEvent.click(node!);
+    // A single click is handled once the double-click window has passed.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+    expect(onNavigateToAgent).not.toHaveBeenCalled();
+  });
 });
 
 describe("AgentFlowGraph fillHeight", () => {

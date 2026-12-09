@@ -23827,6 +23827,7 @@
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}, conservée {count, plural, one {# jour} other {# jours}}",
   "Expired traces are deleted, not archived": "Les traces expirées sont supprimées, pas archivées",
   "Archiving": "Archivage actif",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Cible de handover obsolète : l'agent qui lui transmet ne l'atteint plus, le handover reste inactif jusqu'à ce qu'elle soit repartagée.",
   "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}": "{count, plural, one {un agent que vous ne pouvez pas ouvrir} other {# agents que vous ne pouvez pas ouvrir}}",
   "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}": "{count, plural, one {Le handover vers {targets} est inactif : cet agent ne l'atteint plus.} other {Les handovers vers {targets} sont inactifs : cet agent ne les atteint plus.}}",
   "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}": "{count, plural, one {Demandez au propriétaire de la cible de la repartager, ou supprimez le handover.} other {Demandez aux propriétaires des cibles de les repartager, ou supprimez les handovers.}}",

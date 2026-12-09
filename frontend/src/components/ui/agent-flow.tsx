@@ -824,6 +824,22 @@ const EdgeRow = memo(function EdgeRow({
   );
 }, sameEdgeRow);
 
+/** The stand-in node of a deprecated handover target the viewer cannot open: no name, no handover of its own. */
+function unreachableTarget(id: string, name: string): Agent {
+  return {
+    id,
+    name,
+    enabled: true,
+    is_company_managed: false,
+    icon: "",
+    fleet: null,
+    handover_agent_ids: [],
+    handover_types: {},
+    handover_conditions: {},
+    output_format: "markdown",
+  } as unknown as Agent;
+}
+
 // ─── Main component ─────────────────────────────────────────
 // ─── Zoom / Pan constants ────────────────────────────────────
 const MIN_ZOOM = VIEW_ZOOM.min;
@@ -833,7 +849,7 @@ const ZOOM_BTN_STEP = 0.10; // for +/- buttons
 const NODE_DRAG_THRESHOLD_PX = 4;
 
 export function AgentFlowGraph({
-  agents,
+  agents: agentsProp,
   generalAssistant,
   activeAgentIds: activeAgentIdsProp,
   editableAgentIds,
@@ -861,8 +877,8 @@ export function AgentFlowGraph({
   staticView = false,
   onStaticOpen,
   viewOnlyNodeIds,
-  ghostNodes,
-  ghostDetails,
+  ghostNodes: ghostNodesProp,
+  ghostDetails: ghostDetailsProp,
   viewedFleetId = null,
   dashedEdgeIds,
   dashedEdgeTooltip,
@@ -871,6 +887,47 @@ export function AgentFlowGraph({
   ref,
 }: AgentFlowGraphProps) {
   const { t_i18n, locale, intl } = useFormatter();
+  // A deprecated handover whose target the viewer cannot open: the target is
+  // none of `agents`, so it is drawn as a ghost of its own ("An agent you
+  // cannot open", marked unreachable) that opens nothing, and the dotted
+  // deprecated edge still shows where the handover goes. With an edge list
+  // (a fleet page), only the targets of the edges it draws.
+  const unreachableIds = useMemo(() => {
+    const known = new Set(agentsProp.map(a => a.id));
+    const ids = new Set<string>();
+    for (const a of agentsProp) {
+      for (const target of a.deprecated_handover_agent_ids ?? []) {
+        if (target === a.id || known.has(target)) continue;
+        if (edgeIds && !edgeIds.has(`${a.id}->${target}`)) continue;
+        ids.add(target);
+      }
+    }
+    return ids;
+  }, [agentsProp, edgeIds]);
+  const agents = useMemo(
+    () => unreachableIds.size === 0
+      ? agentsProp
+      : [...agentsProp, ...[...unreachableIds].sort().map(id => unreachableTarget(id, t_i18n("An agent you cannot open")))],
+    [agentsProp, unreachableIds, t_i18n],
+  );
+  const ghostNodes = useMemo(
+    () => unreachableIds.size === 0
+      ? ghostNodesProp
+      : new Map([...(ghostNodesProp ?? []), ...[...unreachableIds].map((id): [string, string] => [id, t_i18n("Unreachable")])]),
+    [ghostNodesProp, unreachableIds, t_i18n],
+  );
+  const ghostDetails = useMemo(
+    () => unreachableIds.size === 0
+      ? ghostDetailsProp
+      : new Map([
+        ...(ghostDetailsProp ?? []),
+        ...[...unreachableIds].map((id): [string, string] => [
+          id,
+          t_i18n("Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back."),
+        ]),
+      ]),
+    [ghostDetailsProp, unreachableIds, t_i18n],
+  );
   // The polled inputs held by content: a poll tick that rebuilds the same
   // running agents or live edges as new objects hands the drawing the objects
   // it already drew, so nothing is recomputed or redrawn for it.
@@ -1279,14 +1336,15 @@ export function AgentFlowGraph({
 
   // ── Node click handler ──
   const handleNodeClick = useCallback((nodeId: string, nodeIsEditable: boolean, nodeIsGeneralAssistant: boolean, e: EdgeClickAt) => {
-    // A group node opens; it never starts or ends a handover.
+    // A group node opens; it never starts or ends a handover. An unreachable
+    // target is none the viewer may open: it opens nothing.
     if (isViewOnlyId(nodeId)) {
       e.stopPropagation();
       setTypePicker(null);
       setEdgeEditor(null);
       setConnectSource(null);
       setMousePos(null);
-      onNavigateToAgent?.(nodeId);
+      if (!unreachableIds.has(nodeId)) onNavigateToAgent?.(nodeId);
       return;
     }
     // A plain click selects the agent and opens its drawer; a
@@ -1340,7 +1398,7 @@ export function AgentFlowGraph({
       setConnectSource(null);
       setMousePos(null);
     }
-  }, [isEditable, connectSource, typePicker, edgeEditor, agents, isViewOnlyId, onNavigateToAgent, onShowDetails]);
+  }, [isEditable, connectSource, typePicker, edgeEditor, agents, isViewOnlyId, unreachableIds, onNavigateToAgent, onShowDetails]);
 
   // A press on a node's connect handle starts a handover from it,
   // the gesture a plain click made before; the canvas neither pans nor moves the node.
@@ -3308,7 +3366,7 @@ export function AgentFlowGraph({
                   });
                   return;
                 }
-                if (e.key !== "Enter" || !onShowDetails || node.isGeneralAssistant) return;
+                if (e.key !== "Enter" || !onShowDetails || node.isGeneralAssistant || unreachableIds.has(node.id)) return;
                 e.preventDefault();
                 onShowDetails(node.id);
               }}
@@ -3316,7 +3374,7 @@ export function AgentFlowGraph({
                 // A static view: the container's click opens the full graph on this node.
                 if (staticView) return;
                 // Ctrl/Cmd+click → navigate to agent detail
-                if ((e.ctrlKey || e.metaKey) && !node.isGeneralAssistant && onNavigateToAgent) {
+                if ((e.ctrlKey || e.metaKey) && !node.isGeneralAssistant && !unreachableIds.has(node.id) && onNavigateToAgent) {
                   e.stopPropagation();
                   onNavigateToAgent(node.id);
                   return;

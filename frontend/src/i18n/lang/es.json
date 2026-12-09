@@ -23827,6 +23827,7 @@
   "{prefix}, kept {count, plural, one {# day} other {# days}}": "{prefix}, conservado {count, plural, one {# día} other {# días}}",
   "Expired traces are deleted, not archived": "Las trazas caducadas se eliminan, no se archivan",
   "Archiving": "Archivando",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Destino de handover obsoleto: el agente que le transfiere ya no lo alcanza, por lo que el handover queda inactivo hasta que se vuelva a compartir.",
   "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}": "{count, plural, one {un agente que no puede abrir} other {# agentes que no puede abrir}}",
   "{count, plural, one {The handover to {targets} is inactive: this agent no longer reaches it.} other {The handovers to {targets} are inactive: this agent no longer reaches them.}}": "{count, plural, one {El handover a {targets} está inactivo: este agente ya no lo alcanza.} other {Los handovers a {targets} están inactivos: este agente ya no los alcanza.}}",
   "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}": "{count, plural, one {Pida al propietario del destino que vuelva a compartirlo, o elimine el handover.} other {Pida a los propietarios de los destinos que vuelvan a compartirlos, o elimine los handovers.}}",
