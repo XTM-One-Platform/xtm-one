@@ -218,8 +218,8 @@ async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
     async def _creds(*_a: Any, **_kw: Any) -> Any:
         return "http://opencti.invalid", {}
 
-    async def _hang(*_a: Any, **_kw: Any) -> Any:
-        await asyncio.sleep(60)
+    hangs: list[str] = []
+    _hang = _marked_hang(hangs)
 
     async def _remote(db: Any, _row: Any, *_a: Any, **_kw: Any) -> None:
         await ctem_cve_software.cve_software(db, uuid.uuid4(), ["CVE-2023-38646"])
@@ -232,13 +232,13 @@ async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
     db = _Db(rows)
     monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))
 
-    started = time.monotonic()
-    deadline = started + 0.6
+    deadline = time.monotonic() + 0.6
     counts = await asyncio.wait_for(
         store.recheck_lookup_failed(db, now=NOW, batch=50, deadline=deadline),  # type: ignore[arg-type]
-        timeout=5.0,
+        timeout=_HANG_GUARD_SECONDS,
     )
-    assert time.monotonic() - started < 0.6 + 0.3
+    # The deadline cut every hanging read it started (#4543: no wall-clock bound, a loaded worker stretches it).
+    assert "completed" not in hangs and hangs.count("cancelled") == hangs.count("entered")
     assert counts.get("deferred", 0) > 0
 
 
@@ -276,8 +276,8 @@ async def test_a_hanging_opencrq_read_defers_the_rows_by_the_deadline(
     async def _connection(*_a: Any, **_kw: Any) -> Any:
         return "http://opencrq.invalid", {}
 
-    async def _hang(*_a: Any, **_kw: Any) -> Any:
-        await asyncio.sleep(60)
+    hangs: list[str] = []
+    _hang = _marked_hang(hangs)
 
     async def _no_remote(*_a: Any, **_kw: Any) -> None:
         return None
@@ -296,12 +296,14 @@ async def test_a_hanging_opencrq_read_defers_the_rows_by_the_deadline(
     db = _Db(rows)
     monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))
 
-    started = time.monotonic()
     counts = await asyncio.wait_for(
-        store.recheck_lookup_failed(db, now=NOW, batch=10, deadline=started + 0.3),  # type: ignore[arg-type]
-        timeout=5.0,
+        store.recheck_lookup_failed(db, now=NOW, batch=10, deadline=time.monotonic() + 0.3),  # type: ignore[arg-type]
+        timeout=_HANG_GUARD_SECONDS,
     )
-    assert time.monotonic() - started < 0.3 + 0.2
+    # The deadline cut the OpenCRQ read, or came before it started (#4543: no wall-clock bound; 3.00 s in
+    # merge_group run 48423631711).
+    assert "completed" not in hangs
+    assert hangs.count("cancelled") == hangs.count("entered")
     # Never decided without the risk scenarios: every row waits for the next pass.
     assert counts == {"deferred": len(rows)} and db.decided == []
 
@@ -363,14 +365,30 @@ async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcom
     monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.3)
     monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.1)
 
-    took = await passes.run_pass("lookup retry", passes._lookup_retry)
-    assert took < passes.PASS_BUDGET_SECONDS + passes.PASS_GRACE_SECONDS
-    assert cancelled == []  # never cut at the hard limit
+    await passes.run_pass("lookup retry", passes._lookup_retry)
+    # Stopped by its own stop, never cut at the hard limit: the timers fire in order, so a loaded worker
+    # that stalls the loop delays both alike and no wall-clock bound is asserted (#4543).
+    assert cancelled == []
     ((state, outcome),) = kept
     assert state == ctem_pass_runs.PARTIAL
     # #4349: the outcome carries the seconds of each step it reached.
     assert set(outcome.pop("phases")) == {"gate_reads"}
     assert outcome == {"to_validate": 20, "discarded": 5, "deferred": 25, "stopped": 1}
+
+
+def _marked_hang(hangs: list[str]) -> Any:
+    """A remote read that never answers, marking ``entered`` then ``cancelled`` (cut) or ``completed`` (60 s)."""
+
+    async def _hang(*_a: Any, **_kw: Any) -> Any:
+        hangs.append("entered")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            hangs.append("cancelled")
+            raise
+        hangs.append("completed")
+
+    return _hang
 
 
 def _hanging_session(hangs: list[str]) -> type:
