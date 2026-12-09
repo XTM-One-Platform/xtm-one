@@ -438,6 +438,16 @@ async def _ticketing_sync(_deadline: float) -> None:
         await ctem_case_loop.publish_pending(pending)
         if any(v for k, v in counts.items() if k != "not_connected"):
             logger.info("CTEM ticketing sync: %s", counts)
+    # #4421: a Mobilize decision filed under a ticketing setting that changed since is acted on.
+    from app.services import ctem_mobilize_premise
+
+    async with async_session() as db:
+        pending = ctem_case_loop.PendingEvents()
+        lifted = await ctem_mobilize_premise.sweep(db, events=pending, base_url=app_settings.frontend_url)
+        await db.commit()
+        await ctem_case_loop.publish_pending(pending)
+        if lifted["lifted"] or lifted["errors"]:
+            logger.info("CTEM Mobilize premise sweep: %s", lifted)
 
 
 async def _refused_signal_replay(_deadline: float) -> None:

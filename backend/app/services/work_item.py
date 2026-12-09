@@ -2384,6 +2384,10 @@ async def create_work_item(
         payload = await with_filed_for_version(db, key, payload)
         # A review decision records the threat package it asks a person to approve (#4177).
         payload = await with_filed_for_package(db, key, payload)
+        # A Mobilize decision records the ticketing setting that refused the loop's create (#4421).
+        from app.services.ctem_mobilize_premise import with_ticketing_premise
+
+        payload = await with_ticketing_premise(db, key, payload)
         # The card the platform completed is held to the same readability rule as the agent's text (#3262).
         structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
         ask_warnings += composed_warnings
@@ -5934,6 +5938,36 @@ async def _record_ask(
     return previous_status, note, item_title
 
 
+async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | None:
+    """Re-read the ticketing premise of a Mobilize decision on Re-check (#4421) and commit when it lifted.
+
+    Answers the item's previous status when the card was cancelled (the loop
+    opened the ticket), else ``None`` and nothing is written: the ask goes on.
+    """
+    from app.services import ctem_mobilize_premise as premise
+
+    if not premise.is_mobilize_key(item.correlation_key):
+        return None
+    from app.core.config import settings as app_settings
+    from app.services import ctem_case_loop as case_loop
+
+    previous = str(item.status)
+    pending = case_loop.PendingEvents()
+    try:
+        async with db.begin_nested():
+            outcome = await premise.recheck(
+                db, item, base_url=getattr(app_settings, "frontend_url", "") or "", now=now, events=pending
+            )
+    except Exception:
+        logger.warning("Re-check of Mobilize decision %s: premise read failed", item.id, exc_info=True)
+        return None
+    if outcome.get("outcome") != "lifted":
+        return None
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    return previous
+
+
 async def ask_work_item(
     work_item_id: str,
     *,
@@ -5993,6 +6027,14 @@ async def ask_work_item(
             raise WorkItemAskRefusedError(f"{agent.name} is disabled: enable it, or reassign the work item")
         if ask_pending(item, now):
             raise WorkItemAskRefusedError(f"already sent, waiting for {agent.name}")
+        if action == "recheck":
+            # A Mobilize decision filed under a ticketing setting re-reads it first (#4421):
+            # a setting that no longer refuses the case opens the ticket and cancels the card.
+            lifted = await _recheck_mobilize_premise(db, item, now)
+            if lifted is not None:
+                await publish_transition(wid, previous_status=lifted, note=None)
+                view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+                return {"item": view, "agent": {"id": str(agent.id), "name": agent.name}, "via": "premise"}
         # A live run already holds the item: it keeps its claim and reads the
         # ask as a steer; unclaiming it or starting a run would work the item
         # twice (the claim model, #12040). The claim is released only by its
