@@ -251,6 +251,12 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["version_outcomes"] = rules.version_facts(data.get("version_outcomes"))
     data["kev_cves"] = tuple(data.get("kev_cves") or ())
     data["unknown_cves"] = tuple(data.get("unknown_cves") or ())
+    # #4152: the ``(platform, version)`` pairs come back as JSON lists: typed as read.
+    data["fixed_versions"] = tuple(
+        (str(pair[0]), str(pair[1]))
+        for pair in data.get("fixed_versions") or ()
+        if isinstance(pair, list | tuple) and len(pair) == 2
+    )
     return rules.SourceIssue(**data)
 
 

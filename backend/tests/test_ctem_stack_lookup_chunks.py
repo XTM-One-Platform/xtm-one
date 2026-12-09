@@ -360,14 +360,14 @@ async def _serve_and_refresh(
     stack: list[dict[str, str]],
     key: str,
 ) -> None:
-    first = await source._read_opencti(NO_CLIENT, "http://octi", {}, stack)
+    first = await source._read_opencti_live(NO_CLIENT, "http://octi", {}, stack, key)
     assert first is not None and len(first.issues) == 3
     read_once = len(lookups)
     assert read_once >= 1 and f"{key}:fresh" in redis.data
 
     # Fresh: no lookup, the relations read again.
     relations_before = len(fake.vuln_calls)
-    second = await source._read_opencti(NO_CLIENT, "http://octi", {}, stack)
+    second = await source._read_opencti_live(NO_CLIENT, "http://octi", {}, stack, key)
     assert second is not None and {i.product for i in second.issues} == {i.product for i in first.issues}
     assert len(lookups) == read_once
     assert len(fake.vuln_calls) > relations_before
@@ -386,7 +386,7 @@ async def _serve_and_refresh(
             return None
 
     monkeypatch.setattr("app.services.ctem_cases_source.httpx.AsyncClient", _NoHttp)
-    third = await source._read_opencti(NO_CLIENT, "http://octi", {}, stack)
+    third = await source._read_opencti_live(NO_CLIENT, "http://octi", {}, stack, key)
     assert third is not None and len(third.issues) == 3
     # The refresh may already have ended while the relations were read: wait for it if not.
     refresh = source._STACK_SOFTWARE_REFRESHES.get(key)

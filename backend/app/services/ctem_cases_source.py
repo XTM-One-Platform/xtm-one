@@ -1069,6 +1069,102 @@ async def _stack_software(
     return nodes, complete, err, "read"
 
 
+#: Seconds a viewer's whole OpenCTI read (the issues of the stack: Software, relations, remediations)
+#: is fresh (#4152). With the stack lookup cached, the relations (0.9 to 2.5 s) and remediations
+#: (0.6 to 2.4 s) still kept the products step of a case view at 4 to 6 s on ctem.one.
+OPENCTI_READ_TTL_SECONDS = 120
+#: Seconds the last read is still served once it is no longer fresh, while the next one is read in
+#: the background with the viewer's own headers (#4152). Kept short: a marking or a relation changed
+#: in OpenCTI reaches the viewer at the read after the refresh, within this bound at worst.
+OPENCTI_READ_STALE_SECONDS = 900
+#: Seconds a pod holds the cross-pod refresh lock of one read key.
+_OPENCTI_READ_LOCK_SECONDS = 120
+#: The background refresh of each stale read key on this worker (#4152), one at a time.
+_OPENCTI_READ_REFRESHES: dict[str, asyncio.Task[None]] = {}
+
+
+def opencti_read_key(stack_key: str) -> str:
+    """The cache key of the whole OpenCTI read behind the stack lookup key *stack_key* (pure, #4152):
+    the same viewer, OpenCTI and stack."""
+    return stack_key.replace("ctem:cases:stack-software:", "ctem:cases:opencti-read:", 1)
+
+
+async def _cached_opencti_read(client: Any, key: str) -> OpenCtiRead | None:
+    from app.services.ctem_cases_view import _issue_from_json
+
+    try:
+        raw = await client.get(key)
+    except Exception:
+        logger.info("CTEM cases: OpenCTI read cache unreadable", exc_info=True)
+        return None
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, dict) or not isinstance(value.get("issues"), list):
+            return None
+        issues = [_issue_from_json(item) for item in value["issues"]]
+    except (TypeError, ValueError):
+        return None
+    return OpenCtiRead(issues, bool(value.get("complete")))
+
+
+async def _store_opencti_read(client: Any, key: str, found: OpenCtiRead) -> None:
+    """Keep a read: served for :data:`OPENCTI_READ_STALE_SECONDS`, fresh for the TTL (#4152)."""
+    from app.services.ctem_cases_view import _issue_json
+
+    try:
+        payload = await asyncio.to_thread(
+            lambda: json.dumps({"issues": [_issue_json(i) for i in found.issues], "complete": found.complete})
+        )
+        await client.set(key, payload, ex=OPENCTI_READ_STALE_SECONDS)
+        await client.set(f"{key}:fresh", "1", ex=OPENCTI_READ_TTL_SECONDS)
+    except Exception:
+        logger.info("CTEM cases: OpenCTI read not cached", exc_info=True)
+
+
+def _refresh_opencti_read_later(
+    client: Any,
+    key: str,
+    base_url: str,
+    headers: dict[str, str],
+    stack: list[dict[str, Any]],
+    stack_key: str,
+) -> asyncio.Task[None]:
+    """Read the OpenCTI issues of *key* again in the background with the viewer's *headers*, once per
+    key on this worker and once across pods (``SET NX``), the stale read answering meanwhile (#4152).
+    A failed read is never stored: the stale one keeps answering until it expires."""
+    running = _OPENCTI_READ_REFRESHES.get(key)
+    if running is not None:
+        return running
+
+    async def refresh() -> None:
+        lock_key = f"{key}:lock"
+        try:
+            owner = bool(await client.set(lock_key, "1", ex=_OPENCTI_READ_LOCK_SECONDS, nx=True))
+        except Exception:
+            return
+        if not owner:
+            return  # another pod reads it: its answer replaces the stale one
+        try:
+            async with httpx.AsyncClient(timeout=30) as http:
+                found = await _read_opencti_live(http, base_url, headers, stack, stack_key)
+            if found is not None:
+                await _store_opencti_read(client, key, found)
+        except Exception:
+            logger.info("CTEM cases: OpenCTI read refresh failed", exc_info=True)
+        finally:
+            try:
+                await client.delete(lock_key)
+            except Exception:
+                logger.info("CTEM cases: OpenCTI read lock not released", exc_info=True)
+
+    task = asyncio.create_task(refresh(), name=f"ctem-opencti-read-refresh:{key}")
+    _OPENCTI_READ_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _OPENCTI_READ_REFRESHES.pop(key, None))
+    return task
+
+
 async def _read_opencti(
     client: httpx.AsyncClient,
     base_url: str,
@@ -1077,16 +1173,53 @@ async def _read_opencti(
 ) -> OpenCtiRead | None:
     """The open OpenCTI issues of *stack*, read with the caller's own *headers* (never a system token).
 
-    The stack lookup and the ``fromId`` list go in batches under OpenCTI's
-    clause limit (#1811); a cap reached marks the read incomplete, never failed.
+    Within a viewer's source read (:data:`_stack_viewer` set) the whole read is served from that
+    viewer's last one, fresh for :data:`OPENCTI_READ_TTL_SECONDS`, then stale while the next one is
+    read in the background (#4152). Outside one, or without Redis, OpenCTI is asked every time.
+    """
+    viewer = _stack_viewer.get()
+    if not viewer:
+        return await _read_opencti_live(client, base_url, headers, stack, None)
+    started = time.perf_counter()
+    # Hashing an 8,000-row stack is CPU work: off the event loop.
+    stack_key = await asyncio.to_thread(stack_software_key, viewer, base_url, stack)
+    redis = await _stack_redis()
+    if redis is None:
+        return await _read_opencti_live(client, base_url, headers, stack, stack_key)
+    read_key = opencti_read_key(stack_key)
+    cached = await _cached_opencti_read(redis, read_key)
+    if cached is not None:
+        how = "cached"
+        if not await _stack_is_fresh(redis, read_key):
+            how = "stale"
+            _refresh_opencti_read_later(redis, read_key, base_url, headers, stack, stack_key)
+        logger.info(
+            "CTEM cases: OpenCTI read of %d issues served %s in %.0f ms",
+            len(cached.issues),
+            how,
+            (time.perf_counter() - started) * 1000,
+        )
+        return cached
+    found = await _read_opencti_live(client, base_url, headers, stack, stack_key)
+    if found is not None:
+        await _store_opencti_read(redis, read_key, found)
+    return found
+
+
+async def _read_opencti_live(
+    client: httpx.AsyncClient,
+    base_url: str,
+    headers: dict[str, str],
+    stack: list[dict[str, Any]],
+    cache_key: str | None,
+) -> OpenCtiRead | None:
+    """The OpenCTI read itself: the stack lookup and the ``fromId`` list go in batches under
+    OpenCTI's clause limit (#1811); a cap reached marks the read incomplete, never failed.
     The time of each phase is logged (#2232), so a slow view build names its slow phase.
-    Within a viewer's source read (:data:`_stack_viewer` set) the stack lookup is served from
-    that viewer's last one while it is refreshed (#4152).
+    With a *cache_key* the stack lookup is served from the viewer's last one while it is
+    refreshed (#4152).
     """
     started = time.perf_counter()
-    viewer = _stack_viewer.get()
-    # Hashing an 8,000-row stack is CPU work: off the event loop.
-    cache_key = await asyncio.to_thread(stack_software_key, viewer, base_url, stack) if viewer else None
     software, complete, err, stack_how = await _stack_software(client, base_url, headers, stack, cache_key)
     if err:
         logger.info("CTEM cases: OpenCTI stack software unavailable: %s", err)
