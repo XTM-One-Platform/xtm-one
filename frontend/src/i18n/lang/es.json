@@ -23925,5 +23925,7 @@
   "No account is connected: authorize the integration with OAuth.": "No hay ninguna cuenta conectada: autoriza la integración con OAuth.",
   "Not connected: the integration's credentials are missing.": "No conectada: faltan las credenciales de la integración.",
   "Ask an administrator to authorize it.": "Pide a un administrador que la autorice.",
-  "Ask its owner to authorize it.": "Pide a su propietario que la autorice."
+  "Ask its owner to authorize it.": "Pide a su propietario que la autorice.",
+  "Exposure funnel stage: {stage}": "Etapa del embudo de exposición: {stage}",
+  "Recorded since {time}": "Registradas desde {time}"
 }
