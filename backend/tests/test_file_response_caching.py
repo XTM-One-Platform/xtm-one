@@ -663,6 +663,8 @@ _EXPLICIT_KEY_WRITERS = {
     # The PDF a knowledge-base figure pass reads: no file row, never served, keyed by the
     # id the document is given before its row is written, so one key names one upload.
     "services/kb_figure_pass.py": "no file row, never served, keyed by a document id minted once",
+    # An archive part of expired traces: no file row, never served, keyed by the digest of its trace ids.
+    "services/tracing/trace_archive.py": "no file row, never served, keyed by the digest of its trace ids",
 }
 
 

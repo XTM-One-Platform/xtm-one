@@ -51,6 +51,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,6 +78,7 @@ from app.services.langfuse_tracing import (
     TOOL_SCHEMAS_KEY,
 )
 from app.services.tracing.payload_offload import resolve_payload
+from app.services.tracing.prompt_chain import is_format2, rebuild_input
 from app.tools.base import ToolCall, ToolDefinition
 
 #: Most runs one build reads, and most results across them.
@@ -330,6 +332,25 @@ def _metadata(span: Any) -> dict[str, Any]:
     return span.metadata_json if isinstance(span.metadata_json, dict) else {}
 
 
+async def full_call_input(
+    call_input: Any, trace_input: Any, span_id: str, span_inputs: Callable[[], Awaitable[dict[str, Any]]]
+) -> Any:
+    """The prompt the call received: a format-2 input stores only what changed since the previous call.
+
+    Raises :class:`NoTrajectoryError` when the earlier calls cannot be read: a
+    partial transcript would train on a conversation that never happened.
+    """
+    if not is_format2(call_input):
+        return call_input
+    try:
+        rebuilt = await rebuild_input(trace_input, await span_inputs(), span_id, resolve=resolve_payload)
+    except Exception as exc:
+        raise NoTrajectoryError(NO_TRACE) from exc
+    if rebuilt is None or rebuilt["earlier_context_unavailable"]:
+        raise NoTrajectoryError(NO_TRACE)
+    return rebuilt
+
+
 async def load_trajectory(db: AsyncSession, trace_id: uuid.UUID) -> Trajectory:
     """The trajectory of one agent trace; :class:`NoTrajectoryError` says why there is none."""
     spans = (
@@ -357,6 +378,12 @@ async def load_trajectory(db: AsyncSession, trace_id: uuid.UUID) -> Trajectory:
         trace_input = await resolve_payload(trace_input)
     except Exception as exc:
         raise NoTrajectoryError(NO_TRACE) from exc
+
+    async def _span_inputs() -> dict[str, Any]:
+        rows = await db.execute(select(LLMSpan.id, LLMSpan.input).where(LLMSpan.trace_id == trace_id))
+        return {str(span_id): stored for span_id, stored in rows.all()}
+
+    call_input = await full_call_input(call_input, trace_input, str(spans[last].id), _span_inputs)
     return trajectory_from_trace(
         call_input.get("messages") if isinstance(call_input, dict) else None,
         call_output,

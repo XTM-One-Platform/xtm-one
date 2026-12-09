@@ -2369,3 +2369,20 @@ def test_both_listing_tools_take_the_span_search():
     for name in ("inspect_my_traces", "inspect_agent_traces"):
         properties = next(d for d in definitions if d.name == name).input_schema["properties"]
         assert {"span_tool", "span_match"} <= set(properties)
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_that_cannot_be_rebuilt_is_an_error_not_the_stored_delta():
+    """#1535: a model call's stored input is only what changed since the
+    previous call; served as the whole input, it reads as a truncated prompt."""
+    delta = {"format": 2, "prior_message_count": 12, "messages": [{"role": "user", "content": "last"}]}
+
+    async def _rebuild(_value):
+        raise RuntimeError("database unreachable")
+
+    page = await traces_module._payload_page(
+        delta, field="input", trace_id="t", span_id="s", offset=0, max_chars=10_000, rebuild=_rebuild
+    )
+
+    assert page.startswith("Error:")
+    assert "last" not in page

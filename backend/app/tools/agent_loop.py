@@ -187,6 +187,7 @@ from app.services.tool_classification import (
     infer_tool_type,
 )
 from app.services.tracing.cost_calculator import input_output_tokens
+from app.services.tracing.prompt_chain import AGENT_LOOP_CHAIN
 from app.services.tracing.turn_stages import mark_current as _turn_stage_mark
 from app.tools import read_back as write_read_back
 from app.tools import send_guard
@@ -10138,6 +10139,7 @@ async def _continue_truncated_response(
                 {"role": "user", "content": cont_user_msg.content},
             ],
             prior_message_count=prior_count,
+            messages=messages,
             metadata=_cont_meta,
         )
         _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_cont_ctx))
@@ -14030,7 +14032,6 @@ async def run_agent_loop(
                         _context_chars,
                     )
                     consecutive_empty_responses += 1
-                    _prior_msg_count = len(messages)
                     messages.append(
                         LLMMessage(role="system", content=_EMPTY_RESPONSE_RETRY)
                     )
@@ -14065,7 +14066,9 @@ async def run_agent_loop(
                         delta_messages=[
                             {"role": "system", "content": _EMPTY_RESPONSE_RETRY}
                         ],
-                        prior_message_count=_prior_msg_count,
+                        # Counted after compaction, which rewrites the history.
+                        prior_message_count=len(messages) - 1,
+                        messages=messages,
                         metadata={"context_chars": _context_chars},
                     )
                     _retry_tok = _lf_set_retry_observer(
@@ -14893,7 +14896,6 @@ async def run_agent_loop(
                         iteration + 1,
                         _context_chars,
                     )
-                    _prior_msg_count = len(messages)
                     messages.append(
                         LLMMessage(role="system", content=_EMPTY_RESPONSE_RETRY)
                     )
@@ -14931,7 +14933,9 @@ async def run_agent_loop(
                         delta_messages=[
                             {"role": "system", "content": _EMPTY_RESPONSE_RETRY}
                         ],
-                        prior_message_count=_prior_msg_count,
+                        # Counted after compaction, which rewrites the history.
+                        prior_message_count=len(messages) - 1,
+                        messages=messages,
                         metadata={"context_chars": _context_chars},
                     )
                     _retry_tok = _lf_set_retry_observer(
@@ -19197,6 +19201,7 @@ async def run_agent_loop(
         messages=messages,
         name=_FORCED_ANSWER_GENERATION,
         metadata={"observation_kind": _FORCED_ANSWER_GENERATION},
+        chain=AGENT_LOOP_CHAIN,
     )
     _current_generation_reasoning = []
     _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_forced_gen_ctx))
@@ -19392,6 +19397,7 @@ async def run_agent_loop(
             messages=messages,
             name=_FORCED_ANSWER_RETRY_GENERATION,
             metadata={"observation_kind": _FORCED_ANSWER_GENERATION},
+            chain=AGENT_LOOP_CHAIN,
         )
         _current_generation_reasoning = []
         _retry_tok = _lf_set_retry_observer(_lf_make_retry_observer(_retry_gen_ctx))
