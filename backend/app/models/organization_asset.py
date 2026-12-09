@@ -137,6 +137,10 @@ class OrganizationAssetSoftware(Base):
     version: Mapped[str] = mapped_column(String(100), nullable=False, default="unknown")
     cpe: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     purl: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    #: What the source reported when it was made readable (#4148): a Store app's signing certificate
+    #: subject and package identity name; empty when the source's own strings are stored.
+    raw_vendor: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    raw_product: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
     install_date: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     #: The component that bundles this one, ``product version`` (an SBOM's nesting; empty: none).
     bundled_in: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
@@ -161,7 +165,9 @@ class OrganizationSoftware(Base):
 
     __tablename__ = "organization_software"
     __table_args__ = (
-        UniqueConstraint("organization_id", "vendor_key", "product_key", name="uq_organization_software_key"),
+        UniqueConstraint(
+            "organization_id", "vendor_key", "product_key", "ecosystem", name="uq_organization_software_key"
+        ),
         Index("ix_organization_software_org_name", "organization_id", "name_key"),
     )
 
@@ -173,6 +179,9 @@ class OrganizationSoftware(Base):
     product: Mapped[str] = mapped_column(String(200), nullable=False)
     vendor_key: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     product_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: The language ecosystem of its purl (``npm``, ``cargo``, ``pypi``...; empty for an application,
+    #: an OS package or a software with no purl): ``tar`` on npm and on cargo are two software (#3910).
+    ecosystem: Mapped[str] = mapped_column(String(20), nullable=False, default="", server_default="")
     #: The name shown (``vendor product`` unless set) and its lower-case form for the search.
     name: Mapped[str] = mapped_column(String(300), nullable=False, default="")
     name_key: Mapped[str] = mapped_column(String(300), nullable=False, default="")

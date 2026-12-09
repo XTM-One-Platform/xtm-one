@@ -24,7 +24,7 @@ import json as _json
 import logging
 import random
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -2074,7 +2074,8 @@ class StreamUsageSink:
     each time it learns more (every count is cumulative, so a report replaces
     the last) and ``restart``s the sink when it opens a new attempt: an
     attempt it retries or fails over is re-sent, and only the attempt in
-    flight belongs to the call.
+    flight belongs to the call - unless it was billed without an answer (a
+    decline): the failover wrapper ``keep``s it, and it stays with the call.
 
     The caller reads it only when the call did not return, with ``take``,
     which hands the usage out once. A call that returns carries its usage in
@@ -2088,10 +2089,12 @@ class StreamUsageSink:
     is recorded under the model that produced its output, not the one asked.
     """
 
-    __slots__ = ("_on_first_output", "_served_model", "_settled", "_usage")
+    __slots__ = ("_kept", "_on_first_output", "_served_model", "_settled", "_usage")
 
     def __init__(self) -> None:
         self._usage: dict = {}
+        # ``(model, usage)`` of abandoned attempts billed anyway; ``restart`` leaves them.
+        self._kept: list[tuple[str | None, dict]] = []
         self._settled = False
         self._served_model: str | None = None
         self._on_first_output: Callable[[], None] | None = None
@@ -2124,6 +2127,15 @@ class StreamUsageSink:
             self._usage = {}
             self._served_model = None
 
+    def keep(self, usage: dict | None, model: str | None = None) -> None:
+        """The attempt in flight ended billed but unanswered (*model*'s decline
+        that consumed *usage*, else what it reported): it stays with the call
+        across the next ``restart``."""
+        if not self._settled:
+            if kept := usage or self._usage:
+                self._kept.append((model, dict(kept)))
+            self._usage = {}
+
     def note_served_model(self, model: str | None) -> None:
         """The attempt in flight is served with *model* (a failover fallback's)."""
         if not self._settled:
@@ -2148,12 +2160,95 @@ class StreamUsageSink:
         """The call returned: its usage travels in its response."""
         self._settled = True
         self._usage = {}
+        self._kept = []
 
     def take(self) -> dict:
-        """The aborted call's usage, once; ``{}`` when nothing was reported."""
-        usage = self._usage
+        """The aborted call's usage, kept attempts included, once; ``{}`` when nothing was reported."""
+        usage = usage_of_legs([*self._kept, (self._served_model, self._usage)]) if self._kept else self._usage
         self.settle()
         return usage
+
+
+#: Where a usage served by several legs (a run's calls, a failover's declined
+#: legs) keeps each one apart, as ``[{"model": ..., "usage": {...}}]``: legs
+#: reporting in two conventions (``input_tokens``, ``prompt_tokens``) read back
+#: as one once summed flat. Traces price each part at its own model.
+USAGE_PARTS_KEY = "usage_parts"
+
+
+def usage_parts(usage: dict | None) -> list[tuple[str | None, dict]] | None:
+    """``(model, usage)`` per part of *usage* (``USAGE_PARTS_KEY``), or ``None``.
+
+    ``None`` for a usage without parts and for anything malformed: its flat
+    keys are then read as they always were.
+    """
+    raw = usage.get(USAGE_PARTS_KEY) if isinstance(usage, dict) else None
+    if not isinstance(raw, list) or not raw:
+        return None
+    parts: list[tuple[str | None, dict]] = []
+    for part in raw:
+        if not isinstance(part, dict):
+            return None
+        model, part_usage = part.get("model"), part.get("usage")
+        if not isinstance(part_usage, dict) or not (model is None or isinstance(model, str)):
+            return None
+        parts.append((model, part_usage))
+    return parts
+
+
+def usage_of_legs(legs: Iterable[tuple[str | None, dict | None]]) -> dict:
+    """One usage over the legs that served it, ``(model, usage)`` each: the
+    flat sum, plus each leg apart (``USAGE_PARTS_KEY``) when there are several,
+    or one that names its model - which may not be the caller's."""
+    flat: dict = {}
+    parts: list[dict] = []
+    for model, usage in legs:
+        for part_model, part_usage in _parts_of(usage, model):
+            flat = _add_flat(flat, part_usage)
+            parts.append({"model": part_model, "usage": part_usage})
+    if len(parts) > 1 or (parts and parts[0]["model"]):
+        flat[USAGE_PARTS_KEY] = parts
+    return flat
+
+
+def add_usage(total: dict, usage: dict | None) -> dict:
+    """*total* plus *usage* as a new dict: counts added, a ``*_tokens_details``
+    breakdown key by key, anything else the latest; parts kept apart."""
+    if USAGE_PARTS_KEY in total or (usage and USAGE_PARTS_KEY in usage):
+        return usage_of_legs([(None, total), (None, usage)])
+    return _add_flat(total, usage)
+
+
+def usage_legs(usage: dict | None) -> list[dict]:
+    """Each leg's own usage: its parts (``USAGE_PARTS_KEY``), else *usage* itself."""
+    return [part for _, part in _parts_of(usage, None)]
+
+
+def _parts_of(usage: dict | None, model: str | None) -> list[tuple[str | None, dict]]:
+    if not usage:
+        return []
+    nested = usage_parts(usage)
+    if nested is not None:
+        return [(part_model or model, dict(part)) for part_model, part in nested]
+    return [(model, {key: value for key, value in usage.items() if key != USAGE_PARTS_KEY})]
+
+
+def _add_flat(total: dict, usage: dict | None) -> dict:
+    merged = dict(total)
+    for key, value in (usage or {}).items():
+        before = merged.get(key)
+        if isinstance(value, dict) and isinstance(before, dict):
+            merged[key] = _add_flat(before, value)
+        elif is_usage_count(value) and is_usage_count(before):
+            merged[key] = before + value
+        else:
+            merged[key] = value
+    return merged
+
+
+def is_usage_count(value: object) -> bool:
+    """A token count: a number, never a ``bool``."""
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def usage_sink_of(kwargs: dict) -> StreamUsageSink | None:
@@ -2233,6 +2328,8 @@ class BaseLLMProvider(ABC):
     # key and budget served a call. ``None`` for an instance built directly.
     provider_config_id: str | None = None
     provider_config_label: str | None = None
+    # The config row's ``available_models``, set by ``build_provider()``.
+    catalog_models: tuple[str, ...] = ()
 
     #: The one capability a provider serves when it serves no chat:
     #: ``"embedding"`` for an embedding server, ``"speech"`` for a voice
@@ -2322,6 +2419,13 @@ class BaseLLMProvider(ABC):
     # ``app.services.structured_output``.
     supports_streaming_structured_output: bool = False
 
+    # The ``structured_output`` value that asks this provider for a JSON
+    # answer of any shape (JSON mode, no schema), or ``None`` when it has no
+    # such mode: a schema-less request is not grammar-constrained there.
+    # Read through ``structured_output.build_native_json_mode``; sent only
+    # where ``supports_streaming_structured_output`` holds.
+    native_json_mode: dict[str, object] | None = None
+
     # Whether ``chat_stream()`` / ``chat_stream_with_tools()`` accept an
     # ``on_stream_reset`` callback: awaited before an answer that already
     # streamed to the caller is produced again from the start (the failover
@@ -2387,6 +2491,20 @@ class BaseLLMProvider(ABC):
         whose models sit behind different upstreams.
         """
         return self.max_tools
+
+    async def serves_chat_model(self, model: str) -> bool:
+        """Whether a chat call to *model* may succeed here, as far as known.
+
+        True unless the provider knows its catalog, as a gateway behind a policy.
+        """
+        return True
+
+    async def marked_decline_fallbacks(self, category: str, *, wait: bool = False) -> tuple[str, ...]:
+        """The models this provider ranks for a *category* decline, best first; none by default.
+
+        *wait* waits for a first listing when none was read yet; otherwise the one in hand answers.
+        """
+        return ()
 
     def _resolve_context_window(self, model: str | None) -> int:
         """The window the pre-flight check refuses *model*'s request against.

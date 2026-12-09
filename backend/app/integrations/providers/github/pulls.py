@@ -284,6 +284,17 @@ _REVIEW_DECISION_QUERY = (
 )
 
 
+def _review_comment_line(c: dict, *, repo_wide: bool = False) -> str:
+    """One line for an inline review comment; a repository-wide listing adds its PR number and date."""
+    loc = f"{c.get('path', '?')}:{c.get('line') or c.get('original_line') or '?'}"
+    body = (c.get("body") or "").strip().replace("\n", " ")
+    head = f"[{_common._login(c.get('user'))}]"
+    if repo_wide:
+        number = (c.get("pull_request_url") or "").rsplit("/", 1)[-1]
+        head = f"PR #{number} {(c.get('created_at') or '')[:10]} {head}"
+    return f"  {head} {loc} — {body[:200]}"
+
+
 async def _automerge_review_refusal(
     client: httpx.AsyncClient, owner: str, name: str, number: int, headers: dict[str, str]
 ) -> str | None:
@@ -808,10 +819,40 @@ def register(
             if not comments:
                 return f"PR #{number} has no inline review comments."
             lines = [f"Inline review comments on PR #{number} ({len(comments)}):"]
-            for c in comments:
-                loc = f"{c.get('path', '?')}:{c.get('line') or c.get('original_line') or '?'}"
-                body = (c.get("body") or "").strip().replace("\n", " ")
-                lines.append(f"  [{_common._login(c.get('user'))}] {loc} — {body[:200]}")
+            lines.extend(_review_comment_line(c) for c in comments)
+            return "\n".join(lines)
+
+    async def list_github_repo_review_comments(repo: str, since: str, count: int = 100, page: int = 1) -> str:
+        """List inline review comments across every pull request of a repository, newest first."""
+        owner, name, rerr = parse_repo(repo)
+        if rerr:
+            return rerr
+        per_page = max(1, min(count, 100))
+        async with egress_client(timeout=30) as client:
+            resp, err = await _common.safe_request(
+                client,
+                "get",
+                f"{_BASE_URL}/repos/{owner}/{name}/pulls/comments",
+                _PROVIDER,
+                f"list review comments since {since} in {repo}",
+                headers=headers,
+                params={
+                    "since": since,
+                    "sort": "created",
+                    "direction": "desc",
+                    "per_page": per_page,
+                    "page": max(1, page),
+                },
+            )
+            if err:
+                return err
+            comments = resp.json()
+            if not comments:
+                return f"No inline review comments in {repo} since {since} (page {page})."
+            lines = [f"Inline review comments in {repo} since {since}, page {page} ({len(comments)}):"]
+            lines.extend(_review_comment_line(c, repo_wide=True) for c in comments)
+            if len(comments) == per_page:
+                lines.append(f"More may follow: ask page {page + 1}.")
             return "\n".join(lines)
 
     async def _assign_pull_request(client: Any, owner: str, name: str, number: int, wanted: list[str]) -> str:
@@ -1983,6 +2024,7 @@ def register(
     executor.register("get_github_pr_files", get_github_pr_files)
     executor.register("list_github_pr_commits", list_github_pr_commits)
     executor.register("list_github_pr_review_comments", list_github_pr_review_comments)
+    executor.register("list_github_repo_review_comments", list_github_repo_review_comments)
     executor.register("create_github_pr", create_github_pr)
     executor.register("update_github_pr", update_github_pr)
     executor.register("create_github_pr_review", create_github_pr_review)
@@ -2135,6 +2177,26 @@ def register(
                     "count": {"type": "integer", "description": "Max comments (max 100)", "default": 50},
                 },
                 "required": ["repo", "number"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="list_github_repo_review_comments",
+            description=(
+                "List inline review comments across every pull request of a repository, newest first, from a date: "
+                "PR number, date, author, location and text. Use it to see what reviewers wrote lately without "
+                "opening each pull request."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "repo": _repo,
+                    "since": {"type": "string", "description": "ISO 8601 date or time; comments updated after it"},
+                    "count": {"type": "integer", "description": "Comments per page (max 100)", "default": 100},
+                    "page": {"type": "integer", "description": "Page number, from 1", "default": 1},
+                },
+                "required": ["repo", "since"],
             },
             source=_SOURCE,
             priority=0,

@@ -115,17 +115,110 @@ async def resolve_build_sha(version: str, git_sha: str | None) -> str:
 RELEASE_DEPLOYED_EVENT = "platform.release.deployed"
 
 
-def _same_build(version: str, git_sha: str, other_version: str, other_git_sha: str) -> bool:
-    """Whether two recorded builds are one, as :func:`is_build` reads it: a side without its commit matches on the
-    version alone. Pure."""
-    if version != other_version:
+def _build_commit(version: str, git_sha: str) -> str:
+    """The commit a build names, lower case: its ``git_sha``, else the one its ``-dev.<sha>`` version names. Pure."""
+    return (git_sha or version_git_sha(version)).strip().lower()
+
+
+def _same_commit(commit: str, other: str) -> bool:
+    """Whether two commits, full or short (7 characters at least), are one. Pure."""
+    if len(commit) < 7 or len(other) < 7:
         return False
-    return not git_sha or not other_git_sha or git_sha == other_git_sha
+    return commit.startswith(other) or other.startswith(commit)
+
+
+def _base_version(version: str) -> str:
+    """*version* without its ``-dev.<sha>`` suffix: ``1.2.3-dev.abc1234`` and ``1.2.3`` read ``1.2.3``. Pure."""
+    return _DEV_VERSION_SHA_RE.sub("", (version or "").strip().lower())
+
+
+def _same_build(version: str, git_sha: str, other_version: str, other_git_sha: str) -> bool:
+    """Whether two builds are one, as :func:`is_build` reads it. Pure.
+
+    A side without its commit matches on the version alone (#10718). One commit
+    is one build whatever the form of its version string (#4253): ``1.2.3``
+    with ``git_sha=abc1234...`` and ``1.2.3-dev.abc1234`` are the same build,
+    the commit read from ``git_sha`` or from the ``-dev.<sha>`` suffix; two
+    known commits that differ are never one build.
+    """
+    if _base_version(version) != _base_version(other_version):
+        return False
+    commit, other_commit = _build_commit(version, git_sha), _build_commit(other_version, other_git_sha)
+    if commit and other_commit:
+        return _same_commit(commit, other_commit)
+    return version == other_version
 
 
 #: How many of the newest builds the release claim reads: the running one, the rows of its sibling processes
 #: without a commit and the builds whose pods may still be draining.
 _CLAIM_ROWS = 20
+
+#: How long the running build may wait for older builds to stop being seen before it is released anyway (#3970).
+#: A build that is the newest one and has served for this long is the deployed build even while a lingering older
+#: process (a stuck pod, a worker on the old image) keeps refreshing its row: the release names those builds
+#: (``still_seen_builds``) instead of staying silent until the next build.
+RELEASE_SETTLE_LIMIT = timedelta(minutes=10)
+
+#: How many skipped builds a release event lists in ``covered_builds``.
+_COVERED_MAX = 20
+
+
+def _build_of(row: PlatformBuild) -> dict[str, object]:
+    """One recorded build as a release event lists it. Pure."""
+    return {
+        "version": row.version,
+        "git_sha": row.git_sha or None,
+        "first_seen_at": _utc(row.first_seen_at).isoformat(),
+        "last_seen_at": _utc(row.last_seen_at).isoformat(),
+    }
+
+
+def _merged_builds(rows: list[PlatformBuild]) -> list[dict[str, object]]:
+    """*rows* oldest first, the rows of one build (:func:`_same_build`) merged: first and last sighting. Pure."""
+    builds: list[dict[str, object]] = []
+    kept: list[PlatformBuild] = []
+    for row in sorted(rows, key=lambda r: _utc(r.first_seen_at)):
+        index = next(
+            (i for i, seen in enumerate(kept) if _same_build(seen.version, seen.git_sha, row.version, row.git_sha)),
+            None,
+        )
+        if index is None:
+            kept.append(row)
+            builds.append(_build_of(row))
+            continue
+        entry = builds[index]
+        if not entry["git_sha"] and row.git_sha:
+            entry["git_sha"] = row.git_sha
+        entry["last_seen_at"] = max(str(entry["last_seen_at"]), _utc(row.last_seen_at).isoformat())
+    return builds
+
+
+async def _recorded_before(db: AsyncSession, rows: list[PlatformBuild], before: datetime) -> bool:
+    """Whether every build of *rows* was already recorded before *before* (another row of the same build, or of
+    the same commit under another version string, first seen earlier): an older build that re-recorded itself
+    after the running one booted (a row without its commit, a reboot), never a newer one (#3970). Read with
+    :func:`_same_build` over the newest :data:`MAX_BUILDS` earlier rows, so the same commit under a version string
+    of another form (``1.2.3`` and ``1.2.3-dev.abc1234``) is the same build (#4253)."""
+    earlier = (
+        (
+            await db.execute(
+                select(PlatformBuild)
+                .where(PlatformBuild.first_seen_at < before)
+                .order_by(PlatformBuild.first_seen_at.desc())
+                .limit(MAX_BUILDS)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return all(
+        any(
+            _same_build(row.version, row.git_sha, old.version, old.git_sha)
+            or (row.git_sha and row.git_sha == old.git_sha)
+            for old in earlier
+        )
+        for row in rows
+    )
 
 
 async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object] | None:
@@ -137,9 +230,21 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
     running build is the newest recorded one, was first seen at least
     :data:`DRAIN_GRACE` ago, and no other build was seen within it (the
     previous build's pods are gone: the rollout reads ``complete``). The
-    conditional update picks one process. The build before it is the last one
-    released, so a build superseded before it settled is covered by the next
-    event's range.
+    conditional update picks one process.
+
+    The newest build is ranked by each build's FIRST sighting, not by row (#3970):
+    a row recorded after the running build's first boot by a build already
+    recorded before it (a sibling process without its commit, the same commit
+    under another version string, a reboot) is an older build and never blocks
+    the claim. And the drain wait is bounded: once the running build has been
+    the newest for :data:`RELEASE_SETTLE_LIMIT`, older builds still seen no
+    longer hold it back; it is released and they are named in
+    ``still_seen_builds`` (and logged), mixed-version serving being a deploy
+    signal, not a reason to stay silent.
+
+    The build before it is the last one released; the builds first seen between
+    the two and never released are listed in ``covered_builds``, so a consumer
+    never infers the builds the range skipped.
     """
     version, git_sha = running_build()
     rows = (
@@ -147,19 +252,18 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
         .scalars()
         .all()
     )
-    if not rows or not _same_build(rows[0].version, rows[0].git_sha, version, git_sha):
-        return None
     own = [row for row in rows if _same_build(row.version, row.git_sha, version, git_sha)]
-    if any(row.released_at is not None for row in own):
+    if not own or any(row.released_at is not None for row in own):
         return None
     first_seen = min(_utc(row.first_seen_at) for row in own)
+    others = [row for row in rows if not _same_build(row.version, row.git_sha, version, git_sha)]
+    later = [row for row in others if _utc(row.first_seen_at) > first_seen]
+    if later and not await _recorded_before(db, later, first_seen):
+        return None
     if now - first_seen < DRAIN_GRACE:
         return None
-    if any(
-        now - _utc(row.last_seen_at) < DRAIN_GRACE
-        for row in rows
-        if not _same_build(row.version, row.git_sha, version, git_sha)
-    ):
+    still_seen = [row for row in others if now - _utc(row.last_seen_at) < DRAIN_GRACE]
+    if still_seen and now - first_seen < RELEASE_SETTLE_LIMIT:
         return None
     target = next((row for row in own if row.git_sha), own[0])
     claimed = (
@@ -174,18 +278,39 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
         return None
     previous = (
         await db.execute(
-            select(PlatformBuild.version, PlatformBuild.git_sha)
+            select(PlatformBuild.version, PlatformBuild.git_sha, PlatformBuild.first_seen_at)
             .where(PlatformBuild.released_at.is_not(None), PlatformBuild.id.not_in([row.id for row in own]))
             .order_by(PlatformBuild.released_at.desc())
             .limit(1)
         )
     ).one_or_none()
+    skipped = select(PlatformBuild).where(PlatformBuild.released_at.is_(None), PlatformBuild.first_seen_at < first_seen)
+    if previous is not None:
+        skipped = skipped.where(PlatformBuild.first_seen_at > previous.first_seen_at)
+    skipped_rows = [
+        row
+        for row in (await db.execute(skipped.order_by(PlatformBuild.first_seen_at.asc()).limit(4 * _COVERED_MAX)))
+        .scalars()
+        .all()
+        # A row an older build recorded again (no commit, a reboot) is not a build the range skipped.
+        if not await _recorded_before(db, [row], _utc(row.first_seen_at))
+    ]
+    still_seen_builds = _merged_builds(still_seen)
+    if still_seen_builds:
+        logger.warning(
+            "Build %s released after %s as the newest one while older builds are still seen: %s",
+            release_label(target.version, target.git_sha),
+            now - first_seen,
+            ", ".join(release_label(str(b["version"]), str(b["git_sha"] or "")) for b in still_seen_builds),
+        )
     return release_deployed_data(
         version=target.version,
         git_sha=target.git_sha,
         first_seen_at=first_seen,
         previous_version=previous.version if previous else None,
         previous_git_sha=previous.git_sha if previous else None,
+        covered_builds=_merged_builds(skipped_rows)[:_COVERED_MAX],
+        still_seen_builds=still_seen_builds,
     )
 
 
@@ -214,18 +339,28 @@ def release_deployed_data(
     first_seen_at: datetime,
     previous_version: str | None,
     previous_git_sha: str | None,
+    covered_builds: list[dict[str, object]] | None = None,
+    still_seen_builds: list[dict[str, object]] | None = None,
 ) -> dict:
     """The payload of ``platform.release.deployed``.
 
     A build belongs to no one and its version is shown to every user (the About
     dialog): the event is platform-wide (``platform_events.PLATFORM_WIDE_EVENTS``),
     heard by every subscriber whatever its scope, and touches no workspace.
+
+    ``covered_builds``: the builds first seen between the previous release and
+    this build and never released themselves (oldest first: version, git_sha,
+    first and last sighting), so a consumer of the range never infers them.
+    ``still_seen_builds``: the older builds still seen when this one was
+    released past :data:`RELEASE_SETTLE_LIMIT` (mixed-version serving).
     """
     return {
         "version": version,
         "git_sha": git_sha or None,
         "previous_version": previous_version,
         "previous_git_sha": previous_git_sha or None,
+        "covered_builds": list(covered_builds or []),
+        "still_seen_builds": list(still_seen_builds or []),
         "first_seen_at": first_seen_at.isoformat(),
         "release": release_label(version, git_sha),
         "object_type": "platform_release",
@@ -281,17 +416,29 @@ async def record_running_build(db: AsyncSession) -> None:
     schedule_readable_ask_backfill(deployed)
 
 
-async def touch_running_build_if_due() -> None:
-    """Refresh ``last_seen_at`` of the running build, at most every ``TOUCH_INTERVAL_SECONDS``."""
+async def refresh_running_build_if_due() -> bool:
+    """Refresh ``last_seen_at`` of the running build, at most every ``TOUCH_INTERVAL_SECONDS``; whether it ran.
+
+    Every process calls it on its own cadence (the scheduler loop of each
+    worker, before the tick lock, #4253): a process that rarely wins the tick
+    lock still refreshes its build, so a build whose pods still serve is never
+    read as gone and the release event waits for it.
+    """
     global _last_touch
     now = time.monotonic()
     if _last_touch and now - _last_touch < TOUCH_INTERVAL_SECONDS:
-        return
+        return False
     _last_touch = now
     from app.core.database import async_session
 
     async with async_session() as db:
         await record_running_build(db)
+    return True
+
+
+async def touch_running_build_if_due() -> None:
+    """The scheduler tick's step: :func:`refresh_running_build_if_due`, then the ask backfill asked again."""
+    await refresh_running_build_if_due()
     # A pass the boot call could not run (agentic AI not yet allowed, no
     # routing model) is asked again here until one process runs it.
     from app.services.work_item_ask_backfill import schedule_if_due
@@ -328,11 +475,10 @@ def is_build(window: ReleaseWindow, version: str, git_sha: str) -> bool:
 
     A side that carries no commit (an image built without ``GIT_SHA``, a worker
     before #10718) matches on the version alone: it is the same build as the
-    row its sibling process recorded with the commit, never an older one.
+    row its sibling process recorded with the commit, never an older one. One
+    commit is one build whatever the version string (#4253, :func:`_same_build`).
     """
-    if window.version != version:
-        return False
-    return not git_sha or not window.git_sha or window.git_sha == git_sha
+    return _same_build(window.version, window.git_sha, version, git_sha)
 
 
 def release_label(version: str, git_sha: str) -> str:
@@ -406,8 +552,9 @@ ROLLOUT_ROLLED_BACK = "rolled_back"
 #: The newest build by first boot is an ancestor of the one answering: the answering build is the deployed one,
 #: it only recorded itself later (its boot or its refresh comes after the older build's).
 ROLLOUT_SUPERSEDED = "superseded"
-#: The answering build has no row yet: a row is written at a build's first boot, so a build no row names booted
-#: after every recorded one and is the one rolling out (its own record comes with its next refresh).
+#: No row names the answering build. It is called newer than every recorded build only when the commit order says
+#: so (it carries the newest one); an answering build the newest one does not descend from is an older build still
+#: serving (``in_progress``), and with the order unread the words say it is not known (#4253).
 ROLLOUT_UNRECORDED = "unrecorded"
 
 #: How long after its last sighting a build still seen after a newer one's first boot counts as draining: two
@@ -428,6 +575,8 @@ class Rollout:
     answered_by: str
     #: The build deployed before the newest, when one is recorded.
     previous: ReleaseWindow | None = None
+    #: ``unrecorded`` only: whether the answering build carries the newest recorded one, ``None`` when not read.
+    carries_newest: bool | None = None
 
     def words(self) -> str:
         """The sentence a result carries: ``rollout in progress: 1.1.0 (bbbbbbb), started 2026-10-01T09:00:00+00:00;
@@ -441,14 +590,29 @@ class Rollout:
                 f"comes from {self.answered_by}, still serving"
             )
         if self.state == ROLLOUT_DRAINING and self.previous is not None:
+            if self.previous.last_seen_at - self.newest.first_seen_at >= RELEASE_SETTLE_LIMIT:
+                # #3970: an older build still answering long after the newest one booted is mixed-version serving
+                # (a lingering pod or worker on the old image), not a drain about to end.
+                return (
+                    f"mixed versions: {self.newest.label} serves since {started} and the previous build "
+                    f"{self.previous.label} was still seen at {self.previous.last_seen_at.isoformat()}, more than "
+                    f"{int(RELEASE_SETTLE_LIMIT.total_seconds() // 60)} minutes later; a process on the older build "
+                    "still runs"
+                )
             return (
                 f"rollout of {self.newest.label} started {started}; the previous build {self.previous.label} was "
                 f"still seen at {self.previous.last_seen_at.isoformat()} and may still be draining"
             )
         if self.state == ROLLOUT_UNRECORDED:
+            if self.carries_newest:
+                return (
+                    f"rollout in progress: {self.answered_by} answers and is newer than every recorded build (its "
+                    f"row is not written yet); the newest recorded build is {self.newest.label}, first seen {started}"
+                )
             return (
-                f"rollout in progress: {self.answered_by} answers and is newer than every recorded build (its row "
-                f"is not written yet); the newest recorded build is {self.newest.label}, first seen {started}"
+                f"rollout state not known: {self.answered_by} answers and no recorded build names it; whether it is "
+                f"newer or older than the newest recorded build {self.newest.label}, first seen {started}, could not "
+                "be read from the commit order"
             )
         if self.state == ROLLOUT_SUPERSEDED:
             return (
@@ -500,9 +664,12 @@ def rollout(
     :func:`running_carries`) makes a newest build that is not the one answering
     ``superseded``, never a rollout in progress or a rollback.
 
-    ``unrecorded`` when no window is the answering build: a build records
-    itself at its first boot, so one no row names booted after every recorded
-    build and is newer than the newest, never an older build "still serving".
+    ``unrecorded`` when no window is the answering build, ordered by commit
+    (#4253): *running_carries_newest* false (the answering build does not carry
+    the newest one, an ancestor answering) reads as an older build still
+    serving, ``in_progress`` (or ``rolled_back``); true keeps ``unrecorded``,
+    newer than every recorded build; ``None`` keeps ``unrecorded`` with the
+    order said to be unknown. A missing row is never read as "newer" alone.
     """
     version, git_sha = running if running is not None else running_build()
     answered_by = release_label(version, git_sha)
@@ -512,8 +679,8 @@ def rollout(
     previous = windows[-2] if len(windows) > 1 else None
     moment = now or datetime.now(UTC)
     if not is_build(newest, version, git_sha):
-        if not any(is_build(window, version, git_sha) for window in windows):
-            return Rollout(ROLLOUT_UNRECORDED, newest, answered_by, previous)
+        if not any(is_build(window, version, git_sha) for window in windows) and running_carries_newest is not False:
+            return Rollout(ROLLOUT_UNRECORDED, newest, answered_by, previous, carries_newest=running_carries_newest)
         if running_carries_newest:
             return Rollout(ROLLOUT_SUPERSEDED, newest, answered_by, previous)
         state = ROLLOUT_IN_PROGRESS if moment - newest.last_seen_at < DRAIN_GRACE else ROLLOUT_ROLLED_BACK
@@ -562,12 +729,15 @@ async def read_rollout(
     user_id: object,
     now: datetime | None = None,
 ) -> Rollout:
-    """:func:`rollout`, the commit order read when the newest build by first boot is not the one answering."""
+    """:func:`rollout`, the commit order read when the newest build by first boot is not the one answering (an
+    answering build no row names included: it is ordered by commit, never assumed newer, #4253)."""
     found = rollout(windows, running, now=now)
-    if found.newest is None or found.state not in (ROLLOUT_IN_PROGRESS, ROLLOUT_ROLLED_BACK):
+    if found.newest is None or found.state not in (ROLLOUT_IN_PROGRESS, ROLLOUT_ROLLED_BACK, ROLLOUT_UNRECORDED):
         return found
     version, git_sha = running
     carries = await running_carries(db, user_id, found.newest, git_sha or version_git_sha(version))
+    if found.state == ROLLOUT_UNRECORDED:
+        return rollout(windows, running, now=now, running_carries_newest=carries)
     if not carries:
         return found
     return rollout(windows, running, now=now, running_carries_newest=True)

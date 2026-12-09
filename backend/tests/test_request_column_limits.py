@@ -466,6 +466,7 @@ async def test_the_scheduled_refresh_keeps_a_name_its_column_cannot_hold(caplog,
 
     with (
         patch("app.core.database.release_db_connection_before_loop", new_callable=AsyncMock),
+        patch("app.services.skill_versioning.version_skill_if_changed", new_callable=AsyncMock),
         patch.object(httpx, "AsyncClient", return_value=client),
         caplog.at_level(logging.WARNING, logger="app.services.autonomous"),
     ):

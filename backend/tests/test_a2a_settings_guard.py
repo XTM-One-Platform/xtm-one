@@ -23,6 +23,8 @@ _NEVER_A2A = {
     ("api/v1/platform.py", "register_platform"),
     # BUILTIN_INTEGRATIONS, held to no A2A provider by the test below.
     ("agents/seed.py", "seed_builtin_integrations"),
+    # validate_entry refuses every A2A provider before a declared row is built.
+    ("services/declared_integrations.py", "apply_declared_integrations"),
 }
 
 
@@ -90,6 +92,16 @@ def test_a_bundle_provider_is_never_an_a2a_key():
 
     for key in ALL_A2A_PROVIDERS:
         assert normalize_custom_provider_slug(key) not in ALL_A2A_PROVIDERS
+
+
+def test_a_declared_entry_is_never_an_a2a_provider():
+    import pytest
+
+    from app.services.declared_integrations import DeclaredIntegrationError, validate_entry
+
+    for key in ALL_A2A_PROVIDERS:
+        with pytest.raises(DeclaredIntegrationError, match="A2A"):
+            validate_entry({"provider": key, "name": "partner"}, {key: {"auth_type": "none"}})
 
 
 def test_the_backfill_covers_every_a2a_provider():

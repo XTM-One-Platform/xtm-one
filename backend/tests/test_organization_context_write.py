@@ -237,6 +237,74 @@ class _SyncSession:
 
 
 @pytest.mark.asyncio
+async def test_software_rows_with_an_asset_id_attach_and_detach_by_hand(monkeypatch):  # #4025
+    import json
+
+    from app.core import database
+    from app.services import audit, organization_asset_store
+    from app.services import organization_software_store as software_store
+
+    session = _SyncSession()
+    org, asset, soft_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    calls: list = []
+
+    async def _built(_db, *_a):
+        return org
+
+    async def _attach(_db, organization_id, asset_id, **kwargs):
+        calls.append(("attach", organization_id, asset_id, kwargs["product"], kwargs["version"]))
+        return {
+            "software_id": str(soft_id),
+            "asset_id": str(asset_id),
+            "version": kwargs["version"],
+            "added": True,
+            "created": True,
+        }
+
+    async def _by_name(_db, _org, vendor, product):
+        return SimpleNamespace(id=soft_id)
+
+    async def _detach(_db, _org, software_id, asset_id, *, version):
+        calls.append(("detach", software_id, asset_id, version))
+        return 1
+
+    async def _rebuild(_db, _org):
+        calls.append(("rebuild",))
+        return 0
+
+    async def _log_audit(db, **kwargs):
+        calls.append(("audit", kwargs["entity_name"]))
+
+    monkeypatch.setattr(database, "async_session", lambda: session)
+    monkeypatch.setattr(organization_asset_store, "ensure_built", _built)
+    monkeypatch.setattr(organization_asset_store, "rebuild_from_profile", _rebuild)
+    monkeypatch.setattr(software_store, "attach_software_by_name", _attach)
+    monkeypatch.setattr(software_store, "software_by_name", _by_name)
+    monkeypatch.setattr(software_store, "detach_software", _detach)
+    monkeypatch.setattr(audit, "log_audit", _log_audit)
+    _, executor = build_organization_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=True, agent_name="Ops")
+    upsert = executor.handler(module.ORGANIZATION_UPSERT_ROWS_TOOL)
+    rows = [
+        {"asset_id": str(asset), "vendor": "Elastic", "product": "Kibana", "version": "8.15.0"},
+        {"asset_id": str(asset), "vendor": "Elastic", "product": "Kibana", "version": "8.14.0", "detach": True},
+    ]
+    preview = json.loads(await upsert(section="software", source="manual", rows=rows))
+    assert preview["applied"] is False and [p["action"] for p in preview["planned"]] == ["attach", "detach"]
+    assert calls == [] and not session.committed
+    mixed = await upsert(section="software", source="manual", rows=[rows[0], {"product": "Nginx"}], apply=True)
+    assert mixed.startswith("Not saved: send the rows with an asset_id")
+    applied = json.loads(await upsert(section="software", source="manual", rows=rows, apply=True))
+    assert applied["applied"] is True and len(applied["rows"]) == 2
+    assert calls == [
+        ("attach", org, asset, "Kibana", "8.15.0"),
+        ("detach", soft_id, asset, "8.14.0"),
+        ("rebuild",),
+        ("audit", "software"),
+    ]
+    assert session.committed
+
+
+@pytest.mark.asyncio
 async def test_the_sync_tools_refuse_a_former_administrator(monkeypatch):
     from app.core import database
 
@@ -442,14 +510,8 @@ async def test_create_sync_refuses_what_the_scheduler_could_not_run(monkeypatch)
     assert not session.committed and not session.added
 
 
-@pytest.mark.asyncio
-async def test_run_sync_runs_the_stored_sync_now(monkeypatch):
-    import json
-
-    from app.core import database
-    from app.services import organization_context_sync as osync
-
-    stored = SimpleNamespace(
+def _queued_sync(**overrides):
+    values = dict(
         id=uuid.uuid4(),
         section="assets",
         source="opencti",
@@ -466,24 +528,113 @@ async def test_run_sync_runs_the_stored_sync_now(monkeypatch):
         last_run_at=None,
         last_result=None,
     )
-    session = _SyncSession(stored=stored)
-    triggers: list = []
+    values.update(overrides)
+    return SimpleNamespace(**values)
 
-    async def _run_now(_db, sync, *, trigger):
-        triggers.append((sync.id, trigger))
-        return {"added": 3, "updated": 1, "removed": 0, "version": 9, "error": None}
+
+def _run_sync_env(monkeypatch, stored, *, lock_left=None, busy=False):
+    """The run tool wired to a double session; the import itself must never run in the call (#4190)."""
+    from app.core import database
+    from app.services import audit
+    from app.services import organization_context_sync as osync
+
+    session = _SyncSession(stored=stored)
+    audits: list = []
+
+    async def _must_not_run(*_a, **_k):  # pragma: no cover - the tool queues, the scheduler runs
+        raise AssertionError("the sync ran inside the tool call")
+
+    async def _left(_sync_id):
+        return lock_left
+
+    async def _busy(_db):
+        return busy
+
+    async def _log_audit(_db, **kwargs):
+        audits.append(kwargs)
 
     monkeypatch.setattr(database, "async_session", lambda: session)
-    monkeypatch.setattr(osync, "run_now", _run_now)
+    monkeypatch.setattr(osync, "run_now", _must_not_run)
+    monkeypatch.setattr(osync, "run_sync", _must_not_run)
+    monkeypatch.setattr(osync, "lock_seconds_left", _left)
+    monkeypatch.setattr(osync, "assets_busy", _busy)
+    monkeypatch.setattr(audit, "log_audit", _log_audit)
     _, executor = build_organization_context_write_tools(user_id=_ADMIN_ID, caller_is_admin=True, agent_name="Ops")
-    answer = json.loads(await executor.handler(module.ORGANIZATION_RUN_SYNC_TOOL)(sync_id=str(stored.id)))
-    assert answer["result"]["version"] == 9
+    return session, audits, executor.handler(module.ORGANIZATION_RUN_SYNC_TOOL)
+
+
+@pytest.mark.asyncio
+async def test_run_sync_queues_the_stored_sync_and_returns_at_once(monkeypatch):  # #4190
+    import json
+    import time
+    from datetime import UTC, datetime
+
+    stored = _queued_sync()
+    session, audits, run = _run_sync_env(monkeypatch, stored)
+    started = time.monotonic()
+    answer = json.loads(await run(sync_id=str(stored.id)))
+    assert time.monotonic() - started < 5
+    assert answer["queued"] is True and answer["poll_with"] == module.ORGANIZATION_LIST_SYNCS_TOOL
+    assert "busy" not in answer
     assert answer["notice"] == module.SHARED_CONTEXT_NOTICE
-    assert triggers == [(stored.id, "run now by agent Ops")]
+    # The scheduler's next tick runs it: next_run_at is now, the outcome lands on last_run_at / last_result.
+    assert stored.next_run_at is not None and stored.next_run_at <= datetime.now(UTC)
+    assert answer["sync"]["next_run_at"] == str(stored.next_run_at)
     assert session.committed
-    missing = await executor.handler(module.ORGANIZATION_RUN_SYNC_TOOL)(sync_id=str(uuid.uuid4()))
+    assert [a["entity_type"] for a in audits] == ["organization_context_sync"]
+    missing = await run(sync_id=str(uuid.uuid4()))
     assert missing.startswith("Not run: no sync")
-    assert (await executor.handler(module.ORGANIZATION_RUN_SYNC_TOOL)(sync_id="nope")).startswith("Not run:")
+    assert (await run(sync_id="nope")).startswith("Not run:")
+
+
+@pytest.mark.asyncio
+async def test_run_sync_says_skipped_with_the_lock_time_left_when_the_same_sync_runs(monkeypatch):  # #4190
+    import json
+
+    stored = _queued_sync()
+    session, _audits, run = _run_sync_env(monkeypatch, stored, lock_left=420)
+    answer = json.loads(await run(sync_id=str(stored.id)))
+    assert answer["queued"] is False
+    assert answer["skipped"] == "another run of this sync is in progress"
+    assert answer["retry_after_seconds"] == 420
+    assert stored.next_run_at is None and not session.committed
+
+
+@pytest.mark.asyncio
+async def test_run_sync_names_busy_when_another_writer_holds_the_asset_lock(monkeypatch):  # #4190
+    import json
+
+    from app.services.organization_asset_records import BUSY_MESSAGE
+
+    stored = _queued_sync()
+    session, _audits, run = _run_sync_env(monkeypatch, stored, busy=True)
+    answer = json.loads(await run(sync_id=str(stored.id)))
+    assert answer["queued"] is True and answer["busy"] == BUSY_MESSAGE
+    assert session.committed
+
+
+@pytest.mark.asyncio
+async def test_run_sync_refuses_a_paused_sync_with_its_reason(monkeypatch):  # #4190
+    stored = _queued_sync(paused_reason="Choose who this sync runs as.")
+    session, _audits, run = _run_sync_env(monkeypatch, stored)
+    answer = await run(sync_id=str(stored.id))
+    assert answer.startswith("Not run: Choose who this sync runs as.")
+    assert stored.next_run_at is None and not session.committed
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        ("busy", "Not queued: busy, another writer of this organization's assets is running"),
+        (TimeoutError("read timed out"), "Not queued: a transient error (TimeoutError); retry in a few minutes."),
+        (KeyError("x"), "Error: the sync could not be queued (KeyError)."),
+    ],
+)
+def test_run_sync_failures_name_their_cause(exc, expected):  # #4190
+    from app.services.organization_asset_records import OrganizationAssetsBusyError
+
+    raised = OrganizationAssetsBusyError(uuid.uuid4()) if exc == "busy" else exc
+    assert module._run_sync_failure(raised).startswith(expected)
 
 
 def test_every_import_sync_and_write_tool_states_the_shared_context() -> None:  # #11994

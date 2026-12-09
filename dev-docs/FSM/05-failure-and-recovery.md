@@ -76,10 +76,41 @@ restarts" (its resumes, tool calls and the time given back), never "before
 any model output" or "before it could run"; its `run.failed` event carries
 `lost_to_restarts`, `partial`, `resumes` and `completed_calls`, and it is
 queued once more with a fresh budget (`requeued_after_restarts`, once per
-trigger; a work item run is dispatched again by its inbox instead). A
+trigger; a work item run is dispatched again by its inbox instead). An
+event-triggered run (integration event, platform event, webhook) whose queue
+bound passed before any worker started it ends `skipped` /
+`expired_not_started` and is replayed once with a fresh queue bound
+(`requeued_after_expiry`, never for a replay; `assignment_engine.requeue_after_expiry`);
+when the assignment sets `trigger_config.replay_expired_runs` false, or the run
+is already a replay, `run.failed` is published with `expired_before_start`
+true instead. A schedule fire that expires or is superseded publishes nothing;
+`get_fleet_health` answers such runs as `runs_expired_before_start` and an
+open starvation episode as `worker_starvation` (#4347). Every
+`run.completed`, `run.failed` and cancelled run event carries `resumes`,
+`resumed` and `completed_calls` read off the run's resume history
+(`assignment_run_resume.prior_work`, #4266); a completed run that resumed is
+never `partial` nor `lost_to_restarts` for the resume alone. A
 background task whose parent run has ended is cancelled, not run again after
 a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
-`cancelled` with it (`_cancel_child_run`). "Ended" is any terminal status
+`cancelled` with it (`_cancel_child_run`). A task cancelled once its turn had
+started, on any path but the user's chat abort (`cancel_tasks_for_conversation`,
+which leaves a running task to finish muted), keeps what it did: its answer so
+far as `result`, its files, its ledger, `partial` true and
+`partial_result.completed_calls` on the row (`_keep_partial_work` at the cancel
+from its checkpoint, then `_record_ledger_on_killed_task` at the worker's
+terminal write), its child run keeps the message log `get_run` reads, and the
+run's `run.failed` (`cancelled` true) carries `completed_calls` with `partial`
+true when at least one call completed. Nothing is delivered: the row stays
+`cancelled` with its delivery suppressed; `get_task_result` and
+`get_full_task_result` return the partial output under the cancel's reason.
+A task a worker already ran whose parent ended (`task_had_started`:
+`started_at`, a resume or a hand-back) is cancelled with "ended while it was
+running and its worker was lost" and the tool calls its earlier attempts
+completed, never "before it ran" (#3574): its ledger is kept (flagged
+`partial` by `_flag_partial_work`, no empty no-turn ledger), its row says
+`partial` and `completed_calls`, and its run's `run.failed` carries `partial`
+true and the real `completed_calls` (`trigger_context['cancelled_after_work']`).
+"Ended" is any terminal status
 (`parent_gone_for_task`): a `completed` parent counts too, unless a
 conversation collects the task through its parent wake. A delegated run with
 no assignment (a background task's own run, a chat handover) sweeps its

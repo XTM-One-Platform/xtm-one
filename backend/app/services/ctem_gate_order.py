@@ -186,11 +186,17 @@ async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
 
     rows = await db.execute(
         select(WorkItem.correlation_key).where(
-            # A grouped decision waits on its group's card (#2451): it is filed all the same.
-            or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
+            # A grouped decision waits on its group's card (#2451), a re-run parked behind its injector
+            # fault waits on that card (#4334): each is filed all the same.
+            or_(
+                WorkItem.needs_human.is_(True),
+                WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
+                WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+            ),
             WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
             WorkItem.correlation_key.like("ctem:%" + case_id),
         )
@@ -355,6 +361,8 @@ PAST_SCOPING_KINDS: frozenset[str] = frozenset(
 )
 #: The statuses a case is still scoped in.
 SCOPING_STATES: frozenset[str] = frozenset({"new", "analyzing"})
+#: The statuses an open evidence request holds every close gate in: scoping, and the wait it parks the case in.
+EVIDENCE_HOLD_STATES: frozenset[str] = SCOPING_STATES | {"waiting_decision"}
 
 
 def close_at_scoping_refusal(gate: str, state: str | None, kinds: set[str]) -> str | None:
@@ -393,8 +401,12 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
 
 
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:
-    """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure."""
-    if gate not in (SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in SCOPING_STATES or not pending:
+    """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure.
+
+    A case parked on its open request waits for a decision (``ctem_case_status.after_evidence_request``):
+    the refusal holds there too.
+    """
+    if gate not in (SCOPING_GATE, CLOSE_WITHOUT_RETEST) or (state or "") not in EVIDENCE_HOLD_STATES or not pending:
         return None
     return (
         f"this case waits on {len(pending)} open evidence request(s) ({'; '.join(p[:120] for p in pending[:3])}); "
@@ -419,6 +431,7 @@ def refuse_run_pointer(correlation_key: object, ask: object) -> None:
 
 __all__ = [
     "CLOSE_WITHOUT_RETEST",
+    "EVIDENCE_HOLD_STATES",
     "MOBILIZE",
     "MOBILIZE_PREREQUISITES",
     "PAST_SCOPING_KINDS",

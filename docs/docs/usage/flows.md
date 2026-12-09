@@ -17,11 +17,22 @@ flow's runs only (tools, knowledge bases, structured output, events).
 Select a node to configure it in the right drawer — large fields open in a
 bigger editor with the expand button next to their label.
 
+A `Structured output` node makes the agent it is wired into answer JSON
+that matches its schema, whatever format the agent is configured with.
+Its schema must be a JSON Schema object: while it is not (a syntax error,
+a list, an unknown type), the node shows a warning, and a run fails the
+agent node rather than let the agent answer in its own format.
+
 A `Budget` node is the one capability worth knowing about before you
 run anything expensive: wire it into several agent nodes and they share
 one spending ceiling, or wire it into a `Flow` node and the ceiling
 covers every agent of the flow you call. See
 [Run budgets](agent-budgets.md).
+
+Selecting a node that belongs to a loop runs a chase light around the whole
+loop: the loop node and everything in its body, but not what follows `Done`.
+In nested loops, a body node outlines the innermost loop and a loop node its
+own.
 
 A `Loop` repeats what hangs from its `Each item` pin once per item, then
 fires `Done`; a `While` repeats its `Body` while its condition holds. Loops
@@ -34,6 +45,17 @@ The builder validates as you type: errors block saving, warnings ride
 along so unfinished drafts still save. A fresh platform seeds a pack of
 educational examples — open any flow named `Example: …` and read its note
 blocks.
+
+## Unavailable nodes
+
+The node library ends with an `Unavailable` section: the nodes you cannot
+place here, disabled. Hover one to read why:
+
+- an administrator disabled the code interpreter (`Run code`) or custom
+  tools (`Script`);
+- XTM One Desktop runners are disabled on the platform (`Runner command`);
+- AI is disabled on the platform or for your group (every node that needs
+  it).
 
 ## Read what an upstream node returns
 
@@ -276,6 +298,31 @@ The exports publish `{{node.file_id}}`, which a later step can attach, send
 or share. A report or a presentation is usually produced upstream: by a
 `Create report` node, or by an agent node wired to the `Generate
 presentation` tool.
+
+## Write to OpenCTI from a flow
+
+Unless the integration has **Live writes** on, a flow's changes to OpenCTI
+knowledge are staged in a draft for a person to review. One draft serves the
+whole run: the `Integration`, `Call tool` and `Agent` nodes after it work in
+the same one, and so does a sub-flow called afterwards.
+
+| You want | On the canvas |
+| --- | --- |
+| One draft for the run | Nothing: the first write opens it. To name it, add an `Integration` node with the **create_opencti_draft** operation before the first write. |
+| One draft per item of a loop | The **create_opencti_draft** node inside the loop, before the item's writes. |
+| One draft per sub-flow run | The **create_opencti_draft** node at the start of the sub-flow, or nothing when the caller has no draft yet. |
+
+Turn **Fail on error result** on for the **create_opencti_draft** node:
+otherwise a creation that fails leaves the later writes in the previous draft.
+
+A draft a sub-flow or an agent node opens stays its own: the caller goes on
+with the draft it had.
+
+When OpenCTI rejects the run's draft (validated, deleted or locked), the node
+that meets it fails, and later changes are refused until a
+**create_opencti_draft** node runs. No other draft is opened in its place, and
+nothing is written outside a draft. Wire the node's `error` port to a `Notify`
+node to be told.
 
 ## Owner and access
 

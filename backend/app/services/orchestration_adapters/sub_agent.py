@@ -150,7 +150,7 @@ def _stop_gap_since(execution: OrchestrationExecution) -> datetime | None:
     A worker that said it was stopping (a rollout, a node drain) and was taken back keeps the deadline
     the work was created with: the holder's last heartbeat (``lease_expired.last_heartbeat_at``) is
     when its gap began. A hand-back is not read here: its deferral already moved the deadline to the
-    runnable time it had left (``orchestration_engine.defer``), so crediting it would count it twice.
+    runnable time it had left (``orchestration_engine.defer``), and what its stop cost it before the deferral is given back by :func:`_give_hand_back_gap_back` (#4228).
     A loss without a word is not a graceful stop: ``None``.
     """
     from app.services import orchestration_engine
@@ -231,6 +231,99 @@ async def _give_stop_gap_back(
     if given > 0:
         logger.info(
             "Execution %s: %d s its worker's stop cost it given back to its deadline (%d s lost)",
+            execution.id,
+            int(given),
+            int(lost),
+            extra={
+                "execution_id": str(execution.id),
+                "resume_lost_seconds": int(lost),
+                "given_back_seconds": int(given),
+            },
+        )
+    return lost, given
+
+
+#: Where a hand-back keeps when its worker was asked to stop and the runnable time its deadline left then (#4228):
+#: ``{"stopped_at": ISO time, "left_seconds": float}``. Cleared by the claim that gives that time back.
+HAND_BACK_STOP_PAYLOAD_KEY = "hand_back_stop"
+
+
+def hand_back_stop_record(deadline_at: datetime | None, *, now: datetime | None = None) -> dict[str, object]:
+    """The payload update of a hand-back: when its worker was asked to stop and what its deadline left then (#4228).
+
+    The stop is the worker's first stop request (``orchestration_reconciler.stop_asked_at``), else *now*: the
+    wind-down between the signal and the hand-back was the stop's, not the work's. Empty without a deadline.
+    """
+    import time
+    from datetime import timedelta
+
+    from app.services import orchestration_reconciler
+
+    if deadline_at is None:
+        return {}
+    moment = now or datetime.now(UTC)
+    asked = orchestration_reconciler.stop_asked_at()
+    stopped = moment if asked is None else moment - timedelta(seconds=max(0.0, time.monotonic() - asked))
+    if deadline_at.tzinfo is None:
+        deadline_at = deadline_at.replace(tzinfo=UTC)
+    left = max(0.0, (deadline_at - stopped).total_seconds())
+    return {HAND_BACK_STOP_PAYLOAD_KEY: {"stopped_at": stopped.isoformat(), "left_seconds": round(left, 3)}}
+
+
+async def _give_hand_back_gap_back(
+    ctx: AdapterContext,
+    execution: OrchestrationExecution,
+    *,
+    now: datetime | None = None,
+) -> tuple[float, float]:
+    """Give a handed-back execution's deadline back what its stop cost it (#4228): ``(lost, given)`` seconds.
+
+    The deadline is moved out so the work has, from this claim, the runnable time it had when its worker was
+    asked to stop (:func:`hand_back_stop_record`): the wind-down, the queue and the claim are the stop's. Through
+    ``orchestration_engine.give_deadline_back``, capped at one more budget (``start_budget_seconds``) past the
+    deadline it had before its first credit; the record is cleared under the same lock, so a stop is credited once.
+    ``(0, 0)`` without a record. Best effort. Commits.
+    """
+    from datetime import timedelta
+
+    from app.services import orchestration_engine
+
+    payload = getattr(execution, "payload", None) or {}
+    record = payload.get(HAND_BACK_STOP_PAYLOAD_KEY)
+    if not isinstance(record, dict) or getattr(execution, "deadline_at", None) is None:
+        return 0.0, 0.0
+    left = record.get("left_seconds")
+    try:
+        stopped = datetime.fromisoformat(str(record.get("stopped_at")))
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+    if stopped.tzinfo is None:
+        stopped = stopped.replace(tzinfo=UTC)
+    if not isinstance(left, (int, float)) or isinstance(left, bool):
+        return 0.0, 0.0
+    moment = now or datetime.now(UTC)
+    lost = max(0.0, (moment - stopped).total_seconds())
+    budget = payload.get(orchestration_engine.START_BUDGET_PAYLOAD_KEY)
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0:
+        return lost, 0.0
+    try:
+        deadline, given = await orchestration_engine.give_deadline_back(
+            ctx.db,
+            execution_id=execution.id,
+            worker_id=ctx.worker_id,
+            until=moment + timedelta(seconds=float(left)),
+            most_seconds=float(budget),
+            payload_update={HAND_BACK_STOP_PAYLOAD_KEY: None},
+        )
+        await ctx.db.commit()
+    except Exception as exc:  # the work keeps the deadline it had
+        logger.info("Execution %s: the time its hand-back cost it was not given back: %s", execution.id, exc)
+        return lost, 0.0
+    if deadline is not None:
+        execution.deadline_at = deadline
+    if given > 0:
+        logger.info(
+            "Execution %s: %d s its hand-back cost it given back to its deadline (%d s since its stop)",
             execution.id,
             int(given),
             int(lost),

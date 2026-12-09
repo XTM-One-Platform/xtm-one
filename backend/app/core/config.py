@@ -387,7 +387,7 @@ class Settings(BaseSettings):
 
     # --- Platform mode ---
     # "xtm_one"     = XTM One (default, open, EE-gated via registered platforms)
-    # "copilot"     = Filigran Copilot (enterprise license required)
+    # "copilot"     = Filigran XTM One (enterprise license required)
     # "dev"         = Copilot behavior + XTM One seed (dev/testing)
     # "ai_disabled" = platform shell: nothing seeded, no AI schedulers, no
     #                 provider traffic. A default only — the resolved answer
@@ -884,6 +884,11 @@ class Settings(BaseSettings):
     # 0 = not given: Kubernetes' default 30 s grace and 570 s to start, 10 min.
     worker_termination_grace_seconds: int = 0
     worker_startup_seconds: int = 0
+    # #4191: the SAQ worker runs the CTEM background passes and the scheduled
+    # organization syncs (``services/background_role.py``), off the web event loop;
+    # the web processes run them only while no live worker holds them. False keeps
+    # them in the web processes.
+    background_work_in_worker: bool = True
 
     # --- Async thread pool (default executor) ---
     # asyncpg resolves DNS for every new DB connection on asyncio's default
@@ -1249,6 +1254,11 @@ class Settings(BaseSettings):
     # The connections of the signal inbox drain's own engine (#2584), never the
     # web pool: an OpenCTI catch-up waits on these, the UI does not.
     ctem_signal_intake_db_pool_size: int = 4
+    # Signal-source webhook deliveries one process handles at once (#4354); past it a
+    # delivery waits for a slot before its body is read, never refused (OpenCTI never
+    # retries). Clamped to 1..64 and to half of db_pool_size + db_max_overflow, so a
+    # burst never exhausts the web pool.
+    ctem_signal_source_webhook_concurrency: int = 8
     # How many entities a purge resync gates at once (#3139), across every route it
     # reads at the same time; each holds one web pool connection. Clamped to 1..20.
     ctem_signal_resync_concurrency: int = 12
@@ -1468,22 +1478,22 @@ class Settings(BaseSettings):
     # fail and still report).
     assignment_stale_reference_pause_after: int = 3
 
-    # --- Model prices source + git-backed sync ---
-    # Optional override for the model-prices source file used by
-    # ``services.tracing.price_loader``. When empty, the loader uses:
-    #   - ``MODEL_PRICES_GIT_SYNC_TARGET_PATH`` if git sync is enabled
-    #   - otherwise the versioned seed file ``app/data/model_prices.json``.
+    # --- Model prices source + LiteLLM model catalog sync ---
+    # Optional override for the native model-prices seed file used by
+    # ``services.tracing.price_loader`` at boot. Empty: ``app/data/model_prices.json``.
     model_prices_source_path: str = ""
-    # Enable periodic pull of LiteLLM's model pricing/context map from the
-    # configured URL into a local JSON file.
+    # LiteLLM's model map (model_prices_and_context_window.json) is not shipped:
+    # the scheduler reads it from a GitHub file on its first tick and every
+    # interval (``app.llm.model_catalog``). True: also sync its prices into
+    # llm_model_prices on each read.
     model_prices_git_sync_enabled: bool = False
-    # Raw JSON URL to pull. Empty uses the built-in LiteLLM staging URL.
+    # The GitHub file read when the administrator names none in Settings
+    # (``https://github.com/<owner>/<repo>/blob/<ref>/<path>`` or its raw URL).
+    # Empty: LiteLLM's own file.
     model_prices_git_sync_url: str = ""
-    # Local file path receiving pulled JSON payloads.
-    model_prices_git_sync_target_path: str = ""
-    # Pull cadence in minutes (autonomous tick runs every 60s).
+    # Read cadence in minutes (autonomous tick runs every 60s).
     model_prices_git_sync_interval_minutes: int = 360
-    # HTTP timeout for each pull attempt.
+    # HTTP timeout for each read.
     model_prices_git_sync_timeout_secs: int = 30
 
     # --- Tracing local flush pipeline ---
@@ -2349,7 +2359,7 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = ""  # falls back to smtp_username when empty
-    smtp_from_name: str = "Filigran Copilot"
+    smtp_from_name: str = "Filigran XTM One"
     # Two distinct transport modes — don't conflate them:
     #   smtp_use_tls  → implicit TLS/SSL, encrypted from the first byte (port 465).
     #   smtp_starttls → connect in plaintext, then upgrade via STARTTLS (port 587).
@@ -2599,7 +2609,7 @@ class Settings(BaseSettings):
     # Primarily useful for self-hosted collectors and integration testing.
     telemetry_endpoint: str = ""
 
-    # --- Prompt / persona / agent-config / skill versioning ---
+    # --- Prompt / persona / agent-config / skill / custom tool versioning ---
     # Retention applies uniformly to ALL versioned snapshot types:
     #   - ``prompt_versions`` (per prompt_id)
     #   - ``prompt_versions`` rows that snapshot agent personas
@@ -2607,7 +2617,8 @@ class Settings(BaseSettings):
     #   - ``agent_config_versions`` (per (agent_id, field_name) — covers
     #     temperature / max_iterations / reasoning_effort / etc.)
     #   - ``skill_versions`` (per skill_id)
-    # All four pathways call ``_enforce_retention`` with this value, so a
+    #   - ``custom_tool_versions`` (per tool_id)
+    # All five pathways call ``_enforce_retention`` with this value, so a
     # single knob keeps history bounded across the whole versioning
     # surface.  Locked versions are NEVER pruned regardless of N.
     # 0 = unlimited history, N > 0 = keep latest N versions per series.
@@ -2706,6 +2717,14 @@ class Settings(BaseSettings):
     #     is also the bound of the profile-change re-decision (``recheck_parked``),
     #     an older one is decided again at its next sighting.
     ctem_signal_unmatched_retention_days: int = 30
+
+    # --- CTEM passive exposure evidence (#4303, services/ctem_case_loop.py) ---
+    #   - A passive exposure read (a cached Shodan or Censys banner) written on a
+    #     case as validation evidence is conclusive only when the source's own
+    #     observation (observed_at) is at most this many days old; an older or
+    #     undated one is stored not conclusive. Active reads are not bounded.
+    #     0 makes every passive exposure read not conclusive.
+    ctem_passive_exposure_max_age_days: int = 7
 
     # --- Workset lifecycle ---
     # A workset is a WORKSPACE, not a deliverable: a scoped corpus an agent
@@ -2832,6 +2851,12 @@ class Settings(BaseSettings):
     # search of every agent and Google (above) is not seeded; Google stays the
     # fallback while only its key is set. Neither: no built-in web search.
     builtin_brave_search_api_key: str = ""
+    # Integrations declared by the deployment (#3943, services/declared_integrations.py):
+    # a JSON list of {provider, name, config, secrets, ...}, or the path of a
+    # mounted JSON file holding it (the file wins). Applied at every startup,
+    # keyed on (provider, name); empty: nothing declared.
+    xtm_integrations: str = ""
+    xtm_integrations_file: str = ""
     # Optional built-in embedding endpoint seed (XTM One / dev mode only).
     # When URL + model are set, startup seeds/updates a company-managed
     # provider of type "tei" (generic /embed endpoint provider). If the
@@ -3013,10 +3038,14 @@ class Settings(BaseSettings):
     # The trainer image runners install and run jobs in. A runner pulls
     # ``<trainer_image>:<version>`` (or ``@<digest>`` when one is set), checks
     # the digest, the version label and a GPU preflight, and keeps the version
-    # it replaces for rollback. The version defaults to this platform's
-    # APP_VERSION: the trainer ships with the release, as the runner does.
+    # it replaces for rollback. The version is TRAINER_VERSION when set, else
+    # the one the release baked into the image, else this platform's
+    # APP_VERSION.
     trainer_image: str = "docker.io/xtmone/trainer"
     trainer_version: str = ""
+    # Baked into the image by the release (dev-docs/training.md > Trainer
+    # package), not an operator setting: TRAINER_VERSION overrides it.
+    trainer_release_version: str = ""
     trainer_image_digest: str = ""
     # A job never starts on a trainer below this version (empty = the expected
     # version itself: a runner must be up to date to start a job).
@@ -3191,7 +3220,8 @@ class Settings(BaseSettings):
     # OpenSandbox container (formatted as ``NetworkRule.target`` values, e.g.
     # ``"api.example.com,10.0.0.1,*.internal.corp"``).  Empty by default —
     # all egress is denied unless explicitly listed here.  Applied to both
-    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox.
+    # custom-tool sandboxes (JS + Python) and the code-interpreter sandbox,
+    # never to a pooled one: its egress is the cluster policy on the Pool (#3781).
     opensandbox_network_allow: str = ""
     # Outbound internet for the OpenSandbox code interpreter (one-shot runs and
     # the session kernel) and nothing else: on, its container is created under
@@ -3200,9 +3230,9 @@ class Settings(BaseSettings):
     # link-local and CGNAT ranges (``_sandbox_selector.OPEN_EGRESS_DENY``), and
     # its import hook gives back the HTTP stack (socket, http, urllib, requests,
     # httpx, aiohttp); the escape primitives stay blocked. The local code
-    # interpreter shares the backend's network and is never opened. The
-    # deployment's network policy of the code interpreter's Pool stays the
-    # packet-level floor. Off (the default): every egress denied, as before.
+    # interpreter shares the backend's network and is never opened. On a
+    # pooled key only the import hook changes: the Pool's cluster policy is
+    # its network (#3781). Off (the default): every egress denied, as before.
     code_interpreter_open_egress: bool = False
     # Read-only npm and PyPI mirror proxy of the command and service containers
     # (sandbox_run_command, sandbox_start_service): its host joins their egress

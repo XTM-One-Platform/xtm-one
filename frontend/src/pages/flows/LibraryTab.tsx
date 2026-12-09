@@ -28,6 +28,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useCallback, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import {
   Plus,
   Workflow,
@@ -129,14 +130,14 @@ function StatusIcon({ status }: { status: string }) {
 
 export function FlowCard({ flow, userId }: { flow: FlowSummary; userId?: string }) {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
+  const routeClick = useRouteClick();
   const isShared = isEntityShared(flow, userId);
   const href = `/flows/library/${flow.id}`;
 
   return (
     <Card
       className="h-full cursor-pointer border-elevation-subtle transition-all hover:bg-elevation-hover"
-      onClick={() => navigate(href)}
+      {...routeClick(href)}
     >
       <CardContent className="flex h-full flex-col p-4">
         {/* The link wraps the icon tile, name and description only. The icon

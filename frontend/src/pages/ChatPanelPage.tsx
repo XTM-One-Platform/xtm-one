@@ -78,7 +78,7 @@ import {
 } from "@/lib/chat-navigation";
 import { conversationAgentId } from "@/lib/general-assistant-stand-in";
 import { isLiveRunnerActivity, renderedCommandIds } from "@/lib/runner-activity";
-import { initialChatAgent, saveBlobAs } from "@/lib/utils";
+import { initialChatAgent, saveBlobAs, unavailableDefaultChatAgent } from "@/lib/utils";
 import { ConversationFilesPanel } from "@/pages/chat/ConversationFilesPanel";
 import { ContinueInChannelDialog } from "@/pages/chat/ContinueInChannelDialog";
 import { ContinueWithAgentDialog } from "@/components/chat/ContinueWithAgentDialog";
@@ -261,9 +261,10 @@ export default function ChatPanelPage() {
             canSend: !readOnly && !frames.working && tools.initialized && !!conversationId,
             sendPrompt: sendForTheUser,
             // A block says the tools are loading rather than staying silently disabled.
-            toolsResolving: !!conversationId && !tools.initialized,
+            // Those of an agent the person cannot open never resolve.
+            toolsResolving: !!conversationId && !tools.initialized && !tools.agentUnavailable,
           },
-    [isReadOnlyConv, readOnly, frames.working, tools.initialized, conversationId, sendForTheUser],
+    [isReadOnlyConv, readOnly, frames.working, tools.initialized, tools.agentUnavailable, conversationId, sendForTheUser],
   );
   const dismissInterrupted = useDismissInterruptedTurn(conversationId);
 
@@ -572,6 +573,13 @@ export default function ChatPanelPage() {
     setShowFileDialog(false);
   }, [conversationId]);
 
+  // A new chat says so when the person's own default agent cannot open it.
+  const staleDefault =
+    conversationId || resumePending || gaConfigLoading
+      ? null
+      : unavailableDefaultChatAgent(user, agents, isXtmOne, gaConfig?.linked_agent_id ?? null);
+  const canContinueWithAgent = !!conversation && !isReadOnlyConv && !isChannelOnlyConv;
+
   // A conversation as a document: its charts are written as tables.
   const { mutateAsync: exportMutate } = useExportConversation();
   const handleExport = useCallback(
@@ -737,6 +745,12 @@ export default function ChatPanelPage() {
               working={frames.working}
               aiOff={aiOff}
               onReturned={() => panelRef.current?.reloadConversation()}
+              onContinueWithAgent={
+                canContinueWithAgent && tools.agentUnavailable ? () => setShowContinueWithAgent(true) : undefined
+              }
+              defaultAgentFallback={
+                staleDefault ? (staleDefault.fallback?.name ?? t_i18n("General Assistant")) : null
+              }
             />
           }
           composerToolbar={

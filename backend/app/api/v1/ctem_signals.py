@@ -37,6 +37,8 @@ router = APIRouter()
 TriggerPath = Literal[TRIGGER_PATHS]  # type: ignore[valid-type]
 Lens = Literal[LENSES]  # type: ignore[valid-type]
 SignalState = Literal[SIGNAL_STATES]  # type: ignore[valid-type]
+#: The states the list filters on: the stored ones and ``case_closed``, the signals of a closed case (#4241).
+SignalFilterState = Literal[signals.SIGNAL_FILTER_STATES]  # type: ignore[valid-type]
 SubjectKind = Literal[SUBJECT_KINDS]  # type: ignore[valid-type]
 
 
@@ -497,7 +499,7 @@ async def delete_ctem_webhook_source(
 
 @router.get("")
 async def list_ctem_signals(
-    state: SignalState | None = Query(default=None),
+    state: SignalFilterState | None = Query(default=None),
     trigger_path: list[TriggerPath] | None = Query(default=None),
     lens: Lens | None = Query(default=None),
     case_id: uuid.UUID | None = Query(default=None),
@@ -530,9 +532,10 @@ async def list_ctem_signals(
         raise HTTPException(status_code=422, detail="source_provider takes at most 40 characters")
     primary = await get_primary(db)
     if primary is None:
-        empty: dict[str, Any] = {"total": 0, "counts": {s: 0 for s in SIGNAL_STATES}, "signals": []}
+        zeros = {s: 0 for s in signals.SIGNAL_FILTER_STATES}
+        empty: dict[str, Any] = {"total": 0, "counts": zeros, "signals": []}
         if facets:
-            empty["facets"] = {"trigger_path": {}, "source": {}, "state": {s: 0 for s in SIGNAL_STATES}}
+            empty["facets"] = {"trigger_path": {}, "source": {}, "state": dict(zeros)}
         return empty
     reader = await _reader(db, user)
     since = since if since is None or since.tzinfo else since.replace(tzinfo=UTC)
@@ -658,6 +661,66 @@ async def evaluate_ctem_signals(
     )
     await db.commit()
     await case_loop.publish_pending(pending)  # ctem_signal.triaged per changed verdict (#1409)
+    return answer
+
+
+@router.get("/vulnerability-policy/preview")
+async def preview_ctem_vulnerability_policy(
+    limit: int | None = Query(default=None, ge=1, le=scope_gate.MAX_BULK),
+    cursor: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#4125: what the vulnerability policy of the gate would do to the open vulnerability cases, written nothing.
+
+    The dry run of the backfill: the open ``code_flaw`` and ``new_vulnerability`` cases whose every
+    signal the gate of today no longer opens a case on, counted by outcome, reason and repository,
+    one page per call (``next_cursor`` continues). No signal and no case is moved.
+    """
+    _require_xtm_one()
+    from app.services import ctem_scope_gate_backfill as backfill
+
+    return await backfill.preview(
+        db,
+        organization_id=await _organization_id(db),
+        user_id=admin.id,
+        limit=limit,
+        cursor=str(cursor) if cursor else None,
+    )
+
+
+@router.post("/vulnerability-policy/apply")
+async def apply_ctem_vulnerability_policy(
+    limit: int | None = Query(default=None, ge=1, le=200),
+    cursor: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#4444: the write side of the preview: re-decide the open vulnerability cases opened before #4125.
+
+    A ``new`` / ``analyzing`` / ``waiting_decision`` case whose every signal today's vulnerability
+    policy keeps out resolves ``not_relevant`` with each signal's new decision, a validation plan ended
+    with a history note (#4466); one whose gate waits for a person gets the close proposed in its
+    history. Answers ``re_decided``, ``close_proposed``, ``unchanged``, ``errors``,
+    ``validation_plans_ended`` and ``next_cursor``, one page per call within 60 s.
+    """
+    _require_xtm_one()
+    from app.services import ctem_scope_gate_backfill as backfill
+
+    try:
+        answer = await backfill.apply(
+            db,
+            organization_id=await _organization_id(db),
+            user_id=admin.id,
+            actor=str(admin.id),
+            limit=limit,
+            cursor=str(cursor) if cursor else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    pending = answer.pop("pending", None)
+    await db.commit()
+    await case_loop.publish_pending(pending)
     return answer
 
 
@@ -908,6 +971,154 @@ async def repair_attack_surface_new_hosts(
     return result
 
 
+class RepositoryScopeRepair(BaseModel):
+    #: ``true`` (default) reads GitHub and counts the signals the repair would discard; writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/repair-repository-scope")
+async def repair_ctem_repository_scope(
+    body: RepositoryScopeRepair,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Decide again the waiting GitHub signals of fork and archived repositories (#4205).
+
+    One-off repair, administrators: each repository the waiting ``subject_unresolved`` GitHub
+    signals name is read once with the administrator's GitHub credential; a fork or archived
+    one the GitHub assets sync leaves out has its signals discarded ``repository_not_imported``.
+    ``dry_run`` (default) answers the counts and writes nothing.
+    """
+    _require_xtm_one()
+    from app.core.database import async_session
+    from app.services import ctem_repository_scope_repair as repair
+
+    result = await repair.run_repair(db, async_session, await _organization_id(db), admin.id, dry_run=body.dry_run)
+    # A dry run writes nothing, so the commit is a no-op there.
+    await db.commit()
+    return result
+
+
+@router.get("/signal-inbox/dead-letters")
+async def list_ctem_signal_inbox_dead_letters(
+    limit: int = 50,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The signal source deliveries past an attempt cap, newest first, and their count (#4280).
+
+    Administrators, read only: a delivery the drain could not record within its caps is kept here,
+    out of the drain, never deleted (OpenCTI never resends a webhook).
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_inbox
+
+    return await ctem_signal_inbox.dead_letters(db, limit=limit)
+
+
+class DeadLetterReplay(BaseModel):
+    #: The dead-lettered deliveries to put back in the drain; empty: every one.
+    ids: list[uuid.UUID] = []
+    #: ``true`` (default) answers how many would be replayed and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/signal-inbox/dead-letters/replay")
+async def replay_ctem_signal_inbox_dead_letters(
+    body: DeadLetterReplay,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Put dead-lettered deliveries back in the signal inbox drain, attempts at zero (#4280).
+
+    Administrators, ``dry_run`` by default: the answer counts the rows the replay takes.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_inbox
+
+    ids = list(body.ids) or None
+    if body.dry_run:
+        # The replay's own filter: an id that is not dead-lettered, unknown or repeated is not counted.
+        return {"dry_run": True, "replayable": await ctem_signal_inbox.count_dead_letters(db, ids)}
+    replayed = await ctem_signal_inbox.replay_dead_letters(db, ids)
+    await db.commit()
+    # The gauge follows the replay at once, not at the drain's next recount.
+    ctem_signal_inbox.DEAD_LETTER_GAUGE.set(await ctem_signal_inbox.count_dead_letters(db))
+    return {"dry_run": False, "replayed": replayed}
+
+
+class SurfaceRollback(BaseModel):
+    #: ``true`` (default) answers what the rollback would discard and close, and writes nothing.
+    dry_run: bool = True
+    #: The pass to roll back (its ``at``); empty: the latest pass that added a provider.
+    pass_at: datetime | None = None
+
+
+@router.post("/attack-surface/rollback-provider-added")
+async def rollback_attack_surface_provider_added(
+    body: SurfaceRollback,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Roll back the drift and new-exposure signals of a pass that added a provider (#3950).
+
+    Administrators, ``dry_run`` by default: the signals are discarded, the cases they opened
+    closed as not relevant with their pending gates cancelled; the baseline is kept.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+    from app.services import ctem_case_loop as case_loop
+
+    result = await surface.rollback_provider_added_pass(
+        db, await _organization_id(db), pass_at=body.pass_at, dry_run=body.dry_run
+    )
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None:
+        await case_loop.publish_pending(pending)
+    return result
+
+
+@router.post("/attack-surface/repair-rolled-back-case-opened")
+async def repair_attack_surface_rolled_back_case_opened(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Discard the rolled-back signals still ``case_opened`` on a closed case (#4204).
+
+    One-off repair, administrators, ``dry_run`` by default: the signals a provider-added
+    rollback left in ``case_opened`` move to ``discarded``, their ``case_id`` kept.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.repair_rolled_back_case_opened(db, await _organization_id(db), dry_run=body.dry_run)
+    # A dry run writes nothing, so the commit is a no-op there; committing on every path
+    # keeps the writes visible before the response is sent.
+    await db.commit()
+    return result
+
+
+@router.post("/attack-surface/release-pass-held")
+async def release_attack_surface_pass_held(
+    body: SurfaceRepair,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Send the drift and new-exposure signals the per-pass cap held to the gate (#3950).
+
+    Administrators, ``dry_run`` by default: each held signal goes back to ``new`` for the
+    scheduled drain; confirmed ones open their cases through the paced opener.
+    """
+    _require_xtm_one()
+    from app.services import ctem_attack_surface as surface
+
+    result = await surface.release_pass_held(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    return result
+
+
 @router.post("/attack-surface/reraise-baseline")
 async def reraise_attack_surface_baseline(
     body: SurfaceRepair,
@@ -927,6 +1138,105 @@ async def reraise_attack_surface_baseline(
     pending = result.pop("pending", None)
     if pending is not None:
         await case_loop.publish_pending(pending)
+    return result
+
+
+class DependabotRename(BaseModel):
+    #: ``true`` (default) answers what the rename would change and writes nothing.
+    dry_run: bool = True
+
+
+@router.post("/dependabot/rename")
+async def rename_dependabot_signals(
+    body: DependabotRename,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Name the Dependabot signals recorded by package alone as advisory, package and repository (#3530).
+
+    One-off repair, administrators, never run at startup: only the signal's name changes; its
+    reference, state, case and dates stay. Idempotent. ``dry_run`` answers the count and a sample.
+    """
+    _require_xtm_one()
+    from app.services.ctem_signal_listeners import rename_dependabot_signals as rename
+
+    result = await rename(db, await _organization_id(db), dry_run=body.dry_run)
+    await db.commit()
+    return result
+
+
+class OpenaevFindingRelabel(BaseModel):
+    #: ``true`` (default) counts the signals to read again and writes nothing.
+    dry_run: bool = True
+    #: The ``next_cursor`` of the previous apply page.
+    cursor: str | None = None
+
+
+@router.post("/openaev/finding-labels")
+async def relabel_openaev_finding_signals(
+    body: OpenaevFindingRelabel,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Read again the OpenAEV finding signals labelled with OpenAEV's line and decide them again (#4292).
+
+    One-off repair, administrators, never run at startup: each finding is read from OpenAEV,
+    its label and facts written as the live path writes them, then the scope gate decides it
+    again. Idempotent. ``dry_run`` answers the counts and a sample; an apply is one page per
+    call, resumed with ``cursor``.
+    """
+    _require_xtm_one()
+    from app.services.ctem_openaev_finding_relabel import relabel_openaev_finding_signals as relabel
+
+    pending = case_loop.PendingEvents()
+    try:
+        result = await relabel(
+            db,
+            await _organization_id(db),
+            dry_run=body.dry_run,
+            evaluator_id=admin.id,
+            cursor=body.cursor,
+            events=pending,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    return result
+
+
+class OpenaevAssetRedecide(BaseModel):
+    #: ``true`` (default) reads OpenAEV and answers the counts; nothing is written.
+    dry_run: bool = True
+    cursor: str | None = Field(default=None, max_length=64)
+    limit: int | None = Field(default=None, ge=1, le=200)
+
+
+@router.post("/openaev/asset-created/redecide")
+async def redecide_openaev_asset_created(
+    body: OpenaevAssetRedecide,
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Decide the stored OpenAEV ``asset_created`` signals again under the exposure rule (#4307).
+
+    One-off repair, administrators, never run at startup, ``dry_run`` by default: an exposed asset
+    is relabelled from what was observed, an unexposed one holding no case is discarded
+    ``not_surface_drift``, an unexposed case member is flagged for the case re-scope (no close
+    here). ``next_cursor`` continues.
+    """
+    _require_xtm_one()
+    from app.services.ctem_openaev_asset_redecide import redecide
+
+    try:
+        result = await redecide(
+            db, organization_id=await _organization_id(db), dry_run=body.dry_run, cursor=body.cursor, limit=body.limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Committed before the answer on both paths: the dry run has already rolled back, so its
+    # commit writes nothing; the apply path's writes are durable before the client reads them.
+    await db.commit()
     return result
 
 
@@ -1164,8 +1474,12 @@ async def get_ctem_signal(
     if row is None:
         raise HTTPException(status_code=404, detail="No such signal")
     shape = signals.to_dict(row)
+    # #4277: the trace drawer's chip reads "Case closed" for a signal of a closed case, as its list row does.
+    shape["case_state"] = await signals.signal_case_state(db, row)
+    # #4447: the loop trace places the stages after "Case opened" from the case's status and history.
+    shape["case_progress"] = await signals.signal_case_progress(db, row, admin=bool(getattr(user, "is_admin", False)))
     if row.state == "to_validate":
-        from app.services.coordination_retention import unmatched_signal_retention_days
-
-        shape["unmatched_retention_days"] = await unmatched_signal_retention_days(db)
+        # #4282: a parked signal is never deleted, so its window is 0 whatever the setting says
+        # (the loop trace then reads its inventory sentence, never "Deleted if not seen").
+        shape["unmatched_retention_days"] = 0
     return shape

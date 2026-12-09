@@ -25,6 +25,7 @@ from ._common import (
     _normalize_output_parsers,
     _relation_ids,
     _search_body,
+    delete_with_read_back,
     inject_targets_line,
     json_answer,
     mirror_content_targets,
@@ -652,14 +653,18 @@ def register(
         if action == "delete":
             if not inject_id:
                 return "inject_id is required for action 'delete'."
-            _, err = await _api(
-                base_url, headers, "delete", f"/api/atomic-testings/{inject_id}",
+            err, confirmed = await delete_with_read_back(
+                base_url,
+                headers,
+                f"/api/atomic-testings/{inject_id}",
                 "delete atomic test",
+                what=f"atomic test {inject_id}",
+                api=_api,
             )
             if err:
                 return err
             return (
-                f"Deleted atomic test {inject_id}. Its queued agent jobs went with "
+                f"Deleted atomic test {inject_id}{confirmed}. Its queued agent jobs went with "
                 "it, so a job not yet fetched never runs; an execution an agent or "
                 "injector already picked up is NOT stopped by the delete. "
                 + FINDINGS_KEPT_AS_HISTORY

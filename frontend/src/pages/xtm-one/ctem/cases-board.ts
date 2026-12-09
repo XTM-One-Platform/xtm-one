@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** The pure figures of the Cases board (dev-docs/ctem-cases.md 7.0 and 7.1). */
+import { KANBAN_COLUMN_SURFACE } from "@/components/ui/kanban-board";
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
 import { CASE_PRIORITY_RANK } from "./cases-shared";
 
@@ -11,7 +12,7 @@ export const DAY = 86_400_000;
  * in dark, the white layer 1 in light, where the layer 2 tint took the lightest
  * age band under 3:1. Ratios held by tests_unit/ctem-cases-board-contrast.test.ts.
  */
-export const BOARD_COLUMN_SURFACE = "bg-[var(--bg-elevation-default-layer-2)] light:bg-[var(--bg-elevation-default-layer-1)]";
+export const BOARD_COLUMN_SURFACE = KANBAN_COLUMN_SURFACE;
 
 /**
  * The board grid: one card per case status, never a row with an orphan card

@@ -132,8 +132,9 @@ def _fixed_comparison(running: Mapping[str, Any] | None, fixed_known: bool) -> s
         return None
     if int(running.get("assets_below_fixed") or 0) > 0:
         return "below"
+    # #4360: an asset outside every vulnerable range of a package case is not exposed either.
     if (
-        int(running.get("assets_on_fixed") or 0) > 0
+        int(running.get("assets_on_fixed") or 0) + int(running.get("assets_not_affected") or 0) > 0
         and int(running.get("assets_not_comparable") or 0) == 0
         and not running.get("platform_unverified")
     ):
@@ -171,7 +172,7 @@ def version_match(
         "blind": blind,
     }
     if running_known and running:
-        for key in ("assets_below_fixed", "assets_on_fixed", "assets_not_comparable"):
+        for key in ("assets_below_fixed", "assets_on_fixed", "assets_not_comparable", "assets_not_affected"):
             if key in running:
                 match[key] = int(running.get(key) or 0)
         if running.get("platform_unverified"):
@@ -464,12 +465,14 @@ async def match_for_case(db: AsyncSession, case: Any) -> dict[str, Any] | None:
     label = (running or {}).get("product_label") or case.product_label
     # The running versions a conclusive check read on the hosts complete the inventory's (#2980, #3245).
     running = with_validated_versions(running, validations)
-    # No affected range here: the gate is written without a viewer's OpenCTI read; the comparison
-    # with the fixed version and the exposure validations decide instead (#3245).
+    # No OpenCTI range here: the gate is written without a viewer's OpenCTI read; the comparison
+    # with the fixed version and the exposure validations decide instead (#3245). A package case
+    # whose signals name their vulnerable ranges (Dependabot, GitHub advisory, GitLab) states them (#4360).
     return version_match(
         running,
         product_label=label,
         fixed_version=case.fixed_version,
+        affected=case_versions.affected_text((running or {}).get("fixed_ranges") or ()),
         validations=validations,
     )
 

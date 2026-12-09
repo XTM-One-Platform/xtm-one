@@ -48,17 +48,20 @@ function credentialsFact(
 
 /**
  * Whether this provider does webhooks at all — by any of the four routes the
- * catalog records. A provider that only sets `needs_shared_webhook` or
+ * catalog records, or by an event it lists as delivered over a webhook. A
+ * provider that only sets `needs_shared_webhook` or
  * `supports_assignment_webhooks` (OpenCTI, Slack, LinkedIn) still delivers
- * events over a webhook, so reading only the other two reports "Not
- * supported" for a provider whose events are listed right below.
+ * events over a webhook, and so does one whose events alone say so (WorkRamp
+ * and its webhook events): reading only the flags reports "Not supported"
+ * for a provider whose webhook events are listed right below.
  */
 function hasWebhooks(item: ProviderCatalogItem): boolean {
   return Boolean(
     item.supports_webhook_management
     || item.webhook_path
     || item.supports_assignment_webhooks
-    || item.needs_shared_webhook,
+    || item.needs_shared_webhook
+    || item.available_events.some((e) => e.mechanism === "webhook" || e.mechanism === "hybrid"),
   );
 }
 

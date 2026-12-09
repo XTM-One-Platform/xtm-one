@@ -19,7 +19,8 @@
 store and the automatic records live in ``services/frictions.py``.
 
 No approval of any kind: these tools write only the caller's own ledger rows,
-and those of the agents its trace supervision grant names (#1928).
+those of the agents its trace supervision grant names (#1928), and those of
+the home members of a fleet it orchestrates (#3881).
 """
 
 from __future__ import annotations
@@ -28,10 +29,14 @@ import logging
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from app.core.utils import format_exception_message
 from app.models.agent_friction import FRICTION_CLASSES, FRICTION_DISPOSITIONS, FRICTION_KINDS
 from app.tools.base import CallableToolExecutor, ToolDefinition
+
+if TYPE_CHECKING:
+    from sqlalchemy import Select
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +92,45 @@ async def _supervised_agents(
     return sorted(agents, key=str)
 
 
+def _orchestrated_members_query(own: uuid.UUID) -> Select[tuple[uuid.UUID | None]]:
+    """The home members of the live fleets *own* orchestrates."""
+    from sqlalchemy import select
+
+    from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+
+    return (
+        select(FleetMember.agent_id)
+        .join(Fleet, Fleet.id == FleetMember.fleet_id)
+        .where(
+            Fleet.orchestrator_agent_id == own,
+            Fleet.is_archived.is_(False),
+            FleetMember.role == FLEET_ROLE_MEMBER,
+            FleetMember.agent_id.isnot(None),
+        )
+    )
+
+
+async def _orchestrated_members(own_agent_id: str) -> list[uuid.UUID]:
+    """The home members of the fleets *own_agent_id* orchestrates: the audience a
+    ``scope: fleet`` friction event routes to the orchestrator, so it may list
+    and dispose of what it is woken for (#3881). Connected agents and other
+    fleets stay out; a failed read reaches no one."""
+    from app.core.utils import safe_uuid
+
+    own = safe_uuid(own_agent_id or "")
+    if own is None:
+        return []
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            rows = (await db.execute(_orchestrated_members_query(own))).scalars().all()
+    except Exception as exc:
+        logger.warning("fleet reach of %s not read: %s", own, format_exception_message(exc))
+        return []
+    return sorted({r for r in rows if isinstance(r, uuid.UUID) and r != own}, key=str)
+
+
 def build_friction_tools(
     user_id: str,
     agent_id: str,
@@ -103,14 +147,16 @@ def build_friction_tools(
     ``list_frictions`` and ``dispose_friction`` also reach the frictions of the
     agents the trace supervision grant names (*supervision_target_agent_ids*,
     every agent for an admin when *allow_cross_agent*, the agent carrying
-    ``inspect_agent_traces``), so a supervisor closes what it is notified of.
+    ``inspect_agent_traces``), so a supervisor closes what it is notified of,
+    and the home members of a fleet the agent orchestrates (#3881).
     """
     allowlist = list(supervision_target_agent_ids or [])
 
     async def _reach() -> list[uuid.UUID] | None:
-        if not allowlist and not allow_cross_agent:
+        members = await _orchestrated_members(agent_id)
+        if not allowlist and not members and not allow_cross_agent:
             return []
-        return await _supervised_agents(user_id, agent_id, allowlist, allow_cross_agent)
+        return await _supervised_agents(user_id, agent_id, [*allowlist, *members], allow_cross_agent)
 
     def _scope():
         from app.services.frictions import current_friction_scope, make_scope
@@ -188,7 +234,7 @@ def build_friction_tools(
             what += f" of kind {', '.join(kinds)}"
         if not rows:
             unfiltered = not undisposed and not kinds and since is None and not offset
-            if target_run is not None and unfiltered and await _hidden_run(target_run):
+            if target_run is not None and await _hidden_run(target_run, supervised, unfiltered=unfiltered):
                 # Frictions exist but outside this caller's reach: never answer "none" (#1928).
                 return (
                     f"The frictions of {what} are not visible to you: it is another agent's run, outside "
@@ -228,10 +274,19 @@ def build_friction_tools(
             answer += f"\nWarning: {friction['warning']}."
         return answer
 
-    async def _hidden_run(target_run: str) -> bool:
-        from app.services.frictions import count_run_frictions
+    async def _hidden_run(target_run: str, supervised: list[uuid.UUID] | None, *, unfiltered: bool) -> bool:
+        """Whether *target_run* holds frictions none of which this caller may read.
+        A filtered listing first checks the run's visible frictions, so a filter
+        never turns a refusal into "none" (#3881)."""
+        from app.services.frictions import count_run_frictions, list_frictions
 
         try:
+            if not unfiltered:
+                _, seen = await list_frictions(
+                    user_id=user_id or None, run_id=target_run, limit=1, supervised_agent_ids=supervised
+                )
+                if seen:
+                    return False
             return await count_run_frictions(target_run) > 0
         except Exception:
             return False

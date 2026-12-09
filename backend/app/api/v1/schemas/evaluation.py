@@ -203,7 +203,7 @@ MAX_BULK_RUN_IDS = 200
 MAX_ACTIVITY_COLUMNS = 32
 
 #: The Activity tab's score columns, shared by everyone who opens the evaluation:
-#: overall scores (``judge``, ``quality``, ``performance``) and metric keys, in the
+#: overall scores (``judge``, ``quality``, ``performance``), ``cost`` and metric keys, in the
 #: order they were picked, each once. A key the tab does not offer is not shown, so
 #: none is refused for being unknown: a family change or a retired metric leaves it.
 ActivityColumns = Annotated[
@@ -425,6 +425,9 @@ class EvaluationExternalSubjectSummary(BaseModel):
     name: str
     system_prompt: str | None = None
     temperature: float | None = None
+    # ``None``: text. ``json``: JSON asked of the provider, the answer delivered
+    # as a JSON producer's.
+    output_format: str | None = None
     tags: dict | None = None
     is_baseline: bool = False
 
@@ -434,9 +437,15 @@ class CreateExternalSubjectRequest(BaseModel):
     handed to a model, nothing else) or imported answers (collected outside the
     platform and imported by hand, never run).
 
-    A bare model's ``system_prompt`` and ``temperature`` shape every answer and
-    are fixed at creation: a different setup is a new subject. Imported answers
-    take neither.
+    A bare model's ``system_prompt``, ``temperature`` and ``output_format``
+    shape every answer and are fixed at creation: a different setup is a new
+    subject. Imported answers take none of them.
+
+    ``output_format`` ``json`` asks the provider for a JSON answer (its JSON
+    mode, ``build_native_json_mode``, where it has one) and delivers the answer
+    as an agent declared as a JSON producer delivers it (``deliver_json_answer``:
+    a fence or surrounding prose removed). ``text``, or absent: the model's
+    answer as written.
     """
 
     model_config = {"extra": "forbid"}
@@ -447,13 +456,19 @@ class CreateExternalSubjectRequest(BaseModel):
     system_prompt: str | None = Field(None, max_length=100_000)
     # Absent: the vendors' default, 1.0.
     temperature: float | None = Field(None, ge=0.0, le=2.0)
+    # Absent or ``text``: the model's answer as written.
+    output_format: Literal["text", "json"] | None = None
 
     @model_validator(mode="after")
     def _imported_answers_take_no_setup(self) -> "CreateExternalSubjectRequest":
         if self.kind == "imported_answers" and (
-            (self.system_prompt and self.system_prompt.strip()) or self.temperature is not None
+            (self.system_prompt and self.system_prompt.strip())
+            or self.temperature is not None
+            or self.output_format == "json"
         ):
-            raise ValueError("Imported answers take no system prompt or temperature: nothing runs them")
+            raise ValueError(
+                "Imported answers take no system prompt, temperature or output format: nothing runs them"
+            )
         return self
 
 
@@ -543,6 +558,8 @@ class EvaluationResponse(BaseModel):
     is_company_managed: bool = False
     # helpers.can_manage() for the caller: the UI's edit gate.
     can_manage: bool = False
+    # Whether ``POST /{id}/transfer`` accepts the caller.
+    can_transfer: bool = False
     shared_group_ids: list[str] | None = None
     shared_group_permissions: dict[str, str] | None = None
     shared_user_ids: list[str] | None = None
@@ -601,6 +618,38 @@ class EvaluationDetailResponse(EvaluationResponse):
 # ---------------------------------------------------------------------------
 
 
+class RunLlmCostResponse(BaseModel):
+    """The estimated LLM cost (USD) of a run's entries that count in headlines, judge left
+    out. `total` is null when none has a recorded cost; `priced_entries` below `entries`
+    says it adds up only part of them."""
+
+    total: float | None
+    priced_entries: int
+    entries: int
+
+
+class BatchLlmCostResponse(BaseModel):
+    """A batch of runs, as the Activity tab groups them (same minute, same trigger
+    reason), none of them still going, and its cost added up."""
+
+    started_at: datetime
+    trigger_reason: str
+    runs: int
+    cost: RunLlmCostResponse
+
+
+class EvaluationCostSummaryResponse(BaseModel):
+    """The Overview's cost cards: the evaluation's estimated LLM cost over its finished
+    runs, and its last finished batch's against the one finished before it. Every
+    figure is null where the deployment hides cost data (`masked`)."""
+
+    masked: bool
+    total: RunLlmCostResponse | None
+    runs: int
+    last_batch: BatchLlmCostResponse | None
+    previous_batch: BatchLlmCostResponse | None
+
+
 class EvaluationRunResponse(BaseModel):
     id: str
     evaluation_id: str
@@ -656,6 +705,8 @@ class EvaluationRunResponse(BaseModel):
     # A metric the run has no value for is absent, never 0.
     metric_values: dict[str, float] = {}
     metric_counts: dict[str, list[float]] = {}
+    # The runs list only, with `include_cost`, on a finished run: its estimated LLM cost.
+    llm_cost: RunLlmCostResponse | None = None
     # The entries Overall Quality considers, those it covers, and per reason how many it
     # leaves out: `{entries, counted, left_out: {reason: count}}`. `None` on a run
     # scored before it was recorded, or with no quality headline.
@@ -776,6 +827,9 @@ class EvaluationRunResponse(BaseModel):
     trial_index: int = 0
     placebo_target: dict | None = None
     placebo_comparison_id: str | None = None
+    # The launch that created the run; null on a run stored before
+    # launches were recorded, listed by the minute it was created instead.
+    launch_id: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -1103,6 +1157,9 @@ class PackagedRun(BaseModel):
     started_at: str | None = None
     completed_at: str | None = None
     created_at: str | None = None
+    #: The source run's launch; the runs sharing one get one launch of their own
+    #: on import. Absent in older packages.
+    launch_id: str | None = None
 
     _fit_columns = column_length_validator(EvaluationRun, "model_id", "trigger_reason", "metric_suite_version")
     _no_lone_surrogates = lone_surrogate_validator(EvaluationRun)
@@ -1426,6 +1483,8 @@ class RunSearchResultItem(BaseModel):
     arm: str = "real"
     placebo_target: dict | None = None
     placebo_comparison_id: str | None = None
+    # The launch that created the run; null on a run stored before launches were recorded.
+    launch_id: str | None = None
 
 
 class RunSearchResponse(BaseModel):
@@ -1473,6 +1532,12 @@ class ComparedRun(BaseModel):
     is_default_model: bool = False
     created_at: str | None = None
     trigger_reason: str | None = None
+    #: The launch that created the run; None on a run stored before
+    #: launches were recorded.
+    launch_id: str | None = None
+    #: The placebo comparison that ran it: groups such a run, stored before
+    #: launches were recorded, with its comparison's other runs.
+    placebo_comparison_id: str | None = None
     metric_suite_version: str | None = None
     execution_mode: str | None = None
     quality_score: float | None = None

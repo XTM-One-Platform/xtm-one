@@ -1,4 +1,15 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 """SSO authentication – OpenID Connect (OIDC) and SAML2 flows.
 
@@ -992,6 +1003,31 @@ def _sanitise_provider_text(value: str | None, *, limit: int = _PROVIDER_TEXT_LI
     return collapsed[:limit] + "…(truncated)"
 
 
+async def _audit_sso_sign_in(
+    db: AsyncSession, user: User, *, method: str, provider_label: str, request: Request
+) -> None:
+    """The ``login`` entry of an SSO callback.
+
+    An account still owing its second factor is not signed in yet: its entry goes
+    on ``mfa``, like the password step of a local sign-in, and ``POST
+    /auth/mfa/verify`` writes the sign-in on ``user`` once it completes.
+    """
+    from app.services.mfa import challenge_required
+
+    pending = challenge_required(user)
+    await log_audit(
+        db,
+        user=user,
+        action="login",
+        entity_type="mfa" if pending else "user",
+        entity_id=user.id,
+        entity_name=user.full_name,
+        summary=_login_audit_summary(user, provider_label),
+        details={"login_method": method, **({"stage": "first_factor"} if pending else {})},
+        request=request,
+    )
+
+
 def _login_audit_summary(user: User, provider_label: str) -> str:
     """Audit line for an SSO callback, honest about whether the login finished.
 
@@ -1238,6 +1274,7 @@ async def oidc_login(
 
 @router.get("/oidc/callback")
 async def oidc_callback(
+    request: Request,
     code: str | None = None,
     error: str | None = None,
     error_description: str | None = None,
@@ -1411,15 +1448,7 @@ async def oidc_callback(
 
     # Groups and role may have changed: the user's agents' handovers are judged again.
     await refresh_deprecated_handovers(db, owner_ids=[user.id])
-    await log_audit(
-        db,
-        user=user,
-        action="login",
-        entity_type="user",
-        entity_id=user.id,
-        entity_name=user.full_name,
-        summary=_login_audit_summary(user, "OIDC"),
-    )
+    await _audit_sso_sign_in(db, user, method="oidc", provider_label="OIDC", request=request)
     await db.commit()
     if auto_joined:
         from app.services.quota import invalidate_membership_quota_cache
@@ -1668,16 +1697,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
 
         # Groups and role may have changed: the user's agents' handovers are judged again.
         await refresh_deprecated_handovers(db, owner_ids=[user.id])
-        await log_audit(
-            db,
-            user=user,
-            action="login",
-            entity_type="user",
-            entity_id=user.id,
-            entity_name=user.full_name,
-            summary=_login_audit_summary(user, "SAML"),
-            request=request,
-        )
+        await _audit_sso_sign_in(db, user, method="saml", provider_label="SAML", request=request)
         await db.commit()
     except IntegrityError:
         # Concurrent SAML login for the same user — the other request
@@ -1691,16 +1711,7 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
             "SAML group sync race for %s — retrying without group changes",
             email,
         )
-        await log_audit(
-            db,
-            user=user,
-            action="login",
-            entity_type="user",
-            entity_id=user.id,
-            entity_name=user.full_name,
-            summary=_login_audit_summary(user, "SAML"),
-            request=request,
-        )
+        await _audit_sso_sign_in(db, user, method="saml", provider_label="SAML", request=request)
         await db.commit()
 
     if membership_changed:

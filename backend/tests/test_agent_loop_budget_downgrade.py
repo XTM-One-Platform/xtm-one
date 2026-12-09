@@ -40,7 +40,7 @@ from app.tools.base import (
     ToolCall,
     ToolDefinition,
 )
-from app.tools.run_budget import BudgetFallbackModel, RunBudget
+from app.tools.run_budget import MIN_OUTPUT_TOKENS, BudgetFallbackModel, RunBudget
 
 _PADDING = (
     " The tool results were reviewed and the findings above summarise "
@@ -406,6 +406,48 @@ async def test_the_closing_synthesis_degrades_instead_of_a_digest(_quiet_langfus
     assert len(primary.calls) == 1
     assert response.content == "Synthesised on the cheap model." + _PADDING
     assert not response.content.startswith(BUDGET_EXHAUSTED_MESSAGE[:20])
+
+
+@pytest.mark.asyncio
+async def test_the_degraded_synthesis_is_priced_with_the_downgrade_notice(_quiet_langfuse, monkeypatch):
+    """The downgrade tells the model in a system notice, appended to the
+    transcript: the synthesis on the fallback is priced with it. A notice that
+    tips it past the budget sizes it, rather than sending the full allowance
+    past the limit."""
+    notice_tokens = 40_000
+    monkeypatch.setattr(al, "_MODEL_DOWNGRADE_NOTICE", "x" * (notice_tokens * al._CHARS_PER_TOKEN))
+    composite, _ = _executor()
+    primary = _ScriptedLLM(
+        [
+            ChatResponse(
+                content="",
+                model="expensive-model",
+                stop_reason="tool_calls",
+                tool_calls=[_tool_call("c1")],
+                usage={"input_tokens": 40_000, "output_tokens": 10_000},  # $0.05
+            )
+        ]
+    )
+    fallback = _ScriptedLLM(
+        [ChatResponse(content="Synthesised on the cheap model." + _PADDING,
+                      model="cheap-model", usage={})],
+        provider_name="cheap",
+    )
+
+    await al.run_agent_loop(
+        llm=primary,
+        messages=[ChatMessage(role="user", content="go")],
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=10,
+        model="expensive-model",
+        # $0.0005 left: 50,000 tokens at the fallback's $0.01/1M. The full
+        # allowance fits without the notice, not with it.
+        budget=_budget(fallback, max_cost_usd=0.0505),
+    )
+
+    assert len(fallback.calls) == 1, "the synthesis, on the fallback"
+    assert MIN_OUTPUT_TOKENS <= fallback.calls[0]["max_tokens"] < fallback.max_output_tokens, "a sized synthesis"
 
 
 # ── Guards: when the hard stop must stand ────────────────────────────────

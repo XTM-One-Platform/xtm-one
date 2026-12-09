@@ -99,20 +99,21 @@ async def test_both_gaps_are_listed_on_the_case_with_draft_and_history(
     assert first["case_id"] == second["case_id"] == str(env.case.id)
     # Every desk item carries the case, under the desk's own key (the gate trigger takes it).
     assert [i["payload"]["ctem_case_id"] for i in filed] == [str(env.case.id)] * 2
+    # #4380: keyed by asset x technique x root cause; no technique named, the inject keeps it apart.
     assert [i["correlation_key"] for i in filed] == [
-        f"{desk.REMEDIATION_PREFIX}inj-1:host-1",
-        f"{desk.REMEDIATION_PREFIX}inj-2:host-1",
+        f"{desk.REMEDIATION_PREFIX}host-1:T1059.001:no_rule",
+        f"{desk.REMEDIATION_PREFIX}host-1:inject-inj-2:broken_collector",
     ]
     assert all(i["needs_human"] is True and i["ask"]["recommendation"] == "done" for i in filed)
     assert "title: powershell encoded" in filed[0]["description"]
 
     case = json.loads(await env.call("get_ctem_case", case_id=str(env.case.id)))
     gaps = {g["key"]: g for g in case["detection_gaps"]}
-    assert set(gaps) == {"inj-1:host-1", "inj-2:host-1"}
-    assert gaps["inj-1:host-1"]["root_cause"] == "no_rule"
-    assert gaps["inj-1:host-1"]["rule_draft"].startswith("title: powershell encoded")
-    assert gaps["inj-1:host-1"]["decision_item_id"] == "item-1"
-    assert gaps["inj-2:host-1"]["root_cause"] == "broken_collector"
+    assert set(gaps) == {"host-1:T1059.001:no_rule", "host-1:inject-inj-2:broken_collector"}
+    assert gaps["host-1:T1059.001:no_rule"]["root_cause"] == "no_rule"
+    assert gaps["host-1:T1059.001:no_rule"]["rule_draft"].startswith("title: powershell encoded")
+    assert gaps["host-1:T1059.001:no_rule"]["decision_item_id"] == "item-1"
+    assert gaps["host-1:inject-inj-2:broken_collector"]["root_cause"] == "broken_collector"
     history = [h for h in case["history"] if h["kind"] == view_of.DETECTION_GAP_KIND]
     assert len(history) == 2
 

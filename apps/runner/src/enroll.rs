@@ -114,6 +114,11 @@ pub async fn run(opts: EnrollOptions) -> Result<RunnerConfig> {
             .unwrap_or_else(|| "http://127.0.0.1:9222".to_string()),
         auto_update: true,
         launch_at_login: Some(true),
+        // Set by hand on this machine: enrolling again keeps it.
+        training_pause: RunnerConfig::load()
+            .ok()
+            .flatten()
+            .and_then(|previous| previous.training_pause),
     };
     if config.heartbeat_interval_seconds == 0 {
         config.heartbeat_interval_seconds = 30;

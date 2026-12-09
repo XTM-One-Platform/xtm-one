@@ -938,6 +938,39 @@ def _stack_matches(node: dict[str, Any], stack: list[dict[str, Any]]) -> str | N
     return None
 
 
+class StackMatcher:
+    """:func:`_stack_matches` over one stack, indexed once (#4152).
+
+    The stack is folded by CPE and by product name a single time, so a match reads the few
+    entries sharing the node's CPE or name instead of scanning every entry: a view build of an
+    organization with 8,000 software matched 3,000 remediating Software and spent 6-23 s in
+    that scan. The answer is the one :func:`_stack_matches` gives, first entry in stack order.
+    """
+
+    def __init__(self, stack: list[dict[str, Any]]) -> None:
+        self._stack = stack
+        self._by_cpe: dict[str, list[int]] = {}
+        self._by_name: dict[str, list[int]] = {}
+        for i, entry in enumerate(stack):
+            cpe = (entry.get("cpe") or "").lower()
+            if cpe:
+                self._by_cpe.setdefault(cpe, []).append(i)
+            self._by_name.setdefault((entry.get("product") or "").lower(), []).append(i)
+
+    def __call__(self, node: dict[str, Any]) -> str | None:
+        """The stack product *node* stands for, or ``None`` (:func:`_stack_matches`)."""
+        from app.services import ctem_product_identity as product_identity
+
+        cpe = (node.get("cpe") or "").strip().lower()
+        name = (node.get("name") or "").strip().lower()
+        by_cpe = set(self._by_cpe.get(cpe, ())) if cpe else set()
+        for i in sorted(by_cpe | set(self._by_name.get(name, ()))):
+            entry = self._stack[i]
+            if i in by_cpe or product_identity.conflict(entry, node) is None:
+                return str(entry["label"])
+        return None
+
+
 def _stack_filter_batches(stack: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The OR filter groups a stack lookup sends: names then CPEs, :data:`_STACK_FILTER_CHUNK` values each."""
     names = sorted({e["product"] for e in stack if e.get("product")})
@@ -958,6 +991,7 @@ async def _read_stack_software(
     *,
     cap: int = _STACK_SOFTWARE_CAP,
     graphql: Any = None,
+    concurrency: int = _STACK_LOOKUP_CONCURRENCY,
 ) -> tuple[list[dict[str, Any]], bool, str | None]:
     """The Software observables *query* finds for *stack*, read in batches under the clause limit.
 
@@ -967,31 +1001,39 @@ async def _read_stack_software(
     node. *query* takes ``$filters``, ``$first`` and ``$after`` and answers
     ``stixCyberObservables`` with its ``pageInfo``. *graphql* is the caller's
     GraphQL sender (its module's ``_graphql``), this module's by default.
+
+    At most *concurrency* batches are in flight, a finished one starting the next (#4152): in
+    fixed waves one slow batch held the whole wave, and an 8,189-row stack (82 batches) read
+    3 to 6 s on ctem.one. The answers are still taken in batch order, and the batches left are
+    cancelled once the cap or an error decides the read.
     """
     send = graphql or _graphql
+    gate = asyncio.Semaphore(max(1, concurrency))
 
     async def one(filters: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None, bool]:
         nodes: list[dict[str, Any]] = []
         after: str | None = None
-        while len(nodes) < cap:
-            variables = {"filters": filters, "first": cap, "after": after}
-            data, err = await send(client, base_url, headers, query, variables)
-            if err:
-                return [], err, False
-            conn = (data or {}).get("stixCyberObservables") or {}
-            nodes.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
-            info = conn.get("pageInfo") or {}
-            after = info.get("endCursor")
-            if not info.get("hasNextPage") or not after:
-                return nodes, None, True
+        async with gate:
+            while len(nodes) < cap:
+                variables = {"filters": filters, "first": cap, "after": after}
+                data, err = await send(client, base_url, headers, query, variables)
+                if err:
+                    return [], err, False
+                conn = (data or {}).get("stixCyberObservables") or {}
+                nodes.extend((e or {}).get("node") or {} for e in conn.get("edges") or [])
+                info = conn.get("pageInfo") or {}
+                after = info.get("endCursor")
+                if not info.get("hasNextPage") or not after:
+                    return nodes, None, True
         return nodes, None, False
 
     batches = _stack_filter_batches(stack)
     found: dict[str, dict[str, Any]] = {}
     complete = True
-    for start in range(0, len(batches), _STACK_LOOKUP_CONCURRENCY):
-        window = batches[start : start + _STACK_LOOKUP_CONCURRENCY]
-        for nodes, err, done in await asyncio.gather(*(one(f) for f in window)):
+    tasks = [asyncio.ensure_future(one(f)) for f in batches]
+    try:
+        for index, task in enumerate(tasks):
+            nodes, err, done = await task
             if err:
                 return [], False, err
             complete = complete and done
@@ -999,10 +1041,15 @@ async def _read_stack_software(
                 node_id = node.get("id")
                 if node_id and node_id not in found:
                     found[node_id] = node
-        if len(found) >= cap:
-            more = len(found) > cap or start + _STACK_LOOKUP_CONCURRENCY < len(batches)
-            return list(found.values())[:cap], complete and not more, None
-    return list(found.values()), complete, None
+            if len(found) >= cap:
+                more = len(found) > cap or index + 1 < len(tasks)
+                return list(found.values())[:cap], complete and not more, None
+        return list(found.values()), complete, None
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _octi_kev_tailored(
@@ -1025,8 +1072,9 @@ async def _octi_kev_tailored(
         return None
     ids: list[str] = []
     matched: list[str] = []
+    match = StackMatcher(stack)
     for node in software:
-        label = _stack_matches(node, stack)
+        label = match(node)
         if label and node.get("id"):
             ids.append(node["id"])
             if label not in matched:
@@ -1136,8 +1184,9 @@ async def _octi_scope_counts(
         logger.info("CTEM funnel scope software unavailable for user %s: %s", user_id, err)
         return {}
     by_label: dict[str, list[str]] = {}
+    match = StackMatcher(sub)
     for node in software:
-        label = _stack_matches(node, sub)
+        label = match(node)
         if label and node.get("id"):
             by_label.setdefault(label, []).append(node["id"])
     spec: list[tuple[str, list[str], dict[str, Any] | None]] = []
@@ -1368,7 +1417,8 @@ async def _inventory_software_ids(
     if err:
         logger.info("CTEM exposed inventory software unavailable for user %s: %s", user_id, err)
         return None
-    return sorted({node["id"] for node in software if node.get("id") and _stack_matches(node, sub)})
+    match = StackMatcher(sub)
+    return sorted({node["id"] for node in software if node.get("id") and match(node)})
 
 
 def _exposed_filter(

@@ -29,6 +29,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { NeedsFamilyBadge } from "@/components/ui/needs-family-badge";
 import { FamilyBadge } from "@/components/ui/family-badge";
+import { ForTrainingBadge } from "@/components/evaluation/training/ForTrainingBadge";
 import { useToast } from "@/components/ui/toast";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -139,6 +140,7 @@ function DatasetCard({ dataset }: { dataset: Dataset }) {
                 <Badge variant="outline" className="content-caption">{t_i18n("Read-only")}</Badge>
               </InfoLabel>
             )}
+            {dataset.for_training && <ForTrainingBadge size="sm" />}
             {dataset.needs_family ? (
               <NeedsFamilyBadge size="sm" />
             ) : (

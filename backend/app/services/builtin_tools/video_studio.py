@@ -111,7 +111,7 @@ from app.models.video_studio import (
     VideoTake,
 )
 from app.services.video_studio import worker_class as worker_class_of
-from app.services.video_studio.quality import check_video_quality, format_quality_report
+from app.services.video_studio.quality import check_video_quality, format_findings_listing, format_quality_report
 from app.tools.base import CallableToolExecutor, ToolDefinition, ToolResult
 from app.tools.tool_events import VIDEO_SAVED_EVENT, emit_tool_event
 
@@ -657,9 +657,10 @@ def render_list_line(
 SPEC_PAGE_CHARS = 12000
 #: The parts of a video ``get_video`` answers with, all by default.
 GET_VIDEO_FIELDS = ("spec", "scenes", "voiceover", "music", "renders")
-#: The parts shown only when asked: the studio requests made on the video (``studio_feedback``) and the
-#: revision history (``revisions.list_revisions``).
-GET_VIDEO_ASKED_FIELDS = ("feedback", "revisions")
+#: The parts shown only when asked: the studio requests made on the video (``studio_feedback``), the
+#: revision history (``revisions.list_revisions``) and every current quality finding, read only
+#: (``quality.format_findings_listing``, issue #3533).
+GET_VIDEO_ASKED_FIELDS = ("feedback", "revisions", "findings")
 _SCENE_RANGE = re.compile(r"(\d+)\s*-\s*(\d*)")
 
 
@@ -937,7 +938,8 @@ def _template_text(applied: Any) -> str:
         lines.append(
             f"It adds the scenes {', '.join(applied.added_scenes)} around yours (not in the spec you edit: their "
             "length and kicker are template_scenes: {intro: {duration, kicker, align}, outro: {duration, kicker}}; "
-            "each card's duration is at least what its words take to read, the quality check below saying it)."
+            "each card's duration is at least what its words take to read, the quality check below saying it; "
+            "template_scenes: {intro: false} drops the opening card for a cold open, outro: false the closing one)."
         )
     lines.extend(f"- {note}" for note in applied.notes)
     return "\n".join(lines) + "\n"
@@ -4062,11 +4064,15 @@ def build_video_studio_tools(
             if captions.ids:
                 notes += f"\nCaptions of the latest render: `{captions.ids[0]}` ([[FILE:{captions.ids[0]}]])."
         whole = parts == set(GET_VIDEO_FIELDS)
-        quality_text = (
-            format_quality_report(await check_video_quality(project.id, user.id, expected_revision=project.revision))
-            if "spec" in parts
-            else ""
+        report = (
+            await check_video_quality(project.id, user.id, expected_revision=project.revision)
+            if parts & {"spec", "findings"} and user is not None
+            else None
         )
+        quality_text = format_quality_report(report) if report is not None and "spec" in parts else ""
+        if report is not None and "findings" in parts:
+            # Every finding, none cut at the save's eight: read only, nothing saved or dismissed.
+            quality_text += ("\n" if quality_text else "") + format_findings_listing(report)
         spec_text = (
             spec_page(project.spec or {}, str(project.id), selected=selected, fields=parts)
             if parts & {"spec", "scenes", "voiceover", "music"}
@@ -4732,7 +4738,14 @@ def build_video_studio_tools(
         if linted:
             # What the pre-render lint wrote before the render started: the render draws it.
             said_first.append("Before rendering: " + "; ".join(linted) + ".")
-        if relaunched:
+        resumed_stage = str(getattr(started.render, "stage", "") or "")
+        if relaunched and "frames kept" in resumed_stage:
+            # Failed past its frames (#3856): queued again as the same render, first, from the stage it failed in.
+            said_first.append(
+                f"Render `{render_id}` of this revision at {quality} is queued again as the same render, first in "
+                f"the queue: {resumed_stage.removeprefix('Queued again first: ')}, never drawn again."
+            )
+        elif relaunched:
             said_first.append(
                 f"Render `{render_id}` of this revision at {quality}, which no worker resumed after its worker "
                 "stopped, is queued again as the same render, first in the queue: it resumes from the segments it "
@@ -5386,6 +5399,7 @@ def build_video_studio_tools(
             )
         lines: list[str] = []
         cancelled = 0
+        others: dict[str, str] = {}
         async with async_session() as session:
             user = await _user(session, user_id)
             if user is None:
@@ -5398,6 +5412,10 @@ def build_video_studio_tools(
                         lines.append(f"- {noun} `{jid}`: none of yours (only who started a job cancels it).")
                     elif await jobs.cancel(session, kind, row, reason=jobs.cancelled_by(user, "cancel_video_job")):
                         cancelled += 1
+                        owner = getattr(row, "user_id", None)
+                        if owner is not None and owner != user.id:
+                            # An administrator's cancel of another user's job (#3858): audited with its owner.
+                            others[jid] = str(owner)
                         lines.append(f"- {noun} `{jid}`: cancelled.")
                     else:
                         lines.append(f"- {noun} `{jid}`: already {row.status}, nothing to cancel.")
@@ -5410,10 +5428,59 @@ def build_video_studio_tools(
                     entity_id=None,
                     entity_name=None,
                     summary=f"Cancelled {cancelled} Video Studio job(s) through an agent",
-                    details={"jobs": {kind: ids for kind, ids in asked.items() if ids}, "via": "agent"},
+                    details={
+                        "jobs": {kind: ids for kind, ids in asked.items() if ids},
+                        "via": "agent",
+                        **({"other_owners": others} if others else {}),
+                    },
                 )
             await session.commit()
         return _result("\n".join(lines), error=cancelled == 0)
+
+    async def _prioritize(render_id: Any = None, place: Any = 1, preempt: Any = False) -> ToolResult:
+        from app.services.audit import log_audit
+        from app.services.video_studio import render_priority
+
+        async with async_session() as session:
+            user = await _user(session, user_id)
+            if user is None or not render_priority.is_admin(user):
+                return _result("Only an administrator moves a render in the render lane.", error=True)
+            if not render_id:
+                entries = await render_priority.lane(session)
+                if not entries:
+                    return _result("The render lane is empty: no whole render running or queued.")
+                return _result("The render lane, as a free slot takes it:\n" + "\n".join(e.line() for e in entries))
+            wanted = safe_uuid(str(render_id))
+            if wanted is None:
+                return _result(f"`{render_id}` is not a render id.", error=True)
+            try:
+                place_number = int(place or 1)
+            except (TypeError, ValueError):
+                return _result("place is a number from 1 (1: next to start).", error=True)
+            try:
+                moved = await render_priority.move(
+                    session, user=user, render_id=str(wanted), place=place_number, preempt=bool(preempt)
+                )
+            except ValueError as exc:
+                return _result(str(exc), error=True)
+            await log_audit(
+                session,
+                user=user,
+                action="update",
+                entity_type="video_render",
+                entity_id=wanted,
+                entity_name=None,
+                summary=f"Moved render {moved.render_id} to place {moved.place} of the render lane",
+                details={
+                    "place": moved.place,
+                    "passed": list(moved.passed),
+                    "preempted": moved.preempted,
+                    "not_preempted": moved.not_preempted,
+                    "via": "agent",
+                },
+            )
+            await session.commit()
+        return _result(moved.words())
 
     executor = CallableToolExecutor()
     for name, handler in (
@@ -5450,6 +5517,7 @@ def build_video_studio_tools(
         ("render_video_scene", _render_scene),
         ("get_video_jobs", _jobs),
         ("cancel_video_job", _cancel),
+        ("prioritize_video_render", _prioritize),
     ):
         executor.register(name, handler)
         if "video_id" in inspect.signature(handler).parameters:
@@ -5744,7 +5812,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "template_scenes? {intro?: {duration?, kicker?, align? left|center}, outro?: {duration?, kicker?}} (the cards "
         "the template adds, which are not in the spec: their length - at least what their words take to read, each "
         "save's quality check states each card's minimum - and kicker, null for none; where the opening card sets "
-        "its title, the closing card always centred)}, references? [{id, file_id (a crop of the prop from the scene that "
+        "its title, the closing card always centred; false: no card)}, "
+        "references? [{id, file_id (a crop of the prop from the scene that "
         "got it right - save_video_frame with a region - or the character's portrait), label ('the branded rug'), kind "
         "prop|character, description? (what must stay the same, for a prompt: 'navy quilted rug, teal piping')}] (the "
         "recurring props and characters the AI shots must keep across scenes: a clip scene names them in consistency, "
@@ -5829,8 +5898,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
         "click_effect}, frame {style window|none, url_bar, fill? (true: "
         "drawn edge to edge - no margin, bar, corner or halo - for a scene whose UI must be read; a template locking "
         "the frame leaves it open)}, "
-        "highlights [{at_step, duration}], extend_mode? zoom (the default: a recording shorter than its narration "
-        "gives back its compressed pauses, then drifts in slowly)|hold (keep the pauses, freeze its last frame)}; slide {presentation_id, slide (1-based), duration, motion, chrome? (false: "
+        "highlights [{at_step, duration}], extend_mode? zoom (default: a recording shorter than its narration "
+        "gives its pauses back, drifts in)|hold (freeze its last frame), keep_tail_seconds? (end at real speed)}; slide {presentation_id, slide (1-based), duration, motion, chrome? (false: "
         "without the deck's footer, logo and slide number)}; figure {ONE block drawn alone on the template's "
         "palette and built in step by step - an architecture's zones and nodes, a process flow's steps, a timeline's "
         "items, a roadmap's phases, a chart's series, a diagram's nodes appear in order, edges draw, series grow; "
@@ -6196,7 +6265,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                         "additionalProperties": {"type": "string"},
                         "description": (
                             "localStorage keys of the start URL's origin (at most 20), set before its scripts run and "
-                            "kept by the page reset: an app's own theme, e.g. the Copilot web app light: "
+                            "kept by the page reset: an app's own theme, e.g. the XTM One web app light: "
                             '{"copilot-theme": "light"}.'
                         ),
                     },
@@ -7174,7 +7243,7 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                 "A video's spec, revision, renders, scenes whose preview holds, sharing and public link. A long "
                 f"spec shows whole scenes up to {SPEC_PAGE_CHARS} characters, the rest named: scenes picks ids, "
                 "numbers or ranges ('18-24'); fields picks parts (spec: all; scenes, voiceover, music: those keys; "
-                "renders; opt-in feedback: your studio requests, revisions: history); revision: the spec then."
+                "renders; opt-in: studio feedback, revision history, all findings); revision: the spec then."
             ),
             input_schema={
                 "type": "object",
@@ -7484,19 +7553,15 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
             description=(
                 "Wait for recordings, clips, AI music tracks and renders and report them: returns as soon as one "
                 "finishes, each with status queued|running|ready|failed, "
-                "percent, stage (says stalled once a step stands past its time left), last progress time, "
+                "percent, stage (stalled once past its time left), last progress time, "
                 "the reason when it failed, a queued one's place in the queue, "
-                "a running one's lease, for a running render the jobs sharing its "
-                "worker with their owner and video and which you may cancel, "
+                "a running one's lease, for a running render the jobs sharing its worker (owner, video, cancellable), "
                 "and for an AI shot the provider's state and estimated time left. A ready or failed AI shot also "
-                "carries checks: the block generate_video_clip answers inline, read from the record saved when it "
-                "was made (frame file ids, frame_qc, stabilisation, logo_check, logo_tracked, text_check, surface, "
-                "foreground_overlap, consistency, mode, model), and a failed regeneration its failed_attempt "
-                "{reason, file_id, frames}: read the checks of a "
-                "shot that finished in the background here. An ended render carries quality_report (which checker "
+                "carries the checks generate_video_clip answers inline (from its saved record), and a failed "
+                "regeneration its failed_attempt {reason, file_id, frames}. An ended render carries quality_report (which checker "
                 "judged it) and answers compact: findings in full, headline lines, report_file_id for the full report "
                 "(verbose=true: inline); rejudge=true judges ready renders anew, nothing drawn. Ids may be 8+ hex "
-                "prefixes (resolved echoes them; none: not_found). "
+                "prefixes. "
                 "Without ids, lists at once every job of yours still queued or running."
             ),
             input_schema={
@@ -7517,8 +7582,8 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
             name="cancel_video_job",
             description=(
                 "Cancel recordings, AI shots, AI tracks or renders you started that are still queued or running "
-                "(a running render stops between frames). Only when the user asks, or agrees to free a slot for "
-                "another render; a cancelled shot can be generated again in place later."
+                "(a running render stops between frames); an admin any. Only when the user asks, or agrees to "
+                "free a slot; a cancelled shot can be generated again in place."
             ),
             input_schema={
                 "type": "object",
@@ -7527,6 +7592,22 @@ def _definitions(qualities: list[str]) -> list[ToolDefinition]:
                     "clip_ids": {"type": "array", "items": {"type": "string"}},
                     "music_ids": {"type": "array", "items": {"type": "string"}},
                     "render_ids": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name="prioritize_video_render",
+            description=(
+                "Admins only. No render_id: list the render lane. render_id: move that queued render to place "
+                "(1: next), audited. preempt: the running render yields, segments kept, unless past frames."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "render_id": {"type": "string"},
+                    "place": {"type": "integer"},
+                    "preempt": {"type": "boolean"},
                 },
             },
             source=_SOURCE,

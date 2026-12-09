@@ -599,7 +599,7 @@
   .stagger-children > *:nth-child(7) { animation-delay: 480ms; }
   .stagger-children > *:nth-child(8) { animation-delay: 560ms; }
 
-  /* Active border — the agent is working on this input or panel. A comet of
+  /* Active border — work is running on this input, panel or card. A comet of
      accent colour turns around the element's own edge: a conic gradient on
      `::before`, masked down to a ring that covers the static border. Themed
      through the product accent, `--color-accent` (cyan in Copilot mode,

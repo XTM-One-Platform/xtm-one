@@ -61,16 +61,28 @@ import { exactCount, formatCount } from "@/lib/number-format";
 import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
+import { CaseNextCheckLine } from "./ctem/case-next-check";
 import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
 import { CaseAttackPath } from "./ctem/CaseAttackPath";
 import { CaseExploitation } from "./ctem/CaseExploitation";
-import { CASE_EVENT_LABEL } from "./ctem/case-events";
+import { caseEventLabel, caseEventSubject, evidenceRequestStep } from "./ctem/case-events";
+import {
+  PQC_DEADLINE_RISK_LABELS,
+  PQC_REQUIREMENT_LABELS,
+  pqcDeadlineRiskFacts,
+  pqcDeadlineRiskOf,
+  pqcDeadlineRiskText,
+} from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
+import { advisorySeverityText } from "./ctem/case-severity";
+import { cvssCellText, cvssSourceText, withEpss } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
+import { CaseCryptoComponents } from "./ctem/CaseCryptoComponents";
+import { CaseDataContext } from "./ctem/CaseDataContext";
 import { CaseRisk } from "./ctem/CaseRisk";
 import { CaseTreatmentPlan } from "./ctem/CaseTreatmentPlan";
 import { CaseMobilization } from "./ctem/CaseMobilization";
@@ -81,7 +93,7 @@ import { CaseAffectedAssets } from "./ctem/CaseAffectedAssets";
 import { CaseAssetsNotInInventory } from "./ctem/CaseAssetsNotInInventory";
 import { CaseVersionsAssetsRow, pairVersionsAndAssets, versionsOrAssetsRender } from "./ctem/CaseVersionsAssetsRow";
 import { CaseOpenedBy } from "./ctem/CaseOpenedBy";
-import { eventIssueLabel, isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
+import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, signalLensLabel, signalPathLabel, signalPivot } from "./ctem/case-issue-label";
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
@@ -362,8 +374,14 @@ export default function CtemCaseDetail() {
     if (row.actorType === "system") return t_i18n("System");
     return personName(e.actor) ?? e.actor_name ?? t_i18n(row.actorType === "person" ? "A person" : "Agent");
   };
-  const eventLabel = (e: CtemCaseEvent) =>
-    e.kind === "ticket" && !e.from ? t_i18n("Ticket created") : t_i18n(CASE_EVENT_LABEL[e.kind] ?? "Changed the case");
+  const eventLabel = (e: CtemCaseEvent) => {
+    if (e.kind === "ticket" && !e.from) return t_i18n("Ticket created");
+    // A past compliance deadline is overdue, never "at risk" (UX round 5 on #3981, B1).
+    const risk = pqcDeadlineRiskOf(e);
+    if (risk) return t_i18n(PQC_DEADLINE_RISK_LABELS[risk.status]);
+    // An evidence request reads by its step: asked, received, or closed by the platform (#4352).
+    return t_i18n(caseEventLabel(e) ?? "Changed the case");
+  };
   // The from -> to in words (UX round 2 on #1520, B1): the owner by name, the due date in
   // the user's locale on screen and as an ISO date in the CSV, a state by its label.
   const changeTextOf = (e: CtemCaseEvent, forCsv = false) =>
@@ -375,6 +393,22 @@ export default function CtemCaseDetail() {
       person: (personId) => personName(personId) ?? t_i18n("a person"),
       date: (iso) => (forCsv ? iso.slice(0, 10) : intl.formatDate(iso, { dateStyle: "medium" })),
     });
+  const riskDay = (iso: string) => intl.formatDate(iso, { dateStyle: "medium", timeZone: "UTC" });
+  const deadlineRiskTextOf = (e: CtemCaseEvent): string | null => {
+    const risk = pqcDeadlineRiskOf(e);
+    return risk ? pqcDeadlineRiskText(risk, t_i18n, riskDay) : null;
+  };
+  // A deadline risk row of the History table reads on two lines (UX round 5 on #3981, B2): the
+  // status label and the requirement, then the deadline and the endpoints, each cut on its own.
+  const actionLinesOf = (row: AuditRow): [string, string] | null => {
+    if (row.kind !== "event") return null;
+    const risk = pqcDeadlineRiskOf(row.event);
+    if (!risk) return null;
+    return [
+      t_i18n("{label}: {detail}", { label: eventLabel(row.event), detail: t_i18n(PQC_REQUIREMENT_LABELS[risk.requirement]) }),
+      pqcDeadlineRiskFacts(risk, t_i18n, riskDay),
+    ];
+  };
   const actionTextOf = (row: AuditRow): string => {
     if (row.kind === "run") return t_i18n(CASE_RUN_LINE[caseRunLine(timelineOutcome(row.run.outcome, row.run.status))]);
     const e = row.event;
@@ -384,11 +418,17 @@ export default function CtemCaseDetail() {
       const target = changeWord("state", e.to);
       return target ? `${eventLabel(e)} ${t_i18n(target)}` : eventLabel(e);
     }
-    // "A signal joined the case" names the signal (#1936), on screen and in the CSV.
-    if (e.kind === "signal" && eventIssueLabel(e, t_i18n)) return `${eventLabel(e)}: ${eventIssueLabel(e, t_i18n)}`;
+    // Every member event names its member (#1936, #4352: two "Closed an issue" rows of one pass
+    // read as a double write), and an evidence request what it asked or why it closed, on
+    // screen and in the CSV.
+    const subject = caseEventSubject(e, t_i18n);
+    if (subject) return t_i18n("{label}: {detail}", { label: eventLabel(e), detail: subject });
     // An applied change names its kind, on screen and in the CSV (UX round 1 on #2076, B1).
     const changeKind = appliedChangeKindLabel(e);
     if (changeKind) return `${eventLabel(e)}: ${t_i18n(changeKind)}`;
+    // A compliance deadline at risk names its requirement, status, deadline and endpoints (UX round 4 on #3981, B1).
+    const risk = deadlineRiskTextOf(e);
+    if (risk) return t_i18n("{label}: {detail}", { label: eventLabel(e), detail: risk });
     const said = reasonLabel(e);
     const detail =
       e.kind === "gate" ? (e.from ? t_i18n(GATE_LABEL[e.from] ?? e.from) : "") : said ? t_i18n(said) : e.kind === "note" ? (e.headline ?? "") : "";
@@ -432,6 +472,9 @@ export default function CtemCaseDetail() {
           </span>
         )}
         {e.issue === "Restricted" && <span className="text-default-secondary">{t_i18n("Restricted")}</span>}
+        {deadlineRiskTextOf(e) && (
+          <span className="text-default-secondary" data-testid="ctem-case-deadline-risk">{deadlineRiskTextOf(e)}</span>
+        )}
         {e.to && e.kind === "state" && <span>{t_i18n(CASE_STATE_LABEL[e.to as keyof typeof CASE_STATE_LABEL] ?? e.to)}</span>}
         {e.kind === "retargeted" && keyVersion(e.to) && <span>{keyVersion(e.to)}</span>}
         {e.to && e.kind === "validation" && <span>{t_i18n(VALIDATION_RESULT_LABEL[e.to] ?? e.to)}</span>}
@@ -459,7 +502,11 @@ export default function CtemCaseDetail() {
         {e.kind === "applied_change" && isAppliedChangeKind(e.to) && (
           <span className="font-medium" data-testid="ctem-case-applied-change-event">{t_i18n(APPLIED_CHANGE_KIND_LABEL[e.to])}</span>
         )}
-        {e.evidence && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && (
+        {/* A request the platform closed says so in its label, never its stored evidence (#4352). */}
+        {evidenceRequestStep(e) === "closed" && (
+          <span className="text-default-secondary" data-testid="ctem-case-evidence-request-closed">{t_i18n("Case closed by the platform")}</span>
+        )}
+        {e.evidence && evidenceRequestStep(e) !== "closed" && e.kind !== "ticket" && e.kind !== "retest_requested" && e.kind !== "treatment_plan" && e.kind !== "risk" && e.kind !== "threat_package" && e.kind !== "applied_change" && e.kind !== "data_context" && (
           <span className="text-default-secondary">{e.kind === "gate" ? t_i18n("Option {option}", { option: e.evidence }) : e.evidence}</span>
         )}
       </>
@@ -568,6 +615,18 @@ export default function CtemCaseDetail() {
   const aggregatesSubtitle = aggregatesRestricted
     ? t_i18n("Unknown: {count, plural, one {# open issue} other {# open issues}} not readable with details", { count: withoutDetails })
     : t_i18n("On the issues you can see");
+  // The case's own max CVSS names its version and source, then the highest EPSS follows (#4442).
+  const maxCvssLine =
+    maxCvss.basis === "not_scored"
+      ? // An advisory's severity says how bad it is when no member carries a CVSS (#4362).
+        kase.max_severity
+        ? advisorySeverityText(kase.max_severity, t_i18n)
+        : t_i18n("Not scored")
+      : maxCvss.basis === "facts_unread"
+        ? t_i18n("Unknown: CVE facts not readable for you")
+        : ((maxCvss.basis === "case" ? cvssSourceText(kase, t_i18n) : null) ?? aggregatesSubtitle);
+  const maxCvssSubtitle =
+    maxCvss.basis === "facts_unread" || aggregatesRestricted ? maxCvssLine : withEpss(maxCvssLine, kase.max_epss, intl.locale, t_i18n);
   // The Re-test column exists only when a member carries the OpenAEV lifecycle,
   // so an older case looks the same as before (UX round 1 on #962, B1).
   const showRetest = hasRetestData(kase.issues ?? []);
@@ -660,7 +719,10 @@ export default function CtemCaseDetail() {
       key: "cvss",
       header: "CVSS",
       align: "right",
-      cell: (r) => (isRestrictedIssue(r.issue) || r.issue.cvss == null ? null : formatCount(intl.locale, r.issue.cvss)),
+      // The score with the version it was read in when the row names it (#4442), kept on one line.
+      cell: (r) => (isRestrictedIssue(r.issue) || r.issue.cvss == null ? null : (
+        <span className="whitespace-nowrap">{cvssCellText(r.issue.cvss, r.issue.cvss_version, intl.locale, t_i18n)}</span>
+      )),
       sortValue: (r) => (isRestrictedIssue(r.issue) ? -1 : (r.issue.cvss ?? -1)),
       csv: (r) => (isRestrictedIssue(r.issue) ? "" : (r.issue.cvss ?? "")),
       firstSort: "desc",
@@ -831,6 +893,7 @@ export default function CtemCaseDetail() {
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
+            <CaseNextCheckLine c={kase} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
           </>
         }
@@ -898,13 +961,7 @@ export default function CtemCaseDetail() {
           label={t_i18n("Max CVSS")}
           value={formatCount(intl.locale, maxCvss.value)}
           // The card agrees with the issues of the page; "-" always says why (#2630, UX round 1 on #2645, B1).
-          subtitle={
-            maxCvss.basis === "not_scored"
-              ? t_i18n("Not scored")
-              : maxCvss.basis === "facts_unread"
-                ? t_i18n("Unknown: CVE facts not readable for you")
-                : aggregatesSubtitle
-          }
+          subtitle={maxCvssSubtitle}
         />
         <StatCard
           icon={AssetsGlyph}
@@ -966,6 +1023,12 @@ export default function CtemCaseDetail() {
         <CaseTreatmentPlan plan={kase.treatment_plan} />
 
         <CaseRisk risk={kase.risk} />
+
+        {/* The crypto components the inventories stored on the case's assets (#3976): post-quantum cases only. */}
+        <CaseCryptoComponents crypto={kase.crypto} />
+
+        {/* The data behind the case's asset groups, confirmed before OpenCRQ prices it (#3879): post-quantum cases only. */}
+        <CaseDataContext caseId={kase.id} remediationKind={kase.remediation_kind} dataContext={kase.data_context} />
 
         <CaseMobilization history={kase.history} tickets={kase.tickets} gates={kase.gates} personName={personName} />
 
@@ -1041,6 +1104,7 @@ export default function CtemCaseDetail() {
             personName={personName}
             actorName={actorNameOf}
             actionText={actionTextOf}
+            actionLines={actionLinesOf}
             changeText={changeTextOf}
             renderRun={renderRun}
             renderEvent={renderEvent}

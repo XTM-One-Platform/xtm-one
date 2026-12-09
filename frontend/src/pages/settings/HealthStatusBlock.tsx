@@ -27,11 +27,11 @@ import { SettingsSwitchField } from "@/components/ui/settings-form";
 import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
 import { SettingsReadField } from "@/components/ui/settings-read-view";
 import { useHealthAnalysis } from "@/hooks/api/useHealthApi";
-import { useGeneralAssistantConfig, useModelAnnouncementStatus } from "@/hooks/api/useSettingsApi";
+import { useModelAnnouncementStatus } from "@/hooks/api/useSettingsApi";
 import { useAiEnabled, useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
-import type { HealthModuleAnalystSettings, HealthSettings } from "@/types";
+import type { HealthAnalysisOverview, HealthModuleAnalystSettings, HealthSettings } from "@/types";
 
 import { BlockTitle, type BlockProps } from "./health-block";
 
@@ -56,29 +56,30 @@ function cyclesOn(draft: HealthSettings): number {
 }
 
 /**
- * Why the analysis cannot run although it is on, or `null`: AI off, no routing model, ceilings
- * not set. The same prerequisites the server reads (`analysis.py`), worded once.
+ * Why the analysis cannot run although it is on, or `null`: AI off, no model resolves (the routing
+ * model is optional: the overview's `model` is the routing model, else the default one, #4376),
+ * ceilings not set. The same prerequisites the server reads (`analysis.py`), worded once.
  */
 function analysisBlocker(
-  { aiEnabled, routingModel, ceilingsSet }: { aiEnabled: boolean; routingModel: string | null | undefined; ceilingsSet: boolean | undefined },
-): "ai_off" | "no_routing_model" | "ceilings_not_set" | null {
+  { aiEnabled, overview }: { aiEnabled: boolean; overview: HealthAnalysisOverview | undefined },
+): "ai_off" | "no_model" | "ceilings_not_set" | null {
   if (!aiEnabled) return "ai_off";
-  if (!routingModel) return "no_routing_model";
-  if (ceilingsSet === false) return "ceilings_not_set";
+  if (overview && !overview.model) return "no_model";
+  if (overview?.ceilings_set === false) return "ceilings_not_set";
   return null;
 }
 
 /** The plain words of each analysis blocker. @i18n-keys */
 const ANALYSIS_BLOCKER_LABELS = {
   ai_off: "Cannot run: AI is off on this platform.",
-  no_routing_model: "Cannot run: no routing model is set in AI models.",
+  no_model: "Cannot run: no routing or default model is set in AI and models.",
   ceilings_not_set: "Cannot run: a spend ceiling of the analysis is empty.",
 } as const;
 
 /** The link that removes each blocker. */
 const ANALYSIS_BLOCKER_LINKS = {
   ai_off: "/settings/platform",
-  no_routing_model: "/settings/ai",
+  no_model: "/settings/ai",
   ceilings_not_set: "#health-settings-spend",
 } as const;
 
@@ -126,12 +127,11 @@ export function HealthStatusBlock({ draft, editing, onChange }: BlockProps) {
   const { t_i18n } = useFormatter();
   const isXtmOne = useIsXtmOne();
   const aiEnabled = useAiEnabled();
-  const { data: ga } = useGeneralAssistantConfig();
   const { data: analysisOverview } = useHealthAnalysis();
   const { data: mail } = useModelAnnouncementStatus();
   const analyst = draft.module_analyst as HealthModuleAnalystSettings | undefined;
   const blocker = draft.analysis.enabled
-    ? analysisBlocker({ aiEnabled, routingModel: ga?.routing_model, ceilingsSet: analysisOverview?.ceilings_set })
+    ? analysisBlocker({ aiEnabled, overview: analysisOverview })
     : null;
   const needsXtmOne = !draft.enabled ? t_i18n("Cannot run while Platform Health for XTM One is off.") : null;
   const on = cyclesOn(draft);
@@ -176,7 +176,7 @@ export function HealthStatusBlock({ draft, editing, onChange }: BlockProps) {
           testId="health.status.analysis"
           label={t_i18n("Analyse the findings")}
           helper={t_i18n("Runs once a day at most, only for modules whose findings changed.")}
-          info={t_i18n("On: once a day, the routing model explains each module's open findings when they changed, within the ceilings below. Off: no model is called. Needs AI to be on.")}
+          info={t_i18n("On: once a day, the routing model, else the default model, explains each module's open findings when they changed, within the ceilings below. Off: no model is called. Needs AI to be on.")}
           checked={draft.analysis.enabled}
           editing={editing}
           onToggle={(enabled) => onChange({ ...draft, analysis: { ...draft.analysis, enabled } })}

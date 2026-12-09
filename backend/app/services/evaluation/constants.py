@@ -37,3 +37,8 @@ IMPORTED_ANSWERS_NOT_RUN = "Imported answers are not run: import them again to s
 # The temperature a bare model runs at when its subject sets none: the default of
 # the vendors' APIs and chat applications, not an agent's 0.7.
 BARE_MODEL_DEFAULT_TEMPERATURE = 1.0
+
+# ``EvaluationExternalSubject.output_format`` of a bare model asking for JSON
+# (#2508): the provider's JSON mode where it has one, and the answer delivered
+# as an agent declared as a JSON producer delivers it. NULL is text.
+BARE_MODEL_OUTPUT_FORMAT_JSON = "json"

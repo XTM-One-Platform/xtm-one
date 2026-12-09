@@ -133,6 +133,41 @@ def test_the_joined_score_places_each_cue_on_its_sample_and_sums_to_level() -> N
     assert np.allclose(tail**2 + head**2, 1.0, atol=1e-6)
 
 
+def test_the_chunked_join_matches_a_whole_length_envelope(monkeypatch) -> None:
+    """Each cue is shaped and added a chunk at a time (the bed and one cue held, never a whole-length gain): the
+    result is the one the whole envelope gives, a chunk edge inside a crossfade included."""
+    monkeypatch.setattr(music, "_JOIN_CHUNK_FRAMES", 777)
+    rate = 1000
+    score = music.ScoreBed.of(_three_cue_music(crossfade=2.0), 30.0, {"s1": 0.0, "s3": 10.0, "s5": 20.0})
+    rng = np.random.default_rng(7)
+    parts = [rng.standard_normal((round(cue.length * rate), 2)).astype(np.float32) for cue in score.cues]
+    expected = np.zeros((30 * rate, 2), dtype=np.float64)
+    for cue, part in zip(score.cues, parts, strict=True):
+        begin = round(cue.at * rate)
+        gain = music.cue_envelope(cue, rate)
+        count = min(len(part), len(gain), 30 * rate - begin)
+        expected[begin : begin + count] += part[:count] * gain[:count, None]
+    joined = music.join_cues(score, parts, rate=rate)
+    assert joined.dtype == np.float32
+    assert np.allclose(joined, expected, atol=1e-5)
+    # A mono cue is spread over the bed's channels: the first cue mono, its left channel on both.
+    mixed = [parts[0][:, :1], *parts[1:]]
+    first = round(score.cues[0].length * rate)
+    spread = music.join_cues(score, mixed, rate=rate)
+    assert spread.shape == (30 * rate, 2)
+    assert np.allclose(spread[:5000, 1], spread[:5000, 0])
+    assert np.allclose(spread[:5000, 0], joined[:5000, 0], atol=1e-5) and first > 5000
+
+
+def test_a_cue_gain_range_is_the_slice_of_its_envelope() -> None:
+    rate = 1000
+    score = music.ScoreBed.of(_three_cue_music(crossfade=2.0), 30.0, {"s1": 0.0, "s3": 10.0, "s5": 20.0})
+    cue = score.cues[1]
+    whole = music.cue_envelope(cue, rate)
+    for start, stop in [(0, 500), (1500, 2600), (len(whole) - 2500, len(whole)), (0, len(whole) + 10)]:
+        assert np.allclose(music._cue_gain(cue, rate, start, stop), whole[start:stop])
+
+
 def test_a_score_digest_changes_with_its_cues_and_never_matches_a_single_bed() -> None:
     score = music.ScoreBed.of(_three_cue_music(), 1100.0, STARTS)
     moved = music.ScoreBed.of(_three_cue_music(), 1100.0, {**STARTS, "s3": 320.0})

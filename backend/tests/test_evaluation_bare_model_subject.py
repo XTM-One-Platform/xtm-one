@@ -14,6 +14,7 @@ whose stored answers the rescore path scores. Nothing ever runs them.
 from __future__ import annotations
 
 import contextlib
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -35,6 +36,7 @@ from app.models.evaluation import (
 from app.services.evaluation.constants import (
     BARE_MODEL_DEFAULT_TEMPERATURE,
     BARE_MODEL_EXECUTION_MODE,
+    BARE_MODEL_OUTPUT_FORMAT_JSON,
     IMPORTED_ANSWERS_EXECUTION_MODE,
     IMPORTED_ANSWERS_NOT_RUN,
 )
@@ -81,6 +83,151 @@ def test_a_bare_models_answer_is_checked_for_anomalies():
     # is left out, never judged as an answer.
     kind, _reason = classify_execution_anomaly("Error: Error code: 529 overloaded", BARE_MODEL_EXECUTION_MODE)
     assert kind == "transient_error"
+
+
+def test_a_bare_model_declared_json_is_another_fingerprint():
+    # Its answer is delivered as a JSON producer's: one made as text is not reused.
+    as_json = compute_input_fingerprint(
+        agent_id=None,
+        external_subject={"id": SUBJECT_ID, "system_prompt": "", "temperature": None},
+        model_id="gpt-x",
+        execution_mode=BARE_MODEL_EXECUTION_MODE,
+        entry_input="Hello",
+        output_format=BARE_MODEL_OUTPUT_FORMAT_JSON,
+    )
+    assert as_json != _bare()
+
+
+# --- JSON output -------------------------------------------------------------
+
+
+def test_a_bare_model_may_declare_json_output_and_imported_answers_may_not():
+    from pydantic import ValidationError
+
+    from app.api.v1.schemas.evaluation import CreateExternalSubjectRequest
+
+    assert CreateExternalSubjectRequest(name="m", output_format="json").output_format == "json"
+    assert CreateExternalSubjectRequest(name="m").output_format is None
+    # Text is what every subject answered in before: nothing to refuse.
+    assert CreateExternalSubjectRequest(name="m", kind="imported_answers", output_format="text").output_format == "text"
+    with pytest.raises(ValidationError):
+        CreateExternalSubjectRequest(name="m", output_format="markdown")
+    with pytest.raises(ValidationError, match="output format"):
+        CreateExternalSubjectRequest(name="m", kind="imported_answers", output_format="json")
+
+
+def test_each_provider_asks_for_json_its_own_way():
+    from app.llm.anthropic_provider import AnthropicProvider
+    from app.llm.base import BaseLLMProvider
+    from app.llm.gemini_provider import GeminiProvider
+    from app.llm.lmstudio_provider import LMStudioProvider
+    from app.llm.openai_compat import OpenAICompatibleProvider
+    from app.llm.openai_provider import OpenAIProvider
+
+    assert BaseLLMProvider.native_json_mode is None
+    assert OpenAIProvider.native_json_mode == {"type": "json_object"}
+    assert OpenAICompatibleProvider.native_json_mode == {"type": "json_object"}
+    # LM Studio documents json_schema only: a schema any object meets, not strict.
+    lmstudio = LMStudioProvider.native_json_mode
+    assert lmstudio is not None and lmstudio["type"] == "json_schema"
+    assert lmstudio["json_schema"] == {"name": "response", "schema": {"type": "object"}}
+    assert GeminiProvider.native_json_mode == {"response_mime_type": "application/json"}
+    # Anthropic has no schema-less JSON mode.
+    assert AnthropicProvider.native_json_mode is None
+
+
+def test_the_json_mode_is_read_off_the_provider_the_request_goes_to():
+    from app.services.structured_output import build_native_json_mode
+
+    mode = {"type": "json_object"}
+    plain = SimpleNamespace(native_json_mode=mode, supports_streaming_structured_output=True)
+    built = build_native_json_mode(plain)
+    assert built == mode and built is not mode  # a copy: a request never edits the class's
+    # A failover wrapper: its primary's mode, under the wrapper's own streaming flag.
+    wrapper = SimpleNamespace(primary=plain, supports_streaming_structured_output=True)
+    assert build_native_json_mode(wrapper) == mode
+    assert build_native_json_mode(SimpleNamespace(native_json_mode=mode, supports_streaming_structured_output=False)) is None
+    assert build_native_json_mode(SimpleNamespace(native_json_mode=None, supports_streaming_structured_output=True)) is None
+    assert build_native_json_mode(object()) is None
+
+
+class _Answers:
+    """A provider that streams one fixed answer, or answers it once streaming fails."""
+
+    provider_name = "scripted"
+    last_stop_reason = "stop"
+    supports_streaming_structured_output = True
+
+    def __init__(self, answer: str, *, streams: bool, json_mode: dict | None):
+        self.answer = answer
+        self.streams = streams
+        self.native_json_mode = json_mode
+        self.requests: list[dict] = []
+
+    async def chat_stream(self, messages=None, **kwargs):
+        self.requests.append({k: v for k, v in kwargs.items() if k != "usage_sink"})
+        if not self.streams:
+            raise ConnectionError("stream refused")
+        yield self.answer
+
+    async def chat(self, messages=None, **kwargs):
+        from app.llm.base import ChatResponse
+
+        self.requests.append(kwargs)
+        return ChatResponse(content=self.answer, model="m", stop_reason="end_turn")
+
+
+async def _bare_output(monkeypatch, subject, provider) -> str:
+    from app.services import evaluation_engine as ee
+    from app.services import langfuse_tracing
+
+    async def _provider(_db, _model_id, **_kwargs):
+        return provider, None
+
+    async def _trace(*_args, **_kwargs):
+        return {"trace": None}
+
+    monkeypatch.setattr(ee, "_get_llm_provider_and_model", _provider)
+    monkeypatch.setattr(langfuse_tracing, "trace_llm_call", _trace)
+    monkeypatch.setattr(langfuse_tracing, "end_trace", lambda *_a, **_k: None)
+    monkeypatch.setattr(langfuse_tracing, "get_local_trace_id", lambda *_a, **_k: None)
+    output, _trace_ids, _ttft, _traces = await ee._execute_bare_model(None, subject, "m", "Write the bundle.")
+    return output
+
+
+_FENCED = '```json\n{"type": "bundle", "objects": []}\n```'
+
+
+@pytest.mark.parametrize("streams", [True, False], ids=["streamed", "stream-fallback"])
+async def test_a_bare_model_declared_json_asks_the_provider_for_json(monkeypatch, streams):
+    """The provider's JSON mode goes with the call, and the answer is delivered as a JSON
+    producer's: the fenced bundle a model wrote anyway is scored as the bundle."""
+    mode = {"type": "json_object"}
+    provider = _Answers(_FENCED, streams=streams, json_mode=mode)
+    subject = EvaluationExternalSubject(
+        id=uuid.UUID(SUBJECT_ID), kind=EXTERNAL_KIND_BARE_MODEL, name="m", output_format=BARE_MODEL_OUTPUT_FORMAT_JSON
+    )
+    output = await _bare_output(monkeypatch, subject, provider)
+    assert json.loads(output) == {"type": "bundle", "objects": []}
+    assert [request.get("structured_output") for request in provider.requests] == [mode] * len(provider.requests)
+    assert len(provider.requests) == (1 if streams else 2)
+
+
+async def test_a_bare_model_on_a_provider_without_json_mode_still_delivers_json(monkeypatch):
+    provider = _Answers(_FENCED, streams=True, json_mode=None)
+    subject = EvaluationExternalSubject(
+        id=uuid.UUID(SUBJECT_ID), kind=EXTERNAL_KIND_BARE_MODEL, name="m", output_format=BARE_MODEL_OUTPUT_FORMAT_JSON
+    )
+    output = await _bare_output(monkeypatch, subject, provider)
+    assert json.loads(output) == {"type": "bundle", "objects": []}
+    assert "structured_output" not in provider.requests[0]
+
+
+async def test_a_text_bare_model_asks_for_nothing_and_keeps_its_answer(monkeypatch):
+    provider = _Answers(_FENCED, streams=True, json_mode={"type": "json_object"})
+    subject = EvaluationExternalSubject(id=uuid.UUID(SUBJECT_ID), kind=EXTERNAL_KIND_BARE_MODEL, name="m")
+    assert await _bare_output(monkeypatch, subject, provider) == _FENCED
+    assert "structured_output" not in provider.requests[0]
 
 
 async def test_a_bare_model_on_an_agents_default_model_is_not_checked():
@@ -413,6 +560,8 @@ async def test_an_admin_adds_renames_and_removes_a_bare_model():
     async with _routes() as (client, sessions, evaluation, agent):
         base = f"/api/v1/evaluations/{evaluation.id}/external-subjects"
         added = await client.post(base, json={"name": "GPT bare", "system_prompt": "  ", "temperature": 0.5})
+        as_json = await client.post(base, json={"name": "GPT JSON", "output_format": "json"})
+        as_text = await client.post(base, json={"name": "GPT text", "output_format": "text"})
         subjects = added.json()["external_subjects"]
         subject_id = subjects[0]["id"]
         renamed = await client.patch(f"{base}/{subject_id}", json={"name": "GPT, as people use it"})
@@ -428,12 +577,20 @@ async def test_an_admin_adds_renames_and_removes_a_bare_model():
     assert [(x["kind"], x["name"], x["system_prompt"], x["temperature"]) for x in subjects] == [
         (EXTERNAL_KIND_BARE_MODEL, "GPT bare", None, 0.5)
     ]
-    assert [x["name"] for x in renamed.json()["external_subjects"]] == ["GPT, as people use it"]
+    # The format is served with the subject; text is stored as no format.
+    assert [(x["name"], x["output_format"]) for x in as_text.json()["external_subjects"]] == [
+        ("GPT bare", None),
+        ("GPT JSON", "json"),
+        ("GPT text", None),
+    ]
+    assert as_json.status_code == 200
+    assert renamed.json()["external_subjects"][0]["name"] == "GPT, as people use it"
     assert refused.status_code == 422
     assert removed.status_code == 204
     # Removed from the evaluation as an agent is: its runs keep naming it.
     assert still_there is not None
-    assert [link.agent_id for link in links] == [agent.id]
+    assert [link.agent_id for link in links if link.external_subject_id is None] == [agent.id]
+    assert subject_id not in {str(link.external_subject_id) for link in links}
 
 
 @pytest.mark.integration
@@ -565,6 +722,8 @@ async def test_an_import_stores_one_run_and_stages_its_scoring():
     ]
     assert imported.status_code == 200
     assert (run.status, run.model_id, run.execution_mode) == ("running", "ChatGPT app, GPT-5", IMPORTED_ANSWERS_EXECUTION_MODE)
+    # An import is a launch of its own.
+    assert run.launch_id is not None
     # A partial import says what it left out.
     assert (run.completed_entries, run.total_entries) == (1, 2)
     assert run.pinned_dataset_versions == {dataset_id: 1}

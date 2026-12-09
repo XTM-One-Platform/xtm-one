@@ -3,8 +3,8 @@
 // first), and the Results' run sets, sections, consistency tally and methodology.
 
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { api } from "@/lib/api";
@@ -56,6 +56,14 @@ const metrics: ComparedMetric[] = [{ key: "stix.bundle_f1", label: "Bundle F1", 
 const board = boardOf(runs, cells, metrics.map((m) => m.key));
 const label = runLabeler(runs);
 
+/** What `/auth/config` answers: whether the deployment shows cost data. */
+function serveCostData(available: boolean) {
+  vi.mocked(api.get).mockImplementation((async (path: string) =>
+    path === "/auth/config" ? { cost_data_available: available } : undefined) as typeof api.get);
+}
+
+beforeEach(() => serveCostData(true));
+
 function Where() {
   const location = useLocation();
   return <p>at {location.pathname + location.search}</p>;
@@ -73,7 +81,7 @@ describe("LeaderboardTab", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText(/Click a run to review it against the dataset/)).toBeInTheDocument();
-    for (const name of ["Judge score", "Cost (USD)", "Duration"]) expect(screen.getByRole("radio", { name })).toBeInTheDocument();
+    for (const name of ["Judge score", "Cost (USD)", "Duration"]) expect(await screen.findByRole("radio", { name })).toBeInTheDocument();
     expect(screen.getByText(/2 launches, 3 runs · bar = best run of the launch, Bundle F1/)).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Experiments" })).toBeInTheDocument();
 
@@ -84,6 +92,39 @@ describe("LeaderboardTab", () => {
     const m2 = within(table).getAllByRole("button", { name: /Review the run m2/ })[0];
     await user.click(m2);
     expect(screen.getByText("at /evaluations/review?run=r2")).toBeInTheDocument();
+  });
+
+  it("reads --$ for a run's cost where cost data is hidden, and offers no cost ranking", async () => {
+    const user = userEvent.setup();
+    serveCostData(false);
+    renderWithProviders(
+      <MemoryRouter>
+        <LeaderboardTab board={board} metric={metrics[0]} metrics={metrics} label={label} />
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("radio", { name: "Every run, ranked" }));
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByText("--$")).toHaveLength(runs.length);
+    expect(within(table).queryByText(/^\$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Cost (USD)" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Duration" })).toBeInTheDocument();
+  });
+
+  it("leaves a picked cost ranking once cost data is hidden", async () => {
+    const user = userEvent.setup();
+    const { client } = renderWithProviders(
+      <MemoryRouter>
+        <LeaderboardTab board={board} metric={metrics[0]} metrics={metrics} label={label} />
+      </MemoryRouter>,
+    );
+    await user.click(await screen.findByRole("radio", { name: "Cost (USD)" }));
+    expect(screen.getByText(/bar = best run of the launch, Cost \(USD\)/)).toBeInTheDocument();
+
+    serveCostData(false);
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(screen.queryByRole("radio", { name: "Cost (USD)" })).not.toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: "Bundle F1" })).toBeChecked();
+    expect(screen.getByText(/bar = best run of the launch, Bundle F1/)).toBeInTheDocument();
   });
 
   it("sets a reference with shift+click, then compares a run with it", async () => {
@@ -111,6 +152,19 @@ describe("ResultsTab", () => {
     id: "ev", name: "STIX extraction", family: "STIX_BUNDLE", execution_mode: "full_loop", timeout_seconds: 7200, judge_on: true,
     evaluator_model: "judge-model", judge_weights: { correctness: 0.5, completeness: 0.5 }, datasets: [{ id: "d", name: "CTI reports", entry_count: 2, instructions_digest: null, description: "Ten public reports." }],
   } as unknown as ComparedEvaluation;
+
+  it("charts quality against time only, the cost reading --$, where cost data is hidden", () => {
+    serveCostData(false);
+    vi.mocked(api.post).mockResolvedValue([]);
+    renderWithProviders(
+      <MemoryRouter>
+        <ResultsTab evaluationName="STIX extraction" board={board} cells={cells} metric={metrics[0]} metrics={metrics} entryCount={2} label={label} evaluation={evaluation} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("2 · Quality against time")).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "Cost" })).not.toBeInTheDocument();
+    expect(screen.getByText("--$")).toBeInTheDocument();
+  });
 
   it("ranks the newest experiment launch, and explains every figure", async () => {
     const review = (ids: string[]): BundleReview => ({

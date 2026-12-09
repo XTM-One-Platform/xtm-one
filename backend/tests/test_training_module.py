@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
+from sqlalchemy import select as sa_select
 
 from app.models.training import TrainingComponent, TrainingJob, TrainingJobMetric
 from app.services.evaluation.training import component as components
@@ -25,6 +27,7 @@ from app.services.evaluation.training.config import (
     TrainingConfigError,
     check_base_model,
     check_target_modules,
+    check_target_parameters,
     resolve_hyperparameters,
     trainer_config,
 )
@@ -60,10 +63,17 @@ def test_a_job_config_is_one_the_trainer_accepts():
     job = SimpleNamespace(
         method="dpo", base_model="Qwen/Qwen3-8B", adapter="qlora", lr_scheduler_type="linear",
         lora_target_modules=["q_proj", "v_proj"], hyperparameters=resolve_hyperparameters({"lora_r": 8}),
+        lora_target_parameters=["mlp.experts.gate_up_proj"], trust_remote_code=True,
     )
     parsed = trainer.parse_config({"job_id": "j", **trainer_config(job)})
     assert parsed.hyperparameters["lora_r"] == 8
     assert parsed.lora_target_modules == ["q_proj", "v_proj"]
+    assert parsed.lora_target_parameters == ["mlp.experts.gate_up_proj"]
+    assert parsed.trust_remote_code is True
+    # A job saved before these fields existed sends the trainer's own defaults.
+    legacy = SimpleNamespace(**{**vars(job), "lora_target_parameters": None, "trust_remote_code": False})
+    parsed = trainer.parse_config({"job_id": "j", **trainer_config(legacy)})
+    assert parsed.lora_target_parameters is None and parsed.trust_remote_code is False
 
 
 @pytest.mark.parametrize(
@@ -83,6 +93,12 @@ def test_base_model_and_target_modules_are_checked():
     assert check_target_modules([" q_proj "]) == ["q_proj"]
     with pytest.raises(TrainingConfigError):
         check_target_modules([])
+    assert check_target_parameters(None) is None
+    assert check_target_parameters([]) is None
+    assert check_target_parameters([" mlp.experts.down_proj "]) == ["mlp.experts.down_proj"]
+    for bad in (["two words"], [""], "mlp.experts", [1]):
+        with pytest.raises(TrainingConfigError):
+            check_target_parameters(bad)
 
 
 # ── Data ───────────────────────────────────────────────────────────────────
@@ -190,10 +206,82 @@ def test_the_expected_release_defaults_to_the_platform_version(monkeypatch):
     from app.core.config import settings
 
     monkeypatch.setattr(settings, "trainer_version", "")
+    monkeypatch.setattr(settings, "trainer_release_version", "")
     monkeypatch.setattr(settings, "app_version", "1.261202.4")
     monkeypatch.setattr(settings, "trainer_min_version", "")
     release = components.expected_release()
     assert release.version == "1.261202.4" and release.min_version == "1.261202.4"
+
+
+@pytest.mark.parametrize(
+    ("trainer_version", "expected"),
+    [
+        # docker-compose.yml forwards TRAINER_VERSION empty when .env leaves it unset
+        ("", "1.261130.812"),
+        ("  ", "1.261130.812"),
+        # an operator's own version still wins
+        ("1.261201.4", "1.261201.4"),
+    ],
+    ids=["empty", "blank", "operator-set"],
+)
+def test_the_release_trainer_wins_over_the_platform_version_and_yields_to_the_operator(
+    monkeypatch, trainer_version, expected
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "trainer_version", trainer_version)
+    monkeypatch.setattr(settings, "trainer_release_version", "1.261130.812")
+    monkeypatch.setattr(settings, "app_version", "1.261203.0-dev.abc1234")
+    monkeypatch.setattr(settings, "trainer_min_version", "")
+    release = components.expected_release()
+    assert release.version == expected and release.min_version == expected
+
+
+@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.worker"])
+def test_the_images_bake_the_release_trainer_version_in(dockerfile):
+    # The release workflow passes the trainer it built or reused as the
+    # TRAINER_RELEASE_VERSION build argument; the API and the worker (auto-update
+    # sweep) must both read it.
+    text = (REPO / dockerfile).read_text(encoding="utf-8")
+    assert "\nARG TRAINER_RELEASE_VERSION=\n" in text
+    assert "\nENV TRAINER_RELEASE_VERSION=$TRAINER_RELEASE_VERSION\n" in text
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """Reads the ``!reset`` / ``!override`` tags of the compose overrides as plain values."""
+
+
+def _untagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    assert isinstance(node, yaml.MappingNode)
+    return loader.construct_mapping(node, deep=True)
+
+
+_ComposeLoader.add_multi_constructor("!", _untagged)
+
+
+def _environment_keys(environment: Any) -> set[str]:
+    if isinstance(environment, dict):
+        return set(environment)
+    return {entry.split("=", 1)[0] for entry in environment or []}
+
+
+@pytest.mark.parametrize("compose", sorted(path.name for path in REPO.glob("docker-compose*.yml")))
+def test_compose_does_not_forward_the_release_trainer_version(compose: str) -> None:
+    # An environment entry replaces the image's ENV: forwarded from an unset
+    # variable, it would erase the version the release baked in.
+    text = (REPO / compose).read_text(encoding="utf-8")
+    services = yaml.load(text, Loader=_ComposeLoader).get("services") or {}  # noqa: S506 - SafeLoader subclass
+    assert services
+    forwarding = sorted(
+        name
+        for name, service in services.items()
+        if "TRAINER_RELEASE_VERSION" in _environment_keys((service or {}).get("environment"))
+    )
+    assert forwarding == []
 
 
 # ── Event ingestion ────────────────────────────────────────────────────────
@@ -309,6 +397,21 @@ async def test_the_summary_closes_the_progress_and_keeps_the_last_step_loss():
     assert job.progress["loss"] == 1.04
 
 
+async def test_the_artifact_keeps_what_the_adapter_trains():
+    job = _job("running")
+    db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})
+    await job_service.ingest_report(db, job, {"events": [
+        _event("artifact", kind="lora_adapter", path="/srv/jobs/j/output/adapter", size_bytes=10,
+               base_model="Qwen/Qwen4-35B-A3B-FP8", lora_target_modules="all-linear",
+               lora_target_parameters=["mlp.experts.gate_up_proj"], moe_lora_3d=True, unexpected="x"),
+    ]})
+    assert job.artifact == {
+        "kind": "lora_adapter", "path": "/srv/jobs/j/output/adapter", "size_bytes": 10,
+        "base_model": "Qwen/Qwen4-35B-A3B-FP8", "lora_target_modules": "all-linear",
+        "lora_target_parameters": ["mlp.experts.gate_up_proj"], "moe_lora_3d": True,
+    }
+
+
 async def test_a_failed_end_keeps_the_log_tail_as_the_error_and_frees_the_runner():
     job = _job("running")
     component = _component(runner_id=job.runner_id, running_job_id=job.id)
@@ -375,3 +478,225 @@ def test_training_is_a_runner_capability_with_its_own_command_kind():
 
     assert "training" in RUNNER_CAPABILITIES
     assert COMMAND_KIND_CAPABILITY["training"] == "training"
+
+
+# ── Scoring the trained model on its held-out entries (#3873) ─────────────
+
+
+@pytest.mark.parametrize(
+    "pairs, name",
+    [
+        ([(80, 60), (70, 55)], "much_better"),
+        ([(62, 58), (60, 55)], "better"),
+        ([(60, 59), (60, 61)], "similar"),
+        ([(50, 60), (55, 58)], "worse"),
+        # Some entries much better, as many much worse: the mean (0) would hide it.
+        ([(90, 50), (10, 50), (60, 60), (60, 60)], "chaotic"),
+    ],
+)
+def test_the_verdict_reads_the_change_entry_by_entry(pairs, name):
+    from app.services.evaluation.training.held_out import verdict
+
+    assert verdict(pairs)["verdict"] == name
+
+
+def test_the_verdict_counts_what_moved_and_needs_an_entry():
+    from app.services.evaluation.training.held_out import verdict
+
+    assert verdict([(90, 50), (10, 50), (61, 60)]) == {
+        "verdict": "chaotic", "mean_delta": 0.33, "entries": 3, "improved": 2, "regressed": 1,
+        "swings_up": 1, "swings_down": 1,
+    }
+    assert verdict([]) is None
+
+
+def _held_out_job(status: str = "running") -> TrainingJob:
+    job = _job(status)
+    job.evaluation_id = uuid.uuid4()
+    job.eval_entry_ids = ["e1", "e2"]
+    job.held_out_scoring = {"status": "waiting"}
+    return job
+
+
+def test_an_answer_is_kept_under_its_subject_and_entry_only_when_asked():
+    from app.services.evaluation.training import held_out
+
+    job = _held_out_job()
+    held_out.record_answer(job, _event("answer", subject="fine_tuned", entry="e1", answer="A", cut=False))
+    held_out.record_answer(job, _event("answer", subject="base", entry="e1", answer="x" * 300_000, cut=True))
+    # Not a held-out entry, not a subject: dropped.
+    held_out.record_answer(job, _event("answer", subject="fine_tuned", entry="nope", answer="A"))
+    held_out.record_answer(job, _event("answer", subject="judge", entry="e2", answer="A"))
+    assert job.held_out_answers["fine_tuned"] == {"e1": {"answer": "A", "cut": False}}
+    assert len(job.held_out_answers["base"]["e1"]["answer"]) == held_out.MAX_ANSWER_CHARS
+    assert job.held_out_answers["base"]["e1"]["cut"] is True
+    unasked = _job()
+    held_out.record_answer(unasked, _event("answer", subject="base", entry="e1", answer="A"))
+    assert unasked.held_out_answers is None
+
+
+def test_the_trainer_answers_the_held_out_entries_only_when_an_evaluation_waits():
+    trainer = _trainer_module("config")
+    job = SimpleNamespace(
+        method="sft", base_model="m", adapter="lora", lr_scheduler_type="cosine", lora_target_modules="all-linear",
+        lora_target_parameters=None, trust_remote_code=False, hyperparameters=resolve_hyperparameters({}),
+        evaluation_id=uuid.uuid4(), eval_entry_ids=["e1"],
+    )
+    assert trainer.parse_config({"job_id": "j", **trainer_config(job)}).answer_held_out is True
+    assert trainer_config(SimpleNamespace(**{**vars(job), "eval_entry_ids": []}))["answer_held_out"] is False
+    assert trainer_config(SimpleNamespace(**{**vars(job), "evaluation_id": None}))["answer_held_out"] is False
+
+
+async def test_a_completed_report_hands_the_answers_to_the_evaluation(monkeypatch):
+    from app.services.evaluation.training import held_out
+
+    job = _held_out_job()
+    db = FakeDb({job.runner_id: _component(runner_id=job.runner_id)})
+    seen: list[tuple[str, str | None]] = []
+
+    async def fake_import(_db: Any, staged_job: TrainingJob, answer_error: str | None = None) -> bool:
+        seen.append((staged_job.status, answer_error))
+        return True
+
+    monkeypatch.setattr(held_out, "import_held_out", fake_import)
+    staged = await job_service.ingest_report(db, job, {"events": [
+        _event("phase", phase="answering_held_out", entries=2),
+        _event("answer", subject="fine_tuned", entry="e1", answer="A"),
+    ]})
+    assert staged is False and job.held_out_answers["fine_tuned"]["e1"]["answer"] == "A"
+    staged = await job_service.ingest_report(db, job, {
+        "events": [_event("finished", status="completed", answer_error="CUDA out of memory")],
+        "status": "completed", "final": True,
+    })
+    assert staged is True and seen == [("completed", "CUDA out of memory")]
+
+
+@pytest.mark.parametrize(
+    "status, answers, error, reason",
+    [
+        ("failed", {"fine_tuned": {"e1": {"answer": "A"}}, "base": {"e1": {"answer": "B"}}}, None,
+         "The job did not complete."),
+        ("completed", {"fine_tuned": {"e1": {"answer": "A"}}}, None, "The trainer sent no answers."),
+        ("completed", None, "CUDA out of memory", "CUDA out of memory"),
+    ],
+)
+async def test_a_job_that_ends_without_both_answer_sets_is_unanswered(status, answers, error, reason):
+    from app.services.evaluation.training import held_out
+
+    job = _held_out_job(status)
+    job.held_out_answers = answers
+    assert await held_out.import_held_out(FakeDb(), job, error) is False  # type: ignore[arg-type]
+    assert job.held_out_scoring == {"status": "unanswered", "error": reason}
+
+
+async def test_a_job_cancelled_offline_reads_unanswered():
+    from app.services.evaluation.training import held_out
+
+    job = _held_out_job("cancelled")
+    summary = await held_out.summary(FakeDb(), job)  # type: ignore[arg-type]
+    assert (summary["status"], summary["error"], summary["entries"]) == ("unanswered", "The job did not complete.", 2)
+    assert await held_out.summary(FakeDb(), _job()) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.integration
+async def test_the_held_out_answers_become_two_scored_runs_of_the_evaluation():
+    """A job's answers, imported into the evaluation of its dataset, compared once scored."""
+    import app.models  # noqa: F401 - register model metadata
+    from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
+    from app.models.evaluation import (
+        EXTERNAL_KIND_IMPORTED_ANSWERS,
+        Evaluation,
+        EvaluationExternalSubject,
+        EvaluationResult,
+        EvaluationRun,
+    )
+    from app.models.user import User
+    from app.services.evaluation.training import held_out
+    from app.services.evaluation.training.data import freeze_split
+    from tests.scratch_database import ALL_TABLES, scratch_database
+
+    async with (
+        scratch_database("trainheldout", tables=ALL_TABLES, extensions=("vector",)) as scratch,
+        scratch.sessions() as s,
+    ):
+        admin = User(email="a@x.io", full_name="Admin", hashed_password="x", role="admin")
+        s.add(admin)
+        await s.flush()
+        evaluation = Evaluation(name="STIX", family="PROSE", user_id=admin.id)
+        dataset = Dataset(name="Reports", family="PROSE")
+        s.add_all([evaluation, dataset])
+        await s.flush()
+        s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id))
+        s.add_all(
+            DatasetEntry(dataset_id=dataset.id, position=i, input_prompt=f"Report {i}", expected_answer="a")
+            for i in range(4)
+        )
+        await s.flush()
+        split = await freeze_split(s, dataset, 0.5, 42)
+        job = TrainingJob(
+            name="STIX SFT", status="running", method="sft", base_model="Qwen/Qwen3-1.7B",
+            dataset_id=dataset.id, dataset_version=split.dataset_version, train_entry_ids=split.train,
+            eval_entry_ids=split.eval, train_rows=2, eval_rows=2, progress={}, log_tail=[],
+        )
+        s.add(job)
+        await s.flush()
+        assert [e.id for e in await held_out.evaluations_for_dataset(s, dataset.id)] == [evaluation.id]
+        await held_out.check_evaluation(s, evaluation.id, dataset.id)
+        with pytest.raises(held_out.HeldOutError, match="does not score"):
+            await held_out.check_evaluation(s, evaluation.id, uuid.uuid4())
+        held_out.ask(job, evaluation.id)
+        for entry in split.eval:
+            for subject in held_out.SUBJECTS:
+                held_out.record_answer(job, {"subject": subject, "entry": entry, "answer": f"{subject} {entry}"})
+        job.status = "completed"
+        assert await held_out.import_held_out(s, job) is True
+        await s.commit()
+        state = dict(job.held_out_scoring)
+        runs = {
+            key: await s.get(EvaluationRun, uuid.UUID(state[f"{key}_run_id"])) for key in held_out.SUBJECTS
+        }
+        subjects = (
+            await s.execute(
+                select_subjects := sa_select(EvaluationExternalSubject).where(
+                    EvaluationExternalSubject.evaluation_id == evaluation.id
+                )
+            )
+        ).scalars().all()
+        assert sorted(x.name for x in subjects) == ["STIX SFT · base", "STIX SFT · fine-tuned"]
+        assert {x.kind for x in subjects} == {EXTERNAL_KIND_IMPORTED_ANSWERS}
+        assert runs["base"].model_id == "Qwen/Qwen3-1.7B"
+        assert runs["fine_tuned"].model_id == "Qwen/Qwen3-1.7B + STIX SFT"
+        assert (runs["fine_tuned"].completed_entries, runs["fine_tuned"].total_entries) == (2, 4)
+        scoring = await held_out.summary(s, job)
+        assert scoring["status"] == "scoring" and scoring["evaluation_name"] == "STIX"
+
+        # The rescore scores them: fine-tuned 80 and 70, base 50 and 60.
+        for key, scores in (("fine_tuned", (80.0, 70.0)), ("base", (50.0, 60.0))):
+            run = runs[key]
+            results = (
+                await s.execute(
+                    sa_select(EvaluationResult).where(EvaluationResult.run_id == run.id)
+                    .order_by(EvaluationResult.agent_output)
+                )
+            ).scalars().all()
+            for result, score in zip(results, scores, strict=True):
+                result.score = score
+            run.status, run.score = "completed", sum(scores) / 2
+        await s.commit()
+        scored = await held_out.summary(s, job)
+        assert scored["status"] == "scored"
+        assert scored["runs"]["fine_tuned"]["score"] == 75.0 and scored["runs"]["base"]["score"] == 55.0
+        assert scored["comparison"]["verdict"] == "much_better"
+        assert scored["comparison"]["mean_delta"] == 20.0
+
+        # A second job with the same name reuses the two subjects.
+        again = TrainingJob(
+            name="STIX SFT", status="completed", method="sft", base_model="m", dataset_id=dataset.id,
+            eval_entry_ids=split.eval, evaluation_id=evaluation.id, progress={}, log_tail=[],
+            held_out_answers={k: {e: {"answer": "x"} for e in split.eval} for k in held_out.SUBJECTS},
+        )
+        s.add(again)
+        await s.flush()
+        assert await held_out.import_held_out(s, again) is True
+        count = len((await s.execute(select_subjects)).scalars().all())
+        assert count == 2

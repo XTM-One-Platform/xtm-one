@@ -60,6 +60,7 @@ import {
 } from "./graph-adapter";
 import { categoryMinimapColor, LOOP_BODY_PORTS } from "./node-visuals";
 import { getHelperLines, type HelperLinesResult } from "./helper-lines";
+import { LoopContour } from "./LoopContour";
 
 /** What the open context menu is anchored to. */
 type ContextTarget =
@@ -773,6 +774,7 @@ export function FlowCanvas({
             )}
           </ViewportPortal>
         )}
+        <LoopContour nodes={nodes} edges={edges} />
         <Controls showInteractive={false} position="bottom-left" />
         <MiniMap
           pannable

@@ -168,6 +168,50 @@ async def test_a_wired_structured_output_replaces_the_agents_schema():
 
 
 @pytest.mark.asyncio
+async def test_a_composed_schema_is_declared_self_contained():
+    """`$defs` / `$ref` and `allOf` declare the paths a plain schema does."""
+    composed = {
+        "allOf": [{"$ref": "#/$defs/Base"}],
+        "properties": {"verdict": {"$ref": "#/$defs/Verdict"}},
+        "$defs": {
+            "Base": {"type": "object", "properties": {"severity": {"type": "string"}}},
+            "Verdict": {"type": "object", "properties": {"score": {"type": "number"}}},
+        },
+    }
+    async with scratch_database("outschemas", tables=ALL_TABLES, extensions=("vector",)) as scratch:
+        async with scratch.sessions() as db:
+            caller_user = await _user(db, "caller")
+            own = await _agent(db, caller_user, schema={"$ref": "#/$defs/V", "$defs": {"V": SEVERITY}})
+            await db.commit()
+
+        caller = Caller()
+        caller.user = caller_user
+        async with _client(scratch.sessions, caller) as client:
+            declared = await _declared(
+                client,
+                [
+                    _node("own", "agent", agent_id=str(own.id)),
+                    _node("so", "capability.structured_output", schema=composed),
+                    _node("wired", "agent"),
+                ],
+                [_edge("so", "wired", "output")],
+            )
+
+    assert declared == {
+        "own": {"fields": SEVERITY},
+        "wired": {
+            "fields": {
+                "type": "object",
+                "properties": {
+                    "verdict": {"type": "object", "properties": {"score": {"type": "number"}}},
+                    "severity": {"type": "string"},
+                },
+            }
+        },
+    }
+
+
+@pytest.mark.asyncio
 async def test_trigger_parameters_and_visible_event_types_are_declared():
     async with scratch_database("outschemas", tables=ALL_TABLES, extensions=("vector",)) as scratch:
         async with scratch.sessions() as db:

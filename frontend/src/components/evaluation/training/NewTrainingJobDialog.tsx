@@ -17,7 +17,13 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * New training job: the data (a dataset, its held-out share and seed; for DPO
  * the evaluation run whose weak answers are the rejected side), the model and
  * adapter, the hyper-parameters, and the runner. The split is frozen when the
- * job is saved (`dev-docs/training.md` > Data).
+ * job is saved (`dev-docs/training.md` > Data). With held-out entries, an
+ * evaluation of the dataset can score them after training, answered by the
+ * trained model and by its base (`dev-docs/training.md` > Held-out scoring).
+ *
+ * A dataset built from agent traces trains an SFT job on whole agent runs
+ * (`dev-docs/training.md` > Trajectories): the form says so, and offers no
+ * held-out scoring, which asks the bare model without the agent's tools.
  */
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -28,13 +34,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useDatasets } from "@/hooks/api/useDatasetApi";
 import { useSearchRuns } from "@/hooks/api/useEvaluationApi";
-import { useCreateTrainingJob, useTrainerRunners } from "@/hooks/api/useTrainingApi";
+import {
+  useCreateTrainingJob,
+  useDatasetTrajectories,
+  useTrainerRunners,
+  useTrainingEvaluations,
+} from "@/hooks/api/useTrainingApi";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTime } from "@/lib/utils";
-import type { TrainingAdapter, TrainingMethod } from "@/types";
+import { HELD_OUT_VERDICT_LABEL } from "@/lib/evaluation-training";
+import type { TrainingAdapter, TrainingMethod, TrainingPriority } from "@/types";
+import { PLAN_ACCEPTANCE_OPTIONS, PLAN_PRIORITIES, PLAN_PRIORITY_LABEL, plannedStartIso, type PlanAcceptanceOption } from "./plan";
 
 /** The hyper-parameter labels the form shows. @i18n-keys */
 const FIELD_LABELS = {
@@ -80,7 +94,22 @@ const DEFAULTS: Record<string, string> = {
   dpo_beta: "0.1",
 };
 
-export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/** A comma- or space-separated list of names; null when there is none. */
+function names(raw: string): string[] | null {
+  const list = raw.split(/[\s,]+/).filter(Boolean);
+  return list.length ? list : null;
+}
+
+export function NewTrainingJobDialog({
+  open,
+  onOpenChange,
+  initialDatasetId,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The dataset the form opens on (one just built from traces); read when the dialog mounts. */
+  initialDatasetId?: string | null;
+}) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -92,7 +121,7 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const [method, setMethod] = useState<TrainingMethod>("sft");
   const [baseModel, setBaseModel] = useState("");
   const [adapter, setAdapter] = useState<TrainingAdapter>("lora");
-  const [datasetId, setDatasetId] = useState("");
+  const [datasetId, setDatasetId] = useState(initialDatasetId ?? "");
   const [evalPercent, setEvalPercent] = useState("10");
   const [seed, setSeed] = useState("42");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -100,9 +129,25 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
   const [maxScore, setMaxScore] = useState("50");
   const [runnerId, setRunnerId] = useState("");
   const [hp, setHp] = useState<Record<string, string>>(DEFAULTS);
+  const [targetModules, setTargetModules] = useState("");
+  const [targetParameters, setTargetParameters] = useState("");
+  const [trustRemoteCode, setTrustRemoteCode] = useState(false);
+  const [scoreHeldOut, setScoreHeldOut] = useState(false);
+  const [evaluationId, setEvaluationId] = useState("");
+  // The plan (dev-docs/training.md > Planning board).
+  const [objective, setObjective] = useState("");
+  const [priority, setPriority] = useState<TrainingPriority>("normal");
+  const [plannedStart, setPlannedStart] = useState("");
+  const [acceptance, setAcceptance] = useState<PlanAcceptanceOption>("any");
 
   const dataset = datasets?.find((d) => d.id === datasetId);
   const runs = useSearchRuns({ dataset_version: null, limit: 200 }, open && method === "dpo");
+  const evaluations = useTrainingEvaluations(open ? datasetId : null);
+  // A DPO job trains on an answer and its rejected twin, never on a run.
+  const agentRuns = useDatasetTrajectories(open && method === "sft" ? datasetId : null).data;
+  const trainsOnRuns = method === "sft" && (agentRuns?.trajectories ?? 0) > 0;
+  const holdsOut = (Number(evalPercent) || 0) > 0;
+  const scoring = scoreHeldOut && holdsOut && !trainsOnRuns;
 
   const datasetOptions: SelectOption[] = useMemo(
     () => (datasets ?? []).map((d) => ({ value: d.id, label: d.name, description: d.family ?? undefined })),
@@ -129,11 +174,28 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         })),
     [runs.data, t_i18n],
   );
+  const evaluationOptions: SelectOption[] = useMemo(
+    () => (evaluations.data ?? []).map((e) => ({ value: e.id, label: e.name, description: e.family ?? undefined })),
+    [evaluations.data],
+  );
+  const chooseDataset = (id: string) => {
+    setDatasetId(id);
+    // An evaluation scores one dataset's entries: another dataset, another choice.
+    setEvaluationId("");
+  };
+  const toggleScoring = (on: boolean) => {
+    setScoreHeldOut(on);
+    if (on && !evaluationId && evaluationOptions.length) setEvaluationId(evaluationOptions[0].value);
+  };
 
   const submit = () => {
     // The job page cannot change the runner of a draft: it is chosen here.
     if (!name.trim() || !baseModel.trim() || !datasetId || !runnerId) {
       toast({ title: t_i18n("Name, base model, dataset and runner are required"), variant: "error" });
+      return;
+    }
+    if (scoring && !evaluationId) {
+      toast({ title: t_i18n("Choose the evaluation that scores the held-out entries"), variant: "error" });
       return;
     }
     const hyperparameters: Record<string, number> = {};
@@ -156,6 +218,14 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
         dpo_max_score: method === "dpo" ? Number(maxScore) : null,
         runner_id: runnerId,
         hyperparameters,
+        lora_target_modules: names(targetModules) ?? "all-linear",
+        lora_target_parameters: names(targetParameters),
+        trust_remote_code: trustRemoteCode,
+        evaluation_id: scoring ? evaluationId : null,
+        objective: objective.trim() || null,
+        priority,
+        planned_start_at: plannedStartIso(plannedStart),
+        acceptance_verdict: acceptance === "any" ? null : acceptance,
       },
       {
         onSuccess: (job) => {
@@ -215,13 +285,28 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
                 aria-label={t_i18n("Dataset")}
                 options={datasetOptions}
                 value={datasetId}
-                onValueChange={setDatasetId}
+                onValueChange={chooseDataset}
                 placeholder={t_i18n("Choose a dataset")}
                 className="w-full"
               />
               {dataset && (
                 <p className="content-compact text-default-secondary">
                   {t_i18n("Trains on the dataset's current version; {percent}% of its entries are held out for the evaluation.", { percent: evalPercent || "0" })}
+                </p>
+              )}
+              {trainsOnRuns && agentRuns && (
+                <p className="content-compact text-default-secondary">
+                  {t_i18n(
+                    "{entries, plural, one {# entry} other {# entries}}, {runs, number} with an agent run: the job trains on whole conversations, tool calls included ({turns, plural, one {# assistant turn} other {# assistant turns}}, {calls, plural, one {# tool call} other {# tool calls}}).",
+                    {
+                      runs: agentRuns.trajectories,
+                      entries: agentRuns.entries,
+                      turns: agentRuns.assistant_turns,
+                      calls: agentRuns.tool_calls,
+                    },
+                  )}{" "}
+                  {t_i18n("The longest run is {characters, number} characters.", { characters: agentRuns.longest_characters })}{" "}
+                  {t_i18n("A run longer than the max sequence length, counted in tokens, is cut there.")}
                 </p>
               )}
             </div>
@@ -233,6 +318,47 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
               <Label htmlFor="training-seed">{t_i18n("Split seed")}</Label>
               <Input id="training-seed" aria-label={t_i18n("Split seed")} type="number" min={0} value={seed} onChange={(e) => setSeed(e.target.value)} />
             </div>
+            {dataset && holdsOut && trainsOnRuns && (
+              <p className="content-compact text-default-secondary sm:col-span-2">
+                {t_i18n(
+                  "The held-out runs give the evaluation loss. They are not scored after training: that step asks the bare model, without the agent's tools.",
+                )}
+              </p>
+            )}
+            {dataset && holdsOut && !trainsOnRuns && (
+              <div className="space-y-2 sm:col-span-2">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="training-score-held-out">{t_i18n("Evaluate the trained model after training")}</Label>
+                    <p className="content-compact text-default-secondary">
+                      {t_i18n("The trained model and its base answer the held-out entries; an evaluation of the dataset scores both, so the job shows whether training helped.")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="training-score-held-out"
+                    aria-label={t_i18n("Evaluate the trained model after training")}
+                    checked={scoreHeldOut}
+                    onCheckedChange={toggleScoring}
+                  />
+                </div>
+                {scoreHeldOut && (
+                  evaluations.isSuccess && !evaluationOptions.length ? (
+                    <p className="content-compact text-default-secondary">
+                      {t_i18n("No evaluation scores this dataset yet: create one first.")}
+                    </p>
+                  ) : (
+                    <SearchableSelect
+                      aria-label={t_i18n("Evaluation")}
+                      options={evaluationOptions}
+                      value={evaluationId}
+                      onValueChange={setEvaluationId}
+                      placeholder={evaluations.isLoading ? t_i18n("Loading") : t_i18n("Choose an evaluation")}
+                      className="w-full"
+                    />
+                  )
+                )}
+              </div>
+            )}
             {method === "dpo" && (
               <>
                 <div className="space-y-1.5">
@@ -254,7 +380,18 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
             )}
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="training-system">{t_i18n("System prompt (optional)")}</Label>
-              <Textarea id="training-system" rows={3} value={systemPrompt} onChange={(e) => setSystemPrompt(e.target.value)} />
+              <Textarea
+                id="training-system"
+                aria-label={t_i18n("System prompt (optional)")}
+                rows={3}
+                value={systemPrompt}
+                onChange={(e) => setSystemPrompt(e.target.value)}
+              />
+              {trainsOnRuns && (
+                <p className="content-compact text-default-secondary">
+                  {t_i18n("An agent run keeps the agent's own system prompt: this one applies to the entries without a run.")}
+                </p>
+              )}
             </div>
           </div>
           <fieldset className="space-y-2">
@@ -275,6 +412,50 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
               ))}
             </div>
           </fieldset>
+          <fieldset className="space-y-2">
+            <legend className="content-compact font-semibold text-default-primary">{t_i18n("Model")}</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="training-target-modules">{t_i18n("Target modules")}</Label>
+                <Input
+                  id="training-target-modules"
+                  aria-label={t_i18n("Target modules")}
+                  value={targetModules}
+                  onChange={(e) => setTargetModules(e.target.value)}
+                  placeholder="all-linear"
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="training-target-parameters">{t_i18n("Expert weights (MoE, optional)")}</Label>
+                <Input
+                  id="training-target-parameters"
+                  aria-label={t_i18n("Expert weights (MoE, optional)")}
+                  value={targetParameters}
+                  onChange={(e) => setTargetParameters(e.target.value)}
+                  placeholder="mlp.experts.gate_up_proj, mlp.experts.down_proj"
+                  className="font-mono"
+                />
+              </div>
+            </div>
+            <p className="content-compact text-default-secondary">
+              {t_i18n("Names separated by commas. A mixture-of-experts model keeps its experts frozen unless their weights are named here; the adapter then needs vLLM's MoE LoRA format to be served.")}
+            </p>
+            <div className="flex items-start justify-between gap-4 pt-1">
+              <div className="space-y-0.5">
+                <Label htmlFor="training-trust-remote-code">{t_i18n("Run the model repository's code")}</Label>
+                <p className="content-compact text-default-secondary">
+                  {t_i18n("Some models ship their tokenizer or architecture as Python code in their repository. It runs inside the trainer container on the runner: allow it only for a repository you trust.")}
+                </p>
+              </div>
+              <Switch
+                id="training-trust-remote-code"
+                aria-label={t_i18n("Run the model repository's code")}
+                checked={trustRemoteCode}
+                onCheckedChange={setTrustRemoteCode}
+              />
+            </div>
+          </fieldset>
           <div className="space-y-1.5">
             <Label>{t_i18n("Runner")}</Label>
             <SearchableSelect
@@ -286,6 +467,67 @@ export function NewTrainingJobDialog({ open, onOpenChange }: { open: boolean; on
               className="w-full"
             />
           </div>
+          <fieldset className="space-y-2">
+            <legend className="content-compact font-semibold text-default-primary">{t_i18n("Plan")}</legend>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="training-objective">{t_i18n("Objective (optional)")}</Label>
+                <Textarea
+                  id="training-objective"
+                  aria-label={t_i18n("Objective (optional)")}
+                  rows={2}
+                  value={objective}
+                  onChange={(e) => setObjective(e.target.value)}
+                  placeholder={t_i18n("What the training must achieve, read by whoever delivers it")}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t_i18n("Priority")}</Label>
+                <Select value={priority} onValueChange={(v) => setPriority(v as TrainingPriority)}>
+                  <SelectTrigger className="w-full" aria-label={t_i18n("Priority")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PLAN_PRIORITIES.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {t_i18n(PLAN_PRIORITY_LABEL[p])}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="training-planned-start">{t_i18n("Planned start (optional)")}</Label>
+                <Input
+                  id="training-planned-start"
+                  aria-label={t_i18n("Planned start (optional)")}
+                  type="datetime-local"
+                  value={plannedStart}
+                  onChange={(e) => setPlannedStart(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>{t_i18n("Delivered when")}</Label>
+                <Select value={acceptance} onValueChange={(v) => setAcceptance(v as PlanAcceptanceOption)}>
+                  <SelectTrigger className="w-full" aria-label={t_i18n("Delivered when")}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PLAN_ACCEPTANCE_OPTIONS.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {option === "any"
+                          ? t_i18n("The training completes")
+                          : t_i18n("Held-out verdict at least: {verdict}", { verdict: t_i18n(HELD_OUT_VERDICT_LABEL[option]) })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <p className="content-compact text-default-secondary">
+              {t_i18n("The planning board shows the job with its plan; at its planned start, the training_job.due event wakes the agents and flows that deliver the board.")}
+            </p>
+          </fieldset>
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

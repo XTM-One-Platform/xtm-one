@@ -16,7 +16,7 @@ The code interpreter (`code_interpreter`) runs Python for your agents. Every con
 | Files written elsewhere in the working directory | No | Kept as downloadable files of the conversation, as before. |
 | `attachments/` | No | The conversation's files, copied in for the call, as before. |
 
-The process stays isolated on every call: the workspace adds files, not privileges. The sandbox has no network access and holds no credential; the workspace only ever contains the files of its own conversation.
+The process stays isolated on every call: the workspace adds files, not privileges. The sandbox has no network access (from a Kubernetes `Pool`, the deployment's network policy on that `Pool` enforces it) and holds no credential; the workspace only ever contains the files of its own conversation.
 
 Each conversation and each assignment run has its own workspace; the next run of the same work item by the same agent takes over the workspace the previous run left. A background copy, a consulted agent or a run of another item starts with its own, empty one. To hand a file to it, pass it as a conversation file (`sandbox_get_file`, then its file_id), as a work item attachment, or inline in the task text, never as a `workspace/` path. A read of a path only another of your workspaces holds is refused with that workspace named (a conversation or a run) and these hand-overs; a path none holds keeps the plain "is not in the workspace" answer.
 

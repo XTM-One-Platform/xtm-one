@@ -47,6 +47,17 @@
         "required": ["title", "asset", "change", "evidence", "owner_role", "mode", "ticket_draft", "retest"],
         "additionalProperties": false
       }
+    },
+    "owner_notice": {
+      "type": "object",
+      "description": "The notice to the owners no channel the coordinator holds could send (#4482): drafted for a person.",
+      "properties": {
+        "recipients": {"type": "array", "items": {"type": "string"}},
+        "text": {"type": "string"},
+        "sent": {"type": "boolean"}
+      },
+      "required": ["recipients", "text", "sent"],
+      "additionalProperties": false
     }
   },
   "required": ["actions"],

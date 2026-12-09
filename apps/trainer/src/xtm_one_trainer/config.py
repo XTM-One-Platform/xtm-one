@@ -62,6 +62,19 @@ class TrainingConfig:
     adapter: str = "lora"
     lr_scheduler_type: str = "cosine"
     lora_target_modules: list[str] | str = "all-linear"
+    # Fused MoE expert weights are 3D parameters, not linear layers: neither
+    # "all-linear" nor a module name reaches them. Training the experts is an
+    # explicit choice, by parameter name (PEFT ``target_parameters``), and
+    # yields an adapter served with vLLM's 3D MoE LoRA format.
+    lora_target_parameters: list[str] | None = None
+    # Run the model repository's own Python (tokenizer, processor, model code).
+    # Off unless the job asks: some checkpoints ship a tokenizer that needs it.
+    trust_remote_code: bool = False
+    # After saving the adapter, answer every held-out entry twice, with the
+    # adapter and with the base model alone, for the platform to score both.
+    answer_held_out: bool = False
+    # Most tokens an answer may have; null: the job's max_seq_length.
+    answer_max_new_tokens: int | None = None
     bf16: bool = True
     gradient_checkpointing: bool = True
     hyperparameters: dict[str, Any] = field(default_factory=dict)
@@ -123,6 +136,20 @@ def parse_config(data: dict[str, Any]) -> TrainingConfig:
         or (isinstance(targets, list) and targets and all(isinstance(t, str) and t for t in targets))
     ):
         raise ConfigError("lora_target_modules: 'all-linear' or a non-empty list of module names")
+    parameters = data.get("lora_target_parameters")
+    if parameters is not None and not (
+        isinstance(parameters, list) and parameters and all(isinstance(p, str) and p for p in parameters)
+    ):
+        raise ConfigError("lora_target_parameters: a non-empty list of parameter names, or null")
+    trust = data.get("trust_remote_code", False)
+    if not isinstance(trust, bool):
+        raise ConfigError("trust_remote_code: true or false")
+    answer = data.get("answer_held_out", False)
+    if not isinstance(answer, bool):
+        raise ConfigError("answer_held_out: true or false")
+    max_new = data.get("answer_max_new_tokens")
+    if max_new is not None and (isinstance(max_new, bool) or not isinstance(max_new, int) or not 1 <= max_new <= 131072):
+        raise ConfigError("answer_max_new_tokens: an integer from 1 to 131072, or null")
     known = {f for f in TrainingConfig.__dataclass_fields__}
     unknown = sorted(set(data) - known)
     if unknown:
@@ -131,6 +158,10 @@ def parse_config(data: dict[str, Any]) -> TrainingConfig:
     values["adapter"] = adapter
     values["lr_scheduler_type"] = scheduler
     values["lora_target_modules"] = targets
+    values["lora_target_parameters"] = parameters
+    values["trust_remote_code"] = trust
+    values["answer_held_out"] = answer
+    values["answer_max_new_tokens"] = max_new
     values["hyperparameters"] = resolve_hyperparameters(data.get("hyperparameters"))
     return TrainingConfig(**values)
 

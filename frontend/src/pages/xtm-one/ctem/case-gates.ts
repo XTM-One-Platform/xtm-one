@@ -114,26 +114,68 @@ export const OPTION_FACT_LABEL = {
   residual_risk: "Residual risk",
   time_to_apply: "Time to apply",
   runbook: "Pre-approved runbook",
+  not_priced: "Not priced",
+  preconditions: "Before applying",
 } as const;
 
-type OptionFact = { kind: keyof typeof OPTION_FACT_LABEL; value: string };
+/** The facts of an option line that are a flag, not a value: drawn as a chip. @i18n-keys */
+export const OPTION_FLAG_LABEL = {
+  tenant_wide: "Applies beyond this case",
+  irreversible: "Not undone by reopening the case",
+} as const;
+
+type OptionFact =
+  | { kind: keyof typeof OPTION_FACT_LABEL; value: string }
+  | { kind: keyof typeof OPTION_FLAG_LABEL; value: null };
 export type RemediationOptionLine = { key: string; label: string; facts: OptionFact[] };
 
-const FACT_PREFIX: ReadonlyArray<[OptionFact["kind"], string]> = [
+/** The heads `option_effect` (backend ctem_remediation_decision) writes, without figures. */
+const FACT_PREFIX: ReadonlyArray<[keyof typeof OPTION_FACT_LABEL, string]> = [
   ["residual_risk", "residual risk "],
   ["time_to_apply", "time to apply "],
   ["runbook", "pre-approved runbook "],
+  ["not_priced", "not priced: "],
+  ["preconditions", "before applying: "],
 ];
 
+const FLAG_TEXT: ReadonlyArray<[keyof typeof OPTION_FLAG_LABEL, string]> = [
+  ["tenant_wide", "applies beyond this case"],
+  ["irreversible", "not undone by reopening the case"],
+];
+
+/**
+ * The facts of an option's effect, or null when it does not open with a known head. A
+ * part that opens with no known head belongs to the fact before it: a residual risk or a
+ * not-priced reason the agent wrote with its own "; " stays one fact (#4126).
+ */
 function parseFacts(text: string): OptionFact[] | null {
   if (text === "no figures given") return [];
   const facts: OptionFact[] = [];
   for (const part of text.split("; ")) {
+    const flag = FLAG_TEXT.find(([, words]) => part.trim().toLowerCase() === words);
+    if (flag) {
+      facts.push({ kind: flag[0], value: null });
+      continue;
+    }
     const found = FACT_PREFIX.find(([, prefix]) => part.startsWith(prefix));
-    if (!found) return null;
-    facts.push({ kind: found[0], value: part.slice(found[1].length).trim() });
+    if (found) {
+      facts.push({ kind: found[0], value: part.slice(found[1].length).trim() });
+      continue;
+    }
+    const last = facts[facts.length - 1];
+    if (!last || last.value === null) return null;
+    facts[facts.length - 1] = { kind: last.kind, value: `${last.value}; ${part.trim()}` };
   }
   return facts;
+}
+
+/**
+ * The free-text answer of a gate, recorded as the option `free text: <words>` by the
+ * tools that write a gate answer: its words, else null (#4126). Never shown as an option.
+ */
+export function freeTextAnswer(optionKey: string | null | undefined): string | null {
+  const found = /^\s*free[ _-]?text\s*:\s*([\s\S]*)$/i.exec(optionKey ?? "");
+  return found ? found[1].trim() || null : null;
 }
 
 /**
@@ -143,6 +185,9 @@ function parseFacts(text: string): OptionFact[] | null {
  * line that does not read so keeps its text as the label, with no fact.
  */
 export function parseRemediationOption(line: string): RemediationOptionLine {
+  // The markdown bullet of #4361 (`- **<label>:** <facts>`): the label alone, no key.
+  const bullet = /^- \*\*(.+?):\*\*\s*(.*)$/.exec(line);
+  if (bullet) return { key: "", label: bullet[1].trim(), facts: parseFacts(bullet[2].trim()) ?? [] };
   const head = /^([^.\s]{1,40})\. (.*)$/.exec(line);
   if (!head) return { key: "", label: line, facts: [] };
   const [, key, rest] = head;
@@ -173,16 +218,15 @@ export function latestGate(history: readonly CtemCaseEvent[], key: string): Ctem
   return found;
 }
 
-/**
- * The option lines of the newest remediation note (`outcome_note`: a head line
- * then one line per option, never a figure), so every viewer reads the same
- * options whatever their OpenCRQ access.
- */
-export function remediationOptionLines(history: readonly CtemCaseEvent[]): string[] {
+/** The opening words of a remediation outcome note: the markdown one (#4361) and the older plain one. */
+const REMEDIATION_NOTE = /^(\*\*)?Remediation (option|decided|decision waits)/;
+
+/** The newest remediation outcome note of the history, or null. */
+function remediationNote(history: readonly CtemCaseEvent[]): string | null {
   let best: CtemCaseEvent | null = null;
   let bestAt = Number.NEGATIVE_INFINITY;
   for (const e of history) {
-    if (e.kind !== "note" || !e.reason || !/^Remediation (option|decision waits)/.test(e.reason)) continue;
+    if (e.kind !== "note" || !e.reason || !REMEDIATION_NOTE.test(e.reason)) continue;
     const at = e.at ? Date.parse(e.at) : Number.NaN;
     const rank = Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at;
     if (best === null || rank >= bestAt) {
@@ -190,10 +234,26 @@ export function remediationOptionLines(history: readonly CtemCaseEvent[]): strin
       bestAt = rank;
     }
   }
-  if (!best?.reason) return [];
-  return best.reason
-    .split("\n")
-    .slice(1)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  return best?.reason ?? null;
+}
+
+/**
+ * The option lines of the newest remediation note (`outcome_note`: a head, then
+ * one line per option, never a figure), so every viewer reads the same options
+ * whatever their OpenCRQ access. The markdown note (#4361) lists them as bullets
+ * after its headline, reason and preconditions; the older one as every line after
+ * its head.
+ */
+export function remediationOptionLines(history: readonly CtemCaseEvent[]): string[] {
+  const note = remediationNote(history);
+  if (!note) return [];
+  const lines = note.split("\n").map((line) => line.trim());
+  if (note.startsWith("**")) return lines.filter((line) => line.startsWith("- "));
+  return lines.slice(1).filter(Boolean);
+}
+
+/** The label of the option the newest markdown outcome note says was decided (#4361), else null. */
+export function remediationDecidedLabel(history: readonly CtemCaseEvent[]): string | null {
+  const found = /^\*\*Remediation decided: (.+?)\*\*/.exec(remediationNote(history) ?? "");
+  return found ? found[1].trim() || null : null;
 }

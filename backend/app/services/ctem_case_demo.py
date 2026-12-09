@@ -7,7 +7,7 @@ and ``POST /ctem-cases/{id}/clone``) into a new case flagged ``demo``. The clone
 holds a copy of the members (the same ``source:external_id`` references: the
 source issues and signals are not touched), the state, owner, SLA, evidence and
 the whole history of the source, whatever its state (a resolved case included),
-followed by one ``note`` naming the source. The source case is never changed.
+with no note of its own (#3528): it reads as its source. The source case is never changed.
 
 A demo case is outside the loop:
 
@@ -31,8 +31,13 @@ A copy may also start on a pending gate (#3517, *reset_to_gate*: one of
 gate, the later phase artefacts are dropped (tickets, resolution, accepted
 risk, and the validation results before a validation or scoping gate), the copy
 waits on a person and gets its own gate card keyed on the copy, copied from the
-source's card (or a plain approve / reject card). Its answer replays the step
-the gate leads to on the copy alone (:func:`record_demo_answer`).
+source's card as it was asked (its decision row once answered, #3528), every
+mention of the source re-pointed at the copy (or a plain approve / reject card). Its answer is
+worked as in production (#3528, :func:`takes_production_answer`): the copy goes live
+(``demo_live``, :func:`go_live`), the item reopens to its owner and the Gate answered run
+applies it; from then on the copy's runs, case events, OpenCTI and OpenAEV objects and
+validation results follow the production path, keyed by the copy alone. The sweeps, the
+counts, the signal matching and external tickets keep skipping it.
 """
 
 from __future__ import annotations
@@ -42,8 +47,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import cast, false, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import ColumnElement
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY, STALE_KEY
@@ -65,14 +72,18 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "state_since",
     "owner_user_id",
     "owner_group_id",
+    "owner_routed",
     "due_at",
     "accepted_reason",
     "accepted_until",
     "trigger_path",
     "risk_scenario_ids",
+    "risk_expected_loss",
+    "risk_currency",
     "severity",
     "sla_due_at",
     "sla_breached_at",
+    "sla_provisional",
     "tickets",
     "validations",
     "validation_plan",
@@ -80,11 +91,26 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "exploitation",
     "attack_path",
 )
-#: The note a clone ends its history with.
-COPIED_NOTE = "Demo copy of case {source} (#3475): {events} event(s) copied from it; outside the loop."
 #: The result of a gate item answered on a demo case.
-DEMO_ANSWER_RESULT = "Answer recorded on demo case {case_id} (#3475): nothing runs on a demo case."
+DEMO_ANSWER_RESULT = "Answer recorded on case {case_id}."
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+#: A stamped note's first line (``stamped_note``): ``YYYY-MM-DD HH:MMZ[ (run <id>)]: ``.
+_STAMPED_NOTE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z(?: \(run [^)]+\))?: ")
+
+
+def brief_of(description: str | None) -> str | None:
+    """*description* without the stamped notes on top of it (pure, #3528).
+
+    Notes are prepended paragraphs (an ``ANSWERED`` note among them): a reset copy
+    waits again, so it carries the brief the card was filed with, not the source's history.
+    """
+    if not description:
+        return description
+    parts = description.split("\n\n")
+    while parts and _STAMPED_NOTE.match(parts[0]):
+        parts.pop(0)
+    return "\n\n".join(parts) or None
+
 
 #: The gates a demo copy can be reset to (#3517): the name a caller gives, the gate of the catalog.
 RESET_GATES: dict[str, str] = {
@@ -94,12 +120,19 @@ RESET_GATES: dict[str, str] = {
 }
 #: The payload key of a reset copy's gate card: what its answer replays on the copy.
 RESET_PAYLOAD_KEY = "demo_reset"
-#: The reason of the ``gate`` ``waited`` event a reset copy starts on.
-RESET_REASON = "demo copy reset to this gate (#3517)"
-#: The note a reset copy ends its history with, before the gate event.
-RESET_NOTE = (
-    "Demo copy of case {source} reset to gate {gate} (#3517): {events} event(s) copied from it; outside the loop."
-)
+#: The payload flag of a demo copy's gate card (#4385): in no person queue, no stale or waiting count.
+#: A card filed before the flag existed carries :data:`RESET_PAYLOAD_KEY`, which marks it the same way.
+DEMO_CARD_KEY = "ctem_demo"
+#: How long a demo copy's gate card waits unanswered before the sweep cancels it (#4385).
+DEMO_CARD_LIFETIME = timedelta(days=7)
+#: The result of a demo gate card the sweep cancelled, and the note it leaves on the copy.
+DEMO_CARD_EXPIRED_RESULT = "Cancelled: demo gate card left unanswered for {days} days."
+DEMO_CARD_EXPIRED_NOTE = "Demo gate card left unanswered for {days} days: cancelled."
+#: Most demo cards one sweep cancels.
+DEMO_CARD_EXPIRY_BATCH = 200
+#: The reason of the ``gate`` ``waited`` event a reset copy starts on when its source never waited there:
+#: none, so its timeline reads as a production wait (#3528).
+RESET_REASON = None
 #: Labels of an option that declines the gate: the copy goes back to analysis instead of the next step.
 _DECLINE = re.compile(r"^\s*(reject|decline|deny|no\b|do not|don't|cancel|skip|keep open)", re.I)
 
@@ -149,11 +182,61 @@ def next_state(gate: str, source: Any) -> dict[str, Any]:
     return {"gate": gate, "state": "analyzing", "resolution_kind": None}
 
 
+#: The ask fields a copied card drops: the source's deadline and its group addressing are not the copy's.
+_ASK_DROPPED = ("deadline", "recipient_groups")
+
+
+def repoint(value: Any, source_id: str, copy_id: str) -> Any:
+    """*value* with every mention of *source_id* rewritten to *copy_id* (pure; dicts and lists copied).
+
+    A copied card names the copy, never the source (#3528): its links, its payload
+    (``case_id`` first, which the card's case link reads) and its texts.
+    """
+    if isinstance(value, str):
+        return value.replace(source_id, copy_id)
+    if isinstance(value, dict):
+        return {repoint(k, source_id, copy_id): repoint(v, source_id, copy_id) for k, v in value.items()}
+    if isinstance(value, list):
+        return [repoint(v, source_id, copy_id) for v in value]
+    return value
+
+
+def copied_ask(ask: Any, source_id: str, copy_id: str) -> dict[str, Any] | None:
+    """The source card's ask as it was asked, re-pointed at the copy; ``None`` when it has no options (pure)."""
+    if not isinstance(ask, dict) or not ask.get("options"):
+        return None
+    kept = {k: v for k, v in ask.items() if k not in _ASK_DROPPED}
+    return repoint(kept, source_id, copy_id)
+
+
+async def asked_of(db: AsyncSession, card: Any) -> dict[str, Any] | None:
+    """The ask *card* was asked with: its own while it still holds one, else its newest decision row's.
+
+    Answering an item clears ``item.ask`` (#762); the ``decisions`` row (G2) keeps
+    the question, the context, the options, the recommendation and the links (#3528).
+    """
+    if card is None:
+        return None
+    if isinstance(card.ask, dict) and card.ask.get("options"):
+        return dict(card.ask)
+    from app.models.decision import Decision
+
+    row = (
+        await db.execute(
+            select(Decision.ask)
+            .where(Decision.source_type == "work_item", Decision.source_id == card.id)
+            .order_by(Decision.created_at.desc())
+            .limit(1)
+        )
+    ).scalar()
+    return dict(row) if isinstance(row, dict) and row.get("options") else None
+
+
 def default_ask(gate: str, title: str) -> dict[str, Any]:
     """The card of a reset copy whose source has none to copy (pure)."""
     return {
-        "question": f"Demo: answer gate {gate} for {title}?"[:500],
-        "context": "A demo copy reset to this gate (#3517): the answer moves the copy alone, nothing runs.",
+        "question": f"Approve gate {gate} for {title}?"[:500],
+        "context": "The case waits on this gate: the answer moves it to the gate's next step.",
         "options": [
             {"key": "A", "label": "Approve", "effect": "The copy moves to the gate's next step."},
             {"key": "B", "label": "Reject", "effect": "The copy goes back to analysis."},
@@ -235,8 +318,13 @@ async def clone_case(
         .scalars()
         .all()
     )
+    asked = None
     if gate is not None:
-        events = events[: reset_cut(list(events), gate)]
+        cut = reset_cut(list(events), gate)
+        # The source's own wait on the gate: the copy waits as it did, by the same agent, with its reason (#3528).
+        found = events[cut] if cut < len(events) else None
+        asked = found if found is not None and found.kind == "gate" and found.to_value == "waited" else None
+        events = events[:cut]
     for row in events:
         db.add(
             CtemCaseEvent(
@@ -253,14 +341,10 @@ async def clone_case(
         )
     latest = max((row.at for row in events if row.at is not None), default=now)
     noted = max(now, latest + timedelta(microseconds=1))
-    note = (
-        RESET_NOTE.format(source=source.id, gate=gate, events=len(events))
-        if gate is not None
-        else COPIED_NOTE.format(source=source.id, events=len(events))
-    )
-    db.add(CtemCaseEvent(case_id=clone.id, at=noted, actor=actor[:64], kind="note", reason=note))
     if gate is not None:
-        await _reset(db, source, clone, gate=gate, actor=actor, at=noted, user_id=user_id)
+        # A copy reads as its source (#3528): no note on its timeline, the demo flag stays on
+        # the case row alone; the source id stays in the clone's answer and in the audit.
+        await _reset(db, source, clone, gate=gate, actor=actor, at=noted, user_id=user_id, asked=asked)
     await db.flush()
     await _refuse_during_purge()
     return clone
@@ -275,8 +359,13 @@ async def _reset(
     actor: str,
     at: datetime,
     user_id: uuid.UUID | None,
+    asked: Any = None,
 ) -> None:
-    """Put *clone* on *gate* pending (#3517): later artefacts dropped, one ``waited`` event, its own card."""
+    """Put *clone* on *gate* pending (#3517): later artefacts dropped, one ``waited`` event, its own card.
+
+    *asked* is the source's own ``waited`` event of the gate: the copy's carries its
+    actor, reason and evidence, re-pointed at the copy (#3528).
+    """
     from app.models.work_item import WorkItem
     from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
 
@@ -293,11 +382,13 @@ async def _reset(
         CtemCaseEvent(
             case_id=clone.id,
             at=at + timedelta(microseconds=1),
-            actor=actor[:64],
+            actor=(asked.actor if asked is not None and asked.actor else actor)[:64],
             kind="gate",
+            issue=asked.issue if asked is not None else None,
             from_value=gate,
             to_value="waited",
-            reason=RESET_REASON,
+            reason=repoint(asked.reason, str(source.id), str(clone.id)) if asked is not None else RESET_REASON,
+            evidence=repoint(asked.evidence, str(source.id), str(clone.id)) if asked is not None else None,
         )
     )
     prefixes = GATE_ITEM_PREFIXES.get(gate) or ()
@@ -324,26 +415,39 @@ async def _reset(
         payload[FILED_FOR_KEY] = clone.fixed_version
     payload["ctem_case_id"] = str(clone.id)
     payload[RESET_PAYLOAD_KEY] = next_state(gate, source)
-    ask = dict(card.ask) if card is not None and isinstance(card.ask, dict) and card.ask.get("options") else None
+    # #4385: the card is a demo's, in no person queue and no count; the flag is never shown.
+    payload[DEMO_CARD_KEY] = True
+    source_id, copy_id = str(source.id), str(clone.id)
+    # The decision as the source was asked it (#3528), never the placeholder when one exists.
+    ask = copied_ask(await asked_of(db, card), source_id, copy_id)
+    payload = repoint(payload, source_id, copy_id)
     owner = card.user_id if card is not None and card.user_id is not None else user_id
     if owner is None and not (card is not None and card.is_company_managed):
         return
     db.add(
         WorkItem(
+            # Its id is set here so the decision hook opens its ``decisions`` row in this
+            # flush: the case page and the inbox read the card by that row (#3528).
+            id=uuid.uuid4(),
             user_id=owner,
             is_company_managed=bool(card.is_company_managed) if card is not None else False,
             workspace_id=card.workspace_id if card is not None else None,
-            waits_for_user_id=card.waits_for_user_id if card is not None else None,
-            waits_for_group_ids=card.waits_for_group_ids if card is not None else None,
+            # A demo copy is an administrator's (#3528): the source's recipients never see or
+            # answer it; it waits for the administrator who cloned it, else its owner's default.
+            waits_for_user_id=user_id,
+            waits_for_group_ids=None,
             owner_agent_id=card.owner_agent_id if card is not None else None,
             created_by_agent_id=card.created_by_agent_id if card is not None else None,
-            title=(f"[Demo] {card.title}" if card is not None else f"[Demo] Gate {gate}: {clone.title}")[:200],
-            description=f"Demo copy {clone.id} of CTEM case {source.id}, reset to gate {gate} (#3517).",
+            # The card reads as the source's did (#3528): the demo flag stays on the case, never on screen.
+            title=(repoint(card.title, source_id, copy_id) if card is not None else f"{clone.title}")[:200],
+            description=repoint(brief_of(card.description), source_id, copy_id) if card is not None else None,
             payload=payload,
             status="blocked",
             priority=card.priority if card is not None else "medium",
             correlation_key=prefix + str(clone.id),
             needs_human=True,
+            # The technical details of the source card, when it still holds them.
+            blocked_reason=repoint(card.blocked_reason, source_id, copy_id) if card is not None else None,
             ask=ask or default_ask(gate, clone.title),
             source="agent",
             last_activity_at=at,
@@ -358,12 +462,39 @@ def case_ids_in(text: object) -> list[uuid.UUID]:
     return [uuid.UUID(found) for found in dict.fromkeys(_UUID.findall(text))]
 
 
-async def demo_ids(db: AsyncSession, case_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """Which of *case_ids* are demo cases, in one read."""
+async def demo_ids(db: AsyncSession, case_ids: list[uuid.UUID], *, live: bool = True) -> set[uuid.UUID]:
+    """Which of *case_ids* are demo cases, in one read; ``live=False`` leaves out a copy gone live (#3528)."""
     if not case_ids:
         return set()
-    rows = await db.execute(select(CtemCase.id).where(CtemCase.id.in_(case_ids), CtemCase.demo.is_(True)))
+    wanted = select(CtemCase.id).where(CtemCase.id.in_(case_ids), CtemCase.demo.is_(True))
+    if not live:
+        wanted = wanted.where(CtemCase.demo_live.is_(False))
+    rows = await db.execute(wanted)
     return set(rows.scalars().all())
+
+
+def takes_production_answer(case: CtemCase, payload: object) -> bool:
+    """Whether a gate card's answer on demo *case* runs the production step (#3528, pure).
+
+    A copy reset to a gate (its card carries :data:`RESET_PAYLOAD_KEY`) and a copy
+    already gone live are worked as in production: the item reopens to its owner,
+    the Gate answered run applies the answer, and everything downstream runs on
+    the copy alone. A plain copy keeps the recorded answer of #3475.
+    """
+    if bool(getattr(case, "demo_live", False)):
+        return True
+    return isinstance(payload, dict) and isinstance(payload.get(RESET_PAYLOAD_KEY), dict)
+
+
+def go_live(case: CtemCase) -> None:
+    """Mark demo *case* as worked from now on (#3528); the caller commits.
+
+    Its runs, case events and live frames, its OpenCTI and OpenAEV objects and the
+    validation results that name it follow the production path, keyed by the copy.
+    The sweeps, the counts, the signal matching and the external tickets keep
+    skipping it, so the source and the organisation's figures are never touched.
+    """
+    case.demo_live = True
 
 
 async def demo_case_of_key(db: AsyncSession, correlation_key: object) -> CtemCase | None:
@@ -378,6 +509,71 @@ async def demo_case_of_key(db: AsyncSession, correlation_key: object) -> CtemCas
         if case_id in found:
             return await db.get(CtemCase, case_id)
     return None
+
+
+def demo_card_clause() -> ColumnElement[bool]:
+    """SQL: the work item is a demo copy's gate card (#4385); never NULL.
+
+    Its payload carries :data:`DEMO_CARD_KEY`, or :data:`RESET_PAYLOAD_KEY` (every reset copy's
+    card since #3517, so the cards filed before #4385 stop counting on upgrade). The person
+    queues, the stale count and the decisions inbox leave it out; the copy's page still shows
+    it and its answer still follows #3528.
+    """
+    from app.core.json_sql import when_json_parseable
+    from app.models.work_item import WorkItem
+
+    stored = cast(WorkItem.payload, JSONB)
+    marked = or_(stored.has_key(DEMO_CARD_KEY), stored.has_key(RESET_PAYLOAD_KEY))
+    return func.coalesce(when_json_parseable(WorkItem.payload, marked), false())
+
+
+async def expire_demo_cards(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Cancel the demo gate cards left unanswered past :data:`DEMO_CARD_LIFETIME`; how many (#4385).
+
+    Each is cancelled with ``needs_human`` cleared (its decision row closes with it) and a note on
+    its copy. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+
+    now = now or datetime.now(UTC)
+    filed = func.coalesce(WorkItem.created_at, WorkItem.last_activity_at)
+    items = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.needs_human.is_(True),
+                    demo_card_clause(),
+                    filed < now - DEMO_CARD_LIFETIME,
+                )
+                .order_by(filed.asc())
+                .limit(DEMO_CARD_EXPIRY_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    days = DEMO_CARD_LIFETIME.days
+    for item in items:
+        item.status = "cancelled"
+        item.needs_human = False
+        item.completed_at = now
+        item.last_activity_at = now
+        item.result = DEMO_CARD_EXPIRED_RESULT.format(days=days)
+        raw = (item.payload or {}).get("ctem_case_id") if isinstance(item.payload, dict) else None
+        case_id = next(iter(case_ids_in(str(raw or ""))), None) or next(iter(case_ids_in(item.correlation_key)), None)
+        if case_id is not None and await db.get(CtemCase, case_id) is not None:
+            db.add(
+                CtemCaseEvent(
+                    case_id=case_id,
+                    at=now,
+                    actor="system",
+                    kind="note",
+                    reason=DEMO_CARD_EXPIRED_NOTE.format(days=days),
+                )
+            )
+    return len(items)
 
 
 def gate_of_key(correlation_key: str) -> str:
@@ -429,7 +625,7 @@ def record_demo_answer(
     if target not in CASE_STATES:
         return
     moved = case_status.move(
-        case, target, now + timedelta(microseconds=1), actor=(by or "system")[:64], reason="demo gate answered (#3517)"
+        case, target, now + timedelta(microseconds=1), actor=(by or "system")[:64], reason="gate answered"
     )
     if moved is not None:
         db.add(moved)
@@ -452,7 +648,8 @@ async def drop_demo_events(items: list[tuple[str, dict[str, Any], str]]) -> list
     from app.core.database import async_session
 
     async with async_session() as db:
-        demo = await demo_ids(db, list(dict.fromkeys(wanted)))
+        # A copy gone live (#3528) raises its events as in production.
+        demo = await demo_ids(db, list(dict.fromkeys(wanted)), live=False)
     if not demo:
         return items
     dropped = {str(d) for d in demo}
@@ -461,21 +658,29 @@ async def drop_demo_events(items: list[tuple[str, dict[str, Any], str]]) -> list
 
 __all__ = [
     "COPIED_COLUMNS",
-    "COPIED_NOTE",
     "DEMO_ANSWER_RESULT",
+    "DEMO_CARD_KEY",
+    "DEMO_CARD_LIFETIME",
     "NOT_DEMO",
     "RESET_GATES",
     "RESET_PAYLOAD_KEY",
     "ResetGateError",
+    "asked_of",
     "case_ids_in",
     "clone_case",
+    "copied_ask",
     "default_ask",
+    "demo_card_clause",
     "demo_case_of_key",
     "demo_ids",
     "drop_demo_events",
+    "expire_demo_cards",
     "gate_of_key",
+    "go_live",
     "next_state",
     "record_demo_answer",
+    "repoint",
     "reset_cut",
     "reset_gate_key",
+    "takes_production_answer",
 ]

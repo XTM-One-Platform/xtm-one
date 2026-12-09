@@ -13,8 +13,8 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
-// The score columns of an evaluation's Activity tab, its pure part: which ones it offers
-// (the three overall scores and the family's quality metrics), which it shows before
+// The pickable columns of an evaluation's Activity tab, its pure part: which ones it offers
+// (the three overall scores, the run's cost and the family's quality metrics), which it shows before
 // anyone picks (the metrics the family's pages lead with: STIX Bundle, Entity and
 // Relationship F1), what it asks the runs list for, and the value a run shows in each.
 // A pick is kept on the evaluation, the same for everyone who opens it.
@@ -27,8 +27,11 @@ import { DERIVED_METRICS, pooled, type Counts } from "./evaluation-compare.ts";
 const HEADLINE_COLUMNS = ["judge", "quality", "performance"] as const;
 type HeadlineColumn = (typeof HEADLINE_COLUMNS)[number];
 
+/** The run's estimated LLM cost: offered to every family, shown only once picked. */
+export const COST_COLUMN = "cost";
+
 export interface ActivityColumn {
-  /** An overall score (`HeadlineColumn`) or a quality metric's key. */
+  /** An overall score (`HeadlineColumn`), `COST_COLUMN` or a quality metric's key. */
   key: string;
   headline: boolean;
   /** A metric's English label from the catalogue, or a derived metric's own: the name
@@ -50,7 +53,7 @@ function derivedMetrics(family: string | null | undefined) {
 
 /**
  * The columns the tab offers, in the order it draws them: the family's lead metrics,
- * the three overall scores, then the family's other quality metrics. A derived metric
+ * the three overall scores, the cost, then the family's other quality metrics. A derived metric
  * (STIX Bundle F1) is offered when the catalogue holds both its parts.
  */
 export function activityColumns(
@@ -71,6 +74,7 @@ export function activityColumns(
   return [
     ...leading,
     ...HEADLINE_COLUMNS.map((key) => ({ key, headline: true })),
+    { key: COST_COLUMN, headline: false },
     ...metrics.filter((m) => !lead.includes(m.key)),
   ];
 }
@@ -121,7 +125,7 @@ export function shownColumns(columns: readonly ActivityColumn[], chosen: readonl
 export function metricKeysToFetch(chosen: readonly string[], family: string | null | undefined): string[] {
   const keys = new Set<string>();
   for (const key of chosen) {
-    if (isHeadlineColumn(key)) continue;
+    if (isHeadlineColumn(key) || key === COST_COLUMN) continue;
     const derived = derivedMetrics(family).find((d) => d.key === key);
     for (const part of derived ? derived.parts : [key]) keys.add(part);
   }
@@ -143,4 +147,14 @@ export function runMetricValue(
   if (parts.some((counts) => !counts)) return null;
   const value = pooled(parts as Counts[]);
   return value === null ? null : Math.round(value * 100) / 100;
+}
+
+/**
+ * A run's cost as the tab shows it, or `null` when none of its counted entries has a
+ * recorded one. `partial` when only some of them have: the total then adds up those.
+ */
+export function runCost(run: Pick<EvaluationRun, "llm_cost">): { total: number; priced: number; entries: number; partial: boolean } | null {
+  const cost = run.llm_cost;
+  if (!cost || cost.total === null) return null;
+  return { total: cost.total, priced: cost.priced_entries, entries: cost.entries, partial: cost.priced_entries < cost.entries };
 }

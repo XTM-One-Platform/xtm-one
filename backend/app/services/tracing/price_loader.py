@@ -15,15 +15,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-import httpx
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,16 +31,6 @@ from app.core.config import settings
 from app.models.llm_model_price import LLMModelPrice
 
 MODEL_PRICES_PATH = Path(__file__).resolve().parents[2] / "data" / "model_prices.json"
-LITELLM_MODEL_PRICES_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "agents"
-    / "seed_data"
-    / "model_prices_and_context_window.json"
-)
-DEFAULT_LITELLM_MODEL_PRICES_URL = (
-    "https://raw.githubusercontent.com/BerriAI/litellm/"
-    "litellm_internal_staging/model_prices_and_context_window.json"
-)
 _ONE_MILLION = Decimal("1000000")
 
 
@@ -89,27 +78,17 @@ def _coerce_path(path_value: str | None, *, default: Path) -> Path:
 
 
 def resolve_model_prices_source_path() -> Path:
-    """Resolve the active source path for model price synchronization."""
+    """Resolve the active source path for model price synchronization.
+
+    LiteLLM's model map is not a file here: it is read from GitHub
+    (:func:`sync_model_catalog_prices`, ``app.llm.model_catalog``).
+    """
     if settings.model_prices_source_path.strip():
         return _coerce_path(
             settings.model_prices_source_path,
             default=MODEL_PRICES_PATH,
         )
-
-    if settings.model_prices_git_sync_enabled:
-        git_target = resolve_model_prices_git_target_path()
-        if git_target.exists():
-            return git_target
-
     return MODEL_PRICES_PATH
-
-
-def resolve_model_prices_git_target_path() -> Path:
-    """Resolve the on-disk target file for periodic git-backed pulls."""
-    return _coerce_path(
-        settings.model_prices_git_sync_target_path,
-        default=LITELLM_MODEL_PRICES_PATH,
-    )
 
 
 def _to_non_negative_decimal(value: Any) -> Decimal | None:
@@ -249,52 +228,36 @@ def parse_model_prices_payload(raw: Any) -> ModelPricesPayload:
     return _parse_model_prices_payload(raw)
 
 
-async def pull_model_prices_git_source(
-    *,
-    url: str | None = None,
-    target_path: Path | None = None,
-    timeout_secs: int | None = None,
-) -> tuple[bool, ModelPricesPayload]:
-    """Pull and validate the git-backed model-prices source file.
+@dataclass(frozen=True, slots=True)
+class CatalogPriceSync:
+    """One read of the model catalog's GitHub file and the prices synced from it."""
 
-    Returns ``(updated, parsed_payload)`` where ``updated`` indicates whether
-    the local target file content changed.
+    fetched_from: str
+    model_count: int
+    changed: bool
+    synced_count: int
+    skipped_custom_count: int
+
+
+async def sync_model_catalog_prices(db: AsyncSession, *, url: str | None = None) -> CatalogPriceSync:
+    """Read the model catalog's GitHub file, store it, and sync its prices into ``llm_model_prices``.
+
+    *url* given: read that file and, once read, make it the catalog's source
+    (``app.llm.model_catalog.pull_model_catalog``). Raises
+    ``ModelCatalogSourceError`` when the file cannot be read; nothing is
+    synced then.
     """
-    source_url = (url or settings.model_prices_git_sync_url or "").strip()
-    if not source_url:
-        source_url = DEFAULT_LITELLM_MODEL_PRICES_URL
+    from app.llm.model_catalog import pull_model_catalog
 
-    target = target_path or resolve_model_prices_git_target_path()
-    timeout = timeout_secs or settings.model_prices_git_sync_timeout_secs
-
-    async with httpx.AsyncClient(
-        timeout=max(5, int(timeout)),
-        follow_redirects=True,
-    ) as client:
-        response = await client.get(source_url, headers={"Accept": "application/json"})
-        response.raise_for_status()
-
-    raw_payload = response.json()
-    parsed_payload = _parse_model_prices_payload(raw_payload)
-
-    body_text = response.text
-    if not body_text.endswith("\n"):
-        body_text += "\n"
-    body_bytes = body_text.encode("utf-8")
-    incoming_hash = hashlib.sha256(body_bytes).hexdigest()
-
-    existing_hash = None
-    if target.exists():
-        existing_hash = hashlib.sha256(target.read_bytes()).hexdigest()
-
-    updated = incoming_hash != existing_hash
-    if updated:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temp_target = target.with_suffix(f"{target.suffix}.tmp")
-        temp_target.write_bytes(body_bytes)
-        temp_target.replace(target)
-
-    return updated, parsed_payload
+    pull = await pull_model_catalog(url)
+    synced_count, skipped_custom_count = await sync_model_prices(db, payload=_parse_model_prices_payload(pull.raw))
+    return CatalogPriceSync(
+        fetched_from=pull.fetched_from,
+        model_count=pull.model_count,
+        changed=pull.changed,
+        synced_count=synced_count,
+        skipped_custom_count=skipped_custom_count,
+    )
 
 
 async def _load_existing_prices(db: AsyncSession) -> list[LLMModelPrice]:

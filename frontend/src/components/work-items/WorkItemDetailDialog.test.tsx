@@ -598,6 +598,21 @@ describe("the work item detail", () => {
         expect(within(card).getByTestId("work-item-case-sla").textContent).toBe("10 h left");
       });
 
+      it("shows an unproven case's SLA as an indicative date, never a countdown (#4312, UX r1 B1)", () => {
+        const due = new Date(Date.now() + 10 * 3_600_000 + 30 * 60_000).toISOString();
+        openDialog(
+          waiting({
+            correlation_key: `ctem:remediation:${CASE_ID}`,
+            ctem_case: { ...kase, state: "new", priority: "critical", severity: "P1", sla_due_at: due, sla_provisional: true },
+            ask,
+          }),
+          { answer: true },
+        );
+        const card = screen.getByTestId("work-item-decision");
+        expect(within(card).queryByTestId("work-item-case-sla")).toBeNull();
+        expect(within(card).getByTestId("work-item-case-sla-indicative").textContent).toMatch(/^Indicative SLA: /);
+      });
+
       it("shows the priority without a severity and no SLA once the case is closed (#2876)", () => {
         openDialog(
           waiting({
@@ -676,7 +691,9 @@ describe("the work item detail", () => {
       openDialog(waiting({ ask }), { answer: true }, onClose);
       const ask_agent = screen.getByTestId("work-item-ask-agent");
       expect(within(ask_agent).getByTestId("work-item-ask-freshness").textContent).toContain("Last activity");
-      expect(ask_agent.textContent).toContain("are sent to Notion Agent");
+      // A decision with options (#4111): the line points at the card, Re-check still goes to the agent.
+      expect(ask_agent.textContent).toContain("pick an option on the card");
+      expect(ask_agent.textContent).toContain("Re-check is sent to Notion Agent");
       fireEvent.click(within(ask_agent).getByTestId("work-item-ask-agent-explain"));
       const draft = sessionStorage.getItem("copilot:chat-input-draft:new") ?? "";
       expect(draft).toContain(item().id);
@@ -698,10 +715,17 @@ describe("the work item detail", () => {
       expect(sessionStorage.getItem("copilot:chat-input-draft:new")).toBeNull();
     });
 
+    it("It's solved is disabled on a decision with options: the person picks on the card (#4111)", () => {
+      openDialog(waiting({ ask }), { answer: true });
+      expect((screen.getByTestId("work-item-ask-agent-solved") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.queryByTestId("work-item-ask-solved-form")).toBeNull();
+    });
+
     it("It's solved takes an optional line, then sends it with the action (#774)", async () => {
       askMutation.mutateAsync.mockClear();
       const onClose = vi.fn();
-      openDialog(waiting({ ask }), { answer: true }, onClose);
+      // An ask with no options: It's solved stays a free-text action (#4111 refuses it on a decision only).
+      openDialog(waiting({ ask: { question: "Is the key rotated?" } }), { answer: true }, onClose);
       fireEvent.click(screen.getByTestId("work-item-ask-agent-solved"));
       expect(askMutation.mutateAsync).not.toHaveBeenCalled();
       const form = screen.getByTestId("work-item-ask-solved-form");

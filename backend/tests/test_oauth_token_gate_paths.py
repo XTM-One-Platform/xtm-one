@@ -441,6 +441,7 @@ async def _run_integration_node(monkeypatch, integration, *, present=True):
         user=SimpleNamespace(id=COLLEAGUE_ID, is_admin=False),
         run=SimpleNamespace(flow_id=uuid.uuid4()),
         _renderer=None,
+        state={},
     )
     result = await FlowWalker._exec_integration(
         walker, {"integration_id": str(integration.id), "operation": "slack_post"}

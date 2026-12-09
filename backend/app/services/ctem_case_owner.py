@@ -39,9 +39,13 @@ assets)``, ``fallback: CTEM decider (administrator)``) is the ``reason`` of the
 
 The owner is set at the opening by this code, never by the loop agent. The case
 sweep re-routes the open cases whose owner the system set before this routing
-(:func:`route_open_cases`): batched and capped, one ``owner`` event per case,
-no platform event and no notification, so no agent run per case. A case a person
-gave an owner to, or cleared, is never touched again.
+(:func:`route_open_cases`): batched and capped, no platform event and no
+notification, so no agent run per case. An ``owner`` event is written only when
+the owner or the owning team changes; ``ctem_cases.owner_routed`` (the routing
+mark, :func:`routed_mark`) keeps a routed case out of the next pass, and a case
+routed to a fallback is routed again only when its organization's owner texts
+changed (:func:`owner_fingerprint`), never on a sync that rewrote the same
+owners. A case a person gave an owner to, or cleared, is never touched again.
 
 :func:`pick_route` and :func:`pick_decider` are pure (testable); the reads go
 through one savepoint and never fail a case opening or a sweep.
@@ -49,6 +53,7 @@ through one savepoint and never fail a case opening or a sweep.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -75,8 +80,10 @@ FROM_PRIMARY = "primary asset"
 FROM_DEFAULT = "fallback: instance default owner"
 FROM_DECIDER = "fallback: CTEM decider"
 FROM_KEPT = "fallback: kept, no owner found"
-#: The routing version the ``owner`` event's evidence carries: a case routed by it is not re-routed.
+#: The routing version the ``owner`` event's evidence and the case's routing mark carry.
 ROUTE_VERSION = 3  # 3: a platform group owner text routes to that team (#2577)
+#: The routing mark of a case routed to an asset group or primary asset owner: never routed again by this version.
+ROUTED = f"v{ROUTE_VERSION}"
 #: Most open cases one sweep re-routes (#2560); the rest wait for the next sweep.
 ROUTE_BATCH = 100
 
@@ -551,42 +558,96 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
     return {"owner_reason": None, "owner_basis": None, "owner_contributors": []}
 
 
+def routed_mark(route: Route, fingerprint: str) -> str:
+    """The routing mark a case keeps after *route* (pure): :data:`ROUTED`, or with the owner texts' *fingerprint*.
+
+    A case routed to an asset group or primary asset owner is settled for this
+    routing version; one routed to a fallback (or kept) carries the fingerprint
+    of its organization's owner texts, so only a change of those texts routes it
+    again.
+    """
+    return ROUTED if not route.fallback else f"{ROUTED}:{fingerprint}"
+
+
+def fingerprint_of(group_owners: Iterable[tuple[object, object]], profile_owners: Mapping[str, str]) -> str:
+    """A short digest of the owner texts an organization types (pure): asset group owners, primary asset owners.
+
+    The instance default owner counts too. The order of the rows and their
+    spacing or case never matter: a sync that rewrites the same owners keeps it.
+    """
+    groups = sorted({(_key(name), _key(owner)) for name, owner in group_owners if _key(owner)})
+    primaries = sorted((_key(name), _key(owner)) for name, owner in profile_owners.items() if _key(owner))
+    text = json.dumps([groups, primaries, default_owner_email()], separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+async def owner_fingerprint(db: AsyncSession, organization_id: uuid.UUID | None) -> str | None:
+    """The :func:`fingerprint_of` of *organization_id*'s owner texts, ``None`` when they cannot be read."""
+    from app.models.organization_asset_record import OrganizationAssetGroup
+
+    group = OrganizationAssetGroup
+    try:
+        async with db.begin_nested():
+            rows = (
+                await db.execute(
+                    select(group.name, group.fields["owner"].astext).where(
+                        group.organization_id == organization_id, group.fields["owner"].astext.is_not(None)
+                    )
+                )
+            ).all()
+            profile = await primary_asset_owners(db, organization_id)
+    except Exception:
+        logger.info("CTEM owner texts unavailable", exc_info=True)
+        return None
+    return fingerprint_of(((name, owner) for name, owner in rows), profile)
+
+
 async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system", limit: int = ROUTE_BATCH) -> int:
-    """Route each open case the system owns (or nobody owns) that this routing did not route yet; how many.
+    """Route each open case the system owns (or nobody owns) whose routing mark is stale; how many owners changed.
 
     The caller commits. A case where a person ever set or cleared the owner (an
-    ``owner`` event by another actor than *actor*) is left as it is. One
-    ``owner`` event per case routed, with this routing version as evidence, keeps
-    it out of the next pass; an unchanged owner is still recorded with its reason.
-    A case routed to a fallback (no group or primary asset owner then) is routed
-    again once an asset group or the organization profile changed after it, so
-    the owners filled later reach the open cases. No platform event, no
-    notification, no agent run: at most *limit* cases.
+    ``owner`` event by another actor than *actor*) is left as it is. Every case
+    routed gets its routing mark (:func:`routed_mark`), which keeps it out of
+    the next pass; an ``owner`` event is written only when the owner or the
+    owning team changes, never for a routing that lands on the same owner. A
+    case routed to a fallback is routed again once its organization's owner
+    texts changed (:func:`owner_fingerprint`), so the owners filled later reach
+    the open cases, and a sync that rewrote the same owners routes nothing. No
+    platform event, no notification, no agent run: at most *limit* cases.
     """
-    from sqlalchemy import exists, or_
+    from sqlalchemy import and_, exists, or_
 
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
     from app.models.ctem_signal import CtemSignal
 
     event = CtemCaseEvent
-    changed_at = await _owners_changed_at(db)
     by_person = exists().where(event.case_id == CtemCase.id, event.kind == "owner", event.actor != actor)
-    settled: Any = ~event.evidence.like('%"fallback": true%')
-    if changed_at is not None:
-        settled = or_(settled, event.at >= changed_at)
-    routed = exists().where(
-        event.case_id == CtemCase.id,
-        event.kind == "owner",
-        event.evidence.like(f'%"route": {ROUTE_VERSION}%'),
-        settled,
+    open_cases = (CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), ~by_person)
+    marks = await _fallback_marks(db, open_cases)
+    # A case routed before the mark existed (an owner event of this version to a group or primary asset owner).
+    legacy = and_(
+        CtemCase.owner_routed.is_(None),
+        exists().where(
+            event.case_id == CtemCase.id,
+            event.kind == "owner",
+            event.evidence.like(f'%"route": {ROUTE_VERSION}%'),
+            event.evidence.like('%"fallback": false%'),
+        ),
+    )
+    # An organization whose owner texts cannot be read keeps its fallback cases as they are.
+    unread = CtemCase.organization_id.not_in(list(marks)) if marks else CtemCase.organization_id.is_not(None)
+    # Never NULL: a NULL comparison would make the negation NULL and hide a case never routed.
+    mark_of = func.coalesce(CtemCase.owner_routed, "")
+    settled = or_(
+        mark_of == ROUTED,
+        legacy,
+        and_(mark_of.like(f"{ROUTED}:%"), unread),
+        *(and_(CtemCase.organization_id == org, mark_of == mark) for org, mark in marks.items()),
     )
     cases = (
         (
             await db.execute(
-                select(CtemCase)
-                .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False), ~by_person, ~routed)
-                .order_by(CtemCase.created_at.asc())
-                .limit(limit)
+                select(CtemCase).where(*open_cases, ~settled).order_by(CtemCase.created_at.asc()).limit(limit)
             )
         )
         .scalars()
@@ -619,32 +680,32 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
         route = await route_case(
             db, org, names, list(dict.fromkeys(primaries)), profile_owners=owners_by_org[org], decider=decider
         )
-        if route.owner is None and case.owner_user_id is None:
-            continue
-        if route.owner is None:  # nobody to route to: the current owner stays, recorded as such.
+        if route.owner is None:  # nobody to route to: the current owner stays (none included).
             route = Route(case.owner_user_id, FROM_KEPT)
+        mark = marks.get(org)
+        case.owner_routed = routed_mark(route, mark.split(":", 1)[1]) if mark else routed_mark(route, "unread")
+        team = getattr(case, "owner_group_id", None) if route.reason == FROM_KEPT else route.team_id
+        if route.owner == case.owner_user_id and team == getattr(case, "owner_group_id", None):
+            continue  # the same owner and team: nothing changed, nothing recorded.
         db.add(owner_event(case.id, route, now=now, actor=actor, previous=case.owner_user_id))
         case.owner_user_id = route.owner
-        if route.reason != FROM_KEPT:
-            case.owner_group_id = route.team_id
+        case.owner_group_id = team
         count += 1
     return count
 
 
-async def _owners_changed_at(db: AsyncSession) -> Any:
-    """When an asset group or the organization profile last changed (where owners are typed), ``None`` unread."""
-    from app.models.organization_asset_record import OrganizationAssetGroup
-    from app.models.organization_context import OrganizationContextVersion
+async def _fallback_marks(db: AsyncSession, open_cases: Sequence[Any]) -> dict[Any, str]:
+    """Organization id -> the routing mark its fallback cases carry when settled, for the organizations of the
+    open cases *open_cases* selects; an organization whose owner texts cannot be read is left out."""
+    from app.models.ctem_case import CtemCase
 
-    try:
-        async with db.begin_nested():
-            groups = await db.scalar(select(func.max(OrganizationAssetGroup.updated_at)))
-            profile = await db.scalar(select(func.max(OrganizationContextVersion.created_at)))
-    except Exception:
-        logger.info("CTEM owner sources change time unavailable", exc_info=True)
-        return None
-    known = [t for t in (groups, profile) if t is not None]
-    return max(known) if known else None
+    orgs = (await db.execute(select(CtemCase.organization_id).where(*open_cases).distinct())).scalars().all()
+    marks: dict[Any, str] = {}
+    for org in orgs:
+        fingerprint = await owner_fingerprint(db, org)
+        if fingerprint is not None:
+            marks[org] = f"{ROUTED}:{fingerprint}"
+    return marks
 
 
 async def backfill_owners(db: AsyncSession, *, now: Any, actor: str = "system") -> int:

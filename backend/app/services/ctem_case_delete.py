@@ -81,6 +81,10 @@ COVERAGE_DISABLED = "auto enrichment turned off: the validation module builds no
 COVERAGE_WOULD_DISABLE = "would turn auto enrichment off; nothing was called"
 #: How long one coverage write may take before the delete goes on without it (#2397).
 COVERAGE_TIMEOUT = 15
+#: How many levels of ``blocked_on`` a case's work follows (#4202): an advisory on a gate release on a gate item is 2.
+WAITING_DEPTH = 3
+#: Most blocker ids one ``blocked_on`` read names (#4202).
+WAITING_BATCH = 200
 
 
 def origin(events: Iterable[Any]) -> str:
@@ -224,19 +228,125 @@ def _belongs_to(column: Any, payload: Any, case: Any, *, text_column: Any = None
     return or_(*clauses)
 
 
-async def _open_items(db: AsyncSession, case: Any) -> list[Any]:
+async def _open_items(db: AsyncSession, case: Any, *, lock: bool = False) -> list[Any]:
+    """The open work items of *case*; *lock*: read under ``FOR UPDATE``, fresh from the committed rows (#3560).
+
+    The cleanup of an earlier close decides on each item's filing time: a requeue committed
+    after the sweep first read the item must be seen, never a stale copy the session holds.
+    """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
-    return list(
-        (
-            await db.execute(
-                select(WorkItem).where(
-                    _belongs_to(WorkItem.correlation_key, WorkItem.payload, case, text_column=WorkItem.description),
-                    WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
-                )
-            )
-        ).scalars()
+    query = select(WorkItem).where(
+        _belongs_to(WorkItem.correlation_key, WorkItem.payload, case, text_column=WorkItem.description),
+        WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
     )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    own = list((await db.execute(query)).scalars())
+    return own + await _waiting_items(db, own, lock=lock)
+
+
+async def _waiting_on(db: AsyncSession, blocker_ids: list[str], *, lock: bool = False) -> list[Any]:
+    """The open work items whose ``blocked_on`` names one of *blocker_ids* (#4202)."""
+    from sqlalchemy import cast
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    from app.core.json_sql import when_json_parseable
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    found: list[Any] = []
+    for start in range(0, len(blocker_ids), WAITING_BATCH):
+        chunk = blocker_ids[start : start + WAITING_BATCH]
+        query = select(WorkItem).where(
+            WorkItem.blocked_on.is_not(None),
+            or_(
+                *(
+                    when_json_parseable(WorkItem.blocked_on, cast(WorkItem.blocked_on, JSONB).contains([blocker]))
+                    for blocker in chunk
+                )
+            ),
+            WorkItem.status.notin_(WORK_ITEM_TERMINAL_STATUSES),
+        )
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        found.extend((await db.execute(query)).scalars())
+    return found
+
+
+def _only_waits_on(row: Any, ids: set[str]) -> bool:
+    """Whether every id in *row*'s ``blocked_on`` is one of *ids* (#4202)."""
+    blockers = {str(b) for b in getattr(row, "blocked_on", None) or [] if b}
+    return bool(blockers) and blockers <= ids
+
+
+async def _waiting_items(db: AsyncSession, items: list[Any], *, lock: bool = False) -> list[Any]:
+    """The open items that wait on *items* through ``blocked_on``, up to :data:`WAITING_DEPTH` levels (#4202).
+
+    An item keyed on another object (a fleet health ``past_due`` card keyed on the case's loop
+    item, a gate-release item keyed on the gate) names no case, yet it exists only for the
+    case's own item it waits on. A case's work is its own items and the items that wait on
+    them: cancelled together, the waiting item is never reopened by the ``blocked_on``
+    release of a blocker the close cancelled. An item that waits on another case's item,
+    or on any item outside the case's work besides one of the case's, is never reached:
+    it still waits on something alive and its own release decides.
+    """
+    seen = {str(i.id) for i in items}
+    frontier = sorted(seen)
+    found: list[Any] = []
+    for _ in range(WAITING_DEPTH):
+        if not frontier:
+            break
+        level = [row for row in await _waiting_on(db, frontier, lock=lock) if str(row.id) not in seen]
+        level = [row for row in {str(row.id): row for row in level}.values() if _only_waits_on(row, seen)]
+        seen.update(str(row.id) for row in level)
+        found.extend(level)
+        frontier = [str(row.id) for row in level]
+    return found
+
+
+def filed_at(created: Any, payload: Any) -> datetime | None:
+    """When a row was last filed: its creation, or the later requeue its payload stamps (#3560).
+
+    An item put back in the queue on a closed case is new work from that moment, so a
+    cleanup bounded by the close leaves it alone. ``None`` when no time is known.
+    """
+    from app.services.work_item import REQUEUED_AT_FIELD
+
+    times: list[datetime] = []
+    if isinstance(created, datetime):
+        times.append(created if created.tzinfo is not None else created.replace(tzinfo=UTC))
+    stamp = payload.get(REQUEUED_AT_FIELD) if isinstance(payload, dict) else None
+    if isinstance(stamp, str):
+        try:
+            requeued = datetime.fromisoformat(stamp)
+        except ValueError:
+            requeued = None
+        if requeued is not None:
+            times.append(requeued if requeued.tzinfo is not None else requeued.replace(tzinfo=UTC))
+    return max(times) if times else None
+
+
+def _filed_by(row: Any, filed_before: datetime | None) -> bool:
+    """Whether *row* was filed (created or requeued) at or before *filed_before* (always, with no bound or no time)."""
+    filed = filed_at(getattr(row, "created_at", None), getattr(row, "payload", None))
+    if filed_before is None or filed is None:
+        return True
+    bound = filed_before if filed_before.tzinfo is not None else filed_before.replace(tzinfo=UTC)
+    return filed <= bound
+
+
+async def _flow_held_ids(db: AsyncSession, items: list[Any]) -> set[str]:
+    """The ids of the held *items* no run is named on that an active flow run works on (#3560)."""
+    from app.models.flow_run import FLOW_RUN_ACTIVE_STATUSES, FlowRun
+
+    ids = [str(i.id) for i in items if i.status in ("claimed", "in_progress") and i.claimed_by_run_id is None]
+    if not ids:
+        return set()
+    work_item_id = FlowRun.trigger_context["work_item_id"].astext
+    rows = await db.execute(
+        select(work_item_id).where(FlowRun.status.in_(FLOW_RUN_ACTIVE_STATUSES), work_item_id.in_(ids))
+    )
+    return {str(row[0]) for row in rows.all()}
 
 
 async def _armed_timers(db: AsyncSession, case: Any) -> list[Any]:
@@ -272,6 +382,24 @@ async def _record_decisions(db: AsyncSession, items: list[Any]) -> None:
         )
 
 
+async def _cancel_past_due_cards(db: AsyncSession, items: list[Any], result: str, *, now: datetime) -> list[Any]:
+    """Cancel the open fleet health ``past_due`` cards about the cancelled *items* (#4383); their ids.
+
+    A card filed as a plain decision (no ``blocked_on``) is not reached by the
+    :func:`_waiting_items` walk, and this bulk write never goes through the work item
+    service that supersedes the cards of an item it ends. Same session, same result as
+    the items; a card in hand (answered, or claimed by a run) is left to its run; the
+    cards' status events are raised once the caller commits.
+    """
+    if not items:
+        return []
+    from app.services.fleet_health_cards import cancel_past_due_cards_about, publish_after_commit
+
+    previous = await cancel_past_due_cards_about(db, [i.id for i in items], result, now=now, skip=[i.id for i in items])
+    publish_after_commit(db, previous)
+    return list(previous)
+
+
 async def cancel_case_work(
     db: AsyncSession,
     case: Any,
@@ -281,8 +409,15 @@ async def cancel_case_work(
     now: datetime,
     keep_held: bool = False,
     count_decision: bool = False,
+    filed_before: datetime | None = None,
 ) -> tuple[list[Any], list[Any]]:
     """Cancel the open work items and armed timers of *case*; answers ``(items, timers)`` cancelled (#2494).
+
+    The case's work items are those :func:`_belongs_to` names and the open items that wait on
+    them through ``blocked_on`` (:func:`_waiting_items`, #4202): a past-due advisory on the
+    case's loop item, a gate-release item on its gate. The fleet health ``past_due`` cards
+    about any item it cancels end too, with the same result, whether or not they wait on it
+    (:func:`_cancel_past_due_cards`, #4383); a card in hand stays with its run.
 
     The one write of the three paths that end a case: a delete, a resolve on a retired
     asset and a person's (or an agent's) move into a closed state. Every item is
@@ -293,21 +428,33 @@ async def cancel_case_work(
     that waited on a grouped decision leaves that group's card, and a group left with
     no live case is closed (#2816). *count_decision* (a close, never a delete): the
     case's ``<key>:case:<id>`` loop item it cancelled writes its ROI record, so a case
-    taken to a decision counts even when its item ends cancelled (#3251).
+    taken to a decision counts even when its item ends cancelled (#3251). *keep_held* also
+    leaves an item an active flow run holds (its work-item trigger claims it with no run
+    named on the item, #3560). *filed_before* (the cleanup of an earlier close, #3560): an
+    item or a timer created after it is new work and stays.
     """
     from app.models.platform_timer import TIMER_CANCELLED
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD, prune_groups
 
+    # The cleanup of an earlier close (bounded) reads the rows locked and fresh: a requeue it races is seen.
+    open_items = await (_open_items(db, case, lock=True) if filed_before is not None else _open_items(db, case))
+    candidates = [i for i in open_items if _filed_by(i, filed_before)]
+    flow_held = await _flow_held_ids(db, candidates) if keep_held else set()
     items = [
         i
-        for i in await _open_items(db, case)
-        if not (keep_held and i.status in ("claimed", "in_progress") and i.claimed_by_run_id is not None)
+        for i in candidates
+        if not (
+            keep_held
+            and i.status in ("claimed", "in_progress")
+            and (i.claimed_by_run_id is not None or str(i.id) in flow_held)
+        )
     ]
     for item in items:
         item.status = "cancelled"
         item.needs_human = False
         item.completed_at = now
         item.result = item_result.strip()
+    await _cancel_past_due_cards(db, items, item_result.strip(), now=now)
     if count_decision:
         await _record_decisions(db, items)
     groups = [
@@ -318,7 +465,7 @@ async def cancel_case_work(
     ]
     if groups:
         await prune_groups(db, groups, now=now)
-    timers = await _armed_timers(db, case)
+    timers = [t for t in await _armed_timers(db, case) if _filed_by(t, filed_before)]
     for timer in timers:
         timer.state = TIMER_CANCELLED
         timer.outcome = timer_outcome

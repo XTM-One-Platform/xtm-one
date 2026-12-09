@@ -44,6 +44,13 @@ class User(Base):
     password_changed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Set when an account that signs in only through an identity provider is
+    # given a password, which only an unlicensed platform allows
+    # (``core/sso_helpers.py``): once licensed again, that password is refused
+    # and the account signs in through its provider only, as before.
+    password_set_unlicensed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     title: Mapped[str | None] = mapped_column(
         String(255), nullable=True

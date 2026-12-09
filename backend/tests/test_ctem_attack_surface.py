@@ -588,24 +588,115 @@ def test_observations_of_several_providers_merge_per_host() -> None:
     assert new_port and new_port[0].evidence["providers"] == ["shodan", "gti"]
 
 
+class _OkReader:
+    provider = "shodan"
+
+    async def observe(self, domains: list[str], ranges: list[str]) -> list[surface.Observation]:
+        return [_obs("shop.corp.example", "203.0.113.10", 443)]
+
+
+class _RefusedReader:
+    def __init__(self, provider: str = "censys") -> None:
+        self.provider = provider
+
+    async def observe(self, domains: list[str], ranges: list[str]) -> list[surface.Observation]:
+        raise surface.SurfaceCredentialError(f"{self.provider} authentication failed - the token may be expired")
+
+
 @pytest.mark.asyncio
-async def test_a_merged_reader_fails_the_pass_when_one_provider_fails() -> None:
-    class _Ok:
-        provider = "shodan"
+async def test_a_merged_reader_runs_on_the_healthy_provider_when_one_refuses_its_credential() -> None:
+    """#4180: one provider refusing its credential no longer skips the whole pass."""
+    reader = surface.MergedSurfaceReader([_OkReader(), _RefusedReader()])
+    assert reader.provider == "shodan+censys"
+    observed = await reader.observe(["corp.example"], [])
+    assert [o.host for o in observed] == ["shop.corp.example"]
+    assert surface.failed_providers(reader.coverage) == {
+        "censys": "censys authentication failed - the token may be expired"
+    }
+    assert surface.read_statuses(reader.coverage) == {"censys|*": "failed"}
+    assert surface.unread_scopes(reader.coverage) == []
+    [entry] = [c.as_dict() for c in reader.coverage]
+    assert entry["kind"] == "credential" and entry["failed"] is True
 
-        async def observe(self, domains: list[str], ranges: list[str]) -> list[surface.Observation]:
-            return [_obs("shop.corp.example", "203.0.113.10", 443)]
 
+@pytest.mark.asyncio
+async def test_a_merged_reader_fails_only_when_every_provider_fails() -> None:
     class _Down:
         provider = "gti"
 
         async def observe(self, domains: list[str], ranges: list[str]) -> list[surface.Observation]:
             raise surface.SurfaceReadError("Google Threat Intelligence answered 503")
 
-    reader = surface.MergedSurfaceReader([_Ok(), _Down()])
-    assert reader.provider == "shodan+gti"
-    with pytest.raises(surface.SurfaceReadError):
+    reader = surface.MergedSurfaceReader([_RefusedReader(), _Down()])
+    with pytest.raises(surface.SurfaceCredentialError):
         await reader.observe(["corp.example"], [])
+    assert surface.failed_providers(reader.coverage).keys() == {"censys", "gti"}
+
+
+def test_a_host_the_unread_provider_saw_is_not_aged_into_unseen() -> None:
+    """#4180: path 6 stays quiet on a baseline host a provider that could not be read may still see."""
+    censys_only = replace(_base("vpn.corp.example", 443, days_ago=30), providers=("censys",))
+    both = replace(_base("mail.corp.example", 25, days_ago=30), providers=("shodan", "censys"))
+    shodan_only = replace(_base("old.corp.example", 80, days_ago=30), providers=("shodan",))
+    unstated = _base("legacy.corp.example", 22, days_ago=30)
+    baseline = {b.host: b for b in (censys_only, both, shodan_only, unstated)}
+    found = surface.diff(_profile(), [], baseline, now=NOW, provider="shodan+censys", unread_providers=["censys"])
+    assert {f.host for f in found if f.detail == "unseen"} == {"old.corp.example"}
+    quiet = surface.diff(_profile(), [], baseline, now=NOW, provider="shodan+censys")
+    assert {f.host for f in quiet if f.detail == "unseen"} == set(baseline)
+
+
+def test_a_stored_host_names_the_providers_that_saw_it_not_the_merged_reader() -> None:
+    """#4180: ``source_provider`` holds the providers that returned the host, so path 6 stays quiet only
+    on the hosts the failed provider may see."""
+    censys_only = surface.Observation(host="vpn.corp.example", providers=["censys"])
+    both = surface.Observation(host="mail.corp.example", providers=["shodan", "censys"])
+    single = surface.Observation(host="shop.corp.example")
+    assert surface._host_providers(censys_only, "shodan+censys") == "censys"
+    assert surface._host_providers(both, "shodan+censys") == "shodan+censys"
+    assert surface._host_providers(single, "shodan") == "shodan"
+
+
+@pytest.mark.asyncio
+async def test_the_due_pass_completes_and_names_the_provider_that_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4180: the scheduled pass commits with the healthy provider and reports the refused one."""
+    reader = surface.MergedSurfaceReader([_OkReader(), _RefusedReader()])
+    seen: dict[str, Any] = {}
+
+    async def _reader_for(_db: Any, _profile: Any) -> Any:
+        return reader
+
+    async def _run_pass(_db: Any, *, organization_id: Any, profile: Any, reader: Any) -> dict[str, Any]:
+        observed = await reader.observe(["corp.example"], [])
+        seen["observed"] = [o.host for o in observed]
+        down = surface.failed_providers(surface.reader_coverage(reader))
+        return {"counts": {"observed": len(observed), "failed_providers": down}, "pending": None}
+
+    class _Db:
+        committed = rolled_back = False
+
+        async def commit(self) -> None:
+            self.committed = True
+
+        async def rollback(self) -> None:
+            self.rolled_back = True
+
+    async def _nothing(*_a: Any, **_k: Any) -> Any:
+        return 0
+
+    from app.services import ctem_case_loop
+
+    monkeypatch.setattr(surface, "reader_for", _reader_for)
+    monkeypatch.setattr(surface, "run_pass", _run_pass)
+    monkeypatch.setattr(surface, "_clear_failures", _nothing)
+    monkeypatch.setattr(surface, "back_off_pass_slot", _nothing)
+    monkeypatch.setattr(ctem_case_loop, "publish_pending", _nothing)
+    db = _Db()
+    counts = await surface._run_due_pass(db, object(), _profile())  # type: ignore[arg-type]
+    assert "skipped" not in counts
+    assert db.committed and not db.rolled_back
+    assert seen["observed"] == ["shop.corp.example"]
+    assert list(counts["failed_providers"]) == ["censys"]
 
 
 def test_the_declared_integrations_are_read_once_each() -> None:
@@ -922,7 +1013,13 @@ async def test_a_pass_with_one_domain_404_commits_and_raises_the_new_hosts_of_th
         return None
 
     known = SimpleNamespace(
-        host="shop.corp.example", ports=[], last_seen_at=NOW, signalled=[], ip="203.0.113.10", dns_target=""
+        host="shop.corp.example",
+        ports=[],
+        last_seen_at=NOW,
+        signalled=[],
+        ip="203.0.113.10",
+        dns_target="",
+        source_provider="shodan",
     )
 
     async def _baseline(db: Any, organization_id: Any) -> dict[str, Any]:

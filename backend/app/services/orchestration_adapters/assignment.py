@@ -438,6 +438,7 @@ class AssignmentAdapter(OrchestrationAdapter):
 
         from app.services.orchestration_adapters.sub_agent import (
             _end_hand_back,
+            _give_hand_back_gap_back,
             _give_stop_gap_back,
             _raise_attempt_bound,
             _stop_gap_since,
@@ -457,9 +458,12 @@ class AssignmentAdapter(OrchestrationAdapter):
         await _raise_attempt_bound(ctx, execution)
         # A take-back on its worker's word costs the run the time from its
         # worker's last heartbeat to this claim: given back to its deadline,
-        # within one more budget (#3378). A hand-back's deferral already
-        # moved the deadline; a loss without a word is not credited.
+        # within one more budget (#3378). A hand-back costs it the time from
+        # its worker's stop signal to this claim (#4228); a loss without a
+        # word is not credited.
         stop_credit = await _give_stop_gap_back(ctx, execution, since=_stop_gap_since(execution))
+        if stop_credit[0] <= 0:
+            stop_credit = await _give_hand_back_gap_back(ctx, execution)
         # Handed back by a stopping worker (as a background task):
         # the deferral's record only carried the attempt and runnable
         # budget over to this claim. It is no AI hold, so it ends here, before
@@ -549,13 +553,16 @@ class AssignmentAdapter(OrchestrationAdapter):
             # per rollout and dead-lettered the run at its fourth. The resume
             # that follows is graceful, bounded by ``MAX_GRACEFUL_RESUMES``,
             # never by ``MAX_RESUMES``.
-            from app.services.orchestration_adapters.sub_agent import HANDED_BACK_STATE
+            from app.services.orchestration_adapters.sub_agent import HANDED_BACK_STATE, hand_back_stop_record
 
             return AdapterResult.defer(
                 assignment_run_resume.HANDED_BACK_ERROR,
                 delay_seconds=0.0,
                 adapter_state=HANDED_BACK_STATE,
                 place="head",
+                # When its worker was asked to stop and what its deadline left
+                # then: the claim that resumes it gives that time back (#4228).
+                payload_update=hand_back_stop_record(getattr(execution, "deadline_at", None)),
             )
         if outcome == RUN_DEFERRED:
             # Whether agentic AI may run could not be read: the run was
@@ -747,9 +754,10 @@ class AssignmentAdapter(OrchestrationAdapter):
             return
         if engine.expired_before_start(execution):
             # Its queue-wait bound passed before any worker started it: nothing
-            # ran, nothing was charged, no partner was started. Failed with its
-            # own cause and the wait it spent, and NO ``run.failed``: observers
-            # of that event must not add work to the queue that starved it.
+            # ran, nothing was charged, no partner was started. Ended with its
+            # own cause and the wait it spent. A schedule fire publishes no
+            # ``run.failed`` (its next fire runs instead); an event run is
+            # replayed once, else announced (#4347).
             await _fail_expired_before_start(ctx, run, execution)
             return
         run.status = "failed"
@@ -888,9 +896,17 @@ async def _fail_expired_before_start(
     ``skipped`` with ``stop_reason`` :data:`EXPIRED_NOT_STARTED_STOP_REASON`,
     the cause ``deadline_exceeded_before_start`` kept for the capacity
     accounting. The run record carries ``queue_wait_seconds`` and
-    ``started: false`` under ``trigger_context['queue']``. No ``run.failed`` is
-    published.
+    ``started: false`` under ``trigger_context['queue']``.
+
+    An event-triggered run carries an event nobody re-sends (#4347): it is
+    replayed once with a fresh queue bound (``requeued_after_expiry``), or,
+    when the assignment turns the replay off or the run is already a replay,
+    ``run.failed`` is published with ``expired_before_start`` true so a
+    fleet's listener can act. Any other run (a schedule fire, a manual run, a
+    work item, whose next fire or inbox pass runs it again) publishes nothing.
     """
+    from app.services import assignment_engine
+
     waited = engine.queue_wait_seconds(execution)
     run.status = "skipped"
     run.stop_reason = EXPIRED_NOT_STARTED_STOP_REASON
@@ -902,14 +918,20 @@ async def _fail_expired_before_start(
         "queue": {"queue_wait_seconds": waited, "started": False},
     }
     run.completed_at = datetime.now(UTC)
+    replayed_as = None
+    if assignment_engine.is_event_run(run):
+        replayed_as = await assignment_engine.requeue_after_expiry(ctx.db, run)
     await ctx.db.commit()
     logger.warning(
-        "Assignment run %s never started: its queue-wait bound passed after %s s; expired, not started (%s), "
-        "no run.failed",
+        "Assignment run %s never started: its queue-wait bound passed after %s s; expired, not started (%s)%s",
         run.id,
         waited,
         FailureCause.DEADLINE_EXCEEDED_BEFORE_START.value,
+        f", replayed as run {replayed_as}" if replayed_as else "",
     )
+    if replayed_as is None and assignment_engine.is_event_run(run):
+        # Its event is lost: said on run.failed (expired_before_start true), never silently.
+        await assignment_engine._publish_run_failed(run, run.error)  # never raises
 
 
 class AssignmentRunWakeSweepAdapter(OrchestrationAdapter):

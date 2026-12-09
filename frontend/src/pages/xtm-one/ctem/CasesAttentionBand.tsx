@@ -23,6 +23,9 @@ import { CasesBulkActions } from "./CasesBulkActions";
 import { CasePriorityChip } from "./cases-shared";
 import { CtemWidgetHeader } from "./CtemWidgetHeader";
 import { CaseAttentionWeightsDialog } from "./CaseAttentionWeightsDialog";
+import { formatCount } from "@/lib/number-format";
+import { GATE_LABEL } from "./case-gates";
+import { advisorySeverityText } from "./case-severity";
 import { slaCountdown, slaSentence } from "./case-loop";
 import { rankByAttention, type CaseAttention, type CaseAttentionReason, type CaseAttentionWeights, type CaseNextAction } from "./case-attention";
 
@@ -50,6 +53,18 @@ export function useAttentionWhy(now: number): (attention: CaseAttention) => stri
           : t_i18n("{count, plural, one {# KEV} other {# KEV}}", { count: r.count });
       case "primary_asset":
         return t_i18n("{count, plural, one {# primary asset touched} other {# primary assets touched}}", { count: r.count });
+      case "severity":
+        // The numeric score first; an advisory's word only when no CVSS is known (#4362).
+        if (r.cvss !== null)
+          // #4442: the version of the score when the case knows it, as the Max CVSS card names it.
+          return r.version
+            ? t_i18n("Max CVSS {score} (v{version})", { score: formatCount(intl.locale, r.cvss), version: r.version })
+            : t_i18n("Max CVSS {score}", { score: formatCount(intl.locale, r.cvss) });
+        return r.severity ? advisorySeverityText(r.severity, t_i18n) : null;
+      case "development_only":
+        return t_i18n("Development dependency only");
+      case "decision":
+        return r.gate ? t_i18n("Waiting for: {decision}", { decision: t_i18n(GATE_LABEL[r.gate] ?? "A decision") }) : t_i18n("Waiting for a decision");
       case "overdue":
         return t_i18n("Overdue");
       case "due_soon": {

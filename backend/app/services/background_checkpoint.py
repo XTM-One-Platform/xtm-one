@@ -133,6 +133,10 @@ _IO_TIMEOUT_SECONDS = 2.0
 #: completed in all its attempts, never reduced when the bounded checkpoint
 #: drops its oldest rounds.
 COMPLETED_CALLS_KEY = "completed_calls"
+#: Key of the checkpoint payload: the write contexts of the run's scope (the
+#: OpenCTI draft it works in, ``integrations.base.persisted_run_scope``), restored
+#: by the attempt that resumes it before it builds its tools (#4036).
+RUN_SCOPE_KEY = "run_scope"
 #: Key of a resume entry: the attempt it follows was taken back from a worker a rollout killed without a word
 #: (``orchestration_engine.killed_by_rollout``). Such an entry counts on the graceful total alone, never on the
 #: graceful streak (#12386).
@@ -214,6 +218,10 @@ class TaskCheckpoint(TurnCheckpoint):
         #: (:meth:`_worker_stopping`): a turn still inside a call or a wait when its worker goes is
         #: taken back by the engine with no hand-back, so no flushing close would keep them.
         self._unregister_stop: Any = None
+        #: The run's live scope (``scope_headers``): its write contexts (the OpenCTI
+        #: draft the run works in) are written with every snapshot, and the attempt
+        #: that resumes restores them before it builds its tools (#4036).
+        self.run_scope: dict[str, str] | None = None
         if self.user_id:
             from app.core.worker_shutdown import on_stop
 
@@ -267,17 +275,34 @@ class TaskCheckpoint(TurnCheckpoint):
             self._start_writer()
         await super().aclose(flush=flush)
 
-    async def _write(self, entries: list[dict]) -> None:
-        payload = json.dumps(
+    def persisted_scope(self) -> dict[str, str]:
+        """The write contexts of the run's scope kept with the snapshot (``integrations.base.persisted_run_scope``)."""
+        from app.integrations.base import persisted_run_scope
+
+        return persisted_run_scope(self.run_scope)
+
+    def _payload(self, entries: list[dict[str, Any]]) -> str:
+        """The stored snapshot of *entries*: the one payload every checkpoint writer stores (#4265).
+
+        A task's and an assignment run's checkpoints (``assignment_run_resume.RunCheckpoint``) are
+        written from here, so the write contexts of the run's scope (:data:`RUN_SCOPE_KEY`) are never
+        left out of one of them again.
+        """
+        return json.dumps(
             {
                 "turn_id": self.turn_id,
                 "place": list(self.place) if self.place is not None else None,
                 "updated_at": datetime.now(UTC).isoformat(),
+                # The task's progress across its attempts.
                 COMPLETED_CALLS_KEY: self.completed_calls(),
+                RUN_SCOPE_KEY: self.persisted_scope(),
                 "entries": entries,
             },
             default=str,
         )
+
+    async def _write(self, entries: list[dict[str, Any]]) -> None:
+        payload = self._payload(entries)
         client = await _redis()
         if self.place is None:
             await client.set(checkpoint_key(self.task_id), payload, ex=CHECKPOINT_TTL_SECONDS)
@@ -307,6 +332,9 @@ class TaskReplay:
     #: The checkpoint's cumulative count of completed calls; ``None``
     #: for a checkpoint written before it existed.
     stored_completed_calls: int | None = None
+    #: The write contexts of the lost attempt's scope (the OpenCTI draft it
+    #: worked in), restored before the resumed attempt builds its tools (#4036).
+    run_scope: dict[str, str] | None = None
 
     @property
     def replayed_calls(self) -> int:
@@ -371,8 +399,11 @@ async def load_task_replay(
         )
         return TaskReplay(resumed=ResumedWork(found=True), history=[])
     completed = _count(stored.get(COMPLETED_CALLS_KEY)) if isinstance(stored, dict) else None
+    run_scope = _run_scope_of(stored)
     if not messages and not in_flight:
-        return TaskReplay(resumed=ResumedWork(found=True), history=[], stored_completed_calls=completed)
+        return TaskReplay(
+            resumed=ResumedWork(found=True), history=[], stored_completed_calls=completed, run_scope=run_scope
+        )
     replayed_entries = turn_checkpoint._entries(messages)
     resumed = ResumedWork(
         messages=messages,
@@ -413,7 +444,9 @@ async def load_task_replay(
     )
     # A file the note names is one the resumed attempt can open (#11847).
     resumed = replace(resumed, spilled=await turn_checkpoint.readable_spills(resumed.spilled, user_id))
-    note = turn_checkpoint.resume_note(resumed, workspace=workspace, code_interpreter=code_interpreter)
+    note = _with_scope_line(
+        turn_checkpoint.resume_note(resumed, workspace=workspace, code_interpreter=code_interpreter), run_scope
+    )
     history = [*resumed.messages, *([note] if note is not None else [])]
     # Kept by this attempt's checkpoint: a later resume replays it, its in-flight line included.
     resumed = resumed.with_note(note)
@@ -423,7 +456,111 @@ async def load_task_replay(
         history=history,
         turn_id=turn_id if isinstance(turn_id, str) else None,
         stored_completed_calls=completed,
+        run_scope=run_scope,
     )
+
+
+def _run_scope_of(stored: Any) -> dict[str, str] | None:
+    """The write contexts a checkpoint kept (:data:`RUN_SCOPE_KEY`); ``None`` when it kept none."""
+    found = stored.get(RUN_SCOPE_KEY) if isinstance(stored, dict) else None
+    if not isinstance(found, dict):
+        return None
+    kept = {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, str) and v}
+    return kept or None
+
+
+def _with_scope_line(note: ChatMessage | None, run_scope: dict[str, str] | None) -> ChatMessage | None:
+    """*note* naming the write contexts the resumed attempt is restored into (#4036)."""
+    if note is None or not run_scope:
+        return note
+    from app.integrations.base import RUN_CONTEXT_LOST
+
+    lost = run_scope.get(RUN_CONTEXT_LOST)
+    contexts = ", ".join(f"{k} = {v}" for k, v in sorted(run_scope.items()) if k != RUN_CONTEXT_LOST)
+    parts = []
+    if contexts:
+        parts.append(
+            f"The write context the cut attempt was in is restored: {contexts}. Changes go on there; "
+            "if it is no longer usable, a change is refused until another one is created or selected."
+        )
+    if lost:
+        parts.append(
+            f"The cut attempt had lost its write context {lost}: create or select another one before a change."
+        )
+    line = " ".join(parts)
+    content = note.content if isinstance(note.content, str) else ""
+    content = f"{content[:-1]}\n{line}]" if content.endswith("]") else f"{content}\n{line}"
+    return replace(note, content=content)
+
+
+async def stored_completed_calls(task_id: Any) -> int:
+    """The cumulative tool calls the checkpoint of *task_id* records, without replaying it; 0 when none.
+
+    For a caller that ends a started task without running it again (#3574): it needs the count, never
+    the rounds. An unreadable or absent checkpoint reads 0.
+    """
+    try:
+        client = await _redis()
+        raw = await client.get(checkpoint_key(task_id))
+        stored = json.loads(raw) if raw else None
+    except Exception as exc:
+        logger.debug(
+            "Could not read the checkpoint count of background task %s: %s", task_id, format_exception_message(exc)
+        )
+        return 0
+    found = _count(stored.get(COMPLETED_CALLS_KEY)) if isinstance(stored, dict) else None
+    return found or 0
+
+
+def recorded_completed_calls(metadata: dict[str, Any] | None) -> int:
+    """The most tool calls a task's recorded resumes say it had completed; 0 when none (#3574)."""
+    return max((_calls(resume) for resume in resumes_of(metadata)), default=0)
+
+
+@dataclass(frozen=True)
+class CheckpointedPartial:
+    """What a task's checkpoint holds of its work so far, read at its cancel (#3568)."""
+
+    #: The calls the task completed in all its attempts (the stored count, never below the replayed rounds).
+    completed_calls: int = 0
+    #: The text of its last assistant message that holds any.
+    text: str = ""
+    #: The completed rounds, in the shape ``serialize_messages`` stores a run's log in.
+    entries: tuple[dict[str, Any], ...] = ()
+
+
+async def read_checkpointed_partial(task_id: Any) -> CheckpointedPartial:
+    """The work *task_id*'s checkpoint holds, for a cancel that keeps it (#3568).
+
+    Read-only and never raises: an absent or unreadable checkpoint is an empty
+    partial. The worker still running the turn, if any, writes the fuller
+    version at its own terminal write.
+    """
+    try:
+        client = await _redis()
+        raw = await client.get(checkpoint_key(task_id))
+        if not raw:
+            return CheckpointedPartial()
+        stored = json.loads(raw)
+        if not isinstance(stored, dict):
+            return CheckpointedPartial()
+        entries = [
+            entry
+            for entry in stored.get("entries") or ()
+            if isinstance(entry, dict) and entry.get("role") in ("assistant", "tool", "user")
+        ]
+        answered = sum(1 for entry in entries if entry.get("role") == "tool")
+        calls = max(_count(stored.get(COMPLETED_CALLS_KEY)) or 0, answered)
+        text = ""
+        for entry in reversed(entries):
+            content = entry.get("content")
+            if entry.get("role") == "assistant" and isinstance(content, str) and content.strip():
+                text = content.strip()
+                break
+        return CheckpointedPartial(completed_calls=calls, text=text, entries=tuple(entries))
+    except Exception as exc:
+        logger.debug("Checkpoint of cancelled task %s not read: %s", task_id, format_exception_message(exc))
+        return CheckpointedPartial()
 
 
 async def discard_task_checkpoint(task_id: Any) -> None:

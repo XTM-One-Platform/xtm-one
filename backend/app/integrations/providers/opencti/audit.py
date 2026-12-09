@@ -39,6 +39,15 @@ def _normalize_mode(mode: str | None) -> str:
     return (mode or "list").strip().lower()
 
 
+#: The ``event_status`` values OpenCTI writes on an audit entry; ``unauthorized`` is an
+#: authorization denial (403 FORBIDDEN_ACCESS), never a platform error.
+EVENT_STATUSES = ("success", "error", "unauthorized")
+
+
+def _normalize_event_status(event_status: str | None) -> str:
+    return (event_status or "").strip().lower()
+
+
 def register(
     base_url: str, headers: dict[str, str], executor: CallableToolExecutor
 ) -> list[ToolDefinition]:
@@ -54,9 +63,13 @@ def register(
         start_date: str = "",
         end_date: str = "",
         limit: int = 50,
+        event_status: str = "",
     ) -> str:
         stream = _normalize_stream(stream)
         mode = _normalize_mode(mode)
+        status = _normalize_event_status(event_status)
+        if status and status not in EVENT_STATUSES:
+            return f"event_status must be one of {', '.join(EVENT_STATUSES)}, not {event_status!r}."
 
         # Parse the optional FilterGroup JSON string.
         base_filters: dict | None = None
@@ -82,6 +95,15 @@ def register(
                 parsed["filterGroups"] = []
             parsed.setdefault("mode", "and")
             base_filters = parsed
+
+        if status:
+            # The status narrows whatever the caller asked: an outer AND around its group.
+            status_filter = {"key": "event_status", "values": [status], "operator": "eq"}
+            base_filters = {
+                "mode": "and",
+                "filters": [status_filter],
+                "filterGroups": [base_filters] if base_filters else [],
+            }
 
         def _with_dates() -> dict | None:
             date_filters: list[dict] = []
@@ -165,7 +187,12 @@ def register(
         nodes = _edges(data, "audits")
         if not nodes:
             return f"No {stream} audit entries found for the given criteria."
-        lines = [f"{stream} audit entries ({len(nodes)}):"]
+        tally: dict[str, int] = {}
+        for n in nodes:
+            key = n.get("event_status") or "unknown"
+            tally[key] = tally.get(key, 0) + 1
+        by_status = ", ".join(f"{name} {count}" for name, count in sorted(tally.items()))
+        lines = [f"{stream} audit entries ({len(nodes)}; by event_status: {by_status}):"]
         for n in nodes:
             ts = n.get("timestamp", "?")
             user = (n.get("user") or {}).get("name", "system")
@@ -175,7 +202,7 @@ def register(
             ctx = n.get("context_data") or {}
             msg = ctx.get("message") or ""
             target = ctx.get("entity_name") or ""
-            line = f"- [{ts}] {user} {action}"
+            line = f"- [{ts}] {user} {action} [{n.get('event_status') or 'unknown'}]"
             if target:
                 line += f" on '{target}'"
             if msg:
@@ -218,6 +245,11 @@ def register(
                     "start_date": {"type": "string", "description": "ISO 8601 start of period (optional)."},
                     "end_date": {"type": "string", "description": "ISO 8601 end of period (optional)."},
                     "limit": {"type": "integer", "description": "Max entries for 'list' (default 50, max 200).", "default": 50},
+                    "event_status": {
+                        "type": "string",
+                        "enum": list(EVENT_STATUSES),
+                        "description": "Only entries of this outcome; unauthorized is a 403 denial, not an error.",
+                    },
                 },
                 "required": [],
             },

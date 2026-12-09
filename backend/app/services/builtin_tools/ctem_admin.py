@@ -42,7 +42,26 @@ an administrator, else nothing is read or changed.
   only (#3042): what ``run_ctem_pass`` answers, without running one; since
   #3059 also each pass's last run (``ctem_pass_runs``: start, end, duration,
   settings, trigger, state, ``interrupted`` when a restart cut it), the lookup
-  retry and new-signal recheck passes included.
+  retry and new-signal recheck passes included; since #4236 ``name``,
+  ``since``, ``until`` and ``limit`` add the finished runs of a window
+  (``history``), newest first; without them the answer is unchanged.
+- ``repair_ctem_signals`` (#4249): the one-off attack-surface repairs,
+  ``POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`` (``kind``
+  ``rolled_back_case_opened``, #4204) and ``POST
+  /ctem-signals/attack-surface/repair-new-hosts`` (``new_hosts``, #1498), through
+  the same service functions; ``dry_run`` is true unless the call says false.
+  Since #4295 also ``case_asset_aliases``: the open cases whose signals name one
+  inventory asset under two names (record name and hostname), counted as
+  ``cases_folded_at_read`` (nothing is stored, ``stored_changes`` 0); on apply
+  their cached case views refreshed (``view_cache_refreshed``, a generation
+  bump: the next read rebuilds folded, nothing removed) and a ``post_check``
+  of the fold (#4351).
+- ``get_ctem_pass_outcomes`` with ``inbox`` (#4281): what waits in the signal
+  inbox, read only (``ctem_signal_inbox_metrics``): counts by provider,
+  integration, event key, attempts or age bucket with the oldest and newest per
+  group, accepted and settled per minute, the estimated drain time, the
+  deferral reason, and the first deliveries of the claim order (``head``, no
+  payload). Without it the answer carries ``signal_inbox``, the short reading.
 
 XTM One mode only (the group is). Design: ``dev-docs/ctem-signals.md``.
 """
@@ -66,6 +85,9 @@ EVALUATE_TOOL = "evaluate_ctem_signals"
 COUNT_TOOL = "count_ctem_signals"
 PASS_OUTCOMES_TOOL = "get_ctem_pass_outcomes"  # noqa: S105 - a tool name, not a password
 TICKET_PRIORITIES_TOOL = "ctem_ticket_priorities"
+REPAIR_TOOL = "repair_ctem_signals"
+#: The deliveries of the claim order the inbox read answers (#4281).
+INBOX_HEAD = 10
 CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PURGE_READ_TOOL,
     PURGE_TOOL,
@@ -75,6 +97,7 @@ CTEM_ADMIN_TOOL_NAMES: tuple[str, ...] = (
     PASS_OUTCOMES_TOOL,
     RESUME_RESYNC_TOOL,
     TICKET_PRIORITIES_TOOL,
+    REPAIR_TOOL,
 )
 _SOURCE = "builtin:ctem"
 #: The passes ``run_ctem_pass`` runs: the resync's names, then the words a person uses for them.
@@ -84,6 +107,14 @@ PASSES: tuple[str, ...] = ("attack_surface", "evidence_health", "inventory_stale
 RERAISE = "attack_surface_reraise"
 SEVERITIES: tuple[str, ...] = ("P1", "P2", "P3")
 PASS_ALIASES: dict[str, str] = {"inside_state": "inventory_staleness"}
+#: The repairs ``repair_ctem_signals`` runs (#4249), each the service function of its REST route.
+#: #4282: ``split_family_keys`` merges the (CVE, family) signals a range suffix split.
+REPAIR_KINDS: tuple[str, ...] = (
+    "rolled_back_case_opened",
+    "new_hosts",
+    "case_asset_aliases",
+    "split_family_keys",
+)
 NOT_ADMIN = (
     "Refused: this CTEM tool is for an administrator, as its REST route, and the person this "
     "turn acts for is not one. Nothing was read or changed."
@@ -92,6 +123,16 @@ PURGE_RUNNING = "Refused: a purge of the signals is running; wait for it to end 
 OUTCOMES_NOTE = (
     "null: no outcome kept (never ran, or older than 30 days); an outcome is kept only from the build "
     "carrying #3046, a run (runs) only from the build carrying #3059; a run interrupted was cut by a restart"
+)
+#: The runs ``get_ctem_pass_outcomes`` answers per pass in a window (#4236), and their ceiling.
+HISTORY_LIMIT = 20
+HISTORY_LIMIT_MAX = 200
+#: #4414: the runs answered for one named pass when no window is given, so the answer stays small.
+NAMED_HISTORY_LIMIT = 5
+HISTORY_NOTE = (
+    "history: finished runs started in the window, newest first, kept 30 days (last 500 per pass) from the "
+    "build carrying #4236; a run cut by a restart enters it as interrupted at the next start of its pass; "
+    "truncated names the passes whose window holds more than limit"
 )
 
 
@@ -120,23 +161,70 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
     The attack surface from its latest committed pass record; the inventory evaluation and the
     evidence health pass from the outcome each keeps after a run (30 days). ``runs`` (#3059): the
     last run of every pass of ``ctem_pass_runs.PASS_NAMES``, the lookup retry and new-signal
-    recheck passes included.
+    recheck passes included. ``signal_inbox_depth`` (#4172): the verified deliveries waiting in the
+    signal inbox (``None`` when it cannot be read), beside the inbox pass's last run;
+    ``signal_inbox_dead_lettered`` (#4280): the deliveries kept out of the drain past an attempt cap.
+    ``signal_inbox`` (#4281): the top providers and event keys waiting, the oldest age, accepted and
+    settled per minute, the estimated drain time and the reason the last pass left deliveries waiting.
     """
-    from app.services import ctem_attack_surface, ctem_evidence_health, ctem_inventory_staleness, ctem_pass_runs
+    from app.services import (
+        ctem_evidence_health,
+        ctem_inventory_staleness,
+        ctem_pass_runs,
+        ctem_signal_inbox,
+        ctem_signal_inbox_metrics,
+    )
 
-    latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
-    surface: dict[str, Any] | None
-    if latest:
-        surface = ctem_attack_surface.pass_to_dict(latest[0])
-        surface.pop("coverage", None)
-    else:
-        surface = {"never_run": await ctem_attack_surface.why_no_pass(db, organization_id)}
+    depth = await ctem_signal_inbox.depth()
     return {
-        "attack_surface": surface,
+        "attack_surface": await _surface_outcome(db, organization_id),
         "inventory_staleness": await ctem_inventory_staleness.last_outcome(),
         "evidence_health": await ctem_evidence_health.last_outcome(),
         "runs": await ctem_pass_runs.read_all(),
+        "signal_inbox_depth": depth,
+        # #4280: deliveries past an attempt cap, kept out of the drain and replayable, never deleted.
+        "signal_inbox_dead_lettered": await ctem_signal_inbox.dead_letter_count(),
+        # #4281: what waits (top provider and event key), the oldest age, the rates, the drain estimate.
+        "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
     }
+
+
+async def _surface_outcome(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
+    """The attack surface's latest committed pass record without its coverage, or why it never ran."""
+    from app.services import ctem_attack_surface
+
+    latest = await ctem_attack_surface.list_passes(db, organization_id, limit=1)
+    if latest:
+        surface = ctem_attack_surface.pass_to_dict(latest[0])
+        surface.pop("coverage", None)
+        return surface
+    return {"never_run": await ctem_attack_surface.why_no_pass(db, organization_id)}
+
+
+async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> dict[str, Any]:
+    """#4414: pass *name* alone (a name of ``ctem_pass_runs.PASS_NAMES``): its last run, and the
+    outcome or inbox figures only that pass keeps; never the other passes."""
+    from app.services import (
+        ctem_evidence_health,
+        ctem_inventory_staleness,
+        ctem_pass_runs,
+        ctem_signal_inbox,
+        ctem_signal_inbox_metrics,
+    )
+
+    answer: dict[str, Any] = {"run": await ctem_pass_runs.read(name)}
+    if name == "attack_surface":
+        answer["outcome"] = await _surface_outcome(db, organization_id)
+    elif name == "inventory_staleness":
+        answer["outcome"] = await ctem_inventory_staleness.last_outcome()
+    elif name == "evidence_health":
+        answer["outcome"] = await ctem_evidence_health.last_outcome()
+    elif name == "signal_inbox":
+        depth = await ctem_signal_inbox.depth()
+        answer["signal_inbox_depth"] = depth
+        answer["signal_inbox_dead_lettered"] = await ctem_signal_inbox.dead_letter_count()
+        answer["signal_inbox"] = await ctem_signal_inbox_metrics.summary(depth)
+    return answer
 
 
 async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
@@ -162,6 +250,24 @@ async def ticket_priority_view(db: Any, profile: Any) -> dict[str, Any]:
         return answer
     answer.update(await ticketing.priority_options(adapter, sync))
     return answer
+
+
+async def pass_history(name: str, since: Any, until: Any, limit: Any) -> dict[str, Any]:
+    """The finished runs of pass *name* (every pass when blank) started in the window (#4236)."""
+    from app.services import ctem_pass_runs
+
+    try:
+        bound = min(max(int(limit), 1), HISTORY_LIMIT_MAX)
+    except (TypeError, ValueError):
+        bound = HISTORY_LIMIT
+    history: dict[str, list[dict[str, Any]]] = {}
+    truncated: list[str] = []
+    for each in (name,) if name else ctem_pass_runs.PASS_NAMES:
+        runs, more = await ctem_pass_runs.history(each, since, until, bound)
+        history[each] = runs
+        if more:
+            truncated.append(each)
+    return {"history": history, "truncated": truncated, "history_note": HISTORY_NOTE}
 
 
 def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], CallableToolExecutor]:
@@ -264,9 +370,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the purge could not be started right now. Say so; nothing was deleted."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _resume_resync(job_id: str = "", confirm: str = "", routes: list[str] | None = None) -> str:
+    async def _resume_resync(
+        job_id: str = "",
+        confirm: str = "",
+        routes: list[str] | None = None,
+        sources: dict[str, Any] | None = None,
+    ) -> str:
         if routes:
-            return await _routes_resync(list(routes), confirm)
+            return await _routes_resync(list(routes), confirm, sources)
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
 
@@ -290,7 +401,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             return "Error: the resync could not be resumed right now. Say so; nothing ran."
         return _dump({"job": job, "follow": f"{PURGE_READ_TOOL} answers the job until its state is no longer running."})
 
-    async def _routes_resync(routes: list[str], confirm: str) -> str:
+    async def _routes_resync(routes: list[str], confirm: str, sources: dict[str, Any] | None = None) -> str:
         from app.core.database import async_session
         from app.services import ctem_signal_purge as purge
         from app.services import ctem_signal_resync
@@ -307,7 +418,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         if str(confirm or "").strip() != purge.RESYNC_CONFIRM_WORD:
             return f"Refused: confirm must be {purge.RESYNC_CONFIRM_WORD}. Nothing ran."
         try:
-            planned = purge.routes_plan(routes)
+            # #4290: the windows of the chosen routes, as the REST route takes them; defaults without.
+            planned = purge.routes_plan(routes, sources if isinstance(sources, dict) else None)
         except ctem_signal_resync.WindowError as exc:
             return f"Refused: {exc}. Nothing ran."
         try:
@@ -531,19 +643,111 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             logger.warning("CTEM signal count failed", exc_info=True)
             return "Error: the signals could not be counted right now. Say so; do not guess them."
 
-    async def _pass_outcomes() -> str:
+    async def _repair(kind: str = "", dry_run: Any = True) -> str:
+        """The attack-surface repair routes for an agent (#4249): same functions, dry run unless told."""
         from app.core.database import async_session
+        from app.services import ctem_attack_surface, ctem_case_assets, ctem_family_key_repair
 
+        repairs = {
+            "rolled_back_case_opened": ctem_attack_surface.repair_rolled_back_case_opened,
+            "new_hosts": ctem_attack_surface.repair_partial_read_new_hosts,
+            # #4295, #4351: open cases folding one inventory asset named twice at read; nothing is stored,
+            # apply refreshes their cached views and answers a post_check.
+            "case_asset_aliases": ctem_case_assets.repair_case_asset_aliases,
+            "split_family_keys": ctem_family_key_repair.repair_split_family_keys,
+        }
+        wanted = str(kind or "").strip()
+        if wanted not in repairs:
+            return f"Refused: kind is one of {', '.join(REPAIR_KINDS)}. Nothing ran."
+        # Only an explicit false applies: a missing, null or unreadable value stays a dry run.
+        dry = dry_run is not False and str(dry_run).strip().lower() != "false"
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact or NOT_ADMIN
+                result = await repairs[wanted](db, org_id, dry_run=dry)
+                # As the route: a dry run writes nothing, the commit keeps an apply visible.
+                await db.commit()
+        except Exception:
+            logger.warning("CTEM repair %s failed", wanted, exc_info=True)
+            return "Error: the repair could not run right now. Say so; do not guess its outcome."
+        return _dump({"kind": wanted, **result})
+
+    async def _pass_outcomes(
+        name: str = "",
+        since: str = "",
+        until: str = "",
+        limit: Any = None,
+        inbox: Any = None,
+    ) -> str:
+        from app.core.database import async_session
+        from app.services import ctem_pass_runs
+
+        from .ctem_signals import _since
+
+        if inbox:
+            return await inbox_read(inbox)
+        wanted = (name or "").strip()
+        if wanted and wanted not in ctem_pass_runs.PASS_NAMES:
+            return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}. Nothing was read."
+        since_at, until_at = _since(since), _since(until)
+        if since and since_at is None:
+            return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
+        if until and until_at is None:
+            return "until must be an ISO-8601 date or time, e.g. 2026-11-20T09:00:00Z."
         try:
             async with async_session() as db:
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact
-                outcomes = await pass_outcomes(db, org_id)
-            return _dump({"passes": outcomes, "note": OUTCOMES_NOTE})
+                if wanted:
+                    # #4414: the named pass alone, never every pass's outcomes.
+                    answer: dict[str, Any] = {"name": wanted, **await named_pass_outcome(db, org_id, wanted)}
+                else:
+                    answer = {"passes": await pass_outcomes(db, org_id)}
+            answer["note"] = OUTCOMES_NOTE
+            if wanted or since or until:
+                # #4414: a named pass without a window answers its last few runs, a window keeps the default.
+                default = NAMED_HISTORY_LIMIT if wanted and not (since or until) else HISTORY_LIMIT
+                bound = default if limit is None else limit
+                answer.update(await pass_history(wanted, since_at, until_at, bound))
+            return _dump(answer)
         except Exception:
             logger.warning("CTEM pass outcomes read failed", exc_info=True)
             return "Error: the pass outcomes could not be read right now. Say so; do not guess them."
+
+    async def inbox_read(group_by: Any) -> str:
+        """#4281: the signal inbox's composition, rates and claim head for an administrator; read only.
+
+        *group_by* names the dimensions (``ctem_signal_inbox_metrics.DIMENSIONS``), comma-separated
+        or a list; ``true`` or ``all`` reads provider and event key.
+        """
+        from app.core.database import async_session, intake_session
+        from app.services import ctem_pass_runs, ctem_signal_inbox_metrics
+
+        if isinstance(group_by, str):
+            group_by = [] if group_by.strip().lower() in ("true", "all") else group_by.split(",")
+        elif not isinstance(group_by, list | tuple):
+            group_by = []
+        dimensions = [str(d).strip() for d in group_by if str(d).strip()] or ["provider", "event_key"]
+        try:
+            async with async_session() as db:
+                _user, org_id, fact = await _admin(db)
+                if fact or org_id is None:
+                    return fact or NOT_ADMIN
+            async with intake_session() as db:
+                answer = await ctem_signal_inbox_metrics.composition(db, dimensions)
+                answer["head"] = await ctem_signal_inbox_metrics.head(db, INBOX_HEAD)
+            answer.update(
+                await ctem_signal_inbox_metrics.rates(answer["total"], await ctem_pass_runs.read("signal_inbox"))
+            )
+        except ValueError as exc:
+            return f"Refused: {exc}. Nothing was read."
+        except Exception:
+            logger.warning("CTEM signal inbox read failed", exc_info=True)
+            return "Error: the signal inbox could not be read right now. Say so; do not guess it."
+        return _dump(answer)
 
     from app.models.ctem_signal import SIGNAL_STATES, TRIGGER_PATHS
     from app.services.ctem_signals import COUNT_DIMENSIONS
@@ -557,10 +761,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
     executor.register(PASS_OUTCOMES_TOOL, _pass_outcomes)
     executor.register(RESUME_RESYNC_TOOL, _resume_resync)
     executor.register(TICKET_PRIORITIES_TOOL, _ticket_priorities)
+    executor.register(REPAIR_TOOL, _repair)
     definitions = [
         ToolDefinition(
             name=PURGE_READ_TOOL,
-            description=("Admin: CTEM purge counts, resync routes, windows, last job."),
+            description=("Admin: CTEM purge counts, resync routes/windows, last job."),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
             read_only=True,
@@ -569,8 +774,8 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             name=PURGE_TOOL,
             description=(
                 "Destructive: purge signals, non-manual cases. "
-                "confirm: word from get_ctem_signal_purge; resync_sources {route: {enabled, window, unit}}; "
-                "module_artifacts remove: drops unedited."
+                "confirm: get_ctem_signal_purge word; resync_sources {route: {enabled, window, unit}}; "
+                "module_artifacts remove drops unedited."
             ),
             input_schema={
                 "type": "object",
@@ -589,14 +794,11 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=RUN_PASS_TOOL,
-            description=(
-                "Admin: run a CTEM pass now: settings, counts or skip reason. "
-                "inside_state=inventory_staleness. attack_surface_reraise: delta."
-            ),
+            description=("Admin: run a CTEM pass: settings, counts or skip; reraise: delta."),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "enum": [*PASSES, RERAISE, *PASS_ALIASES]},
+                    "name": {"enum": [*PASSES, RERAISE, *PASS_ALIASES]},
                     "dry_run": {"type": "boolean"},
                     "offset": {"type": "integer"},
                 },
@@ -606,10 +808,7 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=EVALUATE_TOOL,
-            description=(
-                "Admin: rerun the CTEM gate on signal_id or a page of signals "
-                "(state, limit<=200, cursor=next_cursor)."
-            ),
+            description=("Admin: rerun CTEM gate: signal_id or page (state, limit<=200, cursor)."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -628,12 +827,12 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
             input_schema={
                 "type": "object",
                 "properties": {
-                    "group_by": {"type": "array", "items": {"type": "string", "enum": list(COUNT_DIMENSIONS)}},
-                    "state": {"type": "string", "enum": list(SIGNAL_STATES)},
-                    "trigger_path": {"type": "string", "enum": list(TRIGGER_PATHS)},
+                    "group_by": {"type": "array", "items": {"enum": list(COUNT_DIMENSIONS)}},
+                    "state": {"enum": list(SIGNAL_STATES)},
+                    "trigger_path": {"enum": list(TRIGGER_PATHS)},
                     "source_provider": {"type": "string"},
                     "reason_code": {"type": "string"},
-                    "since": {"type": "string", "description": "ISO-8601, on last seen."},
+                    "since": {"type": "string", "description": "ISO-8601 last seen."},
                     "cve": {"type": "string"},
                     "decided_since": {"type": "string"},
                 },
@@ -644,20 +843,31 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=PASS_OUTCOMES_TOOL,
-            description="Admin: last outcome, run per CTEM pass.",
-            input_schema={"type": "object", "properties": {}, "required": []},
+            description="Admin: CTEM pass outcomes; since/until history; inbox queue.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "since": {"type": "string"},
+                    "until": {"type": "string"},
+                    "limit": {"type": "integer"},
+                    "inbox": {"type": "string"},
+                },
+                "required": [],
+            },
             source=_SOURCE,
             read_only=True,
         ),
         ToolDefinition(
             name=RESUME_RESYNC_TOOL,
-            description="Admin: resume cut purge resync (job_id) or replay routes; no delete.",
+            description="Admin: resume cut resync/replay routes; no delete.",
             input_schema={
                 "type": "object",
                 "properties": {
                     "job_id": {"type": "string"},
                     "confirm": {"type": "string"},
                     "routes": {"type": "array", "items": {"type": "string"}},
+                    "sources": {"type": "object"},
                 },
                 "required": ["confirm"],
             },
@@ -666,11 +876,24 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         ),
         ToolDefinition(
             name=TICKET_PRIORITIES_TOOL,
-            description="Admin: CTEM ticket priority map, defaults, project priorities; priority_map sets it.",
+            description="Admin: CTEM ticket priorities; priority_map sets.",
             input_schema={
                 "type": "object",
                 "properties": {"priority_map": {"type": "object", "description": "{P1|P2|P3: name}"}},
                 "required": [],
+            },
+            source=_SOURCE,
+        ),
+        ToolDefinition(
+            name=REPAIR_TOOL,
+            description="Admin: repair; dry run by default.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "kind": {"enum": list(REPAIR_KINDS)},
+                    "dry_run": {"type": "boolean"},
+                },
+                "required": ["kind"],
             },
             source=_SOURCE,
         ),
@@ -685,6 +908,8 @@ __all__ = [
     "PASS_OUTCOMES_TOOL",
     "PURGE_READ_TOOL",
     "PURGE_TOOL",
+    "REPAIR_KINDS",
+    "REPAIR_TOOL",
     "RERAISE",
     "RESUME_RESYNC_TOOL",
     "RUN_PASS_TOOL",

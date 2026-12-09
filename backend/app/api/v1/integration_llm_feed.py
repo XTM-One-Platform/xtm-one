@@ -3,7 +3,7 @@
 """What the console routes of an integration that feeds a platform LLM provider do.
 
 An integration whose account a platform LLM provider runs on (Abliteration,
-MeraGPT) lets an admin create that provider from it, adopt one made in
+MeraGPT, OVHcloud AI Endpoints) lets an admin create that provider from it, adopt one made in
 Settings, pick the models it offers and unlink it. Each console declares its
 own three routes (``POST .../llm-provider``, ``PUT .../llm-provider/{id}/models``,
 ``DELETE .../llm-provider/{id}``), loads the integration its own way (the

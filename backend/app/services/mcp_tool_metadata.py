@@ -83,6 +83,8 @@ _DESTRUCTIVE_TOKENS = frozenset(
         "close",
         "configure",
         "deactivate",
+        # ``decide_organization_proposal`` accepts a proposal into the profile, or rejects it (#3946).
+        "decide",
         "delete",
         "detach",
         "disable",
@@ -154,6 +156,8 @@ _ADDITIVE_VERBS = frozenset(
         "store",
         "submit",
         "tag",
+        # Runs a connection test and records its result (``test_integration``, #3946).
+        "test",
         "trigger",
         "upload",
         # Arms a new watch (``watch_platform_event``): adds one, changes nothing.

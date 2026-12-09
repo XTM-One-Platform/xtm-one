@@ -293,6 +293,9 @@ def build_health_orchestrator_tools(
                     category=None,
                     finding_status=None,
                     agentic=None,
+                    # Called in process, not by FastAPI: every Query parameter gets a plain value, or its
+                    # ``Query(...)`` default object reaches the body (``set(tenant)`` raised TypeError).
+                    tenant=None,
                     limit=max(1, min(int(limit or 20), _MAX_LIMIT)),
                     offset=0,
                     user=user,

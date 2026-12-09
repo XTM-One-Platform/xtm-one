@@ -98,9 +98,10 @@ _VOICES_TIMEOUT = httpx.Timeout(15.0)
 # The listing's default models are read again after this.
 _DEFAULTS_TTL_SECONDS = 300.0
 # The types whose default model the listing marks (``"default_for": [...]``, XTM-One-Platform/ai-gateway#391),
-# and ``fallback``: a slot, not a type, so its entry must declare ``chat`` (XTM-One-Platform/ai-gateway#413).
-_DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback")
-_SLOT_TYPES = {"fallback": "chat"}
+# and the fallback slots: not types, so each entry must declare the type it falls back for
+# (XTM-One-Platform/ai-gateway#413, #458).
+_DEFAULT_TYPES = ("image", "speech", "chat", "embedding", "fallback", "image_fallback", "speech_fallback")
+_SLOT_TYPES = {"fallback": "chat", "image_fallback": "image", "speech_fallback": "speech"}
 # Upstreams the gateway sends a PDF ``file`` part to natively; each is also a
 # ``file_resolver`` key. Bedrock is left out: its key admits Office files too.
 _NATIVE_PDF_UPSTREAMS = frozenset({"anthropic", "gemini", "openai"})
@@ -109,6 +110,30 @@ _NATIVE_PDF_UPSTREAMS = frozenset({"anthropic", "gemini", "openai"})
 # upstream wait, so its answer (a refusal included) arrives before the client
 # gives up; connecting stays fast, the only network failure that is retried.
 _MUSIC_TIMEOUT = httpx.Timeout(connect=10, read=630, write=30, pool=10)
+
+
+# A listing the gateway refused with 401/403 is not sent again for this long, doubled per
+# refusal up to the max (#3555). Process-wide: the seed and catalog build a fresh provider each time.
+_AUTH_BACKOFF_MIN_SECONDS = 30.0
+_AUTH_BACKOFF_MAX_SECONDS = 600.0
+
+
+class _Rejection(NamedTuple):
+    until: float
+    window: float
+    message: str
+
+
+# Keyed by (gateway URL, static token): another credential is listed at once.
+_listing_rejections: dict[tuple[str, str | None], _Rejection] = {}
+
+
+class GatewayCredentialRejectedError(RuntimeError):
+    """The gateway refused the credential (401/403): logged once per back-off window, where raised."""
+
+
+def forget_listing_rejections() -> None:
+    _listing_rejections.clear()
 
 
 class GatewayCredential(NamedTuple):
@@ -322,10 +347,17 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         # Per type, the model the listing marks default, the models it retires, and until when that listing holds.
         self._listed_defaults: dict[str, str] = {}
         self._listed_retirements: dict[str, ModelRetirement] = {}
+        # Per decline category, the chat models the listing ranks for it (``decline_fallback``), best first.
+        self._listed_decline_fallbacks: dict[str, tuple[str, ...]] = {}
         self._listed_defaults_until = 0.0
         # The refresh in flight (:meth:`_read_stale_listing`), and whether any listing was read yet.
         self._listing_refresh: asyncio.Task | None = None
         self._listing_read = False
+        # Every id of the last listing read.
+        self._listed_ids: frozenset[str] = frozenset()
+        # Listings started, and the one last published: an older one landing late is not published.
+        self._listings_started = 0
+        self._listing_published = 0
         # Per model: the ElevenLabs account's voices (``GET /v1/audio/voices``) and when they were read,
         # and a failed read's message until it is tried again.
         self._account_voices: dict[str, tuple[float, list[Voice]]] = {}
@@ -403,18 +435,30 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
 
     async def _models_with_meta(self, client: openai.AsyncOpenAI | None = None) -> list[GatewayModel]:
         """Every gateway model with its upstream owner (``owned_by``) and types (:func:`_types_of`)."""
+        key = (self.gateway_url, self._token)
+        held = _listing_rejections.get(key)
+        if held and held.until > time.monotonic():
+            raise GatewayCredentialRejectedError(held.message)
+        self._listings_started += 1
+        started = self._listings_started
         try:
             response = await (client or self.client).models.list()
         except Exception as e:
+            detail = redact_token(str(e), self._token)
+            status = getattr(e, "status_code", None)
+            if isinstance(e, openai.APIStatusError) and status in (401, 403):
+                raise GatewayCredentialRejectedError(self._hold_off_listing(key, status, detail)) from None
             # `from None`: the chained cause would carry the raw, unredacted text.
             raise RuntimeError(
-                f"Failed to list models from Filigran AI Gateway at {self.gateway_url}: "
-                f"{redact_token(str(e), self._token)}"
+                f"Failed to list models from Filigran AI Gateway at {self.gateway_url}: {detail}"
             ) from None
+        _listing_rejections.pop(key, None)
         out: list[GatewayModel] = []
         defaults: dict[str, str] = {}
         edit_masks: dict[str, bool | None] = {}
-        for m in response.data:
+        # category -> (rank, listing order, id)
+        decline_marks: dict[str, list[tuple[int, int, str]]] = {}
+        for order, m in enumerate(response.data):
             owner = getattr(m, "owned_by", None) or "gateway"
             self._owner_cache[m.id] = owner
             # Absent on an older gateway: no edits.
@@ -428,18 +472,47 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 for t in _DEFAULT_TYPES:
                     if t in default_for and _SLOT_TYPES.get(t, t) in declared:
                         defaults.setdefault(t, m.id)
+            for category, rank in _decline_fallback_ranks(m):
+                decline_marks.setdefault(category, []).append((rank, order, m.id))
             out.append(_listed_model(m, owner))
+        if started < self._listing_published:
+            return out
+        self._listing_published = started
         self._listed_defaults = defaults
         self._listed_retirements = {
             m.id: ModelRetirement(m.retires_at, m.replacement) for m in out if m.deprecated
         }
         self._image_edit_masks = edit_masks
+        self._listed_decline_fallbacks = {
+            category: tuple(model for _, _, model in sorted(marks)) for category, marks in decline_marks.items()
+        }
+        self._listed_ids = frozenset(m.id for m in out)
         self._listed_defaults_until = time.monotonic() + _DEFAULTS_TTL_SECONDS
         self._listing_read = True
         return out
 
+    def _hold_off_listing(self, key: tuple[str, str | None], status: int, detail: str) -> str:
+        """Record a credential refusal; logged once per window, the concurrent ones that land in it are not."""
+        now = time.monotonic()
+        prev = _listing_rejections.get(key)
+        if prev and prev.until > now:
+            return prev.message
+        window = min(prev.window * 2, _AUTH_BACKOFF_MAX_SECONDS) if prev else _AUTH_BACKOFF_MIN_SECONDS
+        message = (
+            f"Filigran AI Gateway at {self.gateway_url} rejected this platform's credential ({status}), "
+            f"models not listed for {window:g} s from then: {detail}"
+        )
+        _listing_rejections[key] = _Rejection(now + window, window, message)
+        logger.warning("%s", message)
+        return message
+
+    @property
+    def listing_read(self) -> bool:
+        """Whether a listing was ever read: until then no marked default is known, absent or not."""
+        return self._listing_read
+
     async def marked_default_model(self, kind: str) -> str | None:
-        """The model the gateway marks default for *kind* (``image``, ``speech``, ``chat``, ``embedding``, ``fallback``).
+        """The model the gateway marks default for *kind* (a :data:`_DEFAULT_TYPES` entry).
 
         Read from a listing at most :data:`_DEFAULTS_TTL_SECONDS` old (:meth:`_read_stale_listing`).
         """
@@ -451,6 +524,17 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         await self._read_stale_listing()
         return dict(self._listed_retirements)
 
+    async def marked_decline_fallbacks(self, category: str, *, wait: bool = False) -> tuple[str, ...]:
+        """The chat models the policy ranks for a *category* decline (XTM-One-Platform/ai-gateway#455).
+
+        Never blocks once a listing was read, as :meth:`serves_chat_model`; *wait* waits only for the first.
+        """
+        if wait and not self._listing_read:
+            await self._read_stale_listing()
+        elif self._listing_refresh is None and self._listed_defaults_until <= time.monotonic():
+            self._start_listing_refresh()
+        return self._listed_decline_fallbacks.get(category, ())
+
     async def _read_stale_listing(self) -> None:
         """List the models again once the last listing is stale.
 
@@ -460,15 +544,21 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
         """
         refresh = self._listing_refresh
         if refresh is None and self._listed_defaults_until <= time.monotonic():
-            self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
-            refresh = self._listing_refresh = asyncio.create_task(self._refresh_listing())
+            refresh = self._start_listing_refresh()
         elif refresh is None or self._listing_read:
             return
         await asyncio.shield(refresh)
 
+    def _start_listing_refresh(self) -> asyncio.Task:
+        self._listed_defaults_until = time.monotonic() + _OWNER_MISS_TTL_SECONDS
+        self._listing_refresh = asyncio.create_task(self._refresh_listing())
+        return self._listing_refresh
+
     async def _refresh_listing(self) -> None:
         try:
             await self._models_with_meta(self.client.with_options(max_retries=0, timeout=_OWNER_LISTING_TIMEOUT))
+        except GatewayCredentialRejectedError:
+            pass
         except RuntimeError as exc:
             logger.warning("Gateway model listing not read: %s", format_exception_message(exc))
         except Exception:
@@ -690,6 +780,18 @@ class FiligranGatewayProvider(OpenAICompatibleProvider):
                 # Not listed: asked again once the operator may have added it.
                 self._owner_misses[model] = time.monotonic() + _OWNER_MISS_TTL_SECONDS
         return self._owner_cache.get(model)
+
+    async def serves_chat_model(self, model: str) -> bool:
+        """In the row's catalog or the gateway's listing: the issuer's policy refuses any other (403).
+
+        Never waits: a stale listing is refreshed in the background, and the one in hand answers
+        (a decline's stream reset waits on this). With none read yet, the model is tried, as before.
+        """
+        if model in self.catalog_models:
+            return True
+        if self._listing_refresh is None and self._listed_defaults_until <= time.monotonic():
+            self._start_listing_refresh()
+        return not self._listing_read or model in self._listed_ids
 
     async def max_tools_for(self, model: str | None) -> int:
         """The cap of the upstream serving *model*: the gateway sets none of its own.
@@ -928,6 +1030,23 @@ def _listed_model(entry: Any, owner: str) -> GatewayModel:
         retires_at=retires_at,
         replacement=replacement if isinstance(replacement, str) and replacement.strip() else None,
     )
+
+
+def _decline_fallback_ranks(entry: Any) -> list[tuple[str, int]]:
+    """``(category, rank)`` an entry's ``decline_fallback`` declares; on a declared chat model only.
+
+    Absent on an older gateway; a rank that is not a positive integer is dropped, never an error.
+    """
+    marks = getattr(entry, "decline_fallback", None)
+    if not isinstance(marks, dict):
+        return []
+    if "chat" not in declared_model_types(getattr(entry, "types", None), getattr(entry, "type", None)):
+        return []
+    return [
+        (category, rank)
+        for category, rank in marks.items()
+        if isinstance(category, str) and type(rank) is int and rank > 0
+    ]
 
 
 def _types_of(entry: Any) -> tuple[str, ...]:

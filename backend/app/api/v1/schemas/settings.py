@@ -625,6 +625,9 @@ class AvailableModelItem(BaseModel):
     replacement: str | None = None
 
 
+EmptyDefaultState = Literal["automatic", "not_configured", "unknown"]
+
+
 class MediaModelsInUse(BaseModel):
     """The image and speech models generation runs on for the caller, and the chat fallback
     model failover tries first (#2596); ``None`` when none can."""
@@ -632,6 +635,15 @@ class MediaModelsInUse(BaseModel):
     image: AvailableModelItem | None = None
     speech: AvailableModelItem | None = None
     fallback: AvailableModelItem | None = None
+    # The AI Gateway's marked image and speech fallbacks, while none is set (#3627).
+    image_fallback: AvailableModelItem | None = None
+    speech_fallback: AvailableModelItem | None = None
+    # The chat (agent default) and embedding models an empty default resolves to (#3778).
+    chat: AvailableModelItem | None = None
+    embedding: AvailableModelItem | None = None
+    # Per slot with an empty default: a model resolves, the AI Gateway marks none, or the model
+    # in use could not be read. Absent for a saved default, or with no gateway and no failure.
+    states: dict[str, EmptyDefaultState] = Field(default_factory=dict)
 
 
 # Why a provider that lists its decision models offered what it did:
@@ -1000,90 +1012,6 @@ class OAuthDefaultResponse(BaseModel):
     stored_secret_keys: list[str] = Field(default_factory=list)
     created_at: str
     updated_at: str
-
-
-class SSOOIDCTestRequest(BaseModel):
-    oidc_discovery_url: str
-
-
-class SSOOIDCTestResponse(BaseModel):
-    ok: bool
-    # ``failed`` when the provider looks down, ``misconfigured`` when the URL is wrong.
-    status: str
-    detail: str
-
-
-class SSOConfigRequest(BaseModel):
-    # OIDC
-    oidc_enabled: bool = False
-    oidc_display_name: str = "Microsoft"
-    oidc_client_id: str = ""
-    oidc_client_secret: str = ""
-    oidc_discovery_url: str = ""
-    oidc_authorization_url: str = ""
-    oidc_token_url: str = ""
-    oidc_userinfo_url: str = ""
-    oidc_scopes: str = "openid email profile"
-    # SAML
-    saml_enabled: bool = False
-    saml_display_name: str = "Corporate SSO"
-    saml_idp_metadata_url: str = ""
-    saml_sp_entity_id: str = ""
-    saml_requested_authn_context: bool = False
-    saml_groups_mapping_enabled: bool = True
-    saml_groups_auto_create: bool = True
-    # Auto-admin at every SSO sign-in, existing accounts included
-    oidc_auto_admin_new_users: bool = False
-    saml_auto_admin_new_users: bool = False
-    # On-the-fly user creation on first SSO login
-    oidc_auto_create_users: bool = True
-    saml_auto_create_users: bool = True
-    # General auth
-    local_auth_enabled: bool = True
-    registration_enabled: bool = False
-    allowed_domains: str = ""
-
-    _vault_references = vault_reference_validator("oidc_client_secret")
-    _no_vault_references = no_vault_reference_validator("oidc_client_id")
-
-
-class SSOConfigResponse(BaseModel):
-    # OIDC
-    oidc_enabled: bool = False
-    oidc_display_name: str = "Microsoft"
-    oidc_has_client_id: bool = False
-    oidc_has_client_secret: bool = False
-    oidc_discovery_url: str = ""
-    oidc_authorization_url: str = ""
-    oidc_token_url: str = ""
-    oidc_userinfo_url: str = ""
-    oidc_scopes: str = "openid email profile"
-    # SAML
-    saml_enabled: bool = False
-    saml_display_name: str = "Corporate SSO"
-    saml_idp_metadata_url: str = ""
-    saml_sp_entity_id: str = ""
-    saml_requested_authn_context: bool = False
-    saml_groups_mapping_enabled: bool = True
-    saml_groups_auto_create: bool = True
-    # Auto-admin at every SSO sign-in, existing accounts included
-    oidc_auto_admin_new_users: bool = False
-    saml_auto_admin_new_users: bool = False
-    # On-the-fly user creation on first SSO login
-    oidc_auto_create_users: bool = True
-    saml_auto_create_users: bool = True
-    # SAML computed URLs (for guidance)
-    saml_entity_id: str = ""
-    saml_acs_url: str = ""
-    saml_metadata_url: str = ""
-    # General auth
-    local_auth_enabled: bool = True
-    registration_enabled: bool = False
-    allowed_domains: str = ""
-    # ``allowed_domains`` as self-registration and SSO account creation read it
-    allowed_domain_list: list[str] = []
-    #: The OIDC client secret read from a vault, and its recent failures.
-    vault_secrets: VaultSecretStatus | None = None
 
 
 class LangfuseConfigRequest(BaseModel):

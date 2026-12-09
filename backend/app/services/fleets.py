@@ -990,12 +990,29 @@ def fleet_health_answered_prompt(fleet: Fleet) -> str:
         f"The owner of the fleet '{fleet.name}' (fleet_id {fleet.id}) answered a fleet health decision: "
         "the work item in the trigger below went from blocked to open. Claim it first with "
         "claim_work_item; when the claim is refused another run already applies this answer: stop there. "
-        "Read it with get_work_item: payload.answer holds the option chosen or a free text. An ignore "
+        "Read it with get_work_item: payload.answer holds the option chosen or a free text. Before applying "
+        "anything, re-read with get_work_item every work item the card is about (a past_due card names it "
+        "after ':past_due:' in its key): when that item is done or cancelled, or no longer waits on the "
+        "blocker the card names (another blocked_on or blocked_on_refs, its blockers cancelled), or its due "
+        "date moved ahead, apply nothing and complete the card 'superseded', naming what changed (#3820). "
+        "An ignore "
         "(the finding needs nothing): dismiss each finding the item names once with "
         "dismiss_fleet_health_findings(fleet_id, ids, reason), the owner's words as the reason. A fix: "
         "apply it only when it is a safe fix of the skill 'Fleet health advisory' (section 3); an owner "
-        "fix is the owner's to make, so record it as theirs. Complete the item with the decision and "
-        "what was applied. Nothing else."
+        "fix is the owner's to make, so record it as theirs. "
+        "A past_due card's answer is the owner's decision about the overdue item, applied on that item "
+        "(#4304). A new due date: payload.answer.past_due.due_at holds the date the platform read from "
+        "the option chosen or the answer's text; set exactly that date with update_work_item(due_at) on "
+        "the overdue item; this is the owner's date, not one of your own. When "
+        "payload.answer.past_due.missing is set, the answer named no readable value. A "
+        "new owner: set owner_agent_id to the agent the option or the text names. A cancellation: "
+        "complete the overdue item cancelled with the owner's words as its result. Read the item back "
+        "after the write and complete the card naming what was applied (for a new due date: 'due date "
+        "moved to ' and the date read back). When the answer cannot be applied (no readable date, no "
+        "agent named, the item refused the write), never complete the card done: put it back to the "
+        "owner with update_work_item (needs_human true and an ask whose question names the missing "
+        "value, its options carrying their value), say so in its note, and stop. Otherwise complete the "
+        "item with the decision and what was applied. Nothing else."
     )
 
 
@@ -1014,9 +1031,15 @@ def fleet_past_due_trigger() -> dict[str, object]:
     """The work items of the fleet's members that crossed their due date (#1662).
 
     An open decision is left out (#3085): the platform reminded its recipient
-    and its own card is the decision, so the listener has nothing to ask.
+    and its own card is the decision, so the listener has nothing to ask. So is an
+    item that waits on an open decision of its CTEM case alone (#4388): that
+    decision got the note, and a card would ask the same person twice.
     """
-    return {"event": "work_item.past_due", "scope": "fleet", "filter": {"needs_human": False}}
+    return {
+        "event": "work_item.past_due",
+        "scope": "fleet",
+        "filter": {"needs_human": False, "waits_on_case_decision": {"ne": True}},
+    }
 
 
 def fleet_past_due_prompt(fleet: Fleet) -> str:
@@ -1026,15 +1049,26 @@ def fleet_past_due_prompt(fleet: Fleet) -> str:
     before restating them and flags a value that moved as outdated (#3483),
     never copying the live value into the member-visible note: the listener
     reads as its run-as user, whose rights the item's audience may not have.
+    The re-read comes before every branch, a waiting decision included: an
+    item whose CTEM case is terminal, or no longer lists it among its pending
+    decisions, is stale and goes to cleanup, never restated as pending (#3561).
     """
     return (
         f"A work item of the fleet '{fleet.name}' (fleet_id {fleet.id}) crossed its due date: the trigger "
         "below names it (work_item_id, owner_agent_id, due_at, overdue_seconds). Read it with get_work_item. "
         "When it is done or cancelled meanwhile, or its due date moved ahead, stop there. Its description is "
-        "a snapshot taken when it was filed: before restating or summarising what it asks (in a note, "
+        "a snapshot taken when it was filed: first, before any other branch (a waiting decision included) and "
+        "before restating or summarising what it asks (in a note, "
         "your summary or a message), re-read with their own tools the objects it references (a CTEM case, a "
-        "linked decision, a pull request), every one of them, the objects a linked decision names included, "
+        "linked decision, a pull request), every one of them, the objects a linked decision names included "
+        "(a CTEM case with get_ctem_case), "
         "and never repeat a value from its text (a version, a target, an owner, a state) without that read. "
+        "When the CTEM case it references is in a terminal state (resolved, accepted_risk, closed) or no "
+        "longer lists the item among its pending decisions, the item itself is stale: say in your note and "
+        "your summary that it is stale because its case is closed, without copying any live value, never "
+        "list the options of its gate and never tell its recipient to decide or answer; follow the skill "
+        "'Fleet health advisory' for a past_due finding so its owner cancels it (cleanup), and stop there "
+        "for that item. "
         "When a value it states differs from the live object, say in your note that the item's text is outdated "
         "and name the object its owner must re-read, without copying the live value into any note, summary "
         "or message (its audience may not be allowed to read that object); annotate it with that note, "
@@ -1042,11 +1076,31 @@ def fleet_past_due_prompt(fleet: Fleet) -> str:
         "move once: a member owns it and it waits for nothing, add a note naming the overdue date and the "
         "next step so its owner's inbox takes it; it waits on a blocker, a person or no owner, follow the "
         "skill 'Fleet health advisory' for a past_due finding (the owner decides: a new due date, a new "
-        "owner or a cancellation, with one deduplicated advisory). When it waits for a person's decision "
-        "(needs_human), stop there: its card is the decision and the platform reminded its recipient, so "
+        "owner or a cancellation, with one deduplicated advisory). Each option of that card carries its "
+        "value (#4304): the due date options are 'New due date: +3 days', 'New due date: +7 days' and "
+        "'New due date: +14 days', each effect stating the date it sets (that many days after the "
+        "answer); a new owner option names the agent; the question says a date written as text is "
+        "read too. Never an option that needs a value the card does not carry. When it waits for a "
+        "person's decision "
+        "(needs_human) and its case is still open, stop there: its card is the decision and the platform "
+        "reminded its recipient, so "
         "never file a decision item about it. Never set a due date of your own. Reads are free; no other "
         "write than the ones above."
     )
+
+
+def _refresh_seeded(row: Any, **fields: object) -> bool:
+    """Set each of *fields* on the seeded *row* where it differs and switch its AI label off (#1735).
+
+    Whether anything changed, so the boot backfill commits it (#4389).
+    """
+    stale = {name: value for name, value in fields.items() if getattr(row, name, None) != value}
+    for name, value in stale.items():
+        setattr(row, name, value)
+    if getattr(row, "ai_label", None) is not False:
+        row.ai_label = False
+        return True
+    return bool(stale)
 
 
 def is_fleet_past_due_listener(assignment: object) -> bool:
@@ -1060,12 +1114,16 @@ def is_fleet_past_due_listener(assignment: object) -> bool:
     )
 
 
-async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None) -> bool:
+async def ensure_fleet_past_due_listener(
+    db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None, refreshed: list[Any] | None = None
+) -> bool:
     """Give the orchestrator *agent* the listener of its members' overdue items; whether it was created.
 
     Same life as "Fleet health answered": born with the switch and run-as of
     the orchestrator's seeded health check, none without one nor on the
     Platform Health fleet; an existing one keeps its switch and follows *fleet*.
+    An existing row whose prompt, trigger or label differed from the current
+    builders is appended to *refreshed*, so the caller commits it (#4389).
     """
     from app.services.health.read_only import is_health_fleet
 
@@ -1085,10 +1143,12 @@ async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: 
     )
     found = next((row for row in existing if is_fleet_past_due_listener(row)), None)
     if found is not None:
-        found.prompt = fleet_past_due_prompt(fleet)
-        # An upgrade takes the decision filter (#3085).
-        found.trigger_config = fleet_past_due_trigger()
-        found.ai_label = False
+        # An upgrade takes the decision filter (#3085) with the current prompt.
+        if (
+            _refresh_seeded(found, prompt=fleet_past_due_prompt(fleet), trigger_config=fleet_past_due_trigger())
+            and refreshed is not None
+        ):
+            refreshed.append(found)
         return False
     if check is None:
         check = next(iter(await _seeded_health_checks(db, agent.id)), None)
@@ -1122,14 +1182,17 @@ async def ensure_fleet_past_due_listener(db: AsyncSession, fleet: Fleet, agent: 
     return True
 
 
-async def ensure_fleet_health_answered(db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None) -> bool:
+async def ensure_fleet_health_answered(
+    db: AsyncSession, fleet: Fleet, agent: Agent, check: Any = None, refreshed: list[Any] | None = None
+) -> bool:
     """Give the orchestrator *agent* the listener of its health decisions; whether it was created.
 
     Born with the switch and run-as of the orchestrator's seeded health check,
     so a fleet whose check already runs gets it running on upgrade, and one not
     set up lists both in Enable fleet (off, ``created_disabled``). An existing
-    one keeps its switch and follows *fleet*. The Platform Health fleet gets
-    none, as it gets no check. Idempotent.
+    one keeps its switch and follows *fleet*; when its prompt or label differed
+    from the current builders it is appended to *refreshed* (#4389). The
+    Platform Health fleet gets none, as it gets no check. Idempotent.
     """
     from app.services.health.read_only import is_health_fleet
 
@@ -1149,8 +1212,8 @@ async def ensure_fleet_health_answered(db: AsyncSession, fleet: Fleet, agent: Ag
     )
     found = next((row for row in existing if is_fleet_health_answered(row)), None)
     if found is not None:
-        found.prompt = fleet_health_answered_prompt(fleet)
-        found.ai_label = False
+        if _refresh_seeded(found, prompt=fleet_health_answered_prompt(fleet)) and refreshed is not None:
+            refreshed.append(found)
         return False
     if check is None:
         check = next(iter(await _seeded_health_checks(db, agent.id)), None)
@@ -1335,7 +1398,9 @@ async def record_health_check_deleted(db: AsyncSession, assignment: object, *, a
     return True
 
 
-async def ensure_fleet_health_check(db: AsyncSession, fleet: Fleet, agent: Agent) -> bool:
+async def ensure_fleet_health_check(
+    db: AsyncSession, fleet: Fleet, agent: Agent, refreshed: list[Any] | None = None
+) -> bool:
     """Give *fleet*'s orchestrator *agent* the weekly health check; whether it was created.
 
     Born switched off with the ``created_disabled`` stamp, so the fleet reads
@@ -1343,7 +1408,9 @@ async def ensure_fleet_health_check(db: AsyncSession, fleet: Fleet, agent: Agent
     and only has its gate re-pointed at *fleet*. A fleet that opted out
     (:func:`fleet_health_check_mode` ``off`` or ``own``) gets none. Idempotent.
     The Platform Health fleet gets none either (#974): Platform Health checks
-    itself, and the read-only fleet could never switch the check on.
+    itself, and the read-only fleet could never switch the check on. An
+    existing check whose gate, prompt or label changed is appended to
+    *refreshed*, so the caller commits it (#4389).
     """
     from app.models.assignment import Assignment
     from app.services.assignment_pause import CREATED_DISABLED_REASON, pause_assignment
@@ -1363,13 +1430,12 @@ async def ensure_fleet_health_check(db: AsyncSession, fleet: Fleet, agent: Agent
     )
     gate = fleet_health_check_gate(fleet.id)
     if existing is not None:
-        if existing.activation_check != gate:
-            existing.activation_check = gate
         # The prompt names the fleet: a renamed fleet (an upgrade included) gets it rewritten (#2121).
-        prompt = fleet_health_check_prompt(fleet)
-        if existing.prompt != prompt:
-            existing.prompt = prompt
-        existing.ai_label = False
+        if (
+            _refresh_seeded(existing, activation_check=gate, prompt=fleet_health_check_prompt(fleet))
+            and refreshed is not None
+        ):
+            refreshed.append(existing)
         return False
     if fleet_health_check_mode(fleet) != HEALTH_CHECK_DEFAULT:
         return False
@@ -1625,11 +1691,14 @@ async def backfill_fleet_health_advisory(db: AsyncSession) -> int:
         agent = await db.get(Agent, fleet.orchestrator_agent_id)
         if agent is None:
             continue
+        # A seeded row whose prompt or trigger an upgrade rewrote counts too, else
+        # the rewrite is lost with the session on a boot where nothing else changed (#4389).
+        refreshed: list[Any] = []
         granted = await grant_fleet_health_advisory(db, agent)
-        created = await ensure_fleet_health_check(db, fleet, agent)
-        listening = await ensure_fleet_health_answered(db, fleet, agent)
-        overdue = await ensure_fleet_past_due_listener(db, fleet, agent)
-        if granted or created or listening or overdue:
+        created = await ensure_fleet_health_check(db, fleet, agent, refreshed=refreshed)
+        listening = await ensure_fleet_health_answered(db, fleet, agent, refreshed=refreshed)
+        overdue = await ensure_fleet_past_due_listener(db, fleet, agent, refreshed=refreshed)
+        if granted or created or listening or overdue or refreshed:
             changed += 1
     changed += await grant_health_check_holders(db)
     if changed:

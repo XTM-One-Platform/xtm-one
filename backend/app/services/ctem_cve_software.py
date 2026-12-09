@@ -18,13 +18,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
+from app.integrations.providers.opencti.cvss import Cvss, highest_cvss, opencti_cvss
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,40 @@ LOOKUP_READ = "read"
 LOOKUP_NO_READER = "no reader"
 LOOKUP_NO_ACCESS = "no OpenCTI access"
 LOOKUP_FAILED = "OpenCTI did not answer"
+
+#: #4293: the ``time.monotonic()`` value the OpenCTI and OpenCRQ reads of a bulk pass must end by;
+#: ``None`` outside one (a read then gets its whole :data:`LOOKUP_TIMEOUT_SECONDS`).
+_READ_DEADLINE: ContextVar[float | None] = ContextVar("ctem_gate_read_deadline", default=None)
+
+
+@contextmanager
+def read_deadline(deadline: float | None) -> Iterator[None]:
+    """#4293: the reads taken within the block end by *deadline* (a ``time.monotonic()`` value; ``None``: unbounded)."""
+    token = _READ_DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        _READ_DEADLINE.reset(token)
+
+
+def has_read_deadline() -> bool:
+    """#4409 reopen: whether a bulk pass set a read deadline (:func:`read_deadline`) for this context."""
+    return _READ_DEADLINE.get() is not None
+
+
+def read_timeout() -> float | None:
+    """#4293: the seconds the next read may take, ``None`` when the read deadline has passed.
+
+    :data:`LOOKUP_TIMEOUT_SECONDS` cut to the time left before the deadline :func:`read_deadline` set, so
+    the reads of one row never carry a pass past its budget: a pass that ran its reads one after the
+    other at the full timeout was cancelled at the hard limit and lost every decision it had taken.
+    """
+    deadline = _READ_DEADLINE.get()
+    if deadline is None:
+        return LOOKUP_TIMEOUT_SECONDS
+    left = deadline - time.monotonic()
+    return min(LOOKUP_TIMEOUT_SECONDS, left) if left > 0 else None
+
 
 _OCTI_VULNS = """
 query CtemGateCveVulns($filters: FilterGroup, $first: Int) {
@@ -75,6 +114,19 @@ query CtemGateCveFixCourses($to: [String], $first: Int) {
 }
 """
 
+# #4331: the product and the fixed version of each Software that ``remediates`` a CVE, with the CVE it
+# fixes, so a patch case spanning several products keeps one fix per product.
+_OCTI_CVE_PRODUCT_FIXES = """
+query CtemCaseCveProductFixes($to: [String], $first: Int) {
+  stixCoreRelationships(toId: $to, relationship_type: ["remediates"], fromTypes: ["Software"], first: $first) {
+    edges { node {
+      from { ... on Software { name vendor version } }
+      to { ... on Vulnerability { name } }
+    } }
+  }
+}
+"""
+
 #: #2829: where the gate's fixed version came from (``reconcile.fixed_version_source``).
 FIX_SOURCE_REMEDIATES = "opencti_remediates"
 FIX_SOURCE_COURSE_OF_ACTION = "course_of_action"
@@ -85,7 +137,12 @@ FIX_SOURCE_NONE = "none"
 _OCTI_VULN_SCORES = """
 query CtemGateCveScores($filters: FilterGroup, $first: Int) {
   vulnerabilities(filters: $filters, first: $first) {
-    edges { node { name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev } }
+    edges {
+      node {
+        name x_opencti_cvss_v4_base_score x_opencti_cvss_base_score x_opencti_cvss_v2_base_score
+        x_opencti_epss_score x_opencti_cisa_kev
+      }
+    }
   }
 }
 """
@@ -100,18 +157,36 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def highest_cvss_of(nodes: list[dict[str, Any]]) -> Cvss:
+    """#4442: the highest effective CVSS (v4, then v3, then v2 per node) of *nodes*, with its version (pure)."""
+    return highest_cvss(opencti_cvss(n or {}) for n in nodes)
+
+
+def node_cvss(node: dict[str, Any]) -> float | None:
+    """#4466: a Vulnerability's CVSS base score, newest version first (v4 > v3 > v2); 0 is no score (pure).
+
+    #4442: the effective score of :func:`app.integrations.providers.opencti.cvss.opencti_cvss`.
+    """
+    return opencti_cvss(node or {}).score
+
+
 def highest_scores(nodes: list[dict[str, Any]]) -> tuple[float | None, float | None, bool]:
-    """#2631: the highest CVSS and EPSS of *nodes*, and whether one is in CISA KEV (pure)."""
-    cvss = [v for n in nodes if (v := _number((n or {}).get("x_opencti_cvss_base_score"))) is not None]
+    """#2631: the highest CVSS and EPSS of *nodes*, and whether one is in CISA KEV (pure).
+
+    #4442: each node's CVSS is its effective score (v4, then v3, then v2; 0 is no score).
+    """
     epss = [v for n in nodes if (v := _number((n or {}).get("x_opencti_epss_score"))) is not None]
     kev = any((n or {}).get("x_opencti_cisa_kev") is True for n in nodes)
-    return (max(cvss) if cvss else None, max(epss) if epss else None, kev)
+    return (highest_cvss_of(nodes).score, max(epss) if epss else None, kev)
 
 
 async def read_cve_scores(
     client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
-) -> tuple[float | None, float | None, bool] | None:
-    """#2631: the CVSS, EPSS and KEV OpenCTI holds on *cves*; ``None`` when OpenCTI fails."""
+) -> tuple[float | None, float | None, bool, str | None] | None:
+    """#2631: the CVSS, EPSS and KEV OpenCTI holds on *cves*, and the CVSS major version (#4442).
+
+    ``None`` when OpenCTI fails.
+    """
     from app.integrations.providers.opencti._common import _graphql
     from app.services.ctem_metrics_collector import _fg
 
@@ -126,7 +201,30 @@ async def read_cve_scores(
         logger.info("CTEM scope gate: OpenCTI CVE scores unavailable: %s", err)
         return None
     nodes = [(e or {}).get("node") or {} for e in ((data or {}).get("vulnerabilities") or {}).get("edges") or []]
-    return highest_scores(nodes)
+    return (*highest_scores(nodes), highest_cvss_of(nodes).version)
+
+
+#: #4409 fourth reopen: the CVEs a bulk prefetch reads per OpenCTI round trip, and the round trips in flight.
+BULK_CVES = 50
+BULK_CONCURRENCY = 4
+#: Most ``has`` relations one bulk round trip reads (``MAX_RELATIONS`` per CVE list of a row before).
+BULK_MAX_RELATIONS = 5000
+
+_OCTI_VULNS_BULK = """
+query CtemGateCveBulk($filters: FilterGroup, $first: Int) {
+  vulnerabilities(filters: $filters, first: $first) {
+    edges { node { id name x_opencti_cvss_base_score x_opencti_epss_score x_opencti_cisa_kev } }
+  }
+}
+"""
+
+_OCTI_CVE_SOFTWARE_BY_CVE = """
+query CtemGateCveSoftwareByCve($to: [String], $first: Int) {
+  stixCoreRelationships(toId: $to, relationship_type: ["has"], fromTypes: ["Software"], first: $first) {
+    edges { node { from { ... on Software { name cpe } } to { ... on Vulnerability { name } } } }
+  }
+}
+"""
 
 
 def software_names(relations: list[dict[str, Any]]) -> list[str]:
@@ -177,6 +275,129 @@ async def read_cve_software(
     return software_names(relations)
 
 
+async def read_cves_bulk(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
+) -> dict[str, tuple[list[str], list[dict[str, Any]]]] | None:
+    """#4409 fourth reopen: per CVE (upper case) ``(software names, score nodes)`` of many *cves* in two round trips.
+
+    The same reads as :func:`read_cve_software` and :func:`read_cve_scores`, for the CVEs of many signals
+    at once: every CVE asked is answered (empty when OpenCTI does not hold it); ``None`` when OpenCTI fails.
+    """
+    from app.integrations.providers.opencti._common import _graphql
+    from app.services.ctem_metrics_collector import _fg
+
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        _OCTI_VULNS_BULK,
+        {"filters": _fg([{"key": ["name"], "values": cves}]), "first": len(cves) * 2},
+    )
+    if err:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk lookup unavailable: %s", err)
+        return None
+    out: dict[str, tuple[list[str], list[dict[str, Any]]]] = {str(c).strip().upper(): ([], []) for c in cves}
+    ids: set[str] = set()
+    for edge in ((data or {}).get("vulnerabilities") or {}).get("edges") or []:
+        node = (edge or {}).get("node") or {}
+        name = str(node.get("name") or "").strip().upper()
+        if name in out:
+            out[name][1].append(node)
+            if node.get("id"):
+                ids.add(str(node["id"]))
+    if not ids:
+        return out
+    first = min(BULK_MAX_RELATIONS, MAX_RELATIONS * len(ids))
+    variables = {"to": sorted(ids), "first": first}
+    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_SOFTWARE_BY_CVE, variables)
+    if err:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk software unavailable: %s", err)
+        return None
+    relations = _relations(data)
+    if len(relations) >= first:
+        # A full page may have cut a CVE's software: those rows are read one by one, as before.
+        logger.info("CTEM scope gate: OpenCTI CVE bulk software cut at %d relations, read per signal", first)
+        return None
+    for rel in relations:
+        name = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
+        if name in out:
+            for value in software_names([rel]):
+                if value not in out[name][0]:
+                    out[name][0].append(value)
+    return out
+
+
+async def cves_bulk(
+    db: AsyncSession,
+    reader: uuid.UUID | None,
+    cves: list[str],
+    *,
+    release: bool = False,
+    stats: dict[str, float] | None = None,
+) -> tuple[dict[str, tuple[list[str], list[dict[str, Any]]]], str]:
+    """#4409 fourth reopen: :func:`read_cves_bulk` of *cves* with *reader*'s own OpenCTI access, in round trips of
+    :data:`BULK_CVES` CVEs, :data:`BULK_CONCURRENCY` at a time, one credential lookup for all of them.
+
+    Answers the CVEs of the round trips that answered (the others are absent) and ``LOOKUP_READ`` when one did.
+    #4409 fifth reopen: *stats* (when given) adds ``bulk_round_trips``, ``bulk_round_trips_answered``,
+    ``bulk_cves_answered``, ``bulk_credentials`` (seconds of the credential lookup) and ``bulk_timeouts``.
+    """
+    stats = {} if stats is None else stats
+
+    def _add(name: str, value: float) -> None:
+        stats[name] = round(stats.get(name, 0.0) + value, 3)
+
+    if reader is None or not cves:
+        return {}, LOOKUP_NO_READER if reader is None else LOOKUP_READ
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI CVE bulk lookup not read, the pass deadline has passed")
+        return {}, LOOKUP_FAILED
+    from app.integrations.providers.opencti.capabilities import attach_probe
+    from app.services.ctem_metrics_collector import _user_creds
+
+    started = time.monotonic()
+    try:
+        cred = await _user_creds(db, str(reader), "opencti", release=release)
+    except Exception as exc:  # unreadable credentials: nothing is guessed
+        logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
+        return {}, LOOKUP_NO_ACCESS
+    finally:
+        _add("bulk_credentials", time.monotonic() - started)
+    if cred is None:
+        return {}, LOOKUP_NO_ACCESS
+    timeout = read_timeout()
+    if timeout is None:
+        # #4409 fifth reopen: the credential lookup itself can spend the window; nothing is left to read.
+        logger.info("CTEM scope gate: OpenCTI CVE bulk lookup not read, the pass deadline has passed")
+        _add("bulk_timeouts", 1)
+        return {}, LOOKUP_FAILED
+    base_url, headers = cred
+    probe = attach_probe(headers, base_url)
+    slots = asyncio.Semaphore(BULK_CONCURRENCY)
+    out: dict[str, tuple[list[str], list[dict[str, Any]]]] = {}
+
+    async def one(client: httpx.AsyncClient, chunk: list[str]) -> None:
+        async with slots:
+            found = await read_cves_bulk(client, base_url, probe, chunk)
+        if found is not None:
+            out.update(found)
+            _add("bulk_round_trips_answered", 1)
+
+    chunks = [cves[i : i + BULK_CVES] for i in range(0, len(cves), BULK_CVES)]
+    _add("bulk_round_trips", len(chunks))
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            await asyncio.wait_for(asyncio.gather(*(one(client, c) for c in chunks)), timeout=timeout)
+    except TimeoutError:
+        _add("bulk_timeouts", 1)
+        logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup timed out after %.1fs", timeout)
+    except Exception as exc:
+        logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup failed: %s", format_exception_message(exc))
+    _add("bulk_cves_answered", len(out))
+    return out, (LOOKUP_READ if out else LOOKUP_FAILED)
+
+
 def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:
     """#2829: the versions of the Software in *relations* (``remediates``), each once, in order (pure)."""
     from app.services.ctem_fixed_version import parse_version
@@ -199,6 +420,65 @@ def course_of_action_versions(relations: list[dict[str, Any]]) -> list[str]:
         if version and version not in out:
             out.append(version)
     return out
+
+
+def product_fixes(relations: list[dict[str, Any]]) -> dict[str, list[dict[str, str]]]:
+    """#4331: per CVE (upper case), the ``{product, fixed_version}`` of each remediating Software (pure).
+
+    A Software named ``<product> <version>`` (``Chrome 157.0.8103.50``) is read as that product
+    and version when the version field is empty or agrees (#2038). An entry without a product, a
+    parsable version or a CVE name is dropped; each (product, version) is kept once per CVE.
+    """
+    from app.services.ctem_fixed_version import parse_version, same_version
+
+    out: dict[str, list[dict[str, str]]] = {}
+    for rel in relations:
+        node = (rel or {}).get("from") or {}
+        cve = str(((rel or {}).get("to") or {}).get("name") or "").strip().upper()
+        name = " ".join(str(node.get("name") or "").split())
+        version = str(node.get("version") or "").strip()[:100]
+        head, _, tail = name.rpartition(" ")
+        if head and parse_version(tail) is not None and (not version or same_version(version, tail.lstrip("vV"))):
+            name, version = head, version or tail
+        if not cve or not name or not version or parse_version(version) is None:
+            continue
+        entry = {"product": name[:80], "fixed_version": version}
+        if entry not in (kept := out.setdefault(cve, [])):
+            kept.append(entry)
+    return out
+
+
+async def read_cve_product_fixes(
+    client: httpx.AsyncClient, base_url: str, headers: dict[str, str], cves: list[str]
+) -> dict[str, list[dict[str, str]]] | None:
+    """#4331: :func:`product_fixes` of *cves* as OpenCTI holds them; ``None`` when OpenCTI fails."""
+    from app.integrations.providers.opencti._common import _graphql
+    from app.services.ctem_metrics_collector import _fg
+
+    data, err = await _graphql(
+        client,
+        base_url,
+        headers,
+        _OCTI_VULNS,
+        {"filters": _fg([{"key": ["name"], "values": cves}]), "first": len(cves) * 2},
+    )
+    if err:
+        logger.info("CTEM cases: OpenCTI CVE product fix lookup unavailable: %s", err)
+        return None
+    ids = sorted(
+        {
+            str(node["id"])
+            for e in ((data or {}).get("vulnerabilities") or {}).get("edges") or []
+            if (node := (e or {}).get("node")) and node.get("id")
+        }
+    )
+    if not ids:
+        return {}
+    data, err = await _graphql(client, base_url, headers, _OCTI_CVE_PRODUCT_FIXES, {"to": ids, "first": MAX_RELATIONS})
+    if err:
+        logger.info("CTEM cases: OpenCTI remediating software of the case CVEs unavailable: %s", err)
+        return None
+    return product_fixes(_relations(data))
 
 
 def _relations(data: Any) -> list[dict[str, Any]]:
@@ -257,6 +537,10 @@ async def _read_with_access(
     """``(answer, how the read went)``: *read* run with *reader*'s own OpenCTI access (#2631)."""
     if reader is None:
         return None, LOOKUP_NO_READER
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI %s not read, the pass deadline has passed", what)
+        return None, LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -269,13 +553,13 @@ async def _read_with_access(
         return None, LOOKUP_NO_ACCESS
     base_url, headers = cred
     try:
-        async with httpx.AsyncClient(timeout=LOOKUP_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             found = await asyncio.wait_for(
                 read(client, base_url, attach_probe(headers, base_url), cves[:MAX_CVES]),
-                timeout=LOOKUP_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
     except TimeoutError:
-        logger.warning("CTEM scope gate: OpenCTI %s timed out after %ss", what, LOOKUP_TIMEOUT_SECONDS)
+        logger.warning("CTEM scope gate: OpenCTI %s timed out after %.1fs", what, timeout)
         found = None
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI %s failed: %s", what, format_exception_message(exc))
@@ -287,13 +571,13 @@ async def _read_with_access(
 
 async def cve_scores(
     db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
-) -> tuple[tuple[float | None, float | None, bool], str]:
-    """#2631: ``((cvss, epss, kev), how the read went)`` for *cves*, read with *reader*'s own access.
+) -> tuple[tuple[float | None, float | None, bool, str | None], str]:
+    """#2631: ``((cvss, epss, kev, cvss version), how the read went)`` for *cves*, with *reader*'s access.
 
     *release* as :func:`cve_software`.
     """
     found, how = await _read_with_access(db, reader, cves, read_cve_scores, release=release, what="CVE scores")
-    return (found if found is not None else (None, None, False)), how
+    return (found if found is not None else (None, None, False, None)), how
 
 
 async def cve_fixes(
@@ -307,6 +591,16 @@ async def cve_fixes(
     return (found if found is not None else ((), FIX_SOURCE_NONE)), how
 
 
+async def cve_product_fixes(
+    db: AsyncSession, reader: uuid.UUID | None, cves: list[str]
+) -> tuple[dict[str, list[dict[str, str]]], str]:
+    """#4331: ``(per CVE the remediating products and fixes, how the read went)``, read with *reader*'s access."""
+    found, how = await _read_with_access(
+        db, reader, cves, read_cve_product_fixes, release=False, what="CVE product fix lookup"
+    )
+    return (found if isinstance(found, dict) else {}), how
+
+
 async def cve_software(
     db: AsyncSession, reader: uuid.UUID | None, cves: list[str], *, release: bool = False
 ) -> tuple[tuple[str, ...], str]:
@@ -317,6 +611,10 @@ async def cve_software(
     """
     if reader is None:
         return (), LOOKUP_NO_READER
+    timeout = read_timeout()
+    if timeout is None:
+        logger.info("CTEM scope gate: OpenCTI CVE lookup not read, the pass deadline has passed")
+        return (), LOOKUP_FAILED
     from app.integrations.providers.opencti.capabilities import attach_probe
     from app.services.ctem_metrics_collector import _user_creds
 
@@ -332,13 +630,13 @@ async def cve_software(
         return (), LOOKUP_NO_ACCESS
     base_url, headers = cred
     try:
-        async with httpx.AsyncClient(timeout=LOOKUP_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             found = await asyncio.wait_for(
                 read_cve_software(client, base_url, attach_probe(headers, base_url), cves[:MAX_CVES]),
-                timeout=LOOKUP_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
     except TimeoutError:
-        logger.warning("CTEM scope gate: OpenCTI CVE lookup timed out after %ss", LOOKUP_TIMEOUT_SECONDS)
+        logger.warning("CTEM scope gate: OpenCTI CVE lookup timed out after %.1fs", timeout)
         found = None
     except Exception as exc:
         logger.warning("CTEM scope gate: OpenCTI CVE lookup failed: %s", format_exception_message(exc))

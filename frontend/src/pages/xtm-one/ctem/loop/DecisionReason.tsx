@@ -12,7 +12,7 @@
 import { type HotTone, ToneBadge } from "@/components/ui/tone-badge";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import type { CtemDecisionRecord, CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemDecisionRecord, CtemSignalFilterState, CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { formatDayIntl } from "@/lib/relative-time";
@@ -21,8 +21,8 @@ import { primaryAssetsRow, thresholdSource, thresholdWithSource } from "./decisi
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
-/** English labels of the signal states, translated where drawn. */
-export const SIGNAL_STATE_LABEL: Record<CtemSignalState, string> = {
+/** English labels of the signal states, translated where drawn; `case_closed` is a case_opened signal of a closed case (#4241). */
+export const SIGNAL_STATE_LABEL: Record<CtemSignalFilterState, string> = {
   new: "New",
   confirmed: "Confirmed",
   // The stored state keeps its name; it reads as what it is, never as a task (Sam, 23 Nov 2026, #1505).
@@ -30,16 +30,19 @@ export const SIGNAL_STATE_LABEL: Record<CtemSignalState, string> = {
   discarded: "Discarded",
   watchlist: "Watchlist",
   case_opened: "Case opened",
+  case_closed: "Case closed",
 };
 
 /** A signal state in the hot tones of the case states (#1267). */
-const SIGNAL_STATE_TONE: Record<CtemSignalState, HotTone> = {
+const SIGNAL_STATE_TONE: Record<CtemSignalFilterState, HotTone> = {
   new: "blue",
   confirmed: "blue",
   to_validate: "neutral",
   discarded: "neutral",
   watchlist: "yellow",
   case_opened: "orange",
+  // A closed case is no live work: neutral, as a stopped signal (#4241).
+  case_closed: "neutral",
 };
 
 /**
@@ -59,6 +62,8 @@ const REASON_SENTENCE = {
   score_missing: "No score read: {score} held for validation (policy minimum {minimum})",
   internet_exposure_required: "No internet-facing asset, and the policy requires internet exposure",
   primary_asset_below_policy: "No primary asset at or above {minimum}",
+  below_severity_floor: "Severity {severity} below the policy minimum {minimum}",
+  dev_dependency: "Development or test dependency, not shipped with the product",
   no_risk_scenario: "No risk scenario holds the subject",
   risk_scenario_unreadable: "A risk scenario is required and OpenCRQ could not be read",
   criticality_unknown: "Criticality unknown, below the scope threshold {threshold}",
@@ -66,6 +71,7 @@ const REASON_SENTENCE = {
   in_scope: "In scope: criticality {criticality} (threshold {threshold}), confidence {confidence}",
   no_dependency: "No primary asset depends on this organization",
   account_disabled: "Not exposed: the account is disabled",
+  repository_not_imported: "Not in scope: the GitHub asset sync leaves out {reason, select, archived {archived repositories} other {forks}}",
   version_not_verified:
     "Version not verified: matched on {assets, plural, one {# asset} other {# assets}} by software name, no running version proven",
 } as const;
@@ -87,12 +93,15 @@ const NEXT_STEP = {
   score_missing: "Decided again once a {score} is read for it",
   internet_exposure_required: "Becomes a case if an internet-facing asset holds it",
   primary_asset_below_policy: "Becomes a case if a primary asset at or above {minimum} holds it",
+  below_severity_floor: "Becomes a case if its severity reaches {minimum}, it is known exploited or its EPSS reaches the policy minimum",
+  dev_dependency: "Becomes a case if it is known exploited or critical",
   no_risk_scenario: "Becomes a case once a risk scenario holds it",
   risk_scenario_unreadable: "Becomes a case once OpenCRQ can be read and a risk scenario holds it",
   criticality_unknown: "Becomes a case once an asset at or above {threshold} holds it",
   below_scope_threshold: "Becomes a case if criticality rises to {threshold}",
   no_dependency: "Becomes a case once a primary asset depends on this organization",
   account_disabled: "Becomes a case if the account is enabled again",
+  repository_not_imported: "Decided again once the GitHub asset sync includes {reason, select, archived {archived repositories} other {forks}}",
   version_not_verified: "Becomes a case once an asset reports the affected product with its version",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
@@ -119,7 +128,33 @@ export function lookupRetry(decision: CtemDecisionRecord | null | undefined): "s
 
 /** The level words a record carries (criticality, threshold, confidence), translated before they fill a sentence. */
 const LEVEL_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", critical: "Critical" };
-const LEVEL_PARAMS = new Set(["criticality", "threshold", "minimum", "confidence"]);
+const LEVEL_PARAMS = new Set(["criticality", "threshold", "minimum", "confidence", "severity"]);
+
+/**
+ * #4125 UX r1 B1: a vulnerability severity in words, with the severity keys. The bare "Medium"
+ * key means a duration in fr/es/ja ("Moyen terme"), so a severity never goes through LEVEL_LABEL. @i18n-keys
+ */
+const SEVERITY_LEVEL_LABEL = {
+  low: "Low (severity)",
+  medium: "Medium (severity)",
+  high: "High (severity)",
+  critical: "Critical (severity)",
+} as const;
+const SEVERITY_LEVEL_LABELS: Readonly<Record<string, string>> = SEVERITY_LEVEL_LABEL;
+/** The reason codes whose `severity` and `minimum` params are vulnerability severities. */
+const SEVERITY_REASONS = new Set(["below_severity_floor"]);
+/** The policy rules whose value and threshold are vulnerability severities. */
+export const SEVERITY_RULES = new Set(["vulnerability_severity_min"]);
+
+/** A vulnerability severity in words; anything else goes through levelLabel. */
+export function severityLevelLabel(value: unknown, t_i18n: Translate): string | number {
+  if (typeof value === "string" && SEVERITY_LEVEL_LABELS[value]) return t_i18n(SEVERITY_LEVEL_LABELS[value]);
+  return levelLabel(value, t_i18n);
+}
+
+/** #4125: the dependency scopes the dev_dependency check records (`value`, `threshold`), in words. @i18n-keys */
+const DEPENDENCY_SCOPE_LABEL = { development: "Development", dev: "Development", test: "Test scope", runtime: "Runtime" } as const;
+const DEPENDENCY_SCOPE_LABELS: Readonly<Record<string, string>> = DEPENDENCY_SCOPE_LABEL;
 
 /** The exclusion kinds the gate reads (`reason_params.kind` of excluded_by_policy), in words (#851 UX round 4 B7). @i18n-keys */
 const EXCLUSION_KIND_LABEL = { product: "Product", asset_group: "Asset group", tag: "Tag" } as const;
@@ -138,6 +173,8 @@ const POLICY_RULE_LABEL = {
   epss_min: "EPSS minimum",
   internet_exposure_required: "Internet exposure required",
   min_primary_asset_criticality: "Primary asset minimum criticality",
+  vulnerability_severity_min: "Vulnerability severity minimum",
+  dev_dependency: "Development dependency",
   require_risk_scenario: "Risk scenario required",
 } as const;
 const POLICY_RULE_LABELS: Readonly<Record<string, string>> = POLICY_RULE_LABEL;
@@ -146,7 +183,8 @@ const POLICY_RULE_LABELS: Readonly<Record<string, string>> = POLICY_RULE_LABEL;
 export function levelLabel(value: unknown, t_i18n: Translate): string | number {
   if (typeof value === "number") return value;
   if (typeof value !== "string" || !value) return "";
-  return LEVEL_LABEL[value] ? t_i18n(LEVEL_LABEL[value]) : value;
+  if (LEVEL_LABEL[value]) return t_i18n(LEVEL_LABEL[value]);
+  return DEPENDENCY_SCOPE_LABELS[value] ? t_i18n(DEPENDENCY_SCOPE_LABELS[value]) : value;
 }
 
 function lensLabel(value: unknown, t_i18n: Translate): string {
@@ -169,7 +207,7 @@ function policyCheckLabel(rule: string, passed: boolean, t_i18n: Translate): str
  * taken while OpenCTI did not answer is not final and says so (UX r1 B1 on #2548):
  * "Waiting for OpenCTI" while a retry is scheduled, "OpenCTI not read" once retries stopped.
  */
-export function signalStateLabel(state: CtemSignalState, decision: CtemDecisionRecord | null | undefined): string {
+export function signalStateLabel(state: CtemSignalFilterState, decision: CtemDecisionRecord | null | undefined): string {
   if (state === "to_validate") {
     const lookup = lookupRetry(decision);
     if (lookup === "scheduled") return "Waiting for OpenCTI";
@@ -178,7 +216,7 @@ export function signalStateLabel(state: CtemSignalState, decision: CtemDecisionR
   return SIGNAL_STATE_LABEL[state] ?? state;
 }
 
-function SignalStateChip({ state, decision }: { state: CtemSignalState; decision?: CtemDecisionRecord | null }) {
+function SignalStateChip({ state, decision }: { state: CtemSignalFilterState; decision?: CtemDecisionRecord | null }) {
   const { t_i18n } = useFormatter();
   return <ToneBadge tone={SIGNAL_STATE_TONE[state] ?? "neutral"}>{t_i18n(signalStateLabel(state, decision))}</ToneBadge>;
 }
@@ -210,8 +248,10 @@ function sentenceParams(
   formatDay: (iso: string) => string,
 ): Record<string, string | number> {
   const params: Record<string, string | number> = {};
+  const severityReason = SEVERITY_REASONS.has(decision.reason_code ?? "");
   for (const [key, value] of Object.entries(decision.reason_params ?? {})) {
-    if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
+    if (severityReason && (key === "severity" || key === "minimum")) params[key] = severityLevelLabel(value, t_i18n);
+    else if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
     else params[key] = value;
@@ -528,7 +568,8 @@ export function DecisionReason({
   showInputs = false,
   showNextStep = showInputs,
 }: {
-  state: CtemSignalState;
+  /** The state the signal reads as (`signalShownState`): `case_closed` for a signal of a closed case. */
+  state: CtemSignalFilterState;
   decision: CtemDecisionRecord | null | undefined;
   /** The loop trace lists the inputs; a row keeps the chip and the sentence. */
   showInputs?: boolean;

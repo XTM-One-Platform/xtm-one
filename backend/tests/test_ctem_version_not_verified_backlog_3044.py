@@ -190,7 +190,7 @@ async def test_a_slow_read_still_leaves_the_prepared_rows_decided(monkeypatch: p
     async def _reader(_db: Any) -> None:
         return None
 
-    async def _scenarios(_db: Any, *, user_id: Any) -> gate.ScenarioIndex:
+    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> gate.ScenarioIndex:
         return gate.ScenarioIndex()
 
     async def _remote(_db: Any, row: Any, *_a: Any, **_kw: Any) -> None:

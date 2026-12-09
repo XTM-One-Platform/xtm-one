@@ -5,7 +5,8 @@
 Some integrations hold what a platform LLM provider runs on: an OpenRouter
 account (``services/openrouter_llm_provider.py``), an Abliteration project
 (``services/abliteration_llm_provider.py``), a MeraGPT account
-(``services/meragpt_llm_provider.py``), an LM Studio server
+(``services/meragpt_llm_provider.py``), an OVHcloud AI Endpoints key
+(``services/ovhcloud_ai_endpoints_llm_provider.py``), an LM Studio server
 (``services/lmstudio_llm_provider.py``). Their console creates
 the provider from the integration, or adopts one already configured, then picks
 the models it offers. The config records the integration

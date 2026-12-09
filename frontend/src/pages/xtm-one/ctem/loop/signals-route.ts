@@ -7,7 +7,7 @@
  * URL (`state`, `path`, the table's `s_` keys) and so does the open loop trace (`signal`),
  * so every view is a link.
  */
-import { CTEM_SIGNAL_STATES, type CtemSignalState } from "@/hooks/api/useCtemSignalsApi";
+import { CTEM_SIGNAL_FILTER_STATES, type CtemSignalFilterState } from "@/hooks/api/useCtemSignalsApi";
 
 export const SIGNALS_PATH = "/ctem/signals";
 export const SIGNAL_SOURCES_PATH = "/ctem/signals/sources";
@@ -35,7 +35,8 @@ export function selectAllScope(params: URLSearchParams): { trigger_path?: string
 }
 
 export interface SignalsView {
-  state?: CtemSignalState | null;
+  /** A stored state, or `case_closed`: the signals of a closed case (#4241). */
+  state?: CtemSignalFilterState | null;
   path?: string | null;
   /** The signal whose loop trace is open. */
   signal?: string | null;
@@ -54,7 +55,7 @@ export function signalsHref(view: SignalsView = {}): string {
 /** The view a Signals tab URL names; an unknown state reads as every state. */
 export function readSignalsView(params: URLSearchParams): Required<SignalsView> {
   const rawState = params.get(SIGNALS_PARAMS.state);
-  const state = CTEM_SIGNAL_STATES.find((s) => s === rawState) ?? null;
+  const state = CTEM_SIGNAL_FILTER_STATES.find((s) => s === rawState) ?? null;
   return {
     state,
     path: params.get(SIGNALS_PARAMS.path) || null,

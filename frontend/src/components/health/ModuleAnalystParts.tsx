@@ -182,7 +182,7 @@ export function ModuleAnalystBlock({
   }
   return (
     <section className="space-y-1.5" aria-label={t_i18n("Last check round")} data-testid={`health-investigation-${module}`}>
-      <AiBlockHeader module={module} caption={t_i18n("Last check round")} items={[analyse.item, investigate.item]} busy={analyse.busy || investigate.busy} />
+      <AiBlockHeader module={module} caption={t_i18n("Last check round")} items={[...analyse.items, investigate.item]} busy={analyse.busy || investigate.busy} />
       <InvestigationBody investigation={investigation} />
       {analyse.failed ? <AnalysisStartFailed /> : null}
     </section>

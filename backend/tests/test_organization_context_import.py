@@ -34,6 +34,7 @@ def test_every_section_has_a_field_sources_and_filters():
     assert imp.SECTION_SOURCES["assets"] == (
         "openaev",
         "opencti",
+        "opencrq",
         "intune",
         "defender",
         "tanium",
@@ -41,6 +42,20 @@ def test_every_section_has_a_field_sources_and_filters():
         "servicenow",
         "github",
         "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "runzero",
+        "gcp",
+        "tenable",
+        "qualys",
+        "rapid7",
+        "kubernetes",
+        "entra",
+        "okta",
+        "prisma_cloud",
+        "sentinelone",
+        "snyk",
     )
 
 

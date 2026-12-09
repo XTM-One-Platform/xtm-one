@@ -6,6 +6,9 @@
  * decision record (#1518) read the same table, so one event reads the same
  * on both.
  */
+import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
+import { eventIssueLabel } from "./case-issue-label";
+
 export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   created: "Created the case",
   issue_added: "Added an issue",
@@ -26,6 +29,10 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   sla_breached: "Escalated: SLA breached",
   // The case sweep found the case waiting on nobody: no gate, no reminder, no activity (#1736).
   stalled: "Stalled: waiting on nobody",
+  // A person or a supervising run asked the loop to run again, e.g. an approved re-scope (#4353).
+  loop_requested: "Asked the loop to run again",
+  // A post-quantum compliance deadline the case covers is at risk or passed (#3975).
+  deadline_risk: "Compliance deadline at risk",
   // How the CVE would be exploited, read from OpenCRQ by triage (CTEM-24-UI, #936).
   exploitation: "Recorded how it would be exploited",
   // The attack-path reach of the affected asset, read from OpenCRQ by triage (CTEM-23-UI, #1289).
@@ -48,14 +55,70 @@ export const CASE_EVENT_LABEL: Readonly<Record<string, string>> = {
   scenario: "Recorded the validation scenario",
   // A fix applied through a bound integration under ctem.production_change (#2061).
   applied_change: "Applied a change through an integration",
+  // The data context of a post-quantum case: suggested from data labels, or confirmed by the owner (#3879).
+  data_context: "Recorded the data context",
   // A fact scoping could not read, asked instead of a close (#2798).
   evidence_request: "Asked for evidence",
 };
 
-/** The words of an evidence request's status (#2798). @i18n-keys */
+/** The words of an evidence request's status (#2798); `closed`: the platform closed the case first (#4352). @i18n-keys */
 const EVIDENCE_REQUEST_STATUS_LABELS = {
   open: "Evidence requested",
   answered: "Evidence received",
+  closed: "Evidence request closed",
 } as const;
 
 export const EVIDENCE_REQUEST_STATUS_LABEL: Readonly<Record<string, string>> = EVIDENCE_REQUEST_STATUS_LABELS;
+
+/**
+ * The evidence the store writes on a request a platform close made obsolete
+ * (`ctem_cases_store.OBSOLETE_EVIDENCE_REQUEST`, #3560): never a fact to show as written.
+ */
+export const OBSOLETE_EVIDENCE_REQUEST = "obsolete: case closed by the platform";
+
+/** What an `evidence_request` event does (#4352): asks, receives the evidence, or closes the request unanswered. */
+export type EvidenceRequestStep = "open" | "answered" | "closed";
+
+type EventWords = { kind: string | null; to?: string | null; evidence?: string | null };
+
+/** The step of an `evidence_request` event, null for any other kind: an `answered` with the obsolete evidence is a close. */
+export function evidenceRequestStep(event: EventWords): EvidenceRequestStep | null {
+  if (event.kind !== "evidence_request") return null;
+  if (event.to !== "answered") return "open";
+  return (event.evidence ?? "").trim().toLowerCase() === OBSOLETE_EVIDENCE_REQUEST ? "closed" : "answered";
+}
+
+/** The History words of each evidence request step (#4352): a closed request never reads "Asked for evidence". @i18n-keys */
+const EVIDENCE_REQUEST_EVENT_LABELS = {
+  open: "Asked for evidence",
+  answered: "Evidence received",
+  closed: "Evidence request closed",
+} as const satisfies Record<EvidenceRequestStep, string>;
+
+/**
+ * The words of an event, untranslated: its kind's label, an evidence request by its step
+ * (#4352). Null for a kind with no words; the caller says "Changed the case".
+ */
+export function caseEventLabel(event: EventWords): string | null {
+  const step = evidenceRequestStep(event);
+  if (step) return EVIDENCE_REQUEST_EVENT_LABELS[step];
+  return (event.kind && CASE_EVENT_LABEL[event.kind]) || null;
+}
+
+/** The kinds of event about one case member: each names that member (#1936, #4352). */
+const MEMBER_EVENT_KINDS: ReadonlySet<string> = new Set(["issue_added", "issue_closed", "split", "signal"]);
+
+type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+/**
+ * What an event is about, in words, after its label (#4352): a member event names its member
+ * (the CVE, the signal's name, else "Signal: <path>"; never an id), an evidence request names
+ * what it asked, and a request the platform closed says so. Null when nothing nameable remains.
+ */
+export function caseEventSubject(event: CtemCaseEvent, t: Translate): string | null {
+  if (MEMBER_EVENT_KINDS.has(event.kind)) return eventIssueLabel(event, t);
+  const step = evidenceRequestStep(event);
+  if (step === "closed") return t("Case closed by the platform");
+  if (step) return (event.reason ?? "").trim() || null;
+  return null;
+}

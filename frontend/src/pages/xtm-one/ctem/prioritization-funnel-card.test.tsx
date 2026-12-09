@@ -341,6 +341,17 @@ describe("the gate counts", () => {
     });
   });
 
+  // #4241: a signal of a closed case passed both gates but is no open case's work.
+  it("counts the signals of a closed case in scope, never in cases", () => {
+    expect(signalGateCounts({ confirmed: 1, case_opened: 1, case_closed: 4 })).toEqual({
+      total: 6,
+      confirmed: 6,
+      inScope: 6,
+      cases: 1,
+      watchlist: 0,
+    });
+  });
+
   it("draws the line under the stage funnel, and nothing before the signals API answers", () => {
     casesRead.value = { data: undefined };
     signalsRead.value = { data: undefined };
@@ -350,7 +361,7 @@ describe("the gate counts", () => {
     signalsRead.value = { data: { total: 3, counts: { to_validate: 1, watchlist: 1, confirmed: 1 }, signals: [] } };
     draw(<PrioritizationFunnelWithCases funnel={SAMPLE_FUNNEL} openctiUrl="https://cti.example" />);
     expect(screen.getByTestId("ctem-funnel-gate-counts").textContent).toBe(
-      "Signals: 3 in, 2 confirmed, 1 in scope, 0 opened a case, 1 on the watchlist Show the watchlist",
+      "Signals: 3 in, 2 confirmed, 1 in scope, 0 in an open case, 1 on the watchlist Show the watchlist",
     );
     signalsRead.value = { data: undefined };
   });
@@ -376,7 +387,7 @@ describe("the gate counts", () => {
     draw(<PrioritizationFunnelWithCases funnel={SAMPLE_FUNNEL} openctiUrl="https://cti.example" />);
     const line = screen.getByTestId("ctem-funnel-gate-counts").textContent ?? "";
     expect(line.startsWith("Signals: ")).toBe(true);
-    expect(line).toContain("1 opened a case");
+    expect(line).toContain("1 in an open case");
     expect(line).not.toMatch(/\d+ cases?\b/);
     signalsRead.value = { data: undefined };
   });

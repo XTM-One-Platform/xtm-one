@@ -39,8 +39,15 @@ def _case() -> CtemCase:
     )
 
 
-def _hop(asset: str, source: str = "rule") -> dict[str, Any]:
-    return {"primary_asset_key": "payments platform", "asset": asset, "through": asset, "source": source}
+def _hop(asset: str, source: str = "rule", *, verified: bool = True) -> dict[str, Any]:
+    """A chain hop; a rule hop is a case asset only with its running version verified (#4420)."""
+    return {
+        "primary_asset_key": "payments platform",
+        "asset": asset,
+        "through": asset,
+        "source": source,
+        "version_verified": verified,
+    }
 
 
 def _signal(external_id: str, decision: dict[str, Any]) -> rules.SourceIssue:

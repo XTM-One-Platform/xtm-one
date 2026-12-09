@@ -668,17 +668,14 @@ function nearestPainted(spans, t) {
   return null;
 }
 
-// A video at the source time `t`: playing at the time map's rate, pulled in by its speed toward the host's
-// playhead (the one clock; a seek stalls the picture) and moved only past a gap no speed closes soon;
+// A video at the source time `t`: playing at the time map's rate, never pulled in by its speed (#3507: a pulled
+// speed is seen and heard as the film slowing down and speeding up), moved only past a gap of half a second;
 // paused, seeked exactly (the frame drawn waits for the seek of the one it shows).
 function drive(source, video, t, rate, audible, shown) {
   if (S.playing && rate > 0) {
     const base = rate * S.rate;
     const gap = video.seeking ? 0 : (t - video.currentTime) / base;
-    // Within a tenth of a second the video runs free: the host's playhead reads its clock off this video, so a
-    // pull there would only slow it down by the frame the playhead lags behind it.
-    const pull = Math.abs(gap) < 0.1 ? 0 : clamp(gap, -0.2, 0.2);
-    const r = clamp(base * (1 + pull), 0.0625, 16);
+    const r = clamp(base, 0.0625, 16);
     if (Math.abs(video.playbackRate - r) > 0.01) video.playbackRate = r;
     video.muted = S.muted || !audible;
     video.volume = clamp(source.volume * envelopeAt(source.duck, S.T), 0, 1);
@@ -723,20 +720,32 @@ function previewSource(parent, sc) {
 
 // A pooled video's part in the read-ahead (`prepareAhead`), from `first`, the source time it shows first:
 // `prime` sends it there, built ahead, so it is decoded before it comes on screen; `want(turn)` (`turn`: a load slot
-// is free) loads its first PRIME_S and answers whether that took a slot; `rest` takes a video out of the window back
-// to its metadata, so a take the playhead left (a seek back, a scene played) stops taking the link.
+// is free) loads its first PRIME_S and answers whether that took a slot; `rest` takes a video out of the window that
+// has no frame yet back to its metadata, so a take the playhead left before it loaded stops taking the link. One that
+// holds a frame keeps its data (#3507: a take put back to metadata and asked again blinked at its scene boundary).
 function readAhead(source, first) {
   const video = source.video;
   source.first = first;
-  source.prime = () => { if (!source.active && video.paused && Math.abs(video.currentTime - first) > 0.02) video.currentTime = first; };
+  // Its first prime always seeks, even when the element already stands at `first` (a take cut from 0:00): a video
+  // never seeked decodes no frame ahead, so its scene came in 0.25-0.35 s late and the load gate's `pictureWaits`
+  // held the clock right after Play or at the boundary (#3507, E2E player-plays stallEvents picture -1, waits true).
+  source.seeked = false;
+  source.prime = () => {
+    if (source.active || !video.paused) return;
+    if (!source.seeked || Math.abs(video.currentTime - first) > 0.02) { video.currentTime = first; source.seeked = true; }
+  };
+  // A take that already holds its first seconds (the head of the file came with its metadata) is primed only while
+  // the transport stands: playing, a seek sent to it right before its scene dropped its readyState and the load
+  // gate held the clock at the boundary (#3507, E2E player-plays boundaryHolds, waits false, after #4109).
   source.want = (turn) => {
-    if (source.active || buffers(video, first, first + PRIME_S)) return false;
+    if (source.active) return false;
+    if (buffers(video, first, first + PRIME_S)) { if (!S.playing) source.prime(); return false; }
     if (!turn) return false;
     if (video.preload !== 'auto') video.preload = 'auto';
     source.prime();
     return true;
   };
-  source.rest = () => { if (!source.active && video.paused && video.preload === 'auto') video.preload = 'metadata'; };
+  source.rest = () => { if (!source.active && video.paused && video.readyState < 2 && video.preload === 'auto') video.preload = 'metadata'; };
   return source;
 }
 
@@ -2840,9 +2849,22 @@ function outputTime(source, now) {
   const sc = source.scene, video = source.video;
   if (!sc || !Number.isFinite(sc.start) || !Number.isFinite(sc.end)) return null;
   const x = clamp(now - sc.start, 0, Math.max(sc.end - sc.start, 0));
+  // A looping end plays its last second again and again: its video's time maps back to no output time.
+  const ext = sc.extend;
+  if (ext && ext.mode === 'loop' && x >= ext.from - ext.fade) return null;
   const rate = mapRate(sc.time_map, x);
   if (!(rate > 0)) return null;
   return sc.start + x + (video.currentTime - mapTime(sc.time_map, x)) / rate;
+}
+
+// How far the picture's clock may read from the frame drawn last (output seconds): `drive` moves a video past half a
+// second, so a reading past it is a video on its way to its time, never the time the screen shows.
+const CLOCK_SLACK_S = 0.5;
+
+// Whether the page still holds a video built into a scene: in the page, with a source. One taken out (`release`) loads
+// nothing any more, so the load gate and the picture hold never wait on it.
+function shownVideo(video) {
+  return video.isConnected && !!video.getAttribute('src');
 }
 
 // Whether a video holds its seconds `from` to `to` (a few hundredths of slack): buffered, or able to play through.
@@ -3278,6 +3300,10 @@ window.__xtm = {
   },
   // The preview's master clock, playing: the output time the picture on screen shows, read off the video of the
   // newest scene on screen that plays one (it is what the eye follows); null where none plays (a card, a still).
+  // A reading further than CLOCK_SLACK_S from the frame drawn last is no clock: that video is not at its scene's
+  // time (a seek not applied yet, a looping end gone back to its loop's start), and `drive` sends it there. Read as
+  // the clock, it moved the playhead back by the scene's trim and the preview played the same stretch again and
+  // again (#3507: 1:14.1 back to 0:50.4, three times, on a film whose two scenes are cut from one take).
   clock() {
     if (!S.media || !S.playing) return null;
     for (const i of [...(S.active || [])].reverse()) {
@@ -3286,7 +3312,7 @@ window.__xtm = {
         const video = source.video;
         if (!source.scene || !source.active || source.covers.length || video.paused || video.seeking || video.readyState < 2) continue;
         const t = outputTime(source, S.T);
-        if (Number.isFinite(t)) return t;
+        if (Number.isFinite(t) && Math.abs(t - S.T) <= CLOCK_SLACK_S) return t;
       }
     }
     return null;
@@ -3301,10 +3327,38 @@ window.__xtm = {
         if (!(source.scene || source.insert) || !source.active || source.covers.length) continue;
         // A lost video is reported (`onSourceLost`), never waited on: it would hold the clock for good.
         if (source.video.error) continue;
+        // Nor one the page no longer holds (`release`: its source taken away, readyState 0 and no error): it never
+        // loads again, and held the clock for good at a scene boundary of film 83ecc30d (#3507 reopen).
+        if (!shownVideo(source.video)) continue;
         if (source.video.seeking || source.video.readyState < 3) return true;
       }
     }
     return false;
+  },
+  // Read-only diagnosis of `clock` (E2E PLAYER-METRICS, #3507): each video of a scene on screen, newest scene first,
+  // with what `clock` weighs: whether it is active, covered, paused, seeking, its readyState and how far its output
+  // time is from the frame drawn last (`off`, null when it maps to none). Changes nothing on the page.
+  clockSources() {
+    if (!S.media) return [];
+    const out = [];
+    for (const i of [...(S.active || [])].reverse()) {
+      const b = S.built.get(i);
+      for (const source of (b ? b.sources : [])) {
+        if (!source.scene) continue;
+        const video = source.video;
+        const t = outputTime(source, S.T);
+        out.push({
+          scene: i,
+          active: !!source.active,
+          covered: source.covers.length > 0,
+          paused: video.paused,
+          seeking: video.seeking,
+          ready: video.readyState,
+          off: Number.isFinite(t) ? Math.round((t - S.T) * 1000) / 1000 : null,
+        });
+      }
+    }
+    return out;
   },
   // Whether the recordings and clips of output seconds `t` to `t + ahead` are loaded: each scene they span
   // built ahead (its video waiting on its first frame), and the part of its footage that plays buffered.
@@ -3318,6 +3372,8 @@ window.__xtm = {
       const b = S.built.get(i);
       if (!b) continue;
       for (const source of b.sources) {
+        // A video the page no longer holds never loads again: never waited on (`pictureWaits`).
+        if (!shownVideo(source.video)) continue;
         // An insert (`readAhead`) holds its first frames, up to PRIME_S, before the clock reaches its scene.
         if (source.insert) {
           if (!source.active && !buffers(source.video, source.first, source.first + Math.min(PRIME_S, to - from))) return false;

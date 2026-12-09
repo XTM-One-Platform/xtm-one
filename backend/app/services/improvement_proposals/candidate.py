@@ -24,9 +24,9 @@ evaluation Platform Health built (``concierge_built``: production cases,
 recorded calls): its writes would happen again for real. When no such copy
 can be made (the source is gone, out of the supervision scope, or no longer
 runs the change), or the baseline of a ``concierge_built`` evaluation ran no
-copy, the change applies unmeasured, with the reason (:class:`StagedCandidate`). The copy is kept while the proposal waits
-for its verdict (:func:`copies_awaiting_a_verdict`), then purged with the
-other expired copies.
+copy, the change applies unmeasured, with the reason (:class:`StagedCandidate`). The copies
+its baseline and candidate ran are kept while the proposal waits for its verdict
+(:func:`copies_awaiting_a_verdict`), then purged with the other expired copies.
 """
 
 from __future__ import annotations
@@ -36,11 +36,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.models.dataset import DatasetEntry, EvaluationDataset
 from app.models.evaluation import Evaluation, EvaluationRun
-from app.models.improvement_proposal import STATUS_WATCHING, ImprovementProposal
+from app.models.improvement_proposal import OPEN_STATUSES, ImprovementProposal
 from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
 from app.services.health.sandbox.copies import register_sandbox_reference_check
 from app.services.improvement_proposals.lifecycle import AUDIT_ENTITY, ProposalError
@@ -222,6 +222,8 @@ async def queue_candidate(
             prompt_versions=prompt_versions,
             agent_config_versions=config_versions,
             skill_versions=skill_versions,
+            # A candidate run is a launch of its own.
+            launch_id=uuid.uuid4(),
         )
         db.add(candidate)
         await db.flush()
@@ -235,17 +237,32 @@ async def queue_candidate(
 
 
 async def copies_awaiting_a_verdict(db: AsyncSession, copy_ids: list[uuid.UUID]) -> set[uuid.UUID]:
-    """The copies among *copy_ids* a watched proposal's candidate run still has
-    to be read on: the purge keeps them until the settlement reads it."""
+    """The copies among *copy_ids* that ran an undecided proposal's baseline or
+    candidate: the purge keeps them, with their runs, until it is decided.
+
+    Its baseline is read on approval (``baseline_of``) and shown as its
+    evidence until then; its candidate at the settlement. Purging the copy
+    deletes its runs (``evaluation_runs.agent_id`` / ``flow_id`` cascade), so
+    an approval would be refused. A decided proposal keeps nothing.
+    """
     if not copy_ids:
         return set()
+    ran_on_copy = or_(
+        EvaluationRun.agent_id == SandboxCopy.copy_agent_id,
+        EvaluationRun.flow_id == SandboxCopy.copy_flow_id,
+    )
+    read_by_proposal = or_(
+        ImprovementProposal.baseline_run_id == EvaluationRun.id,
+        ImprovementProposal.candidate_run_id == EvaluationRun.id,
+    )
     rows = await db.execute(
         select(SandboxCopy.id)
-        .join(EvaluationRun, EvaluationRun.agent_id == SandboxCopy.copy_agent_id)
-        .join(ImprovementProposal, ImprovementProposal.candidate_run_id == EvaluationRun.id)
+        .distinct()
+        .join(EvaluationRun, ran_on_copy)
+        .join(ImprovementProposal, read_by_proposal)
         .where(
             SandboxCopy.id.in_(copy_ids),
-            ImprovementProposal.status == STATUS_WATCHING,
+            ImprovementProposal.status.in_(OPEN_STATUSES),
             ImprovementProposal.verdict.is_(None),
         )
     )

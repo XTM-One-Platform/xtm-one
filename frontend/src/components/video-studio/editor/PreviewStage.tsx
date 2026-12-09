@@ -84,6 +84,7 @@ import {
   type BedSlot,
 } from "./video-editor-model";
 import { createSkim, usePlayheadTime, useSkimTime, type Playhead, type Skim } from "./playhead";
+import { useOneStream } from "./one-stream";
 import { Chip, Icon, Spinner } from "@filigran/design-system";
 
 /** No buffered range: a store that never holds a time. */
@@ -112,6 +113,19 @@ const GATE_EVERY_MS = 250;
 const CUE_GAP_S = 0.5;
 /** How long a sound sent to a target whose range is still missing waits before the gate sends it there again. */
 const CUE_RETRY_MS = 2000;
+/**
+ * How long the picture may hold the clock (a video on screen that cannot show its frame yet) before the hold becomes a
+ * rebuffer: the clock stops, the stage says Buffering, and playback goes on once every source holds START_AHEAD_S
+ * again (#3507: a take that never got its data held the clock at a scene boundary until Play was pressed again).
+ */
+export const PICTURE_HOLD_MAX_MS = 3000;
+/**
+ * How long a started playback may stand still, whatever holds it (the load gate, a picture hold, rebuffers in a row),
+ * before it plays on: the clock runs, and the gate stops it again only once every source has held its range. A hold
+ * on a source nothing loads any more never ends by itself (#3507 reopen, film 83ecc30d: Buffering for good at 2:28.1
+ * with every video of the page loaded and nothing in flight); a stand is a stall, never a dead end.
+ */
+export const STAND_MAX_MS = 10000;
 
 /** What the compositor page installs (`compositor_page.PAGE_JS`). */
 interface Compositor {
@@ -215,6 +229,17 @@ export function PreviewStage({
   const musicKey = music ? music.key || music.url : null;
   const musicRef = useRef(music);
   musicRef.current = music;
+  // The narrations and the bed mixed as one track (#3507): once its element can play, it is the one sound the stage
+  // plays, followed to the playhead as a single element, and the separate bed and narrations leave the page, so no
+  // scene boundary hands the voice to another element. While it is being mixed, when it failed, and again if it stops
+  // answering, the separate elements play as before.
+  const track = preview?.soundtrack?.state === "ready" && preview.soundtrack.url ? preview.soundtrack : null;
+  const trackUrl = hold(track?.key, track?.url);
+  const [trackOn, setTrackOn] = useState<string | null>(null);
+  const trackNode = useRef<HTMLAudioElement | null>(null);
+  const trackLive = !!trackUrl && trackOn === trackUrl;
+  const trackLiveRef = useRef(trackLive);
+  trackLiveRef.current = trackLive;
   // The bed playing and, while a new one (a save that changed its length) loads beside it, the next one: the next
   // takes over at the playhead once it can play, so the music never stops for a save. A bed that fails is loaded
   // again after its backoff (BED_RETRY_MS) under a fresh URL, then every BED_RETRY_EVERY_MS: never failed for good.
@@ -406,6 +431,9 @@ export function PreviewStage({
   );
   const playingRef = useRef(transport.playing);
   playingRef.current = transport.playing;
+  // The frame under the playhead drawn again with no move of it: the playing loop asks it while the clock stands, so
+  // the page drives a video that waits there again (its play, its seek) instead of leaving it as it was.
+  const repaintRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!loaded) return;
     const paint = () => {
@@ -413,9 +441,11 @@ export function PreviewStage({
       draw(Math.max(0, Math.min(loaded.frames - 1, Math.round((skimmed ?? playhead.get()) * loaded.fps))));
     };
     paint();
+    repaintRef.current = paint;
     const stop = playhead.subscribe(paint);
     const stopSkim = skim?.subscribe(paint);
     return () => {
+      repaintRef.current = null;
       stop();
       stopSkim?.();
     };
@@ -427,6 +457,7 @@ export function PreviewStage({
     compositor?.setMuted(transport.muted);
     for (const node of bedNodes.current.values()) node.muted = transport.muted;
     for (const voice of voiceRefs.current.values()) voice.muted = transport.muted;
+    if (trackNode.current) trackNode.current.muted = transport.muted;
   }, [compositor, transport.muted]);
 
   // The speed reaches the page too: the music and the narrations play at it here, the videos there.
@@ -442,6 +473,33 @@ export function PreviewStage({
   // A new plan landing meanwhile (a poll, a save) changes no clock: the loop reads the sources as they are now.
   const { playing, rate, loop } = transport;
   const ready = !!loaded;
+  // The one stream (#3507 slice 3d-1): once its picture pieces and its sound are made and its video can play, ONE
+  // `<video>` plays the film on the browser's own buffering and the compositor's loop and sounds stand down. While a
+  // piece or the sound is being made, and after a failure, the compositor plays it as before.
+  const stopPlaying = useCallback(() => onTransport({ playing: false }), [onTransport]);
+  const oneStream = useOneStream({
+    preview: preview ?? null,
+    playhead,
+    skim,
+    playing,
+    rate,
+    loop,
+    muted: transport.muted,
+    onEnd: stopPlaying,
+    buffered,
+    onLost: onSourceLost,
+  });
+  const streamLive = oneStream.live;
+  // Which path plays, said once per change in the console, so a retest can tell (the one-stream element's `data-live`
+  // says it on the page too).
+  useEffect(() => {
+    if (!playing) return;
+    console.warn(
+      streamLive
+        ? "The preview plays from the one stream."
+        : `The preview plays from the compositor: ${oneStream.url ? "the one stream is still loading" : (oneStream.reason ?? "the one stream is not started yet")}.`,
+    );
+  }, [playing, streamLive, oneStream.url, oneStream.reason]);
   const bufferedRef = useRef(buffered);
   bufferedRef.current = buffered;
   // Where the read-ahead starts, in AHEAD_STEP_S steps: the narrations of the next READ_AHEAD_S load, the others
@@ -454,7 +512,7 @@ export function PreviewStage({
   }, [playhead]);
   const [waitingFor, setWaitingFor] = useState<"music" | "media" | null>(null);
   useEffect(() => {
-    if (!compositor || !ready || !playing) return;
+    if (!compositor || !ready || !playing || streamLive) return;
     // Play tries a bed that failed again at once.
     retryBedRef.current();
     const total = () => loadedRef.current?.duration ?? 0;
@@ -466,20 +524,39 @@ export function PreviewStage({
     let gatedAt = -Infinity;
     let measuredAt = -Infinity;
     let waiting: "music" | "media" | null = null;
+    let heldSince: number | null = null;
+    // A picture rebuffer is open: "Buffering" stays on the stage until the picture shows its frame and the playhead
+    // moves again, whatever the gate reads in between (its range is loaded, so the gate alone would clear it).
+    let rebuffering = false;
+    let repaintedAt = -Infinity;
+    // Since when the started playback stands still (null: it moves), across the gate's waits and the picture's holds.
+    let standingSince: number | null = null;
+    // Played on past a stand, until then (wall clock): neither the gate nor the picture holds the clock, unless every
+    // source holds again first. Bounded, so a link slower than the film stalls again rather than playing ahead of it.
+    let playingOnUntil = -Infinity;
+    // The playhead has moved since Play: the start buffer is waited for as long as it takes, a stand after it is not.
+    let started = false;
     const voices = voiceRefs.current;
     // The bed is the render's (its length, its fades): only its ducking is applied here, from the same envelope.
     const level = (t: number) => {
       const music = musicRef.current;
       return music ? Math.min(1, Math.max(0, music.volume * duckGainAt(music.duck, t))) : 0;
     };
-    // What output seconds `t` to `t + ahead` still wait for: the bed, a narration or the picture's footage.
-    const lacking = (t: number, ahead: number): "music" | "media" | null => {
-      // A bed tried again after a failure is waited for through its backoff; one whose retries ran out is left out.
+    // Whether the bed is not there yet for output seconds `t` to `t + ahead`. It never holds the clock (#3507: the
+    // start waited 55 s on a cold bed): the picture and the voices play, the bed joins where the playhead is once it
+    // holds there, and its chip says it is still coming. One whose retries ran out is left out.
+    const musicLate = (t: number, ahead: number): boolean => {
+      if (trackLiveRef.current) return false;
       const audio = currentBed();
       const phase = bedStatusRef.current;
-      const waits = phase !== "failed" && phase !== "recovering";
-      if (audio && musicRef.current && waits && (phase === "retrying" || !mediaHolds(audio, t, t + ahead))) return "music";
-      for (const line of spokenRef.current) {
+      if (!audio || !musicRef.current || phase === "failed" || phase === "recovering") return false;
+      return phase === "retrying" || !mediaHolds(audio, t, t + ahead);
+    };
+    // What output seconds `t` to `t + ahead` still wait for: a narration or the picture's footage.
+    const lacking = (t: number, ahead: number): "media" | null => {
+      const track = trackLiveRef.current ? trackNode.current : null;
+      if (track && !mediaHolds(track, t, t + ahead)) return "media";
+      for (const line of track ? [] : spokenRef.current) {
         const start = Math.max(t, line.start);
         const end = Math.min(t + ahead, line.start + line.seconds);
         const voice = voices.get(line.scene_id);
@@ -490,7 +567,7 @@ export function PreviewStage({
       }
       return compositor.holds && !compositor.holds(t, ahead) ? "media" : null;
     };
-    // A sound follows the playhead: pulled in by its speed, moved only past a large gap, stopped past its end.
+    // A sound follows the playhead at the transport's speed, moved only past a gap, stopped past its end.
     const follow = (sound: HTMLAudioElement, target: number) => {
       if (Number.isFinite(sound.duration) && target >= sound.duration) {
         if (!sound.paused) sound.pause();
@@ -502,7 +579,19 @@ export function PreviewStage({
       if (step.play) void sound.play().catch(() => undefined);
     };
     let bed: HTMLAudioElement | null = null;
+    let played: HTMLAudioElement | null = null;
     const syncSounds = (t: number) => {
+      // The one soundtrack, once it plays: nothing else sounds beside it.
+      const track = trackLiveRef.current ? trackNode.current : null;
+      if (played && played !== track) played.pause();
+      played = track;
+      if (track) {
+        bed?.pause();
+        bed = null;
+        for (const voice of voices.values()) if (!voice.paused) voice.pause();
+        follow(track, t);
+        return;
+      }
       // A bed whose source changed (another bed, a new try) picks up where the playhead is.
       const audio = currentBed();
       if (audio !== bed) bed?.pause();
@@ -538,6 +627,11 @@ export function PreviewStage({
       sentTo.set(sound, { target, at: now });
     };
     const cueSounds = (t: number) => {
+      const track = trackLiveRef.current ? trackNode.current : null;
+      if (track) {
+        cue(track, t, START_AHEAD_S * Math.max(1, rate));
+        return;
+      }
       const audio = currentBed();
       if (audio && musicRef.current) cue(audio, t);
       // A take said in cues, stopped in a laid silence, is cued to its next cue: the gate waits for that range.
@@ -550,15 +644,37 @@ export function PreviewStage({
     };
     const hush = () => {
       compositor.setPlaying(false);
+      played?.pause();
       bed?.pause();
       for (const voice of voices.values()) voice.pause();
     };
     const at = (now: number) => from + ((now - startedAt) / 1000) * rate;
+    // A stand past STAND_MAX_MS: the clock runs from where it stands, said in the console with what held it.
+    const playOn = (now: number) => {
+      const ahead = START_AHEAD_S * Math.max(1, rate);
+      const picture = compositor.holds ? !compositor.holds(from, ahead) : false;
+      const held = picture ? "the picture's footage" : compositor.pictureWaits?.() ? "a video on screen" : "a narration or the soundtrack";
+      console.warn(
+        `The preview stood ${Math.round(now - (standingSince ?? now))} ms at ${from.toFixed(2)} s on ${held}: playing on.`,
+      );
+      standingSince = null;
+      heldSince = null;
+      rebuffering = false;
+      playingOnUntil = now + STAND_MAX_MS;
+      running = true;
+      startedAt = now;
+      expected = from;
+      compositor.setPlaying(true);
+      syncSounds(from);
+    };
     let frame = 0;
     const tick = (now: number) => {
       if (Math.abs(playhead.get() - expected) > 0.05) {
         // A seek: the gate reads the new place at once, and a bed that failed is tried again at once.
         retryBedRef.current();
+        rebuffering = false;
+        standingSince = null;
+        playingOnUntil = -Infinity;
         from = playhead.get();
         startedAt = now;
         expected = from;
@@ -568,7 +684,9 @@ export function PreviewStage({
         gatedAt = now;
         const t = running ? at(now) : from;
         const lack = lacking(t, (running ? STARVED_AHEAD_S : START_AHEAD_S) * Math.max(1, rate));
-        if (running && lack) {
+        // Every source holds again: the gate and the picture govern the clock again.
+        if (!lack && !compositor.pictureWaits?.()) playingOnUntil = -Infinity;
+        if (running && lack && now >= playingOnUntil) {
           // Starved: the clock stops where it is, everything with it, until the gate holds START_AHEAD_S again.
           running = false;
           from = t;
@@ -581,7 +699,15 @@ export function PreviewStage({
           compositor.setPlaying(true);
           syncSounds(from);
         }
-        if (!running && lack) cueSounds(from);
+        if (!running && lack) {
+          if (started) standingSince ??= now;
+          if (standingSince !== null && now - standingSince >= STAND_MAX_MS) playOn(now);
+          else {
+            cueSounds(from);
+            // The picture's video is sent to the playhead again too: a stand with nothing asked would never end.
+            repaintRef.current?.();
+          }
+        }
         // A new bed loaded beside the one playing is sent where the playhead is, and takes over once it holds there.
         const incoming = pendingBed();
         if (incoming) {
@@ -589,7 +715,18 @@ export function PreviewStage({
           cue(incoming, here);
           if (mediaHolds(incoming, here, here + START_AHEAD_S * Math.max(1, rate))) promote();
         }
-        const next = running ? null : lack;
+        const next = rebuffering
+          ? "media"
+          : running
+            ? musicLate(t, STARVED_AHEAD_S)
+              ? "music"
+              : null
+            : (lack ?? (musicLate(t, START_AHEAD_S) ? "music" : null));
+        // A late bed is sent where the playhead is while the picture plays on, so the range it joins at is asked for.
+        if (running && next === "music") {
+          const audio = currentBed();
+          if (audio) cue(audio, t);
+        }
         if (next !== waiting) {
           waiting = next;
           setWaitingFor(next);
@@ -611,15 +748,46 @@ export function PreviewStage({
       }
       // A video on screen that cannot show its frame yet holds the clock and the sounds where they are: the
       // picture is never left behind them. It goes on by itself; this is no stop of the gate.
-      if (compositor.pictureWaits?.()) {
+      if (now >= playingOnUntil && compositor.pictureWaits?.()) {
+        if (started) standingSince ??= now;
+        if (standingSince !== null && now - standingSince >= STAND_MAX_MS) {
+          from = playhead.get();
+          playOn(now);
+          frame = requestAnimationFrame(tick);
+          return;
+        }
         from = playhead.get();
         startedAt = now;
         expected = from;
+        played?.pause();
         bed?.pause();
         for (const voice of voices.values()) voice.pause();
+        heldSince ??= now;
+        if (now - heldSince >= PICTURE_HOLD_MAX_MS) {
+          // Held too long: a rebuffer, as a stop and a new Play would do, said on the stage.
+          console.warn(`The preview picture waited ${Math.round(now - heldSince)} ms at ${from.toFixed(2)} s: rebuffering.`);
+          heldSince = null;
+          rebuffering = true;
+          running = false;
+          gatedAt = -Infinity;
+          hush();
+          if (waiting !== "media") {
+            waiting = "media";
+            setWaitingFor("media");
+          }
+        } else if (now - repaintedAt >= GATE_EVERY_MS) {
+          // The clock stands, so nothing draws: the frame is drawn again, and the page drives the video waiting there.
+          repaintedAt = now;
+          repaintRef.current?.();
+        }
         frame = requestAnimationFrame(tick);
         return;
       }
+      heldSince = null;
+      standingSince = null;
+      started = true;
+      // The picture shows its frame and the playhead moves again: the rebuffer is over, the next gate tick clears it.
+      rebuffering = false;
       // While a video plays, the picture is the clock: the playhead reads its time, so a picture that loads or
       // decodes slower than the wall clock takes the sound and the subtitles with it. A card or a still reads
       // no time: the wall clock carries on from where the picture was.
@@ -652,7 +820,7 @@ export function PreviewStage({
       setWaitingFor(null);
       bufferedRef.current?.set(null);
     };
-  }, [compositor, ready, loop, onTransport, playhead, playing, rate, currentBed, pendingBed, promote]);
+  }, [compositor, ready, loop, onTransport, playhead, playing, rate, currentBed, pendingBed, promote, streamLive]);
 
   return (
     <div
@@ -679,6 +847,20 @@ export function PreviewStage({
           className="pointer-events-none origin-top-left border-0 bg-scrim"
           style={{ width, height, transform: `scale(${scale})` }}
         />
+        {oneStream.videos.map((video) => (
+          // The one stream: shown over the compositor once it plays the film, kept loading under it until then. A newer
+          // stream (pieces cut again) loads hidden beside the one on screen and takes over once it holds the playhead.
+          <video
+            key={video.key}
+            ref={video.attach}
+            src={video.url}
+            playsInline
+            preload="auto"
+            className={cn("pointer-events-none absolute inset-0 h-full w-full bg-scrim object-contain", !video.shown && "invisible")}
+            data-testid={video.url === oneStream.url ? "video.editor.oneStream" : "video.editor.oneStream.other"}
+            data-live={video.url === oneStream.url && streamLive ? "true" : "false"}
+          />
+        ))}
         {!loaded && (
           <div className="absolute inset-0 flex items-center justify-center bg-elevation-default">
             <Spinner size="lg" tone="inherit" className="text-accent" label={t_i18n("Loading the preview")} />
@@ -696,7 +878,7 @@ export function PreviewStage({
         // One row for the stage's chips: on a narrow stage the second wraps under the first, never over it.
         <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start gap-2" data-testid="video.editor.stageChips">
           <ApproximateInsertsBadge plan={loaded} playhead={playhead} />
-          {(bedStatus === "failed" || bedStatus === "recovering") && (
+          {!trackLive && (bedStatus === "failed" || bedStatus === "recovering") && (
             // The retries ran out: said, with a way to try again now (Play and a seek try again too).
             <span className="pointer-events-auto inline-flex min-w-0 items-center gap-1">
               <Chip
@@ -719,7 +901,15 @@ export function PreviewStage({
               </Button>
             </span>
           )}
-          {waitingFor && playing && (
+          {streamLive && oneStream.waiting && playing && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
+              data-testid="video.editor.mediaLoading"
+            >
+              <Spinner size="sm" tone="inherit" /> {t_i18n("Buffering")}
+            </span>
+          )}
+          {!streamLive && waitingFor && playing && (
             <span
               className="inline-flex items-center gap-1.5 rounded-sm bg-elevation-default px-2 py-1 content-caption text-default-secondary backdrop-blur"
               data-testid={waitingFor === "music" ? "video.editor.musicLoading" : "video.editor.mediaLoading"}
@@ -736,7 +926,26 @@ export function PreviewStage({
       )}
       {/* The bed playing and the one a save brought, loading beside it: keyed by URL and try, so the next keeps its
           element (and what it loaded) when it takes over at the playhead. */}
-      {[bed, nextBed].map((slot) =>
+      {trackUrl && !streamLive && (
+        <audio
+          key={trackUrl}
+          ref={(node) => {
+            trackNode.current = node;
+            if (node) node.muted = mutedRef.current;
+          }}
+          src={trackUrl}
+          preload="auto"
+          className="hidden"
+          onCanPlay={() => setTrackOn(trackUrl)}
+          onError={() => {
+            setTrackOn((on) => (on === trackUrl ? null : on));
+            lose(trackUrl);
+          }}
+          data-testid="video.editor.soundtrack"
+        />
+      )}
+      {/* The separate sounds, while the soundtrack is not playing. */}
+      {!trackLive && !streamLive && [bed, nextBed].map((slot) =>
         slot ? (
           <BedAudio
             key={`${slot.url}#${slot.tries}`}
@@ -749,7 +958,7 @@ export function PreviewStage({
           />
         ) : null,
       )}
-      {spoken.map((line) => {
+      {(trackLive || streamLive ? [] : spoken).map((line) => {
         const url = hold(line.key, line.audio_url);
         const near = line.start + line.seconds >= aheadFrom - 1 && line.start <= aheadFrom + AHEAD_STEP_S + READ_AHEAD_S;
         return (

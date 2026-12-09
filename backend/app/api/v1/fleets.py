@@ -174,6 +174,7 @@ from app.models.general_assistant_config import clamp_max_iterations
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.delegation import list_delegations
 from app.services.fleet_autonomy import (
     effective_level,
@@ -482,7 +483,12 @@ async def list_fleets(
     return await _respond(db, user, fleets, user_group_ids)
 
 
-@router.post("", response_model=FleetResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=FleetResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_fleet_endpoint(
     body: FleetCreate,
     request: Request,
@@ -799,7 +805,12 @@ async def list_fleet_members(
     return await _member_responses(db, user, fleet, await fleet_members(db, fleet.id), user_group_ids)
 
 
-@router.post("/{fleet_id}/members", response_model=FleetMemberResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{fleet_id}/members",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=FleetMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def add_fleet_member(
     fleet_id: str,
     body: FleetMemberCreate,
@@ -1406,7 +1417,11 @@ async def draft_member_instruction_endpoint(
     return FleetMemberInstructionDraftResponse(text=draft.text, truncated=draft.truncated)
 
 
-@router.post("/{fleet_id}/members/bulk", response_model=list[FleetMemberResponse])
+@router.post(
+    "/{fleet_id}/members/bulk",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=list[FleetMemberResponse],
+)
 async def bulk_update_fleet_members(
     fleet_id: str,
     body: FleetMembersBulkUpdate,
@@ -1636,7 +1651,12 @@ async def transfer_fleet_endpoint(
     )
 
 
-@router.post("/{fleet_id}/fork", response_model=FleetForkResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{fleet_id}/fork",
+    dependencies=[Depends(require_capability("fleets.create"))],
+    response_model=FleetForkResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def fork_fleet_endpoint(
     fleet_id: str,
     body: FleetFork,
@@ -2618,7 +2638,9 @@ async def restore_fleet_documentation_version_endpoint(
     return await _documentation_response(db, user, fleet)
 
 
-@router.post("/apply", response_model=FleetSpecPlanResponse)
+@router.post(
+    "/apply", dependencies=[Depends(require_capability("fleets.create"))], response_model=FleetSpecPlanResponse
+)
 async def apply_fleet_spec_endpoint(
     body: FleetSpecApply,
     request: Request,
@@ -3084,11 +3106,22 @@ async def _control_response(db: AsyncSession, fleet: Fleet, changed: int) -> Fle
     )
 
 
-async def catch_up_after_change(fleet: Fleet) -> int:
-    """The CTEM case catch-up after *fleet*'s automations changed (#1966); 0 for a fleet that runs no case."""
+async def case_owners_before(db: AsyncSession, fleet: Fleet) -> list[Any] | None:
+    """The CTEM case routing before *fleet*'s change, read before it is written (#4053); None for no case fleet."""
+    from app.services.ctem_case_routing import owners_before
+
+    return await owners_before(db, fleet)
+
+
+async def catch_up_after_change(fleet: Fleet, before: list[Any] | None = None) -> int:
+    """The CTEM case catch-up after *fleet*'s automations changed (#1966); 0 for a fleet that runs no case.
+
+    *before* (:func:`case_owners_before`) raises ``ctem_case.owner_changed`` for each open case
+    whose owning fleet the change switched (#4053).
+    """
     from app.services.ctem_case_routing import catch_up_after_change as catch_up
 
-    return await catch_up(fleet)
+    return await catch_up(fleet, before=before)
 
 
 @router.post("/{fleet_id}/pause", response_model=FleetControlResponse)
@@ -3102,6 +3135,7 @@ async def pause_fleet_automations(
     """Pause all: switch off every automation of the fleet that is on (``paused_reason =
     fleet_pause``), so Resume restores exactly those. Runs in flight continue."""
     fleet = await _controllable_fleet(db, user, fleet_id, "pause the automations of")
+    owners = await case_owners_before(db, fleet)
     outcome = await pause_fleet(db, fleet, actor=user, request=request)
     if outcome.changed:
         await log_audit(
@@ -3118,7 +3152,7 @@ async def pause_fleet_automations(
     await db.commit()
     if outcome.changed:
         # The case paths it gave back go to their next owner at once (#1966).
-        await catch_up_after_change(fleet)
+        await catch_up_after_change(fleet, owners)
     return await _control_response(db, fleet, outcome.changed)
 
 
@@ -3133,6 +3167,7 @@ async def resume_fleet_automations(
     """Resume: switch back on exactly the automations the fleet's Pause all switched off;
     one a person paused before, an emergency stop holds or the platform quarantined stays off."""
     fleet = await _controllable_fleet(db, user, fleet_id, "resume the automations of")
+    owners = await case_owners_before(db, fleet)
     try:
         outcome = await resume_fleet(db, fleet, actor=user, request=request)
     except FleetActionRefusedError as exc:
@@ -3152,7 +3187,7 @@ async def resume_fleet_automations(
     await db.commit()
     if outcome.changed:
         # A CTEM case fleet takes the open cases it owns again that nobody ran (#1966).
-        await catch_up_after_change(fleet)
+        await catch_up_after_change(fleet, owners)
     return await _control_response(db, fleet, outcome.changed)
 
 
@@ -3185,6 +3220,8 @@ async def set_fleet_case_ownership(
             detail="A built-in fleet's case ownership is seeded: fork the fleet to change it.",
         )
     before = fleet.case_ownership if isinstance(fleet.case_ownership, dict) else None
+    # Every fleet's routing, read before the change: the cases it moves raise owner_changed (#4053).
+    owners = await routing.owners_before(db)
     if body.clear:
         fleet.case_ownership = None
     else:
@@ -3227,7 +3264,8 @@ async def set_fleet_case_ownership(
         request=request,
     )
     await db.commit()
-    # Every owner is caught up: the cases it took, or gave back (#1966).
+    # Every owner is caught up: the cases it took, or gave back (#1966), each switch announced (#4053).
+    await routing.raise_fleet_switches(owners)
     await routing.catch_up()
     return (await _respond(db, user, [fleet]))[0]
 
@@ -3243,6 +3281,7 @@ async def unset_fleet_automations(
     """Back to not set up (#11060): every automation of the fleet off, stamped ``created_disabled``
     (one an emergency stop holds left as it is), so the fleet reads "Not set up". Nothing is deleted."""
     fleet = await _controllable_fleet(db, user, fleet_id, "reset the automations of")
+    owners = await case_owners_before(db, fleet)
     outcome = await unset_fleet(db, fleet, actor=user, request=request)
     if outcome.changed:
         await log_audit(
@@ -3259,7 +3298,7 @@ async def unset_fleet_automations(
     await db.commit()
     if outcome.changed:
         # The case paths it gave back go to their next owner at once (#1966).
-        await catch_up_after_change(fleet)
+        await catch_up_after_change(fleet, owners)
     return await _control_response(db, fleet, outcome.changed)
 
 
@@ -3382,6 +3421,7 @@ async def enable_fleet_automations(
     off (422), when nothing is off or during an emergency stop (409). ``dry_run`` answers
     the plan, writes nothing."""
     fleet = await _controllable_fleet(db, user, fleet_id, "enable the automations of")
+    owners = None if body.dry_run else await case_owners_before(db, fleet)
     from app.services.module_run_as import MODULES
 
     run_as = await _enable_run_as(db, user, body.run_as_user_id)
@@ -3451,7 +3491,7 @@ async def enable_fleet_automations(
     await db.commit()
     if not body.dry_run and changed:
         # A CTEM case fleet takes the open cases it owns that nobody ran (#1390, #1966).
-        await catch_up_after_change(fleet)
+        await catch_up_after_change(fleet, owners)
     counts = await fleet_automation_counts(db, fleet)
     return FleetEnableResponse(
         fleet_id=str(fleet.id),

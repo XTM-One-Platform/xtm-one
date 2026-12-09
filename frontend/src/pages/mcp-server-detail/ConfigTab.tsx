@@ -43,6 +43,7 @@ import { useUserShareGrants } from "@/hooks/useUserShareGrants";
 import { useCredentialSharingConfirm } from "@/hooks/useCredentialSharingConfirm";
 import { useFeatureFlag } from "@/hooks/useFeatureFlag";
 import { pickSharingChange } from "@/lib/credential-exposure";
+import { invalidHeaderReason } from "@/lib/invalid-header-error";
 import { useUpdateMCPServer, useRefreshMCPTools, useTestMCPTool, useAuthorizeMCPServer, useDisconnectMyMCPCredential } from "@/hooks/api/useMCPServerApi";
 import { TRANSPORT_DISPLAY_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
@@ -75,6 +76,8 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
   const [editTags, setEditTags] = useState<string[]>(srv.tags || []);
   const [editEnvPairs, setEditEnvPairs] = useState<{ key: string; value: string }[]>([{ key: "", value: "" }]);
   const [editHeaderPairs, setEditHeaderPairs] = useState<{ key: string; value: string }[]>([{ key: "", value: "" }]);
+  // Why the server refused one of the headers on the last Save.
+  const [headerError, setHeaderError] = useState<string | null>(null);
   const [editAuthMode, setEditAuthMode] = useState<"headers" | "oauth">(srv.auth_mode);
   const [editCredentialMode, setEditCredentialMode] = useState<MCPCredentialMode>(srv.credential_mode ?? "shared");
   const [editAuthorizeUrl, setEditAuthorizeUrl] = useState(srv.authorize_url || "");
@@ -104,6 +107,7 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
     setEditUrl(srv.url || "");
     setEditEnvPairs([{ key: "", value: "" }]);
     setEditHeaderPairs([{ key: "", value: "" }]);
+    setHeaderError(null);
     setEditAuthMode(srv.auth_mode);
     setEditCredentialMode(srv.credential_mode ?? "shared");
     setEditAuthorizeUrl(srv.authorize_url || "");
@@ -207,11 +211,13 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
     // Lending this server (and what it stores) to new people, or taking it
     // back from people who use it, is said before it is saved.
     if (!(await confirmSharing({ entity_type: "mcp_server", entity_id: srv.id, change: pickSharingChange(payload) }))) return;
+    setHeaderError(null);
     update.mutate(payload, {
       onSuccess: () => {
         toast({ title: t_i18n("Server updated"), description: t_i18n("Configuration saved successfully."), variant: "success" });
         setEditing(false);
       },
+      onError: (err) => setHeaderError(invalidHeaderReason(err)),
     });
   };
 
@@ -441,7 +447,8 @@ function ConfigurationCard({ srv, canManage }: { srv: MCPServer; canManage: bool
           ) : (
             <KeyValueEditor
               pairs={editHeaderPairs}
-              onChange={setEditHeaderPairs}
+              onChange={(next) => { setEditHeaderPairs(next); setHeaderError(null); }}
+              error={headerError ? t_i18n("This header cannot be sent. {reason}", { reason: headerError }) : null}
               showSecrets={showSecrets}
               onToggleSecrets={setShowSecrets}
               label="HTTP Headers"

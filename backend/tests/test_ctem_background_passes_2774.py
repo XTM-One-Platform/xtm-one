@@ -56,11 +56,20 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "signal inbox",
         "paced case opening",
         "case sweep",
+        "dropped case catch-up",
         "cases recompute",
         "attack surface",
+        "wiz findings",
         "evidence health",
+        "exposure rescan plans",
         "inventory evaluation",
+        "dependabot deleted alerts",
         "ticketing sync",
+        "scanner sync",
+        "okta risk events",
+        "snyk issues",
+        "prisma cloud alerts",
+        "matcher stack warm-up",
     ]
 
 

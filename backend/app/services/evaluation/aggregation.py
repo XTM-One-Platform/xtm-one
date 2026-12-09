@@ -52,11 +52,12 @@ import math
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.evaluation import Evaluation, EvaluationResult
+from app.models.evaluation import Evaluation, EvaluationResult, EvaluationRun
 from app.models.evaluation_metric import EvaluationMetric
 from app.services.evaluation.framing import ANOMALY_KIND_CONFIRMATION_SEEKING
 from app.services.evaluation.metric_package import (
@@ -116,6 +117,10 @@ _QUALITY_MIN = 0.0
 _QUALITY_MAX = 100.0
 
 _SCORE_SCALE = 100.0
+
+#: The estimated cost (USD) of one entry's agent LLM calls, the judge's left out. An
+#: entry whose model has no price has no row, never a 0.
+LLM_COST_KEY = "performance.cost.llm"
 
 
 def counts_in_headlines(result: object) -> bool:
@@ -394,6 +399,174 @@ async def run_quality_figures(
     if not quality_keys or not run_ids:
         return {run_id: {} for run_id in run_ids}
     return await aggregate_metrics_by_run(db, run_ids, penalty_factor=0.0, keys=quality_keys)
+
+
+@dataclass(frozen=True)
+class RunLlmCost:
+    """One run's estimated LLM cost over the entries its scores count.
+
+    ``total`` is ``None`` when none of them has a recorded cost, never ``0``;
+    ``priced_entries`` below ``entries`` says it adds up only part of them.
+    """
+
+    total: float | None
+    priced_entries: int
+    entries: int
+
+
+async def run_llm_costs(
+    db: AsyncSession, run_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, RunLlmCost]:
+    """Each run's :data:`LLM_COST_KEY` added up, for the Activity tab's Cost column.
+
+    A sum, where Stage 1 would average it. Over the entries that count in headlines
+    (:func:`result_counts_in_headlines`), as the comparison's leaderboard adds it up.
+    Every requested run gets an entry.
+    """
+    if not run_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            EvaluationResult.run_id,
+            func.count(EvaluationResult.id),
+            func.count(EvaluationMetric.value),
+            func.sum(EvaluationMetric.value),
+        )
+        # (result_id, key) is unique: the join never counts an entry twice.
+        .outerjoin(
+            EvaluationMetric,
+            and_(
+                EvaluationMetric.result_id == EvaluationResult.id,
+                EvaluationMetric.key == LLM_COST_KEY,
+            ),
+        )
+        .where(EvaluationResult.run_id.in_(run_ids), result_counts_in_headlines())
+        .group_by(EvaluationResult.run_id)
+    )
+    found = {
+        run_id: RunLlmCost(None if total is None else float(total), priced, entries)
+        for run_id, entries, priced, total in rows.all()
+    }
+    return {run_id: found.get(run_id, RunLlmCost(None, 0, 0)) for run_id in run_ids}
+
+
+#: A run in one of these has spent all it will: its cost is final.
+FINISHED_RUN_STATUSES = frozenset({"completed", "failed", "cancelled"})
+
+
+@dataclass(frozen=True)
+class CostRun:
+    """What the cost summary reads of a run: when and why it started, the launch that
+    created it, and where it is."""
+
+    id: uuid.UUID
+    created_at: datetime
+    trigger_reason: str
+    status: str
+    launch_id: uuid.UUID | None = None
+    placebo_comparison_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class BatchLlmCost:
+    """One batch's runs, as the Activity tab lists them together, and their cost added up."""
+
+    started_at: datetime
+    trigger_reason: str
+    runs: int
+    cost: RunLlmCost
+
+
+@dataclass(frozen=True)
+class EvaluationLlmCost:
+    """An evaluation's cost over its finished runs, and its last two finished batches'.
+
+    ``previous_batch`` is the batch finished before ``last_batch``, the reference its
+    trend reads against; either is ``None`` when the evaluation has no such batch.
+    """
+
+    total: RunLlmCost
+    runs: int
+    last_batch: BatchLlmCost | None
+    previous_batch: BatchLlmCost | None
+
+
+def add_up_costs(costs: Collection[RunLlmCost]) -> RunLlmCost:
+    """Runs' costs added up: ``None`` when none of them has a total, never ``0``."""
+    totals = [cost.total for cost in costs if cost.total is not None]
+    return RunLlmCost(
+        total=sum(totals) if totals else None,
+        priced_entries=sum(cost.priced_entries for cost in costs),
+        entries=sum(cost.entries for cost in costs),
+    )
+
+
+def batch_key(run: CostRun) -> str:
+    """The Activity tab's grouping (``launchKey`` in the frontend): the launch that created
+    the run; for a run recorded before launches were, its placebo comparison, else the
+    minute it started in and its reason."""
+    if run.launch_id is not None:
+        return f"launch:{run.launch_id}"
+    if run.placebo_comparison_id is not None:
+        return f"comparison:{run.placebo_comparison_id}"
+    return f"minute:{run.created_at.replace(second=0, microsecond=0).isoformat()}|{run.trigger_reason}"
+
+
+def summarize_evaluation_costs(
+    runs: Sequence[CostRun], costs: dict[uuid.UUID, RunLlmCost]
+) -> EvaluationLlmCost:
+    """The total over the finished runs, and the last two batches none of whose runs is
+    still going: a batch still running has spent only part of what it will, and read
+    against a finished one its trend would always fall."""
+    finished = [run for run in runs if run.status in FINISHED_RUN_STATUSES]
+    total = add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in finished])
+    batches: dict[str, list[CostRun]] = {}
+    for run in runs:
+        batches.setdefault(batch_key(run), []).append(run)
+    closed = [
+        BatchLlmCost(
+            started_at=min(run.created_at for run in members),
+            trigger_reason=min(members, key=lambda run: run.created_at).trigger_reason,
+            runs=len(members),
+            cost=add_up_costs([costs.get(run.id, RunLlmCost(None, 0, 0)) for run in members]),
+        )
+        # Newest first by each batch's latest run, the order the Activity tab lists them in.
+        for members in sorted(
+            batches.values(), key=lambda members: max(run.created_at for run in members), reverse=True
+        )
+        if all(run.status in FINISHED_RUN_STATUSES for run in members)
+    ]
+    return EvaluationLlmCost(
+        total=total,
+        runs=len(finished),
+        last_batch=closed[0] if closed else None,
+        previous_batch=closed[1] if len(closed) > 1 else None,
+    )
+
+
+#: Run ids per cost query: well under the driver's bound on a statement's parameters.
+_COST_QUERY_CHUNK = 5000
+
+
+async def evaluation_llm_cost(db: AsyncSession, evaluation_id: uuid.UUID) -> EvaluationLlmCost:
+    """:func:`summarize_evaluation_costs` over every run of the evaluation, placebo
+    comparison runs included: they spent as much as any other."""
+    rows = await db.execute(
+        select(
+            EvaluationRun.id,
+            EvaluationRun.created_at,
+            EvaluationRun.trigger_reason,
+            EvaluationRun.status,
+            EvaluationRun.launch_id,
+            EvaluationRun.placebo_comparison_id,
+        ).where(EvaluationRun.evaluation_id == evaluation_id)
+    )
+    runs = [CostRun(*row) for row in rows.all()]
+    finished_ids = [run.id for run in runs if run.status in FINISHED_RUN_STATUSES]
+    costs: dict[uuid.UUID, RunLlmCost] = {}
+    for start in range(0, len(finished_ids), _COST_QUERY_CHUNK):
+        costs.update(await run_llm_costs(db, finished_ids[start : start + _COST_QUERY_CHUNK]))
+    return summarize_evaluation_costs(runs, costs)
 
 
 def _pooled_counts(

@@ -37,7 +37,7 @@ import json
 import re
 from typing import Any
 
-from app.integrations.http import TOKEN_REFRESH_OUTCOMES
+from app.integrations.http import FORCE_TOKEN_REMINT, TOKEN_REFRESH_OUTCOMES
 from app.tools.base import ToolCall, ToolDefinition, ToolResult, is_auth_failure_result
 
 #: Prefix of ``ToolDefinition.source`` for an integration tool.
@@ -71,7 +71,8 @@ class IntegrationAuthGuard:
     def __init__(self) -> None:
         self._failures: dict[str, dict[str, Any]] = {}
         self._called: set[str] = set()
-        self._answered: set[str] = set()
+        #: Calls of each integration that answered without an auth failure.
+        self._answered: dict[str, int] = {}
         self._refresh_failed: set[str] = set()
         self._refused_calls = 0
 
@@ -80,7 +81,16 @@ class IntegrationAuthGuard:
 
     def note_answer(self, integration: str) -> None:
         """A call of *integration* answered without an auth failure."""
-        self._answered.add(integration)
+        self._answered[integration] = self._answered.get(integration, 0) + 1
+
+    def answered_calls(self, integration: str) -> int:
+        """Calls of *integration* that answered without an auth failure in this run."""
+        return self._answered.get(integration, 0)
+
+    def _rejected_after_reads(self, integration: str) -> bool:
+        """401 on *integration* after at least one of its calls answered (#4146)."""
+        entry = self._failures.get(integration)
+        return entry is not None and entry["status"] == STATUS_REJECTED and integration in self._answered
 
     def record(self, integration: str, tool: str, content: str, *, after_refresh: bool = False) -> None:
         """Record an auth failure of *tool*.
@@ -136,14 +146,16 @@ class IntegrationAuthGuard:
     def failures(self) -> list[dict[str, Any]]:
         """``[{integration, status, first_tool, tools, readable}]``; empty when none failed.
 
-        ``readable`` is false for a rejected credential and for an integration
-        whose every call answered 403.
+        ``readable`` is false for a credential rejected before any call answered
+        and for an integration whose every call answered 403; it is true for a
+        403 on some tools only and for a credential rejected after reads (#4146).
         """
         return [
             dict(
                 entry,
                 tools=list(entry["tools"]),
-                readable=entry["status"] == STATUS_FORBIDDEN and not self._all_forbidden(name),
+                readable=(entry["status"] == STATUS_FORBIDDEN and not self._all_forbidden(name))
+                or self._rejected_after_reads(name),
             )
             for name, entry in self._failures.items()
         ]
@@ -152,20 +164,31 @@ class IntegrationAuthGuard:
         """Which integrations the run could read.
 
         ``readable`` (no auth failure), ``partial`` (403 on some tools, others
-        answered), ``forbidden`` (403 on every call) and ``rejected`` (401).
+        answered), ``forbidden`` (403 on every call), ``rejected_after_reads``
+        (401 after at least one call answered: read, then rejected, #4146) and
+        ``rejected`` (401 before any call answered: no data read).
         """
-        rejected = sorted(k for k, v in self._failures.items() if v["status"] == STATUS_REJECTED)
+        rejected_after_reads = sorted(k for k in self._failures if self._rejected_after_reads(k))
+        rejected = sorted(
+            k for k, v in self._failures.items() if v["status"] == STATUS_REJECTED and k not in rejected_after_reads
+        )
         forbidden = sorted(k for k in self._failures if self._all_forbidden(k))
         partial = sorted(k for k, v in self._failures.items() if v["status"] == STATUS_FORBIDDEN and k not in forbidden)
         readable = sorted(self._called - set(self._failures))
-        return {"readable": readable, "partial": partial, "forbidden": forbidden, "rejected": rejected}
+        return {
+            "readable": readable,
+            "partial": partial,
+            "forbidden": forbidden,
+            "rejected_after_reads": rejected_after_reads,
+            "rejected": rejected,
+        }
 
     def unreadable(self) -> bool:
         """An auth failure, and no integration the run called could be read."""
         if not self._failures:
             return False
         cov = self.coverage()
-        return not cov["readable"] and not cov["partial"]
+        return not cov["readable"] and not cov["partial"] and not cov["rejected_after_reads"]
 
     def coverage_notice(self) -> str:
         """What the result must say about the data it had; empty when nothing failed."""
@@ -175,13 +198,27 @@ class IntegrationAuthGuard:
         lines = ["**Integration coverage: degraded.** This result was produced without some of its data."]
         if cov["rejected"]:
             lines.append("- Credential rejected (401), no data read: " + ", ".join(cov["rejected"]) + ".")
+        for name in cov["rejected_after_reads"]:
+            n = self.answered_calls(name)
+            calls = "call" if n == 1 else "calls"
+            lines.append(f"- Credential rejected (401) after {n} successful {calls}: {name}; later calls not made.")
         if cov["forbidden"]:
             lines.append("- Forbidden (403) on every call, no data read: " + ", ".join(cov["forbidden"]) + ".")
         for name in cov["partial"]:
             tools = ", ".join(self._failures[name]["tools"])
             lines.append(f"- {name}: forbidden (403) on {tools}; its other reads succeeded.")
         lines.append("- Readable: " + (", ".join(cov["readable"]) if cov["readable"] else "none") + ".")
-        lines.append("Re-authorize the integration(s) above, then run it again before relying on it.")
+        # A platform-managed token the platform could not refresh (a 401 after a
+        # re-mint) is nobody's to re-authorize: the run is retried (#4147). A 403
+        # is a permission failure whatever the re-mint did, and keeps its wording.
+        by_hand = [name for name in cov["rejected"] if name not in self._refresh_failed]
+        if by_hand or cov["forbidden"] or cov["partial"]:
+            lines.append("Re-authorize the integration(s) above, then run it again before relying on it.")
+        else:
+            lines.append(
+                "The platform could not refresh the token of the integration(s) above in this run: "
+                "run it again before relying on it."
+            )
         return "\n".join(lines)
 
     def coverage_record(self) -> dict[str, Any]:
@@ -229,11 +266,23 @@ class AuthGuardedExecutor:
     Everything but ``execute_tool`` is the inner executor's (``refusals``,
     ``on_composite``, ``file_context``, the delegation bookkeeping), so the
     composite and the run's teardown see the same executor as before.
+
+    An integration whose token the platform re-mints (a tool whose ``entity_id``
+    is among the inner executor's ``remintable`` ids) is not refused on a 401
+    its call answered with no re-mint attempted: the call is sent once more with
+    a forced re-mint (:data:`FORCE_TOKEN_REMINT`, taken by the provider's
+    proactive refresh), and only a failure of that retry is recorded, as a
+    credential that could not be refreshed (#4165). A 403 is never retried.
     """
 
     def __init__(self, inner: Any, definitions: list[ToolDefinition], guard: IntegrationAuthGuard) -> None:
         self.__dict__["_inner"] = inner
         self.__dict__["_guard"] = guard
+        remintable = frozenset(getattr(inner, "remintable", None) or ())
+        #: Tools whose integration's token the platform re-mints (#4165).
+        self.__dict__["_remintable"] = frozenset(
+            d.name for d in definitions if d.entity_id is not None and str(d.entity_id) in remintable
+        )
         self.__dict__["_integration_of"] = {
             d.name: d.source[len(INTEGRATION_SOURCE_PREFIX) :]
             for d in definitions
@@ -297,11 +346,43 @@ class AuthGuardedExecutor:
         finally:
             TOKEN_REFRESH_OUTCOMES.reset(token)
         content = result.content if isinstance(result.content, str) else ""
-        if content and is_auth_failure_result(content):
+        failed = bool(content) and is_auth_failure_result(content)
+        if (
+            failed
+            and not refreshes
+            and call.name in self._remintable
+            and auth_failure_status(content) == STATUS_REJECTED
+        ):
+            # A platform-minted token that expired on a call that never tried
+            # to re-mint it: re-mint once and send the call again before the
+            # integration is refused for the run (#4165).
+            result = await self._retry_with_remint(call)
+            content = result.content if isinstance(result.content, str) else ""
+            failed = bool(content) and is_auth_failure_result(content)
+            # Still refused after the re-mint (or the re-mint failed): the
+            # platform could not refresh its own token, nobody has to
+            # re-authorize anything.
+            refreshes = ["forced"]
+        if failed:
             guard.record(integration, call.name, content, after_refresh=bool(refreshes))
             # Recorded on the run (integration_auth_failures, coverage notice):
             # the loop files its friction already disposed of (#2204).
             result.auth_failure_recorded = f"{integration} {guard.failures_of(integration)}"
         else:
             guard.note_answer(integration)
+        return result
+
+    async def _retry_with_remint(self, call: ToolCall) -> ToolResult:
+        """Send *call* once more, its token re-minted first (#4165).
+
+        The forced re-mint is taken by the first proactive refresh the retry
+        makes (:func:`app.integrations.http.ensure_fresh_token`).
+        """
+        outcomes = TOKEN_REFRESH_OUTCOMES.set([])
+        forced = FORCE_TOKEN_REMINT.set([True])
+        try:
+            result: ToolResult = await self._inner.execute_tool(call)
+        finally:
+            FORCE_TOKEN_REMINT.reset(forced)
+            TOKEN_REFRESH_OUTCOMES.reset(outcomes)
         return result

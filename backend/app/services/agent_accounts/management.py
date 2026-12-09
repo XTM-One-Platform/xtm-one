@@ -76,6 +76,7 @@ from app.services.agent_accounts.rules import (
     normalize_rules,
     preset,
     rule_group_names,
+    shows_presence,
 )
 from app.services.audit import log_audit
 from app.services.email_signatures import signature_providers
@@ -108,6 +109,7 @@ _SCALAR_SETTINGS = (
     "context_messages",
     "instructions",
     "notify_on_send",
+    "show_presence",
 )
 
 
@@ -443,6 +445,7 @@ async def serialize(db: AsyncSession, accounts: list[AgentAccount], caller: User
                 rules=list(a.rules or []),
                 reaction_feedback=effective_config(a.reaction_feedback).model_dump(),
                 notify_on_send=a.notify_on_send,
+                show_presence=shows_presence(a.mode, a.show_presence),
                 mailbox_actions=triage.effective_mailbox_actions(a.mailbox_actions),
                 signature_source=a.signature_source or "own",
                 signature_integration_id=str(a.signature_integration_id) if a.signature_integration_id else None,

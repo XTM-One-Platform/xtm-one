@@ -8,8 +8,9 @@ dataset version, on one runner, in the trainer image that runner installed; the
 runner relays the trainer's events, which land as ``training_job_metrics``
 rows and the job's live summary columns.
 
-Jobs are an Evaluation-module entity, administrators only, as evaluations are:
-not shareable, so no visibility column set (``dev-docs/training.md`` > Access).
+Jobs are an Evaluation-module entity, administrators only, as evaluations are,
+with the three-tier visibility column set: sharing decides which
+administrators' Training page lists a job (``dev-docs/training.md`` > Access).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.models.visibility import VisibilityColumns
 
 # ── Vocabularies (single source of truth) ───────────────────────────────────
 
@@ -56,12 +58,18 @@ TRAINING_ACTIVE_STATUSES: tuple[str, ...] = ("queued", "running")
 # What a metric row holds: a trainer log (train / eval / summary) or a GPU sample.
 TRAINING_METRIC_KINDS: tuple[str, ...] = ("train", "eval", "summary", "gpu")
 
+# The training plan (``dev-docs/training.md`` > Planning board): how urgent a
+# job is, lowest first, and the lowest held-out verdict that lets it be
+# delivered (``held_out.VERDICTS`` minus ``chaotic``, best first).
+TRAINING_PRIORITIES: tuple[str, ...] = ("low", "normal", "high", "urgent")
+TRAINING_ACCEPTANCE_VERDICTS: tuple[str, ...] = ("much_better", "better", "similar")
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-class TrainingJob(Base):
+class TrainingJob(VisibilityColumns, Base):
     __tablename__ = "training_jobs"
     __table_args__ = (
         Index("ix_training_jobs_status", "status"),
@@ -82,6 +90,10 @@ class TrainingJob(Base):
     adapter: Mapped[str] = mapped_column(String(10), nullable=False, default="lora")
     lr_scheduler_type: Mapped[str] = mapped_column(String(40), nullable=False, default="cosine")
     lora_target_modules: Mapped[list | str | None] = mapped_column(JSON, nullable=True)
+    # Fused MoE expert weights (3D parameters) to train, by name; None: none.
+    lora_target_parameters: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Let the trainer run the model repository's own code (its tokenizer...).
+    trust_remote_code: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=sa.false())
     hyperparameters: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -102,6 +114,19 @@ class TrainingJob(Base):
     eval_entry_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     train_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     eval_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Frozen with the split: ``{dataset_version_entry id: dataset_trajectories
+    # id}`` of the entries that train as a whole agent run (SFT only). NULL or
+    # empty: every row is single-turn.
+    trajectory_ids: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    # Scoring the trained model on the held-out entries (#3873): the evaluation
+    # to score in (NULL: not asked; no FK, an evaluation deleted later leaves
+    # the job as it is), the answers the trainer relays per subject
+    # (``{"fine_tuned"|"base": {entry_id: {"answer", "cut"}}}``, never served
+    # to the page), and where the scoring stands (``held_out.py``).
+    evaluation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    held_out_answers: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    held_out_scoring: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Where it runs.
     runner_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -119,6 +144,20 @@ class TrainingJob(Base):
     artifact: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # The plan (``services/evaluation/training/plan.py``): what the job must
+    # achieve (the brief an agent delivering it reads), how urgent it is, when
+    # it may start (NULL: as soon as its runner is free), the lowest held-out
+    # verdict that delivers it (NULL: any completed training), when
+    # ``training_job.due`` was raised for that start, and its delivery (the
+    # adapter handed over, with a note: where it is served, what was decided).
+    objective: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str] = mapped_column(String(10), nullable=False, default="normal", server_default="normal")
+    planned_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acceptance_verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    due_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivery_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -84,3 +84,14 @@ test("a company-managed MeraGPT integration with an API key is offered", () => {
   assert.equal(feedingPagePath("i-1", "meragpt"), "/integrations/i-1/models");
   assert.equal(addableByHand("meragpt"), true);
 });
+
+test("a company-managed OVHcloud AI Endpoints integration with an API key is offered", () => {
+  const ovh = (overrides: Partial<Integration>) => integration({ provider: "ovhcloud_ai_endpoints", ...overrides });
+  assert.deepEqual(integrationsToFeed("ovhcloud_ai_endpoints", [ovh({})], []).map((i) => i.id), ["i-1"]);
+  assert.deepEqual(integrationsToFeed("ovhcloud_ai_endpoints", [ovh({ has_api_key: false })], []), []);
+  assert.deepEqual(integrationsToFeed("ovhcloud_ai_endpoints", [ovh({ is_company_managed: false })], []), []);
+  // The OVHcloud API integration (infrastructure) is another provider: it never feeds.
+  assert.deepEqual(integrationsToFeed("ovhcloud_ai_endpoints", [integration({ provider: "ovhcloud" })], []), []);
+  assert.equal(feedingPagePath("i-1", "ovhcloud_ai_endpoints"), "/integrations/i-1/models");
+  assert.equal(addableByHand("ovhcloud_ai_endpoints"), true);
+});

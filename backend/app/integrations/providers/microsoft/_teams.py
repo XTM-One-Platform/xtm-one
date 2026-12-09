@@ -626,6 +626,8 @@ def _teams_card_lines(node: Any, lines: list[str]) -> None:
         return
     if not isinstance(node, dict):
         return
+    if node.get("type") == "Image" and isinstance(alt := node.get("altText"), str) and alt.strip():
+        lines.append(f"[image: {alt.strip()}]")
     for key in _TEAMS_CARD_TEXT_KEYS:
         value = node.get(key)
         if isinstance(value, str) and value.strip():

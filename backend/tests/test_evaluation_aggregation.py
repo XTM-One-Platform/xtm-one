@@ -4886,6 +4886,239 @@ async def test_a_run_s_quality_figures_are_its_own_without_the_spread_penalty():
         await cleanup()
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_run_s_cost_adds_up_its_counted_entries_and_says_how_many_are_priced():
+    """A sum, not Stage 1's mean; an entry the scores leave out adds nothing, an unpriced
+    one is counted but not priced, and a run with no priced entry has no total, never 0."""
+    from app.services.evaluation.aggregation import LLM_COST_KEY, RunLlmCost, run_llm_costs
+
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            _, run = await _seed_judge_off_run(
+                session,
+                [{LLM_COST_KEY: 0.25, QUALITY_HIGHER: 90.0}, {LLM_COST_KEY: 0.5}, {QUALITY_HIGHER: 50.0}, {LLM_COST_KEY: 8.0}],
+                anomaly_kinds=[None, "confirmation_seeking", None, "transient_error"],
+            )
+            _, unpriced = await _seed_judge_off_run(session, [{QUALITY_HIGHER: 50.0}])
+            await session.commit()
+            absent = uuid.uuid4()
+
+            costs = await run_llm_costs(session, [run.id, unpriced.id, absent])
+
+        assert costs[run.id] == RunLlmCost(total=0.75, priced_entries=2, entries=3)
+        assert costs[unpriced.id] == RunLlmCost(total=None, priced_entries=0, entries=1)
+        assert costs[absent] == RunLlmCost(total=None, priced_entries=0, entries=0)
+    finally:
+        await cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("include_cost", "shown"), [(False, True), (True, True), (True, False)], ids=["not_asked", "asked", "cost_data_hidden"]
+)
+async def test_the_runs_list_serves_the_cost_of_its_finished_runs_when_asked(monkeypatch, include_cost, shown):
+    """A failed run spent what its entries record; a running one's total is still partial."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import evaluations as evaluations_api
+    from app.services.evaluation.aggregation import RunLlmCost
+
+    done, failed, running = (
+        SimpleNamespace(id=uuid.uuid4(), status=status) for status in ("completed", "failed", "running")
+    )
+
+    class _Page:
+        async def execute(self, _query):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [done, failed, running]))
+
+    costs = AsyncMock(return_value={done.id: RunLlmCost(0.42, 2, 2), failed.id: RunLlmCost(None, 0, 1)})
+    monkeypatch.setattr(evaluations_api, "run_llm_costs", costs)
+    monkeypatch.setattr(evaluations_api.app_settings, "observability_cost_data_enabled", shown)
+    monkeypatch.setattr(evaluations_api, "get_user_group_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
+    monkeypatch.setattr(evaluations_api, "_held_reasons_for", AsyncMock(return_value={}))
+    monkeypatch.setattr(evaluations_api, "load_run_modes", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        "app.services.evaluation_engine.batch_compute_run_replayability", AsyncMock(return_value={})
+    )
+
+    async def _build(_db, run, **_kwargs):
+        return {"id": str(run.id)}
+
+    monkeypatch.setattr(evaluations_api, "_build_run_response", _build)
+
+    rows = await evaluations_api.list_runs(
+        evaluation_id=str(uuid.uuid4()),
+        agent_id=None,
+        model_id=None,
+        limit=20,
+        offset=0,
+        exclude_comparisons=False,
+        metric_keys=None,
+        include_cost=include_cost,
+        user=SimpleNamespace(id=uuid.uuid4(), is_admin=True),
+        db=_Page(),
+    )
+
+    by_id = {row["id"]: row["llm_cost"] for row in rows}
+    if not (include_cost and shown):
+        costs.assert_not_awaited()
+        assert set(by_id.values()) == {None}
+        return
+    assert costs.await_args.args[1] == [done.id, failed.id]
+    assert by_id[str(done.id)] == {"total": 0.42, "priced_entries": 2, "entries": 2}
+    assert by_id[str(failed.id)] == {"total": None, "priced_entries": 0, "entries": 1}
+    assert by_id[str(running.id)] is None
+
+
+def test_the_cost_summary_adds_up_the_finished_runs_and_reads_the_last_two_finished_batches():
+    """Runs recorded before launches were tracked batch as the Activity tab lists them
+    (same minute, same reason); a batch with a run still going is skipped, its cost
+    partial, and a running run adds nothing to the total."""
+    from app.services.evaluation.aggregation import CostRun, RunLlmCost, summarize_evaluation_costs
+
+    t0 = datetime(2026, 12, 1, 9, 0, 5, tzinfo=UTC)
+
+    def run(minutes: float, reason: str, status: str) -> CostRun:
+        return CostRun(uuid.uuid4(), t0 + timedelta(minutes=minutes), reason, status)
+
+    oldest = run(0, "manual", "completed")
+    older_a, older_b = run(60, "manual", "completed"), run(60.5, "manual", "failed")
+    other_reason = run(60.2, "scheduled", "completed")
+    newest_done = run(120, "manual", "completed")
+    still_going = [run(180, "manual", "completed"), run(180, "manual", "running")]
+    costs = {
+        oldest.id: RunLlmCost(9.0, 3, 3),
+        older_a.id: RunLlmCost(1.0, 2, 2),
+        older_b.id: RunLlmCost(None, 0, 1),
+        other_reason.id: RunLlmCost(4.0, 1, 1),
+        newest_done.id: RunLlmCost(1.5, 2, 3),
+        still_going[0].id: RunLlmCost(2.0, 1, 1),
+    }
+
+    summary = summarize_evaluation_costs([oldest, older_a, older_b, other_reason, newest_done, *still_going], costs)
+
+    assert summary.total == RunLlmCost(17.5, 9, 11)
+    assert summary.runs == 6
+    assert summary.last_batch is not None and summary.previous_batch is not None
+    assert (summary.last_batch.started_at, summary.last_batch.runs) == (newest_done.created_at, 1)
+    assert summary.last_batch.cost == RunLlmCost(1.5, 2, 3)
+    # The scheduled run started in the same minute but for another reason: its own batch.
+    assert (summary.previous_batch.trigger_reason, summary.previous_batch.runs) == ("manual", 2)
+    assert summary.previous_batch.cost == RunLlmCost(1.0, 2, 3)
+
+
+def test_the_cost_summary_batches_runs_by_launch_not_by_the_minute():
+    """Two launches started in the same minute are two batches; one launch whose runs
+    straddle a minute is one; an older placebo comparison's runs are one batch."""
+    from app.services.evaluation.aggregation import CostRun, RunLlmCost, summarize_evaluation_costs
+
+    t0 = datetime(2026, 12, 1, 9, 0, 50, tzinfo=UTC)
+    first, second, comparison = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    def run(seconds: float, *, launch_id=None, placebo_comparison_id=None) -> CostRun:
+        return CostRun(
+            uuid.uuid4(),
+            t0 + timedelta(seconds=seconds),
+            "manual",
+            "completed",
+            launch_id=launch_id,
+            placebo_comparison_id=placebo_comparison_id,
+        )
+
+    older = [run(-3600, placebo_comparison_id=comparison), run(-3540, placebo_comparison_id=comparison)]
+    straddling = [run(0, launch_id=first), run(20, launch_id=first)]
+    same_minute = run(5, launch_id=second)
+    costs = {r.id: RunLlmCost(1.0, 1, 1) for r in [*older, *straddling, same_minute]}
+
+    summary = summarize_evaluation_costs([*older, *straddling, same_minute], costs)
+
+    assert summary.last_batch is not None and summary.previous_batch is not None
+    assert (summary.last_batch.started_at, summary.last_batch.runs) == (straddling[0].created_at, 2)
+    assert (summary.previous_batch.started_at, summary.previous_batch.runs) == (same_minute.created_at, 1)
+    older_only = summarize_evaluation_costs(older, costs)
+    assert older_only.last_batch is not None and older_only.last_batch.runs == 2
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_cost_summary_reads_every_run_of_its_evaluation_and_no_other():
+    """A run still going adds nothing and holds its batch open; another evaluation's runs never count."""
+    from app.services.evaluation.aggregation import LLM_COST_KEY, RunLlmCost, evaluation_llm_cost
+
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            evaluation, done = await _seed_judge_off_run(session, [{LLM_COST_KEY: 0.25}, {LLM_COST_KEY: 0.5}])
+            await _seed_judge_off_run(session, [{LLM_COST_KEY: 100.0}])
+            running = EvaluationRun(
+                evaluation_id=evaluation.id,
+                agent_id=done.agent_id,
+                model_id="gpt-4o",
+                trigger_reason="manual",
+                status="running",
+                created_at=done.created_at + timedelta(hours=1),
+            )
+            session.add(running)
+            await session.flush()
+            session.add(EvaluationResult(run_id=running.id, agent_output="", score=0.0))
+            await session.commit()
+
+            summary = await evaluation_llm_cost(session, evaluation.id)
+
+        assert (summary.total, summary.runs) == (RunLlmCost(0.75, 2, 2), 1)
+        assert summary.last_batch is not None and summary.last_batch.cost == RunLlmCost(0.75, 2, 2)
+        assert summary.previous_batch is None
+    finally:
+        await cleanup()
+
+
+def test_the_cost_summary_of_unpriced_runs_has_no_total_never_zero():
+    from app.services.evaluation.aggregation import CostRun, RunLlmCost, summarize_evaluation_costs
+
+    only = CostRun(uuid.uuid4(), datetime(2026, 12, 1, tzinfo=UTC), "manual", "completed")
+
+    summary = summarize_evaluation_costs([only], {only.id: RunLlmCost(None, 0, 2)})
+
+    assert summary.total == RunLlmCost(None, 0, 2)
+    assert summary.last_batch is not None and summary.last_batch.cost.total is None
+    assert summary.previous_batch is None
+    assert summarize_evaluation_costs([], {}).last_batch is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shown", [True, False], ids=["shown", "cost_data_hidden"])
+async def test_the_cost_summary_endpoint_reads_nothing_where_cost_data_is_hidden(monkeypatch, shown):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.api.v1 import evaluations as evaluations_api
+    from app.api.v1.schemas.evaluation import EvaluationCostSummaryResponse
+    from app.services.evaluation.aggregation import EvaluationLlmCost, RunLlmCost
+
+    summary = AsyncMock(return_value=EvaluationLlmCost(RunLlmCost(0.42, 2, 2), 1, None, None))
+    monkeypatch.setattr(evaluations_api, "evaluation_llm_cost", summary)
+    monkeypatch.setattr(evaluations_api.app_settings, "observability_cost_data_enabled", shown)
+    monkeypatch.setattr(evaluations_api, "get_user_group_ids", AsyncMock(return_value=[]))
+    monkeypatch.setattr(evaluations_api, "_get_user_evaluation", AsyncMock())
+
+    body = EvaluationCostSummaryResponse.model_validate(
+        await evaluations_api.get_cost_summary(
+            evaluation_id=str(uuid.uuid4()), user=SimpleNamespace(id=uuid.uuid4(), is_admin=True), db=SimpleNamespace()
+        )
+    )
+
+    if not shown:
+        summary.assert_not_awaited()
+        assert body.masked and body.total is None
+        return
+    assert not body.masked
+    assert body.total is not None and body.total.total == 0.42
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("metric_keys", [None, [ENTITY_F1, QUALITY_HIGHER]], ids=["none_asked", "asked"])
 async def test_the_runs_list_serves_the_asked_figures_of_its_completed_runs(monkeypatch, metric_keys):

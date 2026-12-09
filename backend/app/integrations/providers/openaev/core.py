@@ -60,11 +60,13 @@ from ._common import (
     asset_group_not_found,
     count_scenario_injects,
     describe_filter_group,
+    destructive_without_cleanup,
     fmt_asset_group_members,
     inject_targets_line,
     inventory_group_source_id,
     is_not_found_error,
     mirror_content_targets,
+    read_contract_payload,
     scoped_safe_request,
     stored_targets_line,
     tool_client,
@@ -1075,10 +1077,17 @@ def register_core(
             if isinstance(p, dict) and isinstance(p.get("security_platform_type"), str)
         }
 
-    async def _contract_content_json(contract_id: str) -> str | None:
-        """The contract's ``injector_contract_content`` JSON, ``None`` when it
-        cannot be read (logged, so an inject named with OpenAEV's defaults
-        instead of the contract's own names can be traced to it)."""
+    async def _read_contract(
+        contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None
+    ) -> dict[str, Any] | None:
+        """The injector contract record, ``None`` when it cannot be read (logged).
+
+        *cache* keeps the record for the rest of one tool call, so the
+        expectations default and the cleanup check read the contract once.
+        """
+        if cache is not None and contract_id in cache:
+            return cache[contract_id]
+        record: dict[str, Any] | None = None
         try:
             async with tool_client(hdrs, timeout=15) as client:
                 resp, err = await scoped_safe_request(
@@ -1096,18 +1105,32 @@ def register_core(
                     contract_id,
                     err or "no response",
                 )
-                return None
-            content_json = resp.json().get("injector_contract_content")
+            else:
+                data: Any = resp.json()
+                record = data if isinstance(data, dict) else None
         except Exception:
             logger.warning(
                 "Failed to read contract %s expectations; types it offers get OpenAEV's default names",
                 contract_id,
                 exc_info=True,
             )
-            return None
+        if cache is not None:
+            cache[contract_id] = record
+        return record
+
+    async def _contract_content_json(
+        contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None
+    ) -> str | None:
+        """The contract's ``injector_contract_content`` JSON, ``None`` when it
+        cannot be read (logged, so an inject named with OpenAEV's defaults
+        instead of the contract's own names can be traced to it)."""
+        record = await _read_contract(contract_id, cache)
+        content_json = record.get("injector_contract_content") if record else None
         return content_json if isinstance(content_json, str) else None
 
-    async def _contract_expectations_default(contract_id: str) -> tuple[list[dict[str, Any]], str]:
+    async def _contract_expectations_default(
+        contract_id: str, cache: dict[str, dict[str, Any] | None] | None = None
+    ) -> tuple[list[dict[str, Any]], str]:
         """Expectations to default this contract's inject to, and a line for the
         tool answer (empty when nothing was left out).
 
@@ -1119,7 +1142,7 @@ def register_core(
         keeps its predefined expectations, and the failure is logged so an
         unscored inject can be traced to it.
         """
-        content_json = await _contract_content_json(contract_id)
+        content_json = await _contract_content_json(contract_id, cache)
         if content_json is None:
             return [], ""
         defaults = _contract_default_expectations(content_json)
@@ -1154,8 +1177,14 @@ def register_core(
         content: str = "",
         expectations: list[str] | None = None,
         keep_tag_rule_targets: bool = False,
+        allow_destructive_without_cleanup: bool = False,
     ) -> str:
         """Add an inject (action step) to a scenario.
+
+        An action whose payload runs a destructive command (a service, task,
+        account or registry change) and carries no cleanup command is created
+        disabled and the answer says so (xtm-one #4108), unless
+        *allow_destructive_without_cleanup* is true.
 
         OpenAEV adds the asset groups of the tag rules matching the scenario's
         tags to a created inject. When the caller asked for assets or asset
@@ -1172,6 +1201,8 @@ def register_core(
             "inject_assets": asset_ids or [],
             "inject_asset_groups": asset_group_ids or [],
         }
+        #: The contract read once per call: expectations default and cleanup check (#4108).
+        contracts: dict[str, dict[str, Any] | None] = {}
         inject_content: dict[str, Any]
         expectations_note = ""
         if content:
@@ -1215,14 +1246,20 @@ def register_core(
             # Each type is the contract's own expectation object, its name as
             # the contract writes it (#2480); a type the contract does not
             # offer gets OpenAEV's default for the type.
-            offered = _contract_offered_expectations(await _contract_content_json(injector_contract_id))
+            offered = _contract_offered_expectations(await _contract_content_json(injector_contract_id, contracts))
             inject_content["expectations"] = _build_inject_expectations(resolved_types, offered)
         elif not inject_content.get("expectations"):
             # An empty list counts as absent, as OpenAEV's setExpectations does.
-            default_expectations, expectations_note = await _contract_expectations_default(injector_contract_id)
+            default_expectations, expectations_note = await _contract_expectations_default(
+                injector_contract_id, contracts
+            )
             if default_expectations:
                 inject_content["expectations"] = default_expectations
         body["inject_content"] = inject_content
+        markers, cleanup_note = await _destructive_check(injector_contract_id, contracts)
+        hold_disabled = bool(markers) and not allow_destructive_without_cleanup
+        if hold_disabled:
+            body["inject_enabled"] = False
         async with tool_client(hdrs, timeout=30) as client:
             resp, err = await scoped_safe_request(
                 client,
@@ -1239,6 +1276,15 @@ def register_core(
         data = resp.json()
         iid = data.get("inject_id", "unknown")
         lines = [f"Inject added to scenario {scenario_id}: [{title}] (Inject ID: {iid})"]
+        if hold_disabled:
+            lines.append(await _hold_disabled(scenario_id, iid, data, markers))
+        elif markers:
+            lines.append(
+                f"Warning: enabled although its payload runs {', '.join(markers)} with no cleanup command "
+                "(allow_destructive_without_cleanup); every run leaves that change on the targets."
+            )
+        elif cleanup_note:
+            lines.append(cleanup_note)
         asked_assets = list(body["inject_assets"])
         asked_groups = list(body["inject_asset_groups"])
         honour_note = ""
@@ -1262,6 +1308,47 @@ def register_core(
             if t
         ]
         return "\n".join(lines)
+
+    async def _get_json(path: str, action: str) -> tuple[Any, str | None]:
+        """One scoped OpenAEV read, decoded (xtm-one #4108)."""
+        async with tool_client(hdrs, timeout=15) as client:
+            resp, err = await scoped_safe_request(client, "get", f"{base_url}{path}", _PROVIDER, action, headers=hdrs)
+        if err or resp is None:
+            return None, err or "no response"
+        return resp.json(), None
+
+    async def _destructive_check(contract_id: str, cache: dict[str, dict[str, Any] | None]) -> tuple[list[str], str]:
+        """The destructive patterns of a contract's payload without cleanup, and a
+        line for the answer when the payload could not be read."""
+        contract = await _read_contract(contract_id, cache)
+        if contract is None:
+            return [], "Cleanup not checked: the injector contract could not be read."
+        try:
+            payload, err = await read_contract_payload(_get_json, contract_id, contract, full_record=True)
+        except Exception:
+            logger.warning("Could not read the payload of contract %s for its cleanup", contract_id, exc_info=True)
+            payload, err = None, "read failed"
+        if payload is None:
+            return [], f"Cleanup not checked: the contract's payload could not be read ({err})."
+        return destructive_without_cleanup(payload), ""
+
+    async def _hold_disabled(scenario_id: str, inject_id: str, created: Any, markers: list[str]) -> str:
+        """Keep a destructive inject without cleanup disabled and say so."""
+        why = f"its payload runs {', '.join(markers)} with no cleanup command"
+        stored_off = isinstance(created, dict) and created.get("inject_enabled") is False
+        if not stored_off and inject_id != "unknown":
+            _, err = await _scoped_call(
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{inject_id}/activation",
+                "disable destructive inject",
+                {"inject_enabled": False},
+            )
+            if err:
+                return f"Warning: {why}, and disabling it failed ({err}): disable inject {inject_id} before any launch."
+        return (
+            f"Created disabled: destructive without cleanup ({why}). Give the payload a cleanup command "
+            "(a fork with payload_cleanup_command) and enable it, or report it as blocked."
+        )
 
     async def _scoped_call(method: str, path: str, action: str, body: dict[str, Any] | None) -> tuple[Any, str | None]:
         """One scoped OpenAEV call of the inject write-back (xtm-one #2973)."""
@@ -1821,7 +1908,8 @@ def register_core(
                         "type": "string",
                         "description": (
                             'FilterGroup JSON on Asset model keys, e.g. {"mode":"and","filters":'
-                            '[{"key":"asset_status","operator":"eq","values":["ACTIVE"]}]}'
+                            '[{"key":"asset_status","operator":"eq","values":["ACTIVE"]}]}. '
+                            'A filter\'s values are OR-ed (any of); its own "mode":"and" requires all.'
                         ),
                     },
                 },
@@ -2335,6 +2423,11 @@ def register_core(
                     "keep_tag_rule_targets": {
                         "type": "boolean",
                         "description": "Keep the asset groups OpenAEV's tag rules add beyond the asked targets",
+                        "default": False,
+                    },
+                    "allow_destructive_without_cleanup": {
+                        "type": "boolean",
+                        "description": "Enable an action whose destructive payload has no cleanup (else created disabled)",
                         "default": False,
                     },
                     "content": {

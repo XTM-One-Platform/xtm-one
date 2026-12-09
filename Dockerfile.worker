@@ -102,6 +102,16 @@ RUN for attempt in 1 2 3; do \
 # system library fails the build here, never an agent at runtime.
 RUN python -c "import pycti"
 
+# tiktoken's cl100k_base encoding (document chunking, workset search): its first
+# use otherwise downloads it with a blocking HTTP read on the web worker's event
+# loop (#4191). Fetched at build time with the locked tiktoken, which checks the
+# file's sha256, and read offline at runtime for any user.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken
+RUN mkdir -p /opt/tiktoken \
+    && python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" \
+    && test -n "$(ls -A /opt/tiktoken)" \
+    && chmod -R a+rX /opt/tiktoken
+
 # Chromium for the Playwright-backed PDF renderer (generate_file) and the
 # browser automation tool. Assignments run in the worker, so it needs the
 # browser binary + OS libs too — the Python package alone is not enough.
@@ -165,6 +175,10 @@ COPY --from=deck-fonts /fonts /app/fonts
 # every cached layer above: a RUN after a changed ARG misses the cache.
 ARG APP_VERSION=0.0.0-dev
 ENV APP_VERSION=$APP_VERSION
+# The trainer the release built or reused (dev-docs/training.md > Trainer
+# package). Its own variable, so a forwarded empty TRAINER_VERSION cannot erase it.
+ARG TRAINER_RELEASE_VERSION=
+ENV TRAINER_RELEASE_VERSION=$TRAINER_RELEASE_VERSION
 ARG VITE_GIT_SHA=
 # The commit, as in the platform image: recorded with the version in
 # platform_builds, so a worker reads its own build as deployed (#10718).

@@ -400,7 +400,13 @@ def test_aggregates_count_distinct_assets_and_primary_assets():
         "opened_on": [],
         "kev_count": 1,
         "max_cvss": 9.8,
+        # #4442: members built without a version or source name none.
+        "max_cvss_version": None,
+        "max_cvss_source": None,
         "max_epss": 0.9,
+        # #4362: no advisory severity on an OpenCTI member, no development dependency.
+        "max_severity": None,
+        "development_only": False,
         "first_seen_at": NOW - timedelta(days=3),
     }
 

@@ -122,6 +122,29 @@ def _identity_only() -> bool:
     return identity_only()
 
 
+def records_busy_message() -> str:
+    """The organization asset lock's busy text (#4190), one text with the records module."""
+    from app.services.organization_asset_records import BUSY_MESSAGE
+
+    return BUSY_MESSAGE
+
+
+def _run_sync_failure(exc: BaseException) -> str:
+    """The answer of a run_organization_sync call that raised (#4190): busy, transient, or the class named."""
+    from app.services import organization_context_sync as osync
+    from app.services.organization_asset_records import OrganizationAssetsBusyError
+
+    if isinstance(exc, OrganizationAssetsBusyError):
+        return f"Not queued: busy, {exc}. Nothing was changed."
+    if osync.is_transient(exc):
+        logger.warning("Organization sync queue failed transiently: %s", type(exc).__name__)
+        return (
+            f"Not queued: a transient error ({type(exc).__name__}); retry in a few minutes. Nothing was changed."
+        )
+    logger.warning("Organization sync queue failed", exc_info=True)
+    return f"Error: the sync could not be queued ({type(exc).__name__}). Say so; nothing was changed."
+
+
 def build_organization_context_write_tools(
     *,
     user_id: str | None,
@@ -316,6 +339,11 @@ def build_organization_context_write_tools(
                 "software cannot be removed by source; an administrator deletes a hand-typed software "
                 "in Inventory > Software, a synced one leaves with its source"
             )
+        on_assets = [r for r in rows or [] if isinstance(r, dict) and str(r.get("asset_id") or "").strip()]
+        if on_assets:
+            if len(on_assets) != len(rows or []):
+                raise org_rows.RowError("send the rows with an asset_id in a call of their own")
+            return await _software_on_assets(db, person, org, on_assets, apply)
         mapped = org_rows.map_rows(list(rows or []), rows_format)
         existing = await software_store.software_keys(db, org)
         plan = org_rows.plan_software_upsert(source, mapped, existing=existing)
@@ -355,6 +383,75 @@ def build_organization_context_write_tools(
         answer["history"] = "each new software is a hand-typed Software in Inventory > Software"
         answer["notice"] = SHARED_CONTEXT_NOTICE
         return json.dumps(answer)
+
+    async def _software_on_assets(db: Any, person: Any, org: uuid.UUID, rows: list[dict[str, Any]], apply: bool) -> str:
+        """Attach or detach a hand-typed software on assets at a version (#4025), the asset page's Add software."""
+        import json
+
+        from app.services import organization_context_rows as org_rows
+        from app.services import organization_software_store as software_store
+        from app.services.organization_asset_store import rebuild_from_profile
+
+        org_rows.check_call("software", "manual", len(rows))
+        planned: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                asset_id = uuid.UUID(str(row.get("asset_id")).strip())
+            except ValueError:
+                raise org_rows.RowError(f"asset_id is not an asset id: {row.get('asset_id')}") from None
+            product = str(row.get("product") or "").strip()
+            if not product:
+                raise org_rows.RowError("product is required on every row")
+            planned.append(
+                {
+                    "asset_id": str(asset_id),
+                    "vendor": str(row.get("vendor") or "").strip(),
+                    "product": product,
+                    "version": str(row.get("version") or "").strip(),
+                    "action": "detach" if row.get("detach") is True else "attach",
+                }
+            )
+        if not apply:
+            return json.dumps({"applied": False, "planned": planned, "notice": SHARED_CONTEXT_NOTICE})
+        done: list[dict[str, Any]] = []
+        try:
+            for item in planned:
+                asset_id = uuid.UUID(item["asset_id"])
+                if item["action"] == "attach":
+                    result = await software_store.attach_software_by_name(
+                        db,
+                        org,
+                        asset_id,
+                        vendor=item["vendor"],
+                        product=item["product"],
+                        version=item["version"],
+                        author_user_id=person.id,
+                    )
+                    done.append({**item, **result})
+                    continue
+                soft = await software_store.software_by_name(db, org, item["vendor"], item["product"])
+                if soft is None:
+                    raise software_store.SoftwareError(f"no software {item['vendor']} {item['product']}".strip())
+                removed = await software_store.detach_software(db, org, soft.id, asset_id, version=item["version"])
+                done.append({**item, "software_id": str(soft.id), "removed": removed})
+        except software_store.SoftwareError as exc:
+            await db.rollback()
+            return f"Not saved: {exc}"
+        await rebuild_from_profile(db, org)
+        from app.services.audit import log_audit
+
+        await log_audit(
+            db,
+            user=person,
+            action="configure",
+            entity_type="organization_context",
+            entity_id=str(org),
+            entity_name="software",
+            summary=f"Software attachments written by agent {agent_name or 'unknown'}: {len(done)} row(s)"[:500],
+            details={"agent": agent_name, "section": "software", "rows": done},
+        )
+        await db.commit()
+        return json.dumps({"applied": True, "rows": done, "notice": SHARED_CONTEXT_NOTICE}, default=str)
 
     async def _record_rows(
         db: Any,
@@ -746,6 +843,7 @@ def build_organization_context_write_tools(
         from app.core.database import async_session
         from app.models.organization_context import OrganizationContextSync
         from app.services import organization_context_sync as osync
+        from app.services.audit import log_audit
 
         try:
             wanted = uuid.UUID(str(sync_id))
@@ -759,14 +857,50 @@ def build_organization_context_write_tools(
                 sync = await db.get(OrganizationContextSync, wanted)
                 if sync is None:
                     return "Not run: no sync with that id. Read list_organization_syncs."
-                outcome = await osync.run_now(db, sync, trigger=f"run now by agent {agent_name or 'unknown'}")
-                await db.commit()
-                return json.dumps(
-                    {"result": outcome, "sync": _sync_dict(sync), "notice": SHARED_CONTEXT_NOTICE}, default=str
+                if not sync.enabled or sync.paused_reason:
+                    reason = sync.paused_reason or "the sync is disabled"
+                    return f"Not run: {reason}. Save it again with update_organization_sync, then run it."
+                # #4190: the run never happens in the tool call. It is queued for the scheduler's next
+                # tick, which records the outcome on last_run_at / last_result; the answer says why it
+                # may wait (the same sync running, another writer of the organization's assets).
+                left = await osync.lock_seconds_left(sync.id)
+                if left is not None:
+                    return json.dumps(
+                        {
+                            "queued": False,
+                            "skipped": "another run of this sync is in progress",
+                            "retry_after_seconds": left,
+                            "poll_with": ORGANIZATION_LIST_SYNCS_TOOL,
+                            "sync": _sync_dict(sync),
+                        },
+                        default=str,
+                    )
+                busy = await osync.assets_busy(db)
+                queued_at = osync.queue_now(sync)
+                await log_audit(
+                    db,
+                    user=person,
+                    action="trigger",
+                    entity_type="organization_context_sync",
+                    entity_id=sync.id,
+                    entity_name=f"{sync.section} from {sync.source or 'every source'}",
+                    summary=f"Organization sync of {sync.section} queued to run now by agent "
+                    f"{agent_name or 'unknown'}"[:500],
+                    details={"agent": agent_name, "queued_at": queued_at.isoformat()},
                 )
-        except Exception:
-            logger.warning("Organization sync run failed", exc_info=True)
-            return "Error: the sync could not run right now. Say so; nothing was changed."
+                await db.commit()
+                answer: dict[str, Any] = {
+                    "queued": True,
+                    "queued_at": queued_at,
+                    "poll_with": ORGANIZATION_LIST_SYNCS_TOOL,
+                    "sync": _sync_dict(sync),
+                    "notice": SHARED_CONTEXT_NOTICE,
+                }
+                if busy:
+                    answer["busy"] = records_busy_message()
+                return json.dumps(answer, default=str)
+        except Exception as exc:
+            return _run_sync_failure(exc)
 
     def _proposal_dict(row: Any) -> dict[str, Any]:
         return {
@@ -955,7 +1089,7 @@ def build_organization_context_write_tools(
                 "properties": {
                     "organization": {
                         "type": "string",
-                        "description": "The tracked organization whose profile changes (name or id); omit for your own.",
+                        "description": "The tracked organization (name or id); omit for your own.",
                     },
                     "changes": {
                         "type": "array",
@@ -980,10 +1114,8 @@ def build_organization_context_write_tools(
             description=(
                 "Add or update rows of one profile section without resending the list: assets and asset groups keyed "
                 "on source + external_id (rows a person wrote are never touched), new software as Software "
-                "entities. "
-                "Validated like the CSV import; preview first (apply false). "
-                "A rows_format other than profile maps a platform's raw objects."
-                + SHARED_CONTEXT_CLAUSE
+                "entities (with asset_id, version or detach: attached by hand). "
+                "Preview first (apply false); rows_format maps raw platform objects." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1026,7 +1158,7 @@ def build_organization_context_write_tools(
             name=ORGANIZATION_IMPORT_TOOL,
             description=(
                 "Run the Settings > Organization import of one section from a connected platform (hand rows kept). "
-                "Preview first: new, updated, skipped, source count." + SHARED_CONTEXT_CLAUSE
+                "Preview first: new, updated, skipped, count." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
                 "type": "object",
@@ -1036,7 +1168,7 @@ def build_organization_context_write_tools(
                         "enum": ["assets", "asset_groups", "software", "primary_assets", "pirs"],
                     },
                     "source": {"type": "string", "enum": _import_sources},
-                    "filters": {"type": "object", "description": "The filters the dialog offers for that source."},
+                    "filters": {"type": "object", "description": "The dialog's filters."},
                     "batch_type": {"type": "string"},
                     "apply": _apply,
                 },
@@ -1058,8 +1190,8 @@ def build_organization_context_write_tools(
         ToolDefinition(
             name=ORGANIZATION_CREATE_SYNC_TOOL,
             description=(
-                "Keep one section in sync with a platform on a schedule (the import's rules: hand rows kept), or "
-                "section all to run every section sync. Runs with your admin's token. Preview the import "
+                "Keep one section in sync with a platform on a schedule (import rules: hand rows kept), or "
+                "section all for every section. Runs with your admin's token. Preview "
                 "with run_organization_import first." + SHARED_CONTEXT_CLAUSE
             ),
             input_schema={
@@ -1071,7 +1203,7 @@ def build_organization_context_write_tools(
                     "batch_type": {"type": "string"},
                     "remove_gone": {
                         "type": "boolean",
-                        "description": "Drop rows gone from the source (default true).",
+                        "description": "Drop gone rows (default true).",
                     },
                     "direction": {"type": "string", "enum": ["inbound", "outbound"]},
                     "run_as": {"type": "string", "description": "Module source: who to act as, me or a user id."},
@@ -1114,7 +1246,7 @@ def build_organization_context_write_tools(
         ),
         ToolDefinition(
             name=ORGANIZATION_RUN_SYNC_TOOL,
-            description="Run a scheduled sync now (its schedule unchanged): added, updated, removed, version, error."
+            description="Queue a sync to run now; answers at once. Poll list_organization_syncs (last_result)."
             + SHARED_CONTEXT_CLAUSE,
             input_schema={
                 "type": "object",

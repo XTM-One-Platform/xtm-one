@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
@@ -137,6 +137,8 @@ def build_organization_context_tool(
                         paged = await _software_page(db, org_id, str(query or ""), _int(offset), _int(limit))
                         if paged is not None:
                             return paged
+                    if found_category.name == cats.PRIMARY_ASSETS and isinstance(org_id, uuid.UUID):
+                        rows = await _primary_asset_rows(db, org_id, rows)
                     return cats.render_page(
                         found_category,
                         rows,
@@ -231,6 +233,22 @@ def build_organization_context_tool(
         if found is None:
             return None
         return cats.render_rows_page(found, rows, total=page.total, query=query, offset=offset, limit=size)
+
+    async def _primary_asset_rows(db: AsyncSession, organization_id: uuid.UUID, rows: list[Any]) -> list[Any]:
+        """The profile's primary assets with the links rules, OpenCRQ and a person wrote (#3880).
+
+        A failed read leaves the rows as they are: the profile still answers.
+        """
+        from app.services import organization_asset_records as records
+        from app.services import organization_context_categories as cats
+
+        try:
+            async with db.begin_nested():
+                coverage = await records.primary_asset_link_coverage(db, organization_id)
+        except Exception:
+            logger.warning("Primary asset link read failed", exc_info=True)
+            return rows
+        return cats.with_link_counts(rows, coverage)
 
     def _software_row(item: dict[str, object]) -> dict[str, object]:
         """One Software as an agent reads it: what identifies it and where it runs, no internal field."""

@@ -31,11 +31,13 @@ def _stub(monkeypatch: pytest.MonkeyPatch, sources: dict[str, int] | None = None
             return {"indicatorAdd": {"id": f"created-{next(created)}", "name": variables["input"]["name"]}}, None
         if "SourceConfidence" in query:
             sent.append(("read", dict(variables)))
-            answer = {}
-            for alias, source in variables.items():
-                value = (sources or {}).get(source)
-                answer[f"s{alias[2:]}"] = None if value is None else {"id": source, "confidence": value}
-            return answer, None
+            ids = variables["filters"]["filters"][0]["values"]
+            edges = [
+                {"node": {"id": source, "confidence": (sources or {})[source]}}
+                for source in ids
+                if (sources or {}).get(source) is not None
+            ]
+            return {"stixCoreObjects": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
         if "fieldPatch" in query:
             sent.append(("patch", {"id": variables["id"], **variables["input"][0]}))
             return {"stixDomainObjectEdit": {"fieldPatch": {"id": variables["id"], "entity_type": "Indicator"}}}, None

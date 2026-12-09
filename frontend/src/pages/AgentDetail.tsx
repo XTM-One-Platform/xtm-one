@@ -75,7 +75,7 @@ import { EvaluationTab } from "./agent-detail/EvaluationTab";
 import { VersioningTab } from "./agent-detail/VersioningTab";
 import { ObservabilityTab } from "./agent-detail/ObservabilityTab";
 import { FeedbackTab } from "./agent-detail/FeedbackTab";
-import { agentDetailTabs, isAgentTab, type AgentTab } from "./agent-detail/tabs";
+import { agentDetailTabs, isAgentTab, isObservabilityView, type AgentTab } from "./agent-detail/tabs";
 import RouteNotFound from "@/pages/RouteNotFound";
 import { AgentSuccessorDialog } from "./agent-detail/AgentSuccessorDialog";
 import { TransferAgentDialog } from "./agent-detail/TransferAgentDialog";
@@ -131,6 +131,8 @@ export default function AgentDetail() {
   // A `:tab` segment that names no agent tab (the former `budget` included) is
   // not found, before the agent header renders: no redirect (#797).
   if (!isAgentTab(tabSegment)) return <RouteNotFound />;
+  // The same for a segment after Observability that names none of its views.
+  if (tabSegment === "observability" && !isObservabilityView(section)) return <RouteNotFound />;
   if (isLoading) return <DetailPageSkeleton backTo={backTo} backLabel={backLabel} tabs={6} descriptionLines={1} actions={3} />;
   // An unknown id (or one you cannot read) is an address no page answers: the
   // full Page not found, as for any unknown path (#797 S4).
@@ -450,7 +452,7 @@ export default function AgentDetail() {
       {tab === "chats" && canViewChats && <ChatsTab agent={agent} canManage={canManage} />}
       {tab === "delegations" && <DelegationsTab agent={agent} />}
       {tab === "evaluation" && evaluation && <EvaluationTab agent={agent} canManage={canManage} />}
-      {tab === "observability" && canViewChats && <ObservabilityTab agent={agent} />}
+      {tab === "observability" && canViewChats && <ObservabilityTab agent={agent} section={section} />}
       {tab === "feedback" && canViewFeedback && <FeedbackTab agent={agent} />}
       {/* The ROI records the review-rate figure opens (#10570), runs and work items alike. */}
       {tab === "activity" &&

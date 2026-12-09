@@ -2050,10 +2050,14 @@ async def authorize_post(
     # non-existent ``user.password_hash`` (→ AttributeError → 500).
     # SSO-only accounts have it as ``None``; the short-circuit guarantees
     # ``verify_password_async`` is never called with a ``None`` hash.
+    from app.core.sso_helpers import password_is_idp_managed
+
     if (
         not user
         or not user.hashed_password
         or not await verify_password_async(password, user.hashed_password)
+        # Refused as on ``auth.login``: a password given while unlicensed.
+        or await password_is_idp_managed(db, user)
     ):
         return _consent_error("Invalid email or password.")
 

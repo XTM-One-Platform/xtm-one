@@ -42,6 +42,11 @@ interface TableSortHeaderProps {
    * table's `layout="fixed"`, where the column with no width takes what is left).
    */
   truncate?: boolean;
+  /**
+   * A data table with a `fill` column: "fill" on that column (it takes the free width),
+   * "fit" on every other one (it stays on one line). Drawn as `data-fill`, what tests read.
+   */
+  fill?: "fill" | "fit";
 }
 
 export function TableSortHeader({
@@ -56,6 +61,7 @@ export function TableSortHeader({
   hint,
   required = false,
   truncate = false,
+  fill,
 }: TableSortHeaderProps) {
   const { t_i18n } = useFormatter();
   const sortable = !!sortKey && !!onSort;
@@ -83,6 +89,7 @@ export function TableSortHeader({
     <th
       scope="col"
       style={style}
+      data-fill={fill}
       aria-sort={isSorted ? (direction === "asc" ? "ascending" : "descending") : sortable ? "none" : undefined}
       className={cn(
         "font-medium px-4 py-2 whitespace-nowrap",

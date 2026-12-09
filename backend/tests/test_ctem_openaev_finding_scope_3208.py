@@ -122,11 +122,12 @@ def test_a_cve_finding_names_the_cve_once() -> None:
     assert listeners.finding_label("ipv4", "10.0.0.1", ["host-1"]) == "IPV4 10.0.0.1 on host-1"
 
 
-def test_the_reference_and_the_dedupe_key_stay_the_finding_id() -> None:
+def test_the_dedupe_key_stays_the_finding_id_and_the_subject_is_its_host() -> None:
     raw = {"finding_id": "f-6", "finding_type": "text", "finding_value": "portal.example.com"}
     first, second = _signal(raw), _signal(raw)
     assert first["external_id"] == second["external_id"] == "f-6"
-    assert first["ref"] == second["ref"] == "openaev finding f-6"
+    # #4418: the subject is the host the finding is on, never the finding id.
+    assert first["ref"] == second["ref"] == "portal.example.com"
 
 
 @pytest.mark.asyncio
@@ -152,7 +153,7 @@ async def test_a_live_delivery_reads_the_finding_and_carries_its_facts(monkeypat
     fields = listeners.match("openaev", "finding_created", payload)
     assert fields is not None
     assert fields[1]["evidence"]["hostnames"] == ["portal.example.com"]
-    assert fields[1]["ref"] == "openaev finding f-7"
+    assert fields[1]["ref"] == "portal.example.com"
     # Unverified, another event, or facts already carried: nothing is read.
     assert not await events.stamp_finding_facts("finding_created", payload, integration_id="i", verified=True)
     assert not await events.stamp_finding_facts(
@@ -162,7 +163,7 @@ async def test_a_live_delivery_reads_the_finding_and_carries_its_facts(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_an_unread_finding_leaves_the_delivery_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_unread_finding_only_names_its_id_in_the_label(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.core.config import settings
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
@@ -174,4 +175,5 @@ async def test_an_unread_finding_leaves_the_delivery_as_it_was(monkeypatch: pyte
     meta = {"event_type": "finding_created", "resource_type": "FINDING", "resource_id": "f-8", "message": "m"}
     payload = {"_openaev_event": dict(meta)}
     assert not await events.stamp_finding_facts("finding_created", payload, integration_id="i", verified=True)
-    assert payload["_openaev_event"] == meta
+    # #4211: no fact is written; the label keeps OpenAEV's line and names the finding.
+    assert payload["_openaev_event"] == meta | {"message": "m (f-8)"}

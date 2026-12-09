@@ -21,6 +21,26 @@ NEW_SOURCES = {
     ("credential_leak", "github", "secret_scanning"),
     ("new_exposure", "openaev", "finding_created"),
     ("surface_drift", "openaev", "asset_created"),
+    # #3925: Wiz Automation Rule deliveries.
+    ("new_vulnerability", "wiz", "vulnerability"),
+    ("credential_leak", "wiz", "secret"),
+    ("new_exposure", "wiz", "exposure"),
+    ("code_flaw", "wiz", "configuration"),
+}
+#: Default-off sources that are not listener deliveries, so they have no listener row (#3929: runZero sync,
+#: Okta risk read, Snyk issues read; #3927 slice 3: Entra ID Protection sync; #3927 slice 4b: EDR sensor coverage;
+#: #3927 slice 5: SecurityScorecard ratings).
+NEW_NON_LISTENER_SOURCES = {
+    ("surface_drift", "runzero", "sync"),
+    ("credential_leak", "okta", "sync"),
+    ("code_flaw", "snyk", "sync"),
+    ("code_flaw", "prisma_cloud", "sync"),
+    ("new_exposure", "prisma_cloud", "sync"),
+    ("new_vulnerability", "prisma_cloud", "sync"),
+    ("credential_leak", "prisma_cloud", "sync"),
+    ("credential_leak", "entra", "sync"),
+    ("blind_spot", "xtm_one", "pass"),
+    ("third_party_event", "securityscorecard", "sync"),
 }
 
 
@@ -40,9 +60,19 @@ def _profile(
 
 def test_every_new_source_is_named_off_by_default_and_has_its_listener_row() -> None:
     declared = {
-        (path, s.provider, s.name) for path, row in sources.PATH_SOURCES.items() for s in row if not s.default_on
+        (path, s.provider, s.name)
+        for path, row in sources.PATH_SOURCES.items()
+        for s in row
+        if not s.default_on and s.kind == "listener"
     }
     assert declared == NEW_SOURCES
+    others = {
+        (path, s.provider, s.kind)
+        for path, row in sources.PATH_SOURCES.items()
+        for s in row
+        if not s.default_on and s.kind != "listener"
+    }
+    assert others == NEW_NON_LISTENER_SOURCES
     rows = {(r.trigger_path, r.provider, r.source) for r in listeners.LISTENERS if r.source}
     assert rows == NEW_SOURCES
 
@@ -170,7 +200,10 @@ def test_an_indicator_sighting_is_a_path_2_signal_inside_and_a_vulnerability_sig
     [("finding_created", "FINDING", "new_exposure"), ("asset_created", "ASSET", "surface_drift")],
 )
 def test_an_openaev_finding_or_new_asset_is_recorded_on_its_path(event: str, resource: str, path: str) -> None:
-    payload = {"_openaev_event": {"event_type": event, "resource_type": resource, "resource_id": "r-1", "message": "m"}}
+    meta = {"event_type": event, "resource_type": resource, "resource_id": "r-1", "message": "m"}
+    # #4307: a created asset is drift only when exposed.
+    exposed = {"asset_category": "HOST", "asset_internet_facing": True} if resource == "ASSET" else {}
+    payload = {"_openaev_event": {**meta, **exposed}}
     row, fields = _match("openaev", event, payload)
     assert (row.trigger_path, row.source) == (path, event)
     assert fields["external_id"] == "r-1"

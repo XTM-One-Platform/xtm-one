@@ -927,6 +927,17 @@ async def require_chat_enabled(db: AsyncSession = Depends(get_db)) -> None:
     if not await is_chat_enabled(db):
         await refuse_chat_unavailable(db)
 
+    # Roles (#4093): chatting needs chat.use, for the person the request acts for.
+    from app.llm.provider_access import acting_user_id
+    from app.services.capabilities import capabilities_of_user_id, refusal_message
+
+    person = acting_user_id()
+    if person is not None and "chat.use" not in await capabilities_of_user_id(db, person):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "capability_missing", "capability": "chat.use", "message": refusal_message("chat.use")},
+        )
+
 
 class AfterCommit:
     """Work a write route hands off until it has committed and returned.

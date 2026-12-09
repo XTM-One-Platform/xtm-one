@@ -17,12 +17,12 @@ The fingerprint is a stable SHA-256 over *only* the inputs that affect the
 agent's produced output — agent identity, resolved model, execution mode, the
 run's config/persona/prompt version snapshots, the entry input + attached file
 ids, and (for ``full_loop`` runs) the bound knowledge-base revision + embedding
-state. Scoring configuration and scorer selection are **explicitly excluded** so
+state and the pinned skill versions. Scoring configuration and scorer selection are **explicitly excluded** so
 that scoring-only changes reuse every stored prediction.
 
 A stored prediction is only *reusable* when its source result completed
 successfully — non-empty, error-free output from a completed run that is not an
-execution anomaly.
+execution anomaly, nor an answer produced in a degraded state.
 """
 
 from __future__ import annotations
@@ -43,6 +43,26 @@ _ERROR_OUTPUT_PREFIXES = ("Error:", "Context overflow:")
 # The timeline phases of a ``skip_llm`` agent's pipeline tools.
 _PIPELINE_PHASES = frozenset({"prepare", "finalize"})
 
+# ``execution_details`` key of the transient states a ``full_loop`` or ``skip_llm`` turn
+# answered in, each ``{"kind": <one of the kinds below>, ...}``: written by
+# ``run_agent_chat`` where the state happens, read by :func:`degraded_states`.
+DEGRADED_KEY = "degraded"
+#: MCP servers that could not be reached: their tools were dropped (``servers``,
+#: ``None`` when the whole MCP loader failed).
+DEGRADED_MCP_UNAVAILABLE = "mcp_unavailable"
+#: A PREPARE or FINALIZE pipeline step that failed (``stage``, ``tool``): the
+#: turn went on without it.
+DEGRADED_PIPELINE_STEP_FAILED = "pipeline_step_failed"
+#: The per-run budget cut the answer short, or stopped the work it was given from.
+DEGRADED_BUDGET_CUT = "budget_cut"
+#: The turn ran out of time: a model call never answered, its retries included,
+#: or the loop's wall clock ended it (``stop_reason`` ``timeout`` / ``deadline``),
+#: when the per-run budget's duration limit was not the cause (``budget_cut``).
+DEGRADED_TIMED_OUT = "timed_out"
+#: The turn ended on a tool call held for approval, recorded by the engine as
+#: ``approval_required_tools``.
+DEGRADED_APPROVAL_HELD = "approval_held"
+
 
 def _pipeline_tool_failed(execution_details: dict) -> bool:
     """Whether a ``skip_llm`` result's timeline holds a failed pipeline tool: its
@@ -57,6 +77,23 @@ def _pipeline_tool_failed(execution_details: dict) -> bool:
         and step.get("outcome") == "error"
         for step in traces
     )
+
+
+def degraded_states(execution_details: dict) -> list[str]:
+    """The kinds of transient state a result's answer was produced in, in order.
+
+    Such an answer is scored in its own run but never reused (#689): a later
+    run, with the server back or the budget not hit, may answer in full.
+    """
+    recorded = execution_details.get(DEGRADED_KEY)
+    kinds = [
+        str(state["kind"])
+        for state in (recorded if isinstance(recorded, list) else [])
+        if isinstance(state, dict) and state.get("kind")
+    ]
+    if execution_details.get("approval_required_tools"):
+        kinds.append(DEGRADED_APPROVAL_HELD)
+    return kinds
 
 
 def _canonical(value: Any) -> Any:
@@ -79,6 +116,7 @@ def compute_input_fingerprint(
     prompt_versions: dict | None = None,
     agent_config_versions: dict | None = None,
     kb_state: list | None = None,
+    skill_versions: dict | None = None,
     floored_max_iterations: int | None = None,
     apply_prompt_guards: bool = False,
     require_tool_approval: bool = False,
@@ -94,6 +132,11 @@ def compute_input_fingerprint(
     ``kb_state`` (bound KB revisions + embedding models) is only folded in for
     ``full_loop`` execution — ``llm_only`` runs do not consult knowledge bases,
     so a KB change must not invalidate their reuse.
+
+    ``skill_versions`` (the run's ``{skill_id: version}`` snapshot) follows
+    the same rule, and is left out when empty: an answer produced under one
+    body of a skill is not reused for another, and an agent without skills
+    keeps its fingerprint.
 
     ``floored_max_iterations`` is the cap the chat floor raised a low-iteration
     agent to: an answer produced under a lower cap must not be reused as
@@ -144,6 +187,8 @@ def compute_input_fingerprint(
     }
     if mode == "full_loop":
         payload["kb_state"] = _canonical(kb_state or [])
+        if skill_versions:
+            payload["skill_versions"] = _canonical(skill_versions)
         if floored_max_iterations is not None:
             payload["floored_max_iterations"] = floored_max_iterations
         if apply_prompt_guards:
@@ -200,7 +245,8 @@ def is_result_reusable(
     answered in LLM Only after its run failed (``llm_only_fallback`` rows from older
     runs) keeps a ``full_loop`` fingerprint and would otherwise be reused
     as the agent's answer. Nor is a ``skip_llm`` result whose pipeline tool
-    failed: its output is the tool's error. Error-path results (output prefixed
+    failed: its output is the tool's error. Nor is an answer produced in a
+    degraded state (:func:`degraded_states`). Error-path results (output prefixed
     ``Error:``/``Context overflow:``) and confirmation-seeking anomalies
     are *non-deliverables*: asking versus delivering is stochastic and not in the
     fingerprint, so a fresh run may still deliver and reuse must not lock the
@@ -216,6 +262,6 @@ def is_result_reusable(
         return False
     if not execution_details:
         return False
-    if _pipeline_tool_failed(execution_details):
+    if _pipeline_tool_failed(execution_details) or degraded_states(execution_details):
         return False
     return execution_details.get("execution_mode") != FALLBACK_MODE

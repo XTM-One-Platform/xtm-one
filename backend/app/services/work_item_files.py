@@ -254,6 +254,43 @@ async def load_owned_file_ref(file_id: object, user_id: object) -> tuple[FileRef
     return (FileRef.from_attachment(row), None) if row is not None else (None, None)
 
 
+async def load_readable_file_ref(file_id: object, user_id: object) -> FileRef | None:
+    """The ``FileRef`` of a stored file *user_id* may forward by its full id, or ``None``.
+
+    A file the user owns (:func:`load_owned_file_ref`, the Files page's "Mine" predicate), then a Video
+    Studio render's MP4, captions or poster when the user can open its video
+    (``video_studio.projects.visible_render_asset``: a colleague who rendered a shared video owns its MP4,
+    not the reader). A full id only: an id prefix or a filename never reaches a file the turn does not hold.
+    Never another user's file, never a template asset. Never raises.
+    """
+    from app.llm.base import FileRef
+    from app.services.builtin_tools._shared import _file_handle_key
+
+    if not user_id or not isinstance(file_id, str):
+        return None
+    row_id = safe_uuid(_file_handle_key(file_id).removeprefix("file-").strip())
+    owner = safe_uuid(str(user_id))
+    if row_id is None or owner is None:
+        return None
+    ref, _refusal = await load_owned_file_ref(str(row_id), owner)
+    if ref is not None:
+        return ref
+    try:
+        from app.core.database import async_session
+        from app.models.user import User
+        from app.services.video_studio.projects import visible_render_asset
+
+        async with async_session() as db:
+            user = await db.get(User, owner)
+            if user is None or await visible_render_asset(db, row_id, user) is None:
+                return None
+        row = (await _stored_rows([row_id])).get(row_id)
+    except Exception as exc:
+        logger.warning("Render file %s not loaded: %s", row_id, format_exception_message(exc))
+        return None
+    return FileRef.from_attachment(row) if row is not None else None
+
+
 async def resolve_attachable_files(
     file_ids: Sequence[object],
     *,
@@ -471,6 +508,7 @@ __all__ = [
     "attachment_ids",
     "cited_file_ids",
     "load_owned_file_ref",
+    "load_readable_file_ref",
     "register_work_item_files",
     "resolve_attachable_files",
     "resolve_owned_file_id",

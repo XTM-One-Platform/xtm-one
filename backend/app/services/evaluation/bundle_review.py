@@ -53,6 +53,7 @@ from app.models.evaluation import Evaluation, EvaluationExternalSubject, Evaluat
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts
+from app.services.evaluation.cost_visibility import served_value
 from app.services.evaluation.cross_comparison import COST_KEY
 from app.services.evaluation.framing import scored_for_info
 from app.services.evaluation.metric_package import (
@@ -387,7 +388,7 @@ async def load_bundle_review(
         )
     ).all():
         if metric == COST_KEY:
-            costs[rid] = value
+            costs[rid] = served_value(metric, value)
         else:
             values[rid][metric] = value
 

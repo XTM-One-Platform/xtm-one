@@ -244,6 +244,16 @@ async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: d
     and saving, the scene that plays it shows it missing until it is
     replaced, and only a render refuses it. A new reference to an id that
     names nothing is refused as before.
+
+    *held* is only ever the stored spec of a video *user* may open (the
+    editor's save and preview, a duplicate's source): a file or an AI shot it
+    already names is the video's, not the writer's, so it is not verified
+    again against the writer (#4209) - a person the owner shared the video
+    with saves and previews it with the owner's files, as the decks'
+    ``verify_file_references`` lets a deck's editors keep its pictures. Only a
+    NEW file or shot is verified against the writer: a file no video or deck
+    the writer can open names, or a shot that is neither theirs nor in such a
+    video, is refused.
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.file_attachment import FileAttachment
@@ -263,10 +273,10 @@ async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: d
         ):
             problems.append(SpecProblem("take_id", f"no recording {take_id} you can use"))
     for clip_id in sorted(refs["clip"]):
+        if uuid.UUID(clip_id) in kept["clip"]:
+            continue  # the video's own shot, deleted since or not (#4209)
         clip = await db.get(VideoClip, uuid.UUID(clip_id))
-        if clip is None and uuid.UUID(clip_id) in kept["clip"]:
-            continue
-        if clip is None or (clip.user_id != user.id and not is_admin):
+        if clip is None or not await can_read_project_asset(db, "clip", clip, user):
             problems.append(SpecProblem("clip_id", f"no clip {clip_id} you can use"))
     for music_id in sorted(refs["music"]):
         track = await db.get(VideoMusic, uuid.UUID(music_id))
@@ -281,8 +291,11 @@ async def verify_references(db: AsyncSession, spec: dict, user: User, *, held: d
     unreadable: set[str] = set()
     for file_id in sorted(refs["file"]):
         row = await db.get(FileAttachment, uuid.UUID(file_id))
-        if row is None and uuid.UUID(file_id) in kept["file"]:
-            unreadable.add(file_id)
+        if uuid.UUID(file_id) in kept["file"]:
+            # The video's own file (#4209): never verified again against the writer; one deleted since
+            # stays out of the Lottie check, which would read it.
+            if row is None:
+                unreadable.add(file_id)
             continue
         if row is None or not await can_read_file(row, user, db):
             unreadable.add(file_id)
@@ -1421,6 +1434,39 @@ async def visible_render_file(db: AsyncSession, file_id: object, user: User) -> 
     return render
 
 
+async def visible_render_asset(db: AsyncSession, file_id: object, user: User) -> VideoRender | None:
+    """The render whose MP4, captions or poster *file_id* is, when *user* can open its video; ``None`` otherwise.
+
+    What a person who can open the video may forward by id (an upload to a third party), as the media route
+    and a deck's video block (``presentations.resolve_video_blocks``) serve them: whoever rendered it.
+    """
+    from sqlalchemy import or_
+
+    uid = safe_uuid(str(file_id or "").strip().removeprefix("file-"))
+    if uid is None:
+        return None
+    render = (
+        (
+            await db.execute(
+                select(VideoRender)
+                .where(
+                    or_(
+                        VideoRender.file_id == uid,
+                        VideoRender.captions_file_id == uid,
+                        VideoRender.poster_file_id == uid,
+                    )
+                )
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if render is None or await load_visible_project(db, render.project_id, user) is None:
+        return None
+    return render
+
+
 async def can_manage_project(db: AsyncSession, project: VideoProject, user: User) -> bool:
     from app.api.v1.helpers import can_manage, get_user_group_ids
 
@@ -1855,6 +1901,18 @@ async def render_left_unresumed(db: AsyncSession, project: VideoProject, *, qual
     return found[0] if found else None
 
 
+def relaunch_stage(render: VideoRender) -> str:
+    """What a render brought back by a relaunch reads while queued: ``Queued again first: resumed from Mixing the
+    sound, frames kept`` for one failed past its frames (#3856), else the segments it kept and where it stood."""
+    from app.services.video_studio import jobs
+
+    failure = render.failure if isinstance(render.failure, dict) else {}
+    if failure.get(jobs.RESUMABLE_FAILURE_KEY):
+        stage = str(failure.get("stage") or "the stage it failed in")
+        return f"Queued again first: resumed from {stage}, frames kept"[:200]
+    return f"Queued again first: resumes from the segments it kept at {render.progress or 0}%"
+
+
 def _reused(render: VideoRender, owed_to: uuid.UUID | None) -> StartedRender:
     """*render* answered to a start that would have made its twin; owed to the asking chat if nobody is told of it."""
     if owed_to is not None and render.owed_conversation_id is None:
@@ -2135,7 +2193,9 @@ async def start_render(
     relaunched = render is not None
     if render is not None:
         render.status, render.error, render.finished_at, render.progress_at = JOB_PENDING, None, None, None
-        render.stage = f"Queued again first: resumes from the segments it kept at {render.progress or 0}%"
+        render.stage = relaunch_stage(render)
+        # Running again: the failure it ended with is spent, its stage says where it resumes from (#3856).
+        render.failure = None
         render.gate_override, render.preflight, render.superseded_by_id = override, preflight, None
         # Drawn as the person who asks again, like any render they start.
         render.user_id = user.id

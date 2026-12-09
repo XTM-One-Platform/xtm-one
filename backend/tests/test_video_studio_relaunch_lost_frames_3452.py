@@ -13,9 +13,15 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
+
+import pytest
 
 from app.models.video_studio import JOB_RUNNING
 from app.services.video_studio import jobs, render_process
+
+if TYPE_CHECKING:
+    from app.services.platform_insights.scope import InsightScope
 
 
 def _store(monkeypatch, relaunches: list[dict]) -> SimpleNamespace:
@@ -107,3 +113,27 @@ async def test_metrics_sets_the_relaunch_gauges_from_the_render_rows():
     lost = metrics.VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE.labels(version="v1", platform_id="p")
     assert relaunches._value.get() == 1
     assert lost._value.get() == 50
+
+
+async def test_the_metrics_tool_sets_the_relaunch_gauges_before_reading_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A worker no Prometheus scrape reached holds no relaunch gauge: the tool sets them from the rows first.
+    from app.api.v1 import metrics
+    from app.services.platform_insights import metrics as insights
+
+    refreshed: list[object] = []
+
+    async def refresh(db: object) -> None:
+        refreshed.append(db)
+        metrics.VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE.labels(version="v2", platform_id="p").set(1200)
+
+    monkeypatch.setattr(metrics, "refresh_render_relaunches", refresh)
+    scope = cast("InsightScope", SimpleNamespace(platform=True, header=lambda: {"scope": "platform"}))
+    db = object()
+    result = await insights.query_platform_metrics(
+        db, scope, {"series": "xtmone_video_render_relaunch_lost_frames", "labels": {"version": "v2"}}
+    )
+    assert refreshed == [db]
+    assert [row["value"] for row in result["rows"]] == [1200]
+    # Another series reads the registry as it stands: no query.
+    await insights.query_platform_metrics(db, scope, {"series": "xtmone_quota_usage"})
+    assert refreshed == [db]

@@ -164,8 +164,30 @@ def test_the_same_option_in_plain_words_is_accepted_and_builds_its_card() -> Non
 
 
 def test_a_card_the_guard_refuses_is_a_decision_input_error() -> None:
-    """A case title holding an id makes the card unreadable: a refusal with the reason, not a plain ValueError (#2899)."""
+    """A caller-authored text the card refuses is a refusal with the reason, not a plain ValueError (#2899)."""
+    with pytest.raises(rd.DecisionInputError, match="machine timestamp"):
+        rd.decision_ask("Chrome", _parsed(), "A", figures=True, reason="the gate waits until 2026-11-28T22:00Z")
+
+
+@pytest.mark.parametrize(
+    ("title", "question"),
+    [
+        (
+            "Weak certificate key on 56ed17b9-def0-4aaf-8645-c77ef02817d3",
+            "Which remediation do we apply to the case Weak certificate key?",
+        ),
+        ("Outdated agent on host 0a1b2c3d4e5f", "Which remediation do we apply to the case Outdated agent on host?"),
+        ("3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e", "Which remediation do we apply to this CTEM case?"),
+        ("Disable HTTP/2", "Which remediation do we apply to the case Disable HTTP/2?"),
+    ],
+)
+def test_a_case_title_holding_an_id_builds_a_readable_card(title: str, question: str) -> None:
+    """The case title is platform-derived: its ids are left out of the question, never a refusal (#4484)."""
+    ask = rd.decision_ask(title, _parsed(), "A", figures=True, reason="the gate waits")
+    assert ask["question"] == question
+
+
+def test_a_caller_option_holding_an_id_is_still_refused_on_an_id_bearing_case() -> None:
+    """Only the case-derived title is cleaned; the caller's own option text keeps the guard (#4484)."""
     with pytest.raises(rd.DecisionInputError, match="UUID"):
-        rd.decision_ask(
-            "Case 3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e", _parsed(), "A", figures=True, reason="the gate waits"
-        )
+        rd.parse_options([{"key": "A", "label": "Restore control 3f2b8c1e-4d5a-4b6c-9d7e-8f9a0b1c2d3e"}])

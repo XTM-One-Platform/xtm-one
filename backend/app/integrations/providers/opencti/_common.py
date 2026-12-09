@@ -30,11 +30,14 @@ from app.core.egress import egress_client
 from app.integrations.http import (
     TRANSIENT_RETRY_STATUSES,
     AutoRefreshClient,
+    RefreshableHeaders,
     bearer_seconds_remaining,
     clip_text,
     ensure_fresh_token,
     safe_request,
 )
+from app.integrations.providers.opencti.cvss import opencti_cvss_lines
+from app.integrations.providers.opencti.draft_scope import REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
 
 logger = logging.getLogger(__name__)
 
@@ -350,7 +353,9 @@ _SDO_INLINE_FIELDS = """
     }
     ... on Vulnerability {
         name description x_opencti_cvss_base_score
-        x_opencti_cvss_base_severity x_opencti_cvss_attack_vector
+        x_opencti_cvss_base_severity x_opencti_cvss_attack_vector x_opencti_cvss_vector_string
+        x_opencti_cvss_v4_base_score x_opencti_cvss_v4_base_severity x_opencti_cvss_v4_vector_string
+        x_opencti_cvss_v2_base_score x_opencti_cvss_v2_vector_string
         x_opencti_epss_score x_opencti_epss_percentile
         x_opencti_cisa_kev x_opencti_cwe x_opencti_score
         x_opencti_ssvc_exploitation x_opencti_ssvc_automatable x_opencti_ssvc_technical_impact
@@ -879,8 +884,14 @@ def _permission_hint(
     *,
     auth_failure: bool = False,
     identity_refused: bool = False,
+    managed: bool = False,
 ) -> str:
     """Actionable suffix for an auth/permission GraphQL failure (``""`` if not one).
+
+    *managed*: the token is a JWT the platform mints and re-mints (a
+    platform-managed integration: a re-minter on the headers and a JWT bearer;
+    an OpenCTI API key is never a JWT), so nobody can re-authorize the
+    integration by hand (#4147).
 
     Two distinct failures wear almost identical wording in OpenCTI and need
     OPPOSITE remediations: a token that is not valid (re-authorize / re-mint)
@@ -897,6 +908,12 @@ def _permission_hint(
             " — unauthorized: OpenCTI refused the identity XTM One vouched for (a token minted just now): no active "
             "OpenCTI user has this person's email. An OpenCTI administrator creates or enables the user with the "
             "same email as in XTM One."
+        )
+    if (auth_failure or _is_auth_error(errors)) and managed:
+        return (
+            " — unauthorized: OpenCTI rejected the token the platform minted for this "
+            "integration, and the platform could not refresh it in this run. Nobody has "
+            "to re-connect the integration: the run can be retried."
         )
     if auth_failure or _is_auth_error(errors):
         return (
@@ -933,6 +950,7 @@ def _describe_graphql_failure(
     kind: str = "error",
     auth_failure: bool = False,
     identity_refused: bool = False,
+    managed: bool = False,
 ) -> str:
     """Render GraphQL ``errors`` into one error-shaped, self-describing string.
 
@@ -963,7 +981,14 @@ def _describe_graphql_failure(
         messages.append(message)
     combined = "; ".join(messages)
     hint = _permission_hint(
-        errors, root_field, query, combined, codes, auth_failure=auth_failure, identity_refused=identity_refused
+        errors,
+        root_field,
+        query,
+        combined,
+        codes,
+        auth_failure=auth_failure,
+        identity_refused=identity_refused,
+        managed=managed,
     )
     return f"GraphQL {kind} in '{operation}': {combined}{hint}"
 
@@ -1086,11 +1111,6 @@ def _is_dead_draft(errors: list[Any]) -> bool:
     return "draft" in text and any(marker in text for marker in _DEAD_DRAFT_MARKERS)
 
 
-#: Attribute set on the shared :class:`RefreshableHeaders` when a draft was
-#: rejected. An attribute, not a key: every key of that dict is sent as an HTTP
-#: header.
-_REVOKED_DRAFT_ATTR = "revoked_opencti_draft"
-
 _MUTATION_RE = re.compile(r"^\s*mutation\b")
 
 # Mutations that may run while a revoked draft awaits its replacement: creating
@@ -1197,6 +1217,50 @@ def _request_headers(
     return sent
 
 
+class DraftPinnedHeaders(RefreshableHeaders):
+    """A copy of the shared headers pinned to one draft, its token still re-minted (#4147).
+
+    A tool that reads one given draft whatever draft the run is in builds its own
+    headers. A plain ``{**headers, ...}`` copy dropped ``refresh_fn`` and
+    ``refresh_lock``: :func:`_client` then opened a plain client, and neither the
+    proactive nor the reactive re-mint ran, so a platform-managed JWT expired in
+    the middle of a long read. This copy carries the shared re-minter and lock,
+    and writes a re-minted ``Authorization`` back to the shared headers, so the
+    run's later calls use the new token too.
+
+    The draft stays pinned: a dead draft cannot be marked revoked on this copy
+    (:func:`_drop_dead_draft` then reports it and keeps the header), so a later
+    page is never read from the live graph instead of the draft. The shared
+    headers' capability probe is not carried, as before.
+    """
+
+    def __init__(self, shared: Any, draft_id: str) -> None:
+        super().__init__(
+            {k: v for k, v in shared.items() if k != _DRAFT_HEADER},
+            refresh_fn=getattr(shared, "refresh_fn", None),
+        )
+        lock = getattr(shared, "refresh_lock", None)
+        if lock is not None:
+            self.refresh_lock = lock
+        self._shared = shared
+        super().__setitem__(_DRAFT_HEADER, draft_id)
+
+    def __setitem__(self, key: str, value: str) -> None:
+        super().__setitem__(key, value)
+        if key == "Authorization" and self._shared.get(key) != value:
+            self._shared[key] = value
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == _REVOKED_DRAFT_ATTR:
+            raise AttributeError(f"{type(self).__name__} keeps its draft pinned")
+        super().__setattr__(name, value)
+
+
+def with_draft(headers: Any, draft_id: str) -> DraftPinnedHeaders:
+    """*headers* pinned to *draft_id*, keeping the token re-mint (:class:`DraftPinnedHeaders`)."""
+    return DraftPinnedHeaders(headers, draft_id)
+
+
 def _context_failure_message(
     errors: list[Any],
     status: int | None,
@@ -1226,6 +1290,7 @@ def _context_failure_message(
         kind=kind,
         auth_failure=_is_request_auth_failure(errors, status, draft_id),
         identity_refused=identity_refused and _is_request_auth_failure(errors, status, draft_id),
+        managed=getattr(headers, "refresh_fn", None) is not None and bearer_seconds_remaining(headers) is not None,
     )
     if draft_id and _is_object_outside_draft(errors):
         message += OBJECT_OUTSIDE_DRAFT_HINT.format(draft_id=draft_id)
@@ -1623,11 +1688,8 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         lines.append(f"  Org type: {entity['x_opencti_organization_type']}")
     if entity.get("x_opencti_reliability"):
         lines.append(f"  Reliability: {entity['x_opencti_reliability']}")
-    # CVSS / EPSS
-    if entity.get("x_opencti_cvss_base_score") is not None:
-        lines.append(
-            f"  CVSS: {entity['x_opencti_cvss_base_score']} ({entity.get('x_opencti_cvss_base_severity', 'N/A')})"
-        )
+    # CVSS (v4, v3, v2: one line per version scored, #4442) / EPSS
+    lines.extend(f"  {line}" for line in opencti_cvss_lines(entity))
     if entity.get("x_opencti_epss_score") is not None:
         lines.append(f"  EPSS: {entity['x_opencti_epss_score']}")
     if entity.get("x_opencti_cisa_kev"):

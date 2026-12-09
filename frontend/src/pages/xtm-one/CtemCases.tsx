@@ -23,6 +23,7 @@ import {
   CASE_SCOPES,
   CASE_TOGGLES,
   CASE_TOGGLES_PARAM,
+  CASES_DEFAULT_SORT,
   CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
@@ -49,6 +50,7 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { caseWaitWho, caseWaitWhoLabel } from "./ctem/case-wait";
 import { caseCatchUp, caseCatchUpCsv, caseCatchUpHint, caseCatchUpLabel, caseCatchUpSort } from "./ctem/case-catch-up";
 import { CatchUpCell } from "./ctem/CatchUpCell";
+import { CaseNextCheckCell, caseNextCheck } from "./ctem/case-next-check";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useMe, useUserDirectoryByIds } from "@/hooks/api/useAuthApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -57,7 +59,7 @@ import { CasesBulkActions } from "./ctem/CasesBulkActions";
 import { CasesDeleteAction } from "./ctem/CasesDeleteAction";
 import { CasesFreshness } from "./ctem/CasesFreshness";
 import { CaseOpeningOffEmptyState, CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
-import { CASES_DEMO_PARAM, CaseFixTitle, CasesDemoSwitch, readShowDemo } from "./ctem/CasesDemoSwitch";
+import { CASES_DEMO_PARAM, readShowDemo } from "./ctem/cases-demo-param";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
@@ -90,7 +92,8 @@ export default function CtemCases() {
   const { data: me } = useMe();
   const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  // Administrators' "Show demo cases" filter (#3475), in the URL so a link keeps it.
+  // The demo copies (#3475) by the hidden route alone (#3549): `?c_demo=1`, administrators only,
+  // no control on screen says they exist.
   const showDemo = isAdmin && readShowDemo(searchParams.get(CASES_DEMO_PARAM));
   const { data, isLoading, isError, refetch } = useCtemCases({ includeDemo: showDemo });
   const setParam = (key: string, value: string | null) =>
@@ -180,7 +183,7 @@ export default function CtemCases() {
 
   const columns: DataTableColumn<CtemCaseSummary>[] = [
     {
-      // The default sort (#1503): priority, critical first; the attention score and its band are gone.
+      // Critical first on one click (#1503); the default sort is Last change, newest first (#4192).
       key: "priority",
       header: "Priority",
       // A version-blind open case keeps its priority and says the version is to validate (#2004, #2731).
@@ -201,9 +204,9 @@ export default function CtemCases() {
       // table never scrolls (#865 prod retest D2; UX round 1 on #897, B1).
       // 22rem at 1280 and up keeps every default column inside the container at 1728 in FR
       // (prod retest of #1182, gap ctem-cases-fr-columns-overflow).
-      // A demo copy carries its "Demo" mark inline with the title, inside the same cap
-      // (UX round 1 B1 and round 2 B3 on #3477).
-      cell: (c) => <CaseFixTitle title={c.title} demo={c.demo} />,
+      // A demo copy reads exactly like a live case: no mark on its row (#3528).
+      // 13rem below 1280 leaves room for Last change, the default sort column, at 1080 in FR (UX round 1 on #4198, B1).
+      cell: (c) => <TruncatedText text={c.title} className="max-w-[13rem] min-[1280px]:max-w-[22rem] font-medium" />,
       sortValue: (c) => c.title.toLowerCase(),
       csv: (c) => c.title,
     },
@@ -301,6 +304,8 @@ export default function CtemCases() {
         ),
       sortValue: (c) => c.due_at ?? "",
       csv: (c) => c.due_at ?? "",
+      // Steps aside below 6xl so Last change, the default sort column, keeps its arrow on screen (UX round 1 on #4198, B1).
+      hideBelow: "6xl",
       hideable: true,
     },
     {
@@ -335,7 +340,8 @@ export default function CtemCases() {
       sortValue: (c) => c.updated_at ?? c.state_since ?? "",
       csv: (c) => c.updated_at ?? c.state_since ?? "",
       firstSort: "desc",
-      hideBelow: "6xl",
+      // The default sort column stays visible at every width, so the order always shows its arrow
+      // (UX round 1 on #4198, B1): no hideBelow here.
       hideable: true,
     },
     {
@@ -354,6 +360,8 @@ export default function CtemCases() {
       header: "Waits on",
       cell: (c) => {
         const wait = c.state === "waiting_decision" ? c.waiting_on : null;
+        // A case the loop deferred says when it looks again and for what (#4309): its armed loop reminder.
+        if (!wait && caseNextCheck(c)) return <CaseNextCheckCell c={c} />;
         // An open case the sweep found waiting on nobody says so (#1736): no gate, no reminder, nothing moved it since.
         if (!wait && isStalledCase(c) && c.stalled_since) {
           return (
@@ -380,13 +388,21 @@ export default function CtemCases() {
         );
       },
       sortValue: (c) =>
-        c.state === "waiting_decision" ? (c.waiting_on?.since ?? "") : isStalledCase(c) ? (c.stalled_since ?? "") : caseCatchUpSort(caseCatchUp(c)),
+        c.state === "waiting_decision"
+          ? (c.waiting_on?.since ?? "")
+          : caseNextCheck(c)
+            ? (caseNextCheck(c)?.due_at ?? "")
+            : isStalledCase(c)
+              ? (c.stalled_since ?? "")
+              : caseCatchUpSort(caseCatchUp(c)),
       csv: (c) =>
         c.state === "waiting_decision" && c.waiting_on
           ? caseWaitWhoLabel(caseWaitWho(c.waiting_on.by, ownerName), t_i18n)
-          : isStalledCase(c)
-            ? "nobody"
-            : caseCatchUpCsv(caseCatchUp(c)),
+          : caseNextCheck(c)
+            ? `time ${caseNextCheck(c)?.due_at ?? ""}`
+            : isStalledCase(c)
+              ? "nobody"
+              : caseCatchUpCsv(caseCatchUp(c)),
       hideBelow: "6xl",
       hideable: true,
     },
@@ -462,16 +478,9 @@ export default function CtemCases() {
             <CasesViewsPill />
             {/* #1951: administrators only, at the toolbar's 32 px like Group by and Views. */}
             <CaseOpeningSwitch />
-            <CasesDemoSwitch
-              checked={showDemo}
-              onChange={(on) => {
-                setParam(CASES_DEMO_PARAM, on ? "1" : null);
-                setSelected([]);
-              }}
-            />
           </>
         }
-        defaultSort={{ key: "priority", direction: "desc" }}
+        defaultSort={CASES_DEFAULT_SORT}
         defaultPageSize={25}
         searchFields={(c) => [c.title, c.product_label, c.fixed_version]}
         searchPlaceholder={t_i18n("Search fix, product or version")}
@@ -541,12 +550,14 @@ export default function CtemCases() {
             ],
           },
           {
-            // Whom an open case waits on (#1736): a person (a gate of the loop) or nobody (the sweep found it stalled).
+            // Whom an open case waits on (#1736): a person (a gate of the loop), time (an armed loop reminder, #4309)
+            // or nobody (the sweep found it stalled).
             key: "waits_on",
             label: "Waits on",
             values: (c) => caseWaitFacet(c),
             options: [
               { value: "person", label: t_i18n("A person") },
+              { value: "time", label: t_i18n("A scheduled check (case filter)") },
               { value: "nobody", label: t_i18n("Stalled (case filter)") },
             ],
           },

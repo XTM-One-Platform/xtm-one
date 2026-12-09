@@ -8,7 +8,8 @@ an asset) from its sources on every profile save, SBOM import or endpoint read.
 This module keeps, across those rebuilds, what they install:
 
 - :func:`sync_software` runs at the end of every rebuild: one software per
-  vendor and product (``organization_software``, its id stable), one version per
+  vendor, product and language ecosystem (``organization_software``, its id
+  stable; ``tar`` on npm and on cargo are two software, #3910), one version per
   software and version (``organization_software_versions``, ``unknown`` when no
   source knows it), each installation linked to its version, and the
   dependencies the SBOMs give (``organization_software_dependencies``:
@@ -33,13 +34,15 @@ Design: ``dev-docs/asset-model.md`` sections 6 and 9.
 
 from __future__ import annotations
 
+import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import and_, case, delete, distinct, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -51,6 +54,10 @@ from app.models.organization_asset import (
 )
 from app.services import ctem_product_identity as identity_match
 from app.services import organization_asset_identity as identity
+from app.services import software_names
+from app.services.ctem_case_versions import PUBLISHER_SUFFIXES, publisher_key
+
+logger = logging.getLogger(__name__)
 
 #: What a software is (STIX 2.1 Software SCO plus the XTM Platform's SaaS).
 SOFTWARE_TYPES: tuple[str, ...] = (
@@ -71,10 +78,21 @@ MAX_PAGE = 200
 #: The most versions one walk of the dependency graph visits (a cycle or a huge graph stops there).
 MAX_WALK = 5_000
 
-#: A software key: case-folded vendor and product.
+#: A product key: case-folded vendor and product (what the matcher and the profile read).
 Key = tuple[str, str]
+#: A software key (#3910): case-folded vendor and product, and the language ecosystem of its purl
+#: (``npm``, ``cargo``...; empty for an application, an OS package or a software with no purl), so
+#: ``tar`` on npm and ``tar`` on cargo are two software, never one record mixing their versions.
+SoftwareKey = tuple[str, str, str]
 #: An installed version: case-folded vendor, product and the version as stored.
 VersionKey = tuple[str, str, str]
+#: An installed version of one software (#3910): case-folded vendor, product, ecosystem and the version.
+EcosystemVersionKey = tuple[str, str, str, str]
+
+
+def purl_ecosystem(purl: Any) -> str:
+    """The language ecosystem a purl names (``ctem_product_identity.ECOSYSTEM_TARGETS``), else empty (#3910)."""
+    return identity_match.ecosystem(str(purl or "").strip()) or ""
 
 
 def _key(value: Any) -> str:
@@ -115,9 +133,22 @@ def product_purl(purl: str) -> str:
 
 
 def display_name(vendor: str, product: str) -> str:
-    """``vendor product`` unless the product already starts with the vendor (``Microsoft Teams``)."""
+    """``vendor product`` unless the product already starts with the vendor (``Microsoft Teams``).
+
+    The vendor is also read without its company form (#4119): ``Google LLC`` and ``Google Chrome``
+    read ``Google Chrome``, never ``Google LLC Google Chrome``. A localised publisher that ends with
+    the product (#4148: ``Auteurs de Brave`` and ``Brave``) reads the product alone.
+    """
     vendor, product = vendor.strip(), product.strip()
-    if not vendor or _key(product).startswith(_key(vendor)):
+    publisher = publisher_key(vendor)
+    folded = _key(product)
+    if (
+        not vendor
+        or folded.startswith(_key(vendor))
+        or folded == publisher
+        or folded.startswith(publisher + " ")
+        or (folded and publisher.endswith(" " + folded))
+    ):
         return product
     return f"{vendor} {product}"
 
@@ -128,6 +159,8 @@ class SoftwareRow:
 
     vendor: str
     product: str
+    #: The language ecosystem of its purls (#3910); empty for software that is not a language package.
+    ecosystem: str = ""
     sources: set[str] = field(default_factory=set)
     reported_cpes: set[str] = field(default_factory=set)
     purl: str = ""
@@ -135,6 +168,8 @@ class SoftwareRow:
     last_seen: datetime | None = None
     #: version -> {cpe, purl, first_seen, last_seen}
     versions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The raw keys (each source's vendor, product, ecosystem) this software gathers (#4119).
+    raw_keys: set[SoftwareKey] = field(default_factory=set)
 
 
 def _earliest(a: datetime | None, b: datetime | None) -> datetime | None:
@@ -145,24 +180,64 @@ def _latest(a: datetime | None, b: datetime | None) -> datetime | None:
     return b if a is None else a if b is None else max(a, b)
 
 
-def software_rows(installations: Iterable[Mapping[str, Any]]) -> dict[Key, SoftwareRow]:
+def raw_key(vendor: Any, product: Any, purl: Any = "") -> SoftwareKey:
+    """The key one source writes: its case-folded vendor and product and the ecosystem of its purl."""
+    return (_key(vendor), _key(product), purl_ecosystem(purl))
+
+
+def fold_software_keys(keys: Iterable[SoftwareKey]) -> dict[SoftwareKey, SoftwareKey]:
+    """The software each raw key belongs to, publishers folded (#4119; pure, testable).
+
+    Two sources rarely spell a publisher alike (``Google``, ``Google LLC``, ``Google, LLC``):
+    the vendor is folded with ``ctem_case_versions.publisher_key``, the rule the CTEM reads
+    (``find_assets_running``) already apply. A key with no vendor joins the one software of
+    the same product and ecosystem whose vendor is known; with no such software, or several
+    publishers, it stays its own. Two publishers sharing a product name stay two software.
+    """
+    out: dict[SoftwareKey, SoftwareKey] = {}
+    vendors: dict[tuple[str, str], set[str]] = {}
+    for vendor, product, ecosystem in set(keys):
+        folded = publisher_key(vendor)
+        out[(vendor, product, ecosystem)] = (folded, product, ecosystem)
+        if folded:
+            vendors.setdefault((product, ecosystem), set()).add(folded)
+    for raw, (folded, product, ecosystem) in out.items():
+        known = vendors.get((product, ecosystem), set())
+        if not folded and len(known) == 1:
+            out[raw] = (next(iter(known)), product, ecosystem)
+    return out
+
+
+def software_rows(
+    installations: Iterable[Mapping[str, Any]], known_keys: Iterable[SoftwareKey] = ()
+) -> dict[SoftwareKey, SoftwareRow]:
     """The software and versions *installations* install (pure, testable).
 
     Each installation holds ``vendor``, ``product``, ``version``, ``cpe``,
     ``purl``, ``sources``, ``first_seen`` and ``last_seen``. The cased spelling
     of a vendor or product wins; a CPE a source reported is kept per version and
-    as a candidate for the software's product-level CPE.
+    as a candidate for the software's product-level CPE. A language package is
+    keyed by its ecosystem too (#3910): same-name packages of two ecosystems are
+    two software, each with its own versions and purl. The publisher is folded
+    (#4119, :func:`fold_software_keys`, over the installations and *known_keys*,
+    the stored records): ``Google LLC`` and an empty vendor of ``Google Chrome``
+    are one software, each row listing the raw keys it gathers in ``raw_keys``.
     """
-    out: dict[Key, SoftwareRow] = {}
-    for inst in installations:
+    items = [inst for inst in installations if str(inst.get("product") or "").strip()]
+    alias = fold_software_keys(
+        [*(raw_key(i.get("vendor"), i.get("product"), i.get("purl")) for i in items), *known_keys]
+    )
+    out: dict[SoftwareKey, SoftwareRow] = {}
+    for inst in items:
         product = str(inst.get("product") or "").strip()
-        if not product:
-            continue
         vendor = str(inst.get("vendor") or "").strip()
-        key = (_key(vendor), _key(product))
+        ecosystem = purl_ecosystem(inst.get("purl"))
+        raw = (_key(vendor), _key(product), ecosystem)
+        key = alias[raw]
         row = out.get(key)
         if row is None:
-            row = out[key] = SoftwareRow(vendor=vendor, product=product)
+            row = out[key] = SoftwareRow(vendor=vendor, product=product, ecosystem=ecosystem)
+        row.raw_keys.add(raw)
         row.vendor = identity._spelling(row.vendor, vendor)
         row.product = identity._spelling(row.product, product)
         row.sources.update(str(s) for s in inst.get("sources") or [] if s)
@@ -186,31 +261,38 @@ def software_rows(installations: Iterable[Mapping[str, Any]]) -> dict[Key, Softw
     return out
 
 
-def dependency_edges(software: Sequence[Mapping[str, Any]]) -> list[tuple[VersionKey, VersionKey, str]]:
+def _version_key(soft: Mapping[str, Any], product: str, version: str) -> EcosystemVersionKey:
+    return (_key(soft.get("vendor")), _key(product), purl_ecosystem(soft.get("purl")), version)
+
+
+def dependency_edges(
+    software: Sequence[Mapping[str, Any]],
+) -> list[tuple[EcosystemVersionKey, EcosystemVersionKey, str]]:
     """The edges the software of ONE asset gives: ``(version, target version, kind)`` (pure, testable).
 
     ``bundled_in`` and ``depends_on`` name their targets by ``product version``
     (or ``product`` alone when the version is unknown), the labels the SBOM
     parser writes; a label resolves only to software of the same asset, and a
-    label that names nothing there is dropped.
+    label that names nothing there is dropped. A version is keyed with its
+    ecosystem (#3910), so an edge lands on the package of the purl it names.
     """
-    labels: dict[str, VersionKey] = {}
+    labels: dict[str, EcosystemVersionKey] = {}
     for soft in software:
         product = str(soft.get("product") or "").strip()
         if not product:
             continue
         version = str(soft.get("version") or "").strip() or identity.UNKNOWN_VERSION
-        vkey = (_key(soft.get("vendor")), _key(product), version)
+        vkey = _version_key(soft, product, version)
         labels.setdefault(_key(f"{product} {version}"), vkey)
         if version == identity.UNKNOWN_VERSION:
             labels.setdefault(_key(product), vkey)
-    edges: list[tuple[VersionKey, VersionKey, str]] = []
+    edges: list[tuple[EcosystemVersionKey, EcosystemVersionKey, str]] = []
     for soft in software:
         product = str(soft.get("product") or "").strip()
         if not product:
             continue
         version = str(soft.get("version") or "").strip() or identity.UNKNOWN_VERSION
-        source = (_key(soft.get("vendor")), _key(product), version)
+        source = _version_key(soft, product, version)
         targets = [(label, DEPENDS_ON) for label in soft.get("depends_on") or []]
         if soft.get("bundled_in"):
             targets.append((soft["bundled_in"], BUNDLED_IN))
@@ -221,71 +303,283 @@ def dependency_edges(software: Sequence[Mapping[str, Any]]) -> list[tuple[Versio
     return edges
 
 
-def software_types(software: Iterable[Mapping[str, Any]]) -> dict[Key, str]:
+def software_types(software: Iterable[Mapping[str, Any]]) -> dict[SoftwareKey, str]:
     """The type the sources declare for each software (pure, testable).
 
     An SBOM component says what it is (``library``, ``operating_system``, ...);
     a type other than ``application`` wins, a value outside :data:`SOFTWARE_TYPES`
     is ignored. A software no source types is absent (the sync keeps ``application``).
     """
-    out: dict[Key, str] = {}
+    out: dict[SoftwareKey, str] = {}
     for soft in software:
         product = str(soft.get("product") or "").strip()
         declared = str(soft.get("type") or "").strip()
         if not product or declared not in SOFTWARE_TYPES:
             continue
-        key = (_key(soft.get("vendor")), _key(product))
+        key = (_key(soft.get("vendor")), _key(product), purl_ecosystem(soft.get("purl")))
         if out.get(key, "application") == "application":
             out[key] = declared
     return out
 
 
+async def has_legacy_package_record(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether a synced software of *organization_id* is a language package stored with no ecosystem (#3910).
+
+    A record written before the ecosystem was a key carries its first purl (``pkg:npm/tar``) and an
+    empty ecosystem; the asset store rebuilds once when one is left, which splits it. One bounded probe.
+    """
+    soft = OrganizationSoftware
+    purl = func.lower(soft.purl)
+    found = await db.execute(
+        select(soft.id)
+        .where(
+            soft.organization_id == organization_id,
+            soft.origin == "synced",
+            soft.ecosystem == "",
+            or_(*(purl.like(f"pkg:{kind}/%") for kind in sorted(identity_match.ECOSYSTEM_TARGETS))),
+        )
+        .limit(1)
+    )
+    return found.first() is not None
+
+
+def _adopt_legacy_records(
+    stored: dict[SoftwareKey, OrganizationSoftware], rows: Mapping[SoftwareKey, SoftwareRow]
+) -> None:
+    """Give a synced record with no ecosystem that the sources now key by ecosystem to one of them (#3910).
+
+    A record written before the ecosystem was a key (``tar`` mixing npm and cargo) keeps its id,
+    type and CPE override: it becomes the record of the ecosystem of its own purl when the sources
+    still report it, else the first one in order. The other ecosystems get records of their own.
+    A hand-typed record never moves.
+    """
+    for key, soft in list(stored.items()):
+        vendor_key, product_key, ecosystem = key
+        if ecosystem or soft.origin == "manual" or key in rows:
+            continue
+        free = sorted(k for k in rows if k[0] == vendor_key and k[1] == product_key and k[2] and k not in stored)
+        if not free:
+            continue
+        own = (vendor_key, product_key, purl_ecosystem(soft.purl))
+        target = own if own in free else free[0]
+        soft.ecosystem = target[2]
+        del stored[key]
+        stored[target] = soft
+
+
+def fold_stored_records(
+    records: Iterable[OrganizationSoftware], alias: Mapping[SoftwareKey, SoftwareKey]
+) -> tuple[dict[SoftwareKey, OrganizationSoftware], list[tuple[OrganizationSoftware, OrganizationSoftware]]]:
+    """The stored records by folded key, and the synced twins to merge into a kept record (#4119; pure).
+
+    *alias* maps each raw key the installations write to its folded key (:func:`software_rows`);
+    a stored key the installations no longer write folds its publisher alone. Of the records one
+    key gathers, a hand-typed one is kept first, then the one already keyed by the folded
+    publisher, then one with a vendor, then the oldest: its id, type and CPE override stay. The
+    other synced records are answered as ``(twin, kept)``, to delete: their versions go with them
+    and the sync relinks every installation to the kept record. A kept record with no CPE override
+    takes the first one a merged twin carries, so an administrator's override is never lost by
+    the merge. A second hand-typed record is never merged: it stays as it is, outside the answer.
+    """
+    groups: dict[SoftwareKey, list[OrganizationSoftware]] = {}
+    for soft in records:
+        raw = (soft.vendor_key, soft.product_key, soft.ecosystem or "")
+        key = alias.get(raw)
+        if key is None and soft.origin != "manual":
+            # A record stored with a certificate subject and a package identity (#4148) joins the
+            # record of the readable name the installations now write.
+            named = software_names.normalize_software(soft.vendor, soft.product)
+            if named["raw_vendor"]:
+                renamed = (_key(named["vendor"]), _key(named["product"]), raw[2])
+                key = alias.get(renamed) or (publisher_key(renamed[0]), renamed[1], renamed[2])
+        if key is None:
+            key = (publisher_key(raw[0]), raw[1], raw[2])
+        groups.setdefault(key, []).append(soft)
+    stored: dict[SoftwareKey, OrganizationSoftware] = {}
+    twins: list[tuple[OrganizationSoftware, OrganizationSoftware]] = []
+    for key, group in groups.items():
+        group.sort(
+            key=lambda s: (
+                s.origin != "manual",
+                s.product_key != key[1],
+                s.vendor_key != key[0],
+                not s.vendor_key,
+                getattr(s, "created_at", None) is None,
+                getattr(s, "created_at", None) or datetime.min,
+                str(s.id),
+            )
+        )
+        kept = stored[key] = group[0]
+        merged = [twin for twin in group[1:] if twin.origin != "manual"]
+        if not getattr(kept, "cpe_override", None):
+            override = next((t.cpe_override for t in merged if getattr(t, "cpe_override", None)), None)
+            if override:
+                kept.cpe_override = override
+        twins.extend((twin, kept) for twin in merged)
+    return stored, twins
+
+
+async def has_unfolded_publisher_record(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether a synced software of *organization_id* was stored before publishers were folded (#4119).
+
+    Such a record carries a company form or a comma in its vendor key (``google llc``), or has no
+    vendor while exactly one other record of the same product and ecosystem has one. The asset
+    store rebuilds once when one is left, which merges the twins. Two bounded probes.
+    """
+    soft = OrganizationSoftware
+    suffixes = "|".join(sorted(re.escape(s) for s in PUBLISHER_SUFFIXES))
+    company_form = await db.execute(
+        select(soft.id)
+        .where(
+            soft.organization_id == organization_id,
+            soft.origin == "synced",
+            or_(soft.vendor_key.contains(","), soft.vendor_key.regexp_match(f" ({suffixes})$")),
+        )
+        .limit(1)
+    )
+    if company_form.first() is not None:
+        return True
+    vendorless = await db.execute(
+        select(soft.product_key)
+        .where(soft.organization_id == organization_id)
+        .group_by(soft.product_key, soft.ecosystem)
+        .having(
+            func.count(distinct(soft.vendor_key)).filter(soft.vendor_key != "") == 1,
+            func.bool_or(and_(soft.vendor_key == "", soft.origin == "synced")),
+        )
+        .limit(1)
+    )
+    return vendorless.first() is not None
+
+
+#: A vendor key that is a certificate subject (``cn=microsoft corporation, o=...``), as PostgreSQL reads it.
+_CERTIFICATE_VENDOR_SQL = r"^\s*(cn|o|ou)\s*="
+
+
+async def has_certificate_publisher_record(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether an installation or synced software of *organization_id* has a certificate subject as vendor (#4148).
+
+    Intune reports a Store app's publisher as its signing certificate subject; a store built before
+    those were read as publishers rebuilds once, which renames the installations and merges the
+    records into the readable ones. Two bounded probes.
+    """
+    install = await db.execute(
+        select(OrganizationAssetSoftware.id)
+        .where(
+            OrganizationAssetSoftware.organization_id == organization_id,
+            OrganizationAssetSoftware.vendor_key.regexp_match(_CERTIFICATE_VENDOR_SQL),
+        )
+        .limit(1)
+    )
+    if install.first() is not None:
+        return True
+    soft = OrganizationSoftware
+    record = await db.execute(
+        select(soft.id)
+        .where(
+            soft.organization_id == organization_id,
+            soft.origin == "synced",
+            soft.vendor_key.regexp_match(_CERTIFICATE_VENDOR_SQL),
+        )
+        .limit(1)
+    )
+    return record.first() is not None
+
+
+#: Installation links written per bulk UPDATE statement by :func:`sync_software` (#4191 S4).
+LINK_CHUNK = 2000
+
+
 async def sync_software(
     db: AsyncSession,
     organization_id: uuid.UUID,
-    edges: Iterable[tuple[VersionKey, VersionKey, str]] = (),
-    types: Mapping[Key, str] | None = None,
+    edges: Iterable[tuple[EcosystemVersionKey, EcosystemVersionKey, str]] = (),
+    types: Mapping[SoftwareKey, str] | None = None,
 ) -> dict[str, int]:
     """Bring the software, versions and dependencies of *organization_id* in line with its installations.
 
     *types* (:func:`software_types`) gives a synced software the type its sources declare;
     a hand-typed software keeps the type its administrator chose.
 
+    A software is keyed by publisher, product and ecosystem (#3910, #4119): sources that spell
+    one publisher differently, or give none, sync into one record (:func:`fold_software_keys`);
+    synced twins stored before the fold are merged into one record (:func:`fold_stored_records`),
+    the merged ids logged. A synced record stored before
+    the ecosystem was a key (one record mixing ``tar`` of npm and of cargo) is split here: the
+    ecosystem it should carry keeps its id, the others get records of their own, and every
+    installation is relinked to the version of its own purl, so none is lost.
+
     Runs after a rebuild wrote the installations (the caller commits). Answers
     counts: ``software``, ``versions``, ``dependencies`` written and ``removed``.
     """
+    # Plain rows, never ORM objects (#4191 S4): one object per installation, then one dirty attribute each,
+    # held the event loop through the flush hooks (~0.8 s on 24,000 installations). Links are written below
+    # with one bulk UPDATE of the rows that change.
     installs = (
-        (
-            await db.execute(
-                select(OrganizationAssetSoftware).where(OrganizationAssetSoftware.organization_id == organization_id)
-            )
+        await db.execute(
+            select(
+                OrganizationAssetSoftware.id,
+                OrganizationAssetSoftware.vendor,
+                OrganizationAssetSoftware.product,
+                OrganizationAssetSoftware.vendor_key,
+                OrganizationAssetSoftware.product_key,
+                OrganizationAssetSoftware.version,
+                OrganizationAssetSoftware.cpe,
+                OrganizationAssetSoftware.purl,
+                OrganizationAssetSoftware.sources,
+                OrganizationAssetSoftware.first_seen_at,
+                OrganizationAssetSoftware.last_seen_at,
+                OrganizationAssetSoftware.software_version_id,
+            ).where(OrganizationAssetSoftware.organization_id == organization_id)
         )
+    ).all()
+    records = list(
+        (await db.execute(select(OrganizationSoftware).where(OrganizationSoftware.organization_id == organization_id)))
         .scalars()
         .all()
     )
+    manual_keys = [(s.vendor_key, s.product_key, s.ecosystem or "") for s in records if s.origin == "manual"]
     rows = software_rows(
-        {
-            "vendor": i.vendor,
-            "product": i.product,
-            "version": i.version,
-            "cpe": i.cpe,
-            "purl": i.purl,
-            "sources": i.sources,
-            "first_seen": i.first_seen_at,
-            "last_seen": i.last_seen_at,
-        }
-        for i in installs
+        (
+            {
+                "vendor": i.vendor,
+                "product": i.product,
+                "version": i.version,
+                "cpe": i.cpe,
+                "purl": i.purl,
+                "sources": i.sources,
+                "first_seen": i.first_seen_at,
+                "last_seen": i.last_seen_at,
+            }
+            for i in installs
+        ),
+        known_keys=manual_keys,
     )
-    stored = {
-        (s.vendor_key, s.product_key): s
-        for s in (
-            await db.execute(
-                select(OrganizationSoftware).where(OrganizationSoftware.organization_id == organization_id)
-            )
+    # The folded key of every raw key the installations and the hand-typed records write (#4119).
+    alias = fold_software_keys([*(raw for row in rows.values() for raw in row.raw_keys), *manual_keys])
+    stored, twins = fold_stored_records(records, alias)
+    for twin, _kept in twins:
+        await db.delete(twin)
+    if twins:
+        # The merge log (#4119): which synced twin went into which record, so a merge can be traced.
+        logger.info(
+            "organization %s: %d software twin(s) merged: %s",
+            organization_id,
+            len(twins),
+            ", ".join(f"{twin.id}->{keeper.id}" for twin, keeper in twins),
         )
-        .scalars()
-        .all()
-    }
+        await db.flush()
+    for key, soft in stored.items():
+        if soft.origin != "manual" and soft.vendor_key != key[0][:200]:
+            soft.vendor_key = key[0][:200]
+        if soft.origin != "manual" and soft.product_key != key[1][:200]:
+            soft.product_key = key[1][:200]
+    _adopt_legacy_records(stored, rows)
+    folded_types: dict[SoftwareKey, str] = {}
+    for raw, declared in (types or {}).items():
+        key = alias.get(raw, raw)
+        if folded_types.get(key, "application") == "application":
+            folded_types[key] = declared
     removed = 0
     for key, soft in list(stored.items()):
         if key not in rows and soft.origin != "manual":
@@ -302,13 +596,14 @@ async def sync_software(
                 organization_id=organization_id,
                 vendor_key=key[0][:200],
                 product_key=key[1][:200],
+                ecosystem=key[2],
                 origin="synced",
                 software_type="application",
             )
             db.add(soft)
             stored[key] = soft
         if soft.origin != "manual":
-            soft.software_type = (types or {}).get(key, "application")
+            soft.software_type = folded_types.get(key, "application")
         soft.vendor = _cut(row.vendor, 200)
         soft.product = _cut(row.product, 200)
         # The name an administrator gave a hand-typed software stays; a synced one takes the sources'.
@@ -338,7 +633,7 @@ async def sync_software(
         .all()
     }
     wanted: set[tuple[uuid.UUID, str]] = set()
-    by_version_key: dict[VersionKey, uuid.UUID] = {}
+    by_version_key: dict[EcosystemVersionKey, uuid.UUID] = {}
     written = 0
     for key, row in rows.items():
         soft = stored[key]
@@ -357,16 +652,24 @@ async def sync_software(
             ver.purl = _cut(entry["purl"], 500)
             ver.first_seen_at = entry["first_seen"]
             ver.last_seen_at = entry["last_seen"]
-            by_version_key[(key[0], key[1], version)] = ver.id
-    manual = {s.id for s in stored.values() if s.origin == "manual"}
+            by_version_key[(key[0], key[1], key[2], version)] = ver.id
+    # Every hand-typed record keeps its versions, a second one of a folded key included (#4119).
+    manual = {s.id for s in records if s.origin == "manual"}
     for vkey, ver in list(versions.items()):
         if vkey not in wanted and ver.software_id not in manual:
             await db.delete(ver)
             removed += 1
     await db.flush()
+    links: list[dict[str, Any]] = []
     for inst in installs:
         version = inst.version or identity.UNKNOWN_VERSION
-        inst.software_version_id = by_version_key.get((inst.vendor_key, inst.product_key, version))
+        raw = (inst.vendor_key, inst.product_key, purl_ecosystem(inst.purl))
+        linked = by_version_key.get((*alias.get(raw, raw), version))
+        if linked != inst.software_version_id:
+            links.append({"id": inst.id, "software_version_id": linked})
+    for start in range(0, len(links), LINK_CHUNK):
+        # ORM bulk UPDATE by primary key: one executemany, no object loaded, no flush hook per row.
+        await db.execute(update(OrganizationAssetSoftware), links[start : start + LINK_CHUNK])
     # The edges are rebuilt whole with the installations: an SBOM removed takes its edges with it.
     await db.execute(
         delete(OrganizationSoftwareDependency).where(OrganizationSoftwareDependency.organization_id == organization_id)
@@ -374,8 +677,8 @@ async def sync_software(
     seen: set[tuple[uuid.UUID, uuid.UUID, str]] = set()
     dependencies = 0
     for source, target, kind in edges:
-        src = by_version_key.get((source[0], source[1], source[2]))
-        dst = by_version_key.get((target[0], target[1], target[2]))
+        src = by_version_key.get((*alias.get(source[:3], source[:3]), source[3]))
+        dst = by_version_key.get((*alias.get(target[:3], target[:3]), target[3]))
         if src is None or dst is None or src == dst or (src, dst, kind) in seen:
             continue
         seen.add((src, dst, kind))
@@ -390,7 +693,13 @@ async def sync_software(
         )
         dependencies += 1
     await db.flush()
-    return {"software": len(rows), "versions": written, "dependencies": dependencies, "removed": removed}
+    return {
+        "software": len(rows),
+        "versions": written,
+        "dependencies": dependencies,
+        "removed": removed,
+        "merged": len(twins),
+    }
 
 
 # ── Reads ─────────────────────────────────────────────────────────────
@@ -422,6 +731,7 @@ def _software_dict(
         "cpe_state": soft.cpe_state,
         "cpe_override": soft.cpe_override or "",
         "purl": soft.purl,
+        "ecosystem": soft.ecosystem or "",
         "origin": soft.origin,
         "editable": soft.origin == "manual",
         "sources": list(soft.sources or []),
@@ -439,6 +749,38 @@ def _values(value: str | Sequence[str]) -> list[str]:
     return [v.strip() for v in items if v and v.strip()]
 
 
+def search_rank(q: str) -> list[Any]:
+    """The order of a software search on *q* (#4119): exact, whole word, prefix, contains, then assets.
+
+    An exact product or name (``chrome`` is product ``Chrome``, ``google chrome`` is name
+    ``Google Chrome``) ranks first, then a product or name holding the text as a whole word
+    (``Google Chrome`` for ``chrome``), then one starting with it (``chromedriver``), then one
+    merely containing it (``@types/chrome``, ``com.android.chrome``); within a tier, the software
+    on more assets first.
+    """
+    soft = OrganizationSoftware
+    ver = OrganizationSoftwareVersion
+    inst = OrganizationAssetSoftware
+    key = _key(q)
+    needle = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    columns = (soft.product_key, soft.name_key)
+    word = (needle + " %", "% " + needle, "% " + needle + " %")
+    tier = case(
+        (or_(*(c == key for c in columns)), 0),
+        (or_(*(c.like(w, escape="\\") for c in columns for w in word)), 1),
+        (or_(*(c.like(needle + "%", escape="\\") for c in columns)), 2),
+        else_=3,
+    )
+    assets = (
+        select(func.count(distinct(inst.asset_id)))
+        .join(ver, ver.id == inst.software_version_id)
+        .where(ver.software_id == soft.id)
+        .correlate(soft)
+        .scalar_subquery()
+    )
+    return [tier, assets.desc()]
+
+
 async def list_software(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -454,6 +796,8 @@ async def list_software(
     limit: int = 50,
 ) -> Page:
     """The software of *organization_id*, by name, with its version and asset counts, filtered and paginated.
+
+    A search *q* is ranked by relevance (:func:`search_rank`, #4119), never alphabetically alone.
 
     *software_type*, *origin* and *cpe_state* take one value or several (any of them, the Software tab's filters).
     """
@@ -483,11 +827,10 @@ async def list_software(
     elif unknown_version is False:
         where.append(soft.id.not_in(unknown_ids))
     total = (await db.execute(select(func.count()).select_from(soft).where(*where))).scalar() or 0
-    page = (
-        (await db.execute(select(soft).where(*where).order_by(soft.name_key, soft.id).offset(offset).limit(limit)))
-        .scalars()
-        .all()
-    )
+    order: list[Any] = [soft.name_key, soft.id]
+    if q.strip():
+        order = [*search_rank(q), soft.name_key, soft.id]
+    page = (await db.execute(select(soft).where(*where).order_by(*order).offset(offset).limit(limit))).scalars().all()
     ids = [s.id for s in page]
     counts: dict[uuid.UUID, tuple[int, bool]] = {}
     assets: dict[uuid.UUID, int] = {}
@@ -636,6 +979,7 @@ async def get_software(
                 "version": v.version,
                 "cpe": v.cpe,
                 "purl": v.purl,
+                "ecosystem": soft.ecosystem or "",
                 "eol": v.eol or None,
                 "asset_count": per_version.get(v.id, 0),
                 "first_seen": _iso(v.first_seen_at),
@@ -852,7 +1196,7 @@ async def matcher_software(
     soft = OrganizationSoftware
     rows = (
         await db.execute(
-            select(soft.id, soft.vendor, soft.product, soft.cpe, soft.purl)
+            select(soft.id, soft.vendor, soft.product, soft.cpe, soft.purl, soft.vendor_key, soft.product_key)
             .where(soft.organization_id == organization_id)
             .order_by(soft.name_key, soft.id)
         )
@@ -877,16 +1221,37 @@ async def matcher_software(
             )
         ).all():
             families.setdefault(software_id, []).append(family)
+    # The matcher reads a product across its ecosystems (#3910): the records of one vendor and
+    # product (``tar`` of npm and of cargo) answer one entry with every version installed. A
+    # purl is kept only when they share it, so no ecosystem's version is rejected by another's.
+    merged: dict[Key, dict[str, Any]] = {}
+    for sid, vendor, product, cpe, purl, vendor_key, product_key in rows:
+        held = merged.get((vendor_key, product_key))
+        if held is None:
+            merged[(vendor_key, product_key)] = {
+                "vendor": vendor,
+                "product": product,
+                "cpe": cpe,
+                "purl": purl or "",
+                "versions": list(installed.get(sid, [])),
+                "families": list(families.get(sid, [])),
+            }
+            continue
+        held["cpe"] = held["cpe"] or cpe
+        if (held["purl"] or "") != (purl or ""):
+            held["purl"] = ""
+        held["versions"].extend(installed.get(sid, []))
+        held["families"].extend(families.get(sid, []))
     return [
         {
-            "vendor": vendor,
-            "product": product,
-            "cpe": cpe,
-            "purl": purl or "",
-            "versions": installed.get(sid, []),
-            "os_families": identity_match.os_families(families.get(sid, [])),
+            "vendor": entry["vendor"],
+            "product": entry["product"],
+            "cpe": entry["cpe"],
+            "purl": entry["purl"],
+            "versions": entry["versions"],
+            "os_families": identity_match.os_families(entry["families"]),
         }
-        for sid, vendor, product, cpe, purl in rows
+        for entry in merged.values()
     ]
 
 
@@ -938,10 +1303,11 @@ async def software_entry_keys(db: AsyncSession, organization_id: uuid.UUID) -> l
 async def software_with_product_count(db: AsyncSession, organization_id: uuid.UUID) -> int | None:
     """``len(matcher_entries(matcher_software(...)))`` with no typed row, counted in SQL (#3164).
 
-    :func:`matcher_entries` keeps one entry per software with a product, and the store's
-    ``(vendor_key, product_key)`` is unique per organization, so the entries are the rows whose
-    product is not blank. The one exception is a software with no vendor, which the matcher may
-    fold into the one vendored software of the same product: when any software with a product
+    :func:`matcher_entries` keeps one entry per vendor and product, and :func:`matcher_software`
+    answers one per ``(vendor_key, product_key)`` whatever its ecosystems (#3910), so the entries
+    are the distinct keys whose product is not blank. The one exception is a software with no
+    vendor, which the matcher may fold into the one vendored software of the same product: when
+    any software with a product
     has no vendor, ``None`` says the caller counts the entries themselves. The fleet setup's
     cold count read every row to count them (1 s on ctem.one).
     """
@@ -950,7 +1316,9 @@ async def software_with_product_count(db: AsyncSession, organization_id: uuid.UU
     vendorless = func.btrim(func.coalesce(soft.vendor, "")) == ""
     total, without_vendor = (
         await db.execute(
-            select(func.count(), func.count().filter(vendorless)).where(soft.organization_id == organization_id, named)
+            select(
+                func.count(distinct(tuple_(soft.vendor_key, soft.product_key))), func.count().filter(vendorless)
+            ).where(soft.organization_id == organization_id, named)
         )
     ).one()
     if without_vendor:
@@ -1026,12 +1394,14 @@ async def create_software(
         raise SoftwareError("product is required")
     vendor = _cut(vendor, 200)
     key = (_key(vendor)[:200], _key(product)[:200])
+    ecosystem = purl_ecosystem(purl)
     taken = (
         await db.execute(
             select(OrganizationSoftware.id).where(
                 OrganizationSoftware.organization_id == organization_id,
                 OrganizationSoftware.vendor_key == key[0],
                 OrganizationSoftware.product_key == key[1],
+                OrganizationSoftware.ecosystem == ecosystem,
             )
         )
     ).scalar_one_or_none()
@@ -1044,6 +1414,7 @@ async def create_software(
         product=product,
         vendor_key=key[0],
         product_key=key[1],
+        ecosystem=ecosystem,
         name=_cut(name, 300) or _cut(display_name(vendor, product), 300),
         software_type=_check_type(software_type),
         description=_cut(description, 2000),
@@ -1105,7 +1476,7 @@ async def update_software(
     if "description" in changes:
         soft.description = _cut(changes["description"], 2000)
     if "purl" in changes:
-        soft.purl = _cut(changes["purl"], 500)
+        await _change_purl(db, organization_id, soft, _cut(changes["purl"], 500))
     if "cpe_override" in changes:
         soft.cpe_override = _check_cpe(str(changes["cpe_override"] or ""))
         if soft.origin == "manual" or soft.cpe_override:
@@ -1117,6 +1488,35 @@ async def update_software(
     after = _software_dict(soft)
     changed = {f: [before[f], after[f]] for f in EDITABLE_FIELDS if before[f] != after[f]}
     return after, changed
+
+
+async def _change_purl(db: AsyncSession, organization_id: uuid.UUID, soft: OrganizationSoftware, purl: str) -> None:
+    """Set a hand-typed software's purl and the ecosystem it names, its hand attachments with it (#3910).
+
+    The ecosystem is part of the software key: it follows the purl, so the next sync keys the
+    attachments onto this record. 409 when another software already holds the new key.
+    """
+    ecosystem = purl_ecosystem(purl)
+    if ecosystem != (soft.ecosystem or ""):
+        taken = (
+            await db.execute(
+                select(OrganizationSoftware.id).where(
+                    OrganizationSoftware.organization_id == organization_id,
+                    OrganizationSoftware.vendor_key == soft.vendor_key,
+                    OrganizationSoftware.product_key == soft.product_key,
+                    OrganizationSoftware.ecosystem == ecosystem,
+                    OrganizationSoftware.id != soft.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if taken is not None:
+            raise SoftwareError("A software with this vendor, product and ecosystem already exists", 409)
+    for doc in await _hand_documents(db, organization_id):
+        components = list(doc.components or [])
+        if any(_is_component_of(c, soft) for c in components):
+            doc.components = [{**c, "purl": purl} if _is_component_of(c, soft) else c for c in components]
+    soft.purl = purl
+    soft.ecosystem = ecosystem
 
 
 async def _hand_documents(db: AsyncSession, organization_id: uuid.UUID) -> list[Any]:
@@ -1138,7 +1538,12 @@ async def _hand_documents(db: AsyncSession, organization_id: uuid.UUID) -> list[
 
 
 def _is_component_of(component: Mapping[str, Any], soft: OrganizationSoftware) -> bool:
-    return _key(component.get("vendor")) == soft.vendor_key and _key(component.get("product")) == soft.product_key
+    """Whether a hand-document component is an attachment of *soft*: vendor, product and ecosystem (#3910)."""
+    return (
+        _key(component.get("vendor")) == soft.vendor_key
+        and _key(component.get("product")) == soft.product_key
+        and purl_ecosystem(component.get("purl")) == (soft.ecosystem or "")
+    )
 
 
 async def delete_software(db: AsyncSession, organization_id: uuid.UUID, software_id: uuid.UUID) -> dict[str, Any]:
@@ -1243,6 +1648,58 @@ async def attach_software(
     return {"software_id": str(soft.id), "asset_id": str(asset_id), "version": version, "added": added}
 
 
+async def software_by_name(
+    db: AsyncSession, organization_id: uuid.UUID, vendor: str, product: str
+) -> OrganizationSoftware | None:
+    """The software keyed *vendor* *product*, a hand-typed one first when several ecosystems share the key."""
+    vendor_key, product_key = _key(_cut(vendor, 200))[:200], _key(_cut(product, 200))[:200]
+    if not product_key:
+        raise SoftwareError("product is required")
+    found = list(
+        (
+            await db.execute(
+                select(OrganizationSoftware).where(
+                    OrganizationSoftware.organization_id == organization_id,
+                    OrganizationSoftware.vendor_key == vendor_key,
+                    OrganizationSoftware.product_key == product_key,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found.sort(key=lambda s: (s.origin != "manual", s.ecosystem or ""))
+    return found[0] if found else None
+
+
+async def attach_software_by_name(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    asset_id: uuid.UUID,
+    *,
+    vendor: str,
+    product: str,
+    version: str = "",
+    author_user_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Attach *vendor* *product* to an asset at *version*, typing the software by hand when absent (#4025).
+
+    The agent's path to what the asset page does: a synced software of the
+    same key is refused as :func:`attach_software` refuses it. The caller rebuilds.
+    """
+    soft = await software_by_name(db, organization_id, vendor, product)
+    created = soft is None
+    if soft is None:
+        made = await create_software(db, organization_id, vendor=vendor, product=product)
+        software_id = uuid.UUID(made["id"])
+    else:
+        software_id = soft.id
+    result = await attach_software(
+        db, organization_id, software_id, asset_id, version=version, author_user_id=author_user_id
+    )
+    return {**result, "created": created}
+
+
 async def detach_software(
     db: AsyncSession, organization_id: uuid.UUID, software_id: uuid.UUID, asset_id: uuid.UUID, *, version: str = ""
 ) -> int:
@@ -1285,6 +1742,7 @@ CSV_COLUMNS: tuple[str, ...] = (
     "cpe",
     "cpe_state",
     "purl",
+    "ecosystem",
     "origin",
     "sources",
     "version_count",

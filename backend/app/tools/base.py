@@ -841,6 +841,10 @@ _FALLBACK_STATEMENT_RE = re.compile(r"returned http \d{3} while trying to [^\n]*
 # An OpenCTI GraphQL error quotes the server's messages after this lead-in; a
 # platform hint may trail them as " — <auth phrase>: ..." (``_permission_hint``).
 _GRAPHQL_ERROR_LEAD_RE = re.compile(r"^graphql (?:upload )?error in '[^'\n]*':\s*")
+# A short "<Section>: " label a provider puts before that GraphQL error
+# ("Data completeness: GraphQL error in '...': ...", #4134): the label is not
+# the statement, the GraphQL error after it is.
+_LABELLED_GRAPHQL_ERROR_RE = re.compile(r"^[\w .()/-]{1,40}:\s*(?=graphql (?:upload )?error in ')", re.IGNORECASE)
 _HINT_SEPARATOR = " \u2014 "
 # A provider's own GraphQL lead-in ("Error: GitHub GraphQL error: ...",
 # "Error: Tanium GraphQL error: [...]") says only that the query failed; the
@@ -962,7 +966,8 @@ def is_auth_failure_result(content: str) -> bool:
     like a failure statement opening the line: its first paragraph must state
     the failure itself, or be one short line carrying the 401 status.  A
     provider's GraphQL error counts only when a server message it quotes
-    states the failure.  A result that merely contains the words is data.
+    states the failure, also behind a short ``"<Section>: "`` label (#4134).
+    A result that merely contains the words is data.
     Used for the ``is_error`` stamp (via :func:`is_error_shaped_result`) and
     by the agent loop to choose the auth cooldown for a failed call; any
     other caller that classifies rendered tool messages as a whole should use
@@ -985,7 +990,13 @@ def is_auth_failure_result(content: str) -> bool:
         return len(message) <= _AUTH_MESSAGE_MAX_CHARS and bool(
             _HTTP_401_RE.search(message.lower())
         )
-    return _states_auth_failure(stripped) or _auth_json_message(stripped)
+    if _states_auth_failure(stripped) or _auth_json_message(stripped):
+        return True
+    labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)
+    if labelled:
+        # Read the GraphQL error after the label as if it opened the result.
+        return _states_auth_failure(stripped[labelled.end() :])
+    return False
 
 
 def is_error_shaped_result(content: str) -> bool:
@@ -2291,10 +2302,20 @@ class FileContext:
         ROI record (#10544, S2c), for a generated PDF or Word document only,
         never failing the call. A caller that reads the bytes for itself (an
         image inlined into a rendered document) passes ``outbound=False``.
+
+        A full id the context does not hold is still resolved for the person
+        the work is done for (``provider_access.acting_user_id``): a stored file
+        they own in another conversation or run, or a Video Studio render's
+        MP4, captions or poster of a video they can open
+        (``work_item_files.load_readable_file_ref``). It joins the context as a
+        file fetched to read. Never another user's file.
         """
         ref = self.get(file_id)
         if ref is None:
+            ref = await self._load_readable(file_id)
+        if ref is None:
             return None
+        file_id = str(ref.file_id)
         data = await self.read_bytes(file_id)
         if data is None:
             return None
@@ -2303,6 +2324,20 @@ class FileContext:
 
             await record_attached([(ref.file_id, ref.content_type)])
         return data, ref.filename, ref.content_type
+
+    async def _load_readable(self, file_id: str) -> FileRef | None:
+        """A stored file the acting user may forward by *file_id*, added to the context; ``None`` otherwise."""
+        from app.llm.provider_access import acting_user_id
+
+        user_id = acting_user_id()
+        if not user_id or not isinstance(file_id, str) or not file_id.strip():
+            return None
+        from app.services.work_item_files import load_readable_file_ref
+
+        ref = await load_readable_file_ref(file_id, user_id)
+        if ref is not None:
+            self.add_fetched(ref)
+        return ref
 
     async def read_text(self, file_id: str) -> str | None:
         """Extract text content from a file (PDF, DOCX, XLSX, plain text, etc.).
@@ -2958,10 +2993,13 @@ class CallableToolExecutor:
         self.file_context: FileContext | None = None
         # Names whose handler is a refusal (see ``refuse``): name -> message.
         self._refusals: dict[str, str] = {}
+        # Why each refused name is withheld, told by ``load_tools`` (#3610).
+        self._refusal_reasons: dict[str, str] = {}
 
     def register(self, name: str, handler: ToolHandler) -> None:
         self._handlers[name] = handler
         self._refusals.pop(name, None)
+        self._refusal_reasons.pop(name, None)
         # Cache whether this handler accepts file_context to avoid
         # repeated inspect.signature() calls on every tool invocation.
         # Also cache the set of accepted parameter names so we can filter
@@ -3000,13 +3038,17 @@ class CallableToolExecutor:
         """The registered handler for *name*, or ``None``."""
         return self._handlers.get(name)
 
-    def refuse(self, name: str, message: str) -> None:
+    def refuse(self, name: str, message: str, *, reason: str | None = None) -> None:
         """Answer every call to *name* with *message*, as an error, instead of running it.
 
         For a tool left out of what the model sees on purpose (a write tool of a
         read-only binding): the refusal is recorded by name, so a wrapper that
         never offered the tool (``ScopedToolExecutor``) or a composite that never
         registered it still answers the call with this message, not "unknown tool".
+
+        *reason* is the clause ``load_tools`` gives for the name it cannot load
+        ("Withheld from this turn ..., because <reason>."); without one the
+        message stands for it.
         """
         refusal = message
 
@@ -3015,11 +3057,17 @@ class CallableToolExecutor:
 
         self.register(name, _refused)
         self._refusals[name] = message
+        self._refusal_reasons[name] = reason or message.rstrip(". ")
 
     @property
     def refusals(self) -> dict[str, str]:
         """The names :meth:`refuse` answers with a message, name -> message (a copy)."""
         return dict(self._refusals)
+
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """Why each name :meth:`refuse` answers is withheld, name -> reason (a copy)."""
+        return dict(self._refusal_reasons)
 
     @property
     def tool_names(self) -> list[str]:
@@ -3184,6 +3232,84 @@ def _mcp_shadows_platform_tool(incoming: ToolDefinition, registered: list[ToolDe
     return current is not None and not _is_mcp_server_tool(current)
 
 
+def _server_slug(source: str) -> str:
+    """The suffix a shadowed server tool is offered under: the server's name, lower case (#3946)."""
+    name = source[len("mcp:") :] if source.startswith("mcp:") else source
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    if len(slug) > 24:
+        # Cut at a word boundary when one exists, never mid-word.
+        head = slug[:25]
+        slug = head.rsplit("_", 1)[0] if "_" in head else slug[:24]
+    return slug.rstrip("_") or "server"
+
+
+def shadowed_server_tool_name(name: str, source: str) -> str:
+    """The name a server tool a platform tool shadows is offered under: ``<name>__<server slug>`` (#3946).
+
+    Capped at 64 characters (the Gemini limit), the server suffix kept whole.
+    """
+    suffix = f"__{_server_slug(source)}"
+    return f"{name[: 64 - len(suffix)]}{suffix}"
+
+
+class RenamedToolExecutor:
+    """Runs a tool offered under another name on the executor that knows its own (#3946).
+
+    A server tool a platform tool shadows is offered as ``<name>__<server>``;
+    the server only knows ``<name>``, so the call is sent under that name.
+    """
+
+    def __init__(self, inner: ToolExecutor, originals: Mapping[str, str]) -> None:
+        self._inner = inner
+        self._originals = dict(originals)
+
+    @property
+    def file_context(self) -> FileContext | None:
+        return getattr(self._inner, "file_context", None)
+
+    @file_context.setter
+    def file_context(self, ctx: FileContext | None) -> None:
+        if hasattr(self._inner, "file_context"):
+            self._inner.file_context = ctx
+
+    def original_name(self, name: str) -> str:
+        """The server's own name of the tool offered as *name*."""
+        return self._originals.get(name, name)
+
+    async def execute_tool(self, call: ToolCall) -> ToolResult:
+        original = self._originals.get(call.name)
+        if original is None:
+            return await self._inner.execute_tool(call)
+        return await self._inner.execute_tool(replace(call, name=original))
+
+
+#: (source, names) already logged as shadowed by a platform tool in this
+#: process (#3767). Bounded: a long-lived process sees a handful of servers.
+_SHADOWED_MCP_LOGGED: set[tuple[str, tuple[str, ...]]] = set()
+_SHADOWED_MCP_LOGGED_CAP = 256
+
+
+def _log_shadowed_mcp_tools(source: str, names: list[str]) -> None:
+    """Log once per process the server tools a platform tool keeps the name of.
+
+    The server is bound on every chat turn: one line per tool per turn was
+    about 90 identical warnings per turn. A changed name set logs again.
+    """
+    key = (source, tuple(sorted(names)))
+    if key in _SHADOWED_MCP_LOGGED:
+        logger.debug("MCP tools %s (source %s) not registered: platform tools have those names", key[1], source)
+        return
+    if len(_SHADOWED_MCP_LOGGED) >= _SHADOWED_MCP_LOGGED_CAP:
+        _SHADOWED_MCP_LOGGED.clear()
+    _SHADOWED_MCP_LOGGED.add(key)
+    logger.warning(
+        "%d MCP tool(s) of source %s not registered: platform tools have those names (%s)",
+        len(key[1]),
+        source,
+        ", ".join(key[1]),
+    )
+
+
 class CompositeToolExecutor:
     """Multiplexes tool calls to the correct executor by tool name.
 
@@ -3229,6 +3355,8 @@ class CompositeToolExecutor:
         # Functions a sub-executor answers with a refusal instead of running
         # them (``CallableToolExecutor.refuse``), never offered: name -> message.
         self._refusals: dict[str, str] = {}
+        # The reason ``load_tools`` gives for each of them: name -> reason (#3610).
+        self._refusal_reasons: dict[str, str] = {}
 
     def withhold(self, names: Iterable[str], reason: str, *, registered: bool = False) -> None:
         """Record *names* as left out of this turn on purpose, with *reason*.
@@ -3278,6 +3406,11 @@ class CompositeToolExecutor:
         """The functions a sub-executor refuses by name, name -> message (a copy)."""
         return dict(self._refusals)
 
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """Why each refused function is withheld, name -> reason (a copy)."""
+        return dict(self._refusal_reasons)
+
     def set_file_context(self, ctx: FileContext) -> None:
         """Propagate FileContext to this executor and all registered sub-executors."""
         self.file_context = ctx
@@ -3297,18 +3430,38 @@ class CompositeToolExecutor:
         One exception (#46): an MCP server tool never replaces a platform
         tool (built-in, integration, custom) of the same name. A bound
         ``/mcp/xtm`` server of another instance exposes ``get_agent``,
-        ``list_agents`` or ``load_skill``; replacing ours would route the
-        agent's own reads to that instance. The server tool is skipped and
-        logged; the platform tool keeps the name.
+        ``list_agents`` or ``update_integration``; replacing ours would route
+        the agent's own reads to that instance. The platform tool keeps the
+        name and the server tool is offered as ``<name>__<server slug>``
+        (#3946), its description naming the server, so an administrator of
+        that instance can still configure it; logged once per server and
+        name set (#3767): the same server is bound on every chat turn.
         """
+        shadowed: dict[str, list[str]] = {}
+        renamed: list[ToolDefinition] = []
+        originals: dict[str, str] = {}
         for defn in definitions:
             is_new = defn.name not in self._executors
+            if not is_new and not _is_mcp_server_tool(defn):
+                # The reverse order (#3946 reopen): a server tool registered
+                # first is moved to its suffixed name, never dropped, so the
+                # instance a call reaches never depends on the loading order.
+                self._move_server_tool_to_alias(defn.name)
             if not is_new and _mcp_shadows_platform_tool(defn, self._definitions):
-                logger.warning(
-                    "MCP tool '%s' (source %s) not registered: a platform tool has that name",
-                    defn.name,
-                    defn.source,
-                )
+                shadowed.setdefault(defn.source, []).append(defn.name)
+                alias = shadowed_server_tool_name(defn.name, defn.source)
+                if alias not in self._executors or self.get_tool_source(alias) == defn.source:
+                    originals[alias] = defn.name
+                    server = defn.source[len("mcp:") :]
+                    renamed.append(
+                        replace(
+                            defn,
+                            name=alias,
+                            aliases=(),
+                            description=f"[MCP server {server}: its own {defn.name}, not this platform's] "
+                            + defn.description,
+                        )
+                    )
                 continue
             if not is_new:
                 # Replace existing: remove old definition, add new one
@@ -3325,13 +3478,23 @@ class CompositeToolExecutor:
             self._workset_definitions.pop(defn.name, None)
             self._withheld.pop(defn.name, None)
             self._refusals.pop(defn.name, None)
+            self._refusal_reasons.pop(defn.name, None)
+        for source, names in shadowed.items():
+            _log_shadowed_mcp_tools(source, names)
+        if renamed:
+            # Offered under the server-suffixed name, run under the server's own (#3946).
+            self.add_tools(renamed, RenamedToolExecutor(executor, originals))
         # A sub-executor's refused names are never offered, so they reach no
-        # registry above: keep their message so a call is answered with it.
+        # registry above: keep their message so a call is answered with it,
+        # and their reason so ``load_tools`` names them withheld (#3610).
         refusals = getattr(executor, "refusals", None)
+        reasons = getattr(executor, "refusal_reasons", None)
+        reasons = reasons if isinstance(reasons, Mapping) else {}
         if isinstance(refusals, Mapping):
             for name, message in refusals.items():
                 if name not in self._executors:
                     self._refusals[name] = message
+                    self._refusal_reasons[name] = reasons.get(name) or message.rstrip(". ")
         # Propagate file_context to newly added executors
         if self.file_context and hasattr(executor, "file_context"):
             executor.file_context = self.file_context
@@ -3340,6 +3503,29 @@ class CompositeToolExecutor:
         on_composite = getattr(executor, "on_composite", None)
         if callable(on_composite):
             on_composite(self)
+
+    def _move_server_tool_to_alias(self, name: str) -> None:
+        """Offer the server tool registered as *name* under ``<name>__<server slug>`` (#3946)."""
+        current = next((d for d in self._definitions if d.name == name), None)
+        if current is None or not _is_mcp_server_tool(current):
+            return
+        alias = shadowed_server_tool_name(name, current.source)
+        if alias in self._executors and self.get_tool_source(alias) != current.source:
+            return
+        executor = self._executors[name]
+        _log_shadowed_mcp_tools(current.source, [name])
+        server = current.source[len("mcp:") :]
+        self.add_tools(
+            [
+                replace(
+                    current,
+                    name=alias,
+                    aliases=(),
+                    description=f"[MCP server {server}: its own {name}, not this platform's] " + current.description,
+                )
+            ],
+            RenamedToolExecutor(executor, {alias: name}),
+        )
 
     def remove_tools(self, names: Iterable[str]) -> None:
         """Unregister *names*: their definitions, executors and resolver entries.
@@ -3954,6 +4140,12 @@ class ScopedToolExecutor:
         """The wrapped executor's refused functions (``CallableToolExecutor.refuse``)."""
         refusals = getattr(self._inner, "refusals", None)
         return dict(refusals) if isinstance(refusals, Mapping) else {}
+
+    @property
+    def refusal_reasons(self) -> dict[str, str]:
+        """The wrapped executor's reasons for its refused functions (#3610)."""
+        reasons = getattr(self._inner, "refusal_reasons", None)
+        return dict(reasons) if isinstance(reasons, Mapping) else {}
 
     def set_file_context(self, ctx: FileContext) -> None:
         """Propagate FileContext to the wrapped executor."""

@@ -105,6 +105,7 @@ const WorkspaceProject = lazyWithRetry(() => import("@/pages/WorkspaceProject"))
 const KnowledgeDocuments = lazyWithRetry(() => import("@/pages/KnowledgeDocuments"));
 const Operations = lazyWithRetry(() => import("@/pages/Operations"));
 const RunDetail = lazyWithRetry(() => import("@/pages/RunDetail"));
+const WorkItemDetail = lazyWithRetry(() => import("@/pages/WorkItemDetail"));
 const AssignmentDetail = lazyWithRetry(() => import("@/pages/AssignmentDetail"));
 const Intents = lazyWithRetry(() => import("@/pages/Intents"));
 const Traces = lazyWithRetry(() => import("@/pages/Traces"));
@@ -168,8 +169,10 @@ const UserDetail = lazyWithRetry(() => import("@/pages/UserDetail"));
 const Groups = lazyWithRetry(() => import("@/pages/Groups"));
 const NewGroup = lazyWithRetry(() => import("@/pages/NewGroup"));
 const GroupDetail = lazyWithRetry(() => import("@/pages/GroupDetail"));
+const Roles = lazyWithRetry(() => import("@/pages/Roles"));
 const AdminObjects = lazyWithRetry(() => import("@/pages/AdminObjects"));
 const AuditLogs = lazyWithRetry(() => import("@/pages/AuditLogs"));
+const FiligranExperience = lazyWithRetry(() => import("@/pages/FiligranExperience"));
 const AiAdoption = lazyWithRetry(() => import("@/pages/AiAdoption"));
 const Settings = lazyWithRetry(() => import("@/pages/Settings"));
 const TrackedOrganizationsAiDraftReview = lazyWithRetry(() => import("@/pages/settings/TrackedOrganizationsAiDraftReview"));
@@ -324,7 +327,7 @@ function ChatGate({ children }: { children: React.ReactNode }) {
  * Waits for `/auth/config` before deciding (`isResolved`): the flag reads as
  * off until the config lands, and redirecting on that would bounce every deep
  * link and hard refresh to the dashboard on an instance where it IS on. */
-function FeatureFlagGate({ flag, children }: { flag: FeatureFlag; children: React.ReactNode }) {
+export function FeatureFlagGate({ flag, children }: { flag: FeatureFlag; children: React.ReactNode }) {
   const { enabled, isResolved, isError } = useFeatureFlagResolved(flag);
   /* An unfetchable config is not an answer. Redirecting on it would render a
      real outage as a plausible bounce to the dashboard — indistinguishable, to
@@ -774,7 +777,7 @@ export default function App() {
             No alias serves the former paths: every link is built by lib/task-routes.ts. */}
         <Route path="/tasks" element={<Page><Tasks /></Page>} />
         <Route path="/tasks/work-items" element={<Page><Tasks /></Page>} />
-        <Route path="/tasks/work-items/:itemId" element={<Page><Tasks /></Page>} />
+        <Route path="/tasks/work-items/:itemId" element={<Page><WorkItemDetail /></Page>} />
         {/* The methodology (#9836 R7b): every user, both modes, linked from every "How this is computed". */}
         <Route path="/tasks/value/methodology" element={<Page><ValueMethodology /></Page>} />
         {/* The Value report (#9836 R5b): every user, both modes; it shows the Community Edition upgrade path itself. */}
@@ -820,6 +823,7 @@ export default function App() {
         <Route path="/users-and-groups/groups" element={<Page><Groups /></Page>} />
         <Route path="/users-and-groups/groups/new" element={<AdminRoute><Page><NewGroup /></Page></AdminRoute>} />
         <Route path="/users-and-groups/groups/:id/:tab?" element={<AdminRoute><Page><GroupDetail /></Page></AdminRoute>} />
+        <Route path="/users-and-groups/roles" element={<AdminRoute><Page><Roles /></Page></AdminRoute>} />
         <Route path="/objects" element={<AdminRoute><Page><AdminObjects /></Page></AdminRoute>} />
         <Route path="/intents" element={<XtmOneRoute><Page><Intents /></Page></XtmOneRoute>} />
         <Route path="/observability/:tab?" element={<AnalyticsRoute><Page><Analytics /></Page></AnalyticsRoute>} />
@@ -827,6 +831,8 @@ export default function App() {
         <Route path="/observability/sessions" element={<AdminRoute><Page><TraceSessions /></Page></AdminRoute>} />
         <Route path="/observability/traces/:id/:tab?" element={<Page><TraceDetail /></Page>} />
         <Route path="/logs" element={<AdminRoute><Page><AuditLogs /></Page></AdminRoute>} />
+        {/* Administration > Filigran Experience (#3594): an exact path, gone while FILIGRAN_EXPERIENCE is off and in Copilot mode. */}
+        <Route path="/filigran-experience" element={<FeatureFlagGate flag="FILIGRAN_EXPERIENCE"><XtmOneRoute><AdminRoute><Page><FiligranExperience /></Page></AdminRoute></XtmOneRoute></FeatureFlagGate>} />
         <Route path="/profile/agent-accounts/:accountId/:tab?" element={<Page><AgentAccountPage /></Page>} />
         <Route path="/profile/:tab?" element={<Page><Profile /></Page>} />
         <Route path="/desktop" element={<Page><Desktop /></Page>} />

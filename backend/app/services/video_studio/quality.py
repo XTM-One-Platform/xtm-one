@@ -108,6 +108,7 @@ and a recording slowed under 0.7x to last as long as its narration
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -230,7 +231,8 @@ QUALITY_CHECK_CACHE_TTL_SECS = 900
 #: application's warning or error notice, ``app_notice``, blocking, issue #3390. 75: a recording scene showing a
 #: content its video forbids (``quality.forbid``), ``forbidden_content``, blocking, issue #3390. 76: a recording
 #: scene's narration cues laying a silence inside a sentence, ``mid_sentence_pause``, blocking, issue #3503.
-QUALITY_REPORT_VERSION = 76
+#: 77: a held picture dimming under a fading highlight read as one picture, not a ``double_image`` (issue #3533, H4).
+QUALITY_REPORT_VERSION = 77
 #: Findings shown to the agent per check - the worst first; the rest are counted.
 MAX_REPORTED_FINDINGS = 8
 #: A scene's text scaled below this to fit is dense, below the second
@@ -1172,12 +1174,47 @@ def _footage_known(scene, facts: ContentFacts) -> bool:
     return shot is not None and shot.status not in _SHOT_GONE and shot.status not in _SHOT_MAKING
 
 
+def _overrun_where(scene: Any, planned: dict[str, Any], facts: ContentFacts) -> str:
+    """Where a recording's narration outlasts its footage, for a retake scripted step by step (issue #3533, H7):
+    the first narration cue still said once the footage's last frame holds, by how many seconds the voice runs past
+    it, and the last step the take shows; empty when the scene is not said in placed cues."""
+    cued = list(facts.cued.get(scene.id or "") or ())
+    if not cued or not planned.get("time_map"):
+        return ""
+    # The footage's last frame starts holding there, seconds of the video (the flat end of its time map).
+    footage_end = float(planned.get("start") or 0.0) + float(planned["time_map"][-1][0]) - held_seconds(planned)
+    over = [cue for cue in cued if float(cue.end) - float(cue.tail or 0.0) > footage_end + 0.05]
+    if not over:
+        return ""
+    first = over[0]
+    # The seconds the named cue itself runs past the footage, not the latest overrunning cue's.
+    past = float(first.end) - float(first.tail or 0.0) - footage_end
+    text = str(first.text or "")
+    said = text if len(text) <= 60 else text[:57] + "..."
+    tied = f", tied to step {first.step}" if first.step is not None else ""
+    windows = sorted(facts.steps.get(scene.id or "") or (), key=lambda window: (window.start, window.step))
+    if windows:
+        last = windows[-1]
+        named = f' ("{last.label}")' if last.label else ""
+        after = f"its last step, step {last.step}{named}"
+        fix = f"record a step after step {last.step} for the rest of it to show, or end that cue sooner"
+    else:
+        after = "its last step"
+        fix = "record a step after its last one for the rest of it to show, or end that cue sooner"
+    return (
+        f'. Where: narration cue {first.index + 1} ("{said}"{tied}) is still said {past:.1f} s after the footage '
+        f"ends on {after}: {fix}"
+    )
+
+
 def _held_frame(scene, planned: dict, facts: ContentFacts, held: float) -> str | None:
-    """The ``held_frame`` words for *scene*, or ``None`` while its footage's length is only estimated."""
+    """The ``held_frame`` words for *scene*, or ``None`` while its footage's length is only estimated. A recording
+    said in narration cues also gets where its narration overruns (:func:`_overrun_where`)."""
     slower = _speed_fix(scene, planned, facts)
     if scene.type == "recording":
         if scene.take_id not in facts.ready_takes:
             return None
+        where = _overrun_where(scene, planned, facts)
         if scene.fit == "auto":
             # The save slowed it as far as a fit plays it: what is left is the footage's or the narration's.
             from app.services.video_studio.recording_fit import SLOWEST_FIT_SPEED
@@ -1187,17 +1224,17 @@ def _held_frame(scene, planned: dict, facts: ContentFacts, held: float) -> str |
                     f"its recording ends about {held:.1f} s before its narration does (its narration is longer, as "
                     "spoken, than when the video was saved): the video's next save slows it to fit (fit: auto), or "
                     "record more of the flow, or shorten the narration"
-                )
+                ) + where
             return (
                 f"its recording ends about {held:.1f} s before its narration does, even with its pauses played slower "
                 f"and at speed {scene.speed:g} (fit: auto slows it to {SLOWEST_FIT_SPEED:g} at most): its last frame "
                 "holds, drifting in - record more of the flow, or shorten the narration"
-            )
+            ) + where
         return (
             f"its recording ends about {held:.1f} s before its narration does, even with its pauses played slower: "
             "its last frame holds, drifting in - record more of the flow, slow it "
             f"({slower or 'speed'}), or shorten the narration"
-        )
+        ) + where
     # An upload is probed at render: its length is not known here.
     shot = facts.shots.get(scene.clip_id or "") if scene.type == "clip" else None
     if shot is None or shot.status in _SHOT_GONE or shot.status in _SHOT_MAKING:
@@ -1433,6 +1470,7 @@ def _loading_overlap(scene, take) -> tuple[float, list, float] | None:
         idle_threshold=idle.threshold,
         idle_speed=idle.speed,
         events=take.events,
+        keep_tail=float(getattr(scene, "keep_tail_seconds", None) or 0.0),
     )
     # Spans merged first, so two logs of one stretch (the click to its settle, the wait's own) count once.
     merged: list[list[float]] = []
@@ -2817,10 +2855,11 @@ async def check_content(
         async with async_session() as db:
             project = await db.get(VideoProject, project_id)
             user = await db.get(User, user_id)
+            # An early exit judged nothing: said as not judged, never read as clean content (#3540 review).
             if project is None or user is None:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video is no longer there",))
             if expected_revision is not None and project.revision != expected_revision:
-                return ContentReport([])
+                return ContentReport([], (f"{CONTENT_NOT_JUDGED}: the video changed while it was checked",))
             applied = await (
                 projects.effective_spec(db, project, user)
                 if authored is None
@@ -3224,8 +3263,84 @@ def _findings_text(report: QualityReport) -> str:
         lines.append(f"- {_where(finding)} ({finding.severity}): {finding.message}")
     hidden = len(report.findings) - MAX_REPORTED_FINDINGS
     if hidden > 0:
-        lines.append(f"- ...and {hidden} more; fix the above, save, and the next check lists the rest.")
+        lines.append(
+            f"- ...and {hidden} more; get_video(fields=['findings']) lists every one without saving, or fix the "
+            "above, save, and the next check lists the rest."
+        )
     return "\n".join(lines)
+
+
+def finding_id(finding: QualityFinding, occurrence: int = 0) -> str:
+    """A short, stable id of *finding*: the same finding on the same scene reads the same id from check to check.
+
+    *occurrence* tells identical findings of one report apart (two equal overlays too short to read on one scene):
+    the first keeps the plain id, the n-th repeat (in report order, which is deterministic) hashes its index too."""
+    parts: list[object] = [finding.kind, finding.scene_id, finding.severity, finding.label, finding.message]
+    if occurrence:
+        parts.append(occurrence)
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:10]
+
+
+def _moment(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _finding_at(finding: QualityFinding) -> float | None:
+    """The moment *finding* measured, wherever its producer stored it: ``at``, ``at_seconds`` or ``start``, the
+    ``from`` of a still stretch (``dead_air``), the first start of its ``spans`` (``scene_loading_span``) or of its
+    ``transitions`` (``synthesised_transition``, each ``{t: [start, end]}``). None when it measured no moment
+    (issue #3533, H6: a finding stating a moment in its message lists it as ``at N.Ns``)."""
+    data = finding.data if isinstance(finding.data, dict) else {}
+    for key in ("at", "at_seconds", "start", "from"):
+        if (value := _moment(data.get(key))) is not None:
+            return value
+    spans = data.get("spans")
+    if (
+        isinstance(spans, list)
+        and spans
+        and isinstance(spans[0], list | tuple)
+        and spans[0]
+        and (value := _moment(spans[0][0])) is not None
+    ):
+        return value
+    transitions = data.get("transitions")
+    if isinstance(transitions, list) and transitions and isinstance(transitions[0], dict):
+        span = transitions[0].get("t")
+        if isinstance(span, list | tuple) and span and (value := _moment(span[0])) is not None:
+            return value
+    return None
+
+
+def format_findings_listing(report: QualityReport) -> str:
+    """Every current finding of *report*, none left out, for ``get_video(fields=['findings'])``: read only, nothing
+    saved and nothing dismissed. One line each: its id, the scene (index and id), its kind, its severity, the moment
+    it is at when the check measured one, and what is wrong with what to change (issue #3533, H6)."""
+    if report.skipped == "disabled":
+        return "Quality findings: the quality check is switched off on this deployment."
+    head = "Quality findings"
+    if report.skipped:
+        head += f" (the layout was not measured: {report.skipped})"
+    not_judged = "".join(f"\nNot judged (no finding read): {item}" for item in report.unchecked)
+    if not report.findings:
+        if report.skipped:
+            if any(item.startswith(CONTENT_NOT_JUDGED) for item in report.unchecked):
+                # Neither the layout nor the content checks were judged (#3540 review): never read as clean.
+                return f"Quality findings: none read, the quality check was skipped: {report.skipped}.{not_judged}"
+            # The content checks ran; only the layout was not measured. A partial or ambient unchecked line (insert
+            # legibility, frames not all read) is listed under it, never read as the whole content unjudged (#3540).
+            return f"{head}: none in the content checks.{not_judged}"
+        return f"{head}: none.{not_judged}"
+    lines = [f"{head}: {len(report.findings)}, worst first (read only: nothing saved, nothing dismissed):"]
+    seen: dict[str, int] = {}
+    for finding in report.findings:
+        at = _finding_at(finding)
+        when = f" at {at:.1f}s" if at is not None else ""
+        base = finding_id(finding)
+        occurrence = seen.get(base, 0)
+        seen[base] = occurrence + 1
+        fid = finding_id(finding, occurrence)
+        lines.append(f"- [{fid}] {_where(finding)}, {finding.kind} ({finding.severity}){when}: {finding.message}")
+    return "\n".join(lines) + not_judged
 
 
 __all__ = [
@@ -3242,7 +3357,9 @@ __all__ = [
     "content_findings",
     "document_findings",
     "estimated_narrations",
+    "finding_id",
     "findings_from_audit",
+    "format_findings_listing",
     "format_quality_report",
     "measure_document",
     "quality_check_enabled",

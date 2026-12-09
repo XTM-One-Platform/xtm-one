@@ -66,6 +66,11 @@ SLOW_WPM, FAST_WPM = 110.0, 180.0
 #: take's lead-in and tail weigh as much as its words, and no speed keeps its subtitles readable over the length that
 #: pace asks (``quality.CAPTION_PACE_MIN_WORDS``, the save's subtitle check, agrees). Its row still says its pace.
 PACE_MIN_WORDS = 6
+#: At speed 1.0 or under, the voice reads at its own rate: a fast pace is judged only on a cue (or a narration said
+#: whole) of this many voiced seconds or more, never on short cues summed together. A short clause read at the
+#: engine's natural rate is not a finding (#3533, H8): its words a minute swing with a second of voice, and the only
+#: fix the check could name, slowing the voice, is not one. Over speed 1.0 each cue is judged as before.
+PACE_FAST_MIN_SECONDS = 8.0
 #: Words a minute of a narration at speed 1.0: what the pace is read against.
 REFERENCE_WPM = 150.0
 #: A true peak above this, in dBTP, clips on some players (the master aims at ``encoder.MASTER_TRUE_PEAK``).
@@ -291,6 +296,41 @@ class MixReport:
         return out
 
 
+def _pace_problems(
+    pace: ScenePace, scene_id: str, span: tuple[float, float], offset: float
+) -> list[MixProblem]:
+    """The pace findings of one narration, judged cue by cue (a scene said in cues) or whole: slow from
+    :data:`PACE_MIN_WORDS` words on; fast over speed 1.0 on any cue, and at speed 1.0 or under only on a cue (or a
+    narration said whole) of :data:`PACE_FAST_MIN_SECONDS` voiced seconds or more, the voice's own rate on a short cue
+    being no finding (#3533, H8)."""
+    whole = (None, pace.words, pace.seconds, pace.wpm, pace.voiced or span)
+    # A scene said in cues is judged cue by cue: the scene's own figure would mix them.
+    judged = [(cue.number, cue.words, cue.seconds, cue.wpm, cue.voiced) for cue in pace.cues] or [whole]
+    candidates: list[tuple[bool, tuple]] = [
+        (True, item) for item in judged if item[3] is not None and item[3] < SLOW_WPM and item[1] >= PACE_MIN_WORDS
+    ]
+    # Over speed 1.0 every cue counts; at speed 1.0 or under only a cue (or a narration said whole) long enough for
+    # its words a minute to mean something: short cues are never summed into a fast finding none of them makes.
+    floor = 0.0 if pace.speed > 1.0 + 1e-3 else PACE_FAST_MIN_SECONDS
+    candidates += [(False, item) for item in judged if item[3] is not None and item[3] > FAST_WPM and item[2] >= floor]
+    out: list[MixProblem] = []
+    for slow, (number, words, seconds, wpm, voiced) in sorted(candidates, key=lambda c: c[1][4][0]):
+        said = "the narration" if number is None else f"cue {number} of the narration"
+        fix = _pace_fix(slow, "the narration" if number is None else "the cue", pace.speed)
+        out.append(
+            MixProblem(
+                "pace_slow" if slow else "pace_fast",
+                max(voiced[0], offset) - offset,
+                None,
+                scene_id,
+                f"{said} is read at {wpm:.0f} words a minute ({words} words in "
+                f"{seconds:.1f} s at speed {pace.speed:g}), "
+                f"{'under' if slow else 'over'} {SLOW_WPM if slow else FAST_WPM:.0f}: {fix}",
+            )
+        )
+    return out
+
+
 def _silent_runs(blocks: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
     """``(from, to)`` of every stretch where nothing is heard: a run of momentary blocks under :data:`SILENT_LUFS`."""
     runs: list[list[float]] = []
@@ -364,28 +404,7 @@ def analyse(
                     {"cue": cue.number, "words": cue.words, "voiced_seconds": cue.seconds, "wpm": cue.wpm}
                     for cue in pace.cues
                 ]
-            # A scene said in cues is judged cue by cue: the scene's own figure would mix them.
-            judged = [(cue.number, cue.words, cue.seconds, cue.wpm, cue.voiced) for cue in pace.cues] or [
-                (None, pace.words, pace.seconds, pace.wpm, pace.voiced or (start, end))
-            ]
-            for number, words, seconds, wpm, voiced in judged:
-                if wpm is None or not ((wpm < SLOW_WPM and words >= PACE_MIN_WORDS) or wpm > FAST_WPM):
-                    continue
-                slow = wpm < SLOW_WPM
-                at = max(voiced[0], offset) - offset
-                said = "the narration" if number is None else f"cue {number} of the narration"
-                fix = _pace_fix(slow, "the narration" if number is None else "the cue", pace.speed)
-                problems.append(
-                    MixProblem(
-                        "pace_slow" if slow else "pace_fast",
-                        at,
-                        None,
-                        scene_id,
-                        f"{said} is read at {wpm:.0f} words a minute ({words} words in "
-                        f"{seconds:.1f} s at speed {pace.speed:g}), "
-                        f"{'under' if slow else 'over'} {SLOW_WPM if slow else FAST_WPM:.0f}: {fix}",
-                    )
-                )
+            problems.extend(_pace_problems(pace, scene_id, (start, end), offset))
         if scene_id in narrated:
             for s, e in silent:
                 gap_a, gap_b = max(s, a), min(e, b)

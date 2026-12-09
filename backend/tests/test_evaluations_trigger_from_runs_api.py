@@ -209,6 +209,7 @@ async def test_trigger_from_runs_success_with_variation(monkeypatch, evaluations
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([baseline]),  # baseline runs lookup
             _CountResult(5),  # dataset entries count
             _ScalarOneResult(None),  # reuse=off param upsert lookup
@@ -332,6 +333,7 @@ async def test_trigger_from_runs_mixed_selection_creates_run_for_every_baseline(
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([changed_baseline, unchanged_baseline]),
             _CountResult(7),
         ]
@@ -476,6 +478,7 @@ async def test_trigger_from_runs_total_entries_derived_per_baseline_pin(
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([baseline_a, baseline_b]),
             _CountResult(9),  # live entry count -- must NOT end up on either run
             _ScalarOneResult(None),  # reuse=off param upsert (run 1)
@@ -558,6 +561,7 @@ async def test_trigger_from_runs_returns_404_for_unknown_baseline(monkeypatch, e
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([]),  # no baselines found
         ]
     )
@@ -657,6 +661,7 @@ async def test_trigger_from_runs_accepts_uppercase_uuids(monkeypatch, evaluation
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([baseline]),
             _CountResult(5),
             _ScalarOneResult(None),  # reuse=off param upsert lookup
@@ -768,6 +773,7 @@ async def test_trigger_from_runs_dedupes_case_only_duplicates(monkeypatch, evalu
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([baseline]),
             _CountResult(3),
             _ScalarOneResult(None),  # reuse=off param upsert lookup
@@ -873,6 +879,7 @@ async def test_trigger_from_runs_response_skips_per_run_snapshot_resolution(
     fake_db = _FakeDb(
         execute_results=[
             _ScalarsResult([]),  # dataset family gate: none missing
+            _ScalarsResult([]),  # datasets for training only: none linked
             _ScalarsResult([baseline]),
             _CountResult(5),
             _ScalarOneResult(None),  # reuse=off param upsert lookup

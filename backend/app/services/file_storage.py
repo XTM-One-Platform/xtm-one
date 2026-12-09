@@ -37,7 +37,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import urllib3
 from minio import Minio
@@ -242,7 +242,16 @@ class FileStorageService:
         # ``read`` is a per-read (between-bytes) timeout, so
         # steady large transfers are unaffected; only a stalled peer trips it.
         timeout = urllib3.Timeout(connect=settings.s3_connect_timeout, read=settings.s3_read_timeout)
-        pool_kwargs: dict = {"num_pools": 4, "maxsize": 25, "timeout": timeout}
+        # One connection per thread of the default executor the SDK runs on (``asyncio.to_thread``): a pool
+        # smaller than the threads reading at once discards a connection after every read ("Connection pool is
+        # full") and opens a new TLS session for the next one.
+        from app.core.executor import resolve_default_thread_pool_size
+
+        pool_kwargs: dict[str, Any] = {
+            "num_pools": 4,
+            "maxsize": resolve_default_thread_pool_size(),
+            "timeout": timeout,
+        }
         if settings.s3_use_ssl and not settings.s3_reject_unauthorized:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
             pool_kwargs["cert_reqs"] = "CERT_NONE"
@@ -385,8 +394,11 @@ class FileStorageService:
 
     _DOWNLOAD_CHUNK = 64 * 1024  # 64 KiB
 
-    async def download(self, object_name: str) -> bytes:
+    async def download(self, object_name: str, *, missing_ok: bool = False) -> bytes:
         """Download file bytes from S3.
+
+        *missing_ok* says a missing object is the caller's normal case (a cache
+        miss): still :class:`FileNotFoundInStorageError`, logged at debug.
 
         Reads in chunks to avoid holding the entire response buffer in the
         MinIO urllib3 pool while also building the result.
@@ -420,7 +432,8 @@ class FileStorageService:
                 # (deleted/expired/never-persisted). Log at warning — not
                 # error — to avoid alerting noise, and raise a decoupled
                 # domain exception so callers don't depend on MinIO codes.
-                logger.warning(
+                logger.log(
+                    logging.DEBUG if missing_ok else logging.WARNING,
                     "S3 object no longer available: %s (code=%s)",
                     object_name,
                     exc.code,

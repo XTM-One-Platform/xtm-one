@@ -860,12 +860,13 @@ export function PrioritizationFunnelWithCases({
  * The two gates of the loop as numbers (#874, "10 flagged, 3 real"): signals
  * in, confirmed by reconcile, in scope, cases. Read from the counts by state of
  * `GET /ctem-signals` (the recent read, refreshed by `ctem_signal_update`), so it
- * moves live. A signal still waiting for reconcile counts in "in" only.
+ * moves live. A signal still waiting for reconcile counts in "in" only. "cases" are the signals
+ * of an open case; those of a closed case passed both gates and count in "in scope" (#4241).
  */
 export function signalGateCounts(counts: CtemSignalList["counts"]) {
   const c = (state: keyof CtemSignalList["counts"]) => counts[state] ?? 0;
   const cases = c("case_opened");
-  const inScope = cases + c("confirmed");
+  const inScope = cases + c("case_closed") + c("confirmed");
   const confirmed = inScope + c("watchlist");
   const total = confirmed + c("new") + c("to_validate") + c("discarded");
   return { total, confirmed, inScope, cases, watchlist: c("watchlist") };
@@ -882,7 +883,8 @@ function SignalGateCounts() {
     <p className="content-compact text-default-secondary tabular-nums" data-testid="ctem-funnel-gate-counts">
       {/* UX r1 B1 on #875: the card already counts open cases; this line names its
           scope (signals) so its "opened a case" never reads as a second case total. */}
-      {t_i18n("Signals: {total} in, {confirmed} confirmed, {inScope} in scope, {cases} opened a case, {watchlist} on the watchlist", gate)}
+      {/* #4241 (UX r1 A1 on #4262): {cases} counts the signals of an open case only. */}
+      {t_i18n("Signals: {total} in, {confirmed} confirmed, {inScope} in scope, {cases} in an open case, {watchlist} on the watchlist", gate)}
       {/* #874 S2: the watchlist is a filter of the signals list (`/ctem/signals?state=watchlist`). */}
       {gate.watchlist > 0 && (
         <>

@@ -64,6 +64,7 @@ the connectivity test.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -105,7 +106,8 @@ _AUTH_ERROR = (
     "'Custom Integration (GraphQL API)'), and that the service account's API "
     "scopes cover this operation (read:issues, read:vulnerabilities, "
     "read:resources, read:cloud_accounts, read:projects, "
-    "read:security_frameworks, update:issues)."
+    "read:security_frameworks, read:automation_rules, update:issues, "
+    "update:automation_rules)."
 )
 
 _SEVERITIES: frozenset[str] = frozenset(
@@ -389,10 +391,57 @@ query CopilotSecurityFrameworks(
 }
 """
 
+# ``override`` sets a field to the value given, null included: the only way to
+# clear a due date (``patch`` ignores a null).
 _UPDATE_ISSUE_MUTATION = """
-mutation CopilotUpdateIssue($issueId: ID!, $patch: UpdateIssuePatch!) {
-  updateIssue(input: { id: $issueId, patch: $patch }) {
+mutation CopilotUpdateIssue(
+  $issueId: ID!
+  $patch: UpdateIssuePatch
+  $override: UpdateIssuePatch
+) {
+  updateIssue(input: { id: $issueId, patch: $patch, override: $override }) {
     issue { id status dueAt resolutionReason updatedAt }
+  }
+}
+"""
+
+_AUTOMATION_RULES_QUERY = """
+query CopilotAutomationRules($first: Int, $after: String) {
+  automationRules(first: $first, after: $after) {
+    nodes {
+      id
+      name
+      description
+      enabled
+      triggerSource
+      triggerType
+      project { id name }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+_AUTOMATION_RULE_QUERY = """
+query CopilotAutomationRule($id: ID!) {
+  automationRule(id: $id) {
+    id
+    name
+    description
+    enabled
+    triggerSource
+    triggerType
+    filters
+    createdAt
+    project { id name }
+  }
+}
+"""
+
+_UPDATE_AUTOMATION_RULE_MUTATION = """
+mutation CopilotUpdateAutomationRule($input: UpdateAutomationRuleInput!) {
+  updateAutomationRule(input: $input) {
+    automationRule { id name enabled }
   }
 }
 """
@@ -404,6 +453,128 @@ mutation CopilotCreateIssueNote($input: CreateIssueNoteInput!) {
   }
 }
 """
+
+_CONFIG_FINDINGS_QUERY = """
+query CopilotConfigurationFindings(
+  $first: Int
+  $after: String
+  $filterBy: ConfigurationFindingFilters
+) {
+  configurationFindings(first: $first, after: $after, filterBy: $filterBy) {
+    nodes {
+      id
+      severity
+      result
+      status
+      firstSeenAt
+      updatedAt
+      remediation
+      rule { id name remediationInstructions }
+      resource {
+        id
+        name
+        type
+        nativeType
+        region
+        providerId
+        subscription { id name externalId cloudProvider }
+        projects { id name }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+# The secret value is never selected: only the finding's identity, type,
+# location and the resource it sits on, so no secret ever reaches a context.
+_EXPOSED_KEY_FINDINGS_QUERY = """
+query CopilotSecretInstances(
+  $first: Int
+  $after: String
+  $filterBy: SecretInstanceFilters
+) {
+  secretInstances(first: $first, after: $after, filterBy: $filterBy) {
+    nodes {
+      id
+      name
+      type
+      status
+      severity
+      path
+      firstSeenAt
+      lastSeenAt
+      resource { id name type cloudPlatform region subscriptionExternalId }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""
+
+_ISSUE_EVIDENCE_REF_QUERY = """
+query CopilotIssueEvidenceRef($id: ID!) {
+  issue(id: $id) { id type evidenceQuery }
+}
+"""
+
+_ENTITY_FRAGMENT = """
+fragment CopilotPathEntity on GraphEntity { id name type properties }
+"""
+
+_ISSUE_EVIDENCE_QUERY = (
+    """
+query CopilotIssueEvidence($query: GraphEntityQueryInput, $projectId: String!) {
+  graphSearch(query: $query, projectId: $projectId, first: 5, quick: true) {
+    nodes { entities { ...CopilotPathEntity } }
+  }
+}
+"""
+    + _ENTITY_FRAGMENT
+)
+
+_RESOURCE_EXPOSURE_QUERY = (
+    """
+query CopilotResourceExposure($query: GraphEntityQueryInput, $projectId: String!) {
+  graphSearch(query: $query, projectId: $projectId, first: 1, quick: true) {
+    nodes {
+      entities {
+        ...CopilotPathEntity
+        publicExposures(first: 10) { nodes { ...CopilotExposure } }
+        otherSubscriptionExposures(first: 10) { nodes { ...CopilotExposure } }
+        otherVnetExposures(first: 10) { nodes { ...CopilotExposure } }
+      }
+    }
+  }
+}
+fragment CopilotExposure on NetworkExposure {
+  id
+  portRange
+  sourceIpRange
+  destinationIpRange
+  path { ...CopilotPathEntity }
+  applicationEndpoints { ...CopilotPathEntity }
+}
+"""
+    + _ENTITY_FRAGMENT
+)
+
+_RESOURCE_TECHNOLOGIES_QUERY = """
+query CopilotResourceTechnologies($query: GraphEntityQueryInput, $projectId: String!) {
+  graphSearch(query: $query, projectId: $projectId, first: 1, quick: true) {
+    nodes {
+      entities {
+        id
+        name
+        type
+        technologies { id name categories { name } }
+      }
+    }
+  }
+}
+"""
+
+_CONFIG_RESULTS: frozenset[str] = frozenset({"PASS", "FAIL", "ERROR", "NOT_ASSESSED"})
+_FINDING_STATUSES: frozenset[str] = frozenset({"OPEN", "IN_PROGRESS", "RESOLVED", "REJECTED"})
 
 
 # ---------------------------------------------------------------------------
@@ -1047,10 +1218,13 @@ def build_tools(
         due_at: str = "",
         resolution_reason: str = "",
         resolution_note: str = "",
+        clear_due_date: bool = False,
     ) -> str:
         """Update a Wiz Issue's status, due date, or resolution."""
         if not issue_id:
             return "Error: issue_id is required."
+        if clear_due_date and due_at:
+            return "Error: give due_at or clear_due_date, not both."
         patch: dict[str, Any] = {}
         if status:
             new_status = status.upper().replace("-", "_").replace(" ", "_")
@@ -1081,14 +1255,19 @@ def build_tools(
                 patch["resolutionNote"] = resolution_note
         if due_at:
             patch["dueAt"] = due_at
-        if not patch:
+        if not patch and not clear_due_date:
             return (
                 "Error: provide at least one field to update (status, due_at, "
-                "resolution_reason, resolution_note)."
+                "clear_due_date, resolution_reason, resolution_note)."
             )
+        variables: dict[str, Any] = {"issueId": issue_id}
+        if patch:
+            variables["patch"] = patch
+        if clear_due_date:
+            variables["override"] = {"dueAt": None}
         data, err = await _gql(
             _UPDATE_ISSUE_MUTATION,
-            {"issueId": issue_id, "patch": patch},
+            variables,
             f"update issue {issue_id}",
         )
         if err:
@@ -1452,6 +1631,303 @@ def build_tools(
         return out
 
     # =====================================================================
+    # 5. FINDINGS BEYOND ISSUES (read)
+    # =====================================================================
+
+    async def list_wiz_configuration_findings(
+        severity: str = "",
+        status: str = "OPEN",
+        result: str = "FAIL",
+        first_seen_after: str = "",
+        limit: int = 25,
+        after: str = "",
+    ) -> str:
+        """List cloud and Kubernetes configuration findings (CSPM / KSPM)."""
+        filter_by: dict[str, Any] = {}
+        for raw, allowed, param, key in (
+            (severity, _SEVERITIES, "severity", "severity"),
+            (status, _FINDING_STATUSES, "status", "status"),
+            (result, _CONFIG_RESULTS, "result", "result"),
+        ):
+            if raw:
+                values, err = _upper_enum(raw, allowed, param)
+                if err:
+                    return err
+                filter_by[key] = values
+        if first_seen_after:
+            filter_by["firstSeenAt"] = {"after": first_seen_after}
+        variables: dict[str, Any] = {
+            "first": _clamp(limit, 25),
+            "filterBy": filter_by,
+        }
+        if after:
+            variables["after"] = after
+        data, err = await _gql(_CONFIG_FINDINGS_QUERY, variables, "list configuration findings")
+        if err:
+            return err
+        conn = data.get("configurationFindings") or {}
+        nodes = conn.get("nodes") or []
+
+        def _fmt(finding: dict) -> str:
+            rule = finding.get("rule") or {}
+            resource = finding.get("resource") or {}
+            sub = resource.get("subscription") or {}
+            return (
+                f"  {_sev(finding.get('severity'))} {rule.get('name', '?')} "
+                f"[{finding.get('severity', '?')}] "
+                f"({finding.get('status', '?')}, {finding.get('result', '?')}, "
+                f"finding {finding.get('id', '?')})\n"
+                f"    Resource: {resource.get('name', 'N/A')} "
+                f"[{resource.get('type', '?')}] on "
+                f"{sub.get('cloudProvider', 'N/A')} "
+                f"({sub.get('externalId', 'N/A')}, "
+                f"{resource.get('region') or 'no region'}, "
+                f"provider id {resource.get('providerId') or 'N/A'})\n"
+                f"    First seen: {_dt(finding.get('firstSeenAt'))} | "
+                f"Remediation: "
+                f"{_trunc(finding.get('remediation') or rule.get('remediationInstructions'), 200) or 'N/A'}"
+            )
+
+        out = format_entity_list(nodes, _fmt, noun="configuration finding")
+        page = conn.get("pageInfo") or {}
+        if page.get("hasNextPage"):
+            out += format_pagination_hint(page.get("endCursor"), "after")
+        return out
+
+    async def list_wiz_secret_findings(
+        severity: str = "",
+        status: str = "OPEN",
+        limit: int = 25,
+        after: str = "",
+    ) -> str:
+        """List exposed secrets found on workloads; the value is never read."""
+        filter_by: dict[str, Any] = {}
+        if severity:
+            values, err = _upper_enum(severity, _SEVERITIES, "severity")
+            if err:
+                return err
+            filter_by["severity"] = {"equals": values}
+        if status:
+            values, err = _upper_enum(status, _FINDING_STATUSES, "status")
+            if err:
+                return err
+            filter_by["status"] = {"equals": values}
+        variables: dict[str, Any] = {
+            "first": _clamp(limit, 25),
+            "filterBy": filter_by,
+        }
+        if after:
+            variables["after"] = after
+        data, err = await _gql(_EXPOSED_KEY_FINDINGS_QUERY, variables, "list secret findings")
+        if err:
+            return err
+        conn = data.get("secretInstances") or {}
+        nodes = conn.get("nodes") or []
+
+        def _fmt(finding: dict) -> str:
+            resource = finding.get("resource") or {}
+            return (
+                f"  {_sev(finding.get('severity'))} {finding.get('name', '?')} "
+                f"[{finding.get('type', '?')}] "
+                f"({finding.get('status', '?')}, finding {finding.get('id', '?')})\n"
+                f"    Location: {finding.get('path') or 'N/A'} on "
+                f"{resource.get('name', 'N/A')} [{resource.get('type', '?')}] "
+                f"({resource.get('cloudPlatform', 'N/A')}, "
+                f"{resource.get('subscriptionExternalId', 'N/A')})\n"
+                f"    First seen: {_dt(finding.get('firstSeenAt'))} | "
+                f"Last seen: {_dt(finding.get('lastSeenAt'))}"
+            )
+
+        out = format_entity_list(nodes, _fmt, noun="secret finding")
+        page = conn.get("pageInfo") or {}
+        if page.get("hasNextPage"):
+            out += format_pagination_hint(page.get("endCursor"), "after")
+        return out
+
+    # =====================================================================
+    # 6. GRAPH CONTEXT (read)
+    # =====================================================================
+
+    def _resource_query(resource_id: str) -> dict[str, Any]:
+        return {
+            "type": ["CLOUD_RESOURCE"],
+            "where": {"providerUniqueId": {"EQUALS": resource_id}},
+        }
+
+    def _first_entity(data: dict) -> dict | None:
+        nodes = (data.get("graphSearch") or {}).get("nodes") or []
+        for node in nodes:
+            entities = (node or {}).get("entities") or []
+            for entity in entities:
+                if isinstance(entity, dict):
+                    return entity
+        return None
+
+    async def get_wiz_issue_evidence(issue_id: str) -> str:
+        """Return the Security Graph path behind an issue (toxic combination)."""
+        if not issue_id:
+            return "Error: issue_id is required."
+        data, err = await _gql(_ISSUE_EVIDENCE_REF_QUERY, {"id": issue_id}, "read issue evidence query")
+        if err:
+            return err
+        issue = data.get("issue")
+        if not isinstance(issue, dict):
+            return f"Issue not found: {issue_id}"
+        if issue.get("type") == "THREAT_DETECTION":
+            return (
+                f"Issue {issue_id} is a threat detection: it has no graph "
+                "evidence path. Use get_wiz_issue for its detail."
+            )
+        evidence_query = issue.get("evidenceQuery")
+        if not evidence_query:
+            return f"No graph evidence for issue {issue_id}."
+        data, err = await _gql(
+            _ISSUE_EVIDENCE_QUERY,
+            {"query": evidence_query, "projectId": "*"},
+            "read issue evidence",
+        )
+        if err:
+            return err
+        nodes = (data.get("graphSearch") or {}).get("nodes") or []
+        entities = [e for node in nodes for e in ((node or {}).get("entities") or []) if isinstance(e, dict)]
+        if not entities:
+            return f"No graph evidence for issue {issue_id}."
+        lines = [f"Graph evidence of issue {issue_id} ({len(entities)} entities):"]
+        lines += [_entity_line(e) for e in entities]
+        return "\n".join(lines)
+
+    async def get_wiz_resource_exposure(resource_id: str) -> str:
+        """Return the network exposure paths of a cloud resource."""
+        if not resource_id:
+            return "Error: resource_id is required (the cloud provider unique ID)."
+        data, err = await _gql(
+            _RESOURCE_EXPOSURE_QUERY,
+            {"query": _resource_query(resource_id), "projectId": "*"},
+            "read resource exposure",
+        )
+        if err:
+            return err
+        entity = _first_entity(data)
+        if entity is None:
+            return f"Resource not found in Wiz: {resource_id}"
+        sections = (
+            ("publicExposures", "Internet"),
+            ("otherSubscriptionExposures", "Other cloud accounts"),
+            ("otherVnetExposures", "Other networks"),
+        )
+        lines = [
+            f"Exposure of {entity.get('name', resource_id)} [{entity.get('type', '?')}] (id {entity.get('id', '?')}):"
+        ]
+        total = 0
+        for key, label in sections:
+            exposures = [x for x in ((entity.get(key) or {}).get("nodes") or []) if isinstance(x, dict)]
+            total += len(exposures)
+            lines.append(f"  {label}: {len(exposures)} path(s)")
+            for exposure in exposures:
+                path = " -> ".join(str(p.get("name", "?")) for p in (exposure.get("path") or []) if isinstance(p, dict))
+                lines.append(
+                    f"    ports {exposure.get('portRange') or 'any'} from "
+                    f"{exposure.get('sourceIpRange') or 'any'} to "
+                    f"{exposure.get('destinationIpRange') or 'any'}" + (f"\n      path: {path}" if path else "")
+                )
+        if total == 0:
+            lines.append("  No network exposure path found.")
+        return "\n".join(lines)
+
+    async def list_wiz_resource_technologies(resource_id: str) -> str:
+        """List the technologies Wiz detected on a cloud resource."""
+        if not resource_id:
+            return "Error: resource_id is required (the cloud provider unique ID)."
+        data, err = await _gql(
+            _RESOURCE_TECHNOLOGIES_QUERY,
+            {"query": _resource_query(resource_id), "projectId": "*"},
+            "read resource technologies",
+        )
+        if err:
+            return err
+        entity = _first_entity(data)
+        if entity is None:
+            return f"Resource not found in Wiz: {resource_id}"
+        techs = [t for t in (entity.get("technologies") or []) if isinstance(t, dict)]
+        lines = [f"Technologies on {entity.get('name', resource_id)} [{entity.get('type', '?')}]: {len(techs)}"]
+        for tech in techs:
+            cats = ", ".join(
+                str(c.get("name")) for c in (tech.get("categories") or []) if isinstance(c, dict) and c.get("name")
+            )
+            lines.append(f"  {tech.get('name', '?')} (id {tech.get('id', '?')})" + (f" - {cats}" if cats else ""))
+        return "\n".join(lines)
+
+    # =====================================================================
+    # 7. AUTOMATION RULES (read, and the enable switch as a write)
+    # =====================================================================
+
+    async def list_wiz_automation_rules(limit: int = 50, after: str = "") -> str:
+        """List the tenant's Automation Rules with their trigger and state."""
+        variables: dict[str, Any] = {"first": _clamp(limit, 50)}
+        if after:
+            variables["after"] = after
+        data, err = await _gql(_AUTOMATION_RULES_QUERY, variables, "list automation rules")
+        if err:
+            return err
+        conn = data.get("automationRules") or {}
+        nodes = conn.get("nodes") or []
+
+        def _fmt(rule: dict[str, Any]) -> str:
+            triggers = ", ".join(str(t) for t in (rule.get("triggerType") or []))
+            project = (rule.get("project") or {}).get("name") or "all projects"
+            state = "enabled" if rule.get("enabled") else "disabled"
+            return (
+                f"  {rule.get('name', 'Unnamed')} (id {rule.get('id', '?')}) [{state}]\n"
+                f"    On {rule.get('triggerSource') or '?'}: {triggers or '?'} | Scope: {project}"
+            )
+
+        out = format_entity_list(nodes, _fmt, noun="automation rule")
+        page = conn.get("pageInfo") or {}
+        if page.get("hasNextPage"):
+            out += format_pagination_hint(page.get("endCursor"), "after")
+        return out
+
+    async def get_wiz_automation_rule(rule_id: str = "") -> str:
+        """Read one Automation Rule with its filters."""
+        if not rule_id:
+            return "Error: rule_id is required."
+        data, err = await _gql(_AUTOMATION_RULE_QUERY, {"id": rule_id}, f"read automation rule {rule_id}")
+        if err:
+            return err
+        rule = data.get("automationRule")
+        if not isinstance(rule, dict) or not rule:
+            return f"Automation rule not found: {rule_id}"
+        filters = rule.get("filters")
+        filters_text = json.dumps(filters, sort_keys=True) if filters not in (None, "") else "none"
+        project = (rule.get("project") or {}).get("name") or "all projects"
+        return "\n".join(
+            [
+                f"Automation rule {rule.get('name', 'Unnamed')} (id {rule.get('id', rule_id)})",
+                f"  State: {'enabled' if rule.get('enabled') else 'disabled'} | Scope: {project}",
+                f"  Trigger: {rule.get('triggerSource') or '?'} on "
+                + (", ".join(str(t) for t in (rule.get("triggerType") or [])) or "?"),
+                f"  Created: {_dt(rule.get('createdAt'))}",
+                f"  Filters: {_trunc(filters_text, 1500)}",
+            ]
+            + ([f"  {_trunc(rule.get('description'), 300)}"] if rule.get("description") else [])
+        )
+
+    async def set_wiz_automation_rule_enabled(rule_id: str = "", enabled: bool | None = None) -> str:
+        """Turn one Automation Rule on or off."""
+        if not rule_id or enabled is None:
+            return "Error: both rule_id and enabled are required."
+        data, err = await _gql(
+            _UPDATE_AUTOMATION_RULE_MUTATION,
+            {"input": {"id": rule_id, "patch": {"enabled": bool(enabled)}}},
+            f"update automation rule {rule_id}",
+        )
+        if err:
+            return err
+        rule = (data.get("updateAutomationRule") or {}).get("automationRule") or {}
+        state = "enabled" if rule.get("enabled", enabled) else "disabled"
+        return f"Automation rule {rule.get('name') or rule_id} (id {rule.get('id', rule_id)}) is now {state}."
+
+    # =====================================================================
     # REGISTER ALL TOOLS
     # =====================================================================
 
@@ -1467,6 +1943,14 @@ def build_tools(
     executor.register("list_wiz_cloud_accounts", list_wiz_cloud_accounts)
     executor.register("list_wiz_projects", list_wiz_projects)
     executor.register("list_wiz_security_frameworks", list_wiz_security_frameworks)
+    executor.register("list_wiz_configuration_findings", list_wiz_configuration_findings)
+    executor.register("list_wiz_secret_findings", list_wiz_secret_findings)
+    executor.register("get_wiz_issue_evidence", get_wiz_issue_evidence)
+    executor.register("get_wiz_resource_exposure", get_wiz_resource_exposure)
+    executor.register("list_wiz_resource_technologies", list_wiz_resource_technologies)
+    executor.register("list_wiz_automation_rules", list_wiz_automation_rules)
+    executor.register("get_wiz_automation_rule", get_wiz_automation_rule)
+    executor.register("set_wiz_automation_rule_enabled", set_wiz_automation_rule_enabled)
 
     return [
         # -- 0. Issues (read) ----------------------------------------------
@@ -1619,6 +2103,10 @@ def build_tools(
                     "resolution_note": {
                         "type": "string",
                         "description": "Free-text note explaining the status change",
+                    },
+                    "clear_due_date": {
+                        "type": "boolean",
+                        "description": "true removes the issue's due date (not with due_at)",
                     },
                 },
                 "required": ["issue_id"],
@@ -1857,5 +2345,177 @@ def build_tools(
             },
             source=_SOURCE,
             priority=0,
+        ),
+        # -- 5. Findings beyond issues (read) --------------------------------
+        ToolDefinition(
+            name="list_wiz_configuration_findings",
+            description=(
+                "List Wiz cloud and Kubernetes configuration findings "
+                "(posture rule results per resource). Filter by severity, "
+                "status (default OPEN), result (default FAIL) and first seen "
+                "date. Returns the rule, the resource with its cloud, account, "
+                "region and provider ID, and the remediation."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "severity": {
+                        "type": "string",
+                        "description": "Comma-separated severities (CRITICAL, HIGH, MEDIUM, LOW)",
+                    },
+                    "status": {
+                        "type": "string",
+                        "default": "OPEN",
+                        "description": "Comma-separated statuses (OPEN, IN_PROGRESS, RESOLVED, REJECTED)",
+                    },
+                    "result": {
+                        "type": "string",
+                        "default": "FAIL",
+                        "description": "Comma-separated results (PASS, FAIL, ERROR, NOT_ASSESSED)",
+                    },
+                    "first_seen_after": {
+                        "type": "string",
+                        "description": "ISO 8601 lower bound on first detection",
+                    },
+                    "limit": {"type": "integer", "default": 25},
+                    "after": {
+                        "type": "string",
+                        "description": "Pagination cursor from a previous call",
+                    },
+                },
+                "required": [],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="list_wiz_secret_findings",
+            description=(
+                "List secrets Wiz found exposed on workloads (keys, tokens, "
+                "passwords in files): type, file path, resource, status and "
+                "dates. The secret value is never read or returned."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "severity": {
+                        "type": "string",
+                        "description": "Comma-separated severities (CRITICAL, HIGH, MEDIUM, LOW)",
+                    },
+                    "status": {
+                        "type": "string",
+                        "default": "OPEN",
+                        "description": "Comma-separated statuses (OPEN, IN_PROGRESS, RESOLVED, REJECTED)",
+                    },
+                    "limit": {"type": "integer", "default": 25},
+                    "after": {
+                        "type": "string",
+                        "description": "Pagination cursor from a previous call",
+                    },
+                },
+                "required": [],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        # -- 6. Graph context (read) -----------------------------------------
+        ToolDefinition(
+            name="get_wiz_issue_evidence",
+            description=(
+                "Get the Security Graph evidence behind a Wiz Issue: the "
+                "entities of its toxic combination (for example internet "
+                "exposure, vulnerable workload, admin identity, sensitive "
+                "data). Threat detection issues have no graph path."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"issue_id": {"type": "string"}},
+                "required": ["issue_id"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="get_wiz_resource_exposure",
+            description=(
+                "Get the network exposure of a cloud resource from Wiz: paths "
+                "from the internet, from other cloud accounts and from other "
+                "networks, with ports, source and destination ranges."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "resource_id": {
+                        "type": "string",
+                        "description": "Cloud provider unique ID (AWS ARN, Azure resource ID, GCP self link)",
+                    },
+                },
+                "required": ["resource_id"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="list_wiz_resource_technologies",
+            description=(
+                "List the technologies Wiz detected on a cloud resource "
+                "(operating system, runtimes, servers, databases, libraries) "
+                "with their categories."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "resource_id": {
+                        "type": "string",
+                        "description": "Cloud provider unique ID (AWS ARN, Azure resource ID, GCP self link)",
+                    },
+                },
+                "required": ["resource_id"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        # -- 7. Automation rules ------------------------------------------
+        ToolDefinition(
+            name="list_wiz_automation_rules",
+            description=(
+                "List the Wiz Automation Rules (what each fires on, its project "
+                "scope, enabled or not), e.g. the rule that posts to the XTM One "
+                "webhook."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "description": "Max rules (1-100, default 50)"},
+                    "after": {"type": "string", "description": "Pagination cursor"},
+                },
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="get_wiz_automation_rule",
+            description="Read one Wiz Automation Rule with its trigger, filters and project scope.",
+            input_schema={
+                "type": "object",
+                "properties": {"rule_id": {"type": "string"}},
+                "required": ["rule_id"],
+            },
+            source=_SOURCE,
+            priority=0,
+        ),
+        ToolDefinition(
+            name="set_wiz_automation_rule_enabled",
+            description="Turn a Wiz Automation Rule on or off (needs update:automation_rules).",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "rule_id": {"type": "string"},
+                    "enabled": {"type": "boolean"},
+                },
+                "required": ["rule_id", "enabled"],
+            },
+            source=_SOURCE,
+            priority=1,
         ),
     ]

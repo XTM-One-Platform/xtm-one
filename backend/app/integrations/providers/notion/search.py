@@ -103,6 +103,10 @@ def register(ctx: NotionContext, executor) -> list[ToolDefinition]:
                 len(trimmed),
                 query,
             )
+            # A search hit is live proof the object exists and is shared:
+            # withdraw any cached not-found verdict on it before the previews
+            # and the caller's next direct read.
+            await ctx.note_resources_listed(r["id"] for r in trimmed if r.get("id"))
 
             # ── Phase 3: Parallel content previews ─────────────────────
             page_ids = [

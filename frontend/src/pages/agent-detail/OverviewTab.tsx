@@ -251,7 +251,16 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
     return kind ? providerDisplayName(kind, null, llmProviders) : null;
   }, [agent.llm_model, agent.llm_provider_id, availableModels, llmProviders]);
   // Resolve handover agents
-  const handoverAgents = useMemo(() => allAgents?.filter((a) => agent.handover_agent_ids?.includes(a.id)) || [], [allAgents, agent.handover_agent_ids]);
+  // A deprecated target the viewer's library lacks (one they may not open)
+  // keeps its row from `deprecated_handovers`, named only when they may open it.
+  const handoverAgents = useMemo(() => {
+    const listed = allAgents?.filter((a) => agent.handover_agent_ids?.includes(a.id)) ?? [];
+    const known = new Set(listed.map((a) => a.id));
+    const unlisted = (agent.deprecated_handovers ?? [])
+      .filter((d) => !known.has(d.id) && agent.handover_agent_ids?.includes(d.id))
+      .map((d) => ({ id: d.id, name: d.name, icon: undefined, slug: undefined }));
+    return [...listed, ...unlisted];
+  }, [allAgents, agent.handover_agent_ids, agent.deprecated_handovers]);
 
   return (
     <div className="space-y-6">
@@ -689,14 +698,19 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
           <CardContent className="flex-1 px-4 pb-4 pt-0">
             {handoverAgents.length > 0 ? (
               <div className="space-y-2">
-                {[...handoverAgents].sort((a, b) => a.name.localeCompare(b.name)).map((ha) => {
-                  const HaIcon = ICON_MAP[ha.icon] ?? Bot;
+                {[...handoverAgents].sort((a, b) => (a.name === null ? 1 : 0) - (b.name === null ? 1 : 0) || (a.name ?? "").localeCompare(b.name ?? "")).map((ha) => {
+                  const HaIcon = (ha.icon && ICON_MAP[ha.icon]) || Bot;
                   const hCfg = handoverTypeConfig(shownHandoverType(agent.handover_types, ha.id, HANDOVER_TYPES));
+                  const opens = ha.name !== null;
                   return (
-                    <div key={ha.id} className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2.5 cursor-pointer hover:bg-elevation-highlight transition-colors" onClick={() => navigate(`/agents/${ha.id}`)}>
+                    <div
+                      key={ha.id}
+                      className={cn("flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2.5", opens && "cursor-pointer hover:bg-elevation-highlight transition-colors")}
+                      onClick={opens ? () => navigate(`/agents/${ha.id}`) : undefined}
+                    >
                       <HaIcon className="h-5 w-5 text-accent shrink-0" />
                       <div className="min-w-0 flex-1">
-                        <p className="content-base font-medium truncate">{ha.name}</p>
+                        <p className={cn("content-base truncate", opens ? "font-medium" : "text-default-secondary")}>{ha.name ?? t_i18n("An agent you cannot open")}</p>
                         {ha.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                       </div>
                       {agent.deprecated_handover_agent_ids?.includes(ha.id) && (

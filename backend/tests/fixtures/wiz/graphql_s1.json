@@ -1,0 +1,130 @@
+{
+  "configuration_findings": {
+    "data": {
+      "configurationFindings": {
+        "nodes": [
+          {
+            "id": "cf-1",
+            "severity": "HIGH",
+            "result": "FAIL",
+            "status": "OPEN",
+            "firstSeenAt": "2026-11-30T08:12:00Z",
+            "updatedAt": "2026-12-04T10:00:00Z",
+            "remediation": "Block public access on the bucket.",
+            "rule": {"id": "rule-1", "name": "S3 bucket allows public read", "remediationInstructions": null},
+            "resource": {
+              "id": "res-1",
+              "name": "logs-bucket",
+              "type": "BUCKET",
+              "nativeType": "s3#Bucket",
+              "region": "eu-west-1",
+              "providerId": "arn:aws:s3:::logs-bucket",
+              "subscription": {"id": "sub-1", "name": "prod", "externalId": "123456789012", "cloudProvider": "AWS"},
+              "projects": [{"id": "p1", "name": "Payments"}]
+            }
+          }
+        ],
+        "pageInfo": {"hasNextPage": true, "endCursor": "cur-2"}
+      }
+    }
+  },
+  "secret_findings": {
+    "data": {
+      "secretInstances": {
+        "nodes": [
+          {
+            "id": "sf-1",
+            "name": "AWS access key",
+            "type": "CLOUD_KEY",
+            "status": "OPEN",
+            "severity": "CRITICAL",
+            "path": "/home/app/.aws/credentials",
+            "firstSeenAt": "2026-12-01T09:00:00Z",
+            "lastSeenAt": "2026-12-05T09:00:00Z",
+            "resource": {"id": "res-2", "name": "vm-api-1", "type": "VIRTUAL_MACHINE", "cloudPlatform": "AWS", "region": "eu-west-1", "subscriptionExternalId": "123456789012"}
+          }
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+      }
+    }
+  },
+  "issue_evidence_ref": {
+    "data": {"issue": {"id": "iss-1", "type": "TOXIC_COMBINATION", "evidenceQuery": {"type": ["VIRTUAL_MACHINE"], "where": {"id": {"EQUALS": ["res-2"]}}}}}
+  },
+  "issue_evidence_ref_threat": {
+    "data": {"issue": {"id": "iss-2", "type": "THREAT_DETECTION", "evidenceQuery": null}}
+  },
+  "issue_evidence": {
+    "data": {
+      "graphSearch": {
+        "nodes": [
+          {
+            "entities": [
+              {"id": "res-2", "name": "vm-api-1", "type": "VIRTUAL_MACHINE", "properties": {"cloudPlatform": "AWS", "region": "eu-west-1"}},
+              {"id": "ep-1", "name": "Internet", "type": "ENDPOINT", "properties": {}},
+              {"id": "cve-1", "name": "CVE-2021-44228", "type": "VULNERABILITY", "properties": {}}
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "resource_exposure": {
+    "data": {
+      "graphSearch": {
+        "nodes": [
+          {
+            "entities": [
+              {
+                "id": "res-2",
+                "name": "vm-api-1",
+                "type": "VIRTUAL_MACHINE",
+                "properties": {},
+                "publicExposures": {
+                  "nodes": [
+                    {
+                      "id": "ne-1",
+                      "portRange": "443",
+                      "sourceIpRange": "0.0.0.0/0",
+                      "destinationIpRange": "10.0.1.12",
+                      "path": [
+                        {"id": "x1", "name": "Internet", "type": "ENDPOINT", "properties": {}},
+                        {"id": "x2", "name": "alb-public", "type": "LOAD_BALANCER", "properties": {}},
+                        {"id": "res-2", "name": "vm-api-1", "type": "VIRTUAL_MACHINE", "properties": {}}
+                      ],
+                      "applicationEndpoints": []
+                    }
+                  ]
+                },
+                "otherSubscriptionExposures": {"nodes": []},
+                "otherVnetExposures": {"nodes": []}
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "resource_technologies": {
+    "data": {
+      "graphSearch": {
+        "nodes": [
+          {
+            "entities": [
+              {
+                "id": "res-2",
+                "name": "vm-api-1",
+                "type": "VIRTUAL_MACHINE",
+                "technologies": [
+                  {"id": "t-1", "name": "Ubuntu", "categories": [{"name": "Operating System"}]},
+                  {"id": "t-2", "name": "Nginx", "categories": [{"name": "Web Server"}]}
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "graph_empty": {"data": {"graphSearch": {"nodes": []}}}
+}

@@ -109,7 +109,8 @@ from app.services.budget_policy import (
 from app.services.budget_policy import (
     parse_overrides as parse_budget_overrides,
 )
-from app.services.flow_access import available_node_kinds, catalog_sources
+from app.services.capabilities import require_capability
+from app.services.flow_access import available_node_kinds, catalog_sources, unavailable_node_kinds
 from app.services.flow_catalog import (
     EDGE_KINDS,
     categories,
@@ -554,6 +555,7 @@ async def get_node_catalog(
     return FlowNodeCatalogResponse(
         categories=categories(),
         node_kinds=available_node_kinds(),
+        unavailable_node_kinds=unavailable_node_kinds(),
         edge_kinds=list(EDGE_KINDS),
         sources=await catalog_sources(db, user),
         limits={"max_nodes": MAX_NODES, "max_edges": MAX_EDGES},
@@ -897,7 +899,12 @@ async def list_flows(
     ]
 
 
-@router.post("", response_model=FlowResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("automations.create"))],
+    response_model=FlowResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_flow(
     body: FlowCreate,
     request: Request,
@@ -1179,6 +1186,7 @@ async def delete_flow(
 
 @router.post(
     "/{flow_id}/duplicate",
+    dependencies=[Depends(require_capability("automations.create"))],
     response_model=FlowResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -1598,7 +1606,10 @@ async def export_flow_json(
 
 
 @router.post(
-    "/import", response_model=FlowImportResponse, status_code=status.HTTP_201_CREATED
+    "/import",
+    dependencies=[Depends(require_capability("automations.create"))],
+    response_model=FlowImportResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def import_flow(
     body: FlowImportRequest,

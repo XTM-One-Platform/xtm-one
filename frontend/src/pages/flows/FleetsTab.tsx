@@ -99,7 +99,7 @@ import { useAssignments } from "@/hooks/api/useAssignmentApi";
 import { isFleetsUnavailable, useFleets, type Fleet } from "@/hooks/api/useFleetApi";
 import { useAiActionDisabled, useAiDisabledReason } from "@/hooks/useAiDisabled";
 import { useRoiSummary } from "@/hooks/api/useRoiReportApi";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, useCapability } from "@/hooks/useAuth";
 import { useEnterpriseLockedReason } from "@/hooks/useEnterpriseUpsell";
 import { ROI_COLUMN_HEADERS, summarySortValue } from "@/lib/roi-summary";
 import { useEntityFilter } from "@/hooks/useEntityFilter";
@@ -167,6 +167,8 @@ function CreateFleetActions({ onNew, onImport, centered = false }: { onNew: () =
   // Why the button is disabled is written under it, not only in a tooltip a
   // keyboard or a screen reader never reaches.
   const promptReason = fleetPromptReason(t_i18n, { aiOff, aiReason, none: creators.none });
+  // A person whose roles lack fleets.create sees no way to create one (#4093): the server refuses it anyway.
+  const mayCreate = useCapability("fleets.create");
 
   const startPrompt = () => {
     // The setup interview starts on arrival (#11250): nothing left to fill in.
@@ -176,6 +178,8 @@ function CreateFleetActions({ onNew, onImport, centered = false }: { onNew: () =
     });
     navigate("/chat");
   };
+
+  if (!mayCreate) return null;
 
   return (
     <div className={centered ? "flex flex-col items-center gap-1.5" : "flex flex-col items-end gap-1.5"}>

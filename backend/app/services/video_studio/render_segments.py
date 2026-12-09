@@ -58,6 +58,7 @@ import json
 import logging
 import re
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -453,6 +454,14 @@ async def keep_encoded(render_id: str, workdir: Path) -> bool:
             stored_record.unlink()
 
 
+async def encoded_kept(render_id: str) -> bool:
+    """Whether the store holds the record of a silent video an attempt of *render_id* encoded (:func:`keep_encoded`):
+    its frames are all drawn, and a relaunch takes them back (:func:`restore_encoded`) instead of drawing again (#3856).
+    ``False`` when none is stored or it cannot be read."""
+    record = await _read_json(encoded_of(render_id, "encoded.json"))
+    return bool(record and record.get("digest") and record.get("video"))
+
+
 async def restore_encoded(render_id: str, digest: str, workdir: Path) -> bool:
     """Download the silent video an attempt of the render encoded from the drawing *digest* (:func:`keep_encoded`)
     into *workdir* when it lacks one: a deploy replaced the worker and its disk past the encode. The files its insert
@@ -467,6 +476,15 @@ async def restore_encoded(render_id: str, digest: str, workdir: Path) -> bool:
         return False
     record = await _read_json(encoded_of(render_id, ENCODED_FILE))
     name = str((record or {}).get("video") or "")
+    if record and record.get("digest") != digest:
+        # Encoded by an attempt that planned another drawing: its frames are drawn again, so say it (#3452).
+        logger.warning(
+            "Video render %s: its encoded video was not taken back: encoded from drawing %s, this attempt plans %s",
+            render_id,
+            str(record.get("digest"))[:16],
+            digest[:16],
+            extra={"render_id": render_id, "stored_digest": str(record.get("digest"))[:64], "digest": digest[:64]},
+        )
     if not record or record.get("digest") != digest or not name or PurePosixPath(name).name != name:
         return False
     files = {found for file in record.pop("files", None) or [] if (found := _relative_file(root, str(file)))}
@@ -529,19 +547,120 @@ async def keep(render_id: str, digest: str, segment: Path) -> None:
             await file_storage.upload_path(str(drawn), prefix + drawn.name, "application/json")
         await file_storage.upload_path(str(segment), prefix + segment.name, "video/mp4")
     except Exception as exc:
-        logger.info("Video render %s: segment %s not kept in the store: %s", render_id, segment.name, format_exception_message(exc))
+        # A warning: a segment not stored is drawn again by the next worker, the loss #3452 measures.
+        logger.warning(
+            "Video render %s: segment %s not kept in the store: %s",
+            render_id,
+            segment.name,
+            format_exception_message(exc),
+            extra={"render_id": render_id, "segment": segment.name},
+        )
+
+
+#: How long a stopping worker spends storing the segments its render process closed but did not store before it hands
+#: the render over (:func:`keep_unstored`): inside ``render_process.DRAIN_MARGIN_SECONDS``, after the process's own
+#: close (``render_process.HANDOVER_CLOSE_SECONDS``).
+KEEP_UNSTORED_SECONDS = 10.0
+
+
+async def keep_unstored(render_id: str, workdir: Path, *, timeout: float = KEEP_UNSTORED_SECONDS) -> int | None:
+    """Store each whole segment of *workdir* the store lacks under its drawing digest, oldest first, and say how many
+    frames the store holds for the next worker: what a hand-over reports as kept (#3452). ``None`` when *workdir*
+    holds no segments directory (nothing drawn yet, or a video encoded and stored whole).
+
+    A render process handed over closes its open segments and stores them before it exits, but a process killed at
+    the end of its close leaves the last ones on this disk only, which the next worker never sees: 1,200 frames drawn
+    again on 3 Dec 2026 (28,640 kept here, 27,440 in the store). The stopping worker stores them, within *timeout*;
+    a segment it could not store is said as a warning and not counted.
+    """
+    from app.services.file_storage import file_storage
+    from app.services.video_studio.compositor import closed_segments
+
+    found = await asyncio.to_thread(closed_segments, workdir)
+    if not found:
+        return None
+    # What the store is seen to hold, by digest: only these frames are said kept, whatever the deadline cut.
+    held: dict[str, int] = {}
+    missing: list[tuple[str, int, Path]] = []
+
+    async def repair() -> None:
+        for digest, segments in found:
+            prefix = prefix_of(render_id, digest)
+            try:
+                names = set(await file_storage.list_object_names(prefix))
+            except Exception as exc:  # unread: every segment is stored again, the store keeps one copy
+                logger.warning(
+                    "Video render %s: its stored segments not read: %s", render_id, format_exception_message(exc)
+                )
+                names = set()
+            for (first, end), path in sorted(segments.items()):
+                if prefix + path.name in names:
+                    held[digest] = held.get(digest, 0) + end - first
+                else:
+                    missing.append((digest, end - first, path))
+        # With its audits and its record, as the process would have (:func:`keep`, which says a failure).
+        for digest, _count, path in missing:
+            await keep(render_id, digest, path)
+        # Counted from the store again: what the next worker finds, never what this one hoped to store.
+        for digest in {digest for digest, _count, _path in missing}:
+            try:
+                names = set(await file_storage.list_object_names(prefix_of(render_id, digest)))
+            except Exception as exc:  # unread: nothing more counted, the next worker says what it found
+                logger.warning(
+                    "Video render %s: its stored segments not read again: %s", render_id, format_exception_message(exc)
+                )
+                continue
+            held[digest] = held.get(digest, 0) + sum(
+                count
+                for of, count, path in missing
+                if of == digest and prefix_of(render_id, digest) + path.name in names
+            )
+
+    # One deadline over the listings and the uploads: the worker's hand-back budget counts it
+    # (``VideoStudioRenderAdapter.stop_hand_back_seconds``), so no worker resumes the render before it ends.
+    task = asyncio.ensure_future(repair())
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout)
+    except TimeoutError:
+        task.cancel()
+        logger.warning(
+            "Video render %s: its segments not all checked and stored within %.0f s of its hand-over",
+            render_id,
+            timeout,
+            extra={"render_id": render_id, "segments_unstored": len(missing)},
+        )
+    kept = sum(held.values())
+    if missing:
+        logger.warning(
+            "Video render %s: %d segments its process closed but had not stored: %d frames held in the store at its hand-over",
+            render_id,
+            len(missing),
+            kept,
+            extra={"render_id": render_id, "segments_unstored": len(missing), "frames_stored_at_hand_over": kept},
+        )
+    return kept
+
+
+#: How many stored files a relaunch downloads at once (:func:`restore`): one after the other, a render at 90% (some 90
+#: segments, their audits and evidence frames) spent the restore and the plan in the 175 s from its resume to its
+#: drawing on 3 Dec 2026 (#3452).
+RESTORE_CONCURRENCY = 8
+#: A restore longer than this says so as a warning, its segments and seconds: the share of a relaunch's pickup it took.
+RESTORE_SLOW_SECONDS = 15.0
 
 
 async def restore(render_id: str, digest: str, directory: Path) -> int:
     """Download into *directory* what is stored beside the render for *digest* that it lacks; how many segments.
 
     A segment comes back with its audits and their evidence frames, where the
-    compositor reads them (``compositor.segment_audits``).
+    compositor reads them (``compositor.segment_audits``). The files download
+    :data:`RESTORE_CONCURRENCY` at a time, each written whole before it is named.
     """
     from app.services.file_storage import file_storage
 
+    began = time.monotonic()
     prefix = prefix_of(render_id, digest)
-    restored = 0
+    wanted: list[tuple[PurePosixPath, str, Path]] = []
     for name in await file_storage.list_object_names(prefix):
         relative = PurePosixPath(name[len(prefix) :])
         if not relative.parts or ".." in relative.parts:
@@ -549,18 +668,35 @@ async def restore(render_id: str, digest: str, directory: Path) -> int:
         target = directory.joinpath(*relative.parts)
         if target.is_file() and target.stat().st_size > 0:
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        part = target.with_name(f"{target.name}.restore.part")
-        try:
-            await file_storage.download_to_path(name, str(part), missing_ok=True)
-            part.replace(target)
-            if target.suffix == ".mp4":
-                restored += 1
-        except Exception as exc:  # a segment not read is drawn again
-            logger.info("Video render %s: %s not restored: %s", render_id, relative, format_exception_message(exc))
-        finally:
-            with contextlib.suppress(OSError):
-                part.unlink()
+        wanted.append((relative, name, target))
+    gate = asyncio.Semaphore(RESTORE_CONCURRENCY)
+
+    async def one(relative: PurePosixPath, name: str, target: Path) -> bool:
+        async with gate:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            part = target.with_name(f"{target.name}.restore.part")
+            try:
+                await file_storage.download_to_path(name, str(part), missing_ok=True)
+                part.replace(target)
+                return target.suffix == ".mp4"
+            except Exception as exc:  # a segment not read is drawn again
+                logger.info("Video render %s: %s not restored: %s", render_id, relative, format_exception_message(exc))
+                return False
+            finally:
+                with contextlib.suppress(OSError):
+                    part.unlink()
+
+    restored = sum(await asyncio.gather(*(one(*entry) for entry in wanted)))
+    took = time.monotonic() - began
+    if took > RESTORE_SLOW_SECONDS:
+        logger.warning(
+            "Video render %s: %d segments restored from the store in %.0f s (%d files)",
+            render_id,
+            restored,
+            took,
+            len(wanted),
+            extra={"render_id": render_id, "segments_restored": restored, "restore_seconds": round(took, 1)},
+        )
     return restored
 
 

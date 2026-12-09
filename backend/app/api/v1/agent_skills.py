@@ -112,6 +112,7 @@ from app.models.skill_version import SkillVersion
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.builtin_tools.skills import is_licence_file
+from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.integration_credentials import (
     canonical_integration_ids,
     require_oauth_credentials_usable,
@@ -148,13 +149,13 @@ from app.services.skill_source import (
 )
 from app.services.skill_versioning import (
     build_version_diff,
-    create_skill_version,
     get_active_skill_version_number,
     get_skill_version,
     is_skill_version_pinned_by_evaluation_runs,
     list_skill_versions,
     resolve_author_names,
     rollback_skill_to_version,
+    version_skill_if_changed,
 )
 
 logger = logging.getLogger(__name__)
@@ -341,13 +342,13 @@ async def _replace_skill_resources(
         )
 
 
-async def _replace_skill_versions(
+def _insert_package_versions(
     db: AsyncSession,
     *,
-    skill_id,
+    skill_id: uuid.UUID,
     versions: list[SkillPackageVersion],
 ) -> None:
-    await db.execute(delete(SkillVersion).where(SkillVersion.skill_id == skill_id))
+    """Give a skill the import just created the package's history, numbers and dates kept."""
     for version in sorted(versions, key=lambda v: v.number):
         created_at = None
         if version.created_at:
@@ -1111,6 +1112,7 @@ async def _materialize_mapped_resources(
         )
         db.add(tool)
         await db.flush()
+        await record_custom_tool_version(db, tool, author_id=user.id, commit_message="Imported from a skill package")
         resolved["scripts"].append(
             {
                 "path": path,
@@ -1546,13 +1548,9 @@ async def create_skill(
     await apply_user_share_fields(db, skill, body, partial=False)
     db.add(skill)
     await db.flush()
-    if skill.content is not None:
-        await create_skill_version(
-            db,
-            skill=skill,
-            author_id=user.id,
-            commit_message="Initial version",
-        )
+    await version_skill_if_changed(
+        db, skill, author_id=user.id, commit_message="Initial version"
+    )
 
     await log_audit(
         db,
@@ -1645,13 +1643,9 @@ async def upload_skill(
     )
     db.add(skill)
     await db.flush()
-    if skill.content is not None:
-        await create_skill_version(
-            db,
-            skill=skill,
-            author_id=user.id,
-            commit_message="Initial version",
-        )
+    await version_skill_if_changed(
+        db, skill, author_id=user.id, commit_message="Initial version"
+    )
 
     await log_audit(
         db,
@@ -2269,9 +2263,6 @@ async def update_skill(
             status_code=403, detail="Built-in skills cannot be modified"
         )
 
-    previous_content = skill.content
-    previous_description = skill.description
-    previous_compatibility = skill.compatibility
 
     # Resolve the effective source binding for this request: an omitted field
     # keeps the stored value, an explicit value (including ``null`` for the
@@ -2474,21 +2465,9 @@ async def update_skill(
             )
         skill.is_public_catalog = body.is_public_catalog
 
-    created_version = None
-    if (
-        skill.content is not None
-        and (
-            skill.content != previous_content
-            or skill.description != previous_description
-            or skill.compatibility != previous_compatibility
-        )
-    ):
-        created_version = await create_skill_version(
-            db,
-            skill=skill,
-            author_id=user.id,
-            commit_message=body.commit_message,
-        )
+    created_version = await version_skill_if_changed(
+        db, skill, author_id=user.id, commit_message=body.commit_message
+    )
 
     await log_audit(
         db,
@@ -3067,10 +3046,14 @@ async def _apply_package_import(
         skill_id=target_skill.id,
         resources=persisted_resources,
     )
-    await _replace_skill_versions(
-        db,
-        skill_id=target_skill.id,
-        versions=parsed.versions,
+    # A skill this import replaces keeps its history: the imported content is
+    # recorded as one new version, as a rollback is, so a number an evaluation
+    # run pinned keeps naming its content.
+    if created:
+        _insert_package_versions(db, skill_id=target_skill.id, versions=parsed.versions)
+        await db.flush()
+    await version_skill_if_changed(
+        db, target_skill, author_id=user.id, commit_message="Imported from skill package"
     )
 
     await log_audit(
@@ -3375,9 +3358,6 @@ async def refresh_skill(
             detail="This skill has no URL — content was provided directly and cannot be refreshed from a remote source.",
         )
 
-    previous_content = skill.content
-    previous_description = skill.description
-    previous_compatibility = skill.compatibility
 
     # The bound credential is used directly, without re-checking that *this*
     # caller can see the integration: the binding was already authorised when
@@ -3417,20 +3397,9 @@ async def refresh_skill(
     if meta.get("license"):
         skill.license = meta["license"]
 
-    if (
-        skill.content is not None
-        and (
-            skill.content != previous_content
-            or skill.description != previous_description
-            or skill.compatibility != previous_compatibility
-        )
-    ):
-        await create_skill_version(
-            db,
-            skill=skill,
-            author_id=user.id,
-            commit_message="Refreshed from URL",
-        )
+    await version_skill_if_changed(
+        db, skill, author_id=user.id, commit_message="Refreshed from URL"
+    )
 
     await db.commit()
     await db.refresh(skill)

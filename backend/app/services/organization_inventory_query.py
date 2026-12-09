@@ -50,7 +50,7 @@ from app.models.organization_asset_record import (
 )
 from app.services import organization_asset_store as store
 from app.services import organization_software_store as software_store
-from app.services.ctem_case_versions import keys_match, publisher_key
+from app.services.ctem_case_versions import PACKAGE_ID, keys_match, publisher_key
 from app.services.ctem_fixed_version import compare_versions
 
 #: Rows one page answers by default and at most.
@@ -378,8 +378,16 @@ async def get_software(
     installations_offset: object = 0,
     installations_limit: object = DEFAULT_PAGE,
 ) -> dict[str, Any] | None:
-    """One software by id or exact name (``vendor product``), with versions, a page of installations and edges."""
-    software_id = await _resolve_software(db, organization_id, software)
+    """One software by id or exact name (``vendor product``), with versions, a page of installations and edges.
+
+    A language package is named ``ecosystem:name`` (``npm:tar``) or by its purl (``pkg:npm/tar``) when its
+    name is shared with another ecosystem (#3910); a bare name that several software carry answers
+    ``ambiguous`` with each ``candidates`` entry (id, name, ecosystem, purl) instead of nothing.
+    """
+    found = await _resolve_software(db, organization_id, software)
+    if isinstance(found, list):
+        return {"ambiguous": True, "software": str(software or "").strip(), "candidates": found}
+    software_id = found
     if software_id is None:
         return None
     return await software_store.get_software(
@@ -391,7 +399,33 @@ async def get_software(
     )
 
 
-async def _resolve_software(db: AsyncSession, organization_id: uuid.UUID, ref: str) -> uuid.UUID | None:
+#: The most candidates an ambiguous software name answers.
+MAX_SOFTWARE_CANDIDATES = 20
+
+
+def _software_ref(text: str) -> tuple[str, str | None]:
+    """``(name, ecosystem)`` of a software reference: ``npm:tar`` and ``pkg:npm/tar@7`` name an ecosystem (#3910)."""
+    from app.services.ctem_product_identity import ECOSYSTEM_TARGETS, purl_fields
+
+    if text.lower().startswith("pkg:"):
+        fields = purl_fields(text)
+        if fields and fields[0] in ECOSYSTEM_TARGETS:
+            return fields[1], fields[0]
+        return text, None
+    head, sep, rest = text.partition(":")
+    if sep and rest.strip() and head.strip().lower() in ECOSYSTEM_TARGETS:
+        return rest.strip(), head.strip().lower()
+    return text, None
+
+
+async def _resolve_software(
+    db: AsyncSession, organization_id: uuid.UUID, ref: str
+) -> uuid.UUID | list[dict[str, Any]] | None:
+    """The software *ref* names: an id, else one software, else the candidates when several match.
+
+    A name matches a software by its shown name or its product (#4119): ``Google Chrome`` names
+    the record named so and every record whose product is ``Google Chrome``, whatever its vendor.
+    """
     text = str(ref or "").strip()
     if not text:
         return None
@@ -399,26 +433,29 @@ async def _resolve_software(db: AsyncSession, organization_id: uuid.UUID, ref: s
         return uuid.UUID(text)
     except ValueError:
         pass
+    name, ecosystem = _software_ref(text)
     soft = OrganizationSoftware
+    scope = [soft.organization_id == organization_id]
+    if ecosystem is not None:
+        scope.append(soft.ecosystem == ecosystem)
+    # Every software the name or the product key names, read together (#4119): two records of one
+    # product (two publishers, or one left unmerged) are answered as candidates, never one silently.
+    key = _key(name)
     rows = (
         await db.execute(
-            select(soft.id)
-            .where(soft.organization_id == organization_id, soft.name_key == _key(text))
-            .order_by(soft.id)
-            .limit(2)
+            select(soft.id, soft.name, soft.ecosystem, soft.purl)
+            .where(*scope, or_(soft.name_key == key, soft.product_key == key))
+            .order_by(soft.ecosystem, soft.id)
+            .limit(MAX_SOFTWARE_CANDIDATES)
         )
     ).all()
-    if len(rows) == 1:
-        return uuid.UUID(str(rows[0][0]))
-    rows = (
-        await db.execute(
-            select(soft.id)
-            .where(soft.organization_id == organization_id, soft.product_key == _key(text))
-            .order_by(soft.id)
-            .limit(2)
-        )
-    ).all()
-    return rows[0][0] if len(rows) == 1 else None
+    unique = list({str(row[0]): row for row in rows}.values())
+    if len(unique) == 1:
+        return uuid.UUID(str(unique[0][0]))
+    candidates = [
+        {"id": str(sid), "name": label, "ecosystem": eco or "", "purl": purl or ""} for sid, label, eco, purl in unique
+    ]
+    return candidates or None
 
 
 def _like_escape(text: str) -> str:
@@ -583,6 +620,7 @@ async def find_assets_running(
     candidates = candidates[:MAX_RANGE_VERSIONS]
     matched: list[uuid.UUID] = []
     uncomparable: list[str] = []
+    above = above_bound(candidates, max_version.strip(), max_inclusive=max_inclusive)
     ranged = bool(min_version.strip() or max_version.strip())
     for version_id, value, _name in candidates:
         if version.strip():
@@ -629,6 +667,24 @@ async def find_assets_running(
                 frontier.append(user)
     inst = OrganizationAssetSoftware
     base = [inst.organization_id == organization_id, inst.software_version_id.in_(list(reach))]
+    if above:
+        # #4183: a Store package registration (raw_product a package identity) below the bound is
+        # not counted when the same sync (the same last_seen) reports an install of the product
+        # above the bound on the asset: the registration lags the install that runs. An install
+        # below the bound always counts, a side-by-side older install included (review of #4189).
+        tied = OrganizationAssetSoftware.__table__.alias("tied")
+        install_above = (
+            select(tied.c.id)
+            .where(
+                tied.c.organization_id == organization_id,
+                tied.c.asset_id == inst.asset_id,
+                tied.c.last_seen_at == inst.last_seen_at,
+                tied.c.software_version_id.in_(above),
+                ~tied.c.raw_product.regexp_match(PACKAGE_ID.pattern),
+            )
+            .exists()
+        )
+        base.append(~(inst.raw_product.regexp_match(PACKAGE_ID.pattern) & install_above))
     wanted = _filters(**filters)
     if wanted:
         matching = select(OrganizationAsset.id).where(*store._asset_where(organization_id, filters=wanted))
@@ -679,6 +735,21 @@ async def find_assets_running(
         )
     items = [by_asset[a] for a in asset_ids if a in by_asset]
     return page(items, total=int(total), offset=start, limit=size, **extra)
+
+
+def above_bound(candidates: Sequence[Any], max_version: str, *, max_inclusive: bool = False) -> list[uuid.UUID]:
+    """The version ids of *candidates* ``(id, version, name)`` above the *max_version* bound (pure, #4183).
+
+    Empty without a bound; a version that cannot be compared is never above it.
+    """
+    if not max_version:
+        return []
+    out: list[uuid.UUID] = []
+    for version_id, value, *_rest in candidates:
+        cmp = compare_versions(str(value or ""), max_version)
+        if cmp is not None and (cmp > 0 or (cmp == 0 and not max_inclusive)):
+            out.append(version_id)
+    return out
 
 
 #: The asset fields each :func:`find_assets_running` row carries: what ranks an exposure.

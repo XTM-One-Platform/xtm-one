@@ -61,10 +61,26 @@ FLEET_NAME = "Detection validation desk"
 
 #: Shared state of the fleet: the open gaps, their root cause, rule and re-test.
 STATE_KEY = "openaev:detection-desk:state"
+#: Where the history list trimmed from STATE_KEY rolls (#4338).
+STATE_ARCHIVE_KEY = f"{STATE_KEY}:history-archive"
+#: The archive's own retention: max_chars under the soft limit (32,768), so fleet health never flags it
+#: and an archive write drops its oldest items instead of growing (#4338).
+STATE_ARCHIVE_RETENTION: dict[str, int] = {"max_chars": 24000}
+#: The terminal condition the desk writes on its archive.
+STATE_ARCHIVE_TERMINAL = "the desk is removed"
 #: Work-item key prefix of the re-tests the fleet schedules for itself.
 RETEST_PREFIX = "openaev:detection-desk:retest:"
 #: Work-item key prefix of the remediation items (one per gap).
 REMEDIATION_PREFIX = "openaev:detection-desk:gap:"
+#: The key of one gap (#4380): what a person fixes, one detection on one host for one technique and
+#: root cause; the inject and the simulation are evidence, so a new simulation never files a new card.
+GAP_KEY_SHAPE = (
+    f"{REMEDIATION_PREFIX} followed by the asset id, the ATT&CK technique id (T1059.001, upper case) "
+    "and the root cause, colon-separated"
+)
+#: The work-item functions the Coverage Reporter holds (#3764): reads only, so the weekly report
+#: checks each open gap against its live remediation and re-test items and never writes one.
+REPORTER_WORK_ITEM_READS: tuple[str, ...] = ("list_work_items", "get_work_item")
 #: Work-item key prefix of the launch approvals the fleet files for a person (#1388).
 LAUNCH_PREFIX = "openaev:detection-desk:launch:"
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
@@ -108,8 +124,34 @@ CONFIGURATION_PREFIX = "openaev:detection-desk:gap:no-platform-"
 #: The agent statuses of a pair whose payload never ran on the asset (#2380): such a pair
 #: was not tested, so it is never a gap; it goes to ``not_executed`` and out of the coverage.
 NOT_EXECUTED_STATUSES: tuple[str, ...] = ("AGENT_INACTIVE", "TIMEOUT", "ERROR", "ASSET_AGENTLESS", "OTHER")
+#: The inject statuses of an execution that failed (#3987): out of the coverage like every
+#: not executed pair, and also a fault someone must fix, so each one reaches an owner.
+EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
+#: Work-item key prefix of the one execution-failure item per injector (#3987), followed by the
+#: injector id: a failure that recurs in a later simulation adds to the same item.
+EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
+#: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
+#: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
+EXECUTION_FAILURE_FIXED = "fixed"
+EXECUTION_FAILURE_ACCEPT = "accept"
 
 _TARGETS = ["xtm_one", "dev"]
+
+#: One coverage rate (#3763): a control no executed expectation measured has an empty
+#: denominator and answers null, so it never reads as a measured 0%.
+_RATE: dict[str, Any] = {
+    "type": ["number", "null"],
+    "description": (
+        "0 to 100. null when no executed pair carried an expectation of this control (empty "
+        "denominator); 0 only when measured and none met."
+    ),
+}
+#: The denominators behind the rates (#3763), so a reader can weigh each one.
+_MEASURED: dict[str, Any] = {
+    "type": "object",
+    "description": "Expectations measured per control (prevention, detection, logging): each rate's denominator.",
+    "additionalProperties": {"type": "integer"},
+}
 
 _GAP_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -156,6 +198,26 @@ _GAP_SCHEMA: dict[str, Any] = {
                 "required": ["technique", "asset", "status", "evidence"],
             },
         },
+        "execution_failures": {
+            "type": "array",
+            "description": (
+                "One entry per inject whose execution ended in ERROR or TIMEOUT, with or without "
+                "expectations: a fault to fix, never a gap and never in the coverage."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "inject": {"type": "string", "description": "The inject name and id."},
+                    "injector": {
+                        "type": "string",
+                        "description": "The injector id, else the inject contract id: the key of its item.",
+                    },
+                    "status": {"type": "string", "enum": list(EXECUTION_FAILURE_STATUSES)},
+                    "trace": {"type": "string", "description": "The execution trace message OpenAEV recorded."},
+                },
+                "required": ["inject", "injector", "status", "trace"],
+            },
+        },
         "coverage": {
             "type": "object",
             "description": (
@@ -164,9 +226,10 @@ _GAP_SCHEMA: dict[str, Any] = {
                 "denominators, and no_platform expectations are left out and counted apart in 'unmeasurable'."
             ),
             "properties": {
-                "prevention": {"type": "number"},
-                "detection": {"type": "number"},
-                "logging": {"type": "number"},
+                "prevention": dict(_RATE),
+                "detection": dict(_RATE),
+                "logging": dict(_RATE),
+                "measured": _MEASURED,
                 "unmeasurable": {
                     "type": "object",
                     "description": (
@@ -184,7 +247,7 @@ _GAP_SCHEMA: dict[str, Any] = {
         },
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["simulation", "gaps", "not_executed", "missing_context"],
+    "required": ["simulation", "gaps", "not_executed", "execution_failures", "missing_context"],
 }
 
 _REPORT_SCHEMA: dict[str, Any] = {
@@ -194,10 +257,15 @@ _REPORT_SCHEMA: dict[str, Any] = {
         "period": {"type": "string", "description": "The period covered, e.g. the last 7 days."},
         "coverage": {
             "type": "object",
+            "description": (
+                "Share of expectations met over the period, 0 to 100, per control. Every rate is "
+                "answered: a number when measured, null when nothing measured it."
+            ),
             "properties": {
-                "prevention": {"type": "number"},
-                "detection": {"type": "number"},
-                "logging": {"type": "number"},
+                "prevention": dict(_RATE),
+                "detection": dict(_RATE),
+                "logging": dict(_RATE),
+                "measured": _MEASURED,
             },
             "required": ["prevention", "detection", "logging"],
         },
@@ -206,11 +274,33 @@ _REPORT_SCHEMA: dict[str, Any] = {
             "description": "Gaps proven closed by a re-test since the last report; each counts once.",
             "items": {"type": "string"},
         },
-        "open_gaps": {"type": "array", "items": {"type": "string"}},
+        "open_gaps": {
+            "type": "array",
+            "description": "Open gaps whose remediation item is live (open, claimed, in progress or blocked).",
+            "items": {"type": "string"},
+        },
+        "gaps_item_not_live": {
+            "type": "array",
+            "description": "Open gaps whose remediation item is cancelled, or done without a passing re-test.",
+            "items": {"type": "string"},
+        },
+        "gaps_without_item": {
+            "type": "array",
+            "description": "Open gaps with no remediation item at all.",
+            "items": {"type": "string"},
+        },
         "silent_collectors": {"type": "array", "items": {"type": "string"}},
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["headline", "coverage", "closed_gaps", "open_gaps", "missing_context"],
+    "required": [
+        "headline",
+        "coverage",
+        "closed_gaps",
+        "open_gaps",
+        "gaps_item_not_live",
+        "gaps_without_item",
+        "missing_context",
+    ],
 }
 
 _RUN_SCHEMA: dict[str, Any] = {
@@ -222,6 +312,11 @@ _RUN_SCHEMA: dict[str, Any] = {
         "gaps_open": {"type": "array", "items": {"type": "string"}},
         "rules_drafted": {"type": "array", "items": {"type": "string"}},
         "remediation_items": {"type": "array", "items": {"type": "string"}},
+        "execution_failure_items": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The execution-failure items filed or noted for injects in ERROR or TIMEOUT.",
+        },
         "retests": {"type": "array", "items": {"type": "string"}},
         "approval_items": {"type": "array", "items": {"type": "string"}},
         "missing_context": {"type": "array", "items": {"type": "string"}},
@@ -316,7 +411,10 @@ DETECTION_DESK_AGENTS: list[dict[str, Any]] = [
         "output_schema": _REPORT_SCHEMA,
         "tags": ["builtin", "openaev", "detection", "fleet"],
         # shared_state: the open gaps it reports are read from openaev:detection-desk:state (#1631).
-        "builtin_tool_ids": ["shared_state", "generate_file"],
+        # work_items, read only (#3764): each open gap is checked against its live remediation and
+        # re-test items; the reporter never creates, updates, claims or completes one.
+        "builtin_tool_ids": ["work_items", "shared_state", "generate_file"],
+        "builtin_allowed_tools": {"work_items": list(REPORTER_WORK_ITEM_READS)},
         "integration_template_bindings": ["openaev"],
     },
 ]
@@ -354,18 +452,39 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Run one analysis of the detection desk loop: delegate the sorting of its results to the "
             "Coverage Gap Analyst, draft a detection rule for each gap whose root cause is a missing "
             "rule, and propose each gap on the CTEM case the simulation validates with "
-            "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, decision_key "
-            f"{REMEDIATION_PREFIX} followed by the inject and asset ids): it lists the gap on the case and "
-            "files its decision with payload.ctem_case_id. A simulation with no case: raise one "
-            f"remediation work item per gap (keyed {REMEDIATION_PREFIX}, owned by you, "
-            "needs_human with an ask card: a person makes the fix), except a no_platform gap. A "
+            "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, the inject, "
+            f"asset and technique, the gap's missing controls as missing, decision_key {GAP_KEY_SHAPE}): "
+            "it lists the gap on the case and files its decision with payload.ctem_case_id; a gap already "
+            "open (the answer says deduplicated) gets this simulation as evidence on its one item, never a "
+            "second one; an answer recorded accepted_residual (a person accepted every missing control as "
+            "unmet) files nothing for that gap. A copy of a case's validation scenario counts as that "
+            "case: the answer names it; an answer saying the case is closed files no item. A simulation "
+            "with no case: propose it the same way first (it answers accepted_residual or No case), then "
+            f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
+            "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
+            "inject and the evidence, never a second item), owned by you, needs_human with an ask card: a "
+            "person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
             f"{CONFIGURATION_PREFIX} followed by the platform type (dedupe on that key, so a later "
             "simulation adds to it), owned by you, needs_human with an ask card (register a security "
             "platform of that type, or accept that the control is not measured). When the "
             f"simulation is itself a re-test (a {RETEST_PREFIX} item names it), close each gap it "
-            f"proves closed. {CASE_LINK_RULE} Answer with the run JSON."
+            f"proves closed. An inject whose execution failed is a fault to fix, never a gap and never a "
+            "coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
+            "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
+            f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
+            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
+            f"{EXECUTION_FAILURE_FIXED} (the injector is fixed: the case re-runs as planned) and "
+            f"{EXECUTION_FAILURE_ACCEPT} (accept the failure: the case re-runs without this injector), "
+            "carrying each inject name, its status and the execution trace message. "
+            "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
+            "the inject, its status and its trace, never a second item. When the simulation validates a "
+            "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
+            "the platform links it to the case's re-run gate: the gate waits on this item, and the item's "
+            "payload names the gate id as ctem_validation_gate_id; say in its context that the case's "
+            "re-run waits on this answer. No "
+            f"inject failed: no execution-failure item. {CASE_LINK_RULE} Answer with the run JSON."
         ),
     },
     {
@@ -394,8 +513,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_config": {"cron": "0 8 * * 5"},
         "prompt": (
             "Weekly coverage report. Delegate to the Coverage Reporter the report of the last 7 days: "
-            "the prevention, detection and logging rates, the gaps still open with their root cause, "
-            "and the gaps proven closed by a re-test. Answer with the run JSON."
+            "the prevention, detection and logging rates (a rate no executed expectation measured is "
+            "null, never 0), the gaps still open with their root cause, each checked against its live "
+            "remediation item (live, cancelled or done without a passing re-test, or none), and the "
+            "gaps proven closed by a re-test. Answer with the run JSON."
         ),
     },
     {
@@ -407,22 +528,27 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "prompt": (
             "A re-test is due for the gap in the work item below. Propose the re-run of the "
             "simulation (or the atomic test) that found it as an approval keyed "
-            f"{LAUNCH_PREFIX} followed by the scenario id: a launch waits for a person. Record the "
+            f"{LAUNCH_PREFIX} followed by the scenario id, a colon and the asset id, with "
+            "dedupe_by key and the re-test item id and gap key in its payload as retest_ids and "
+            "gap_keys: a launch waits for a person, and one approval covers every gap of that "
+            "scenario and asset (a re-test filed while it waits joins it; the answer says so). Record the "
             f"re-test in shared state {STATE_KEY}; the gap closes only when the "
             "re-run result shows the control. Answer with the run JSON."
         ),
     },
     gate_answered_assignment(
         _COMMON,
-        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX),
+        prefixes=(LAUNCH_PREFIX, REMEDIATION_PREFIX, EXECUTION_FAILURE_PREFIX),
         inherit_switch_from="Simulation finished",
         description=(
-            "A person answered a launch approval or a remediation: launch the simulation or schedule "
-            "the re-test, or record the refusal."
+            "A person answered a launch approval, a remediation or an execution failure: launch the "
+            "simulation or schedule the re-test, or record the decision."
         ),
         apply=(
-            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, and "
-            f"record it in shared state {STATE_KEY}; its results come back through Simulation finished. "
+            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once, and "
+            f"record it in shared state {STATE_KEY} with every re-test its payload lists (retest_ids, gap_keys); "
+            "its results come back through Simulation finished, which closes or keeps open each gap it covers. "
+            "Declined: record the decline on every re-test it lists. "
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
             "the answer on the case with record_ctem_case_detection_gap (action answer). Answered done: "
             "create the re-test work item keyed "
@@ -430,6 +556,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "with the payload links of the remediation item. "
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
+            f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
+            "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
+            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed on "
+            f"{EXECUTION_FAILURE_ACCEPT}. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}. "
             "Answer with the run JSON."
         ),

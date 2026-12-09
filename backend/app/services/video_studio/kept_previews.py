@@ -105,36 +105,66 @@ async def _template_part(db: Any, template: Any) -> str:
     return f"{getattr(template, 'id', '')}:{changed.isoformat() if changed is not None else ''}"
 
 
+@dataclass(frozen=True)
+class Shared:
+    """What the inputs of every scene of one video share (:func:`shared`): read once for a whole film, as the
+    editor preview's picture pieces read them (``preview_picture.ranges``), never once per scene."""
+
+    effective: dict[str, Any]
+    ids: list[str]
+    marks: Any
+    full: dict[str, Any]
+    voices: dict[str, str]
+    template_part: str
+    user_id: str
+
+
+async def shared(db: Any, effective: dict[str, Any], template: Any, *, user: Any) -> Shared:
+    """What :func:`inputs_from` reads for any scene of the *effective* spec drawn for *user*, wearing *template*."""
+    from app.services.video_studio import lexicon_store, render_checks, reuse_index
+    from app.services.video_studio.projects import estimate
+    from app.services.video_studio.spec import parse_video_spec
+
+    spec = parse_video_spec(effective)
+    lexicon = await lexicon_store.for_voiceover(db, spec.voiceover)
+    return Shared(
+        effective=effective,
+        ids=[scene.id or "" for scene in spec.scenes],
+        marks=await render_checks.digest_scenes(db, effective, lexicon),
+        full=(await estimate(db, effective)).document,
+        voices=reuse_index.voice_digests(await reuse_index.voice_target(db, user, spec), spec, lexicon),
+        template_part=await _template_part(db, template),
+        user_id=str(getattr(user, "id", "")),
+    )
+
+
 async def inputs(db: Any, effective: dict, template: Any, *, scene_id: str, quality: str, user: Any) -> KeptInputs | None:
     """What a preview of *scene_id* at *quality* drawn for *user* from the *effective* spec, wearing *template*
     (``templates.VideoTemplate``), is made from, before anything is drawn; ``None`` for a scene the video does not
     have or whose drawing cannot be read."""
-    from app.core.config import settings
-    from app.services.video_studio import lexicon_store, render_checks, reuse_index, timeline
-    from app.services.video_studio.projects import estimate
-    from app.services.video_studio.render import scene_window
-    from app.services.video_studio.spec import parse_video_spec
+    return inputs_from(await shared(db, effective, template, user=user), scene_id=scene_id, quality=quality)
 
-    spec = parse_video_spec(effective)
-    ids = [scene.id or "" for scene in spec.scenes]
-    if scene_id not in ids:
+
+def inputs_from(context: Shared, *, scene_id: str, quality: str) -> KeptInputs | None:
+    """:func:`inputs` of *scene_id* at *quality*, from what every scene of the video shares (:func:`shared`)."""
+    from app.core.config import settings
+    from app.services.video_studio import timeline
+    from app.services.video_studio.render import scene_window
+
+    ids, marks = context.ids, context.marks
+    if scene_id not in ids or not marks.whole.get(scene_id):
         return None
-    lexicon = await lexicon_store.for_voiceover(db, spec.voiceover)
-    marks = await render_checks.digest_scenes(db, effective, lexicon)
-    if not marks.whole.get(scene_id):
-        return None
-    window, _target = scene_window(effective, scene_id, (await estimate(db, effective)).document)
-    voices = reuse_index.voice_digests(await reuse_index.voice_target(db, user, spec), spec, lexicon)
+    window, _target = scene_window(context.effective, scene_id, context.full)
     first, end = timeline.preview_window(len(ids), ids.index(scene_id))
     parts = [
         f"kept-preview-v{INPUTS_VERSION}",
         str(settings.app_version),
         str(quality),
-        str(getattr(user, "id", "")),
-        await _template_part(db, template),
+        context.user_id,
+        context.template_part,
         _dumped(window),
         marks.whole[scene_id],
-        *(f"voice:{sid}:{voices.get(sid, '')}" for sid in ids[first:end]),
+        *(f"voice:{sid}:{context.voices.get(sid, '')}" for sid in ids[first:end]),
     ]
     content = {scene_id: marks.content[scene_id]} if marks.content.get(scene_id) else {}
     return KeptInputs(
@@ -405,4 +435,16 @@ async def inputs_or_none(db: Any, effective: dict, template: Any, **kwargs: Any)
         return None
 
 
-__all__ = ["SERVE_GRACE_SECONDS", "Kept", "KeptInputs", "cached_line", "inputs", "inputs_or_none", "kept", "serve"]
+__all__ = [
+    "SERVE_GRACE_SECONDS",
+    "Kept",
+    "KeptInputs",
+    "Shared",
+    "cached_line",
+    "inputs",
+    "inputs_from",
+    "inputs_or_none",
+    "kept",
+    "serve",
+    "shared",
+]

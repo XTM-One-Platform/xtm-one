@@ -325,21 +325,83 @@ def test_a_newer_build_booted_while_an_older_one_answers_is_a_rollout_in_progres
     assert payload["previous_release"] == "1.0.0 (aaaaaaa)"
 
 
-def test_an_answering_build_no_row_names_is_the_one_rolling_out_not_an_old_one_still_serving() -> None:
-    """#2219: a row is written at a build's first boot, so an answering build that no row names is newer than every
-    recorded build: the newest row is never told 'in progress' with the new build as the old one still serving."""
+def test_an_answering_build_no_row_names_is_newer_only_when_it_carries_the_newest() -> None:
+    """#2219 kept, #4253: an answering build no row names is called newer than every recorded build only when the
+    commit order says it carries the newest one; never on the missing row alone."""
     from app.services.platform_builds import ROLLOUT_IN_PROGRESS, ROLLOUT_UNRECORDED, rollout
 
     windows = _windows()  # type: ignore[no-untyped-call]
     new = windows[1].first_seen_at
-    found = rollout(windows, ("1.2.0", "ccccccc3"), now=new + timedelta(minutes=3))
-    assert found.state == ROLLOUT_UNRECORDED and found.state != ROLLOUT_IN_PROGRESS
-    words = found.words()
+    running = ("1.2.0", "ccccccc3")
+    newer = rollout(windows, running, now=new + timedelta(minutes=3), running_carries_newest=True)
+    assert newer.state == ROLLOUT_UNRECORDED and newer.state != ROLLOUT_IN_PROGRESS
+    words = newer.words()
     assert "still serving" not in words
     assert words.startswith("rollout in progress: 1.2.0 (ccccccc) answers and is newer than every recorded build")
-    assert found.payload()["answered_by"] == "1.2.0 (ccccccc)" and found.payload()["release"] == "1.1.0 (bbbbbbb)"
+    assert newer.payload()["answered_by"] == "1.2.0 (ccccccc)" and newer.payload()["release"] == "1.1.0 (bbbbbbb)"
+    # The order not read: unrecorded, and the words say the order is not known, never "newer".
+    unknown = rollout(windows, running, now=new + timedelta(minutes=3))
+    assert unknown.state == ROLLOUT_UNRECORDED
+    assert "newer than every recorded build" not in unknown.words()
+    assert unknown.words().startswith("rollout state not known: 1.2.0 (ccccccc) answers")
     # A recorded older build answering is still a rollout in progress of the newest.
     assert rollout(windows, ("1.0.0", "aaaaaaa1"), now=new + timedelta(minutes=3)).state == ROLLOUT_IN_PROGRESS
+
+
+def test_an_unrecorded_ancestor_answering_is_an_older_build_still_serving(monkeypatch) -> None:
+    """#4253: 1.261207.4 (72f4afe) answered after 1.261208.0-dev.2c50f02 was recorded and released, no row named it,
+    and the rollout called it newer than every recorded build. Read by commit, it is the older build still
+    serving: in progress, and the words never call it newer."""
+    from app.services import platform_builds
+    from app.services.platform_builds import ROLLOUT_IN_PROGRESS, ROLLOUT_UNRECORDED, read_rollout, rollout
+
+    windows = _windows()  # type: ignore[no-untyped-call]
+    new = windows[1].first_seen_at
+    running = ("0.9.0", "0123abc9")
+    asked: list[tuple[str, str]] = []
+
+    async def _carries(_db, _user, newest, running_sha):
+        asked.append((newest.git_sha, running_sha))
+        return False
+
+    monkeypatch.setattr(platform_builds, "running_carries", _carries)
+    found = asyncio.run(read_rollout(None, windows, running, user_id="u", now=new + timedelta(minutes=3)))
+    assert asked == [("bbbbbbb2", "0123abc9")]
+    assert found.state == ROLLOUT_IN_PROGRESS and found.state != ROLLOUT_UNRECORDED
+    assert "newer than every recorded build" not in found.words()
+    assert found.words().endswith("this answer comes from 0.9.0 (0123abc), still serving")
+    # The pure reading agrees once the order is given.
+    assert rollout(windows, running, now=new + timedelta(minutes=3), running_carries_newest=False).state == (
+        ROLLOUT_IN_PROGRESS
+    )
+
+
+def test_one_commit_is_one_build_whatever_the_version_string() -> None:
+    """#4253: a row recorded as ``1.2.3-dev.abc1234`` and a process reporting ``1.2.3`` with ``git_sha=abc1234...``
+    are one build; two different commits never are, whatever their versions."""
+    from app.services.platform_builds import _same_build
+
+    assert _same_build("1.2.3-dev.abc1234", "", "1.2.3", "abc1234def5678")
+    assert _same_build("1.2.3", "abc1234def5678", "1.2.3-dev.abc1234", "")
+    assert _same_build("1.2.3", "abc1234def5678", "1.2.3-dev.abc1234", "abc1234def5678")
+    assert _same_build("1.2.3", "ABC1234DEF5678".lower(), "1.2.3", "")
+    assert not _same_build("1.2.3", "abc1234def5678", "1.2.3", "fff1234def5678")
+    assert not _same_build("1.2.3-dev.abc1234", "", "1.2.4-dev.fff1234", "")
+    assert not _same_build("1.2.3", "", "1.2.4", "")
+    # A side without any commit still matches on the version alone (#10718).
+    assert _same_build("1.2.3", "", "1.2.3", "abc1234def5678")
+
+
+def test_every_scheduler_loop_refreshes_its_build_before_the_tick_lock() -> None:
+    """#4253: the tick lock rotates which worker runs the tick, so the build refresh runs in every worker's loop,
+    before the lock, or a serving process of an older build reads as gone and the release fires early."""
+    import inspect
+
+    from app import main
+
+    source = inspect.getsource(main._autonomous_loop)
+    assert "refresh_running_build_if_due()" in source
+    assert source.index("refresh_running_build_if_due()") < source.index("copilot:scheduler_tick_lock")
 
 
 def test_a_rollout_is_complete_once_the_newest_build_answers_and_the_previous_one_is_gone():

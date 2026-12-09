@@ -35,6 +35,10 @@ class _Session:
     def add(self, row: Any) -> None:
         self.added.append(row)
 
+    async def execute(self, _statement: Any) -> Any:
+        # The system close's read of the case's evidence requests (#3560): none.
+        return SimpleNamespace(scalars=lambda: iter(()))
+
 
 def _case(state: str = "analyzing", **kw: Any) -> CtemCase:
     base: dict[str, Any] = dict(

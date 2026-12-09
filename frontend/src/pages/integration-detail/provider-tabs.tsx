@@ -38,6 +38,8 @@ import {
   OpenRouterKeysTab,
   OpenRouterModelsTab,
   OpenRouterPlatformProviderCard,
+  OVHcloudAIEndpointsModelsTab,
+  OVHcloudAIEndpointsPlatformProviderCard,
   OpenRouterUsageTab,
   SupabaseDatabaseAccessTab,
 } from "./provider-tab-pages";
@@ -177,6 +179,18 @@ export const PROVIDER_EXTRA_TABS: Record<string, ProviderExtraTab[]> = {
       render: (integration) => <MeraGPTRequestsTab integration={integration} />,
     },
   ],
+  // The OVHcloud AI Endpoints console: its catalog of open models and the
+  // platform LLM provider it feeds (OVHcloud serves no usage or key API). For
+  // the people who manage the integration.
+  ovhcloud_ai_endpoints: [
+    {
+      key: "models",
+      label: "Models",
+      icon: Boxes,
+      visible: integrationManagersOnly,
+      render: (integration) => <OVHcloudAIEndpointsModelsTab integration={integration} />,
+    },
+  ],
   // The Postgres role a Supabase integration's data calls log in as, chosen
   // from what the probe reads, and the functions agents may call. The probe
   // route is for the people who manage the integration, so the tab is too.
@@ -261,6 +275,14 @@ export const PROVIDER_OVERVIEW_CARDS: Record<string, ProviderOverviewCard[]> = {
       key: "platform-provider",
       visible: integrationManagersOnly,
       render: (integration) => <MeraGPTPlatformProviderCard integration={integration} />,
+    },
+  ],
+  // Whether the platform runs on this OVHcloud AI Endpoints key.
+  ovhcloud_ai_endpoints: [
+    {
+      key: "platform-provider",
+      visible: integrationManagersOnly,
+      render: (integration) => <OVHcloudAIEndpointsPlatformProviderCard integration={integration} />,
     },
   ],
 };

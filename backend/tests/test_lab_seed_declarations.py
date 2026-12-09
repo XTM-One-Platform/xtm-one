@@ -4181,8 +4181,10 @@ def test_the_ctem_fleet_optin_seed_plans_one_fleet_per_state_and_leaves_the_othe
         "b": "on",
         "c": "paused",
     }
+    # #4133: no trackable automation (the CTEM loop reads the primary profile) still plans a fleet on.
+    assert module.plan({"a": [("1", False)], "b": [("2", False), ("3", False)], "c": [("4", False)]})["a"] == "on"
     with pytest.raises(RuntimeError):
-        module.plan({"a": [("1", False)], "b": [("2", False), ("3", False)], "c": [("4", False)]})
+        module.plan({"a": [], "b": []})
     # #1048: the four built-in CTEM fleets read on, partial, paused and stale; failing is carried by
     # the partial fleet, so every required state still renders (lab.py forks one for not set up).
     four = module.plan(

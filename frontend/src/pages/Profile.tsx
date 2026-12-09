@@ -54,6 +54,7 @@ import { MyMemoryConsolidations } from "@/pages/profile/MemoryConsolidations";
 import { AgentAccountsSection } from "@/pages/profile/agent-accounts/AgentAccountsSection";
 import { PhonesSection } from "@/pages/profile/PhonesSection";
 import { ToolApprovalList } from "@/pages/tools/ToolApprovalList";
+import { LoginHistoryCard } from "@/components/login-history/LoginHistoryCard";
 import { isProfileTab, type ProfileTab } from "@/pages/profile/profile-tabs";
 import RouteNotFound from "@/pages/RouteNotFound";
 import { useToolApprovals } from "@/hooks/api/useToolApprovals";
@@ -398,6 +399,9 @@ export default function Profile() {
               Assistant model override: pick your own agent for the briefing /
               any stage, overriding the admin-set platform default. */}
           {isXtmOne && <CtemStageAgentsCard scope="user" />}
+
+          {/* The person's own last sign-ins (Enterprise Edition). */}
+          <LoginHistoryCard />
 
           {/* The bell's waiting work items (#9437): on by default. */}
           <WaitingWorkItemsNotifyCard />
@@ -770,6 +774,11 @@ function ChannelBotsSection() {
     );
   };
 
+  const staleDefaultId =
+    agents && user.default_agent_id && !chatAgents.some((a) => a.id === user.default_agent_id)
+      ? user.default_agent_id
+      : null;
+
   const defaultAgentCard = (
     <Card>
       <CardHeader className="pb-3">
@@ -786,7 +795,11 @@ function ChannelBotsSection() {
           aria-label={t_i18n("Default Chat Agent")}
           className="max-w-xs"
           options={chatAgents.map((a) => agentSelectOption(a))}
-          pinned={[{ value: "__general__", label: t_i18n("General Assistant"), icon: <Sparkles className="h-3.5 w-3.5 text-accent" /> }]}
+          pinned={[
+            { value: "__general__", label: t_i18n("General Assistant"), icon: <Sparkles className="h-3.5 w-3.5 text-accent" /> },
+            // A stored default the list no longer holds keeps a name to show.
+            ...(staleDefaultId ? [{ value: staleDefaultId, label: t_i18n("Unavailable agent") }] : []),
+          ]}
           value={user.default_agent_id || "__general__"}
           onValueChange={(v) => setDefaultAgent(v === "__general__" ? "" : v)}
           placeholder={t_i18n("Search agents...")}

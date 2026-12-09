@@ -190,6 +190,7 @@ _PROVIDER_NAMES = {
     "lmstudio": "LM Studio",
     "abliteration": "Abliteration",
     "meragpt": "MeraGPT",
+    "ovhcloud_ai_endpoints": "OVHcloud AI Endpoints",
 }
 
 
