@@ -76,6 +76,75 @@ def signal_path_label(path: str, lens: str | None) -> str:
     return PATH_LENS_LABELS.get((path, lens or "")) or PATH_CATALOG.get(path, ("", ""))[0]
 
 
+#: #4475: a CVE's inside signal (path 1) is "on a running version" only once reconcile matched an asset of
+#: inventory to its product. Before the gate decides it reads neutral; decided with no asset, it says so.
+INSIDE_VULNERABILITY_UNRECONCILED = "Vulnerability on a known product, not yet reconciled"
+INSIDE_VULNERABILITY_NOT_IN_INVENTORY = "Vulnerability on a product not found in inventory"
+#: Decided ``version_not_verified``: assets run the product, but no running version is proven vulnerable.
+INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED = "Vulnerability on a known product, version not verified"
+
+#: The reason code whose matched assets run the product without a proven vulnerable version.
+_VERSION_NOT_VERIFIED = "version_not_verified"
+
+
+def signal_row_label(
+    path: str, lens: str | None, *, decided: bool, asset_matched: bool, version_verified: bool = True
+) -> str:
+    """The label a signal row or record shows (#4475): :func:`signal_path_label`, except a CVE's inside
+    signal, labelled by what reconcile found: nothing decided yet (an incomplete decision included), a
+    running version matched, assets of the product whose version is not verified, or no asset.
+    """
+    if (path, lens or "") != ("new_vulnerability", "inside"):
+        return signal_path_label(path, lens)
+    if not decided:
+        return INSIDE_VULNERABILITY_UNRECONCILED
+    if not version_verified:
+        return INSIDE_VULNERABILITY_VERSION_NOT_VERIFIED
+    return signal_path_label(path, lens) if asset_matched else INSIDE_VULNERABILITY_NOT_IN_INVENTORY
+
+
+def _is_decided(reason_code: Any, outcome: Any, incomplete: Any) -> bool:
+    """Whether the gate decided the signal: a reason or an outcome, and the decision is not incomplete
+    (an incomplete decision is parked until OpenCTI answers, #4475).
+    """
+    return (reason_code is not None or outcome is not None) and str(incomplete).lower() != "true"
+
+
+#: The reconcile lists that place a subject in inventory (#4475 review): profile assets, asset groups,
+#: named primary assets, products, shipped repositories and owned domains. A CVE reached only through
+#: the inventory links leaves ``assets`` empty and fills ``primary_assets`` (``primary_assets_total``).
+RECONCILE_REACH_KEYS: tuple[str, ...] = (
+    "assets",
+    "asset_groups",
+    "primary_assets_named",
+    "products",
+    "repositories",
+    "hosted_under",
+)
+
+
+def reconcile_reached(reconcile: Any) -> bool:
+    """Whether reconcile placed the subject in inventory through any reach field (#4475 review)."""
+    if not isinstance(reconcile, dict):
+        return False
+    if any(isinstance(reconcile.get(key), list) and reconcile.get(key) for key in RECONCILE_REACH_KEYS):
+        return True
+    total = reconcile.get("primary_assets_total")
+    return isinstance(total, int) and total > 0
+
+
+def _decision_label(signal: CtemSignal) -> str:
+    """The :func:`signal_row_label` of a whole signal record, read from its decision."""
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    return signal_row_label(
+        signal.trigger_path,
+        signal.lens,
+        decided=_is_decided(decision.get("reason_code"), decision.get("outcome"), decision.get("incomplete")),
+        asset_matched=reconcile_reached(decision.get("reconcile")),
+        version_verified=decision.get("reason_code") != _VERSION_NOT_VERIFIED,
+    )
+
+
 #: The subject kinds a path takes (#2797); a path absent here takes any kind of SUBJECT_KINDS.
 #: Path 2 is a threat (an intrusion set, actor, campaign, malware or a sighted indicator): a CVE
 #: on a running product is path 1, where the case reads the fixed version and verifies the exposure.
@@ -979,7 +1048,22 @@ _ROW_SUMMARY: dict[str, Any] = {
     "opencti_id": CtemSignal.evidence["opencti_id"].as_string(),
     # #4439: the product family an inside signal names, so the row tells it from the CVE's world signal.
     "software": CtemSignal.evidence[("software", 0)].as_string(),
+    # #4475: the first entry of each reconcile reach list and the primary asset count, so an inside CVE
+    # signal reads "on a running version" only once reconcile placed it in inventory (any reach field).
+    **{f"reach_{key}": CtemSignal.decision[("reconcile", key, 0)].as_string() for key in RECONCILE_REACH_KEYS},
+    "reach_primary_assets_total": CtemSignal.decision[("reconcile", "primary_assets_total")].as_string(),
 }
+
+
+def _row_reached(summary: dict[str, Any]) -> bool:
+    """Whether a list row's summary shows reconcile placed the subject in inventory (#4475 review)."""
+    if any(summary.get(f"reach_{key}") for key in RECONCILE_REACH_KEYS):
+        return True
+    total = summary.get("reach_primary_assets_total")
+    try:
+        return int(str(total)) > 0
+    except ValueError:
+        return False
 
 
 def _row_decision(summary: dict[str, Any]) -> dict[str, Any] | None:
@@ -1024,7 +1108,13 @@ def to_row_dict(signal: CtemSignal, summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
+        "trigger_path_label": signal_row_label(
+            signal.trigger_path,
+            signal.lens,
+            decided=_is_decided(summary.get("reason_code"), summary.get("outcome"), summary.get("incomplete")),
+            asset_matched=_row_reached(summary),
+            version_verified=summary.get("reason_code") != _VERSION_NOT_VERIFIED,
+        ),
         "lens": signal.lens,
         "source": source,
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
@@ -1527,7 +1617,7 @@ def to_dict(signal: CtemSignal) -> dict[str, Any]:
     return {
         "id": str(signal.id),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens),
+        "trigger_path_label": _decision_label(signal),
         "lens": signal.lens,
         "source": _source_shape(signal),
         "subject": {"kind": signal.subject_kind, "ref": signal.subject_ref, "label": signal.subject_label},
