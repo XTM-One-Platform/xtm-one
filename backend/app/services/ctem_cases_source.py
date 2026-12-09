@@ -2462,9 +2462,10 @@ async def _read_primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[A
 _REACH_MEMO_SECONDS = 60.0
 #: Seconds past :data:`_REACH_MEMO_SECONDS` the held index still answers while it is read again in
 #: the background (#4152). On ctem.one (build 31af6da, 1,941 members) the index read was the slowest
-#: step of a warm view build, 2.4 to 3.1 s. A link, record or installed software change reaches the
-#: case view within 300 s, as the credentials and the OpenCTI reads served stale do.
-_REACH_STALE_SECONDS = 240.0
+#: step of a warm view build, 2.4 to 3.1 s; on build 4a19539 the views of the 15-minute CTEM
+#: supervision still read it cold (1.0 to 2.9 s), past a 300 s window. A link, record or installed
+#: software change reaches the case view within 900 s, as the OpenCTI reads served stale do.
+_REACH_STALE_SECONDS = 840.0
 _REACH_MEMO_MAX = 64
 _reach_memo: dict[str, tuple[float, tuple[Any, dict[str, str]]]] = {}
 #: The background read of each stale organization index on this worker, one at a time.
@@ -2653,6 +2654,71 @@ async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wa
         _clear_read_context()
 
 
+#: How long a viewer's access verdict on one product answers the access checks of this worker
+#: without a resolution (#4152).
+_ACCESS_MEMO_SECONDS = 60.0
+#: Seconds past :data:`_ACCESS_MEMO_SECONDS` a held verdict still answers while it is resolved again
+#: in the background (#4152). On ctem.one (build 4a19539) the case views come from the CTEM
+#: supervision every 15 minutes, past the 300 s window of the credentials, so the three checks paid
+#: a cold resolution at almost every view (access 2.4 to 2.6 s). A verdict carries no token, so the
+#: token's life does not bound it; a change of the integration or of the user's access reaches the
+#: gates within 900 s, as the OpenCTI reads served stale do. A product the viewer cannot read is a
+#: verdict too, kept like a readable one.
+_ACCESS_STALE_SECONDS = 840.0
+_ACCESS_MEMO_MAX = 512
+_access_memo: dict[tuple[str, str], tuple[float, bool]] = {}
+#: The background resolution of each stale ``(user, provider)`` verdict on this worker, one at a time.
+_ACCESS_REFRESHES: dict[tuple[str, str], asyncio.Task[None]] = {}
+
+
+def _hold_access(key: tuple[str, str], at: float, readable: bool) -> None:
+    if key not in _access_memo and len(_access_memo) >= _ACCESS_MEMO_MAX:
+        _access_memo.clear()
+    _access_memo[key] = (at, readable)
+
+
+def _refresh_access_later(key: tuple[str, str]) -> asyncio.Task[None]:
+    """Resolve the verdict of *key* again with a session of its own, once per key on this worker
+    (#4152); the held one answers meanwhile and stays when the resolution fails."""
+    running = _ACCESS_REFRESHES.get(key)
+    if running is not None:
+        return running
+    user_id, provider = key
+
+    async def refresh() -> None:
+        try:
+            async with _open_session() as db:
+                creds = await _viewer_creds(db, user_id, provider)
+        except Exception:
+            logger.info("CTEM cases: access refresh failed for %s", provider, exc_info=True)
+            return
+        _hold_access(key, time.monotonic(), creds is not None)
+
+    task = asyncio.create_task(refresh(), name=f"ctem-access-refresh:{provider}")
+    _ACCESS_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _ACCESS_REFRESHES.pop(key, None))
+    return task
+
+
+async def _viewer_reads(db: AsyncSession, user_id: str, provider: str) -> bool:
+    """Whether *user_id* holds credentials of *provider*: resolved through :func:`_viewer_creds`,
+    the verdict (readable or not) reused for :data:`_ACCESS_MEMO_SECONDS`, then served up to
+    :data:`_ACCESS_STALE_SECONDS` more while resolved again in the background (#4152). A resolution
+    that raises keeps no verdict: the caller's gate treats it as unreadable."""
+    key = (str(user_id), provider)
+    now = time.monotonic()
+    held = _access_memo.get(key)
+    if held is not None:
+        age = now - held[0]
+        if age < _ACCESS_MEMO_SECONDS + _ACCESS_STALE_SECONDS:
+            if age >= _ACCESS_MEMO_SECONDS:
+                _refresh_access_later(key)
+            return held[1]
+    readable = await _viewer_creds(db, user_id, provider) is not None
+    _hold_access(key, now, readable)
+    return readable
+
+
 async def _reads_opencrq(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenCRQ with their own credentials (#936): the gate on the
     OpenCRQ asset names and scenario ids of a case's exploitation reading.
@@ -2661,7 +2727,7 @@ async def _reads_opencrq(db: AsyncSession, user_id: str) -> bool:
     the view build reads the database right after; releasing it made each check wait for the pool.
     """
     try:
-        return await _viewer_creds(db, user_id, "opencrq") is not None
+        return await _viewer_reads(db, user_id, "opencrq")
     except Exception as exc:  # unreadable is not readable: the names stay restricted
         logger.info("CTEM cases: OpenCRQ access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
@@ -2671,7 +2737,7 @@ async def _reads_opencti(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenCTI with their own credentials (CTEM-16-UI, #1115): the
     gate on the Grouping name, ids and link of a case's threat package."""
     try:
-        return await _viewer_creds(db, user_id, "opencti") is not None
+        return await _viewer_reads(db, user_id, "opencti")
     except Exception as exc:  # unreadable is not readable: the package stays restricted
         logger.info("CTEM cases: OpenCTI access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
@@ -2681,7 +2747,7 @@ async def _reads_openaev(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenAEV with their own credentials (#2468): the gate on the
     name, id and link of a case's validation scenario."""
     try:
-        return await _viewer_creds(db, user_id, "openaev") is not None
+        return await _viewer_reads(db, user_id, "openaev")
     except Exception as exc:  # unreadable is not readable: the scenario stays restricted
         logger.info("CTEM cases: OpenAEV access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
