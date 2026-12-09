@@ -57,8 +57,13 @@ PASS_GRACE_SECONDS = 10.0
 LOOKUP_RETRY_STOP_SECONDS = PASS_GRACE_SECONDS / 2
 #: The Redis lock that keeps the passes to one replica at a time.
 LOCK_KEY = "ctem:background-passes:lock"
-#: The lock's lifetime: longer than a whole cycle of cancelled passes, so it never expires under a live holder.
-LOCK_SECONDS = 900
+#: #4524 slice 6: the lock's lifetime without a refresh. A replica stopped mid-cycle (a rollout) never runs its
+#: release, so the next replica waits this long before its first cycle: 900 s held the passes for 15 minutes at
+#: every deploy while the signal inbox grew. A live holder keeps it with :func:`_keep_lock` (every
+#: :data:`LOCK_REFRESH_SECONDS`), so a cycle of any length never loses it.
+LOCK_SECONDS = 120
+#: How often the cycle holding the lock extends it to :data:`LOCK_SECONDS`, well inside it.
+LOCK_REFRESH_SECONDS = 30.0
 #: A cycle longer than this is logged once, naming its slowest pass.
 CYCLE_WARNING_SECONDS = 120.0
 #: #4049: the passes that give their cadence slot back when they do not complete (the next cycle runs them again).
@@ -77,6 +82,10 @@ def _now() -> float:
 
 
 _UNLOCK_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+#: Extends the lock only while this cycle's token still holds it, never a lock another replica took.
+_EXTEND_SCRIPT = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+)
 
 Pass = Callable[[float], Awaitable[Any]]
 
@@ -669,15 +678,33 @@ async def run_cycle() -> bool:
             return False
     except Exception:
         redis = None
+    keeper = asyncio.create_task(_keep_lock(redis, token)) if redis is not None else None
     try:
         await run_passes()
     finally:
+        if keeper is not None:
+            keeper.cancel()
+            await asyncio.wait([keeper])
         if redis is not None:
             try:
                 await redis.eval(_UNLOCK_SCRIPT, 1, LOCK_KEY, token)
             except Exception:
                 logger.debug("CTEM background passes: lock release failed; it expires by itself", exc_info=True)
     return True
+
+
+async def _keep_lock(redis: Any, token: str) -> None:
+    """#4524 slice 6: extend the cycle lock every :data:`LOCK_REFRESH_SECONDS` while the cycle runs.
+
+    Cancelled when the cycle ends. A failed refresh is logged and tried again at the next beat; a lock
+    no longer held by *token* is left alone.
+    """
+    while True:
+        await asyncio.sleep(LOCK_REFRESH_SECONDS)
+        try:
+            await redis.eval(_EXTEND_SCRIPT, 1, LOCK_KEY, token, LOCK_SECONDS)
+        except Exception as e:
+            logger.warning("CTEM background passes: lock refresh failed: %s", format_exception_message(e))
 
 
 async def run_loop(role: str = "web") -> None:
