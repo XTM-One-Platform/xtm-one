@@ -1089,9 +1089,24 @@ async def _with_remote_software(
     then the CVEs' scores when the policy needs them (#2631)."""
     kw = {"remote": remote, "release": release, "reuse_failure": reuse_failure}
     facts = await _with_cve_software(db, row, facts, profile, primary_assets, **kw)
+    # #4409: a bulk prefetch stops between the steps of a row too: the local work around each bounded
+    # read (the resolve, the credential lookup) carried one row seconds past the read deadline.
+    if _read_deadline_passed():
+        return facts
     facts = await _with_threat_software(db, row, facts, profile, primary_assets, **kw)
+    if _read_deadline_passed():
+        return facts
     facts = await _with_cve_fixes(db, row, facts, profile, primary_assets, **kw)
+    if _read_deadline_passed():
+        return facts
     return await _with_cve_scores(db, row, facts, profile, **kw)
+
+
+def _read_deadline_passed() -> bool:
+    """#4409: whether the read deadline of a bulk prefetch (``ctem_cve_software.read_deadline``) has passed."""
+    from app.services.ctem_cve_software import read_timeout
+
+    return read_timeout() is None
 
 
 def _in_savepoint(db: AsyncSession) -> bool:
@@ -1161,6 +1176,8 @@ async def _prepare_rows(
     _forget_failures(db)
     release = release and not _in_savepoint(db)
     for index, row in enumerate(rows):
+        # #4409: the deadline is read before every row; only the first row is read whatever the clock
+        # (#3044), so a pass always decides something.
         if index and deadline is not None and time.monotonic() >= deadline:
             return index
         if row.state not in states:
@@ -1185,6 +1202,10 @@ async def _prepare_rows(
             await _with_remote_software(db, row, facts, profile, primary_assets, release=release, reuse_failure=True)
         except Exception:
             logger.warning("CTEM scope gate: CVE read not prepared for %s", getattr(row, "id", "?"), exc_info=True)
+        if index and deadline is not None and time.monotonic() >= deadline:
+            # #4409: a row the deadline cut mid-read is not prepared: deciding it would record the reads
+            # the deadline refused as failed. Its reads that answered stay in the kept cache for the next pass.
+            return index
     return len(rows)
 
 
@@ -1725,6 +1746,7 @@ async def _decide_again(
     prefetched: bool = False,
     deadline: float | None = None,
     phases: dict[str, float] | None = None,
+    rotate: bool = False,
 ) -> dict[str, int]:
     """*rows* decided again, the profile, link index and OpenCRQ read once per organization and reader.
 
@@ -1742,6 +1764,11 @@ async def _decide_again(
     *phases* (#4349, when given) adds the seconds each step took to its entry: ``profile`` (the
     fallback reader, software profile and link index), ``prefetch`` (the OpenCTI reads),
     ``scenarios`` (the OpenCRQ reads) and ``decide``; a pass answers them in its outcome.
+
+    *rotate* (#4409, :func:`recheck_new`): the rows this call reached but left ``new`` (the row the
+    prefetch stopped at, a prepared row the decision step deferred) have their ``updated_at`` moved,
+    so the next pass, which selects the oldest ``new`` rows, reaches the rows behind them instead of
+    reading the same ones again. A row the prefetch never reached keeps its place.
     """
     counts: dict[str, int] = {}
     profiles: dict[uuid.UUID, Any] = {}
@@ -1774,10 +1801,25 @@ async def _decide_again(
         prepared = await prepare_cve_reads(db, rows, profiles=profiles, links=links, deadline=until)
         if isinstance(prepared, int) and prepared < len(rows):
             counts["deferred"] = len(rows) - prepared
+            if rotate:
+                rows[prepared].updated_at = at
             rows = rows[:prepared]
     _lap("prefetch")
+    # #4409: the rows prepared are decided even when the prefetch ran into the pass deadline (one
+    # row's local work around its bounded reads can carry it past its own stop): the decision step
+    # keeps at least DECIDE_FLOOR_SECONDS, so the reads already taken are never thrown away with
+    # the session and the same oldest rows are not read again from zero on the next pass.
+    decide_by = deadline
+    if deadline is not None and rows:
+        decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
     try:
-        await _decide_rows(db, rows, counts, by_reader, profiles, links, fallback, at, isolate, deadline, _lap)
+        await _decide_rows(
+            db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap, read_by=deadline
+        )
+        if rotate:
+            for row in rows:
+                if row.state == "new":  # the gate never decides ``new``: a row still there was deferred
+                    row.updated_at = at
     finally:
         _lap("decide")
         if phases is not None:
@@ -1798,8 +1840,14 @@ async def _decide_rows(
     isolate: bool,
     deadline: float | None,
     lap: Callable[[str], None],
+    *,
+    read_by: float | None = None,
 ) -> None:
-    """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split)."""
+    """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
+
+    #4409: *deadline* bounds the decisions; *read_by* (the pass deadline, when given) bounds the OpenCRQ
+    read, which the decide floor never extends: a read that needs more waits for the next pass.
+    """
     for index, row in enumerate(rows):
         if deadline is not None and time.monotonic() >= deadline:
             counts["deferred"] = counts.get("deferred", 0) + len(rows) - index
@@ -1809,7 +1857,7 @@ async def _decide_rows(
         reader = scenario_reader(row, fallback)
         if reader not in by_reader:
             lap("decide")
-            by_reader[reader] = await _bulk_scenarios(db, reader, deadline)
+            by_reader[reader] = await _bulk_scenarios(db, reader, deadline if read_by is None else read_by)
             lap("scenarios")
         if by_reader[reader].note == SCENARIOS_TIMED_OUT:
             # #4293 reopen: the OpenCRQ read ran out of the pass's time: the row waits for the next
@@ -1844,6 +1892,10 @@ async def _decide_rows(
 
 #: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
 DECIDE_RESERVE_SECONDS = 5.0
+#: #4409: the seconds the decision step of :func:`_decide_again` keeps after its prefetch, even past the
+#: pass deadline, never more than twice this past it: under ``ctem_background_passes.LOOKUP_RETRY_STOP_SECONDS``
+#: (5 s), so a pass that decides what it prepared still commits before its own stop.
+DECIDE_FLOOR_SECONDS = 2.0
 
 
 async def _bulk_scenarios(db: AsyncSession, reader: uuid.UUID | None, deadline: float | None) -> gate.ScenarioIndex:
@@ -1907,10 +1959,11 @@ async def recheck_new(
             )
         ).scalars()
     )
+    # #4409: rotate: the rows reached but left ``new`` move behind the backlog, never selected again first.
     if progress is None:
-        return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline)
+        return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, rotate=True)
     progress.selected += len(rows)
-    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, phases=progress.phases)
+    return await _decide_again(db, rows, now=at, isolate=True, deadline=deadline, phases=progress.phases, rotate=True)
 
 
 async def recheck_new_due() -> bool:

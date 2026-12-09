@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#4409: after #4366 the new-signal recheck still decided 0 rows and re-read the same 500 every pass.
+
+On a production platform every ``new_signal_recheck`` run spent ``prefetch 20.3 s`` of its 20 s
+budget, ``decide 0.0``, ``deferred 500``: the prefetch ran past its 5 s reserve (a row's local work
+around its bounded reads is not bounded), the decision step met the deadline on its first row and
+threw every read away, and a deferred row kept its ``updated_at``, so the next pass selected the same
+oldest rows again. Now:
+
+- the prefetch reads the deadline before every row and between the read steps of a row; a row the
+  deadline cut mid-read is not prepared;
+- the rows prepared are decided even when the prefetch ran into the deadline (``DECIDE_FLOOR_SECONDS``);
+- the recheck moves the ``updated_at`` of the rows it reached but left ``new``, so the next pass
+  reaches the rows behind them.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.services import ctem_cve_software
+from app.services import ctem_scope_gate as gate
+from app.services import ctem_scope_gate_store as store
+
+NOW = datetime(2026, 12, 9, 3, 0, tzinfo=UTC)
+BUDGET = 20.0
+
+
+def _row(n: int) -> Any:
+    return SimpleNamespace(
+        id=f"row-{n:03d}",
+        organization_id="org",
+        state="new",
+        decision=None,
+        updated_at=NOW - timedelta(hours=2, seconds=-n),
+        recorded_by=None,
+    )
+
+
+def _facts() -> gate.SignalFacts:
+    return gate.SignalFacts(
+        trigger_path="new_vulnerability",
+        lens="world",
+        subject_kind="vulnerability",
+        subject_ref="CVE-2026-0001",
+        source_provider="opencti",
+        evidence={"cve": "CVE-2026-0001"},
+    )
+
+
+class _Nested:
+    async def __aenter__(self) -> _Nested:
+        return self
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+
+class _Backlog:
+    """A session over ``new`` rows: each select answers the oldest still new past the grace, up to its limit."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        self.rows = rows
+        self.info: dict[str, Any] = {}
+
+    async def execute(self, statement: Any) -> Any:
+        limit = statement._limit_clause.value
+        due = [r for r in self.rows if r.state == "new" and r.updated_at < NOW - store.UNDECIDED_GRACE]
+        picked = sorted(due, key=lambda r: r.updated_at)[:limit]
+        return SimpleNamespace(scalars=lambda: iter(picked))
+
+    def begin_nested(self) -> _Nested:
+        return _Nested()
+
+    def in_nested_transaction(self) -> bool:
+        return False
+
+    async def commit(self) -> None:
+        return None
+
+
+def _db(rows: list[Any]) -> Any:
+    """The backlog double, typed as the session the store takes."""
+    return _Backlog(rows)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A fake monotonic clock and no I/O: the profile, link index and OpenCRQ reads answer at once."""
+    now = SimpleNamespace(t=0.0, decided=[], read=[])
+
+    async def _none(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> gate.ScenarioIndex:
+        return gate.ScenarioIndex()
+
+    async def _evaluate(_db: Any, row: Any, **_kw: Any) -> None:
+        now.decided.append(row.id)
+        row.state = "to_validate"
+        row.updated_at = NOW
+
+    monkeypatch.setattr(time, "monotonic", lambda: now.t)
+    monkeypatch.setattr(store, "_profile", _none)
+    monkeypatch.setattr(store, "_primary_assets", _none)
+    monkeypatch.setattr(store, "default_scenario_reader", _none)
+    monkeypatch.setattr(store, "read_scenarios", _scenarios)
+    monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: None)
+    monkeypatch.setattr(store, "facts_of", lambda _row: _facts())
+    monkeypatch.setattr(store, "evaluate", _evaluate)
+    return now
+
+
+def _slow_rows(monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace, seconds: float) -> None:
+    """Each row's whole read set takes *seconds*, whatever its read deadline (the unbounded local work)."""
+
+    async def _remote(_db: Any, row: Any, *_a: Any, **_kw: Any) -> None:
+        clock.read.append(row.id)
+        clock.t += seconds
+
+    monkeypatch.setattr(store, "_with_remote_software", _remote)
+
+
+async def test_slow_reads_still_leave_the_reserve_and_decide_rows(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _slow_rows(monkeypatch, clock, 3.0)
+    rows = [_row(n) for n in range(500)]
+    progress = store.LookupRetryProgress()
+    counts = await store.recheck_new(_db(rows), now=NOW, batch=500, deadline=BUDGET, progress=progress)
+    decided = sum(v for k, v in counts.items() if k != "deferred")
+    assert decided > 0 and counts["to_validate"] == decided
+    assert decided + counts["deferred"] == 500
+    # The prefetch stopped at its own bound: the decision step kept the reserve.
+    assert progress.phases["prefetch"] <= BUDGET - store.DECIDE_RESERVE_SECONDS
+    assert clock.t <= BUDGET
+
+
+async def test_a_row_that_overruns_the_pass_deadline_never_throws_the_prepared_rows_away(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two rows fit, then one row's local work carries the prefetch past the pass deadline (20.3 s of 20 s
+    # in production): the stop of the pass is still seconds away, the rows prepared are decided.
+    durations = iter([4.0, 4.0, 13.0])
+
+    async def _remote(_db: Any, row: Any, *_a: Any, **_kw: Any) -> None:
+        clock.read.append(row.id)
+        clock.t += next(durations, 1.0)
+
+    monkeypatch.setattr(store, "_with_remote_software", _remote)
+    rows = [_row(n) for n in range(10)]
+    counts = await store.recheck_new(_db(rows), now=NOW, batch=10, deadline=BUDGET)
+    # Before #4409 the decision met the deadline on its first row and deferred every row.
+    assert clock.decided == ["row-000", "row-001"]
+    assert counts == {"to_validate": 2, "deferred": 8}
+
+
+async def test_the_next_pass_selects_rows_the_previous_one_never_saw(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _slow_rows(monkeypatch, clock, 3.0)
+    rows = [_row(n) for n in range(50)]
+    db = _db(rows)
+
+    await store.recheck_new(db, now=NOW, batch=50, deadline=clock.t + BUDGET)
+    first_read, first_decided = list(clock.read), list(clock.decided)
+    clock.read.clear()
+    clock.decided.clear()
+    await store.recheck_new(db, now=NOW, batch=50, deadline=clock.t + BUDGET)
+
+    assert first_decided and clock.decided
+    # The row the first prefetch was cut on moved behind the backlog: nothing is read twice.
+    assert not set(first_read) & set(clock.read)
+    assert clock.read[0] == f"row-{len(first_read):03d}"
+    cut = rows[len(first_read) - 1]
+    assert cut.state == "new" and cut.updated_at == NOW
+    # The rows no pass reached kept their place.
+    assert all(r.updated_at < NOW for r in rows if r.id not in first_read + clock.read)
+
+
+async def test_a_deferred_prepared_row_moves_behind_the_backlog(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _slow_rows(monkeypatch, clock, 0.0)
+
+    async def _timed_out(_db: Any, _reader: Any, _deadline: Any) -> gate.ScenarioIndex:
+        return gate.ScenarioIndex(note=store.SCENARIOS_TIMED_OUT)
+
+    monkeypatch.setattr(store, "_bulk_scenarios", _timed_out)
+    rows = [_row(n) for n in range(3)]
+    counts = await store.recheck_new(_db(rows), now=NOW, batch=3, deadline=BUDGET)
+    assert counts == {"deferred": 3}
+    assert all(r.state == "new" and r.updated_at == NOW for r in rows)
+
+
+async def test_rows_another_pass_defers_keep_their_place(
+    clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only the new-signal recheck rotates: the lookup retry and the parked recheck keep updated_at.
+    _slow_rows(monkeypatch, clock, 30.0)
+    rows = [_row(n) for n in range(3)]
+    before = [r.updated_at for r in rows]
+    counts = await store._decide_again(_db(rows), rows, now=NOW, isolate=True, deadline=BUDGET)
+    assert counts["deferred"] == 3  # past the pass's own stop: nothing decided, nothing moved
+    assert [r.updated_at for r in rows] == before
+
+
+async def test_the_read_steps_of_one_row_stop_at_the_read_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = SimpleNamespace(t=0.0)
+    steps: list[str] = []
+    monkeypatch.setattr(time, "monotonic", lambda: clock.t)
+
+    def _step(name: str, seconds: float) -> Any:
+        async def _read(_db: Any, _row: Any, facts: Any, *_a: Any, **_kw: Any) -> Any:
+            steps.append(name)
+            clock.t += seconds
+            return facts
+
+        return _read
+
+    monkeypatch.setattr(store, "_with_cve_software", _step("cve_software", 6.0))
+    monkeypatch.setattr(store, "_with_threat_software", _step("threat_software", 6.0))
+    monkeypatch.setattr(store, "_with_cve_fixes", _step("cve_fixes", 6.0))
+    monkeypatch.setattr(store, "_with_cve_scores", _step("cve_scores", 6.0))
+    facts = _facts()
+    with ctem_cve_software.read_deadline(10.0):
+        assert await store._with_remote_software(None, _row(0), facts, None, None) is facts  # type: ignore[arg-type]
+    assert steps == ["cve_software", "threat_software"]
+    steps.clear()
+    clock.t = 0.0
+    await store._with_remote_software(None, _row(0), facts, None, None)  # type: ignore[arg-type]
+    assert steps == ["cve_software", "threat_software", "cve_fixes", "cve_scores"]
