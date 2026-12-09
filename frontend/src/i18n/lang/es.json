@@ -22129,6 +22129,7 @@
   "Waits for {name}: {gate}": "Espera a {name}: {gate}",
   "Waiting for: {decision}": "Esperando: {decision}",
   "Max CVSS {score}": "CVSS máx. {score}",
+  "Max CVSS {score} (v{version})": "CVSS máx. {score} (v{version})",
   "Development dependency only": "Solo dependencia de desarrollo",
   "Severity: low (advisory)": "Gravedad: baja (aviso)",
   "Severity: medium (advisory)": "Gravedad: media (aviso)",
@@ -23774,5 +23775,6 @@
   "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# documento no contiene} other {# documentos no contienen}} texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar: {count, plural, one {elimínelo} other {elimínelos}} desde la lista de documentos.",
   "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# activo del inventario lleva este nombre} other {# activos del inventario llevan este nombre: no se elige ninguno}}",
   "Upgrade target: {version}": "Versión objetivo: {version}",
-  "Advisories: {list}": "Avisos de seguridad: {list}"
+  "Advisories: {list}": "Avisos de seguridad: {list}",
+  "{score} (v{version})": "{score} (v{version})"
 }
