@@ -469,6 +469,29 @@ def _family_drops(token: str) -> bool:
     return bool(_VERSION_TOKEN.fullmatch(core)) and not core.isdigit()
 
 
+#: #4514: the words a source writes for "no product" (``n/a n/a (n/a)`` from a CVE record whose vendor,
+#: product and version are unknown), never a product name.
+PLACEHOLDER_SOFTWARE_WORDS: frozenset[str] = frozenset({"n/a", "na", "unknown", "unspecified", "none", "-", "*"})
+
+
+def is_placeholder_software(name: str) -> bool:
+    """Whether a software reference names no product at all (#4514).
+
+    True when every word, its brackets and trailing commas removed, is a placeholder word
+    (:data:`PLACEHOLDER_SOFTWARE_WORDS`) or a placeholder version (:data:`PLACEHOLDER_VERSIONS`), and
+    for an empty reference: ``n/a n/a (n/a)``, ``N/A``, ``unknown``, ``unspecified (*)`` and ``""`` are
+    placeholders; ``google chrome 4.0.249.14`` is not. A CPE is a placeholder when its vendor and product
+    parts are.
+    """
+    text = str(name or "").strip().lower()
+    if text.startswith("cpe:"):
+        parts = text.split(":")
+        start = 3 if text.startswith("cpe:2.3:") else 2
+        text = " ".join(parts[start : start + 2])
+    words = [w.strip("()[]{},;") for w in text.split()]
+    return all(not w or w in PLACEHOLDER_SOFTWARE_WORDS or w in PLACEHOLDER_VERSIONS for w in words)
+
+
 def software_family(ref: str) -> str:
     """The product family a software reference names, its version left out, case-folded (#3162).
 
@@ -484,8 +507,12 @@ def software_family(ref: str) -> str:
     #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``) and an architecture phrase
     (``for x64-based systems``, ``x64``) are dropped as well, the release integer kept:
     ``Microsoft SQL Server 2022 for x64-based systems (CU28) 16.0.0`` is ``microsoft sql server 2022``.
+
+    #4514: a placeholder reference (``n/a n/a (n/a)``, :func:`is_placeholder_software`) names no family: ``""``.
     """
     text = str(ref or "").strip()
+    if is_placeholder_software(text):
+        return ""
     if text.lower().startswith("cpe:"):
         parts = text.lower().split(":")
         start = 3 if text.lower().startswith("cpe:2.3:") else 2

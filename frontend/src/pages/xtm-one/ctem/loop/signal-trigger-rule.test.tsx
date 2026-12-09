@@ -70,6 +70,8 @@ describe("signal rule facts", () => {
     ]);
     expect(signalRuleFacts({ software: ["nginx"], pir: [{ pir_id: "a", score_at_delivery: 90 }] }).map((f) => f.key)).toEqual(["software", "pir"]);
     expect(signalRuleFacts({ software: [""], pir: [] })).toEqual([]);
+    // #4514: a placeholder product names no software rule fact.
+    expect(signalRuleFacts({ software: ["n/a n/a (n/a)"] })).toEqual([]);
     expect(signalRuleFacts({ event: "create" })).toEqual([]);
     expect(signalRuleFacts(null)).toEqual([]);
   });

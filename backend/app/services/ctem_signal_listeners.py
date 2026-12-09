@@ -348,10 +348,25 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     if kind.startswith("relationship:"):
         # CTEM-08: the software or asset the relationship starts from, so the scope
         # gate resolves the signal to the software product it names.
+        from app.services.ctem_primary_assets import is_placeholder_software
         from app.services.ctem_trigger_rules import source_name
 
         source = source_name(payload)
-        if source:
+        if source and is_placeholder_software(source):
+            # #4514: a Software named ``n/a n/a (n/a)`` (a CVE record with no vendor, product or version)
+            # names no product: no software evidence, and one signal per CVE, never grouped through the
+            # placeholder Software every such relationship starts from (its STIX id is dropped too).
+            evidence.pop("source_ref", None)
+            subject = cve.upper() if cve else target
+            if subject:
+                from app.services.ctem_signals import default_dedupe_key
+
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", subject, "", "")
+                pirs = _pir_matches(data, payload)
+                if pirs:
+                    evidence["pir"] = pirs
+                return _relationship_fields(external_id, ref, label, evidence, data, payload, dedupe)
+        elif source:
             evidence["software"] = [source]
             # #3162: OpenCTI relates a CVE to one Software entity per affected version (``google chrome
             # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
