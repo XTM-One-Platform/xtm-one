@@ -21166,6 +21166,7 @@
   "Affected assets": "Activos afectados",
   "Version source: none yet": "Origen de la versión: ninguno por ahora",
   "Not in the inventory": "No está en el inventario",
+  "Several matches": "Varias coincidencias",
   "Other names": "Otros nombres",
   "Also named {names}": "También llamado {names}",
   "Product not seen on this asset": "Producto no visto en este activo",
@@ -23762,5 +23763,6 @@
   "Delete document (its content can never be embedded)": "Eliminar documento (su contenido nunca podrá incrustarse)",
   "Delete this document?": "¿Eliminar este documento?",
   "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} no contiene texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar. Eliminarlo borra el error.",
-  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# documento no contiene} other {# documentos no contienen}} texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar: {count, plural, one {elimínelo} other {elimínelos}} desde la lista de documentos."
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# documento no contiene} other {# documentos no contienen}} texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar: {count, plural, one {elimínelo} other {elimínelos}} desde la lista de documentos.",
+  "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# activo del inventario lleva este nombre} other {# activos del inventario llevan este nombre: no se elige ninguno}}"
 }

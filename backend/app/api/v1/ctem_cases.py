@@ -1206,6 +1206,10 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         )
         # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
         case_assets.mark_inventory_rows(affected.get("assets"))
+        # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
+        not_held = await case_assets.drop_ambiguous_names(
+            db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")
+        )
         if getattr(case, "remediation_kind", None) == "patch":
             # #4331: a member no affected product runs on is set apart, out of the exposed count;
             # a row with no product reading says when each source last saw the asset.
@@ -1216,6 +1220,7 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
             "crypto": crypto,
             "assets": assets,
+            "assets_not_in_inventory": not_held,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
             # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
             "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),

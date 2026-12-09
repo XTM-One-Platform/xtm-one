@@ -98,13 +98,22 @@ const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> 
 
 /**
  * The version cell of an asset: its versions, "Unknown" for an unknown one, "Product not seen on this asset" when the
- * inventory holds the asset but reads no version of the case's product on it, and "Not in the inventory" only when no
- * inventory asset has that name (#4039).
+ * inventory holds the asset but reads no version of the case's product on it, "Several matches" when several
+ * inventory assets carry its name (#4417, none guessed; the count is in the tooltip so the label fits the cell), and
+ * "Not in the inventory" only when no inventory asset has that name (#4039).
  */
 function assetVersionText(asset: CtemCaseAffectedAsset, t: (s: string) => string): string {
-  if (!asset.in_inventory) return t("Not in the inventory");
+  if (!asset.in_inventory) return asset.ambiguous ? t("Several matches") : t("Not in the inventory");
   if (!productRead(asset)) return t("Product not seen on this asset");
   return (asset.versions ?? []).map((v) => (v === "unknown" ? t("Unknown") : v)).join(", ");
+}
+
+/** The tooltip of an ambiguous row (#4417): how many inventory assets carry its name, none guessed. */
+function ambiguousTip(asset: CtemCaseAffectedAsset, t: (s: string, values?: Record<string, string | number>) => string): string | undefined {
+  if (asset.in_inventory || !asset.ambiguous) return undefined;
+  return t("{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}", {
+    count: asset.inventory_matches ?? 2,
+  });
 }
 
 /** The sync date of a row's version, its source and date in the product tooltip (#3885 point 4); one tab stop per routed row (#12070). */
@@ -280,6 +289,7 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             cell: (a: CtemCaseAffectedAsset) => (
               <TruncatedText
                 text={assetVersionText(a, t_i18n)}
+                tip={ambiguousTip(a, t_i18n)}
                 className={cn(versionCap, !(a.in_inventory && productRead(a)) && "text-default-secondary")}
               />
             ),
