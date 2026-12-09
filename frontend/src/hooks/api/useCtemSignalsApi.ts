@@ -121,6 +121,29 @@ export const CTEM_SIGNAL_FILTER_STATES: readonly CtemSignalFilterState[] = [...C
 /** The counts by state a signal read answers, with the closed-case signals apart (#4241). */
 export type CtemSignalStateCounts = Partial<Record<CtemSignalFilterState, number>>;
 
+/**
+ * The stage views of the home exposure funnel (#4492): one list filter that keeps several counted
+ * states, so the In scope and Validated figures open exactly the rows they count. The backend twin is
+ * `SIGNAL_STAGE_VIEWS` in backend/app/services/ctem_signals.py; the funnel reads its stages from here.
+ */
+export const CTEM_SIGNAL_STAGE_VIEWS = {
+  in_scope: ["to_validate", "watchlist", "confirmed", "case_opened", CTEM_CASE_CLOSED_COUNT],
+  validated: ["confirmed", "case_opened", CTEM_CASE_CLOSED_COUNT],
+} as const satisfies Record<string, readonly CtemSignalFilterState[]>;
+export type CtemSignalStageView = keyof typeof CTEM_SIGNAL_STAGE_VIEWS;
+/** What the list's `state` filter takes: a counted state or a stage view (#4492). */
+export type CtemSignalListFilter = CtemSignalFilterState | CtemSignalStageView;
+
+/** True for a stage view of the exposure funnel (#4492). */
+export function isSignalStageView(state: string | null | undefined): state is CtemSignalStageView {
+  return state != null && Object.prototype.hasOwnProperty.call(CTEM_SIGNAL_STAGE_VIEWS, state);
+}
+
+/** The counted states a list filter keeps: the stage view's members, or the one state. */
+export function signalFilterMembers(state: CtemSignalListFilter): readonly CtemSignalFilterState[] {
+  return isSignalStageView(state) ? CTEM_SIGNAL_STAGE_VIEWS[state] : [state];
+}
+
 /** The state a signal reads as: `case_closed` for a `case_opened` signal whose case is closed (#4241). */
 export function signalShownState(signal: Pick<CtemSignal, "state" | "case_state">): CtemSignalFilterState {
   return signal.state === "case_opened" && signal.case_state === "closed" ? CTEM_CASE_CLOSED_COUNT : signal.state;
@@ -220,7 +243,9 @@ export interface CtemSignalPage extends CtemSignalList {
 
 /** What the Signals page asks the server for one page (#3158): its state, filters, search, sort and page. */
 export interface CtemSignalPageQuery {
-  state: CtemSignalFilterState | null;
+  state: CtemSignalListFilter | null;
+  /** Keep the signals created at or after it (ISO), the 72 h number tile's window (#4492). */
+  recordedSince?: string | null;
   triggerPaths: string[];
   sources: string[];
   q: string;
@@ -246,6 +271,7 @@ function signalPageParams(query: Omit<CtemSignalPageQuery, "offset" | "limit">, 
   const params = new URLSearchParams({ view: "row", limit: String(limit), offset: String(offset) });
   if (facets) params.set("facets", "true");
   if (query.state) params.set("state", query.state);
+  if (query.recordedSince) params.set("recorded_since", query.recordedSince);
   for (const path of query.triggerPaths) params.append("trigger_path", path);
   for (const source of query.sources) params.append("source_provider", source);
   if (query.q.trim()) params.set("q", query.q.trim());
@@ -270,7 +296,7 @@ const SIGNAL_PAGE_STALE_MS = 30_000;
 export function useCtemSignalPage(query: CtemSignalPageQuery) {
   const { offset, limit, ...rest } = query;
   return useQuery<CtemSignalPage>({
-    queryKey: ["ctem-signals", "page", rest.state ?? "all", rest.triggerPaths, rest.sources, rest.q.trim(), rest.sort, offset, limit],
+    queryKey: ["ctem-signals", "page", rest.state ?? "all", rest.recordedSince ?? "any", rest.triggerPaths, rest.sources, rest.q.trim(), rest.sort, offset, limit],
     queryFn: () => api.get(`/ctem-signals?${signalPageParams(rest, offset, limit, true)}`),
     placeholderData: keepPreviousData,
     staleTime: SIGNAL_PAGE_STALE_MS,

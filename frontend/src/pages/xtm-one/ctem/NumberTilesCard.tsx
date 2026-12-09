@@ -24,8 +24,7 @@ import { cn } from "@/lib/utils";
 import { caseDueFlags, casesListHref } from "./cases-due";
 import { CASE_STATE_LABEL } from "./cases-shared";
 import { STAGE_STATES } from "./exposure-funnel";
-import { signalsHref } from "./loop/signals-route";
-import { tileFigures } from "./number-tiles";
+import { newSignalsHref, tileFigures } from "./number-tiles";
 
 interface Segment {
   key: string;
@@ -179,7 +178,7 @@ export function NumberTilesCard() {
           delta={figures.newSignals.current - figures.newSignals.previous}
           goodWhenDown
           spark={figures.newSignals.daily}
-          href={signalsHref({ state: "to_validate" })}
+          href={newSignalsHref(now)}
         />
         <Tile
           id="resolved"

@@ -22,19 +22,55 @@
  * the same way, so the rows of each stage add up to its total.
  */
 import { CTEM_OPEN_CASE_STATES } from "@/hooks/api/useCtemCasesApi";
-import type { CtemSignalCountRow } from "@/hooks/api/useCtemSignalsApi";
+import { CTEM_SIGNAL_STAGE_VIEWS, type CtemSignalCountRow, type CtemSignalListFilter } from "@/hooks/api/useCtemSignalsApi";
+
+import { casesListHref } from "./cases-due";
+import { signalsHref } from "./loop/signals-route";
 
 export type ExposureFunnelStageKey = "signals" | "in_scope" | "validated" | "in_case";
 
 const EXPOSURE_FUNNEL_STAGES: readonly ExposureFunnelStageKey[] = ["signals", "in_scope", "validated", "in_case"];
 
-/** The signal states each stage holds (the counted state: `case_closed` apart from `case_opened`). */
+/**
+ * The signal states each stage holds (the counted state: `case_closed` apart from `case_opened`). In scope and
+ * Validated are the Signals list's stage views, so a stage counts and opens one definition (#4492 retest).
+ */
 export const STAGE_STATES: Record<ExposureFunnelStageKey, readonly string[] | null> = {
   signals: null,
-  in_scope: ["to_validate", "watchlist", "confirmed", "case_opened", "case_closed"],
-  validated: ["confirmed", "case_opened", "case_closed"],
+  in_scope: CTEM_SIGNAL_STAGE_VIEWS.in_scope,
+  validated: CTEM_SIGNAL_STAGE_VIEWS.validated,
   in_case: ["case_opened"],
 };
+
+/**
+ * The Signals list filter each stage opens (#4492, retest FAIL of #4501): its exact states, so the list
+ * holds the rows the figure counts. `null`: every signal.
+ */
+const STAGE_LIST_FILTER: Record<ExposureFunnelStageKey, CtemSignalListFilter | null> = {
+  signals: null,
+  in_scope: "in_scope",
+  validated: "validated",
+  in_case: "case_opened",
+};
+
+/** The list each stage figure opens: the Signals tab on {@link STAGE_LIST_FILTER}, so its total equals the figure. */
+export const STAGE_HREF: Record<ExposureFunnelStageKey, string> = {
+  signals: signalsHref(),
+  in_scope: signalsHref({ state: STAGE_LIST_FILTER.in_scope }),
+  validated: signalsHref({ state: STAGE_LIST_FILTER.validated }),
+  in_case: signalsHref({ state: STAGE_LIST_FILTER.in_case }),
+};
+
+/**
+ * The branch links (#4492): open cases, waiting for a decision, and in work, the open cases not waiting
+ * (`in_work`, the same split as {@link caseBranch}), never the whole Cases list.
+ */
+export const BRANCH_HREF = {
+  open: "/ctem/cases",
+  waiting: casesListHref({ state: "waiting_decision" }),
+  inWork: casesListHref({ state: "in_work" }),
+  resolved: casesListHref({ state: "resolved" }),
+} as const;
 
 /** How the first band is split: the dimension of `GET /ctem-signals/counts`. */
 export type ExposureFunnelBreakdown = "source" | "lens" | "trigger_path";
@@ -197,6 +233,18 @@ export function exposureFlowLayout(model: ExposureFunnelModel, width: number): E
   return { width, pitch, steps };
 }
 
+/**
+ * The left edge of a drop label `labelWidth` px wide (measured), so it ends inside the flow box: at its
+ * strand's end when it fits, else moved left until its right edge meets the flow's right edge, never past
+ * the flow's left edge (#4492, retest FAIL of #4501: at 1080 the last label ran 31 px past the flow and
+ * over the branch's "In work" link). Each label sits on its own staircase row, so a label moved left
+ * never meets another one; a label wider than the whole flow is ellipsized by the card.
+ */
+export function dropLabelLeft(step: Pick<ExposureFlowStep, "labelX">, labelWidth: number, width: number): number {
+  if (!(labelWidth > 0) || step.labelX + labelWidth <= width) return step.labelX;
+  return Math.max(width - labelWidth, 0);
+}
+
 const px = (value: number) => value.toFixed(1);
 
 /**
@@ -233,23 +281,45 @@ export function exposureLinePath(layout: ExposureFlowLayout, model: ExposureFunn
   return `M0,${px(startTop)} ${tops.join(" ")} ${bottoms.join(" ")} Z`;
 }
 
-/** A dropped strand: its root on the band's bottom at the split, its end at its label row. */
-export function exposureStrandPath(layout: ExposureFlowLayout, step: ExposureFlowStep): string {
+/**
+ * How far right of its split a strand or hairline runs on its label row: to its label, 6 px short of it,
+ * or, when `dropLabelLeft` moved the label left (#4492 UX round 1, B1: the dashed hairline crossed the
+ * moved label at 1080), 4 px short of the label's new left edge, never less than 4 px from the split.
+ */
+export function strandReach(layout: ExposureFlowLayout, step: ExposureFlowStep, labelLeft?: number): number {
   const dx = Math.min(layout.pitch * 0.4, 48);
+  if (labelLeft === undefined || labelLeft >= step.labelX) return dx;
+  return Math.max(Math.min(dx, labelLeft - 4 - step.x), 4);
+}
+
+/**
+ * A dropped strand: its root on the band's bottom at the split, its end at its label row, short of its label.
+ * A label moved left over its own split (#4492 UX round 2, B2: the strand end ran into "2 confirmés" at
+ * 1080 in fr and ja) ends the strand above the label row, as the hairline does, with no reach to the right.
+ */
+export function exposureStrandPath(layout: ExposureFlowLayout, step: ExposureFlowStep, labelLeft?: number): string {
+  const dx = strandReach(layout, step, labelLeft);
   const x = step.x;
   const y0 = EXPOSURE_FLOW_TOP + step.kept;
   const y1 = y0 + step.strand;
   const row = step.labelY ?? EXPOSURE_FLOW_HEIGHT;
   const end = Math.min(step.strand, 12);
+  if (labelLeft !== undefined && labelLeft < x + 8) {
+    const stop = Math.max(row - 12, y1);
+    const t = Math.max(end, 1);
+    return `M${px(x)},${px(y0)} C${px(x + t * 0.9)},${px(y0)} ${px(x + t)},${px((y0 + stop) / 2)} ${px(x + t)},${px(stop)} L${px(x)},${px(stop)} L${px(x)},${px(y1)} Z`;
+  }
   const e0 = row - end / 2;
   const e1 = e0 + end;
   return `M${px(x)},${px(y0)} C${px(x + dx * 0.9)},${px(y0)} ${px(x)},${px(e0)} ${px(x + dx)},${px(e0)} L${px(x + dx)},${px(e1)} C${px(x - 4)},${px(e1)} ${px(x)},${px(y1)} ${px(x)},${px(y1)} Z`;
 }
 
-/** Nothing dropped: a dashed hairline from the band to the label row. */
-export function exposureHairlinePath(layout: ExposureFlowLayout, step: ExposureFlowStep): string {
-  const dx = Math.min(layout.pitch * 0.4, 48);
+/** Nothing dropped: a dashed hairline from the band to the label row, ending short of its label. */
+export function exposureHairlinePath(layout: ExposureFlowLayout, step: ExposureFlowStep, labelLeft?: number): string {
+  const dx = strandReach(layout, step, labelLeft);
   const row = step.labelY ?? EXPOSURE_FLOW_HEIGHT;
   const x = step.x;
+  // A label moved left over its own split (a longer locale at 1080): the hairline stops above the label's row.
+  if (labelLeft !== undefined && labelLeft < x + 8) return `M${px(x)},${px(EXPOSURE_FLOW_TOP + step.height)} L${px(x)},${px(row - 12)}`;
   return `M${px(x)},${px(EXPOSURE_FLOW_TOP + step.height)} L${px(x)},${px(row - 8)} C${px(x)},${px(row)} ${px(x + 4)},${px(row)} ${px(x + dx)},${px(row)}`;
 }

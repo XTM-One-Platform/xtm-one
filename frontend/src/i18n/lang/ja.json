@@ -23925,5 +23925,7 @@
   "No account is connected: authorize the integration with OAuth.": "アカウントが接続されていません。OAuth で連携を認可してください。",
   "Not connected: the integration's credentials are missing.": "未接続です。連携の認証情報がありません。",
   "Ask an administrator to authorize it.": "管理者に認可を依頼してください。",
-  "Ask its owner to authorize it.": "所有者に認可を依頼してください。"
+  "Ask its owner to authorize it.": "所有者に認可を依頼してください。",
+  "Exposure funnel stage: {stage}": "露出ファネルの段階: {stage}",
+  "Recorded since {time}": "{time} 以降に記録"
 }

@@ -39,6 +39,8 @@ Lens = Literal[LENSES]  # type: ignore[valid-type]
 SignalState = Literal[SIGNAL_STATES]  # type: ignore[valid-type]
 #: The states the list filters on: the stored ones and ``case_closed``, the signals of a closed case (#4241).
 SignalFilterState = Literal[signals.SIGNAL_FILTER_STATES]  # type: ignore[valid-type]
+#: What the list's ``state`` takes: a counted state or a home funnel stage view (``in_scope``, ``validated``, #4492).
+SignalListFilter = Literal[signals.SIGNAL_LIST_FILTERS]  # type: ignore[valid-type]
 SubjectKind = Literal[SUBJECT_KINDS]  # type: ignore[valid-type]
 
 
@@ -529,12 +531,15 @@ async def delete_ctem_webhook_source(
 
 @router.get("")
 async def list_ctem_signals(
-    state: SignalFilterState | None = Query(default=None),
+    state: SignalListFilter | None = Query(default=None),
     trigger_path: list[TriggerPath] | None = Query(default=None),
     lens: Lens | None = Query(default=None),
     case_id: uuid.UUID | None = Query(default=None),
     source_provider: list[str] | None = Query(default=None),
     since: datetime | None = Query(default=None),
+    recorded_since: datetime | None = Query(
+        default=None, description="Keep the signals created at or after it (#4492)"
+    ),
     q: str | None = Query(default=None, max_length=signals.MAX_SEARCH_CHARS),
     sort: Literal[signals.SIGNAL_SORTS] | None = Query(default=None),  # type: ignore[valid-type]
     direction: Literal["asc", "desc"] | None = Query(default=None),
@@ -556,6 +561,9 @@ async def list_ctem_signals(
     record is read by id). ``facets=true`` adds
     ``facets`` (:func:`ctem_signals.signal_facets`): the counts per trigger path, source and state
     the Signals table's Filters panel and state tabs draw, complete whatever the page.
+    ``state`` also takes a home funnel stage view (``in_scope``, ``validated``: several counted
+    states at once) and ``recorded_since`` keeps the signals created at or after it, so each
+    home figure opens the rows it counts (#4492).
     """
     _require_xtm_one()
     if source_provider and any(len(p) > 40 for p in source_provider):
@@ -569,6 +577,8 @@ async def list_ctem_signals(
         return empty
     reader = await _reader(db, user)
     since = since if since is None or since.tzinfo else since.replace(tzinfo=UTC)
+    if recorded_since is not None and recorded_since.tzinfo is None:
+        recorded_since = recorded_since.replace(tzinfo=UTC)
     rows, total, counts = await signals.list_signals(
         db,
         organization_id=primary.id,
@@ -585,6 +595,7 @@ async def list_ctem_signals(
         limit=limit,
         offset=offset,
         compact=view == "row",
+        recorded_since=recorded_since,
     )
     shaped = rows if view == "row" else [signals.to_dict(r) for r in rows]
     out: dict[str, Any] = {"total": total, "counts": counts, "signals": shaped}
@@ -600,6 +611,7 @@ async def list_ctem_signals(
             lens=lens,
             case_id=case_id,
             since=since,
+            recorded_since=recorded_since,
         )
     return out
 
