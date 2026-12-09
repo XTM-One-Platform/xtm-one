@@ -917,6 +917,7 @@ def _forget_ctem_read_memos():
         cases_source = sys.modules.get("app.services.ctem_cases_source")
         if cases_source is not None:
             cases_source._creds_memo.clear()
+            cases_source._CREDS_REFRESHES.clear()
 
     forget()
     yield
