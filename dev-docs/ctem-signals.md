@@ -1265,7 +1265,9 @@ order:
      that names no asset keeps that reference, which the case loop keys as
      `<kind>:finding/<id>` and the case views never list as an affected asset;
      `ctem_finding_subject_repair` re-subjects the rows stored before, once per
-     repair version at boot, and swaps their case's pseudo exposure key,
+     repair version at boot, with the same order (the named assets of the
+     stored evidence, `stored_asset_names`, an unnamed asset id left out, before
+     the host its value names), and swaps their case's pseudo exposure key,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,
      `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the

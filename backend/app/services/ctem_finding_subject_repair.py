@@ -20,6 +20,7 @@ every organization (one replica at a time, under an advisory lock).
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -52,6 +53,26 @@ def pseudo_case_keys(keys: list[str] | None, finding_id: str) -> list[str]:
         head, sep, subject = str(key).partition("/")
         if sep and head.endswith(":asset") and (finding_ref_id(subject) or "").lower() == wanted:
             out.append(key)
+    return out
+
+
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+
+
+def stored_asset_names(evidence: dict[str, Any]) -> list[str]:
+    """The asset names of a stored finding evidence, the ones the live path passes as named (pure).
+
+    The live listener takes the named assets of the finding's location before the host its value
+    names (:func:`~app.services.ctem_signal_listeners.finding_subject`). The stored evidence keeps
+    them in ``assets``, where an asset OpenAEV answered no name for is its id: an id is left out, so
+    the repair picks the subject the live path picks.
+    """
+    values = evidence.get("assets")
+    out: list[str] = []
+    for value in values if isinstance(values, list) else []:
+        text_value = str(value or "").strip()
+        if text_value and not _UUID_RE.match(text_value) and text_value not in out:
+            out.append(text_value)
     return out
 
 
@@ -97,7 +118,8 @@ async def repair_finding_subjects(
             if not finding:
                 continue
             out["scanned"] += 1
-            subject = finding_subject(row.evidence if isinstance(row.evidence, dict) else {})
+            evidence = row.evidence if isinstance(row.evidence, dict) else {}
+            subject = finding_subject(evidence, stored_asset_names(evidence))
             if subject:
                 out["resubjected"] += 1
             else:
@@ -182,4 +204,4 @@ async def run_upgrade_repair() -> dict[str, int]:
     return totals
 
 
-__all__ = ["pseudo_case_keys", "repair_finding_subjects", "replaced_keys", "run_upgrade_repair"]
+__all__ = ["pseudo_case_keys", "repair_finding_subjects", "replaced_keys", "run_upgrade_repair", "stored_asset_names"]

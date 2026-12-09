@@ -105,6 +105,26 @@ def test_the_pseudo_case_keys_are_replaced_once() -> None:
     assert repair.replaced_keys(out, [], "close_exposure:asset/host-a") == out
 
 
+def test_the_repair_takes_the_named_asset_before_the_host_the_value_names() -> None:
+    """The repair re-subjects as the live path does: the named location asset wins over the value's host."""
+    raw = {
+        "finding_id": "f-11",
+        "finding_type": "ipv4",
+        "finding_value": "198.51.100.9",
+        "finding_assets": [{"asset_id": "a-1", "asset_name": "mac-endpoint-1"}],
+    }
+    fields = _fields(raw)
+    assert fields["ref"] == "mac-endpoint-1"
+    named = repair.stored_asset_names(fields["evidence"])
+    assert listeners.finding_subject(fields["evidence"], named) == fields["ref"]
+
+
+def test_the_stored_asset_names_leave_an_unnamed_asset_id_out() -> None:
+    evidence = {"assets": ["3f2b1c4d-0000-4000-8000-000000000001", "host-b", "host-b", ""]}
+    assert repair.stored_asset_names(evidence) == ["host-b"]
+    assert repair.stored_asset_names({}) == []
+
+
 class _Result:
     def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
