@@ -52,6 +52,7 @@ from app.services import email_signatures, event_run_dedup, inbound_claims
 from app.services.agent_accounts import (
     activity,
     cut_turn_checkpoint,
+    instructions,
     sender_turns,
     state,
     triage,
@@ -81,6 +82,7 @@ from app.services.agent_accounts.rules import (
     hears_channel_in_full,
     label_text,
     listening_plan,
+    reply_color,
     rule_group_names,
 )
 
@@ -90,6 +92,8 @@ logger = logging.getLogger(__name__)
 INBOUND_TEXT_LIMIT = 8000
 #: The bell's ``notification_source`` of a reply waiting for its owner's approval.
 NOTIFICATION_SOURCE = "agent_account"
+#: The status of an owner's instruction's result delivered to the owner alone: never posted.
+TO_OWNER = "to_owner"
 
 
 class AccountUnavailableError(Exception):
@@ -259,23 +263,60 @@ def _schedule_after_grace(delay: float, member: str, account_id: str, event: Acc
 ECHO_WAIT_SECONDS = 3.0
 
 
-async def _note_account_message(account: AgentAccount, event: AccountEvent) -> None:
-    """The account wrote: the agent's own post, or its human taking over the conversation.
+async def _is_agent_echo(account_id: str, event: AccountEvent) -> bool:
+    """Whether the account's message is the agent's own post coming back.
 
     The platform can notify the post before the send call returns its id: a
     message arriving while a post is in flight in that conversation is checked
     again once the post had time to be recorded.
     """
-    account_id = str(account.id)
     if event.from_agent_account or await state.was_sent_by_agent(account_id, event.conversation_id, event.message_id):
-        return
+        return True
     if await state.is_sending(account_id, event.conversation_id):
         await asyncio.sleep(ECHO_WAIT_SECONDS)
-        if await state.was_sent_by_agent(account_id, event.conversation_id, event.message_id):
-            return
+        return await state.was_sent_by_agent(account_id, event.conversation_id, event.message_id)
+    return False
+
+
+async def _note_account_message(account: AgentAccount, event: AccountEvent) -> None:
+    """The account wrote: the agent's own post, or its human taking over the conversation."""
+    if await _is_agent_echo(str(account.id), event):
+        return
+    await _note_owner_wrote(account, event)
+
+
+async def _note_owner_wrote(account: AgentAccount, event: AccountEvent) -> None:
     if account.owner_takeover_minutes > 0:
-        await state.mark_owner_active(account_id, event.conversation_id, account.owner_takeover_minutes)
+        await state.mark_owner_active(str(account.id), event.conversation_id, account.owner_takeover_minutes)
     await publish_owner_sent(account, event)
+
+
+async def _owner_instruction(
+    account: AgentAccount, event: AccountEvent, db: AsyncSession, *, after_grace: bool = False
+) -> Decision | None:
+    """The decision on the account's own message when it is its owner's instruction; ``None`` otherwise.
+
+    A message the owner wrote that is not an instruction (``rules._own_message``)
+    is the owner writing - the takeover window starts, as before. An
+    instruction is not: the owner asked the agent, so it is never a reason
+    to pause it for the next messages. An instruction is delivered once
+    (``state.first_delivery``), like a message of anyone else; one run again
+    (*after_grace*: parked by a platform stop that cut its turn) was claimed
+    at its first delivery, so it is not claimed again.
+    """
+    account_id = str(account.id)
+    if await _is_agent_echo(account_id, event):
+        return None
+    decision = await decide(account, event, db) if event.mentions_account else None
+    if decision is None or not decision.owner_instruction:
+        await _note_owner_wrote(account, event)
+        return None
+    if not after_grace and not await state.first_delivery(account_id, event.conversation_id, event.message_id):
+        return None
+    if not decision.respond:
+        await activity.record_decision(account_id, event, decision, decision.reason)
+        return None
+    return decision
 
 
 async def publish_owner_sent(account: AgentAccount, event: AccountEvent) -> None:
@@ -464,17 +505,20 @@ async def _process_event(account_id: str, event: AccountEvent, *, after_grace: b
         if account is None:
             return
         if event.from_account:
-            await _note_account_message(account, event)
-            return
-        if event.self_chat and await state.is_sending(account_id, event.conversation_id):
-            # The owner's self-chat echoes the agent's own reply, maybe before
-            # the send returned its id: let the post be recorded, then
-            # ``decide`` tells it apart (agent_author), never a new turn.
-            await asyncio.sleep(ECHO_WAIT_SECONDS)
-        decision = await decide(account, event, db)
-        if not decision.respond:
-            await activity.record_decision(account_id, event, decision, decision.reason)
-            return
+            instruction = await _owner_instruction(account, event, db, after_grace=after_grace)
+            if instruction is None:
+                return
+            decision = instruction
+        else:
+            if event.self_chat and await state.is_sending(account_id, event.conversation_id):
+                # The owner's self-chat echoes the agent's own reply, maybe before
+                # the send returned its id: let the post be recorded, then
+                # ``decide`` tells it apart (agent_author), never a new turn.
+                await asyncio.sleep(ECHO_WAIT_SECONDS)
+            decision = await decide(account, event, db)
+            if not decision.respond:
+                await activity.record_decision(account_id, event, decision, decision.reason)
+                return
         from app.services.agentic_gate import agentic_refusal
 
         if await agentic_refusal(db):
@@ -500,7 +544,9 @@ async def _process_event(account_id: str, event: AccountEvent, *, after_grace: b
                 await activity.record_decision(account_id, event, decision, "waiting")
                 _schedule_after_grace(decision.grace_period_seconds, member, account_id, event)
                 return
-        turn_holder = turns.new_holder() if takes_turns(account) else None
+        # An owner's instruction is its own turn: merged into a turn answering
+        # someone else's message, it would be answered as theirs.
+        turn_holder = turns.new_holder() if takes_turns(account) and not decision.owner_instruction else None
         taken = await turns.take(account_id, event.conversation_id, turn_holder) if turn_holder else None
         if taken is None and not await _answer(db, account, event, decision, after_grace=after_grace):
             # Nothing posted, filed or drafted: another pipeline may still answer.
@@ -785,7 +831,12 @@ async def _answer_turn(
         await _record_failure(db, account, event, decision, str(exc))
         return
 
-    if after_grace and await _owner_replied_since(provider, session, account, event, decision):
+    # The owner's own later messages never cancel their instruction: they asked.
+    if (
+        after_grace
+        and not decision.owner_instruction
+        and await _owner_replied_since(provider, session, account, event, decision)
+    ):
         await activity.record_decision(account_id, event, decision, "owner_replied")
         return
 
@@ -823,8 +874,11 @@ async def _answer_turn(
         label=label_text(account.mode, account.ai_label_text, account.account_display_name) if decision.ai_label else None,
         merged=merged,
         mention_hint=getattr(provider, "reply_mention_hint", ""),
+        owner_instruction=(decision.destination or "agent") if decision.owner_instruction else None,
     )
-    triaging = provider.capabilities.triage
+    triaging = provider.capabilities.triage and not decision.owner_instruction
+    # The agent says where the result of the owner's instruction goes, unless the rule does.
+    instruction_schema = decision.owner_instruction and instructions.asks_agent(decision.destination)
     errors: dict[str, Any] = {}
     approvals: list = []
     # The tool work of an earlier attempt a platform stop cut goes right before
@@ -837,7 +891,10 @@ async def _answer_turn(
     cut_trace_id = await cut_turn_checkpoint.cut_trace(account_id, event) if replay.history else None
     resumed_from = cut_turn_checkpoint.trace_meta(account_id, event, replay, cut_trace_id=cut_trace_id)
     try:
-        owner_writing = await sender_is_owner(db, account, event, verified_sender=provider.capabilities.verified_sender)
+        # An instruction is the owner's own message, authenticated by the platform.
+        owner_writing = decision.owner_instruction or await sender_is_owner(
+            db, account, event, verified_sender=provider.capabilities.verified_sender
+        )
         with next_root_trace(resumed_from) if resumed_from else contextlib.nullcontext():
             text, _transfer = await run_agent_chat(
                 db,
@@ -853,6 +910,7 @@ async def _answer_turn(
                     triage=triaging,
                     merged_message_ids=[m.message_id for m in absorbed] if absorbed else None,
                     message_reference=message_reference(provider, event),
+                    schema=instruction_schema,
                 ),
                 files=files or None,
                 error_out=errors,
@@ -862,6 +920,7 @@ async def _answer_turn(
                 identity_from_platform=True,
                 owner_writing=owner_writing,
                 **({"session_output_schema": triage.output_schema(must_reply=decision.must_reply)} if triaging else {}),
+                **({"session_output_schema": instructions.output_schema()} if instruction_schema else {}),
                 **access_arguments(agent, decision.access),
                 trace_out=trace_out,
                 steering_queue=sender_turns.current_queue(),
@@ -884,6 +943,16 @@ async def _answer_turn(
         return
     text = (text or "").strip()
     note: str | None = None
+    to_owner = False
+    if decision.owner_instruction:
+        result = instructions.read(text, decision.destination)
+        if result is None:
+            await _record_failure(
+                db, account, event, decision, "The agent gave no result for the owner's instruction."
+            )
+            return
+        text = result.text
+        to_owner, note = await _instruction_destination(account, event, result)
     if triaging:
         triaged = (
             triage.unanswered(must_reply=decision.must_reply)
@@ -904,7 +973,7 @@ async def _answer_turn(
     if not text or text == NO_RESPONSE_MARKER:
         await activity.record_decision(account_id, event, decision, "silent")
         return
-    too_many = too_many_recipients(account, event)
+    too_many = None if to_owner else too_many_recipients(account, event)
     if too_many:
         if triaging:
             handed = triage.Triage("needs_owner", "", too_many)
@@ -923,7 +992,11 @@ async def _answer_turn(
     # A send, a draft or a shadow record from here on: not run again if cut.
     progress.acted = True
     reply = _new_reply(account, event, decision, draft=text)
-    if decision.response_mode == "shadow":
+    if decision.owner_instruction:
+        reply.origin = {"owner_instruction": {"destination": TO_OWNER if to_owner else "conversation"}}
+    if to_owner:
+        reply.status = TO_OWNER
+    elif decision.response_mode == "shadow":
         reply.status = "shadow"
     elif decision.response_mode == "approval":
         reply.status = "pending"
@@ -941,7 +1014,9 @@ async def _answer_turn(
             account.last_error = reply.error
     db.add(reply)
     await db.flush()
-    if reply.status == "pending":
+    if reply.status == TO_OWNER:
+        await _notify_instruction(db, account, agent, reply)
+    elif reply.status == "pending":
         await _notify_pending(db, account, agent, reply)
     elif reply.status == "sent" and account.notify_on_send:
         await _notify_sent(db, account, agent, reply)
@@ -956,6 +1031,29 @@ async def _answer_turn(
         text=text,
         status=reply.status,
     )
+
+
+async def _instruction_destination(
+    account: AgentAccount, event: AccountEvent, result: instructions.Result
+) -> tuple[bool, str | None]:
+    """``(to_owner, note)``: whether the result goes to the owner alone, and why when it was meant elsewhere.
+
+    A result meant for the conversation past the account's replies per hour
+    there goes to the owner instead: they still get it, and post it if they wish.
+    """
+    if result.destination != "conversation":
+        return True, None
+    limit = account.max_replies_per_hour or 0
+    if limit > 0:
+        _thread_active, _owner_active, replies = await state.conversation_state(str(account.id), event)
+        if replies >= limit:
+            return True, "The hourly reply limit of this conversation is reached: the result went to you only."
+    return False, None
+
+
+def is_instruction_reply(reply: AgentAccountReply) -> bool:
+    """Whether *reply* answers an instruction of the account's owner."""
+    return isinstance(reply.origin, dict) and bool(reply.origin.get("owner_instruction"))
 
 
 async def _owner_replied_since(
@@ -1459,6 +1557,13 @@ async def _post(
     signature_note = await _sign(db, provider, account, session)
     session.owner_email = await _owner_email(db, account)
     session.answers_message_id = reply.message_id or None
+    instruction = is_instruction_reply(reply)
+    # Applied in code, as the label is, where the platform colors replies.
+    session.text_color = (
+        reply_color(account.mode, owner_instruction=instruction)
+        if getattr(provider.capabilities, "colored_replies", False)
+        else None
+    )
     await state.mark_sending(str(account.id), reply.conversation_id, True)
     delivery = getattr(session, "delivery", None)
     if isinstance(delivery, dict):
@@ -1483,7 +1588,12 @@ async def _post(
     account.last_reply_at = datetime.now(UTC)
     account.last_error = signature_note
     await state.mark_replied(
-        str(account.id), conversation_id=reply.conversation_id, thread_id=reply.thread_id, message_id=reply.message_id
+        str(account.id),
+        conversation_id=reply.conversation_id,
+        thread_id=reply.thread_id,
+        message_id=reply.message_id,
+        # The owner asked for one answer: the thread's next messages are not the agent's to continue.
+        continue_thread=not instruction,
     )
     if provider.capabilities.triage:
         actions = triage.effective_mailbox_actions(account.mailbox_actions)
@@ -1491,7 +1601,8 @@ async def _post(
     from app.services.agent_accounts.reactions import schedule_first_check
 
     await schedule_first_check(account, reply)
-    await _follow_thread(provider, account, reply)
+    if not instruction:
+        await _follow_thread(provider, account, reply)
 
 
 async def _follow_thread(provider: AccountProvider, account: AgentAccount, reply: AgentAccountReply) -> None:
@@ -1536,6 +1647,28 @@ async def _notify_pending(db: AsyncSession, account: AgentAccount, agent: Agent 
         extra_data={
             "notification_source": NOTIFICATION_SOURCE,
             "notification_kind": "pending",
+            "account_id": str(account.id),
+            "reply_id": str(reply.id),
+        },
+    )
+
+
+async def _notify_instruction(
+    db: AsyncSession, account: AgentAccount, agent: Agent | None, reply: AgentAccountReply
+) -> None:
+    """Hand the owner the result of their instruction, theirs alone: it was not posted."""
+    from app.services.notify import notify_web_user
+
+    where = reply.conversation_name or "a conversation"
+    await notify_web_user(
+        db,
+        str(account.user_id),
+        title=f"{account.name}: your instruction in {where}",
+        summary=(reply.draft_text or "")[:400],
+        source_label=agent.name if agent else account.name,
+        extra_data={
+            "notification_source": NOTIFICATION_SOURCE,
+            "notification_kind": "instruction",
             "account_id": str(account.id),
             "reply_id": str(reply.id),
         },

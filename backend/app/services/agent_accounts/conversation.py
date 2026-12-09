@@ -128,6 +128,7 @@ def account_brief(
     label: str | None = None,
     merged: int = 0,
     mention_hint: str = "",
+    owner_instruction: str | None = None,
 ) -> str:
     """The few lines that tell the agent whose account it speaks through, and under which rule.
 
@@ -135,10 +136,14 @@ def account_brief(
     ``None`` when it adds none: the people reading then take a delegate's reply as its owner's.
     *mention_hint* is how a reply mentions someone on the platform
     (``AccountProvider.reply_mention_hint``), empty when it cannot.
+    *owner_instruction* is set when the message is the owner's instruction
+    (``Decision.destination``): where its result goes, ``agent`` when the turn says.
     """
     name = (account_name or "the account owner").strip()
     labelled = f'the platform adds the line "{label.strip()}" to your reply' if label and label.strip() else ""
-    if mode == "ai_user":
+    if owner_instruction:
+        lines = _instruction_lines(owner_instruction, name, platform_label, labelled)
+    elif mode == "ai_user":
         lines = [
             f"You are {name}, an AI colleague with your own {platform_label} account. "
             "The people you talk to know you are an AI. Write as yourself, in the first person, "
@@ -154,9 +159,9 @@ def account_brief(
         lines.append(f'You answer under the account\'s rule "{rule_name.strip()}".')
     if conversation_name:
         lines.append(f"Conversation: {conversation_name}.")
-    if merged > 1:
+    if merged > 1 and not owner_instruction:
         lines.append(merged_note(merged))
-    else:
+    elif not owner_instruction:
         lines.append(
             "The messages are replayed with their author's name; answer the last one, in the "
             "conversation's language, without restating the conversation."
@@ -166,6 +171,29 @@ def account_brief(
     if instructions:
         lines.append(instructions)
     return "\n".join(lines)
+
+
+def _instruction_lines(destination: str, name: str, platform_label: str, labelled: str) -> list[str]:
+    """What the agent is told of an instruction of the account's owner, and where its result goes."""
+    lines = [
+        f"{name}, the owner of this {platform_label} account, mentioned their own account to give you an "
+        "instruction: it is the last line replayed. Do what it asks, reading the conversation before it as "
+        "context. The other participants asked you nothing: answer them only if the instruction says so.",
+    ]
+    posted = (
+        f"it is posted in the conversation as {name}'s account, in their voice"
+        + (f"; {labelled}." if labelled else ".")
+    )
+    if destination == "owner":
+        lines.append(f"Your answer goes to {name} alone, never into the conversation.")
+    elif destination == "conversation":
+        lines.append(f"Your answer is the message posted in the conversation: {posted}")
+    else:
+        lines.append(
+            f"Your answer goes to {name} alone unless the instruction asks for it in the conversation; "
+            f"`destination` says which. In the conversation, {posted}"
+        )
+    return lines
 
 
 def merged_note(count: int) -> str:
@@ -186,11 +214,13 @@ def message_context(
     triage: bool = False,
     merged_message_ids: list[str] | None = None,
     message_reference: dict[str, str] | None = None,
+    schema: bool = False,
 ) -> dict[str, Any]:
     """The ``context`` an agent-account turn runs with (``run_agent_chat(context=...)``).
 
     With *triage* the turn answers in the triage structure (``triage.output_schema``),
-    which carries whether and how to answer: the policy says so.
+    which carries whether and how to answer: the policy says so; *schema* is any
+    other structure the turn answers in (``instructions.output_schema``).
     *merged_message_ids* are the other messages the turn answers with this one:
     ``coalesced_count`` counts the turn's messages and
     ``coalesced_message_ids`` names them, both recorded on the turn's trace.
@@ -208,7 +238,7 @@ def message_context(
         # The rule decides, not the shape of the conversation: a direct message
         # under an "AI decides" rule may stay unanswered, a channel message
         # under an "always" rule may not.
-        "response_policy": "schema" if triage else "always" if decision.must_reply else "decide",
+        "response_policy": "schema" if triage or schema else "always" if decision.must_reply else "decide",
         "account_brief": brief,
         # What the account's own tools of the platform take to act on the
         # message answered (read an email's attachments, for instance).

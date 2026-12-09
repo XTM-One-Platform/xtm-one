@@ -18,7 +18,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * answers - or, for a message the agent sent on its own, "Proactive send" with
  * its recipients and what produced it - what the agent wrote, what became of
  * it, and, while it waits for its owner, the draft to send as written, edit
- * first, or drop.
+ * first, or drop. The result of an owner's @me instruction, sent to the owner
+ * alone, can be posted in the conversation the same way.
  */
 import { useState } from "react";
 import { Check, ThumbsDown, ThumbsUp, X } from "lucide-react";
@@ -52,7 +53,9 @@ export function AgentAccountReplyCard({ reply, showAccount = false, canAct = tru
   const kinds = wording(useAgentAccountProvider(reply.provider)?.kind).kinds;
   const [text, setText] = useState(reply.draft_text ?? "");
   const edited = text !== (reply.draft_text ?? "");
-  const draft = canAct && (reply.status === "pending" || reply.status === "shadow");
+  // Sent to the owner alone: theirs to read, copy, or post in the conversation.
+  const toOwner = reply.status === "to_owner";
+  const draft = canAct && (reply.status === "pending" || reply.status === "shadow" || toOwner);
   const written = reply.sent_text ?? reply.draft_text;
   const proactive = reply.kind === "proactive";
   const recipients = (reply.origin?.recipients ?? []).join(", ");
@@ -102,6 +105,11 @@ export function AgentAccountReplyCard({ reply, showAccount = false, canAct = tru
           <span className="whitespace-pre-wrap text-default-secondary">{reply.inbound_text}</span>
         </blockquote>
       )}
+      {toOwner && (
+        <p className="content-compact text-default-secondary">
+          {t_i18n("The result of your @me instruction: only you see it until you post it in the conversation.")}
+        </p>
+      )}
       {draft ? (
         <>
           <textarea
@@ -131,10 +139,15 @@ export function AgentAccountReplyCard({ reply, showAccount = false, canAct = tru
                 size="sm"
                 disabled={approve.isPending || !text.trim()}
                 onClick={() =>
-                  act(() => approve.mutateAsync({ id: reply.id, text: edited ? text : undefined }), t_i18n("Reply sent"))
+                  act(
+                    () => approve.mutateAsync({ id: reply.id, text: edited ? text : undefined }),
+                    toOwner ? t_i18n("Posted in the conversation") : t_i18n("Reply sent"),
+                  )
                 } aria-busy={approve.isPending || undefined}>
                 {approve.isPending && <Spinner size="sm" tone="inherit" />}{!approve.isPending && <Check className="h-3.5 w-3.5" />}
-                {edited ? t_i18n("Send edited") : t_i18n("Send")}
+                {toOwner
+                  ? edited ? t_i18n("Post edited in the conversation") : t_i18n("Post in the conversation")
+                  : edited ? t_i18n("Send edited") : t_i18n("Send")}
               </Button>
             </div>
           </div>

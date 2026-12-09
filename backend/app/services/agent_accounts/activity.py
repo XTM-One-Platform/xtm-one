@@ -60,6 +60,8 @@ TOP_ROWS = 10
 #: ``left``: the message was not for this account to answer.
 OUTCOME_GROUPS = {
     "sent": "answered",
+    # An owner's instruction answered to the owner alone (``pipeline.TO_OWNER``).
+    "to_owner": "answered",
     # The agent handed the message to the account's owner (``triage.py``).
     "flagged": "needs_owner",
     "pending": "awaiting_approval",

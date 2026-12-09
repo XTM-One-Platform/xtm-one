@@ -15241,7 +15241,14 @@ export interface AgentAccountRule {
   /** XTM One groups whose members this rule answers, besides the people named. */
   groups: AgentAccountTarget[];
   exclude_senders: AgentAccountTarget[];
-  trigger: "mention" | "any";
+  /**
+   * `owner_instruction`: the agent only listens to the conversations the rule
+   * scopes, and acts when the account's owner @mentions their own account
+   * with an instruction (providers with the `owner_instructions` capability).
+   */
+  trigger: AgentAccountRuleTrigger;
+  /** Where the result of an owner instruction goes; read with `trigger: "owner_instruction"` only. */
+  owner_instruction_destination: AgentAccountOwnerInstructionDestination;
   reply: "always" | "decide";
   continue_threads: boolean;
   response_mode: AgentAccountResponseMode | null;
@@ -15251,6 +15258,15 @@ export interface AgentAccountRule {
   /** What the agent may use for the messages this rule answers; null = everything it has. */
   access: AgentAccountRuleAccess | null;
 }
+
+export type AgentAccountRuleTrigger = "mention" | "any" | "owner_instruction";
+
+/**
+ * Where the result of an owner's @me instruction goes: `agent` lets the agent
+ * judge from the instruction's wording, `owner` always to the owner alone,
+ * `conversation` always posted in the conversation.
+ */
+export type AgentAccountOwnerInstructionDestination = "agent" | "owner" | "conversation";
 
 /** The capabilities a rule leaves the agent: each list a subset of the agent's own, null = all of them. */
 export interface AgentAccountRuleAccess {
@@ -15459,6 +15475,7 @@ export interface AgentAccountProviderInfo {
   label: string;
   integration_provider: string;
   kind: AgentAccountProviderKind;
+  /** What the provider supports, `owner_instructions` (the `owner_instruction` rule trigger) among them. */
   capabilities: Record<string, boolean>;
   push_reachable: boolean;
   /** The two modes' starting points on this provider. */
@@ -15683,7 +15700,8 @@ export interface AgentAccountReply {
   account_name: string | null;
   /** The account's provider, which says what its conversations are. */
   provider: string | null;
-  status: "pending" | "sent" | "rejected" | "expired" | "failed" | "shadow";
+  /** `to_owner`: the result of an owner's @me instruction, delivered to the owner alone, never posted. */
+  status: "pending" | "sent" | "rejected" | "expired" | "failed" | "shadow" | "to_owner";
   conversation_type: AgentAccountConversationType;
   conversation_name: string | null;
   sender_name: string | null;

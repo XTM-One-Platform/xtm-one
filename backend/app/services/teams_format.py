@@ -1690,6 +1690,70 @@ def build_graph_chat_body(
     }
 
 
+#: The text colors a reply may be posted in, named as Teams' own font-color
+#: palette names them (Fluent's shared colors): the platform colors a reply in
+#: code by one of these names (``rules.REPLY_COLORS``), never with a value the
+#: model wrote.
+TEAMS_TEXT_COLORS: dict[str, str] = {
+    "red": "#D13438",
+    "orange": "#CA5010",
+    "yellow": "#C19C00",
+    "lime": "#73AA24",
+    "green": "#107C10",
+    "teal": "#038387",
+    "blue": "#0078D4",
+    "magenta": "#BF0077",
+}
+
+#: Elements that hold blocks, never text of their own: their children are colored, not them.
+_BLOCK_TAGS = frozenset(
+    {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "thead", "tbody", "tr", "td",
+     "th", "blockquote", "pre", "hr", "attachment"}
+)
+
+
+def color_teams_html(html: str, color: str) -> str:
+    """*html* (a ``chatMessage`` body, already sanitized) with its text in the palette color *color*.
+
+    Every run of inline content - text, links, emphasis, code, mentions - is
+    wrapped in ``<span style="color:...">``, the markup Teams' own composer
+    writes: Teams drops the style of a ``<div>`` but keeps a span's color. A
+    name outside :data:`TEAMS_TEXT_COLORS`, or an empty body, leaves *html* as it is.
+    """
+    value = TEAMS_TEXT_COLORS.get(color or "")
+    if value is None or not (html or "").strip():
+        return html
+    soup = BeautifulSoup(html, "html.parser")
+
+    def wrap(parent: Any) -> None:
+        run: list[Any] = []
+
+        def flush() -> None:
+            if any(
+                (isinstance(node, NavigableString) and str(node).strip())
+                or (not isinstance(node, NavigableString) and node.name != "br")
+                for node in run
+            ):
+                span = soup.new_tag("span", style=f"color:{value}")
+                run[0].insert_before(span)
+                for node in run:
+                    span.append(node.extract())
+            run.clear()
+
+        for child in list(parent.children):
+            if isinstance(child, Comment):
+                continue
+            if not isinstance(child, NavigableString) and child.name in _BLOCK_TAGS:
+                flush()
+                wrap(child)
+            else:
+                run.append(child)
+        flush()
+
+    wrap(soup)
+    return soup.decode(formatter="html")
+
+
 def ensure_full_width_card(card: Any) -> Any:
     """Opt an Adaptive Card into full-width rendering in Microsoft Teams.
 

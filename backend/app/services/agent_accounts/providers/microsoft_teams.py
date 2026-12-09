@@ -86,7 +86,7 @@ from app.services.agent_accounts.providers.microsoft_graph import (
 from app.services.agent_accounts.rules import ListeningPlan
 from app.services.agent_accounts.teams_mentions import may_mention, members_of, resolve_reply_mentions
 from app.services.reaction_feedback import PlatformReaction
-from app.services.teams_format import MentionPlacementError
+from app.services.teams_format import MentionPlacementError, color_teams_html
 from app.services.teams_late_reply import RECENT_MESSAGES, message_to_quote, with_quote
 
 logger = logging.getLogger(__name__)
@@ -350,6 +350,8 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         threads=True,
         verified_sender=True,
         presence=True,
+        owner_instructions=True,
+        colored_replies=True,
     )
     subscription_lifetime_minutes = SUBSCRIPTION_MINUTES
     presence_permission = PRESENCE_PERMISSION
@@ -930,6 +932,16 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
         return await self._collect(session, url, None, MAX_MENTION_MEMBERS)
 
     async def _reply_body(self, session: ProviderSession, route: dict[str, Any], text: str) -> dict[str, Any]:
+        """The Graph message of *text*, its text in ``session.text_color`` when the pipeline set one."""
+        message = await self._mentioned_body(session, route, text)
+        color = getattr(session, "text_color", None)
+        if color:
+            body = message.get("body") or {}
+            content = color_teams_html(body.get("content") or "", color)
+            message = {**message, "body": {**body, "content": content}}
+        return message
+
+    async def _mentioned_body(self, session: ProviderSession, route: dict[str, Any], text: str) -> dict[str, Any]:
         """The Graph message of *text*, its ``@`` tokens of members as real mentions.
 
         Only a text with an ``@`` token reads the members; one that cannot be
