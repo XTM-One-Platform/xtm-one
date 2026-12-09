@@ -239,12 +239,15 @@ POLICY_CODES: frozenset[str] = frozenset({"score_below_policy", "below_severity_
 async def _apply_cases(
     db: AsyncSession, *, organization_id: uuid.UUID, after: uuid.UUID | None, size: int
 ) -> tuple[int, list[CtemCase]]:
-    """The open vulnerability cases no person decided (not demo, no validation plan): count and a page."""
+    """The open vulnerability cases no person decided (not demo): count and a page.
+
+    A case with a validation plan is read too (#4466): a scoping close owes no re-test, so it closes
+    ``not_relevant`` the same way, its plan ended with a history note.
+    """
     where = (
         CtemCase.organization_id == organization_id,
         CtemCase.state.in_(APPLY_STATES),
         CtemCase.demo.is_(False),
-        CtemCase.validation_plan.is_(False),
         CtemCase.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
     )
     total = int((await db.execute(select(func.count()).select_from(CtemCase).where(*where))).scalar_one() or 0)
@@ -314,8 +317,8 @@ async def apply(
     """Decide again the open vulnerability cases opened before #4125, and close those today's gate keeps out.
 
     The write side of :func:`preview` (#4444). Reads at most *limit* open, non-demo ``code_flaw`` /
-    ``new_vulnerability`` cases in ``new``, ``analyzing`` or ``waiting_decision`` with no validation
-    plan, after *cursor*, until *seconds* run out (the first case always). For each one:
+    ``new_vulnerability`` cases in ``new``, ``analyzing`` or ``waiting_decision`` (with or without a
+    validation plan, #4466), after *cursor*, until *seconds* run out (the first case always). For each one:
 
     - one signal still opens a case, or a member of another source is open: ``unchanged``;
     - every signal leaves, and the case's gate waits for a person (#3802): the close is proposed in
@@ -323,7 +326,7 @@ async def apply(
     - every signal leaves, no gate held: the case resolves ``not_relevant`` (``re_decided``), its
       gates, timers and open evidence requests cancelled, each signal member closed with its new
       decision record (the failed policy checks in the history line), the signal re-keyed so a
-      later sighting is gated again.
+      later sighting is gated again; a validation plan ends with a history note (#4466).
 
     A case that raises is rolled back alone and counted in ``errors``. Idempotent: a closed case
     leaves the selection, a proposal is written once. The caller commits, then publishes ``pending``.
@@ -366,7 +369,7 @@ async def apply(
     closed: list[str] = []
     proposed: list[str] = []
     errors: list[str] = []
-    read = unchanged = gates_cancelled = 0
+    read = unchanged = gates_cancelled = plans_ended = 0
     who = actor or rules.SYSTEM_ACTOR
     for index, case in enumerate(cases):
         if index and clock() >= deadline:
@@ -405,10 +408,25 @@ async def apply(
                     )
                     continue
                 locked = await loop.locked_case(db, case.id)
-                if locked is None or locked.state not in APPLY_STATES or locked.validation_plan:
+                if locked is None or locked.state not in APPLY_STATES:
                     unchanged += 1
                     continue
                 member_reason = f"below the vulnerability policy: {why}"
+                if rules.ends_validation_plan(bool(locked.validation_plan), "resolved", rules.NOT_RELEVANT):
+                    # #4466: a scoping close owes no re-test; the plan ends, named in the history.
+                    locked.validation_plan = False
+                    db.add(
+                        loop._event(
+                            locked.id,
+                            who,
+                            "note",
+                            at,
+                            reason=(
+                                f"{rules.VALIDATION_PLAN_ENDED}: {APPLY_LEAD}, {member_reason}; " + "; ".join(lines)
+                            )[:2000],
+                        )
+                    )
+                    plans_ended += 1
                 for member in open_rows:
                     member.open = False
                     db.add(
@@ -480,6 +498,7 @@ async def apply(
         "case_ids_close_proposed": proposed[: rescope.ID_CAP],
         "error_lines": errors[:20],
         "gates_cancelled": gates_cancelled,
+        "validation_plans_ended": plans_ended,
         "deferred": deferred,
         "next_cursor": next_cursor,
         "truncated": next_cursor is not None,
@@ -488,7 +507,7 @@ async def apply(
 
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4444"
+UPGRADE_REPAIR_VERSION = "4466"
 #: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"
