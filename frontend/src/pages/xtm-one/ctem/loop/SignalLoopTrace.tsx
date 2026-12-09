@@ -43,6 +43,8 @@ function StageGlyph({ status }: { status: LoopStageView["status"] }) {
   // Parked is no fault (#1505): a neutral pause, never the warning tone of a stop.
   if (status === "parked") return <Icon name="minus" size={16} className="text-default-secondary" />;
   if (status === "current") return <Icon name="clock" size={16} className="text-accent" />;
+  // A stage the case went past without entering (#4447): neutral, never the green check.
+  if (status === "skipped") return <Icon name="skip-forward" size={16} className="text-default-secondary" />;
   return <span className="h-1.5 w-1.5 rounded-full bg-elevation-hover ring-1 ring-[var(--border-elevation-subtle)]" aria-hidden />;
 }
 
@@ -51,6 +53,7 @@ const STATUS_LABEL: Record<LoopStageView["status"], string> = {
   current: "Waiting",
   stopped: "Stopped",
   parked: "Parked",
+  skipped: "Skipped",
   not_reached: "Not reached",
 };
 
@@ -790,7 +793,7 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
             className={cn(
               "relative flex min-w-0 items-start gap-2 rounded-sm px-2 py-1.5",
               here && "layer-1 bg-elevation-hover",
-              stage.status === "not_reached" && "text-default-secondary",
+              (stage.status === "not_reached" || stage.status === "skipped") && "text-default-secondary",
             )}
           >
             <span className="relative flex h-4 w-4 shrink-0 items-center justify-center pt-0.5">

@@ -148,7 +148,10 @@ loop, and why".
   closed status Close and feed back), `current`, `passed` or `stopped` (accepted
   risk, dismissed, not relevant), the resolution kind and when the case first
   reached each stage from its `state` history; `signalLoop` places stages 5 to
-  10 from it, so a closed case reads Close and feed back with how it closed.
+  10 from it, so a closed case reads Close and feed back with how it closed; a
+  stage after Prioritize the case went past without entering (no time in
+  `reached`, e.g. Mobilize and Re-test of a case closed as not relevant) reads
+  "Skipped" with a neutral icon, never "Passed".
   Without it (no case, a demo case for a non-administrator) the signal waits at
   Prioritize. Read-time only, one query per read, never on a list. A
   dedicated `GET .../loop` read is added only when a stage needs data neither

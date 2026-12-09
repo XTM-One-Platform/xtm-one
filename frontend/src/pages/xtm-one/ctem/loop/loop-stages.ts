@@ -25,9 +25,10 @@ export const LOOP_STAGES = [
 type LoopStageKey = (typeof LOOP_STAGES)[number]["key"];
 /**
  * passed: done; current: the object waits here; stopped: the loop ends here, with its reason;
- * parked: an unmatched signal rests here until the inventory holds its subject, no fault (#1505).
+ * parked: an unmatched signal rests here until the inventory holds its subject, no fault (#1505);
+ * skipped: the case went past this stage without entering it (#4447 UX round 1 B1), never "passed".
  */
-type LoopStageStatus = "passed" | "current" | "stopped" | "parked" | "not_reached";
+type LoopStageStatus = "passed" | "current" | "stopped" | "parked" | "skipped" | "not_reached";
 
 export interface LoopStageView {
   key: LoopStageKey;
@@ -50,8 +51,9 @@ const STATE_PLACE: Record<CtemSignalState, { passed: number; at: number; stopped
 /**
  * The ten stages as one signal reached them. A `case_opened` signal read with its
  * `case_progress` (#4447) places the stages after "Case opened" from its case: the stages
- * the case went through are passed with the time it reached them, the one it waits at is
- * current, a closed case passes (or stops at) "Close and feed back". Without it the
+ * the case went through are passed with the time it reached them, a stage it went past
+ * without entering is skipped, the one it waits at is current, a closed case passes (or
+ * stops at) "Close and feed back". Without it the
  * signal waits at Prioritize, never a guess.
  */
 export function signalLoop(signal: Pick<CtemSignal, "state" | "first_seen_at" | "decision" | "case_progress">): LoopStageView[] {
@@ -85,14 +87,17 @@ function caseLoop(
   const here = at < 0 ? LOOP_STAGES.findIndex((stage) => stage.key === "prioritize") : at;
   const decidedAt = signal.decision?.decided_at ?? null;
   const reached = progress.reached as Partial<Record<LoopStageKey, string | null>>;
+  const prioritize = LOOP_STAGES.findIndex((stage) => stage.key === "prioritize");
   return LOOP_STAGES.map((stage, index) => {
     let status: LoopStageStatus = "not_reached";
-    if (index < here) status = "passed";
+    // Prioritize opens every case; a later stage the case never entered (no time in its
+    // history) was skipped, e.g. a case closed as not relevant from Decide.
+    if (index < here) status = index > prioritize && !(stage.key in reached) ? "skipped" : "passed";
     else if (index === here) status = progress.status;
     let time: string | null = null;
     if (index === 0) time = signal.first_seen_at;
     else if (index <= 3) time = decidedAt;
-    else if (status !== "not_reached") time = reached[stage.key] ?? null;
+    else if (status !== "not_reached" && status !== "skipped") time = reached[stage.key] ?? null;
     return { key: stage.key, label: stage.label, status, at: time };
   });
 }

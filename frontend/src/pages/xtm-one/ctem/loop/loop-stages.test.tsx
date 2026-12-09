@@ -84,11 +84,46 @@ describe("signalLoop with the case's progress", () => {
 
   it("a case resolved by a fix passed every stage through Close and feed back", () => {
     const stages = signalLoop(
-      opened({ stage: "close", status: "passed", case_state: "resolved", resolution_kind: "fixed", reached: { prioritize: null, close: "2026-11-25T08:00:00Z" } }),
+      opened({
+        stage: "close",
+        status: "passed",
+        case_state: "resolved",
+        resolution_kind: "fixed",
+        reached: {
+          prioritize: null,
+          validate: "2026-11-22T08:00:00Z",
+          decide: "2026-11-23T08:00:00Z",
+          mobilize: "2026-11-24T08:00:00Z",
+          retest: "2026-11-24T20:00:00Z",
+          close: "2026-11-25T08:00:00Z",
+        },
+      }),
     );
     expect(stages.every((s) => s.status === "passed")).toBe(true);
     expect(currentStage(stages)).toBeUndefined();
     expect(stages[9]).toMatchObject({ key: "close", at: "2026-11-25T08:00:00Z" });
+  });
+
+  it("a stage the case went past without entering is skipped, never passed (UX round 1 B1)", () => {
+    const stages = signalLoop(
+      opened({
+        stage: "close",
+        status: "stopped",
+        case_state: "resolved",
+        resolution_kind: "not_relevant",
+        reached: { prioritize: "2026-11-21T08:07:00Z", decide: "2026-11-23T08:00:00Z", close: "2026-11-25T08:00:00Z" },
+      }),
+    );
+    expect(statuses(stages)).toMatchObject({
+      prioritize: "passed",
+      validate: "skipped",
+      decide: "passed",
+      mobilize: "skipped",
+      retest: "skipped",
+      close: "stopped",
+    });
+    expect(stages.filter((s) => s.status === "skipped").every((s) => s.at === null)).toBe(true);
+    expect(currentStage(stages)).toMatchObject({ key: "close", status: "stopped" });
   });
 
   it("a case closed as accepted risk stops at Close and feed back", () => {
