@@ -920,6 +920,8 @@ def _forget_ctem_read_memos():
             cases_source._CREDS_REFRESHES.clear()
             cases_source._reach_memo.clear()
             cases_source._REACH_REFRESHES.clear()
+            cases_source._access_memo.clear()
+            cases_source._ACCESS_REFRESHES.clear()
 
     forget()
     yield
