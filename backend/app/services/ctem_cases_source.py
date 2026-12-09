@@ -2445,7 +2445,7 @@ async def _primary_asset_reach(db: AsyncSession, organization_id: uuid.UUID | No
     return index, {pa.primary_asset_key(j.name): j.name for j in profile.primary_assets}
 
 
-async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
+async def _read_primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
     """:func:`_primary_asset_reach` in a database session of its own, so it runs beside the product
     reads of a view build (#4152). A session that fails to open reaches nothing, as an unread index."""
     from app.services import ctem_primary_assets as pa
@@ -2456,6 +2456,62 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
     except Exception as exc:  # the case list never fails on the inventory links
         logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
         return pa.PrimaryAssetIndex(), {}
+
+
+#: How long an organization's primary asset index answers the next view builds of this worker (#4152).
+_REACH_MEMO_SECONDS = 60.0
+#: Seconds past :data:`_REACH_MEMO_SECONDS` the held index still answers while it is read again in
+#: the background (#4152). On ctem.one (build 31af6da, 1,941 members) the index read was the slowest
+#: step of a warm view build, 2.4 to 3.1 s. A link, record or installed software change reaches the
+#: case view within 300 s, as the credentials and the OpenCTI reads served stale do.
+_REACH_STALE_SECONDS = 240.0
+_REACH_MEMO_MAX = 64
+_reach_memo: dict[str, tuple[float, tuple[Any, dict[str, str]]]] = {}
+#: The background read of each stale organization index on this worker, one at a time.
+_REACH_REFRESHES: dict[str, asyncio.Task[None]] = {}
+
+
+def _hold_reach(key: str, at: float, reach: tuple[Any, dict[str, str]]) -> None:
+    """Keep *reach* for *key* read at *at*; an index that could not be read is never kept."""
+    if not getattr(reach[0], "loaded", False):
+        return
+    if key not in _reach_memo and len(_reach_memo) >= _REACH_MEMO_MAX:
+        _reach_memo.clear()
+    _reach_memo[key] = (at, reach)
+
+
+def _refresh_reach_later(organization_id: uuid.UUID) -> asyncio.Task[None]:
+    """Read the index of *organization_id* again in the background, once per organization on this
+    worker (#4152); the held one answers meanwhile and stays when the read fails."""
+    key = str(organization_id)
+    running = _REACH_REFRESHES.get(key)
+    if running is not None:
+        return running
+
+    async def refresh() -> None:
+        _hold_reach(key, time.monotonic(), await _read_primary_asset_reach_apart(organization_id))
+
+    task = asyncio.create_task(refresh(), name="ctem-primary-asset-reach-refresh")
+    _REACH_REFRESHES[key] = task
+    task.add_done_callback(lambda _t: _REACH_REFRESHES.pop(key, None))
+    return task
+
+
+async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, dict[str, str]]:
+    """:func:`_read_primary_asset_reach_apart`, reused for :data:`_REACH_MEMO_SECONDS`, then served up
+    to :data:`_REACH_STALE_SECONDS` more while read again in the background (#4152)."""
+    key = str(organization_id)
+    now = time.monotonic()
+    held = _reach_memo.get(key)
+    if held is not None:
+        age = now - held[0]
+        if age < _REACH_MEMO_SECONDS + _REACH_STALE_SECONDS:
+            if age >= _REACH_MEMO_SECONDS:
+                _refresh_reach_later(organization_id)
+            return held[1]
+    reach = await _read_primary_asset_reach_apart(organization_id)
+    _hold_reach(key, now, reach)
+    return reach
 
 
 def _asset_lookup_cap() -> int:
@@ -2532,8 +2588,12 @@ def _settled_index(organization_id: uuid.UUID | None, index: Any) -> Any:
     fingerprint = getattr(index, "fingerprint", None)
     if organization_id is None or fingerprint is None:
         return index
-    key, found = str(organization_id), fingerprint()
+    key = str(organization_id)
     held = _settled_indexes.get(key)
+    if held is not None and held[1] is index:
+        # #4152: the index served from the worker's memo is the one matched last: no digest to compute.
+        return index
+    found = fingerprint()
     if held is not None and held[0] == found:
         return held[1]
     if key not in _settled_indexes and len(_settled_indexes) >= _SETTLED_INDEXES_MAX:
