@@ -122,3 +122,23 @@ async def test_a_viewer_without_opencti_is_not_looked_up(monkeypatch) -> None:
     await source._enrich_signals(object(), "u1", [_Issue("signal:1")], {"signal:1": ["CVE-2026-1"]})
     assert asked == []
     assert seen == [([], [])]
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_from_opencti_releases_the_connection_first(monkeypatch) -> None:
+    order: list[str] = []
+
+    async def release(db):
+        order.append("release")
+
+    async def lookup(base_url, headers, wanted):
+        order.append("lookup")
+        return [{"id": "v1"}], []
+
+    monkeypatch.setattr(source, "release_before_network", release)
+    monkeypatch.setattr(source, "_lookup_signal_cves", lookup)
+    _enriched(monkeypatch)
+    cves = {"signal:1": ["CVE-2026-1"]}
+    await source._enrich_signals(object(), "u1", [_Issue("signal:1")], cves)
+    await source._enrich_signals(object(), "u1", [_Issue("signal:1")], cves)
+    assert order == ["release", "lookup"]  # a memo hit touches neither the pool nor OpenCTI

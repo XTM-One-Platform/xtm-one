@@ -3158,6 +3158,8 @@ async def _enrich_signals(
             _refresh_signal_cves_later(key, user_id, wanted)
         found: SignalCveLookup | None = held[1]
     else:
+        # The caller runs no statement after this: hand the connection back before the network (#2232).
+        await release_before_network(db)
         found = await _lookup_signal_cves(base_url, headers, wanted)
         _hold_signal_cves(key, now, found)
     logger.info(
