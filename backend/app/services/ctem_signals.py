@@ -1219,7 +1219,6 @@ COUNT_DIMENSIONS: tuple[str, ...] = (
     "case_state",
     "recorded_hour",
     "recorded_day",
-    "lens",
 )
 
 
@@ -1258,6 +1257,8 @@ async def count_signals(
     since: datetime | None = None,
     cve: str | None = None,
     decided_since: datetime | None = None,
+    recorded_since: datetime | None = None,
+    recorded_until: datetime | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """The total and one row per combination of *group_by* (``COUNT_DIMENSIONS``), no signal rows (#2830).
 
@@ -1268,7 +1269,10 @@ async def count_signals(
     of a closed case under :data:`CASE_CLOSED_COUNT` and the ``case_opened`` filter keeps the signals
     of an open case only; ``case_state`` groups by the state of the signal's case (#4241).
     ``recorded_hour`` and ``recorded_day`` (#4281) bucket on the signal's creation time, UTC.
-    ``lens`` groups by the signal's lens (inside, outside, world): the home exposure funnel by lens.
+    *since* keeps the signals last seen at or after it: ``last_seen_at`` moves forward with every
+    re-sighting, so a past ``recorded_hour`` bucket read with *since* grows between reads (#4500).
+    *recorded_since* (inclusive) and *recorded_until* (exclusive) filter on the creation time the
+    ``recorded_*`` buckets read, so a past bucket stays the same across reads.
     """
     dimensions = list(dict.fromkeys(group_by))
     unknown = [d for d in dimensions if d not in COUNT_DIMENSIONS]
@@ -1286,7 +1290,6 @@ async def count_signals(
         "case_state": _case_state_column(),
         "recorded_hour": _recorded_column("hour"),
         "recorded_day": _recorded_column("day"),
-        "lens": CtemSignal.lens,
     }
     chosen = [columns[d] for d in dimensions]
     statement = _visible(select(*chosen, func.count()), organization_id=organization_id, recorded_by=recorded_by)
@@ -1304,6 +1307,10 @@ async def count_signals(
         statement = statement.where(cve_condition(cve))
     if decided_since is not None:
         statement = statement.where(_decided_at_column() >= decided_since)
+    if recorded_since is not None:
+        statement = statement.where(CtemSignal.created_at >= recorded_since)
+    if recorded_until is not None:
+        statement = statement.where(CtemSignal.created_at < recorded_until)
     rows: list[dict[str, Any]] = []
     for record in (await db.execute(statement.group_by(*chosen))).all():
         *values, number = record
