@@ -689,6 +689,40 @@ async def preview_ctem_vulnerability_policy(
     )
 
 
+@router.post("/vulnerability-policy/apply")
+async def apply_ctem_vulnerability_policy(
+    limit: int | None = Query(default=None, ge=1, le=200),
+    cursor: uuid.UUID | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """#4444: the write side of the preview: re-decide the open vulnerability cases opened before #4125.
+
+    A ``new`` / ``analyzing`` / ``waiting_decision`` case (no validation plan) whose every signal
+    today's vulnerability policy keeps out resolves ``not_relevant`` with each signal's new decision;
+    one whose gate waits for a person gets the close proposed in its history. Answers ``re_decided``,
+    ``close_proposed``, ``unchanged``, ``errors`` and ``next_cursor``, one page per call within 60 s.
+    """
+    _require_xtm_one()
+    from app.services import ctem_scope_gate_backfill as backfill
+
+    try:
+        answer = await backfill.apply(
+            db,
+            organization_id=await _organization_id(db),
+            user_id=admin.id,
+            actor=str(admin.id),
+            limit=limit,
+            cursor=str(cursor) if cursor else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    pending = answer.pop("pending", None)
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    return answer
+
+
 class SignalPurge(BaseModel):
     """Start the purge of every signal (#2528): the typed confirmation word, and whether to resync after it."""
 

@@ -108,6 +108,24 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   cases whose every signal no longer opens one (`would_close`, `by_outcome`,
   `by_reason`, `by_repository`), one page per call within 60 s (`next_cursor`).
   A person reads the count before deciding a purge.
+  `POST /api/v1/ctem-signals/vulnerability-policy/apply` (#4444, administrator,
+  `ctem_scope_gate_backfill.apply`) is its write side, run once per repair
+  version at boot (`run_upgrade_repair`, Redis marker, advisory lock, 10 pages
+  of 200 cases per organization): an open `code_flaw` / `new_vulnerability`
+  case in `new`, `analyzing` or `waiting_decision` with no validation plan,
+  whose every signal today's gate keeps out on a vulnerability reason
+  (`score_below_policy`, `below_severity_floor`, `dev_dependency`; never
+  `score_missing`), on a settled OpenCTI score read (`reconcile.score_lookup`
+  in `LOOKUP_SETTLED`: a failed read never ruled KEV out, so the case stays
+  `unchanged` for a later pass) and with no open member of another source, resolves
+  `not_relevant`: its gates, timers and evidence requests cancelled, each signal
+  re-keyed with its new decision record and the failed checks in the history
+  line. A case whose gate waits for a person gets the close proposed once
+  (#3802). A case kept by a scenario, scope or criticality reason, or by one
+  signal still `case`, is `unchanged`. Answers `re_decided`, `close_proposed`,
+  `unchanged`, `errors` (a case that raises is rolled back alone) and
+  `next_cursor`. It reads no OpenCTI software remotely beyond the prefetch and
+  adds nothing to `new_signal_recheck`.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.
