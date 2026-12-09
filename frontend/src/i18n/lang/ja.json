@@ -22129,6 +22129,7 @@
   "Waits for {name}: {gate}": "{name}を待機中: {gate}",
   "Waiting for: {decision}": "待機中: {decision}",
   "Max CVSS {score}": "最大 CVSS {score}",
+  "Max CVSS {score} (v{version})": "最大 CVSS {score}（v{version}）",
   "Development dependency only": "開発用依存関係のみ",
   "Severity: low (advisory)": "深刻度：低（アドバイザリ）",
   "Severity: medium (advisory)": "深刻度：中（アドバイザリ）",
@@ -23774,5 +23775,6 @@
   "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, other {#件のドキュメント}}に埋め込み可能なテキストがないため、再埋め込みしても再び失敗します。ドキュメント一覧から{count, plural, other {削除}}してください。",
   "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, other {#件のインベントリ資産がこの名前を持っています：どれも選択されません}}",
   "Upgrade target: {version}": "更新目標: {version}",
-  "Advisories: {list}": "セキュリティアドバイザリ: {list}"
+  "Advisories: {list}": "セキュリティアドバイザリ: {list}",
+  "{score} (v{version})": "{score}（v{version}）"
 }
