@@ -2293,7 +2293,12 @@ def with_primary_assets(
     from app.services import ctem_primary_assets as pa
 
     out: list[rules.SourceIssue] = []
-    reached: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    # #4152: the index's own memo when it has one (an index read unchanged keeps it across view builds),
+    # keyed with the profile names too, since they name what a link key reaches.
+    reached: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = getattr(index, "member_reach", None)
+    if reached is None:
+        reached = {}
+    named = tuple(sorted(names.items()))
     for issue in issues:
         if issue.source == "signal" or not getattr(index, "reachers", None):
             out.append(issue)
@@ -2303,10 +2308,10 @@ def with_primary_assets(
         if not software and not keys:
             out.append(issue)
             continue
-        hit = reached.get((software, keys))
+        hit = reached.get((named, software, keys))
         if hit is None:
             hit = pa.member_primary_assets(index, dict(names), software=list(software), keys=list(keys))
-            reached[(software, keys)] = hit
+            reached[(named, software, keys)] = hit
         found, inferred = hit
         out.append(replace(issue, primary_assets=found, inferred_primary_assets=inferred) if found else issue)
     return out
@@ -2406,7 +2411,40 @@ async def _reach_primary_assets(
     index, names = await reach if reach is not None else await _primary_asset_reach(db, organization_id)
     if not index.reachers:
         return issues
-    return await asyncio.to_thread(with_primary_assets, issues, index, names)
+    return await asyncio.to_thread(_with_settled_primary_assets, organization_id, issues, index, names)
+
+
+#: #4152: per organization, the last primary asset index this worker matched with, by its fingerprint.
+_settled_indexes: dict[str, tuple[str, Any]] = {}
+_SETTLED_INDEXES_MAX = 16
+
+
+def _settled_index(organization_id: uuid.UUID | None, index: Any) -> Any:
+    """The index this worker last matched with when *index* holds the same links, records and
+    software (its fingerprint), else *index*, kept as the next one to compare with (#4152).
+
+    Each view build read a new index, so its label cache and the member reaches were rebuilt every
+    time: 1.1 to 1.3 s of the primary assets step on ctem.one (1,939 members, build 3eab5b2) with
+    the index read beside the products. An unchanged index now answers from the last matching.
+    """
+    fingerprint = getattr(index, "fingerprint", None)
+    if organization_id is None or fingerprint is None:
+        return index
+    key, found = str(organization_id), fingerprint()
+    held = _settled_indexes.get(key)
+    if held is not None and held[0] == found:
+        return held[1]
+    if key not in _settled_indexes and len(_settled_indexes) >= _SETTLED_INDEXES_MAX:
+        _settled_indexes.clear()
+    _settled_indexes[key] = (found, index)
+    return index
+
+
+def _with_settled_primary_assets(
+    organization_id: uuid.UUID | None, issues: list[rules.SourceIssue], index: Any, names: Mapping[str, str]
+) -> list[rules.SourceIssue]:
+    """:func:`with_primary_assets` on :func:`_settled_index` of *index*, in the worker thread (#4152)."""
+    return with_primary_assets(issues, _settled_index(organization_id, index), names)
 
 
 async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wanted: dict[str, list[str]]) -> None:
