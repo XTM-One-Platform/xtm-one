@@ -2373,6 +2373,55 @@ async def recheck_held(
     return await _decide_again(db, rows, now=now, prefetched=prefetched)
 
 
+#: #4442: the reason code of a vulnerability signal the gate held because it read no score.
+SCORE_MISSING_CODE = "score_missing"
+
+
+def _score_missing_filter(organization_id: uuid.UUID, since: datetime) -> tuple[Any, ...]:
+    """The selection of :func:`recheck_score_missing`."""
+    return (
+        CtemSignal.organization_id == organization_id,
+        CtemSignal.state == "watchlist",
+        CtemSignal.trigger_path.in_(sorted(gate.VULNERABILITY_PATHS)),
+        CtemSignal.updated_at < since,
+        CtemSignal.decision["reason_code"].as_string() == SCORE_MISSING_CODE,
+    )
+
+
+async def recheck_score_missing(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    since: datetime,
+    now: datetime | None = None,
+    batch: int = RECHECK_BATCH,
+) -> dict[str, int]:
+    """#4442: the vulnerability signals held with no score read, decided before *since*, decided again.
+
+    Before #4442 the gate read OpenCTI's CVSS v3 only, so a CVE scored in v4 alone reached
+    ``cvss_min`` as "no score read" and, under ``missing_score`` ``hold``, went to the watchlist
+    (``score_missing``). The gate now reads one effective CVSS, v4 then v3 then v2: every such
+    ``code_flaw`` / ``new_vulnerability`` watchlist signal is decided again, *batch* per call, oldest
+    first, each in its own savepoint. Idempotent: a decided signal's ``updated_at`` moves past
+    *since*, so the next call skips it; one still unscored keeps ``score_missing``. A signal the gate
+    confirms waits for the case sweep. The caller commits.
+    """
+    rows = list(
+        (
+            await db.execute(
+                select(CtemSignal)
+                .where(*_score_missing_filter(organization_id, since))
+                .order_by(CtemSignal.updated_at)
+                .limit(max(1, int(batch)))
+            )
+        ).scalars()
+    )
+    if not rows:
+        return {}
+    await prepare_cve_reads(db, rows, release=False)
+    return await _decide_again(db, rows, now=now, isolate=True, prefetched=True)
+
+
 async def recheck_source_unmatched(
     db: AsyncSession,
     *,
