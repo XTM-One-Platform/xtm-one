@@ -19987,6 +19987,7 @@
   "Discarded": "Écarté",
   "Watchlist": "Sous surveillance",
   "New vulnerability on a running version": "Nouvelle vulnérabilité sur une version en service",
+  "New vulnerability published": "Nouvelle vulnérabilité publiée",
   "Relevant new threat or actor": "Nouvelle menace ou nouvel acteur pertinent",
   "Code or dependency flaw before production": "Faille de code ou de dépendance avant la production",
   "Proven exploitable to a primary asset": "Exploitation prouvée jusqu'à un actif primaire",

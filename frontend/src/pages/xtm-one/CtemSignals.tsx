@@ -36,7 +36,8 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { SourceBadge, SourceMark, sourceKeys } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
-import { useCompactToolbar } from "@/hooks/useCompactToolbar";
+import { useCompactToolbar, useMediaQuery } from "@/hooks/useCompactToolbar";
+import { Tip } from "@/components/ui/tooltip";
 import {
   CTEM_SIGNAL_FILTER_STATES,
   readEverySignal,
@@ -62,7 +63,8 @@ import { CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
 import { LoopTraceSheet } from "./ctem/loop/LoopTraceSheet";
 import { SignalsSummaryStrip } from "./ctem/loop/SignalsSummaryStrip";
-import { connectedCount, PATH_ICON } from "./ctem/loop/signal-sources";
+import { connectedCount, LENS_ICON, PATH_ICON } from "./ctem/loop/signal-sources";
+import { SIGNALS_NARROW_QUERY, SIGNALS_WIDE_QUERY, signalLensLabel, signalPathColumnWidth, signalSubjectText } from "./ctem/loop/signal-row-subject";
 import { readSignalsView, SIGNAL_SOURCES_PATH, SIGNALS_PARAMS, SIGNALS_PATH, SIGNALS_TABLE_URL_KEY, selectAllScope } from "./ctem/loop/signals-route";
 
 type StateFilter = CtemSignalFilterState | "all";
@@ -76,8 +78,9 @@ const DEFAULT_SORT = { key: "first_seen", direction: "desc" } as const;
  * Column widths of the fixed layout (UX r1 B2 on #1272): the six columns fit the table's
  * 844 px at a 1080 px window, en and fr, without a sideways scroll; "Signal" takes what is
  * left. "Case" steps aside under the 6xl container width (back from the Columns pill).
+ * "Signal type" follows the window (signalPathColumnWidth, #4439).
  */
-const COLUMN_WIDTH = { path: 160, source: 130, state: 220, firstSeen: 140, case: 104 } as const;
+const COLUMN_WIDTH = { lens: 104, source: 130, state: 220, firstSeen: 140, case: 104 } as const;
 
 export default function CtemSignals() {
   const { tab } = useParams();
@@ -227,6 +230,11 @@ function SignalsTab() {
   };
   // Add to inventory (#1505, administrators): only an unmatched signal has a subject to declare.
   const compactToolbar = useCompactToolbar();
+  // #4439 (UX r1 on #4449): under the 4xl table width the Lens column steps aside, so the Signal
+  // cell carries the lens icon (B1) and Signal type gives width up; a wide table lets it grow (B2).
+  const narrowTable = useMediaQuery(SIGNALS_NARROW_QUERY);
+  const wideTable = useMediaQuery(SIGNALS_WIDE_QUERY);
+  const lensIcon = (lens: string) => (LENS_ICON[lens as keyof typeof LENS_ICON] ?? "activity") as IconName;
   const anyUnmatched = allMatching ? view.state === "to_validate" : selectedRows.some((s) => s.state === "to_validate");
   const runAddToInventory = () => {
     const body = allMatching && matchingFilter ? { filter: matchingFilter } : { ids: selected };
@@ -304,18 +312,41 @@ function SignalsTab() {
       key: "subject",
       header: "Signal",
       cell: (s) => (
-        <span className="block min-w-0" data-signal-open={s.id === view.signal ? "" : undefined}>
-          <TruncatedText text={s.subject.label || s.subject.ref} className="font-medium" />
+        <span className="flex min-w-0 items-center gap-1.5" data-signal-open={s.id === view.signal ? "" : undefined}>
+          {narrowTable && (
+            <Tip content={t_i18n(signalLensLabel(s.lens))}>
+              <span role="img" aria-label={t_i18n(signalLensLabel(s.lens))} className="inline-flex shrink-0" data-testid="ctem-signal-lens-cue" data-lens={s.lens}>
+                <Icon name={lensIcon(s.lens)} size={16} className="text-default-secondary" aria-hidden />
+              </span>
+            </Tip>
+          )}
+          <TruncatedText text={signalSubjectText(s)} className="font-medium" />
         </span>
       ),
       sortValue: (s) => (s.subject.label || s.subject.ref).toLowerCase(),
-      csv: (s) => s.subject.label || s.subject.ref,
+      csv: (s) => signalSubjectText(s),
+    },
+    {
+      // #4439: the lens the signal was seen through, so a CVE's world and inside signals differ at a glance.
+      key: "lens",
+      header: "Lens",
+      hideable: true,
+      hideBelow: "4xl",
+      width: COLUMN_WIDTH.lens,
+      cell: (s) => (
+        <span className="flex min-w-0 items-center gap-1.5" data-testid="ctem-signal-lens-cell" data-lens={s.lens}>
+          <Icon name={lensIcon(s.lens)} size={16} className="shrink-0 text-default-secondary" aria-hidden />
+          <TruncatedText text={t_i18n(signalLensLabel(s.lens))} />
+        </span>
+      ),
+      sortValue: (s) => s.lens,
+      csv: (s) => t_i18n(signalLensLabel(s.lens)),
     },
     {
       key: "path",
       header: "Signal type",
       hideable: true,
-      width: COLUMN_WIDTH.path,
+      width: signalPathColumnWidth(narrowTable, wideTable),
       cell: (s) => <TruncatedText text={t_i18n(s.trigger_path_label || s.trigger_path)} />,
       sortValue: (s) => s.trigger_path_label || s.trigger_path,
       csv: (s) => s.trigger_path,
@@ -346,6 +377,9 @@ function SignalsTab() {
       key: "first_seen",
       header: "First seen",
       hideable: true,
+      // Under the 4xl table width it steps aside with Lens (back from the Columns pill), so Signal
+      // type reads whole in en/fr/es/ja at a 1080 px window (lab render of #4449 on 1ad89f18).
+      hideBelow: "4xl",
       width: COLUMN_WIDTH.firstSeen,
       className: "whitespace-nowrap",
       cell: (s) => <DateTimeCell value={s.first_seen_at} />,
