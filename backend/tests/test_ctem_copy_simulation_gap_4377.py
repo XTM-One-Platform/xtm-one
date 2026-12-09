@@ -94,8 +94,9 @@ async def test_a_copy_simulation_lists_its_gap_on_the_case_and_its_item_names_th
     assert filed[0]["payload"]["ctem_case_id"] == str(env.case.id)
     assert filed[0]["payload"]["simulation_id"] == COPY
     case = json.loads(await env.call("get_ctem_case", case_id=str(env.case.id)))
-    gaps = {g["key"]: g for g in case["detection_gaps"]}
-    assert gaps["inj-1:host-1"]["simulation_id"] == COPY
+    # #4380: the gap is keyed per asset, technique and root cause (no technique named: the inject).
+    (gap,) = [g for g in case["detection_gaps"] if g["key"].startswith("host-1:")]
+    assert gap["simulation_id"] == COPY
     # A non-result reference: no validation result written, the state untouched.
     assert env.case.validations == [{"provider": "openaev", "ref": ORIGINAL}]
     assert env.case.state == "new"

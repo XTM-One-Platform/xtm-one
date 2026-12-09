@@ -2308,6 +2308,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_family_repair_task)
     _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
+    # technique x root cause now) merged into the oldest, once per merge version, one replica.
+    from app.services.ctem_detection_gap_merge import run_upgrade_merge
+
+    _gap_merge_task = asyncio.create_task(run_upgrade_merge(), name="ctem-detection-gap-merge")
+    _BACKGROUND_ONE_OFFS.add(_gap_merge_task)
+    _gap_merge_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4383: the past_due cards and case-keyed items a case close left open, ended once per
     # repair version (a Redis marker, one replica under an advisory lock); held items untouched.
     from app.services.ctem_past_due_repair import run_upgrade_repair as run_past_due_repair
