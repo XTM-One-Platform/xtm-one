@@ -8,6 +8,7 @@ the **Disable** button on a user's page (see [Deactivation](#what-a-deactivation
 
 ## What you need
 
+- Enterprise Edition: a Filigran license or a connected Enterprise Edition platform (see [Without a license](#without-a-license)).
 - An XTM One administrator account.
 - In Microsoft Entra: the right to create an enterprise application and configure
   its provisioning (Application Administrator or Cloud Application Administrator).
@@ -108,6 +109,28 @@ for every deactivated account, what the cascade moved, disabled or kept. Mark
 each item **Keep as is**, **Reassigned** or **Deleted** once checked. The same
 screen shows the latest SCIM changes (accounts and groups created, changed or
 deactivated) and the tokens with their last use.
+
+## Without a license
+
+SCIM provisioning is part of Enterprise Edition. On a platform with neither a
+Filigran license nor a connected Enterprise Edition platform:
+
+- offboarding keeps working: the identity provider can still look accounts up,
+  deactivate them (`active` false) and delete them, and each goes through the
+  same deactivation as with a license. A change sent together with the
+  deactivation (name, title, department) is applied with it;
+- every other call with a valid token is refused with a `403`: no account or
+  group is created, changed or reactivated (an unknown or revoked token still
+  gets a `401`);
+- no new token can be generated; the existing tokens are kept, listed and can be
+  revoked;
+- the accounts and groups already provisioned are kept as they are.
+
+In the 30 days before the license ends, while a token is not revoked, every
+administrator sees a banner on every page with that date and a link to renew
+the license.
+
+Provisioning resumes with the same tokens once Enterprise Edition is active again.
 
 ## Troubleshooting
 

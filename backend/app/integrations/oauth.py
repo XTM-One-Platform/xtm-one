@@ -58,7 +58,10 @@ _BASIC_AUTH_TOKEN_PROVIDERS = frozenset({"notion"})
 _BASIC_AUTH_FORM_PROVIDERS = frozenset({"docusign"})
 
 # Providers whose authorization-code flow sends PKCE (RFC 7636, S256).
-_PKCE_PROVIDERS = frozenset({"x", "openapi"})
+# Planhat: an OAuth Client of type "Public" is refused without it ("PKCE
+# parameters are required for public clients"), and a "Confidential" one
+# accepts a Client Secret, PKCE or both, so sending it serves either type.
+_PKCE_PROVIDERS = frozenset({"x", "openapi", "planhat"})
 
 # Synthetic lifetime used when the token endpoint omits ``expires_in``.
 # Notion without token rotation (and a few other providers) issue long-lived
@@ -364,8 +367,8 @@ async def build_authorize_url_for_integration(
         params["prompt"] = "consent"
     elif (integration.provider in _PKCE_PROVIDERS or registration is not None) and not implicit:
         params["scope"] = scopes
-        # X/Twitter requires OAuth 2.0 with PKCE; OpenAPI integrations send it
-        # too, and so does a provider whose clients register themselves
+        # X/Twitter and Planhat public clients require OAuth 2.0 with PKCE;
+        # OpenAPI integrations send it too, and so does a provider whose clients register themselves
         # (catalog ``oauth_registration``): a generic authorization server
         # may require it (OAuth 2.1 makes it mandatory, S256 only), and one
         # that does not ignores the parameters.

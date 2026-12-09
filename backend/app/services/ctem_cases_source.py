@@ -111,6 +111,39 @@ def _failed(err: str | None) -> None:
     _read_error.set(err)
 
 
+#: How long a viewer's resolved product credentials serve the next reads of this worker (#4152).
+#: The per-user token lives 10 minutes (``xtm_auth._XTM_JWT_TTL_MINUTES``): one served 60 s old
+#: keeps 9 minutes, longer than any source read. A change of the integration or of the user's
+#: access reaches the CTEM reads within this window.
+_CREDS_MEMO_SECONDS = 60.0
+_CREDS_MEMO_MAX = 512
+_creds_memo: dict[tuple[str, str], tuple[float, tuple[str, dict[str, str]]]] = {}
+
+
+async def _viewer_creds(db: AsyncSession, user_id: str, provider: str) -> tuple[str, dict[str, str]] | None:
+    """``_user_creds(db, user_id, provider, release=False)``, reused for :data:`_CREDS_MEMO_SECONDS`.
+
+    On ctem.one (build 3eab5b2) the credentials of one product took 1.2 to 4.5 s of a view build
+    under pool pressure: four queries (role, groups, integration, registration) and the user's
+    email, at every source read and every access check of the same viewer. Only resolved
+    credentials are kept; a product the viewer cannot read is asked again at the next read.
+    """
+    key = (str(user_id), provider)
+    now = time.monotonic()
+    held = _creds_memo.get(key)
+    if held is not None and now - held[0] < _CREDS_MEMO_SECONDS:
+        base_url, headers = held[1]
+        return base_url, dict(headers)
+    creds = await _user_creds(db, user_id, provider, release=False)
+    if creds is None:
+        _creds_memo.pop(key, None)
+        return None
+    if len(_creds_memo) >= _CREDS_MEMO_MAX:
+        _creds_memo.clear()
+    _creds_memo[key] = (now, (creds[0], dict(creds[1])))
+    return creds
+
+
 def _bind_read_context(user_id: str, provider: str) -> None:
     """Name the reader and the product on every log line of this read, and drop the integration
     fields an earlier token resolution left on the context (#1852)."""
@@ -1860,7 +1893,7 @@ async def read_open_issues(
             try:
                 # The connection is released once, before the network (#4152): released after each
                 # product, the OpenAEV credentials waited 0.9 to 1.1 s for a pool connection on ctem.one.
-                creds[provider] = await _user_creds(db, user_id, provider, release=False)
+                creds[provider] = await _viewer_creds(db, user_id, provider)
             except Exception as exc:  # one product failing never blocks the other
                 logger.warning(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
@@ -2260,7 +2293,12 @@ def with_primary_assets(
     from app.services import ctem_primary_assets as pa
 
     out: list[rules.SourceIssue] = []
-    reached: dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[tuple[str, ...], tuple[str, ...]]] = {}
+    # #4152: the index's own memo when it has one (an index read unchanged keeps it across view builds),
+    # keyed with the profile names too, since they name what a link key reaches.
+    reached: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = getattr(index, "member_reach", None)
+    if reached is None:
+        reached = {}
+    named = tuple(sorted(names.items()))
     for issue in issues:
         if issue.source == "signal" or not getattr(index, "reachers", None):
             out.append(issue)
@@ -2270,10 +2308,10 @@ def with_primary_assets(
         if not software and not keys:
             out.append(issue)
             continue
-        hit = reached.get((software, keys))
+        hit = reached.get((named, software, keys))
         if hit is None:
             hit = pa.member_primary_assets(index, dict(names), software=list(software), keys=list(keys))
-            reached[(software, keys)] = hit
+            reached[(named, software, keys)] = hit
         found, inferred = hit
         out.append(replace(issue, primary_assets=found, inferred_primary_assets=inferred) if found else issue)
     return out
@@ -2373,7 +2411,40 @@ async def _reach_primary_assets(
     index, names = await reach if reach is not None else await _primary_asset_reach(db, organization_id)
     if not index.reachers:
         return issues
-    return await asyncio.to_thread(with_primary_assets, issues, index, names)
+    return await asyncio.to_thread(_with_settled_primary_assets, organization_id, issues, index, names)
+
+
+#: #4152: per organization, the last primary asset index this worker matched with, by its fingerprint.
+_settled_indexes: dict[str, tuple[str, Any]] = {}
+_SETTLED_INDEXES_MAX = 16
+
+
+def _settled_index(organization_id: uuid.UUID | None, index: Any) -> Any:
+    """The index this worker last matched with when *index* holds the same links, records and
+    software (its fingerprint), else *index*, kept as the next one to compare with (#4152).
+
+    Each view build read a new index, so its label cache and the member reaches were rebuilt every
+    time: 1.1 to 1.3 s of the primary assets step on ctem.one (1,939 members, build 3eab5b2) with
+    the index read beside the products. An unchanged index now answers from the last matching.
+    """
+    fingerprint = getattr(index, "fingerprint", None)
+    if organization_id is None or fingerprint is None:
+        return index
+    key, found = str(organization_id), fingerprint()
+    held = _settled_indexes.get(key)
+    if held is not None and held[0] == found:
+        return held[1]
+    if key not in _settled_indexes and len(_settled_indexes) >= _SETTLED_INDEXES_MAX:
+        _settled_indexes.clear()
+    _settled_indexes[key] = (found, index)
+    return index
+
+
+def _with_settled_primary_assets(
+    organization_id: uuid.UUID | None, issues: list[rules.SourceIssue], index: Any, names: Mapping[str, str]
+) -> list[rules.SourceIssue]:
+    """:func:`with_primary_assets` on :func:`_settled_index` of *index*, in the worker thread (#4152)."""
+    return with_primary_assets(issues, _settled_index(organization_id, index), names)
 
 
 async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wanted: dict[str, list[str]]) -> None:
@@ -2386,7 +2457,7 @@ async def _read_case_members(db: AsyncSession, user_id: str, out: SourceRead, wa
             _bind_read_context(user_id, provider)
             try:
                 # Released once, before the network (#4152), never between the two products.
-                creds[provider] = await _user_creds(db, user_id, provider, release=False)
+                creds[provider] = await _viewer_creds(db, user_id, provider)
             except Exception as exc:  # one product failing never blocks the other
                 logger.warning(
                     "CTEM cases: creds error for %s as user %s: %s", provider, user_id, format_exception_message(exc)
@@ -2428,7 +2499,7 @@ async def _reads_opencrq(db: AsyncSession, user_id: str) -> bool:
     the view build reads the database right after; releasing it made each check wait for the pool.
     """
     try:
-        return await _user_creds(db, user_id, "opencrq", release=False) is not None
+        return await _viewer_creds(db, user_id, "opencrq") is not None
     except Exception as exc:  # unreadable is not readable: the names stay restricted
         logger.info("CTEM cases: OpenCRQ access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
@@ -2438,7 +2509,7 @@ async def _reads_opencti(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenCTI with their own credentials (CTEM-16-UI, #1115): the
     gate on the Grouping name, ids and link of a case's threat package."""
     try:
-        return await _user_creds(db, user_id, "opencti", release=False) is not None
+        return await _viewer_creds(db, user_id, "opencti") is not None
     except Exception as exc:  # unreadable is not readable: the package stays restricted
         logger.info("CTEM cases: OpenCTI access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False
@@ -2448,7 +2519,7 @@ async def _reads_openaev(db: AsyncSession, user_id: str) -> bool:
     """Whether *user_id* reads OpenAEV with their own credentials (#2468): the gate on the
     name, id and link of a case's validation scenario."""
     try:
-        return await _user_creds(db, user_id, "openaev", release=False) is not None
+        return await _viewer_creds(db, user_id, "openaev") is not None
     except Exception as exc:  # unreadable is not readable: the scenario stays restricted
         logger.info("CTEM cases: OpenAEV access unreadable for %s: %s", user_id, format_exception_message(exc))
         return False

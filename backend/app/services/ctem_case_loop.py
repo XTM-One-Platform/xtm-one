@@ -2746,6 +2746,10 @@ async def close_signal_members(
             )
         ).first()
         if still_open is None:
+            # #4493: a source close is the platform's word; a person's open decision or a version
+            # still read below the fix keeps the case as it is, the rescan stored inconclusive.
+            hold = await source_close_hold(db, case)
+            written = (note or "closed at source")[:300]
             await record_validation(
                 db,
                 case,
@@ -2753,11 +2757,58 @@ async def close_signal_members(
                 kind=RESCAN_KIND,
                 ref=external_id,
                 result="passed",
-                note=(note or "closed at source")[:300],
+                note=f"{hold}; {written}"[:300] if hold else written,
+                conclusive=False if hold else None,
                 events=events,
                 now=now,
             )
+            if hold:
+                db.add(_event(case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{hold}: {written}"[:300]))
     return closed
+
+
+#: The lead of the note a source close leaves on a case whose remediation decision waits on a person (#4493).
+CLOSE_PROPOSED = "close proposed: the source closed every member, the open remediation decision decides"
+#: The lead of the note a source close leaves on a case whose running versions are still below the fix (#4493).
+CLOSE_HELD_BELOW_FIXED = "close held: the running versions still read {count} asset(s) below the fixed version"
+
+
+async def source_close_hold(db: AsyncSession, case: CtemCase) -> str | None:
+    """Why a source close must not resolve *case* (#4493), ``None`` when it may.
+
+    * an open ``ctem.remediation.decision`` item of the case (``ctem:remediation:<id>``): the
+      person's decision is not taken from them; the note proposes the close (:data:`CLOSE_PROPOSED`);
+    * a patch or upgrade case whose running versions (``ctem_case_versions.for_case``) still read
+      an asset below the fixed version: the code says the fix is not in (:data:`CLOSE_HELD_BELOW_FIXED`).
+
+    A read that fails holds nothing: the close keeps its earlier behaviour.
+    """
+    from app.services import ctem_gate_order
+
+    case_id = str(case.id)
+    try:
+        # A savepoint, so a failed read never aborts the close's transaction.
+        async with db.begin_nested():
+            keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
+    except Exception:  # the gate read never breaks a close
+        logger.info("CTEM source close: open gates of case %s not read", case_id, exc_info=True)
+        keys = set()
+    if f"ctem:remediation:{case_id}" in keys:
+        return CLOSE_PROPOSED
+    if (case.remediation_kind or "") not in VERSION_REMEDIATIONS:
+        return None
+    from app.services import ctem_case_versions as case_versions
+
+    try:
+        async with db.begin_nested():
+            running = await case_versions.for_case(db, case)
+    except Exception:  # the inventory never breaks a close
+        logger.info("CTEM source close: running versions of case %s not read", case_id, exc_info=True)
+        return None
+    below = (running or {}).get("assets_below_fixed") if isinstance(running, dict) else None
+    if isinstance(below, int) and below > 0:
+        return CLOSE_HELD_BELOW_FIXED.format(count=below)
+    return None
 
 
 #: The reason a member reopens on when its source reopens the object (#4363).

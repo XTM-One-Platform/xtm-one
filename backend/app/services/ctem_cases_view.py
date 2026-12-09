@@ -1159,6 +1159,15 @@ def _aliases_json(issue: rules.SourceIssue) -> dict[str, list[str]]:
     return {name: list(aliases) for name, aliases in issue.asset_aliases}
 
 
+def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#4442: the CVSS version and source of an issue row's score, only those it knows and only with a score."""
+    if issue.cvss is None:
+        return {}
+    return {
+        key: value for key, value in (("cvss_version", issue.cvss_version), ("cvss_source", issue.cvss_source)) if value
+    }
+
+
 def _visible_issue(
     row: CtemCaseIssue, issue: rules.SourceIssue | None, signal: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -1186,6 +1195,7 @@ def _visible_issue(
                         "kev": issue.kev,
                         "kev_cves": list(issue.kev_cves),
                         "cvss": issue.cvss,
+                        **_cvss_origin(issue),
                         "epss": issue.epss,
                     }
                 )
@@ -1198,6 +1208,7 @@ def _visible_issue(
         "name": issue.name,
         "cve": issue.cve,
         "cvss": issue.cvss,
+        **_cvss_origin(issue),
         "epss": issue.epss,
         "kev": issue.kev,
         "assets": list(issue.assets),

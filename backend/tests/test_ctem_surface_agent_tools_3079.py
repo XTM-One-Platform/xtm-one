@@ -176,6 +176,9 @@ class _Jira(ctem_ticketing.JiraAdapter):
     async def allowed_priorities(self, record_type: str = "") -> list[str] | None:
         return self._allowed
 
+    async def field_options(self, issue_type: str = "", field_ids: Any = ()) -> dict[str, Any] | None:
+        return {}
+
 
 def _priority_world(monkeypatch: pytest.MonkeyPatch, stored: dict[str, Any], adapter: Any) -> list[Any]:
     saved: list[Any] = []

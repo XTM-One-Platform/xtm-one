@@ -25,6 +25,11 @@ provider named here) and the member it is reached through.
 :func:`fleet_source_holders_block` states them in the run prompt of a fleet
 member that routes work (the orchestrator, or a member others report to),
 only when one exists, so no other prompt grows.
+
+A fleet where no member holds a Notification source (no email, chat or
+messaging channel, the default install) gets one line saying so (#4482): a
+decision option it words never promises that the fleet notifies anyone, so
+an approver is never told a notice went out that no member could send.
 """
 
 from __future__ import annotations
@@ -49,6 +54,14 @@ FACT_SOURCE_CAPABILITIES: tuple[str, ...] = (
 )
 
 FLEET_SOURCES_HEADER = "── Fleet sources (who reads what) ──"
+
+#: The capability whose absence the block states (#4482).
+NOTIFICATION_CAPABILITY = "notification"
+NO_NOTIFICATION_LINE = (
+    "- Notification: no member of this fleet holds a channel (email, chat or messaging), so a person is told "
+    "in XTM One only. No option of a decision you word promises that the fleet notifies, warns or messages "
+    "anyone: it says the notice is drafted for a person to send, and to whom."
+)
 
 
 @dataclass(frozen=True)
@@ -113,22 +126,35 @@ def _provider_name(provider: str, catalog: Mapping[str, Any]) -> str:
     return str((catalog.get(provider) or {}).get("name") or provider)
 
 
-def render_block(holders: list[SourceHolder], catalog: Mapping[str, Any]) -> str:
-    """The prompt block naming *holders*; ``""`` when there is none."""
-    if not holders:
+def render_block(holders: list[SourceHolder], catalog: Mapping[str, Any], *, notification_held: bool = True) -> str:
+    """The prompt block naming *holders*; ``""`` when there is none and the fleet can notify.
+
+    *notification_held* is false when no member of the fleet, the reader
+    included, holds a Notification source: the block then says so (#4482).
+    """
+    if not holders and notification_held:
         return ""
-    lines = [
-        f"\n\n{FLEET_SOURCES_HEADER}",
-        "Sources held by the members of this fleet (read at this run). A fact on one of them (for an "
-        "endpoint: onboarding, device ids, MAC, owner or primary user, managed or not) is read through "
-        "that member before any gate or evidence request, and is never written as not readable:",
-    ]
+    lines = [f"\n\n{FLEET_SOURCES_HEADER}"]
+    if holders:
+        lines.append(
+            "Sources held by the members of this fleet (read at this run). A fact on one of them (for an "
+            "endpoint: onboarding, device ids, MAC, owner or primary user, managed or not) is read through "
+            "that member before any gate or evidence request, and is never written as not readable:"
+        )
     for h in holders:
         role = f" ({h.role_label})" if h.role_label else ""
         via = f", reached through {h.parent_name}" if h.parent_name else ""
         sources = ", ".join(_provider_name(p, catalog) for p in h.providers)
         lines.append(f"- {h.label}: {h.name}{role}{via}: {sources}")
+    if not notification_held:
+        lines.append(NO_NOTIFICATION_LINE)
     return "\n".join(lines)
+
+
+def holds_notification(members: Iterable[MemberSources], catalog: Mapping[str, Any]) -> bool:
+    """Whether any of *members* holds a source of the Notification capability (#4482)."""
+    providers = providers_for(NOTIFICATION_CAPABILITY, catalog)
+    return any(held_providers(m.bindings, m.template_bindings, providers) for m in members)
 
 
 async def fleet_source_holders_block(db: Any, agent: Any, fleet_id: Any) -> str:
@@ -208,4 +234,8 @@ async def _block(db: Any, agent: Any, fleet_id: Any) -> str:
         for r in rows
         if str(r.agent_id) in agents
     ]
-    return render_block(source_holders(members, PROVIDER_CATALOG, exclude_agent_id=agent_id), PROVIDER_CATALOG)
+    return render_block(
+        source_holders(members, PROVIDER_CATALOG, exclude_agent_id=agent_id),
+        PROVIDER_CATALOG,
+        notification_held=holds_notification(members, PROVIDER_CATALOG),
+    )

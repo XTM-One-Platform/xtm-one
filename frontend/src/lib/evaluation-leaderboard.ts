@@ -57,7 +57,8 @@ export interface Launch {
 /**
  * The launch a run belongs to: the one that created it (`launch_id`). A run stored
  * before launches were recorded falls back on its placebo comparison, then on the minute
- * it was created and its trigger.
+ * it was created and its trigger: the order of the backend's `launch_key`
+ * (`services/evaluation/launch_key.py`), which pages the Activity tab.
  */
 export function launchKey(
   run: Pick<ComparedRun, "created_at" | "trigger_reason" | "launch_id" | "placebo_comparison_id">,

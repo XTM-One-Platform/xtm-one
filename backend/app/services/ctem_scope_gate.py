@@ -37,6 +37,7 @@ from typing import Any
 
 from app.services.ctem_primary_assets import (
     PrimaryAssetIndex,
+    ProductIndex,
     contains_word,
     is_family_word,
     is_generic_word,
@@ -969,8 +970,17 @@ def resolve(
     out.software_refs = software
     # #2780: on a threat path a profile product is resolved by more than one shared word.
     matches = threat_profile_match if facts.trigger_path in THREAT_PATHS else _product_matches
+    # #4409 sixth reopen: per profile row, only the references sharing a word with it (or its CPE) are read:
+    # 500 rows against a CVE's thousand Software names were half a million matches per resolve.
+    by_cpe = {ref.lower() for ref in software}
+    refs_index = ProductIndex(software) if software else None
     for entry in profile.software:
-        if any(matches(entry.product, ref) or (entry.cpe and entry.cpe.lower() == ref.lower()) for ref in software):
+        if entry.cpe and entry.cpe.lower() in by_cpe:
+            out.products.append(entry.product)
+            continue
+        if refs_index is None:
+            continue
+        if any(matches(entry.product, ref) for ref in refs_index.sharing(entry.product)):
             out.products.append(entry.product)
     if not narrow:
         # #2701: named assets are the whole reach; the software adds no repository of its own.
@@ -1081,10 +1091,14 @@ def repository_match(asset: AssetEntry, ref: str) -> bool:
     if asset.subcategory != "code_repository" or "fork" in asset.tags:
         return False
     name = asset.name.rsplit("/", 1)[-1]
-    text = str(ref or "").strip()
-    named = _cpe_vendor_product(text)
-    wanted = _repository_token(named[1] if named else text)
+    wanted = _repository_token(_repository_name_of(str(ref or "").strip()))
     return bool(wanted) and wanted == _repository_token(name)
+
+
+def _repository_name_of(text: str) -> str:
+    """The repository name a software reference names: a CPE's product part, else the reference itself."""
+    named = _cpe_vendor_product(text)
+    return named[1] if named else text
 
 
 def _resolve_repositories(profile: OrganizationProfile, software: list[str], out: Resolution) -> None:
@@ -1095,8 +1109,13 @@ def _resolve_repositories(profile: OrganizationProfile, software: list[str], out
     if not software:
         return
     known = {r.lower() for r in out.repositories}
+    # #4409 sixth reopen: the references' repository tokens once, never one match per asset and reference
+    # (5,000 assets against a CVE's thousand Software names). The same answer as :func:`repository_match`.
+    tokens = {_repository_token(_repository_name_of(str(ref or "").strip())) for ref in software} - {""}
     for asset in profile.assets_exposure:
-        if asset.name.lower() in known or not any(repository_match(asset, ref) for ref in software):
+        if asset.subcategory != "code_repository" or "fork" in asset.tags or asset.name.lower() in known:
+            continue
+        if _repository_token(asset.name.rsplit("/", 1)[-1]) not in tokens:
             continue
         out.shipped.append({"product": asset.name.rsplit("/", 1)[-1], "by": "repository", "repositories": [asset.name]})
         out.repositories.append(asset.name)

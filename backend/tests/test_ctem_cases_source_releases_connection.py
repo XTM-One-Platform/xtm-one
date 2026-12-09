@@ -107,7 +107,8 @@ async def test_the_credentials_keep_the_connection_until_the_one_release(monkeyp
     await source._read_case_members(db, "u-1", source.SourceRead(), {"opencti": ["v1"], "openaev": ["f1"]})  # type: ignore[arg-type]
     for check in (source._reads_opencrq, source._reads_opencti, source._reads_openaev):
         assert await check(db, "u-1")  # type: ignore[arg-type]
-    assert releases == [False] * 7
+    # Never released by the credentials; each product resolved once per viewer (the memo, #4152).
+    assert releases == [False] * 3
     assert db.open_during_read == [False, False, False]
     assert db.commits == 2
 

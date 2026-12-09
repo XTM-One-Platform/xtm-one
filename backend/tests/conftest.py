@@ -914,6 +914,9 @@ def _forget_ctem_read_memos():
         metrics = sys.modules.get("app.api.v1.ctem_metrics")
         if metrics is not None:
             metrics._profile_stamp_memo.clear()
+        cases_source = sys.modules.get("app.services.ctem_cases_source")
+        if cases_source is not None:
+            cases_source._creds_memo.clear()
 
     forget()
     yield

@@ -36,7 +36,9 @@ const PENDING: Record<string, number> = {
   "src/components": 1,
   "src/components/api-keys": 2,
   "src/components/arcade": 4,
-  "src/components/auth": 2,
+  // SsoSignInButtons keeps the sign-in page's `LogIn`, moved here with the
+  // buttons into an Enterprise Edition file: no design-system glyph for it.
+  "src/components/auth": 3,
   "src/components/browser-profiles": 1,
   "src/components/budget": 1,
   "src/components/chat": 1,

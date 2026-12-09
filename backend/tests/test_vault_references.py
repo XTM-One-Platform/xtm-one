@@ -402,7 +402,8 @@ async def test_a_cached_failure_is_raised_as_a_fresh_error():
 
 def test_secret_fields_outside_the_reference_columns_refuse_a_reference():
     """decrypt_value refuses a stored reference: a field that cannot read one must not store one (422)."""
-    from app.api.v1.schemas.settings import LangfuseConfigRequest, OAuthDefaultRequest, SSOConfigRequest
+    from app.api.v1.schemas.settings import LangfuseConfigRequest, OAuthDefaultRequest
+    from app.api.v1.schemas.sso import SSOConfigRequest
 
     reference = "vault://corp/x#k"
     for build in (
@@ -417,9 +418,20 @@ def test_secret_fields_outside_the_reference_columns_refuse_a_reference():
     assert SSOConfigRequest(oidc_client_secret="plain").oidc_client_secret == "plain"
 
 
-async def test_a_reference_in_the_oidc_secret_costs_the_oidc_sign_in_only():
+def _license_sso(monkeypatch) -> None:
+    """SSO is Enterprise Edition: these read the configuration of a licensed platform."""
+
+    async def _licensed(_db):
+        return True
+
+    monkeypatch.setattr("app.api.v1.platform.is_agentic_ai_licensed", _licensed)
+
+
+async def test_a_reference_in_the_oidc_secret_costs_the_oidc_sign_in_only(monkeypatch):
     """Every login reads the SSO configuration first: a stored reference there must not take the login page down."""
     from app.core.sso_helpers import get_sso_config
+
+    _license_sso(monkeypatch)
 
     def _row(secret: str) -> SimpleNamespace:
         return SimpleNamespace(
@@ -449,6 +461,7 @@ async def test_a_vault_that_does_not_answer_holds_the_login_configuration_for_th
     """Every login reads the SSO configuration; a hung vault turns OIDC off after the bound, and the read goes on for the next login."""
     from app.core import sso_helpers
 
+    _license_sso(monkeypatch)
     fake = FakeVault(secrets={"sso": {"secret": "from-vault"}})
     fake.gate = asyncio.Event()
     _use(fake)

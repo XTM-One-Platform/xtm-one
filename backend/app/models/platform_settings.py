@@ -446,6 +446,11 @@ class PlatformSettings(Base):
     audit_log_retention_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=90, server_default="90"
     )
+    # Successful sign-ins a person sees in their own login history; 0 hides it
+    # (services/login_history.py).
+    login_history_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
     # Coordination retention (#2070): days each closed work item, resolved
     # shared-state entry, archived item and resolved workset is kept after its
     # last update, keyed as services/coordination_retention.RETENTION_KEYS. NULL

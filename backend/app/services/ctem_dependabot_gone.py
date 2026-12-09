@@ -20,7 +20,11 @@ This pass reads, once a day, each open case member a Dependabot signal holds:
 - a 200 whose ``state`` is ``fixed``, ``dismissed`` or ``auto_dismissed`` (#4356)
   closes the member with the reason ``alert <state> at GitHub``, with the time
   GitHub gives when present: the closing delivery for that alert was missed
-  (lost, or processed before the signal existed). A 200 ``open`` stays present;
+  (lost, or processed before the signal existed). A ``fixed`` or ``auto_dismissed``
+  alert is first checked against its manifest on the default branch, as a webhook
+  delivery is (#4493, ``ctem_dependabot_close_guard``): still vulnerable records a
+  ``source_contradiction`` and keeps the member open, unread closes nothing; a
+  person's ``dismissed`` closes as it reads. A 200 ``open`` stays present;
 - a 403, an error, a listing that did not answer or no credential closes nothing
   and is counted as an error: the next run tries again;
 - each CLOSED member of an open case, or of a case resolved by a source close,
@@ -40,6 +44,7 @@ open member closes is resolved on a provider re-scan, as for any close at source
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -83,6 +88,9 @@ CLOSED_STATES: dict[str, str] = {
 }
 #: The evidence of a member closed because its alert is closed at GitHub (#4356).
 CLOSED_EVIDENCE = "alert closed at GitHub"
+#: The closed states the manifest guard checks before a close (#4493): a rule or the dependency graph, never a
+#: person; a person's ``dismissed`` closes as it reads (``ctem_dependabot_close_guard.GUARDED_EVENTS``).
+GUARDED_STATES: tuple[str, ...] = ("fixed", "auto_dismissed")
 
 
 @dataclass(frozen=True)
@@ -114,6 +122,8 @@ class Listing:
     archived: bool = False
     #: Alert number -> what its by-number read said of a :data:`CLOSED` alert ("fixed on <time>", #4356).
     closed: dict[str, str] = field(default_factory=dict)
+    #: Alert number -> the body of a :data:`CLOSED` alert's by-number read, for the manifest guard (#4493).
+    closed_alerts: dict[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -274,6 +284,27 @@ def decide(
 
 #: ``GET`` of a GitHub API path: ``(status, json body)``; raises on a transport failure.
 Get = Callable[[str], Awaitable[tuple[int, Any]]]
+#: The manifest guard of a closed alert (#4493): the delivery-shaped payload in, the guard's verdict out.
+Guard = Callable[[Mapping[str, Any]], Awaitable[Any]]
+
+
+def guarded_payload(repository: str, alert: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The delivery-shaped payload ``ctem_dependabot_close_guard.check`` reads, ``None`` when not guarded (pure, #4493).
+
+    Only a ``fixed`` or ``auto_dismissed`` alert is guarded (:data:`GUARDED_STATES`); the REST alert
+    body carries the dependency and the vulnerability the webhook does. The default branch is left
+    empty: the guard then reads the repository's ``HEAD``, its default branch.
+    """
+    body = _obj(alert)
+    if _text(body.get("state")).lower() not in GUARDED_STATES:
+        return None
+    return {"alert": body, "repository": {"full_name": repository, "default_branch": ""}}
+
+
+async def _default_guard(payload: Mapping[str, Any]) -> Any:
+    from app.services import ctem_dependabot_close_guard as guard
+
+    return await guard.check(payload, None)
 
 
 async def read_repository(get: Get, repository: str, members: list[Member]) -> tuple[Listing, dict[str, str]]:
@@ -313,6 +344,7 @@ async def read_repository(get: Get, repository: str, members: list[Member]) -> t
             state = closed_state(alert)
             if state:
                 listing.closed[member.number] = state
+                listing.closed_alerts[member.number] = _obj(alert)
             reads[member.number] = CLOSED if state else PRESENT
         else:
             reads[member.number] = GONE if status == 404 else UNREADABLE
@@ -413,17 +445,29 @@ async def run_pass(
     close: Callable[..., Awaitable[int]] | None = None,
     archived: Callable[[str], Awaitable[str]] | None = None,
     reopen: Callable[..., Awaitable[int]] | None = None,
+    guard: Guard | None = None,
+    contradict: Callable[..., Awaitable[int]] | None = None,
 ) -> dict[str, Any]:
-    """One run over the repositories after *after*, in name order; the counts and where it stopped.
+    """One run over the repositories from *after* on, in name order; the counts and where it stopped.
+
+    *after* is a previous run's ``stopped_at``: a repository that run did not finish (not started,
+    or cut by the deadline inside it), so it is read again here (#4506 review); its closes are idempotent.
 
     *archived* answers the close reason of a repository the inventory states archived (#4330),
     ``""`` otherwise; read only when GitHub refuses the listing for that reason. *reopen*
-    (#4363) reopens a closed member whose alert the open listing holds again.
+    (#4363) reopens a closed member whose alert the open listing holds again. *guard* (#4493):
+    a ``fixed`` or ``auto_dismissed`` alert is checked against its manifest on the default branch,
+    as a webhook delivery is (``ctem_dependabot_close_guard.check``): ``close`` closes with the
+    guard's note, ``contradiction`` records a ``source_contradiction`` (*contradict*) and keeps the
+    member open, ``unread`` closes nothing and counts an error. A person's ``dismissed`` closes as before.
     """
     from app.services import ctem_case_loop
+    from app.services import ctem_dependabot_close_guard as close_guard
 
     close = close or ctem_case_loop.close_signal_members
     reopen = reopen or ctem_case_loop.reopen_signal_members
+    guard = guard or _default_guard
+    contradict = contradict or ctem_case_loop.record_source_contradiction
     now = datetime.now(UTC)
 
     async def _archived(repository: str) -> str:
@@ -440,12 +484,13 @@ async def run_pass(
         "archived": 0,
         "reopened": 0,
         "closed_at_source": 0,
+        "contradicted": 0,
         "scores_refreshed": 0,
         "errors": 0,
     }
     pending = ctem_case_loop.PendingEvents()
     stopped_at = ""
-    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r > after]
+    names = [r for r in sorted({*by_repository, *closed_by_repository}) if r >= after]
     for index, repository in enumerate(names):
         if index >= MAX_REPOSITORIES or (deadline is not None and time.monotonic() >= deadline):
             stopped_at = repository
@@ -462,14 +507,48 @@ async def run_pass(
         counts["repositories"] += 1
         counts["read"] += len(reads)
         counts["errors"] += errors
+        cut = False
         for item in closes:
+            note = item.reason
+            if item.evidence == CLOSED_EVIDENCE:
+                number = item.external_id.rpartition(":")[2]
+                payload = guarded_payload(repository, listing.closed_alerts.get(number))
+                if payload is not None:
+                    # #4502 review: each guard read is a manifest fetch, inside a pass whose deadline was
+                    # only read between repositories. Past it the repository stops here and commits what
+                    # it closed; its other members are read again at the next round (idempotent).
+                    if deadline is not None and time.monotonic() >= deadline:
+                        cut = True
+                        break
+                    try:
+                        verdict = await _bounded(guard(payload), deadline)
+                    except TimeoutError:
+                        counts["errors"] += 1
+                        cut = True
+                        break
+                    action = getattr(verdict, "action", close_guard.UNREAD)
+                    if action == close_guard.CONTRADICTION:
+                        counts["contradicted"] += await contradict(
+                            db,
+                            organization_id=organization_id,
+                            provider="github",
+                            external_id=item.external_id,
+                            reason=getattr(verdict, "note", "") or note,
+                            evidence=getattr(verdict, "facts", None) or {},
+                        )
+                        continue
+                    if action != close_guard.CLOSE:
+                        # The manifest was not read: nothing closes on doubt, the next run tries again.
+                        counts["errors"] += 1
+                        continue
+                    note = f"{note}; {getattr(verdict, 'note', '')}".strip("; ")[:300]
             closed = await close(
                 db,
                 organization_id=organization_id,
                 provider="github",
                 external_id=item.external_id,
                 events=pending,
-                note=item.reason,
+                note=note,
             )
             counts["closed"] += closed
             if closed and item.evidence == ARCHIVED_EVIDENCE:
@@ -478,6 +557,10 @@ async def run_pass(
                 counts["closed_at_source"] += closed
             elif closed and "superseded by" in item.reason:
                 counts["superseded"] += closed
+        if cut:
+            await db.commit()
+            stopped_at = repository
+            break
         for item in to_reopen(closed_by_repository.get(repository, []), listing):
             counts["reopened"] += await reopen(
                 db,
@@ -491,6 +574,17 @@ async def run_pass(
     await ctem_case_loop.publish_pending(pending)
     counts["stopped_at"] = stopped_at
     return counts
+
+
+#: Past the pass deadline, how long one guard read may still run before it is given up (inside the cycle's grace).
+GUARD_GRACE_SECONDS = 5.0
+
+
+async def _bounded(read: Awaitable[Any], deadline: float | None) -> Any:
+    """*read*, given up with :class:`TimeoutError` once the deadline and the guard grace have run."""
+    if deadline is None:
+        return await read
+    return await asyncio.wait_for(read, timeout=max(deadline - time.monotonic(), 0.0) + GUARD_GRACE_SECONDS)
 
 
 def github_get(token: str, client: Any) -> Get:

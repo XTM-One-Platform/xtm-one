@@ -8,6 +8,8 @@ tools send the person's access token as the bearer, as they send an API key.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import uuid
 from types import SimpleNamespace
@@ -79,6 +81,16 @@ async def test_planhat_authorize_url_asks_the_inclusive_scope(monkeypatch):
     state = json.loads(fake.store[f"oauth_state:{query['state']}"])
     assert state["integration_id"] == str(integration.id)
     assert state["provider"] == "planhat"
+    # A Planhat "Public" OAuth Client is refused without PKCE; the verifier is
+    # kept with the state so the callback sends it at the token exchange.
+    assert query["code_challenge_method"] == "S256"
+    verifier = state["code_verifier"]
+    expected = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    assert query["code_challenge"] == expected
 
 
 @pytest.mark.asyncio
