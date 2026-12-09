@@ -126,6 +126,10 @@ Filigran license nor a connected Enterprise Edition platform:
   revoked;
 - the accounts and groups already provisioned are kept as they are.
 
+In the 30 days before the license ends, while a token is not revoked, every
+administrator sees a banner on every page with that date and a link to renew
+the license.
+
 Provisioning resumes with the same tokens once Enterprise Edition is active again.
 
 ## Troubleshooting

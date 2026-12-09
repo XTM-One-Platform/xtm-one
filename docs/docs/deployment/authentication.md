@@ -136,6 +136,8 @@ Single sign-on is Enterprise Edition. Without a license:
 - neither provider, nor `password sign-in off`, can be turned on
 - an administrator cannot create a new SSO account
 
+There is no grace for single sign-on beyond the license's own: it stops the day the license stops validating. In the 30 days before, while a provider is on or password sign-in is off, every administrator sees a banner on every page with that date and a link to renew the license.
+
 The stored configuration is kept and applies again with a license. Accounts created through SSO have no password. While the platform is unlicensed they may be given one: from `Forgot password` (when email delivery is configured), or by an administrator setting it or issuing a reset link. Such a password lasts only while the platform is unlicensed: once licensed again it is refused, and the account signs in through its identity provider only, as before. The way back in is the bootstrap administrator (`ADMIN_EMAIL` / `ADMIN_PASSWORD`, reset at every startup, see [Local accounts](#local-accounts)): sign in with it, then give people a password from their user page.
 
 ## OIDC (OpenID Connect)

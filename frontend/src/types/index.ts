@@ -1675,6 +1675,15 @@ export interface ProviderCatalogItem {
   registration_editable_extra_fields?: string[] | null;
 }
 
+/** The license that keeps SSO and SCIM on ends soon (`GET /settings/sso/license-notice`, admin only). */
+export interface SSOLicenseNotice {
+  ends_at: string;
+  /** A provider is on, or password sign-in is off: sign-in changes on that date. */
+  sso: boolean;
+  /** A SCIM token is not revoked: provisioning keeps only deprovisioning. */
+  scim: boolean;
+}
+
 // SSO Configuration (admin-managed)
 export interface SSOConfig {
   oidc_enabled: boolean;

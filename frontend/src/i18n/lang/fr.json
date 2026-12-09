@@ -23799,5 +23799,9 @@
   "Login history requires a valid Filigran license.": "L'historique de connexion requiert une licence Filigran valide.",
   "Single sign-on (OIDC, SAML), SCIM provisioning and login history": "Authentification unique (OIDC, SAML), provisionnement SCIM et historique de connexion",
   "SCIM provisioning requires Enterprise Edition. Without a license the identity provider can only deactivate and delete accounts, and no token can be generated.": "Le provisionnement SCIM nécessite l'Enterprise Edition. Sans licence, le fournisseur d'identité peut seulement désactiver et supprimer des comptes, et aucun jeton ne peut être généré.",
-  "SCIM provisioning requires a valid Filigran license. Without one the identity provider can only deactivate and delete accounts, and no token can be generated.": "Le provisionnement SCIM requiert une licence Filigran valide. Sans elle, le fournisseur d'identité peut seulement désactiver et supprimer des comptes, et aucun jeton ne peut être généré."
+  "SCIM provisioning requires a valid Filigran license. Without one the identity provider can only deactivate and delete accounts, and no token can be generated.": "Le provisionnement SCIM requiert une licence Filigran valide. Sans elle, le fournisseur d'identité peut seulement désactiver et supprimer des comptes, et aucun jeton ne peut être généré.",
+  "The license ends on {date}.": "La licence prend fin le {date}.",
+  "Single sign-on then stops: users sign in with a password.": "L'authentification unique s'arrête alors : les utilisateurs se connectent avec un mot de passe.",
+  "SCIM provisioning then only deactivates and deletes accounts.": "Le provisionnement SCIM ne fait alors plus que désactiver et supprimer des comptes.",
+  "Renew the license": "Renouveler la licence"
 }

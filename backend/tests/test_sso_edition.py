@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -564,3 +565,108 @@ async def test_a_refused_scim_call_is_still_rate_limited_and_stamped(monkeypatch
     assert refused.value.status == 403
     limited.assert_awaited_once()
     stamped.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# The banner administrators see while the license ends soon
+# ---------------------------------------------------------------------------
+
+
+def test_a_license_ends_after_its_grace_unless_it_is_short_lived():
+    from datetime import UTC, datetime
+
+    from app.enterprise.licensing import LICENSE_GRACE, LicenseInfo, license_end
+
+    expiry = datetime(2027, 1, 1, tzinfo=UTC)
+    assert license_end(LicenseInfo(license_type="standard", license_expiration_date=expiry)) == expiry + LICENSE_GRACE
+    assert license_end(LicenseInfo(license_type="trial", license_expiration_date=expiry)) == expiry
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("validated", "connected_ee", "copilot", "ends"),
+    [
+        (True, False, False, True),
+        (False, False, False, False),
+        # A connected platform keeps the platform licensed past this license.
+        (True, True, False, False),
+        # Copilot mode reads the license alone.
+        (True, True, True, True),
+    ],
+)
+async def test_the_edition_ends_with_the_license_only_when_that_license_alone_holds_it(
+    monkeypatch, validated, connected_ee, copilot, ends
+):
+    from datetime import UTC, datetime
+
+    from app.api.v1 import platform
+    from app.enterprise.licensing import LICENSE_GRACE, XTMLicenseInfo
+
+    expiry = datetime(2027, 1, 1, tzinfo=UTC)
+    info = XTMLicenseInfo(license_validated=validated, license_type="standard", license_expiration_date=expiry)
+    asked: list[object] = []
+
+    async def _status(_db, xtm_info=None):
+        asked.append(xtm_info)
+        return (connected_ee, 1)
+
+    monkeypatch.setattr(platform, "_load_ps", AsyncMock(return_value=None))
+    monkeypatch.setattr(platform, "resolve_xtm_license", lambda _ps: info)
+    monkeypatch.setattr(platform, "ee_platform_status", _status)
+    monkeypatch.setattr(type(platform.settings), "is_copilot_like", property(lambda _self: copilot))
+
+    assert await platform.enterprise_edition_end(object()) == (expiry + LICENSE_GRACE if ends else None)  # type: ignore[arg-type]
+    # The connected platforms are read without the license's sub-licenses.
+    assert all(x is None for x in asked)
+
+
+class _NoticeDb:
+    """The SSO configuration, then the first SCIM token not revoked."""
+
+    def __init__(self, row, token):
+        self._answers = [
+            SimpleNamespace(scalar_one_or_none=lambda: row),
+            SimpleNamespace(first=lambda: token),
+        ]
+
+    async def execute(self, _statement):
+        return self._answers.pop(0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("days_left", "row", "token", "expected"),
+    [
+        (10, _row(), None, (True, False)),
+        (10, _row(oidc_enabled=False, saml_enabled=False, local_auth_enabled=True), ("t",), (False, True)),
+        (10, None, ("t",), (False, True)),
+        # Nothing the license keeps on is in use: nothing to say.
+        (10, _row(oidc_enabled=False, saml_enabled=False, local_auth_enabled=True), None, None),
+        # Further than the notice window: not yet.
+        (40, _row(), ("t",), None),
+    ],
+)
+async def test_administrators_are_told_what_stops_when_the_license_ends(monkeypatch, days_left, row, token, expected):
+    from datetime import UTC, datetime, timedelta
+
+    ends_at = datetime.now(UTC) + timedelta(days=days_left)
+    monkeypatch.setattr("app.api.v1.platform.enterprise_edition_end", AsyncMock(return_value=ends_at))
+
+    notice = await sso_helpers.license_end_notice(_NoticeDb(row, token))  # type: ignore[arg-type]
+
+    assert (None if notice is None else (notice.sso, notice.scim)) == expected
+    if notice is not None:
+        assert notice.ends_at == ends_at
+
+
+@pytest.mark.asyncio
+async def test_no_license_end_means_no_notice(monkeypatch):
+    monkeypatch.setattr("app.api.v1.platform.enterprise_edition_end", AsyncMock(return_value=None))
+    assert await sso_helpers.license_end_notice(_NoticeDb(_row(), ("t",))) is None  # type: ignore[arg-type]
+
+
+def test_the_license_notice_is_for_administrators_only():
+    from app.api.deps import require_admin
+
+    route = next(r for r in settings_sso.router.routes if getattr(r, "path", None) == "/sso/license-notice")
+    assert require_admin in [d.call for d in route.dependant.dependencies]  # type: ignore[attr-defined]

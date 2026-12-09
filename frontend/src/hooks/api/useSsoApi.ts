@@ -17,12 +17,22 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { SSOConfig, SSOOIDCTestResult, UpdateSSOConfigRequest } from "@/types";
+import type { SSOConfig, SSOLicenseNotice, SSOOIDCTestResult, UpdateSSOConfigRequest } from "@/types";
 
 export function useSSOConfig() {
   return useQuery<SSOConfig>({
     queryKey: ["sso-config"],
     queryFn: () => api.get("/settings/sso"),
+  });
+}
+
+/** The banner administrators see while the license that keeps SSO and SCIM on ends soon; `null` otherwise. */
+export function useSsoLicenseNotice(enabled: boolean) {
+  return useQuery<SSOLicenseNotice | null>({
+    queryKey: ["sso-license-notice"],
+    queryFn: () => api.get("/settings/sso/license-notice"),
+    enabled,
+    staleTime: 60 * 60 * 1000,
   });
 }
 

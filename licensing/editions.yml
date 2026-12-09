@@ -420,6 +420,7 @@ ee:
   - backend/app/api/v1/schemas/sso.py
   - frontend/src/hooks/api/useSsoApi.ts
   - frontend/src/components/auth/SsoSignInButtons.tsx
+  - frontend/src/components/layout/SsoLicenseBanner.tsx
 
   # SCIM provisioning: Enterprise Edition by product decision (with SSO). The
   # model, its migration and the deactivation cascade stay CE.

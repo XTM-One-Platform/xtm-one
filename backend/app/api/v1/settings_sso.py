@@ -27,6 +27,7 @@ from app.api.v1.schemas.sso import (
     SSOConfigRequest,
     SSOConfigResponse,
     SSOInForce,
+    SSOLicenseNotice,
     SSOOIDCTestRequest,
     SSOOIDCTestResponse,
 )
@@ -34,7 +35,7 @@ from app.api.v1.schemas.vault_references import vault_status
 from app.core.database import get_db
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import encrypt_value
-from app.core.sso_helpers import row_in_force
+from app.core.sso_helpers import license_end_notice, row_in_force
 from app.models.sso_config import SSOConfig
 from app.models.user import User
 from app.services.audit import log_audit
@@ -112,6 +113,17 @@ async def get_sso_config(
         saml_acs_url=f"{base_url}/api/auth/saml/acs",
         saml_metadata_url=f"{base_url}/api/auth/saml/metadata",
     )
+
+
+@router.get("/sso/license-notice", response_model=SSOLicenseNotice | None)
+async def get_sso_license_notice(
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """What stops when the license ends, while that is near (admin only): the
+    banner every page shows administrators. ``null`` when there is nothing to say."""
+    notice = await license_end_notice(db)
+    return SSOLicenseNotice(ends_at=notice.ends_at, sso=notice.sso, scim=notice.scim) if notice else None
 
 
 @router.put("/sso", response_model=SSOConfigResponse)

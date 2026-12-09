@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from sqlalchemy import inspect, select
@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.email_domains import parse_allowed_domains
 from app.core.security import SecretReferenceError, decrypt_value
 from app.core.utils import format_exception_message
+from app.models.scim_token import ScimToken
 from app.models.sso_config import SSOConfig
 from app.models.user import User
 
@@ -197,6 +198,41 @@ def note_password_set(user: User) -> None:
     is marked, and stops working when the licence is back."""
     if user.sso_provider and not user.hashed_password:
         user.password_set_unlicensed_at = datetime.now(UTC)
+
+
+#: How long before the license ends administrators are told what stops with it.
+LICENSE_END_NOTICE = timedelta(days=30)
+
+
+@dataclass(frozen=True)
+class LicenseEndNotice:
+    """What stops at *ends_at*, when the license ends: the stored sign-in
+    configuration (*sso*: a provider on, or password sign-in off) and SCIM
+    provisioning (*scim*: a token not revoked)."""
+
+    ends_at: datetime
+    sso: bool
+    scim: bool
+
+
+async def license_end_notice(db: AsyncSession) -> LicenseEndNotice | None:
+    """The notice administrators get while the license that keeps SSO and SCIM
+    on ends within :data:`LICENSE_END_NOTICE`, when either is in use. There is
+    no grace beyond the license's own: on that date sign-in falls back to
+    passwords and SCIM keeps deprovisioning only."""
+    from app.api.v1.platform import enterprise_edition_end
+
+    ends_at = await enterprise_edition_end(db)
+    if ends_at is None or ends_at - datetime.now(UTC) > LICENSE_END_NOTICE:
+        return None
+    row = (await db.execute(select(SSOConfig).limit(1))).scalar_one_or_none()
+    sso = row is not None and _stores_sso(row)
+    scim = (
+        await db.execute(select(ScimToken.id).where(ScimToken.revoked_at.is_(None)).limit(1))
+    ).first() is not None
+    if not (sso or scim):
+        return None
+    return LicenseEndNotice(ends_at=ends_at, sso=sso, scim=scim)
 
 
 async def row_in_force(db: AsyncSession, row: SSOConfig) -> SSOConfig | SimpleNamespace:

@@ -13,6 +13,8 @@
 
 """Request and response bodies of the SSO configuration routes (``api/v1/settings_sso.py``)."""
 
+from datetime import datetime
+
 from pydantic import BaseModel
 
 from app.api.v1.schemas.vault_references import (
@@ -74,6 +76,14 @@ class SSOInForce(BaseModel):
     saml_enabled: bool
     local_auth_enabled: bool
     registration_enabled: bool
+
+
+class SSOLicenseNotice(BaseModel):
+    """The license that keeps SSO and SCIM on ends soon (``core/sso_helpers.license_end_notice``)."""
+
+    ends_at: datetime
+    sso: bool
+    scim: bool
 
 
 class SSOConfigResponse(BaseModel):
