@@ -280,6 +280,18 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    `recheck_new` commits its decisions every `DECIDE_CHECKPOINT_ROWS` (10) rows
    and counts them in the pass progress, so a pass stopped at its own limit
    keeps and reports what it decided instead of rolling the batch back.
+   #4409 second reopen: on a production profile one row's decision took seconds
+   (the resolve ran up to four times per row, and the threads a deadline cut kept
+   the executor busy), so no pass reached its tenth row. Now `resolve_off_loop`
+   shares one resolve per profile, link index and facts (`_resolve_task`, an LRU
+   of `RESOLVE_MEMO_SIZE` tasks): the prefetch's resolve serves the decision step,
+   a resolve cut by the deadline finishes for the next caller instead of running
+   again, and `gate.decide` takes the `resolution` the store already has. The
+   checkpoint also fires after any row decided once `DECIDE_CHECKPOINT_SECONDS`
+   (1 s) passed since the last commit. `drain_new` sizes its batch by the last
+   pass of the process (`_adaptive_batch`): one that left rows undecided makes
+   the next select twice what it decided, at least `DECIDE_CHECKPOINT_ROWS`, the
+   whole batch again once a pass decides all it selected.
    `recheck_lookup_failed` decides its rows
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the
