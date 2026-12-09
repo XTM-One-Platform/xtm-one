@@ -23762,5 +23762,7 @@
   "Delete document (its content can never be embedded)": "ドキュメントを削除（内容を埋め込みできません）",
   "Delete this document?": "このドキュメントを削除しますか？",
   "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} には埋め込み可能なテキストがないため、再埋め込みしても再び失敗します。削除するとエラーが解消されます。",
-  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, other {#件のドキュメント}}に埋め込み可能なテキストがないため、再埋め込みしても再び失敗します。ドキュメント一覧から{count, plural, other {削除}}してください。"
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, other {#件のドキュメント}}に埋め込み可能なテキストがないため、再埋め込みしても再び失敗します。ドキュメント一覧から{count, plural, other {削除}}してください。",
+  "Upgrade target: {version}": "更新目標: {version}",
+  "Advisories: {list}": "セキュリティアドバイザリ: {list}"
 }
