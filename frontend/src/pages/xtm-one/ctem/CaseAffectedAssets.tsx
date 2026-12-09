@@ -34,7 +34,7 @@ import type { CtemCaseAffectedAsset, CtemCaseAffectedAssets } from "@/hooks/api/
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
-import { SourceMark, versionSourceName } from "./CaseRunningVersions";
+import { SourceMark, VERSION_STATUS_LABEL, VERSION_STATUS_RANK, versionSourceName } from "./CaseRunningVersions";
 import { INVENTORY_PATH } from "./inventory";
 
 /** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI), whether or not it runs the product (#4039). */
@@ -47,11 +47,11 @@ function productRead(asset: CtemCaseAffectedAsset): boolean {
   return asset.product_read ?? Boolean(asset.in_inventory);
 }
 
-const STATUS_LABEL: Record<NonNullable<CtemCaseAffectedAsset["status"]>, string> = {
-  below_fixed: "Below the fixed version",
-  fixed: "On the fixed version or later",
-  not_comparable: "Cannot be compared",
-};
+/**
+ * The same status words as Running versions on the same page (UX r4 B1 on #4372): an asset outside
+ * every vulnerable range of a package case is "Not affected" (#4360), never "Below fix".
+ */
+const STATUS_LABEL: Record<NonNullable<CtemCaseAffectedAsset["status"]>, string> = VERSION_STATUS_LABEL;
 
 /** The status of a member no affected product runs on (#4331). */
 const NOT_AFFECTED_LABEL = "Not affected: product not seen";
@@ -94,7 +94,7 @@ export function affectedAssetCaps(paired: boolean): { asset: string; version: st
     : { asset: ASSET_NAME_CAP, version: RUNNING_VERSION_CAP };
 }
 
-const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2 };
+const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> = VERSION_STATUS_RANK;
 
 /**
  * The version cell of an asset: its versions, "Unknown" for an unknown one, "Product not seen on this asset" when the
@@ -359,10 +359,17 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
             // While fixed assets are hidden, the Status filter does not offer them (UX r1 A3 on #3902).
             options: [
               ...(Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[])
+                .filter((s) => s !== "not_affected")
                 .filter((s) => s !== "fixed" || showFixed || fixedListed === 0)
                 .map((s) => ({ value: s, label: t_i18n(STATUS_LABEL[s]) })),
-              // While the members not affected are hidden, the filter does not offer them either (#4331).
-              ...(apartListed > 0 && showApart ? [{ value: "not_affected", label: t_i18n(NOT_AFFECTED_LABEL) }] : []),
+              // While the members not affected are hidden, the filter does not offer them either (#4331); a package
+              // case offers Not affected only when a row is outside every vulnerable range (#4360). A patch case
+              // has no range, so the two never meet.
+              ...(apartListed > 0 && showApart
+                ? [{ value: "not_affected", label: t_i18n(NOT_AFFECTED_LABEL) }]
+                : data.assets.some((a) => a.status === "not_affected")
+                  ? [{ value: "not_affected", label: t_i18n(STATUS_LABEL.not_affected) }]
+                  : []),
             ],
           } satisfies DataTableFilter<CtemCaseAffectedAsset>,
         ]

@@ -533,8 +533,10 @@ export interface CtemCaseRunningVersion {
   asset_count: number;
   /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api, validation (a conclusive validation read it, #2980). Read as possibly absent (#3316). */
   sources?: string[];
-  /** Against the fixed version, when one is known. */
-  status?: "below_fixed" | "fixed" | "not_comparable";
+  /** Against the fixed version, when one is known; not_affected: outside every vulnerable range of the case's advisories (#4360). */
+  status?: "below_fixed" | "fixed" | "not_comparable" | "not_affected";
+  /** The manifests (path and dependency scope) whose advisories name this version vulnerable (#4360). */
+  manifests?: { manifest_path?: string; scope?: string }[];
   /** The asset's os_family (#1572); null when the inventory does not know it. */
   platform?: string | null;
   /** The first asset ids of the row; more_asset_ids counts the rest (#1572). */
@@ -560,6 +562,10 @@ export interface CtemCaseRunningVersions {
   assets_below_fixed?: number;
   assets_on_fixed?: number;
   assets_not_comparable?: number;
+  /** Package cases with advisory ranges (#4360): assets outside every vulnerable range. */
+  assets_not_affected?: number;
+  /** Package cases (#4360): one entry per advisory, its vulnerable range and fix, its manifest and scope. */
+  fixed_ranges?: { range: string; fixed_version?: string; manifest_path?: string; scope?: string }[];
   /** With no fixed version: the sources the fixed version was looked for in. */
   fixed_version_checked?: string[];
   /** {platform: version} when the remediation names platforms (#1572). */
@@ -588,7 +594,7 @@ export interface CtemCaseAffectedAsset {
   asset_id?: string;
   versions?: string[];
   sources?: string[];
-  status?: "below_fixed" | "fixed" | "not_comparable";
+  status?: "below_fixed" | "fixed" | "not_comparable" | "not_affected";
   /** Patch cases (#3885): the newest inventory reading the versions come from, its sources and sync date. */
   version_reading?: { sources: string[]; synced_at: string } | null;
   /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */
