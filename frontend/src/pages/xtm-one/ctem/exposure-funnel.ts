@@ -281,9 +281,20 @@ export function exposureLinePath(layout: ExposureFlowLayout, model: ExposureFunn
   return `M0,${px(startTop)} ${tops.join(" ")} ${bottoms.join(" ")} Z`;
 }
 
-/** A dropped strand: its root on the band's bottom at the split, its end at its label row. */
-export function exposureStrandPath(layout: ExposureFlowLayout, step: ExposureFlowStep): string {
+/**
+ * How far right of its split a strand or hairline runs on its label row: to its label, 6 px short of it,
+ * or, when `dropLabelLeft` moved the label left (#4492 UX round 1, B1: the dashed hairline crossed the
+ * moved label at 1080), 4 px short of the label's new left edge, never less than 4 px from the split.
+ */
+export function strandReach(layout: ExposureFlowLayout, step: ExposureFlowStep, labelLeft?: number): number {
   const dx = Math.min(layout.pitch * 0.4, 48);
+  if (labelLeft === undefined || labelLeft >= step.labelX) return dx;
+  return Math.max(Math.min(dx, labelLeft - 4 - step.x), 4);
+}
+
+/** A dropped strand: its root on the band's bottom at the split, its end at its label row, short of its label. */
+export function exposureStrandPath(layout: ExposureFlowLayout, step: ExposureFlowStep, labelLeft?: number): string {
+  const dx = strandReach(layout, step, labelLeft);
   const x = step.x;
   const y0 = EXPOSURE_FLOW_TOP + step.kept;
   const y1 = y0 + step.strand;
@@ -294,10 +305,12 @@ export function exposureStrandPath(layout: ExposureFlowLayout, step: ExposureFlo
   return `M${px(x)},${px(y0)} C${px(x + dx * 0.9)},${px(y0)} ${px(x)},${px(e0)} ${px(x + dx)},${px(e0)} L${px(x + dx)},${px(e1)} C${px(x - 4)},${px(e1)} ${px(x)},${px(y1)} ${px(x)},${px(y1)} Z`;
 }
 
-/** Nothing dropped: a dashed hairline from the band to the label row. */
-export function exposureHairlinePath(layout: ExposureFlowLayout, step: ExposureFlowStep): string {
-  const dx = Math.min(layout.pitch * 0.4, 48);
+/** Nothing dropped: a dashed hairline from the band to the label row, ending short of its label. */
+export function exposureHairlinePath(layout: ExposureFlowLayout, step: ExposureFlowStep, labelLeft?: number): string {
+  const dx = strandReach(layout, step, labelLeft);
   const row = step.labelY ?? EXPOSURE_FLOW_HEIGHT;
   const x = step.x;
+  // A label moved left over its own split (a longer locale at 1080): the hairline stops above the label's row.
+  if (labelLeft !== undefined && labelLeft < x + 8) return `M${px(x)},${px(EXPOSURE_FLOW_TOP + step.height)} L${px(x)},${px(row - 12)}`;
   return `M${px(x)},${px(EXPOSURE_FLOW_TOP + step.height)} L${px(x)},${px(row - 8)} C${px(x)},${px(row)} ${px(x + 4)},${px(row)} ${px(x + dx)},${px(row)}`;
 }

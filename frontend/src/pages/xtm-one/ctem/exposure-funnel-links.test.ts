@@ -18,6 +18,9 @@ import {
   caseBranch,
   dropLabelLeft,
   exposureFlowLayout,
+  exposureHairlinePath,
+  exposureStrandPath,
+  strandReach,
   STAGE_HREF,
   STAGE_STATES,
   type ExposureFunnelStageKey,
@@ -119,6 +122,29 @@ describe("drop label placement (#4492 D2)", () => {
     const step = layout.steps[1];
     expect(dropLabelLeft(step, 120, layout.width)).toBe(step.labelX);
     expect(dropLabelLeft(step, 0, layout.width)).toBe(step.labelX);
+  });
+
+  it("ends the connector before a label moved left (UX round 1, B1: hairline across the label at 1080)", () => {
+    const layout = exposureFlowLayout(buildExposureFunnel(ROWS, "source"), 809);
+    const last = layout.steps[layout.steps.length - 1];
+    /** The right-most x a path draws, from its coordinates. */
+    const rightMost = (d: string) => Math.max(...[...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => Number(m[1])));
+    // en (about 123 px) and fr (about 152 px) labels, as rendered in the round-1 lab at 1080.
+    for (const width of [123, 152, 236]) {
+      const left = dropLabelLeft(last, width, layout.width);
+      if (left >= last.labelX) continue;
+      for (const d of [exposureHairlinePath(layout, last, left), exposureStrandPath(layout, last, left)]) {
+        expect(rightMost(d)).toBeLessThanOrEqual(Math.max(left - 4, last.x + 4) + 0.05);
+      }
+    }
+  });
+
+  it("keeps the connector's reach when the label stays at its strand end", () => {
+    const layout = exposureFlowLayout(buildExposureFunnel(ROWS, "source"), 1400);
+    const step = layout.steps[1];
+    const left = dropLabelLeft(step, 120, layout.width);
+    expect(strandReach(layout, step, left)).toBe(strandReach(layout, step));
+    expect(exposureHairlinePath(layout, step, left)).toBe(exposureHairlinePath(layout, step));
   });
 
   it("never moves a label past the flow's left edge (the card ellipsizes a label wider than the flow)", () => {

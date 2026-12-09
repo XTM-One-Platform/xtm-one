@@ -219,7 +219,7 @@ export function ExposureFunnelCard() {
                   step.labelY === null ? null : step.strand > 0 ? (
                     <path
                       key={step.key}
-                      d={exposureStrandPath(layout, step)}
+                      d={exposureStrandPath(layout, step, dropLabelLeft(step, labelWidths[step.key] ?? 0, layout.width))}
                       className="fill-feedback-neutral-secondary"
                       fillOpacity={0.55}
                       data-testid={`ctem-exposure-funnel-strand-${step.key}`}
@@ -227,7 +227,7 @@ export function ExposureFunnelCard() {
                   ) : (
                     <path
                       key={step.key}
-                      d={exposureHairlinePath(layout, step)}
+                      d={exposureHairlinePath(layout, step, dropLabelLeft(step, labelWidths[step.key] ?? 0, layout.width))}
                       className="fill-none stroke-current text-default-secondary"
                       strokeOpacity={0.6}
                       strokeWidth={1.5}
