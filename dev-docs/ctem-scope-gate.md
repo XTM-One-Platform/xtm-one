@@ -115,7 +115,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   case in `new`, `analyzing` or `waiting_decision` with no validation plan,
   whose every signal today's gate keeps out on a vulnerability reason
   (`score_below_policy`, `below_severity_floor`, `dev_dependency`; never
-  `score_missing`) and with no open member of another source, resolves
+  `score_missing`), on a settled OpenCTI score read (`reconcile.score_lookup`
+  in `LOOKUP_SETTLED`: a failed read never ruled KEV out, so the case stays
+  `unchanged` for a later pass) and with no open member of another source, resolves
   `not_relevant`: its gates, timers and evidence requests cancelled, each signal
   re-keyed with its new decision record and the failed checks in the history
   line. A case whose gate waits for a person gets the close proposed once

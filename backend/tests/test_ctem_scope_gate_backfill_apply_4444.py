@@ -44,13 +44,11 @@ class _Db:
         yield
 
 
-def _decision(outcome: str, code: str, checks: list[dict[str, Any]] | None = None) -> Any:
-    return gate.Decision(
-        outcome=outcome,
-        reason=code,
-        severity=None,
-        record={"outcome": outcome, "reason_code": code, "policy_checks": checks or []},
-    )
+def _decision(outcome: str, code: str, checks: list[dict[str, Any]] | None = None, lookup: str | None = None) -> Any:
+    record: dict[str, Any] = {"outcome": outcome, "reason_code": code, "policy_checks": checks or []}
+    if lookup is not None:
+        record["reconcile"] = {"score_lookup": lookup}
+    return gate.Decision(outcome=outcome, reason=code, severity=None, record=record)
 
 
 def _signal(case_id: uuid.UUID, planned: Any) -> Any:
@@ -164,6 +162,8 @@ _EPSS_LOW = (
     "score_below_policy",
     [{"rule": "epss_min", "value": 0.003, "threshold": 0.05, "passed": False}],
 )
+#: OpenCTI unreachable: KEV was never ruled out, so the policy reason does not hold.
+_CVSS_LOW_UNREAD = (*_CVSS_LOW, "OpenCTI not read: timeout")
 
 
 async def _apply(**kw: Any) -> dict[str, Any]:
@@ -212,6 +212,13 @@ async def test_a_signal_out_on_a_reason_outside_the_policy_keeps_the_case(world:
     case2 = _add(world, ("watchlist", "score_missing"))
     out = await _apply()
     assert case2.state == "waiting_decision"
+
+
+async def test_an_unsettled_score_lookup_never_closes_the_case(world: SimpleNamespace) -> None:
+    case = _add(world, _CVSS_LOW, _CVSS_LOW_UNREAD)
+    out = await _apply()
+    assert out["re_decided"] == 0 and out["unchanged"] == 1
+    assert case.state == "waiting_decision" and world.cancelled == []
 
 
 async def test_a_held_gate_gets_the_close_proposed_never_made(world: SimpleNamespace) -> None:
@@ -263,5 +270,8 @@ def test_policy_closes_and_evidence_line_are_pure() -> None:
     assert backfill.policy_closes([(row, _decision(*_CVSS_LOW))])
     assert not backfill.policy_closes([(row, _decision("watchlist", "no_risk_scenario"))])
     assert not backfill.policy_closes([])
+    assert backfill.policy_closes([(row, _decision(*_CVSS_LOW, lookup=gate.LOOKUP_NOT_NEEDED))])
+    assert not backfill.policy_closes([(row, _decision(*_CVSS_LOW_UNREAD))])
+    assert not backfill.policy_closes([(row, _decision(*_CVSS_LOW, lookup=gate.LOOKUP_NOT_READ))])
     line = backfill.evidence_line("s1", _decision(*_CVSS_LOW).record)
     assert line == "signal s1: score_below_policy [cvss_min=3.7 (threshold 7.0)]"

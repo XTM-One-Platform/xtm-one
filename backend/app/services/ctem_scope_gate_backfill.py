@@ -266,10 +266,25 @@ async def _open_members(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
     return list(rows)
 
 
+def score_lookup_settled(record: dict[str, Any]) -> bool:
+    """Whether the OpenCTI score read behind *record* settled (pure).
+
+    A policy reason is only valid once KEV was ruled out; KEV and EPSS come from OpenCTI when the evidence
+    lacks a score, so a read that failed or timed out (OpenCTI unreachable at boot) leaves ``cve_kev``
+    false and must never close a case. A record with no ``score_lookup`` needed no read.
+    """
+    reconcile = record.get("reconcile") or {}
+    return reconcile.get("score_lookup", gate.LOOKUP_READ) in gate.LOOKUP_SETTLED
+
+
 def policy_closes(decisions: list[tuple[Any, Any]]) -> bool:
-    """Whether every decision leaves on a reason of the vulnerability policy (:data:`POLICY_CODES`, pure)."""
+    """Whether every decision leaves on a reason of the vulnerability policy (:data:`POLICY_CODES`) on a settled
+    score read (:func:`score_lookup_settled`), pure."""
     return bool(decisions) and all(
-        d.outcome != "case" and str(d.record.get("reason_code") or "") in POLICY_CODES for _, d in decisions
+        d.outcome != "case"
+        and str(d.record.get("reason_code") or "") in POLICY_CODES
+        and score_lookup_settled(d.record)
+        for _, d in decisions
     )
 
 
