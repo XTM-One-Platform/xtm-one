@@ -157,6 +157,7 @@ class _Result:
             ready=0,
             pending=0,
             error=0,
+            permanent=0,
             next_retry=None,
             retryable_count=0,
             total_conversations=0,

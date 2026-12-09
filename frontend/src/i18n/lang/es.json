@@ -23757,5 +23757,9 @@
   "Asset last seen by {source} on {date}": "Activo visto por última vez por {source} el {date}",
   "{model} has no price, so its cost cannot be held under the ceiling.": "{model} no tiene precio, así que su coste no puede mantenerse bajo el límite.",
   "Open the model settings": "Abrir la configuración de modelos",
-  "Model {model}": "Modelo {model}"
+  "Model {model}": "Modelo {model}",
+  "Delete document (its content can never be embedded)": "Eliminar documento (su contenido nunca podrá incrustarse)",
+  "Delete this document?": "¿Eliminar este documento?",
+  "{name} holds no text that can be embedded, so a re-embed fails again. Deleting it clears the error.": "{name} no contiene texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar. Eliminarlo borra el error.",
+  "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# documento no contiene} other {# documentos no contienen}} texto que pueda incrustarse, así que una nueva re-incrustación volvería a fallar: {count, plural, one {elimínelo} other {elimínelos}} desde la lista de documentos."
 }

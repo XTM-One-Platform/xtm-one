@@ -625,7 +625,7 @@ async def test_update_with_identical_ready_content_is_a_no_op(
     monkeypatch, _stub_update_deps
 ):
     """Re-embedding unchanged, already-indexed content only burns provider calls."""
-    doc = _doc(content="same", status="ready")
+    doc = _doc(content="same source text", status="ready")
     session = _FakeSession(doc_results=[[doc]], kb=_kb())
     _patch_session(monkeypatch, session)
     _, executor = _update_executor()
@@ -633,7 +633,7 @@ async def test_update_with_identical_ready_content_is_a_no_op(
     out = await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "same"},
+        {"document_id": DOC_ID, "content": "same source text"},
     )
 
     assert "No change" in out
@@ -647,7 +647,7 @@ async def test_update_with_identical_errored_content_still_reembeds(
     monkeypatch, _stub_update_deps
 ):
     """Re-submitting the same content is how an agent retries a failed embed."""
-    doc = _doc(content="same", status="error")
+    doc = _doc(content="same source text", status="error")
     session = _FakeSession(doc_results=[[doc]], kb=_kb())
     _patch_session(monkeypatch, session)
     _, executor = _update_executor()
@@ -655,7 +655,7 @@ async def test_update_with_identical_errored_content_still_reembeds(
     await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "same"},
+        {"document_id": DOC_ID, "content": "same source text"},
     )
 
     assert doc.status == "pending"
@@ -676,7 +676,7 @@ async def test_update_warns_when_the_reembed_could_not_be_queued(
     out = await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "new"},
+        {"document_id": DOC_ID, "content": "new source text"},
     )
 
     assert "could NOT be queued" in out
@@ -695,7 +695,7 @@ async def test_update_refuses_a_builtin_knowledge_base(
     out = await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "new"},
+        {"document_id": DOC_ID, "content": "new source text"},
     )
 
     assert "built-in knowledge base" in out
@@ -719,7 +719,7 @@ async def test_update_refuses_a_skill_package_knowledge_base(
     out = await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "new"},
+        {"document_id": DOC_ID, "content": "new source text"},
     )
 
     assert "skill package" in out
@@ -747,7 +747,7 @@ class _FailingCommitSession(_FakeSession):
         raise self.exc
 
 
-async def _update_failing_on_commit(monkeypatch, exc, content="new"):
+async def _update_failing_on_commit(monkeypatch, exc, content="new source text"):
     doc = _doc()
     session = _FailingCommitSession(exc, doc_results=[[doc]], kb=_kb())
     _patch_session(monkeypatch, session)
@@ -775,7 +775,7 @@ async def test_update_names_a_read_only_knowledge_base_as_final(
     out = await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": DOC_ID, "content": "new"},
+        {"document_id": DOC_ID, "content": "new source text"},
     )
 
     assert "READ-ONLY" in out
@@ -795,7 +795,7 @@ async def test_update_names_a_document_outside_the_writable_knowledge_bases(
     out = await _call(
         executor,
         "update_knowledge_document",
-        {"document_id": str(uuid.uuid4()), "content": "new"},
+        {"document_id": str(uuid.uuid4()), "content": "new source text"},
     )
 
     assert "no document with id" in out
@@ -915,6 +915,95 @@ async def test_update_rejects_nul_bytes():
 async def test_update_requires_an_identifier():
     _, executor = _update_executor()
     out = await _call(executor, "update_knowledge_document", {"content": "x"})
+    assert "provide either 'document_id'" in out
+
+
+@pytest.mark.asyncio
+async def test_update_refuses_content_that_can_never_embed(
+    monkeypatch, _stub_update_deps
+):
+    """#4387: a one-character source is refused and the previous version stays."""
+    doc = _doc()
+    session = _FakeSession(doc_results=[[doc]], kb=_kb())
+    _patch_session(monkeypatch, session)
+    _, executor = _update_executor()
+
+    out = await _call(
+        executor,
+        "update_knowledge_document",
+        {"document_id": DOC_ID, "content": "x"},
+    )
+
+    assert "was NOT changed" in out
+    assert "at least 10 characters" in out
+    assert doc.content == "the complete verbatim source"
+    assert doc.status == "ready"
+    assert not session.deletes
+    assert session.commits == 0
+    _stub_update_deps.assert_not_awaited()
+
+
+def test_update_builder_offers_the_delete_tool():
+    definitions, _ = _update_executor()
+    names = [d.name for d in definitions]
+    assert names == ["update_knowledge_document", "delete_knowledge_document"]
+    delete_schema = definitions[1].input_schema["properties"]
+    assert set(delete_schema) == {"document_id", "title"}
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_the_document_and_its_chunks(monkeypatch, _stub_update_deps):
+    """#4387: the KB toolset deletes a document of a writable KB."""
+    doc = _doc(status="error", chunk_count=0, content="x")
+    kb = _kb(chunk_count=12)
+    kb.document_count = 4
+    session = _FakeSession(doc_results=[[doc]], kb=kb)
+    deleted: list = []
+
+    async def _delete(obj):
+        deleted.append(obj)
+
+    session.delete = _delete
+    _patch_session(monkeypatch, session)
+    monkeypatch.setattr("app.services.kb_helpers.bump_kb_revision", AsyncMock(return_value=None))
+    monkeypatch.setattr("app.services.kb_helpers.cancel_document_jobs_after_commit", lambda *_a, **_k: None)
+    _, executor = _update_executor()
+
+    out = await _call(executor, "delete_knowledge_document", {"document_id": DOC_ID})
+
+    assert deleted == [doc]
+    assert session.deletes  # the embedding chunks
+    assert kb.document_count == 3
+    assert kb.chunk_count == 12
+    assert session.commits == 1
+    assert "Deleted 'baseline.md'" in out
+
+
+@pytest.mark.asyncio
+async def test_delete_refuses_a_read_only_knowledge_base(monkeypatch, _stub_update_deps):
+    doc = _doc()
+    session = _FakeSession(doc_results=[[doc]], kb=_kb(is_read_only=True))
+    deleted: list = []
+
+    async def _delete(obj):
+        deleted.append(obj)
+
+    session.delete = _delete
+    _patch_session(monkeypatch, session)
+    _, executor = _update_executor()
+
+    out = await _call(executor, "delete_knowledge_document", {"document_id": DOC_ID})
+
+    assert "READ-ONLY" in out
+    assert deleted == []
+    assert not session.deletes
+    assert session.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_delete_requires_an_identifier():
+    _, executor = _update_executor()
+    out = await _call(executor, "delete_knowledge_document", {})
     assert "provide either 'document_id'" in out
 
 
