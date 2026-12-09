@@ -22129,6 +22129,7 @@
   "Waits for {name}: {gate}": "Waits for {name}: {gate}",
   "Waiting for: {decision}": "Waiting for: {decision}",
   "Max CVSS {score}": "Max CVSS {score}",
+  "Max CVSS {score} (v{version})": "Max CVSS {score} (v{version})",
   "Development dependency only": "Development dependency only",
   "Severity: low (advisory)": "Severity: low (advisory)",
   "Severity: medium (advisory)": "Severity: medium (advisory)",
@@ -23774,5 +23775,6 @@
   "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.": "{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.",
   "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}": "{count, plural, one {# inventory asset carries this name} other {# inventory assets carry this name: none is picked}}",
   "Upgrade target: {version}": "Upgrade target: {version}",
-  "Advisories: {list}": "Advisories: {list}"
+  "Advisories: {list}": "Advisories: {list}",
+  "{score} (v{version})": "{score} (v{version})"
 }

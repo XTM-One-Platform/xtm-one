@@ -6,7 +6,7 @@
  * as a percentage. A part the case does not carry is left out, never guessed.
  */
 import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
-import { exactPercent } from "@/lib/number-format";
+import { exactPercent, formatCount } from "@/lib/number-format";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
@@ -25,6 +25,13 @@ export function cvssSourceText(
   if (source !== "opencti" && source !== "advisory") return null;
   const text = CVSS_SOURCE_TEXT[source];
   return kase.max_cvss_version ? t_i18n(text.versioned, { version: kase.max_cvss_version }) : t_i18n(text.plain);
+}
+
+/** A CVSS cell of a table (#4442): "8.4 (v4)" when the row names the version, "8.4" when not, null with no score. */
+export function cvssCellText(score: number | null | undefined, version: string | null | undefined, locale: string, t_i18n: Translate): string | null {
+  if (score == null) return null;
+  const value = formatCount(locale, score);
+  return version ? t_i18n("{score} (v{version})", { score: value, version }) : value;
 }
 
 /** "{line}, EPSS 94%" when the case carries an EPSS, else the line as it is. */

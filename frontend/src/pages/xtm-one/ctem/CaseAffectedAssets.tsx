@@ -36,6 +36,7 @@ import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { SourceMark, VERSION_STATUS_LABEL, VERSION_STATUS_RANK, versionSourceName } from "./CaseRunningVersions";
 import { INVENTORY_PATH } from "./inventory";
+import { cvssCellText } from "./case-cvss-line";
 
 /** The asset overview of a row, only when the inventory holds the asset (CTEM-20-UI), whether or not it runs the product (#4039). */
 function affectedAssetHref(asset: CtemCaseAffectedAsset): string | undefined {
@@ -275,7 +276,8 @@ export function CaseAffectedAssets({ data, paired = false }: { data: CtemCaseAff
       key: "cvss",
       header: "Max CVSS",
       align: "right",
-      cell: (a) => (a.max_cvss == null ? null : formatCount(intl.locale, a.max_cvss)),
+      // The score with the version it was read in when the row names it (#4442).
+      cell: (a) => cvssCellText(a.max_cvss, a.max_cvss_version, intl.locale, t_i18n),
       sortValue: (a) => a.max_cvss ?? -1,
       csv: (a) => a.max_cvss ?? "",
       firstSort: "desc",

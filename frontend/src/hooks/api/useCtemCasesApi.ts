@@ -255,6 +255,10 @@ export interface CtemCaseVisibleIssue {
   name?: string;
   cve?: string | null;
   cvss?: number | null;
+  /** #4442: the CVSS version ("2", "3", "4") of `cvss`, absent when unknown or with no score. */
+  cvss_version?: string;
+  /** #4442: where `cvss` was read (OpenCTI or the advisory), absent when unknown or with no score. */
+  cvss_source?: "opencti" | "advisory";
   epss?: number | null;
   kev?: boolean;
   assets?: string[];
@@ -594,6 +598,8 @@ export interface CtemCaseAffectedAsset {
   open_issue_count: number;
   kev: boolean;
   max_cvss: number | null;
+  /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
+  max_cvss_version?: string;
   /** Whether the inventory holds an asset of that name (#4039: resolved by name, exactly one match, whatever it runs). */
   in_inventory?: boolean;
   /** #4417: set when several inventory assets carry this name; none is guessed, so the row opens nothing. */

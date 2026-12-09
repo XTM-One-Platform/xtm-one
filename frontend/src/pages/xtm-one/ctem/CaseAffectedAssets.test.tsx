@@ -57,6 +57,23 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     expect(container.textContent).not.toMatch(/tech stack/i);
   });
 
+  it("shows the CVSS version beside an asset's max CVSS when the row names it (#4442)", () => {
+    draw({
+      version_source: "inventory",
+      asset_count: 2,
+      more_assets: 0,
+      assets: [
+        { name: "web-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: 8.4, max_cvss_version: "4", in_inventory: false },
+        { name: "db-01", issue_count: 1, open_issue_count: 1, kev: false, max_cvss: 7.5, in_inventory: false },
+      ],
+    });
+    const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
+    const web = rows.find((r) => within(r).queryByText("web-01"))!;
+    expect(within(web).getByText("8.4 (v4)")).toBeInTheDocument();
+    const db = rows.find((r) => within(r).queryByText("db-01"))!;
+    expect(within(db).getByText("7.5")).toBeInTheDocument();
+  });
+
   it("opens the asset overview from an inventory asset, and nothing from an asset outside it (CTEM-20-UI)", () => {
     draw(FROM_INVENTORY);
     const rows = screen.getAllByTestId("ctem-case-affected-asset-row");

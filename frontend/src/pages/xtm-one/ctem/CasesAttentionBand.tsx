@@ -55,7 +55,11 @@ export function useAttentionWhy(now: number): (attention: CaseAttention) => stri
         return t_i18n("{count, plural, one {# primary asset touched} other {# primary assets touched}}", { count: r.count });
       case "severity":
         // The numeric score first; an advisory's word only when no CVSS is known (#4362).
-        if (r.cvss !== null) return t_i18n("Max CVSS {score}", { score: formatCount(intl.locale, r.cvss) });
+        if (r.cvss !== null)
+          // #4442: the version of the score when the case knows it, as the Max CVSS card names it.
+          return r.version
+            ? t_i18n("Max CVSS {score} (v{version})", { score: formatCount(intl.locale, r.cvss), version: r.version })
+            : t_i18n("Max CVSS {score}", { score: formatCount(intl.locale, r.cvss) });
         return r.severity ? advisorySeverityText(r.severity, t_i18n) : null;
       case "development_only":
         return t_i18n("Development dependency only");

@@ -77,7 +77,7 @@ import {
 } from "./ctem/pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
 import { advisorySeverityText } from "./ctem/case-severity";
-import { cvssSourceText, withEpss } from "./ctem/case-cvss-line";
+import { cvssCellText, cvssSourceText, withEpss } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
 import { CaseAnalystReview } from "./ctem/CaseAnalystReview";
 import { CaseValidation } from "./ctem/CaseValidation";
@@ -719,7 +719,8 @@ export default function CtemCaseDetail() {
       key: "cvss",
       header: "CVSS",
       align: "right",
-      cell: (r) => (isRestrictedIssue(r.issue) || r.issue.cvss == null ? null : formatCount(intl.locale, r.issue.cvss)),
+      // The score with the version it was read in when the row names it (#4442).
+      cell: (r) => (isRestrictedIssue(r.issue) ? null : cvssCellText(r.issue.cvss, r.issue.cvss_version, intl.locale, t_i18n)),
       sortValue: (r) => (isRestrictedIssue(r.issue) ? -1 : (r.issue.cvss ?? -1)),
       csv: (r) => (isRestrictedIssue(r.issue) ? "" : (r.issue.cvss ?? "")),
       firstSort: "desc",
