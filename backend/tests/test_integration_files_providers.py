@@ -165,7 +165,8 @@ def _jsm(request: httpx.Request) -> httpx.Response:
 
 
 def _two_files():
-    from app.tools.base import FileContext, FileRef
+    from app.llm.base import FileRef
+    from app.tools.base import FileContext
 
     refs = [
         FileRef.from_bytes(data=_PDF, filename="report.pdf", content_type="application/pdf"),
