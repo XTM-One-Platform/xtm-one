@@ -2555,11 +2555,18 @@ async def create_work_item(
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "retest_launch"}
 
-        if needs_human and key and grouped is None:
+        from app.services.work_item_case_decision_fold import fold_into_open_decision, waits_for_a_person
+
+        if (
+            key
+            and grouped is None
+            and waits_for_a_person(
+                needs_human=needs_human, owner_agent_id=owner_uuid, status=status, due_at=_parse_due(due_at)
+            )
+        ):
             # One person, one open decision per CTEM case (#4388): a card about a case that already
             # waits on that person is a note on the decision, whatever agent or assignment files it.
-            from app.services.work_item_case_decision_fold import fold_into_open_decision
-
+            # An unowned dated card waits for its person once due, so it folds too (#4424).
             fold = await fold_into_open_decision(
                 db,
                 key=key,
@@ -7072,6 +7079,7 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
     agent, not for them (#2500, :func:`answered_keeps_waiting_clause`; the
     decisions inbox applies the same clause, ``decision_inbox.waiting_for``).
     """
+    from app.services.work_item_case_decision_fold import unowned_dated_clause
     from app.services.work_item_recipient import recipient_clause
 
     return and_(
@@ -7084,12 +7092,8 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
                 not_(answered_keeps_waiting_clause()),
                 recipient_clause(user_uuid),
             ),
-            and_(
-                WorkItem.user_id == user_uuid,
-                WorkItem.owner_agent_id.is_(None),
-                WorkItem.status == "open",
-                WorkItem.due_at < now,
-            ),
+            # The unowned dated branch is the one the #4388 fold and its repair read (#4424).
+            and_(WorkItem.user_id == user_uuid, unowned_dated_clause(now)),
         ),
     )
 
