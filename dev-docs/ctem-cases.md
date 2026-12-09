@@ -1316,7 +1316,9 @@ build (`_primary_asset_reach`) is read in a database session of its own while th
 answer (`_primary_asset_reach_apart`, #4152), and the reach awaits that read instead of a
 second one. The signal members of a view build (`_signal_members`, their OpenCTI CVE lookup
 included) are read the same way (`_signal_members_apart`, #4152): beside the products, and
-cancelled with the index when the product read fails. The organization's matcher stack is shared
+cancelled with the index when the product read fails. So is the inventory's identifier index
+the asset identity fold reads (`_identifier_index_apart`, #4152): the fold uses it, and an
+unreadable one leaves the fold to read it itself. The organization's matcher stack is shared
 through Redis (`ctem:cases:matcher-stack:v2:<org>:<profile version>`): fresh for
 `MATCHER_STACK_TTL_SECONDS` (5 min, the `:fresh` marker), then still served up to
 `MATCHER_STACK_STALE_SECONDS` (1 h) while one pod computes the next one in the
