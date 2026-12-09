@@ -3914,9 +3914,19 @@ async def _publish(events: Sequence[tuple[str, dict]]) -> None:
         await publish_many(events)
     except Exception as exc:  # best-effort: the write already landed
         logger.warning("Work item platform events not published: %s", format_exception_message(exc))
+    await _deliver_chat_handoffs(events)
     if reopens(events):
         # Back to open (a release, a requeue, a reopen): dispatched now, not at the next tick.
         await notify_dispatch()
+
+
+async def _deliver_chat_handoffs(events: Sequence[tuple[str, dict[str, Any]]]) -> None:
+    """Post the result of a finished chat hand-off item into its conversation (#4520)."""
+    from app.services.chat_turn_handoff import deliver_result, is_handoff_key
+
+    for name, data in events:
+        if name == "work_item.completed" and is_handoff_key(data.get("correlation_key")):
+            await deliver_result(data.get("work_item_id"))
 
 
 async def publish_transition(

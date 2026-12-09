@@ -9574,6 +9574,9 @@ async def run_chat_connection(
                                         # branch in ``_on_event``.
                                         deliver_segments=True,
                                         on_checkpoint=_turn_checkpoint.offer,
+                                        # A long turn moves to the agent's
+                                        # own inbox when it has one (#4520).
+                                        chat_handoff=True,
                                         prebuilt_llm=_turn_prebuilt_llm,
                                         investigations_out=_turn_investigations,
                                         presentation_studio=_turn_studio,
