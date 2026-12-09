@@ -1819,6 +1819,8 @@ class LookupRetryProgress:
     committed: dict[str, int] = field(default_factory=dict)
     #: #4349: the seconds :func:`_decide_again` spent per step (profile, prefetch, scenarios, decide).
     phases: dict[str, float] = field(default_factory=dict)
+    #: #4524: the batch size :func:`drain_new` selected with (0: not a drain pass).
+    batch: int = 0
 
     def outcome(self) -> dict[str, int]:
         """The committed counts, the rows selected and not committed counted ``deferred``."""
@@ -2226,6 +2228,54 @@ RECHECK_NEW_BATCH = RECHECK_BATCH
 RECHECK_NEW_SECONDS = 90
 #: How long one :func:`drain_new` pass may keep deciding batches before it hands the tick back.
 RECHECK_NEW_BUDGET_SECONDS = 20.0
+#: #4524: past this many ``new`` rows past the grace, the drain runs on its backlog cadence and budget.
+RECHECK_NEW_BACKLOG_ROWS = 2 * RECHECK_NEW_BATCH
+#: #4524: the slot of :func:`recheck_new_due` on a backlog: shorter than one cycle of the background loop
+#: (``ctem_background_passes.LOOP_SECONDS``), so the drain runs on every cycle instead of every other one.
+RECHECK_NEW_BACKLOG_SECONDS = 30
+#: #4524: the budget of one drain pass on a backlog (``PASS_BUDGET_SECONDS`` otherwise): a pass decided ~50 rows
+#: in 20 s while 1,000-1,700 rows an hour came in. The other passes keep their own budget and run each cycle.
+RECHECK_NEW_BACKLOG_BUDGET_SECONDS = 60.0
+#: #4524: the ``new`` rows past the grace the last drain pass of this process counted (``None`` before a count).
+_new_backlog: int | None = None
+
+
+async def count_new_backlog(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    grace: timedelta = UNDECIDED_GRACE,
+    cap: int = RECHECK_NEW_BACKLOG_ROWS,
+) -> int | None:
+    """#4524: the ``new`` signals past *grace*, counted up to *cap* + 1 (a bounded read); ``None`` when it fails."""
+    at = now or datetime.now(UTC)
+    bounded = (
+        select(CtemSignal.id)
+        .where(CtemSignal.state == "new", CtemSignal.updated_at < at - grace)
+        .limit(max(1, int(cap)) + 1)
+        .subquery()
+    )
+    try:
+        async with db.begin_nested():
+            return int((await db.execute(select(func.count()).select_from(bounded))).scalar_one())
+    except Exception:
+        logger.debug("CTEM new-signal backlog not counted", exc_info=True)
+        return None
+
+
+def new_backlog_high() -> bool:
+    """#4524: whether the last count of this process was over :data:`RECHECK_NEW_BACKLOG_ROWS`."""
+    return _new_backlog is not None and _new_backlog > RECHECK_NEW_BACKLOG_ROWS
+
+
+def new_recheck_budget(default: float) -> float:
+    """#4524: the budget the drain pass runs with: *default*, :data:`RECHECK_NEW_BACKLOG_BUDGET_SECONDS` on a backlog."""
+    return max(default, RECHECK_NEW_BACKLOG_BUDGET_SECONDS) if new_backlog_high() else default
+
+
+def new_recheck_cadence() -> int:
+    """#4524: the slot :func:`recheck_new_due` takes: :data:`RECHECK_NEW_BACKLOG_SECONDS` on a backlog."""
+    return RECHECK_NEW_BACKLOG_SECONDS if new_backlog_high() else RECHECK_NEW_SECONDS
 
 
 async def recheck_new(
@@ -2294,7 +2344,7 @@ async def recheck_new_due() -> bool:
         from app.core.redis import redis_client
 
         client = await redis_client()
-        return bool(await client.set("ctem:signals:recheck-new", "1", nx=True, ex=RECHECK_NEW_SECONDS))
+        return bool(await client.set("ctem:signals:recheck-new", "1", nx=True, ex=new_recheck_cadence()))
     except Exception:  # no Redis: every tick drains; the recheck is idempotent past the grace
         return True
 
@@ -2328,12 +2378,21 @@ async def drain_new(
 
     #4409 second reopen: with *progress*, a pass after one that left rows it selected undecided selects
     fewer (:func:`_adaptive_batch`): the prefetch then ends early and leaves its time to the decisions.
+
+    #4524: with *progress*, the pass first counts the backlog (:func:`count_new_backlog`); over
+    :data:`RECHECK_NEW_BACKLOG_ROWS` it keeps deciding batches for :data:`RECHECK_NEW_BACKLOG_BUDGET_SECONDS`
+    (*deadline* still bounds it), and the next slot and pass budget follow the count.
     """
-    global _previous_new_pass
+    global _previous_new_pass, _new_backlog
     size = max(1, int(batch))
     if progress is not None:
         size = _adaptive_batch(size, _previous_new_pass)
         _previous_new_pass = progress
+        progress.batch = size
+        counted = await count_new_backlog(db, now=now, grace=grace)
+        if counted is not None:
+            _new_backlog = counted
+        budget_seconds = new_recheck_budget(budget_seconds)
     started = clock()
     totals: dict[str, int] = {}
     batches = 0
@@ -2366,13 +2425,18 @@ def _adaptive_batch(size: int, previous: LookupRetryProgress | None) -> int:
     """#4409 second reopen: *size*, or fewer rows when *previous* left rows it selected undecided.
 
     A production pass selected 500 rows, spent 15 s preparing them and decided none in what was left:
-    the next pass selects twice what the last one decided, never under :data:`DECIDE_CHECKPOINT_ROWS`,
-    and the whole *size* again once a pass decides everything it selected.
+    the next pass selects twice what the last one decided, never under :data:`DECIDE_CHECKPOINT_ROWS`.
+
+    #4524: a pass that decided everything it selected in batches of ``previous.batch`` rows grows its
+    batch to twice that, up to *size*, never straight back to *size*: the jump made the next pass prepare
+    500 rows and decide ~50 of them in the decision reserve, every other pass.
     """
     if previous is None or previous.selected <= 0:
         return size
     decided = sum(count for state, count in previous.committed.items() if state != "deferred")
     if decided >= previous.selected:
+        if previous.batch > 0:
+            return min(size, max(DECIDE_CHECKPOINT_ROWS, 2 * previous.batch))
         return size
     return min(size, max(DECIDE_CHECKPOINT_ROWS, 2 * decided))
 
