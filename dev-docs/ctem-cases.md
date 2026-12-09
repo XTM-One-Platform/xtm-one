@@ -450,7 +450,7 @@ The case read also carries `affected_assets` (`ctem_case_versions.assets_for_cas
 `in_inventory` says the inventory holds an asset of that name, resolved by name to exactly one asset with its
 `asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it; #4417: a
 name several inventory assets carry gets `ambiguous: true` and `inventory_matches` (the count), no `asset_id`
-and no guess, reads "Several inventory assets match", never "Not in the inventory", and is left off the
+and no guess, reads "Several matches" (the count in its tooltip), never "Not in the inventory", and is left off the
 case-level `assets_not_in_inventory`, computed at read time):
 one row per asset the caller's visible issues name (restricted rows and signal
 rows add none), names folded on case and spaces, with `issue_count`,

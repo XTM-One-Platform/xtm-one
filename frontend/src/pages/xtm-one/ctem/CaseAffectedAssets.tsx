@@ -98,12 +98,12 @@ const STATUS_RANK: Record<NonNullable<CtemCaseAffectedAsset["status"]>, number> 
 
 /**
  * The version cell of an asset: its versions, "Unknown" for an unknown one, "Product not seen on this asset" when the
- * inventory holds the asset but reads no version of the case's product on it, "Several inventory assets match" when
- * several inventory assets carry its name (#4417, none guessed), and "Not in the inventory" only when no inventory asset
- * has that name (#4039).
+ * inventory holds the asset but reads no version of the case's product on it, "Several matches" when several
+ * inventory assets carry its name (#4417, none guessed; the count is in the tooltip so the label fits the cell), and
+ * "Not in the inventory" only when no inventory asset has that name (#4039).
  */
 function assetVersionText(asset: CtemCaseAffectedAsset, t: (s: string) => string): string {
-  if (!asset.in_inventory) return asset.ambiguous ? t("Several inventory assets match") : t("Not in the inventory");
+  if (!asset.in_inventory) return asset.ambiguous ? t("Several matches") : t("Not in the inventory");
   if (!productRead(asset)) return t("Product not seen on this asset");
   return (asset.versions ?? []).map((v) => (v === "unknown" ? t("Unknown") : v)).join(", ");
 }

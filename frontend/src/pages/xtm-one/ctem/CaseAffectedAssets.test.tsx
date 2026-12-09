@@ -102,7 +102,7 @@ describe("CaseAffectedAssets (#1176 slice 3b)", () => {
     const rows = screen.getAllByTestId("ctem-case-affected-asset-row");
     const row = (name: string) => rows.find((r) => within(r).queryByText(name))!;
     const twin = row("srv-01");
-    expect(within(twin).getByText("Several inventory assets match")).toBeInTheDocument();
+    expect(within(twin).getByText("Several matches")).toBeInTheDocument();
     expect(within(twin).queryByText("Not in the inventory")).toBeNull();
     // None of the matches is guessed: the row opens nothing.
     expect(within(twin).queryByRole("link")).toBeNull();
