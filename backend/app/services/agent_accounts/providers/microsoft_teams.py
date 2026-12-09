@@ -934,9 +934,10 @@ class MicrosoftTeamsProvider(MicrosoftGraphProvider):
     async def _reply_body(self, session: ProviderSession, route: dict[str, Any], text: str) -> dict[str, Any]:
         """The Graph message of *text*, its text in ``session.text_color`` when the pipeline set one."""
         message = await self._mentioned_body(session, route, text)
-        if session.text_color:
+        color = getattr(session, "text_color", None)
+        if color:
             body = message.get("body") or {}
-            content = color_teams_html(body.get("content") or "", session.text_color)
+            content = color_teams_html(body.get("content") or "", color)
             message = {**message, "body": {**body, "content": content}}
         return message
 
