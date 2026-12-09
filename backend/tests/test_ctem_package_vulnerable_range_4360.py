@@ -157,6 +157,23 @@ def test_no_range_keeps_the_single_fix_comparison() -> None:
     assert "fixed_ranges" not in answer and "assets_not_affected" not in answer
 
 
+def test_one_advisory_without_a_readable_range_keeps_the_single_fix_comparison() -> None:
+    """Review on #4372: a dropped range never turns the versions only it covers into not affected."""
+    no_range = {"affected_package": "next", "fixed_version": "5.2.0", "manifest_path": "apps/legacy/yarn.lock"}
+    maven = {**no_range, "vulnerable_range": "[5.0,5.2)"}
+    for extra in (no_range, maven):
+        assert versions.signal_fix_ranges([*EVIDENCES, extra]) == []
+        answer = versions.running_versions(
+            _rows("5.1.9", "11.0.10"),
+            product_label="next",
+            fixed_version="11.0.10",
+            fixed_ranges=versions.signal_fix_ranges([*EVIDENCES, extra]),
+        )
+        assert answer is not None
+        assert _by_version(answer)["5.1.9"]["status"] == "below_fixed"
+        assert "fixed_ranges" not in answer and versions.all_on_fixed(answer) is False
+
+
 def test_versions_on_assets_reads_not_affected_as_its_best_status() -> None:
     resolver = versions.FixResolver(None, None, (), ranges=versions.signal_fix_ranges(EVIDENCES))
     assert resolver.known

@@ -702,16 +702,23 @@ def signal_fix_ranges(evidences: Iterable[Mapping[str, Any]]) -> list[dict[str, 
     """One ``{range, fixed_version, manifest_path?, scope?}`` per signal that names a vulnerable range (pure, #4360).
 
     Dependabot, the GitHub advisory database and GitLab give, per alert, the range of versions
-    the advisory affects and its first patched version. A range no version parser reads is left
-    out, so a case whose signals hold none keeps its comparison with the fixed version.
+    the advisory affects and its first patched version. The ranges decide only when every
+    advisory of the case can be read: as soon as one signal names a fixed version without a
+    range, or writes a range no version parser reads (a Maven interval), the answer is ``[]`` and
+    the case keeps its comparison with the fixed version, so a version only that advisory covers
+    never reads as not affected.
     """
     out: list[dict[str, str]] = []
     for evidence in evidences:
         if not isinstance(evidence, Mapping):
             continue
         text = str(evidence.get("vulnerable_range") or "").strip()
-        if not text or fixed_versions.parse_range(text) is None:
+        if not text:
+            if str(evidence.get("fixed_version") or "").strip():
+                return []
             continue
+        if fixed_versions.parse_range(text) is None:
+            return []
         row = {"range": text}
         for key in ("fixed_version", "manifest_path", "scope"):
             value = str(evidence.get(key) or "").strip()
