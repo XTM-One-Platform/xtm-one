@@ -103,6 +103,12 @@ describe("case attention (#1176)", () => {
       const scored = caseAttention(kase({ max_cvss: 6.1, max_severity: "medium" }), NOW);
       expect(scored.reasons).toContainEqual({ kind: "severity", cvss: 6.1, severity: "medium" });
     });
+    it("names the CVSS version of the max score when the case knows it, never without a score (#4442)", () => {
+      const versioned = caseAttention(kase({ max_cvss: 8.4, max_cvss_version: "4" }), NOW);
+      expect(versioned.reasons).toContainEqual({ kind: "severity", cvss: 8.4, severity: null, version: "4" });
+      const advisoryOnly = caseAttention(kase({ max_severity: "high", max_cvss_version: "4" }), NOW);
+      expect(advisoryOnly.reasons).toContainEqual({ kind: "severity", cvss: null, severity: "high" });
+    });
     it("names the gate a waiting case waits on", () => {
       const waiting = caseAttention(
         kase({ state: "waiting_decision", waiting_on: { gate: "ctem.remediation.decision", by: null, since: null }, due_at: new Date(NOW - DAY).toISOString() }),

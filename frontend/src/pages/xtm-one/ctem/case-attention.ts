@@ -87,7 +87,7 @@ export type CaseAttentionReason =
   | { kind: "priority"; priority: CtemCasePriority }
   | { kind: "kev"; count: number; assets: number }
   | { kind: "primary_asset"; count: number }
-  | { kind: "severity"; cvss: number | null; severity: CtemAdvisorySeverity | null }
+  | { kind: "severity"; cvss: number | null; severity: CtemAdvisorySeverity | null; version?: string }
   | { kind: "development_only" }
   | { kind: "decision"; gate: string | null }
   | { kind: "overdue" }
@@ -121,7 +121,7 @@ type AttentionInput = Pick<
   | "created_at"
   | "first_seen_at"
 > &
-  Partial<Pick<CtemCaseSummary, "max_cvss" | "max_severity" | "development_only" | "waiting_on">>;
+  Partial<Pick<CtemCaseSummary, "max_cvss" | "max_cvss_version" | "max_severity" | "development_only" | "waiting_on">>;
 
 function isOpenCase(c: Pick<CtemCaseSummary, "state">): boolean {
   return isOpenCaseState(c.state);
@@ -152,7 +152,9 @@ export function caseAttention(c: AttentionInput, now: number, weights: CaseAtten
   // #4362: what the case is and what it waits on, named before the SLA and the age; no points.
   const cvss = typeof c.max_cvss === "number" ? c.max_cvss : null;
   const severity = c.max_severity ?? null;
-  if (cvss !== null || severity !== null) reasons.push({ kind: "severity", cvss, severity });
+  // #4442: the CVSS version of the max score, named only when the case knows it.
+  const version = cvss !== null && c.max_cvss_version ? c.max_cvss_version : null;
+  if (cvss !== null || severity !== null) reasons.push({ kind: "severity", cvss, severity, ...(version ? { version } : {}) });
   if (c.development_only === true) reasons.push({ kind: "development_only" });
   if (c.state === "waiting_decision") reasons.push({ kind: "decision", gate: c.waiting_on?.gate ?? null });
   // An unproven case's SLA is indicative (#4312): it never makes the case overdue or due soon.

@@ -1614,6 +1614,8 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     visible = [issue for issue in issues if not issue.get("restricted")]
     cve_kev: dict[str, bool] = {}
     cve_cvss: dict[str, float] = {}
+    #: #4442: the CVSS version of the score kept per CVE, when the issue giving it names one.
+    cve_version: dict[str, str | None] = {}
     for issue in visible:
         cve = str(issue.get("cve") or "").strip().upper()
         if not cve:
@@ -1622,11 +1624,13 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         cvss = issue.get("cvss")
         if isinstance(cvss, int | float) and cvss > cve_cvss.get(cve, -1.0):
             cve_cvss[cve] = float(cvss)
+            cve_version[cve] = issue.get("cvss_version") or None
     rows: dict[str, dict[str, Any]] = {}
     for issue in visible:
         cve = str(issue.get("cve") or "").strip().upper()
         kev = bool(issue.get("kev")) or cve_kev.get(cve, False)
         cvss = cve_cvss.get(cve, issue.get("cvss")) if cve else issue.get("cvss")
+        version = cve_version.get(cve) if cve in cve_cvss else (issue.get("cvss_version") or None)
         for name in dict.fromkeys(str(a).strip() for a in issue.get("assets") or () if str(a).strip()):
             row = rows.setdefault(
                 _key(name),
@@ -1643,6 +1647,11 @@ def affected_assets(issues: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             row["kev"] = row["kev"] or kev
             if isinstance(cvss, int | float) and (row["max_cvss"] is None or cvss > row["max_cvss"]):
                 row["max_cvss"] = float(cvss)
+                # #4442: the version of that highest score, dropped when the issue giving it names none.
+                if version:
+                    row["max_cvss_version"] = str(version)
+                else:
+                    row.pop("max_cvss_version", None)
     ordered = sorted(
         rows.values(),
         key=lambda r: (-r["open_issue_count"], not r["kev"], -(r["max_cvss"] or 0.0), _key(r["name"])),
