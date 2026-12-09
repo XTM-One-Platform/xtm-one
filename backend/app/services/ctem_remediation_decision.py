@@ -638,6 +638,31 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
     return "; ".join(parts)
 
 
+#: Words left dangling at the end of a case title once its ids are taken out ("Weak key on <id>").
+_TRAILING_CONNECTORS = frozenset({"on", "for", "of", "at", "in", "from", "to", "by", "with", "-", ":", "/"})
+
+
+def readable_case_question(case_title: object) -> str:
+    """The card question naming the case, with no id a person cannot read (#4484).
+
+    The title is platform-derived (a signal label, an asset id when the asset
+    has no name), so the calling agent cannot reword it. Each word the card's
+    guard refuses is left out, with the connector it leaves dangling; when
+    nothing readable remains, the question names "this CTEM case". The full
+    title stays in the work item's title and description, where ids belong.
+    """
+    from app.services.decision_ask import unreadable_reasons
+
+    words = [w for w in str(case_title or "").split() if not unreadable_reasons(w)]
+    while words and words[-1].lower().strip(",;") in _TRAILING_CONNECTORS:
+        words.pop()
+    title = " ".join(words).strip(" ,;:-")
+    question = f"Which remediation do we apply to the case {title}?"
+    if not title or unreadable_reasons(question):
+        return "Which remediation do we apply to this CTEM case?"
+    return question
+
+
 def decision_ask(
     case_title: str,
     options: list[RemediationOption],
@@ -657,14 +682,15 @@ def decision_ask(
     quantification currency, never a relabel); empty when none is known.
     *rate_line* states the reference rate into the profile's currency, when any. *severity* (P1 to P4) opens the context and
     *sla_due_at* is the ask's deadline, which the card shows in the reader's time
-    zone (#2174).
+    zone (#2174). *case_title* is platform-derived: its ids are kept out of the
+    question (#4484); the card's guard still refuses the caller's own text.
     """
     from app.services.decision_ask import normalize_ask
 
     choice = recommended(options, recommendation)
     lead = f"{severity.strip()} case. " if severity and severity.strip() else ""
     ask: dict[str, Any] = {
-        "question": _text(f"Which remediation do we apply to the case {case_title}?", 500),
+        "question": _text(readable_case_question(case_title), 500),
         "context": _text(
             f"{lead}The remediation decision waits because {reason}."
             + (f" {rate_line}" if figures and rate_line else ""),
