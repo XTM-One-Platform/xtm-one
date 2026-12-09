@@ -13,6 +13,7 @@ from __future__ import annotations
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -28,6 +29,10 @@ class _Db:
         self.cases = {c.id: c for c in cases}
         self.added: list[object] = []
         self.items: list[object] = []
+        self.commits = 0
+
+    async def commit(self) -> None:
+        self.commits += 1
 
     def add(self, row: object) -> None:
         self.added.append(row)
@@ -48,7 +53,7 @@ class _Db:
         )
 
 
-def _item(case, *, payload=None, description="", status="blocked"):
+def _item(case: Any, *, payload: dict[str, Any] | None = None, description: str = "", status: str = "blocked") -> Any:
     return SimpleNamespace(
         id=uuid.uuid4(),
         correlation_key=f"ctem:f1:case-mobilize:{case.id}",
@@ -152,7 +157,7 @@ async def test_a_ticket_a_person_recorded_meanwhile_is_adopted_never_duplicated(
     case = _case(organization_id=world.org, severity="P1", state="waiting_decision")
     world.adapter.tickets["ITS-9"] = tk.RemoteTicket(key="ITS-9", url="u", status="open", external_status="To Do")
     case.tickets = [{"integration": "i", "key": "ITS-9", "url": "u", "status": "open", "at": NOW.isoformat()}]
-    item = _item(case, description="The settings answered create_on_manual: open the ticket by hand.")
+    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
     world.state["create_on"] = "mobilize_p1_p2"
     outcome = await premise.recheck(_Db([case]), item, now=NOW)
     assert outcome == {"outcome": "lifted", "ticket": "ITS-9"} and world.adapter.created == 0
@@ -169,5 +174,60 @@ async def test_the_sweep_acts_without_a_recheck_and_skips_cards_without_premise(
     db.items = [filed, plain]
     world.state["create_on"] = "mobilize_p1_p2"
     counts = await premise.sweep(db, now=NOW)
-    assert counts == {"read": 1, "lifted": 1, "still_refused": 0, "errors": 0}
+    assert counts == {"read": 1, "lifted": 1, "still_refused": 0, "errors": 0, "deferred": 0}
     assert filed.status == "cancelled" and plain.status == "blocked" and world.adapter.created == 1
+    # One commit per decision read, so a later failure never rolls back a created ticket.
+    assert db.commits == 1
+
+
+def test_a_premise_is_never_inferred_from_the_text_of_the_card() -> None:
+    case = _case(severity="P1")
+    quoted = _item(case, description="A note quoting create_on_manual and keep ticket creation manual.")
+    assert premise.filed_premise(quoted) is None
+
+
+def test_the_sweep_query_selects_only_cards_with_a_premise_least_recently_checked_first() -> None:
+    from sqlalchemy.dialects import postgresql
+
+    compiled = premise.open_mobilize_decisions_query().compile(dialect=postgresql.dialect())  # type: ignore[no-untyped-call]
+    sql, params = str(compiled), [str(v) for v in compiled.params.values()]
+    assert "ticketing_premise" in " ".join(params) and any("refusal" in p for p in params)
+    assert any("checked_at" in p for p in params)
+    assert "IS NOT NULL" in sql and "NULLS FIRST" in sql and "LIMIT" in sql
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_stamps_a_card_it_leaves_so_the_next_sweep_moves_on(world: Any) -> None:
+    case = _case(organization_id=world.org, severity="P3", state="waiting_decision")
+    db = _Db([case])
+    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
+    db.items = [item]
+    world.state["create_on"] = "mobilize_p1_p2"
+    counts = await premise.sweep(db, now=NOW)
+    assert counts["still_refused"] == 1 and item.status == "blocked"
+    recorded = item.payload[premise.PREMISE_KEY]
+    assert recorded["checked_at"] == NOW.isoformat() and recorded["refusal"] == tk.REFUSED_MANUAL
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_stops_at_the_pass_deadline(world: Any) -> None:
+    cases = [_case(organization_id=world.org, severity="P1", state="waiting_decision") for _ in range(2)]
+    db = _Db(cases)
+    db.items = [
+        _item(c, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}}) for c in cases
+    ]
+    world.state["create_on"] = "mobilize_p1_p2"
+    counts = await premise.sweep(db, now=NOW, deadline=0.0)
+    assert counts["deferred"] == 2 and counts["read"] == 0 and world.adapter.created == 0
+    assert all(getattr(i, "status", None) == "blocked" for i in db.items)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_creation_waits_for_its_retry_back_off(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    case = _case(organization_id=world.org, severity="P1", state="waiting_decision")
+    item = _item(case, payload={premise.PREMISE_KEY: {"create_on": "manual", "refusal": tk.REFUSED_MANUAL}})
+    world.state["create_on"] = "mobilize_p1_p2"
+    monkeypatch.setattr(tk, "pending_creation", lambda _case: {"next_retry_at": "later"})
+    monkeypatch.setattr(tk, "retry_due", lambda _ticket, _now: False)
+    assert (await premise.recheck(_Db([case]), item, now=NOW))["outcome"] == "backoff"
+    assert world.adapter.created == 0 and item.status == "blocked"

@@ -423,7 +423,7 @@ async def _dependabot_gone(deadline: float) -> None:
             logger.info("CTEM Dependabot deleted alerts pass: %s", counts)
 
 
-async def _ticketing_sync(_deadline: float) -> None:
+async def _ticketing_sync(deadline: float) -> None:
     """#917: the ticket of a mobilized case, its status pulled, the case state pushed."""
     from app.core.config import settings as app_settings
     from app.core.database import async_session
@@ -443,10 +443,12 @@ async def _ticketing_sync(_deadline: float) -> None:
 
     async with async_session() as db:
         pending = ctem_case_loop.PendingEvents()
-        lifted = await ctem_mobilize_premise.sweep(db, events=pending, base_url=app_settings.frontend_url)
-        await db.commit()
+        # Commits after each decision and stops at the pass deadline: a ticket created is never rolled back.
+        lifted = await ctem_mobilize_premise.sweep(
+            db, events=pending, base_url=app_settings.frontend_url, deadline=deadline
+        )
         await ctem_case_loop.publish_pending(pending)
-        if lifted["lifted"] or lifted["errors"]:
+        if lifted["lifted"] or lifted["errors"] or lifted["deferred"]:
             logger.info("CTEM Mobilize premise sweep: %s", lifted)
 
 

@@ -14,23 +14,28 @@ setting.
 * :func:`with_ticketing_premise`: at the filing of a Mobilize decision, its
   payload records the premise (``ticketing_premise``: the ``create_on`` value
   and the refusal code) when the current settings refuse the case's create.
-* :func:`recheck`: on one open Mobilize decision whose premise is recorded (or,
-  for a decision filed before #4421, whose text quotes the refusal), re-read
+* :func:`recheck`: on one open Mobilize decision whose premise is recorded in
+  its payload (never inferred from its text), re-read
   ``profile.ticketing.sync``; when the settings no longer refuse the case, the
   ticket is opened through ``sync_one`` (its ``find(correlation)`` and the
   adopted ticket of #3112 keep it to one), and once the case holds a managed
   ticket the obsolete card is cancelled with a note on the item and on the case
   history naming the setting change.
-* :func:`sweep`: the same on every open Mobilize decision, from the scheduled
-  ticketing pass, so a setting change is acted on without a Re-check.
+* :func:`sweep`: the same on the open Mobilize decisions that carry a premise,
+  from the scheduled ticketing pass, so a setting change is acted on without a
+  Re-check: least recently checked first, one commit per decision, stopped at
+  the pass deadline.
 
 A decision whose premise still holds (a P3 case under ``mobilize_p1_p2``) is
-left unchanged. Never fails the write or the pass it rides on.
+left unchanged (the sweep stamps only ``checked_at`` on its premise, so the
+next sweep reads the others first). A failed creation waits for its retry
+back-off (#2888). Never fails the write or the pass it rides on.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -43,8 +48,6 @@ logger = logging.getLogger(__name__)
 PREMISE_KEY = "ticketing_premise"
 #: The correlation-key prefixes of a case's ``ctem.mobilize`` decision.
 MOBILIZE_PREFIXES: tuple[str, ...] = ("ctem:f1:case-mobilize:", "ctem:f2:mobilize:")
-#: The words of a decision filed before #4421 that quote the refusal (its code or its sentence).
-_LEGACY_MARKERS: tuple[str, ...] = ("create_on_manual", "create_on_severity", "keep ticket creation manual")
 #: The note the obsolete card is cancelled with, on the item and on the case.
 LIFTED_NOTE = (
     "Ticketing settings changed: ticket creation is now {now_rule} (was {was_rule} when this decision was filed), "
@@ -83,26 +86,12 @@ def premise_of(case: Any, sync: Any) -> dict[str, str] | None:
 
 
 def filed_premise(item: Any) -> dict[str, str] | None:
-    """The premise *item* was filed under: its payload's, else one its text quotes (filed before #4421). Pure."""
+    """The premise recorded in *item*'s payload at its filing, else ``None`` (never read from its text). Pure."""
     payload = getattr(item, "payload", None) or {}
     recorded = payload.get(PREMISE_KEY) if isinstance(payload, dict) else None
     if isinstance(recorded, dict) and recorded.get("refusal"):
         return {"create_on": str(recorded.get("create_on") or ""), "refusal": str(recorded["refusal"])}
-    ask = getattr(item, "ask", None) or {}
-    text = " ".join(
-        str(part or "")
-        for part in (
-            getattr(item, "title", None),
-            getattr(item, "description", None),
-            getattr(item, "blocked_reason", None),
-            ask.get("question") if isinstance(ask, dict) else None,
-            ask.get("context") if isinstance(ask, dict) else None,
-        )
-    )
-    if not any(marker in text for marker in _LEGACY_MARKERS):
-        return None
-    manual = "create_on_manual" in text or "keep ticket creation manual" in text
-    return {"create_on": "manual" if manual else "", "refusal": "create_on_manual" if manual else "create_on_severity"}
+    return None
 
 
 def _rule(create_on: str) -> str:
@@ -171,7 +160,8 @@ async def recheck(
     """Re-read the premise of one open Mobilize decision *item*; act when the settings no longer refuse. The caller commits.
 
     Answers ``{"outcome": ...}``: ``not_mobilize``, ``no_premise``, ``still_refused``
-    (the card stays unchanged), ``not_connected``, ``not_opened`` (the create did
+    (the card stays unchanged), ``backoff`` (a failed creation waits for its retry,
+    #2888), ``not_connected``, ``not_opened`` (the create did
     not leave a managed ticket: a cap, an error; the card stays) or ``lifted``
     (``ticket`` named, the item cancelled with its note).
     """
@@ -197,6 +187,9 @@ async def recheck(
     sync = oc.parse_profile(row.profile).ticketing.sync
     if ctem_ticketing.creation_refusal(case, sync) is not None:
         return {"outcome": "still_refused", "create_on": str(getattr(sync, "create_on", "") or "")}
+    pending = ctem_ticketing.pending_creation(case)
+    if pending is not None and not ctem_ticketing.retry_due(pending, now):
+        return {"outcome": "backoff"}
     answer = await ctem_ticketing.sync_one(db, case, create=True, events=events, base_url=base_url, now=now)
     if not answer.get("connected"):
         return {"outcome": "not_connected"}
@@ -218,39 +211,74 @@ async def recheck(
     return {"outcome": "lifted", "ticket": ticket["key"]}
 
 
-async def open_mobilize_decisions(db: Any) -> list[Any]:
-    """The open Mobilize decisions (``needs_human``), oldest first, at most :data:`SWEEP_LIMIT`."""
+def open_mobilize_decisions_query() -> Any:
+    """The open Mobilize decisions (``needs_human``) carrying a premise, least recently checked first.
+
+    Never checked first, then by ``checked_at``, then oldest: a card the sweep
+    leaves (still refused) moves behind the others, so more than
+    :data:`SWEEP_LIMIT` open cards are all reached in turn.
+    """
     from sqlalchemy import or_
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
-    rows = await db.execute(
+    checked_at = WorkItem.payload[(PREMISE_KEY, "checked_at")].as_string()
+    return (
         select(WorkItem)
         .where(
             WorkItem.needs_human.is_(True),
             WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
             or_(*(WorkItem.correlation_key.startswith(p, autoescape=True) for p in MOBILIZE_PREFIXES)),
+            WorkItem.payload[(PREMISE_KEY, "refusal")].as_string().is_not(None),
         )
-        .order_by(WorkItem.created_at)
+        .order_by(checked_at.asc().nulls_first(), WorkItem.created_at)
         .limit(SWEEP_LIMIT)
     )
+
+
+async def open_mobilize_decisions(db: Any) -> list[Any]:
+    """The rows of :func:`open_mobilize_decisions_query`, at most :data:`SWEEP_LIMIT`."""
+    rows = await db.execute(open_mobilize_decisions_query())
     return list(rows.scalars())
 
 
-async def sweep(db: Any, *, base_url: str = "", now: datetime | None = None, events: Any = None) -> dict[str, int]:
-    """:func:`recheck` on every open Mobilize decision with a premise. The caller commits."""
-    counts = {"read": 0, "lifted": 0, "still_refused": 0, "errors": 0}
-    for item in await open_mobilize_decisions(db):
-        if filed_premise(item) is None:
+async def sweep(
+    db: Any,
+    *,
+    base_url: str = "",
+    now: datetime | None = None,
+    events: Any = None,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """:func:`recheck` on the open Mobilize decisions with a premise; commits after each one.
+
+    Stops before the next decision once ``time.monotonic()`` reaches *deadline*
+    (the pass budget), so a cancelled pass never rolls back a ticket the
+    ticketing system already created. A decision left open gets ``checked_at``
+    on its premise, which moves it behind the others in the next sweep.
+    """
+    counts = {"read": 0, "lifted": 0, "still_refused": 0, "errors": 0, "deferred": 0}
+    items = await open_mobilize_decisions(db)
+    for index, item in enumerate(items):
+        if deadline is not None and time.monotonic() >= deadline:
+            counts["deferred"] = len(items) - index
+            break
+        premise = filed_premise(item)
+        if premise is None:
             continue
         counts["read"] += 1
+        stamp = (now or datetime.now(UTC)).isoformat()
         try:
             async with db.begin_nested():
                 outcome = await recheck(db, item, base_url=base_url, now=now, events=events)
+                if outcome["outcome"] != "lifted":
+                    recorded = (item.payload or {}).get(PREMISE_KEY) or premise
+                    item.payload = {**(item.payload or {}), PREMISE_KEY: {**recorded, "checked_at": stamp}}
         except Exception:
             counts["errors"] += 1
             logger.warning("Mobilize decision %s: premise re-check failed", getattr(item, "id", None), exc_info=True)
-            continue
+            outcome = {"outcome": "error"}
+        await db.commit()
         if outcome["outcome"] in ("lifted", "still_refused"):
             counts[outcome["outcome"]] += 1
     return counts
@@ -264,6 +292,7 @@ __all__ = [
     "is_mobilize_key",
     "lifted_note",
     "open_mobilize_decisions",
+    "open_mobilize_decisions_query",
     "premise_of",
     "recheck",
     "sweep",
