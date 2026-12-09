@@ -512,6 +512,7 @@ async def _signal_names_by_case(
     from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
     from app.models.ctem_signal import CtemSignal
     from app.services.ctem_primary_assets import decision_assets
+    from app.services.ctem_signals import finding_ref_id
 
     rows = (
         await db.execute(
@@ -531,7 +532,9 @@ async def _signal_names_by_case(
     names_by_case: dict[str, list[str]] = {}
     verticals: dict[str, str] = {}
     for case_id, vertical, kind, ref, decision in rows:
-        names = [*((ref,) if kind == "asset" and ref else ()), *decision_assets(decision or {})]
+        # #4418: an OpenAEV finding id is never an asset name of the case.
+        own = (ref,) if kind == "asset" and ref and not finding_ref_id(ref) else ()
+        names = [*own, *decision_assets(decision or {})]
         names_by_case.setdefault(str(case_id), []).extend(names)
         verticals[str(case_id)] = str(vertical or "cyber")
     return names_by_case, verticals

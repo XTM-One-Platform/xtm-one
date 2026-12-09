@@ -109,7 +109,13 @@ def decision_assets(decision: Any) -> list[str]:
     # workstations) is a possible exposure in the record, never one of the case's assets. Read at
     # each view build, so the cases built before this change are cleaned with no backfill.
     names += [hop.get("asset") for hop in hops if proven_hop(hop)]
-    return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
+    from app.services.ctem_signals import finding_ref_id
+
+    # #4418: an OpenAEV finding id (``openaev finding <id>``) an older decision matched as an inventory
+    # row is never an asset of the case; read at each view build, so the stored decisions need no backfill.
+    return list(
+        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not finding_ref_id(n))
+    )
 
 
 def decision_unmatched_assets(decision: Any) -> list[str]:
