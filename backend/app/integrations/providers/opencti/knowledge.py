@@ -7123,6 +7123,15 @@ def register_knowledge(
             )
         return await list_opencti_labels(search=search or "", limit=limit)
 
+    # ── Bulk change as one OpenCTI background task (xtm-one #4531) ────
+    # Registered here, before the draft gate below, so the gate wraps it like
+    # the per-object writes it replaces.
+    from .background_tasks import register as _register_background_tasks
+
+    _background_task_tools = _register_background_tasks(
+        base_url, headers, executor, autonomous=autonomous, hitl_approval_fn=hitl_approval_fn
+    )
+
     # ── Draft-gate knowledge-mutation tools ────────────────────────────
     # When no opencti-draft-id header is present at turn start, wrap
     # mutation tool handlers so they block until the LLM explicitly
@@ -9113,6 +9122,7 @@ def register_knowledge(
             source="integration:opencti",
         ),
     ]
+    _tools += _background_task_tools
 
     # When no draft context is active, augment descriptions of
     # knowledge-mutation tools so the LLM knows they require a draft.

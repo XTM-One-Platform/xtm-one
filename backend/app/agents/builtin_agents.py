@@ -1133,6 +1133,7 @@ BUILTIN_AGENTS: list[dict] = [
             "add_opencti_marking",
             "add_opencti_to_container",
             "apply_opencti_draft",
+            "create_opencti_background_task",
             "create_opencti_container",
             "create_opencti_draft",
             "create_opencti_entity",
