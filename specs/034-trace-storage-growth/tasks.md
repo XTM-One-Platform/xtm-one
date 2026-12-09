@@ -120,9 +120,9 @@ Paths: backend code under `backend/app/`, backend tests flat in `backend/tests/`
 
 ### Tests for User Story 5
 
-- [ ] T034 [P] [US5] Run `backend/tests/test_migration_integrity.py` after adding the migration (T039) and confirm it checks single head, idempotent re-run and downgrade for it; add a case there if it does not pick new migrations up automatically
+- [X] T034 [P] [US5] Run `backend/tests/test_migration_integrity.py` after adding the migration (T039) and confirm it checks single head, idempotent re-run and downgrade for it; add a case there if it does not pick new migrations up automatically
 - [X] T035 [P] [US5] Failing tests in `backend/tests/test_settings_observability.py`: archive fields round-trip; enabling without object storage → `422`; prefix under `traces/` or without trailing `/` → `422`; retention bounds 1–3650; changes audited
-- [ ] T036 [P] [US5] Failing integration tests in `backend/tests/test_trace_archive.py` (Postgres + MinIO): an expired batch spanning two days writes two parts at `<prefix>YYYY/MM/DD/part-<hash>.jsonl.gz` with trace/span/score lines grouped per trace; offloaded payloads copied under `payloads/`; rows and `traces/` objects deleted only afterwards; a failed upload keeps rows and objects and stops the run; a retry rewrites the same key; archiving off behaves as today
+- [X] T036 [P] [US5] Failing integration tests in `backend/tests/test_trace_archive.py` (Postgres + MinIO): an expired batch spanning two days writes two parts at `<prefix>YYYY/MM/DD/part-<hash>.jsonl.gz` with trace/span/score lines grouped per trace; offloaded payloads copied under `payloads/`; rows and `traces/` objects deleted only afterwards; a failed upload keeps rows and objects and stops the run; a retry rewrites the same key; archiving off behaves as today
 - [X] T037 [P] [US5] Failing test in `backend/tests/test_trace_archive.py`: the retention sweep deletes day folders older than `trace_archive_retention_days` and keeps younger ones
 - [X] T038 [P] [US5] Failing test in `backend/tests/test_clickhouse_trace_retention.py`: the ClickHouse purge archives the window before `ALTER … DELETE` and skips the delete on archive failure
 
@@ -143,10 +143,10 @@ Paths: backend code under `backend/app/`, backend tests flat in `backend/tests/`
 
 ## Phase 8: Polish
 
-- [ ] T049 Run `cd backend && ruff check app/` and `cd frontend && yarn check`
-- [ ] T050 Run the full backend suite (`-n 4`, after checking no other session holds the host) and the trace E2E specs
+- [X] T049 Run `cd backend && ruff check app/` and `cd frontend && yarn check`
+- [X] T050 Run the full backend suite (`-n 4`, after checking no other session holds the host) and the trace E2E specs
 - [ ] T051 Walk quickstart.md §1–§5 on the dev stack
-- [ ] T052 Run `/code-review` on the diff and fix the real findings before the first push
+- [X] T052 Run `/code-review` on the diff and fix the real findings before the first push
 
 ---
 

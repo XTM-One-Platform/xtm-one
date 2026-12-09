@@ -686,7 +686,7 @@ export function ObservabilitySection() {
               {traceArchiveEnabled ? (
                 <>
                   <div
-                    className="flex items-start gap-2 rounded-sm border border-feedback-alert-primary/30 bg-feedback-alert-primary/10 p-3 content-compact text-feedback-warning-tertiary"
+                    className="flex items-start gap-2 rounded-sm border border-feedback-alert-primary/30 bg-warning-box p-3 content-compact text-default-primary"
                     data-testid="observability-trace-archive-note"
                   >
                     <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
@@ -1005,7 +1005,7 @@ function TraceStoreSizeBlock() {
         <p className="content-base font-medium">{t_i18n("Store size")}</p>
       </div>
       {isLoading ? (
-        <Spinner size="sm" tone="inherit" />
+        <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} />
       ) : isError || !size ? (
         <p className="content-compact text-default-secondary">{t_i18n("The trace store size could not be read.")}</p>
       ) : (
