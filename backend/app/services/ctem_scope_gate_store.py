@@ -2372,6 +2372,11 @@ RECHECK_NEW_BACKLOG_SECONDS = 30
 #: #4524: the budget of one drain pass on a backlog (``PASS_BUDGET_SECONDS`` otherwise): a pass decided ~50 rows
 #: in 20 s while 1,000-1,700 rows an hour came in. The other passes keep their own budget and run each cycle.
 RECHECK_NEW_BACKLOG_BUDGET_SECONDS = 60.0
+#: #4524 slice 4: the largest batch of a drain pass on a backlog. One batch of up to 500 rows spent the whole
+#: budget in its prefetch (54 s) and left the decision step its 5 s reserve: 184 rows prepared, 63 decided, the
+#: rest read again on the next pass; batches of 10 rows decided 201 in the same budget (ctem.one, 9f6682f).
+#: Small batches interleave reads and decisions, so the deadline cuts at most one batch of prepared rows.
+RECHECK_NEW_BACKLOG_BATCH = 50
 #: #4524: the ``new`` rows past the grace the last drain pass of this process counted (``None`` before a count).
 _new_backlog: int | None = None
 
@@ -2479,6 +2484,11 @@ async def recheck_new(
     )
 
 
+def backlog_batch(size: int) -> int:
+    """#4524 slice 4: *size*, capped at :data:`RECHECK_NEW_BACKLOG_BATCH` while the backlog is high."""
+    return min(size, RECHECK_NEW_BACKLOG_BATCH) if new_backlog_high() else size
+
+
 async def recheck_new_due() -> bool:
     """Take the :func:`drain_new` slot for this cadence window; True when this tick runs it (or Redis is unavailable)."""
     try:
@@ -2529,10 +2539,11 @@ async def drain_new(
     if progress is not None:
         size = _adaptive_batch(size, _previous_new_pass)
         _previous_new_pass = progress
-        progress.batch = size
         counted = await count_new_backlog(db, now=now, grace=grace)
         if counted is not None:
             _new_backlog = counted
+        size = backlog_batch(size)
+        progress.batch = size
         budget_seconds = new_recheck_budget(budget_seconds)
     started = clock()
     totals: dict[str, int] = {}

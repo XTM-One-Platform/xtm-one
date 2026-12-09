@@ -171,9 +171,9 @@ async def test_drain_new_counts_the_backlog_and_keeps_deciding_for_the_backlog_b
         progress=progress,
     )
     assert store.new_backlog_high()
-    # 20 s alone stopped after two batches; the backlog budget keeps deciding to 60 s.
-    assert len(batches) == 4
-    assert totals["to_validate"] == 400
+    # 20 s alone stopped after two batches; the backlog budget keeps deciding to 60 s, in backlog-sized batches.
+    assert batches == [store.RECHECK_NEW_BACKLOG_BATCH] * 4
+    assert totals["to_validate"] == 4 * store.RECHECK_NEW_BACKLOG_BATCH
 
 
 async def test_a_failed_count_keeps_the_last_one(monkeypatch: pytest.MonkeyPatch) -> None:
