@@ -91,6 +91,7 @@ const PLATFORM_EVENT_LABELS = {
   "ctem_signal.triaged": "CTEM signal triaged",
   "platform.default_model_route.changed": "Default model route changed",
   "timer.due": "Timer due",
+  "assignment.paused": "Assignment paused",
   "training_job.delivered": "Training job delivered",
   "training_job.due": "Training job due",
   "training_job.planned": "Training job planned",

@@ -16622,6 +16622,7 @@
   "Mailbox owner sent an email": "Mailbox owner sent an email",
   "New release deployed": "New release deployed",
   "Timer due": "Timer due",
+  "Assignment paused": "Assignment paused",
   "Partner answer arrived": "Partner answer arrived",
   "Partner ticket status changed": "Partner ticket status changed",
   "It leaves the queue: its owner agent does not run it again, and its completion still reaches the agents it impacts. Say what was done so the trail is complete. If the problem is gone but the agent should check, keep it open and use Ask the agent > It's solved.": "It leaves the queue: its owner agent does not run it again, and its completion still reaches the agents it impacts. Say what was done so the trail is complete. If the problem is gone but the agent should check, keep it open and use Ask the agent > It's solved.",
