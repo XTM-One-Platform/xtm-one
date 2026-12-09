@@ -19980,6 +19980,7 @@
   "Discarded": "破棄",
   "Watchlist": "ウォッチリスト",
   "New vulnerability on a running version": "稼働中のバージョンの新しい脆弱性",
+  "New vulnerability published": "新しい脆弱性の公開",
   "Relevant new threat or actor": "関連する新しい脅威またはアクター",
   "Code or dependency flaw before production": "本番前のコードまたは依存関係の欠陥",
   "Proven exploitable to a primary asset": "主要資産まで悪用可能と実証",
