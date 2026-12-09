@@ -55,6 +55,22 @@ async def test_a_stored_stack_is_decoded_once_until_it_is_written_again() -> Non
 
 
 @pytest.mark.asyncio
+async def test_a_refresh_writing_the_same_stack_keeps_it_decoded() -> None:
+    # ctem.one 45f4821: each 300 s refresh wrote a new marker for an unchanged stack, so the
+    # next read of every pod decoded it again, 2.1 to 2.8 s of the stack step.
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-same-value:1"
+    await source._store_stack(redis, key, [{"label": "Chrome"}])
+    marker = redis.data[f"{key}:gen"]
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]
+
+    await source._store_stack(redis, key, [{"label": "Chrome"}])
+    assert redis.data[f"{key}:gen"] == marker
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]
+    assert redis.value_reads[key] == 1
+
+
+@pytest.mark.asyncio
 async def test_a_value_without_a_marker_is_decoded_at_each_read() -> None:
     redis = _CountingRedis()
     key = "ctem:cases:matcher-stack:v2:test-no-marker:1"
