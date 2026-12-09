@@ -130,6 +130,19 @@ def test_the_loop_delegates_the_read_before_any_gate() -> None:
     assert '"Not readable" names the agent and the source checked' in line
     assert "never written while a fleet member holds a tool for that source" in line
     assert "An open `evidence_request` or gate that asks a person for such a fact is re-checked" in line
+    # The case note keeps the member, the source and the result (#4311).
+    assert "Note each read on the case: the member, the source and what it returned" in line
+
+
+def test_the_gate_card_names_the_reader_and_the_source_of_each_read() -> None:
+    """#4458: the card itself carries who read which source, not only the result."""
+    lines = _PERSONA.read_text().splitlines()
+    line = next(line for line in lines if line.startswith("- Fleet members read"))
+    assert "with their evidence in the card itself" in line
+    assert "for each read, the member that read it, the source (integration and record) and what it returned" in line
+    assert "never a result without its reader" in line
+    card = next(line for line in lines if line.startswith("- A gate card is self-contained"))
+    assert "the evidence (each read with the member that read it and its source)" in card
 
 
 def test_an_edr_device_without_management_record_is_a_management_gap() -> None:
