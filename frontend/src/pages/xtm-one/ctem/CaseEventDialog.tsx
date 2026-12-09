@@ -23,6 +23,7 @@ import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, ca
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
 import { evidenceRequestStep } from "./case-events";
+import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
 
 interface CaseEventDialogProps {
   /** The row shown; null closes the dialog. */
@@ -41,50 +42,6 @@ interface CaseEventDialogProps {
   backTo: string;
 }
 
-/** One entry of a note's References line, read for a person (UX round 1 on #4375, B2). */
-interface NoteReference {
-  /** The marker the prose carries (`[1]`), null on a line written before the markers. */
-  marker: string | null;
-  kind: "run" | "work_item" | "gate" | "tool" | "other";
-  /** The raw id or key: a tooltip or a link target, never visible text. */
-  id: string;
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const REFERENCES_LINE = /\n*^References:[ \t]*(.+?)\s*$/im;
-
-function referenceOf(entry: string): NoteReference | null {
-  const marked = /^\[(\d+)\]\s*(.*)$/.exec(entry.trim());
-  const marker = marked ? `[${marked[1]}]` : null;
-  const rest = (marked ? marked[2] : entry).trim().replace(/\.$/, "");
-  if (!rest) return null;
-  // A legacy entry may still read "via <tool>" or "the run <id>": "via" names a tool.
-  const named = /^(?:the\s+)?(decision item|work item|item|task|run|gate|key|tool|via)\s+(\S+)$/i.exec(rest);
-  const word = named?.[1].toLowerCase() === "via" ? "tool" : (named?.[1].toLowerCase() ?? "");
-  const id = named ? named[2] : rest;
-  if (word === "run" || word === "task") return { marker, kind: "run", id };
-  if (word.endsWith("item")) return { marker, kind: "work_item", id };
-  if (word === "gate" || /^ctem(\.[a-z0-9_]+)+$/i.test(id)) return { marker, kind: "gate", id };
-  if (word === "tool" || /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(id)) return { marker, kind: "tool", id };
-  if (/^[a-z][a-z0-9_-]*:\S+$/i.test(id)) return { marker, kind: "work_item", id };
-  return { marker, kind: "other", id };
-}
-
-/**
- * A note split into its prose and its trailing `References:` line (`ctem_case_audit.readable_note`):
- * the dialog draws the references as a section, by name, the raw ids kept for a tooltip (B2).
- */
-function splitNoteReferences(note: string): { prose: string; references: NoteReference[] } {
-  const match = REFERENCES_LINE.exec(note);
-  if (!match) return { prose: note, references: [] };
-  const references = match[1]
-    .split(/;\s*/)
-    .map(referenceOf)
-    .filter((r): r is NoteReference => r !== null);
-  if (references.length === 0) return { prose: note, references: [] };
-  return { prose: (note.slice(0, match.index) + note.slice(match.index + match[0].length)).trim(), references };
-}
-
 function NoteReferences({ references, backTo }: { references: NoteReference[]; backTo: string }) {
   const { t_i18n } = useFormatter();
   const label = (ref: NoteReference): string => {
@@ -92,14 +49,20 @@ function NoteReferences({ references, backTo }: { references: NoteReference[]; b
     if (ref.kind === "work_item") return t_i18n("Work item");
     if (ref.kind === "gate") return GATE_LABEL[ref.id] ? t_i18n(GATE_LABEL[ref.id]) : t_i18n("Gate");
     if (ref.kind === "tool") return toolDisplayName(ref.id, t_i18n);
-    return t_i18n("Reference");
+    if (ref.kind === "decision") return t_i18n("Decision");
+    if (ref.kind === "case") return t_i18n("Case");
+    // An entry the reader cannot classify is shown as written, never as a bare word (#4437).
+    return ref.id;
   };
   const href = (ref: NoteReference): string | null => {
     if (!UUID.test(ref.id)) return null;
     if (ref.kind === "run") return `/operations/executions/${ref.id}`;
-    if (ref.kind === "work_item") return `/tasks/work-items/${ref.id}`;
+    if (ref.kind === "work_item" || ref.kind === "decision") return `/tasks/work-items/${ref.id}`;
+    if (ref.kind === "case") return `/ctem/cases/${ref.id}`;
     return null;
   };
+  // An 8-character prefix is the only handle the entry carries: shown beside the label, never dropped (#4437).
+  const shortId = (ref: NoteReference): string | null => (ref.kind !== "other" && SHORT_ID.test(ref.id) ? ref.id : null);
   return (
     <section className="flex flex-col gap-1" aria-label={t_i18n("References")} data-testid="ctem-case-event-references">
       <h4 className="content-compact text-default-secondary">{t_i18n("References")}</h4>
@@ -114,8 +77,10 @@ function NoteReferences({ references, backTo }: { references: NoteReference[]; b
                   {label(ref)}
                 </RouterLink>
               ) : (
-                <span>{label(ref)}</span>
+                <span className="min-w-0 break-words">{label(ref)}</span>
               )}
+              {shortId(ref) && <span className="font-mono text-default-secondary">{shortId(ref)}</span>}
+              {ref.by && <span className="min-w-0 truncate text-default-secondary">{ref.by}</span>}
             </li>
           );
         })}
