@@ -2160,6 +2160,7 @@ async def _track_assignment_auth_failures(
                 ),
                 actor_user_id=None,
                 actor_label=_ENGINE_PAUSE_ACTOR_LABEL,
+                event_extra={"consecutive_failures": consecutive, "run_id": run_id},
             )
             logger.error(
                 "Assignment '%s' auto-disabled after %d consecutive run(s) "
@@ -2595,12 +2596,20 @@ async def _track_stale_reference_failure(
             and streak >= threshold
         ):
             details = _stale_pause_details(error, streak)
+            stale_refs = _stale_references_payload(error)
+            first_ref = stale_refs[0] if stale_refs else {}
             pause_assignment(
                 locked,
                 reason="stale_reference",
                 details=details,
                 actor_user_id=None,
                 actor_label=_ENGINE_PAUSE_ACTOR_LABEL,
+                event_extra={
+                    "provider": first_ref.get("provider"),
+                    "integration_id": first_ref.get("integration_id"),
+                    "consecutive_failures": streak,
+                    "run_id": str(run.id),
+                },
             )
             logger.error(
                 "Assignment '%s' auto-paused after %d consecutive scheduled "
