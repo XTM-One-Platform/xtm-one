@@ -1295,10 +1295,6 @@ async def _prepare_rows(
     await _prefetch_cves_bulk(
         db, rows, profiles=profiles, release=release, deadline=deadline, states=states, stats=stats
     )
-    # #4524: the threat software and fixed versions of every row in one access per reader, concurrently.
-    await _prefetch_rows_bulk(
-        db, rows, profiles=profiles, links=links, release=release, deadline=deadline, states=states, stats=stats
-    )
     for index, row in enumerate(rows):
         # #4409: the deadline is read before every row; only the first row is read whatever the clock
         # (#3044), so a pass always decides something.
@@ -1433,138 +1429,6 @@ async def _prefetch_cves_bulk(
         return 0
     finally:
         _add("bulk_elapsed", time.monotonic() - started)
-
-
-async def _prefetch_rows_bulk(
-    db: AsyncSession,
-    rows: list[CtemSignal],
-    *,
-    profiles: dict[uuid.UUID, Any] | None,
-    links: dict[uuid.UUID, Any] | None,
-    release: bool,
-    deadline: float | None,
-    states: tuple[str, ...],
-    stats: dict[str, float] | None = None,
-) -> int:
-    """#4524: the threat software and the CVE fixed versions of *rows*, read up front; never raises.
-
-    After the bulk CVE read, each row still read its threat software (#2523) and its fixed versions
-    (#2829) one by one, each with its own credential lookup and HTTP client (~0.14 s a row on a production
-    platform, the prefetch's whole cost). Here the keys of every row are gathered first: each threat id not
-    yet read, then the CVE list of each row :func:`_needs_fixes` names on the facts read so far. They are
-    read per reader with one credential lookup and one client, concurrently
-    (:func:`ctem_cve_software.reads_with_access`), within :data:`BULK_READ_SHARE` of the window left, and
-    each answer lands under the key :func:`_with_threat_software` and :func:`_with_cve_fixes` read (a
-    failure under its ``failed`` key, as :func:`_software_read` keeps it). The session is never used while
-    the reads are in flight (#1953): only the credential lookup touches it. A key not answered stays
-    unread: its row reads it one by one, as before. Answers the number of keys seeded.
-    """
-    from app.services import ctem_cve_software, ctem_threat_software
-
-    stats = {} if stats is None else stats
-    started = time.monotonic()
-
-    def _window() -> float | None:
-        if deadline is None:
-            return None
-        return time.monotonic() + max(0.0, deadline - time.monotonic()) * BULK_READ_SHARE
-
-    async def _read(wanted: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]]) -> dict[tuple[Any, ...], Any]:
-        found: dict[tuple[Any, ...], Any] = {}
-        with ctem_cve_software.read_deadline(_window()):
-            for reader, reads in wanted.items():
-                found.update(await ctem_cve_software.reads_with_access(db, reader, reads, release=release, stats=stats))
-        return found
-
-    try:
-        fallback = _session_hit(db, ("fallback_reader",))
-        prepared: list[tuple[CtemSignal, gate.SignalFacts, Any, Any, Any]] = []
-        threats: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]] = {}
-        for row in rows:
-            if row.state not in states:
-                continue
-            facts = facts_of(row)
-            if not isinstance(facts, gate.SignalFacts):
-                continue
-            org = row.organization_id
-            profile = (profiles or {}).get(org)
-            primary_assets = (links or {}).get(org)
-            if profile is None:
-                continue
-            reader = scenario_reader(row, fallback)
-            if reader is not None:
-                prepared.append((row, facts, profile, primary_assets, reader))
-
-        async def _unresolved(row: CtemSignal, facts: gate.SignalFacts, profile: Any, primary_assets: Any) -> bool:
-            # As _with_threat_software: a threat is read only for a row its CVE software leaves unresolved.
-            read = await _with_cve_software(db, row, facts, profile, primary_assets, remote=False)
-            return not (await resolve_off_loop(profile, read, primary_assets)).resolved
-
-        with_threat = [entry for entry in prepared if threat_opencti_id(entry[1])]
-        # The resolves run in threads, all at once (memoized: the per-row step below reuses them).
-        open_rows = await asyncio.gather(*(_unresolved(r, f, p, a) for r, f, p, a, _ in with_threat))
-        for (_row, facts, _profile, _assets, reader), unresolved in zip(with_threat, open_rows, strict=True):
-            threat_id = threat_opencti_id(facts)
-            key = ("threat_software", reader, threat_id)
-            if unresolved and _software_hit(db, key) is None:
-                threats.setdefault(reader, {})[key] = partial(_threat_read, ctem_threat_software, threat_id)
-        seeded = 0
-        if threats:
-            for key, answer in (await _read(threats)).items():
-                found = (tuple(answer), gate.LOOKUP_READ) if answer is not None else None
-                seeded += _seed_read(db, key, found, ((), ctem_cve_software.LOOKUP_FAILED))
-        fixes: dict[Any, dict[tuple[Any, ...], ctem_cve_software.Read]] = {}
-
-        async def _fix_cves(row: CtemSignal, facts: gate.SignalFacts, profile: Any, primary_assets: Any) -> list[str]:
-            # As _with_cve_fixes: on the facts the row's CVE and threat reads give.
-            read = await _with_cve_software(db, row, facts, profile, primary_assets, remote=False)
-            read = await _with_threat_software(db, row, read, profile, primary_assets, remote=False)
-            return await _needs_fixes(profile, read, primary_assets)
-
-        versioned = [
-            entry
-            for entry in prepared
-            if entry[1].trigger_path in gate.VERSION_PATHS and not gate.evidence_branch_fixes(entry[1].evidence)
-        ]
-        if versioned and (deadline is None or time.monotonic() < deadline):
-            wanted = await asyncio.gather(*(_fix_cves(r, f, p, a) for r, f, p, a, _ in versioned))
-            for (_row, _facts, _profile, _assets, reader), cves in zip(versioned, wanted, strict=True):
-                fix_key = ("cve_fixes", reader, tuple(cves))
-                if cves and _software_hit(db, fix_key) is None:
-                    fixes.setdefault(reader, {})[fix_key] = partial(_fixes_read, ctem_cve_software, list(cves))
-        if fixes:
-            failed = (((), ctem_cve_software.FIX_SOURCE_NONE), ctem_cve_software.LOOKUP_FAILED)
-            for key, answer in (await _read(fixes)).items():
-                found = (answer, gate.LOOKUP_READ) if answer is not None else None
-                seeded += _seed_read(db, key, found, failed)
-        stats["row_keys_seeded"] = round(stats.get("row_keys_seeded", 0.0) + seeded, 3)
-        return seeded
-    except ReadDeadlinePassedError:
-        return 0
-    except Exception:
-        logger.warning("CTEM scope gate: bulk threat and fix prefetch not taken", exc_info=True)
-        return 0
-    finally:
-        stats["row_elapsed"] = round(stats.get("row_elapsed", 0.0) + time.monotonic() - started, 3)
-
-
-def _threat_read(module: Any, threat_id: str, client: Any, base_url: str, headers: dict[str, str]) -> Any:
-    """#4524: one threat's software read on a shared client (:func:`_prefetch_rows_bulk`)."""
-    return module.read_threat_software(client, base_url, headers, threat_id)
-
-
-def _fixes_read(module: Any, cves: list[str], client: Any, base_url: str, headers: dict[str, str]) -> Any:
-    """#4524: one CVE list's fixed versions read on a shared client (:func:`_prefetch_rows_bulk`)."""
-    return module.read_cve_fixes(client, base_url, headers, cves[: module.MAX_CVES])
-
-
-def _seed_read(db: AsyncSession, key: tuple[Any, ...], found: Any, failed: Any) -> int:
-    """#4524: *found* under *key* (an answered read), else *failed* under its ``failed`` key; 1 when seeded."""
-    if found is not None:
-        _session_put(db, key, found)
-        return 1
-    _session_put(db, ("failed", *key), failed)
-    return 0
 
 
 def dismissed(row: CtemSignal) -> bool:
@@ -2397,11 +2261,6 @@ async def count_new_backlog(
     except Exception:
         logger.debug("CTEM new-signal backlog not counted", exc_info=True)
         return None
-
-
-def new_backlog_count() -> int | None:
-    """#4524: the ``new`` rows past the grace the last drain pass counted, capped at the threshold + 1."""
-    return _new_backlog
 
 
 def new_backlog_high() -> bool:
