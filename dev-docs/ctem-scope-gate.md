@@ -292,6 +292,17 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    pass of the process (`_adaptive_batch`): one that left rows undecided makes
    the next select twice what it decided, at least `DECIDE_CHECKPOINT_ROWS`, the
    whole batch again once a pass decides all it selected.
+   #4409 third reopen: the decision step still took ~10 s a row with a warm
+   cache, because the resolve memo was keyed on the whole facts and the
+   decision's facts carry the scores and lookup notes read after the
+   prefetch's resolve: every decision ran a cold resolve. The memo is now keyed
+   on `resolve_facts(facts)`, the facts with the fields `gate.resolve` never
+   reads reset (`_RESOLVE_IGNORED_FACTS`), and the prefetch starts the resolve
+   of the facts it read (a fixed version included) inside its own bound. The
+   outcome's `phases` also carry `rows_prepared` (the rows the decision step
+   got) and the slowest row's seconds, `slowest_row` and
+   `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
+   `decide`, `inventory`).
    `recheck_lookup_failed` decides its rows
    `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
    starting none past the deadline less the reserve: a decided row leaves the
