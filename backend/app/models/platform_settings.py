@@ -452,6 +452,10 @@ class PlatformSettings(Base):
     trace_archive_retention_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=365, server_default="365"
     )
+    # Prefixes archived under before a change: still swept until they age out.
+    trace_archive_previous_prefixes: Mapped[list] = mapped_column(
+        JSON, nullable=False, default=list, server_default=text("'[]'::json")
+    )
     # Days an audit log entry is kept before the hourly purge deletes it
     # (services/audit_retention.py).
     audit_log_retention_days: Mapped[int] = mapped_column(

@@ -202,7 +202,7 @@ async def test_spans_stored_before_the_change_are_not_rebuilt(stored):
     assert await pc.rebuild_input({}, {"s1": stored}, "s1") is None
 
 
-def test_is_chained():
+def test_is_format2():
     assert pc.is_format2({"format": 2})
     assert not pc.is_format2({"prior_message_count": 2})
     assert not pc.is_format2(None)

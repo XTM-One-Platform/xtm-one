@@ -51,6 +51,7 @@ import {
   formatDuration,
   resolveProviderFromMetadata,
 } from "@/lib/trace-utils";
+import { payloadSizeBytes } from "@/components/traces/payload-size";
 import { TRACE_PROMPT_COLLAPSE_THRESHOLD } from "@/lib/constants";
 import { formatFailureCause } from "@/lib/failure-causes";
 import { cn, exactCompactCost, exactMetricValue, formatCompactCost, formatCompactNumber, pluralize } from "@/lib/utils";
@@ -642,7 +643,14 @@ function derivePayloadState(
     // That preview is a truncated serialisation of the payload (escapes and
     // all), not text the model received, so it is rendered as raw.
     renderableIsSerializedPreview: Boolean(envelope && !loaded),
-    size: formatBytes(meta?.size_bytes ?? envelope?.size_bytes ?? query.data?.size_bytes),
+    size: formatBytes(
+      payloadSizeBytes({
+        loaded,
+        metaSize: meta?.size_bytes,
+        envelopeSize: envelope?.size_bytes,
+        loadedSize: query.data?.size_bytes,
+      }),
+    ),
     showLoadAction,
     // Whether `PayloadNotice` renders anything at all — one flag per branch it
     // takes, so a caller that has to reserve layout for the notice asks here

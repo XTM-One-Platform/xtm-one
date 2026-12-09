@@ -5455,7 +5455,7 @@ class ObservabilityConfigUpdate(BaseModel):
         # bucket policies tell the two apart by prefix.
         if value is None:
             return None
-        if not value.endswith("/") or value.startswith("/") or value.startswith("traces/") or value == "/":
+        if not value.endswith("/") or value.startswith("/") or value.startswith("traces/"):
             raise ValueError("The archive prefix ends with '/', does not start with '/', and is not under traces/.")
         return value
 
@@ -6674,6 +6674,10 @@ async def update_observability_config(
     ps.trace_retention_days = body.trace_retention_days
     ps.trace_store_payloads = body.trace_store_payloads
     audit_details: dict = {}
+    if body.trace_archive_prefix is not None and body.trace_archive_prefix != ps.trace_archive_prefix:
+        # What the old prefix holds still has to age out (autonomous sweep).
+        kept = [p for p in ps.trace_archive_previous_prefixes or [] if p != body.trace_archive_prefix]
+        ps.trace_archive_previous_prefixes = [*kept, ps.trace_archive_prefix]
     for field in ("trace_archive_enabled", "trace_archive_prefix", "trace_archive_retention_days"):
         value = getattr(body, field)
         if value is not None and value != getattr(ps, field, None):

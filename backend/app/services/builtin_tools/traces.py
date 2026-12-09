@@ -2174,7 +2174,17 @@ async def _payload_page(
                     "read right now. Retry, or report that object storage is unreachable."
                 )
             if rebuild:
-                value = await rebuild(value)
+                try:
+                    value = await rebuild(value)
+                except Exception as exc:
+                    # The stored value is only the delta: never page it as the prompt.
+                    logger.warning(
+                        "get_trace_payload could not rebuild the prompt of trace %s span %s: %s",
+                        trace_id,
+                        span_id,
+                        format_exception_message(exc),
+                    )
+                    return "Error: the full prompt of this model call could not be rebuilt right now. Retry."
             text = _serialize_payload(value, include_reasoning=include_reasoning)
             if cache_key and text is not None:
                 _store_render(cache_key, text)
@@ -2741,18 +2751,14 @@ def build_trace_tools(
                     async def _rebuild(resolved: Any) -> Any:
                         # A model call stores only what changed since the previous
                         # call (format 2): the agent reads the prompt it received.
-                        try:
-                            _, rebuilt = await rebuild_stored_span(
-                                resolved,
-                                trace.input,
-                                str(parsed_span_id),
-                                lambda: trace_store.get_generation_inputs(
-                                    _db, user=viewer, user_group_ids=group_ids, trace_id=parsed_trace_id
-                                ),
-                            )
-                        except Exception as exc:
-                            logger.warning("get_trace_payload: prompt not rebuilt: %s", format_exception_message(exc))
-                            return resolved
+                        _, rebuilt = await rebuild_stored_span(
+                            resolved,
+                            trace.input,
+                            str(parsed_span_id),
+                            lambda: trace_store.get_generation_inputs(
+                                _db, user=viewer, user_group_ids=group_ids, trace_id=parsed_trace_id
+                            ),
+                        )
                         return resolved if rebuilt is None else rebuilt
 
                     rebuild = _rebuild

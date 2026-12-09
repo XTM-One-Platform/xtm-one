@@ -1,6 +1,6 @@
 """platform_settings: opt-in trace archiving at the end of retention (#1535)
 
-Three columns with constant defaults: a metadata-only change, no rewrite.
+Four columns with constant defaults: a metadata-only change, no rewrite.
 
 Revision ID: t1535archive01
 Revises: x3286launch01
@@ -24,6 +24,7 @@ _COLUMNS: tuple[tuple[str, str], ...] = (
     ("trace_archive_enabled", "BOOLEAN NOT NULL DEFAULT false"),
     ("trace_archive_prefix", "VARCHAR(255) NOT NULL DEFAULT 'trace-archive/'"),
     ("trace_archive_retention_days", "INTEGER NOT NULL DEFAULT 365"),
+    ("trace_archive_previous_prefixes", "JSON NOT NULL DEFAULT '[]'::json"),
 )
 
 

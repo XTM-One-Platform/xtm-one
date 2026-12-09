@@ -399,6 +399,7 @@ def _archive_ps(**overrides):
         "trace_archive_enabled": False,
         "trace_archive_prefix": "trace-archive/",
         "trace_archive_retention_days": 365,
+        "trace_archive_previous_prefixes": [],
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -513,3 +514,15 @@ def test_archive_retention_is_bounded(bad_days):
             trace_store_payloads=True,
             trace_archive_retention_days=bad_days,
         )
+
+
+@pytest.mark.asyncio
+async def test_a_changed_archive_prefix_keeps_the_old_one_for_the_sweep(monkeypatch):
+    # What the old prefix holds still has to age out: the sweep keeps visiting it.
+    ps = _archive_ps(trace_archive_previous_prefixes=["first/"], trace_archive_prefix="second/")
+
+    await _save_archive(monkeypatch, ps, trace_archive_prefix="third/")
+    await _save_archive(monkeypatch, ps, trace_archive_prefix="first/")
+
+    assert ps.trace_archive_prefix == "first/"
+    assert ps.trace_archive_previous_prefixes == ["second/", "third/"]

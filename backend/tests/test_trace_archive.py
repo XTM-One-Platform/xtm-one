@@ -69,8 +69,7 @@ def test_part_key_is_deterministic_per_batch():
 
 
 async def test_a_batch_over_two_days_writes_one_part_per_day_with_its_payloads(store):
-    first = _trace(date(2026, 1, 1), input={"__xtm_offload__": 1, "object_name": "traces/x/in.json"})
-    first.trace["id"] = "x"
+    first = _trace(date(2026, 1, 1), id="x", input={"__xtm_offload__": 1, "object_name": "traces/x/in.json"})
     first.spans.append({"id": "s1", "trace_id": "x", "output": {"a": 1}})
     first.scores.append({"id": "c1", "trace_id": "x", "value": 1.0})
     second = _trace(date(2026, 1, 2))

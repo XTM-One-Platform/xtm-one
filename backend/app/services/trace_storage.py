@@ -334,6 +334,16 @@ async def _archive_rows(db: AsyncSession, trace_ids: list) -> list[ArchivedTrace
     return list(traces.values())
 
 
+async def _archive_batch_ids(db: AsyncSession, trace_ids: list, archive: ArchiveConfig) -> None:
+    """Archive the traces a page at a time; raises on failure."""
+    for start in range(0, len(trace_ids), _ARCHIVE_PAGE_SIZE):
+        rows = await _archive_rows(db, trace_ids[start : start + _ARCHIVE_PAGE_SIZE])
+        # Rows are plain dicts: end the read before the uploads, which can take
+        # minutes and would otherwise hold back vacuum of the rows being freed.
+        await db.rollback()
+        await archive_batch(rows, archive)
+
+
 async def purge_expired_traces(
     db: AsyncSession, retention_days: int, archive: ArchiveConfig | None = None
 ) -> int:
@@ -406,9 +416,7 @@ async def purge_expired_traces(
                 # Before the DELETE, and raising: a batch whose archive failed
                 # keeps its rows and objects for the next cycle (FR-013). Under
                 # ClickHouse the archive is written by that purge instead.
-                for start in range(0, len(batch_ids), _ARCHIVE_PAGE_SIZE):
-                    chunk = batch_ids[start : start + _ARCHIVE_PAGE_SIZE]
-                    await archive_batch(await _archive_rows(db, chunk), archive)
+                await _archive_batch_ids(db, batch_ids, archive)
 
             result = await db.execute(
                 text("DELETE FROM llm_traces WHERE id = ANY(:ids)"),

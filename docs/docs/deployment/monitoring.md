@@ -179,7 +179,7 @@ Deleting rows does not shrink PostgreSQL's files: the space is reused for new tr
 
 ### Archiving expired traces
 
-Off by default. `Settings → Observability → Configure → Archive expired traces` copies each expired trace to object storage before the purge deletes it; it needs the S3 settings. Archived traces hold prompts and answers, so personal data stays in the archive for the **archive retention** (365 days by default, 1 to 3650), counted from when the trace leaves the live store. The archive is still swept on that schedule after archiving is turned off. Erasure requests must cover the archive too.
+Off by default. `Settings → Observability → Configure → Archive expired traces` copies each expired trace to object storage before the purge deletes it; it needs the S3 settings. Archived traces hold prompts and answers, so personal data stays in the archive for the **archive retention** (365 days by default, 1 to 3650), counted from when the trace leaves the live store. The archive is still swept on that schedule after archiving is turned off, and so is a prefix it was written under before a prefix change. Erasure requests must cover the archive too.
 
 Each purge batch writes one gzip JSON Lines file per UTC day, `<archive prefix>YYYY/MM/DD/part-<hash>.jsonl.gz`, one line per trace, span and score (`kind` says which), every column as stored. Offloaded payloads are copied beside it under `payloads/<trace_id>/`. A trace is deleted only once its archive is written: if a write fails, nothing in the batch is deleted and the next cycle retries. Read it without the platform:
 

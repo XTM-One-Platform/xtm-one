@@ -2886,7 +2886,9 @@ def _start_child_observation(
     ``end_generation`` consume.  Callers supply only what actually differs:
     the observation kind, its name, and its already-built input / metadata.
 
-    *input_payload* is what the durable local span stores verbatim; the copy
+    *input_payload* is what the durable local span stores, unless a
+    ``local_input`` in *local_kwargs* replaces it (a generation's format-2
+    delta, ``prompt_chain``); the copy
     handed to the Langfuse SDK is sanitized, and additionally bounded when
     *bound_export* is set (payloads that can carry whole tool arguments).
 

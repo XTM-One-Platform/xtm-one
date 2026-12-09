@@ -553,9 +553,10 @@ class FileStorageService:
         ``traces/<trace_id>/`` prefix. ``recursive=False`` lists one level: the
         objects directly under ``prefix`` and each sub-prefix once, ending in
         ``/``, so a caller can find the groups without listing every object in
-        them. Returns an empty list on a storage
-        error rather than raising: callers use this for best-effort cleanup,
-        where an unreachable bucket must not abort the deletion it accompanies.
+        them. Returns an empty list on a storage error rather than raising,
+        unless ``strict``, which propagates it: callers use this for best-effort
+        cleanup, where an unreachable bucket must not abort the deletion it
+        accompanies.
         """
         if not prefix:
             return []

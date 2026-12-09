@@ -35,6 +35,7 @@ Map sha256 → `{"kind": "system_prompt" | "tool_list", "value": ...}`. Written 
 | `trace_archive_enabled` | bool | `false` | turning it on is refused unless object storage is configured (FR-015) |
 | `trace_archive_prefix` | str | `trace-archive/` | non-empty, ends with `/`, not under `traces/` |
 | `trace_archive_retention_days` | int | `365` | 1–3650; counted from when a trace leaves the live store |
+| `trace_archive_previous_prefixes` | list of str | `[]` | Set on a prefix change; each is still swept until it ages out |
 
 ## Store size report (computed, not stored)
 
