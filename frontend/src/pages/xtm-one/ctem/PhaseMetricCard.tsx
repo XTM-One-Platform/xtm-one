@@ -116,10 +116,23 @@ export function PhaseMetricCard({
         ) : (
           <>
             <ul className="flex flex-col gap-2.5">
-              {rows.map((row) => (
-                <Row key={row.label} row={row} />
-              ))}
+              {rows
+                .filter((row) => row.value != null)
+                .map((row) => (
+                  <Row key={row.label} row={row} />
+                ))}
             </ul>
+            {/* The figures the stage did not compute yet: one muted line, never a column of dashes. */}
+            {rows.some((row) => row.value == null) && (
+              <p className="content-caption text-default-secondary" data-testid="ctem-phase-metric-unread">
+                {t_i18n("Not read yet: {labels}", {
+                  labels: rows
+                    .filter((row) => row.value == null)
+                    .map((row) => t_i18n(row.label))
+                    .join(", "),
+                })}
+              </p>
+            )}
             <div className="mt-auto flex flex-col gap-1.5 content-compact">
               {action?.kind === "connect" && (
                 <button type="button" className={cn(LINK, "text-left")} onClick={() => onConnect(action.product)} data-testid="ctem-phase-metric-action">

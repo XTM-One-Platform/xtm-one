@@ -23857,5 +23857,7 @@
   "Automation playbooks": "Automation playbooks",
   "Retest the validations that failed or passed in part": "Retest the validations that failed or passed in part",
   "Loop speed and SLA": "Loop speed and SLA",
-  "How fast cases move from a signal to a proven fix": "How fast cases move from a signal to a proven fix"
+  "How fast cases move from a signal to a proven fix": "How fast cases move from a signal to a proven fix",
+  "Scope breadth": "Scope breadth",
+  "Not read yet: {labels}": "Not read yet: {labels}"
 }

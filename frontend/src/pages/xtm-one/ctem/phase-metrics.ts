@@ -37,6 +37,7 @@ export const ORGANIZATION_SETUP_HREF = "/settings/organization?setup=1";
 const PHASE_METRIC_TEXT = [
   "Attack surface in scope",
   "How much of the attack surface the loop can test",
+  "Scope breadth",
   "Attack surface coverage",
   "Endpoints in scope",
   "Asset groups",
@@ -113,7 +114,7 @@ export const PHASE_METRICS: Record<CtemStageKey, [PhaseMetricSpec, PhaseMetricSp
       title: "Attack surface in scope",
       question: "How much of the attack surface the loop can test",
       product: "openaev",
-      facts: ["Attack surface coverage", "Endpoints in scope", "Asset groups", "Attack domains covered", "Security platforms"],
+      facts: ["Scope breadth", "Attack surface coverage", "Endpoints in scope", "Asset groups", "Attack domains covered", "Security platforms"],
     },
     {
       id: "context",
