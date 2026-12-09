@@ -8,8 +8,8 @@ answers, from an index built once. No DB, no network: pure functions.
 
 from __future__ import annotations
 
-import time
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, SupportsIndex
 
 import pytest
 
@@ -58,6 +58,21 @@ def test_a_cpe_match_wins_over_an_earlier_name_entry() -> None:
     assert collector.StackMatcher(stack)(node) == collector._stack_matches(node, stack) == stack[1]["label"]
 
 
+class _CountingStack(list[dict[str, Any]]):
+    """A stack that counts its whole walks and its reads by index: the work a build does on it."""
+
+    walks = 0
+    reads = 0
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        self.walks += 1
+        return super().__iter__()
+
+    def __getitem__(self, index: SupportsIndex | slice) -> Any:
+        self.reads += 1
+        return super().__getitem__(index)
+
+
 def _production_stack(size: int = 8021) -> list[dict[str, Any]]:
     software = [
         {"vendor": f"vendor{i % 400}", "product": f"product {i}", "cpe": "", "versions": [f"{i % 7}.0"]}
@@ -66,8 +81,14 @@ def _production_stack(size: int = 8021) -> list[dict[str, Any]]:
     return sw.matcher_entries(software)
 
 
-def test_the_issue_build_of_a_production_sized_organization_takes_under_a_second() -> None:
-    stack = _production_stack()
+def test_the_issue_build_of_a_production_sized_organization_walks_the_stack_twice_not_per_node() -> None:
+    """The stack is walked a constant number of times, never once per node (#4152, #4434).
+
+    The bound is the work done, not the wall clock: a 1.0 s bound failed at 1.09 s on a loaded
+    CI runner with no code change. A scan per node (``_stack_matches``) walks the stack once per
+    Software and remediating Software, about 6,000 walks here; the indexed build walks it twice.
+    """
+    stack = _CountingStack(_production_stack())
     software = [
         {"id": f"sw{i}", "name": f"product {i * 97}", "vendor": f"vendor{(i * 97) % 400}", "version": f"{i % 7}.0"}
         for i in range(45)
@@ -80,9 +101,11 @@ def test_the_issue_build_of_a_production_sized_organization_takes_under_a_second
         }
         for i in range(3000)
     ]
-    started = time.perf_counter()
     issues = source.opencti_issues(software, stack, relations, [], fixes)
-    elapsed = time.perf_counter() - started
     assert len(issues) == 1382
     assert any(i.fixed_version for i in issues)
-    assert elapsed < 1.0, f"opencti_issues took {elapsed:.2f} s at 8,021 software"
+    # Two walks: the label map and the matcher's index, each built once for the build.
+    assert stack.walks <= 2, f"the stack was walked {stack.walks} times for {len(software) + len(fixes)} nodes"
+    # A match reads only the entries sharing the node's CPE or name: one here, product names being
+    # unique; a remediating Software is matched at most twice (as named, then without its version).
+    assert stack.reads <= len(software) + 2 * len(fixes), f"{stack.reads} stack entries read by index"
