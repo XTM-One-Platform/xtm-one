@@ -1870,7 +1870,7 @@
         "organizations.updateOrganization"
       ],
       "fields": [
-        "countryId",
+        "countryIds",
         "description",
         "domain",
         "employeeCount",
@@ -1883,7 +1883,7 @@
         "sectorId"
       ],
       "conditional": [
-        "countryId",
+        "countryIds",
         "description",
         "domain",
         "employeeCount",
@@ -1971,17 +1971,21 @@
         "riskScenarios.updateRiskScenario"
       ],
       "fields": [
+        "decryptionHorizonYears",
         "description",
         "id",
         "name",
         "ownerId",
-        "primaryAssetIds"
+        "primaryAssetIds",
+        "sensitivityLifetimeYears"
       ],
       "conditional": [
+        "decryptionHorizonYears",
         "description",
         "name",
         "ownerId",
-        "primaryAssetIds"
+        "primaryAssetIds",
+        "sensitivityLifetimeYears"
       ],
       "closed": true
     }

@@ -3,8 +3,9 @@ name: Trainer CI
 # Test gate for the fine-tuning trainer (apps/trainer, #3428): the event
 # protocol, the configuration bounds, the row checks and the metric naming the
 # platform and the runner rely on. They need no GPU and no torch. The image is
-# built and pushed by apps/trainer/scripts/release-build.sh from the release
-# workflow; the image itself is not built here (several GB of CUDA layers).
+# built and pushed by the release workflow when apps/trainer changed
+# (dev-docs/training.md); the image itself is not built here (several GB of
+# CUDA layers).
 
 on:
   workflow_dispatch:

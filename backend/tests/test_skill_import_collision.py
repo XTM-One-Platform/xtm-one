@@ -154,7 +154,8 @@ async def test_import_package_handles_duplicate_name_matches_without_multiple_re
     monkeypatch.setattr(agent_skills_mod, "_merge_manifest_resource", lambda resources, *, manifest: resources)
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_resources", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_package_origins", AsyncMock())
-    monkeypatch.setattr(agent_skills_mod, "_replace_skill_versions", AsyncMock())
+    monkeypatch.setattr(agent_skills_mod, "_insert_package_versions", MagicMock())
+    monkeypatch.setattr(agent_skills_mod, "version_skill_if_changed", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "log_audit", AsyncMock())
 
     response = _response_stub()
@@ -270,7 +271,8 @@ async def test_as_new_with_blank_new_name_falls_back_to_auto_suffix(monkeypatch)
     )
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_resources", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_package_origins", AsyncMock())
-    monkeypatch.setattr(agent_skills_mod, "_replace_skill_versions", AsyncMock())
+    monkeypatch.setattr(agent_skills_mod, "_insert_package_versions", MagicMock())
+    monkeypatch.setattr(agent_skills_mod, "version_skill_if_changed", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "log_audit", AsyncMock())
 
     created_names: list[str] = []
@@ -401,7 +403,8 @@ async def test_as_new_rename_rewrites_frontmatter_in_content_and_head_version(mo
     )
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_resources", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "_replace_skill_package_origins", AsyncMock())
-    monkeypatch.setattr(agent_skills_mod, "_replace_skill_versions", AsyncMock())
+    monkeypatch.setattr(agent_skills_mod, "_insert_package_versions", MagicMock())
+    monkeypatch.setattr(agent_skills_mod, "version_skill_if_changed", AsyncMock())
     monkeypatch.setattr(agent_skills_mod, "log_audit", AsyncMock())
 
     created_contents: list[str] = []

@@ -7,6 +7,7 @@
  * (`?c_quick=mine,overdue`). Pure: the page draws the chips and translates the labels.
  */
 import { CTEM_CASE_STATES, isOpenCaseState, type CtemCaseState, type CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import type { DataTableSort } from "@/lib/data-table-state";
 import { caseDueFlags } from "./cases-due";
 
 /** The scopes a chip sets; a link may also name one status (`?state=remediating`). */
@@ -20,6 +21,14 @@ export type CaseToggle = (typeof CASE_TOGGLES)[number];
 
 /** The page's DataTable key prefix (`urlKey`): saved views keep every `c_` key. */
 export const CASES_TABLE_URL_KEY = "c_";
+
+/**
+ * The list's default sort (#4192): Last change (`updated_at ?? state_since`), newest first, so the
+ * cases that just moved lead. Priority stays one click away. The table writes no `c_sort` while the
+ * sort equals this default, so a saved view or a link made under the former Priority default
+ * carries no sort and opens on this one; an explicit choice in the URL is kept.
+ */
+export const CASES_DEFAULT_SORT = { key: "last_change", direction: "desc" } as const satisfies DataTableSort;
 
 /**
  * The URL key of the toggles (#3319). Under the table's prefix so a saved view keeps it, but
@@ -97,24 +106,34 @@ function inCaseScope(scope: CaseScope, c: Pick<CtemCaseSummary, "state">): boole
   return c.state === scope;
 }
 
-type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at">;
+type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at" | "sla_provisional">;
 
 /** True when an open case waits on nobody: the sweep found no gate and no reminder, and nothing moved it since (#1736). */
 export function isStalledCase(c: Pick<CtemCaseSummary, "state" | "stalled_since">): boolean {
   return Boolean(c.stalled_since) && isOpenCaseState(c.state);
 }
 
-/** Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), nobody (stalled), else none. */
-export function caseWaitFacet(c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on">): ("person" | "nobody")[] {
-  if (c.state === "waiting_decision" && c.waiting_on) return ["person"];
-  return isStalledCase(c) ? ["nobody"] : [];
+/**
+ * Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), time (an armed
+ * loop reminder, #4309), nobody (stalled), else none. A case with a gate and a reminder is in both; an armed
+ * reminder is never "nobody".
+ */
+export function caseWaitFacet(
+  c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on" | "next_check">,
+): ("person" | "time" | "nobody")[] {
+  const facets: ("person" | "time" | "nobody")[] = [];
+  if (c.state === "waiting_decision" && c.waiting_on) facets.push("person");
+  if (c.next_check?.due_at && isOpenCaseState(c.state)) facets.push("time");
+  if (facets.length === 0 && isStalledCase(c)) facets.push("nobody");
+  return facets;
 }
 
 /** True when the case passes the toggle; `me` is the caller's user id. */
 function passesCaseToggle(toggle: CaseToggle, c: ToggleCase, now: number, me: string | null): boolean {
   if (toggle === "mine") return me !== null && c.owner_user_id === me;
   if (toggle === "unassigned") return !c.owner_user_id;
-  if (toggle === "overdue") return Boolean(c.sla_breached_at && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
+  // An unproven case's SLA is indicative (#4312): a breach recorded before the verdict never counts.
+  if (toggle === "overdue") return Boolean(c.sla_breached_at && !c.sla_provisional && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
   return c.priority === "critical" || c.priority === "high";
 }
 
@@ -133,7 +152,7 @@ export function applyCaseQuickFilters<T extends ToggleCase>(
  * The count a chip shows: a scope chip counts its scope under the active toggles,
  * a toggle chip counts what the list would hold with it added. So each count is
  * what one click on the chip shows. A demo copy (#3475) is in no count, even when the
- * "Show demo cases" filter lists it (UX round 1 B2 on #3477).
+ * hidden route `?c_demo=1` lists it (UX round 1 B2 on #3477, #3549).
  */
 export function caseQuickFilterCount<T extends ToggleCase & { demo?: boolean }>(
   chip: CaseScopeChip | CaseToggle,

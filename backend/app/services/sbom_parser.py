@@ -169,6 +169,10 @@ def _cyclonedx_dependencies(doc: Mapping[str, Any]) -> dict[str, tuple[str, ...]
     return out
 
 
+#: The CycloneDX 1.6 component type of an algorithm, key, certificate or protocol (a CBOM).
+CRYPTOGRAPHIC_ASSET = "cryptographic-asset"
+
+
 def _cyclonedx(doc: Mapping[str, Any]) -> list[Component]:
     out: list[Component] = []
     counter = 0
@@ -182,7 +186,8 @@ def _cyclonedx(doc: Mapping[str, Any]) -> list[Component]:
             parents.pop()
             continue
         product = _text(node, "name")
-        if product is None:
+        if product is None or _text(node, "type") == CRYPTOGRAPHIC_ASSET:
+            # A CBOM's cryptographic assets are no software: the crypto inventory reads them (#4073).
             continue
         _check_size(len(out))
         ref = _text(node, "bom-ref") or f"component-{counter}"

@@ -729,13 +729,15 @@ class VideoRenderAdapter(_VideoStudioAdapter):
     gives_back_silent_losses = True
 
     # A stopping worker says it stopped only once its render closed and stored its open segments and handed itself
-    # back (``render_process.HANDOVER_CLOSE_SECONDS``, then the hand-back's write): said earlier, a running worker
+    # back (``render_process.HANDOVER_CLOSE_SECONDS``, then the segments it left unstored checked and stored by the
+    # worker, ``render_segments.KEEP_UNSTORED_SECONDS``, then the hand-back's write): said earlier, a running worker
     # takes the render back as gone and resumes it without the segments still uploading (#3452).
     @property
     def stop_hand_back_seconds(self) -> float:  # type: ignore[override]
         from app.services.video_studio.render_process import HANDOVER_CLOSE_SECONDS
+        from app.services.video_studio.render_segments import KEEP_UNSTORED_SECONDS
 
-        return HANDOVER_CLOSE_SECONDS + HAND_BACK_WRITE_SECONDS
+        return HANDOVER_CLOSE_SECONDS + KEEP_UNSTORED_SECONDS + HAND_BACK_WRITE_SECONDS
 
     # Its slot, idle on a worker, takes scene previews while the preview lane's own are taken: a whole
     # render asked meanwhile waits for that one preview, a render a stopped worker left takes it back.
@@ -815,6 +817,10 @@ class VideoRenderAdapter(_VideoStudioAdapter):
 
         if self.claims_here:
             await render_preflight.publish_worker()
+            # A render an administrator preempted gives its slot back, its segments kept (#3858).
+            from app.services.video_studio import render_priority
+
+            await render_priority.honour_preempts(ctx.worker_id)
         draining = getattr(ctx, "draining", None)
         if draining is not None and draining.is_set():
             # Asked to stop: a render under half its frames goes to a running worker now; those past half are

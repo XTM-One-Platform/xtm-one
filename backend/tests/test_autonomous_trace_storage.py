@@ -31,7 +31,12 @@ def _stub_audit_log_purge(monkeypatch):
     """The audit log purge rides the same tick; these fake sessions run no SQL."""
     calls: list[int | None] = []
 
-    async def _fake_audit_purge(_db, retention_days):
+    def _fake_keep(_stored):
+        return 1
+
+    monkeypatch.setattr("app.services.login_history.sign_ins_to_keep", _fake_keep)
+
+    async def _fake_audit_purge(_db, retention_days, **_kwargs):
         calls.append(retention_days)
         return 0
 

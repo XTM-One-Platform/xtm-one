@@ -15,10 +15,11 @@
 import { type ReactNode } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
-import { useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
+import { ctemCaseClosedLine } from "@/hooks/api/useCtemCasesApi";
+import { signalShownState, useCtemSignal, useProposeSignalScope, type CtemDecisionRecord, type CtemSignal } from "@/hooks/api/useCtemSignalsApi";
 import { Button } from "@/components/ui/button";
 import { ModulePivotLink } from "@/components/ui/module-pivot-link";
-import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge } from "@/components/ui/source-badge";
+import { BUILT_IN_SIGNAL_SOURCE_LABEL, SourceBadge, sourceKeys } from "@/components/ui/source-badge";
 import { useModuleBaseUrls } from "@/hooks/useModuleBaseUrls";
 import { pivotModuleOf } from "@/lib/module-pivot";
 import { useFormatter } from "@/i18n";
@@ -42,6 +43,8 @@ function StageGlyph({ status }: { status: LoopStageView["status"] }) {
   // Parked is no fault (#1505): a neutral pause, never the warning tone of a stop.
   if (status === "parked") return <Icon name="minus" size={16} className="text-default-secondary" />;
   if (status === "current") return <Icon name="clock" size={16} className="text-accent" />;
+  // A stage the case went past without entering (#4447): neutral, never the green check.
+  if (status === "skipped") return <Icon name="skip-forward" size={16} className="text-default-secondary" />;
   return <span className="h-1.5 w-1.5 rounded-full bg-elevation-hover ring-1 ring-[var(--border-elevation-subtle)]" aria-hidden />;
 }
 
@@ -50,6 +53,7 @@ const STATUS_LABEL: Record<LoopStageView["status"], string> = {
   current: "Waiting",
   stopped: "Stopped",
   parked: "Parked",
+  skipped: "Skipped",
   not_reached: "Not reached",
 };
 
@@ -124,6 +128,9 @@ export function signalRuleFacts(
  * integration's own name (Aikido Security), else the free text the source was recorded with.
  */
 export function signalProviderName(provider: string, t_i18n: (s: string) => string): string {
+  // Several providers saw it in one pass (#4013): each by its name, never "shodan+censys".
+  const keys = sourceKeys(provider);
+  if (keys.length > 1) return keys.map((k) => signalProviderName(k, t_i18n)).join(", ");
   const builtIn = (BUILT_IN_SIGNAL_SOURCE_LABEL as Record<string, string>)[provider];
   if (builtIn) return t_i18n(builtIn);
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
@@ -770,6 +777,8 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
   const caseLink = signalCaseLink(signal.case_id, currentCaseId);
   const formatDay = (iso: string) => formatDayIntl(intl, iso);
   const next = nextStepSentence(signal.decision, t_i18n, formatDay, signal.unmatched_retention_days);
+  const progress = signal.state === "case_opened" ? signal.case_progress : null;
+  const closeLine = progress?.stage === "close" ? ctemCaseClosedLine(progress.case_state, progress.resolution_kind) : null;
   return (
     <ol className="flex min-w-0 flex-col" aria-label={t_i18n("Loop stages")} data-testid="ctem-loop-stages">
       {stages.map((stage, index) => {
@@ -784,7 +793,7 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
             className={cn(
               "relative flex min-w-0 items-start gap-2 rounded-sm px-2 py-1.5",
               here && "layer-1 bg-elevation-hover",
-              stage.status === "not_reached" && "text-default-secondary",
+              (stage.status === "not_reached" || stage.status === "skipped") && "text-default-secondary",
             )}
           >
             <span className="relative flex h-4 w-4 shrink-0 items-center justify-center pt-0.5">
@@ -799,7 +808,9 @@ function LoopStages({ signal, currentCaseId }: { signal: CtemSignal; currentCase
                 {t_i18n(STATUS_LABEL[stage.status])}
                 {stage.at ? ` · ${formatShortDateTimeIntl(intl, stage.at)}` : ""}
                 {/* The stage where the loop stopped names why (#851 UX round 2 B4); a gate says it in its own lines below. */}
-                {!gate && (stage.status === "stopped" || stage.status === "parked") ? ` · ${decisionSentence(signal.decision, t_i18n, formatDay)}` : ""}
+                {/* #4447: the close stage of a signal's case names how the case was closed, a stop included. */}
+                {closeLine && stage.key === "close" && stage.status !== "not_reached" ? ` · ${t_i18n(closeLine)}` : ""}
+                {!gate && stage.key !== "close" && (stage.status === "stopped" || stage.status === "parked") ? ` · ${decisionSentence(signal.decision, t_i18n, formatDay)}` : ""}
               </span>
               {gate && (
                 <dl className={cn("mt-0.5 grid gap-x-3 content-caption", GATE_LABEL_GRID)} data-testid="ctem-loop-gate" data-gate={stage.key}>
@@ -864,7 +875,8 @@ function SignalTrace({ signal, currentCaseId }: { signal: CtemSignal; currentCas
         <p className="title-md break-words" data-testid="ctem-loop-trace-subject">
           {signal.subject.label || signal.subject.ref}
         </p>
-        <DecisionReason state={signal.state} decision={signal.decision} showNextStep={false} />
+        {/* #4277: a signal of a closed case reads "Case closed", as its row on the Signals page does. */}
+        <DecisionReason state={signalShownState(signal)} decision={signal.decision} showNextStep={false} />
         <div className="grid min-w-0 grid-cols-2 gap-2 @[40rem]:grid-cols-5" data-testid="ctem-loop-trace-figures">
           {figures.map((figure) => (
             <KeyFigure key={figure.id} label={figure.label} value={figure.value} caption={figure.caption} testId={`ctem-loop-trace-figure-${figure.id}`} />

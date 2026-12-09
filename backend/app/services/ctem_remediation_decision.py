@@ -71,7 +71,7 @@ NOT_PRICED_DEFAULT = "no risk figures given"
 #: The figures of an option; each one names its source in ``sources`` (#2935).
 FIGURES: tuple[str, ...] = ("cost", "expected_loss_before", "expected_loss_after")
 #: The room of one figure source (a scenario, what-if or treatment plan reference).
-_SOURCE_LIMIT = 200
+SOURCE_LIMIT = 200
 #: The widest currency an effect line names: an ISO 4217 code is three letters (#2179).
 _WIDEST_CURRENCY = "XXX"
 
@@ -145,20 +145,24 @@ def _text(value: Any, limit: int) -> str:
     return fit(" ".join(str(value or "").split()), limit)
 
 
-def _field(item: dict[str, Any], name: str, key: str) -> str:
-    """An option text within its room, whitespace collapsed; a longer one is refused with its length (#2174)."""
+def _field(item: dict[str, Any], name: str, key: str, problems: list[str]) -> str:
+    """An option text, whitespace collapsed; one over its room is added to *problems* with its length (#2174, #3609).
+
+    The text is kept whole so every other length of the call is measured too: the
+    caller refuses all of them in one answer, never one per call.
+    """
     text = " ".join(str(item.get(name) or "").split())
     limit = TEXT_LIMITS[name]
     if len(text) > limit:
-        raise DecisionInputError(
-            f"option {key or '?'} {name} is {len(text)} characters, the card holds {limit}: write it shorter "
-            "and put the detail in the case notes"
-        )
+        problems.append(f"option {key or '?'} {name} is {len(text)} characters, the card holds {limit}")
     return text
 
 
-def _sources(item: dict[str, Any], key: str) -> set[str]:
-    """The figures of *item* that name a source (#2935): ``sources`` maps a figure name to its reference."""
+def _sources(item: dict[str, Any], key: str, problems: list[str]) -> set[str]:
+    """The figures of *item* that name a source (#2935): ``sources`` maps a figure name to its reference.
+
+    A reference over its room is added to *problems* (#3609).
+    """
     raw = item.get("sources")
     if raw is None or raw == "":
         return set()
@@ -167,13 +171,21 @@ def _sources(item: dict[str, Any], key: str) -> set[str]:
     named: set[str] = set()
     for name, value in raw.items():
         text = " ".join(str(value or "").split())
-        if len(text) > _SOURCE_LIMIT:
-            raise DecisionInputError(
-                f"option {key or '?'} sources.{name} is {len(text)} characters, at most {_SOURCE_LIMIT}"
-            )
+        if len(text) > SOURCE_LIMIT:
+            problems.append(f"option {key or '?'} sources.{name} is {len(text)} characters, at most {SOURCE_LIMIT}")
         if text:
             named.add(str(name))
     return named
+
+
+def _length_refusal(problems: list[str]) -> DecisionInputError:
+    """One refusal naming every text over its room, with its length and its limit (#3609)."""
+    if len(problems) == 1:
+        return DecisionInputError(f"{problems[0]}: write it shorter and put the detail in the case notes")
+    listed = "; ".join(problems)
+    return DecisionInputError(
+        f"{len(problems)} texts are over their room: {listed}. Write each shorter and put the detail in the case notes"
+    )
 
 
 def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
@@ -199,10 +211,12 @@ def is_irreversible_text(text: str) -> bool:
     return bool(_IRREVERSIBLE.search(text or ""))
 
 
-def _preconditions(item: dict[str, Any], key: str) -> tuple[str, ...]:
-    """The owner preconditions of an option (#2947): plain words, each within its room, readable on the card."""
-    from app.services.decision_ask import unreadable_reasons
+def _preconditions(item: dict[str, Any], key: str, problems: list[str]) -> tuple[str, ...]:
+    """The owner preconditions of an option (#2947): each within its room, at most three.
 
+    A precondition over its room, or one too many, is added to *problems* (#3609);
+    the plain-words check runs once every length fits (:func:`_check_readable`).
+    """
     raw = item.get("preconditions")
     if raw is None or raw == "" or raw == []:
         return ()
@@ -216,62 +230,67 @@ def _preconditions(item: dict[str, Any], key: str) -> tuple[str, ...]:
         if not text:
             continue
         if len(text) > PRECONDITION_LIMIT:
-            raise DecisionInputError(
-                f"option {key or '?'} precondition is {len(text)} characters, the card holds "
-                f"{PRECONDITION_LIMIT}: write it shorter and put the detail in the case notes"
-            )
-        reasons = unreadable_reasons(text)
-        if reasons:
-            raise DecisionInputError(
-                f"option {key or '?'} precondition is read by a person and holds {'; '.join(reasons)}: "
-                "word it in plain words and put the id in the case notes"
+            problems.append(
+                f"option {key or '?'} precondition is {len(text)} characters, the card holds {PRECONDITION_LIMIT}"
             )
         if text not in out:
             out.append(text)
     if len(out) > MAX_PRECONDITIONS:
-        raise DecisionInputError(f"option {key or '?'} gives {len(out)} preconditions, at most {MAX_PRECONDITIONS}")
+        problems.append(f"option {key or '?'} gives {len(out)} preconditions, at most {MAX_PRECONDITIONS}")
     return tuple(out)
 
 
 def parse_options(raw: Any) -> list[RemediationOption]:
-    """The options as given, checked: 1 to 6, unique keys, a label each, figures as sourced numbers."""
+    """The options as given, checked: 1 to 6, unique keys, a label each, figures as sourced numbers.
+
+    Every text over its room, in every option, the composed effect line included,
+    is refused in ONE answer naming each field, its length and its limit (#3609):
+    an agent never learns the limits one refusal at a time.
+    """
     if not isinstance(raw, list) or not raw:
         raise DecisionInputError("options must list at least one remediation option")
     if len(raw) > MAX_OPTIONS:
         raise DecisionInputError(f"at most {MAX_OPTIONS} options")
-    out: list[RemediationOption] = []
+    parsed: list[tuple[RemediationOption, set[str]]] = []
+    problems: list[str] = []
     seen: set[str] = set()
     for item in raw:
         if not isinstance(item, dict):
             raise DecisionInputError("each option is an object with key and label")
         key = _text(item.get("key"), 40)
-        label = _field(item, "label", key)
+        label = _field(item, "label", key, problems)
         if not key or not label:
             raise DecisionInputError("each option needs a key and a label")
         if key.casefold() in seen:
             raise DecisionInputError(f"option key {key!r} is given twice")
         seen.add(key.casefold())
-        out.append(
-            RemediationOption(
-                key=key,
-                label=label,
-                cost=_number(item.get("cost"), f"{key}.cost"),
-                expected_loss_before=_number(item.get("expected_loss_before"), f"{key}.expected_loss_before"),
-                expected_loss_after=_number(item.get("expected_loss_after"), f"{key}.expected_loss_after"),
-                residual_risk=_field(item, "residual_risk", key),
-                time_to_apply=_field(item, "time_to_apply", key),
-                runbook=_field(item, "runbook", key),
-                preapproved=bool(item.get("preapproved")) and bool(_field(item, "runbook", key)),
-                not_priced_reason=_field(item, "not_priced_reason", key),
-                tenant_wide=bool(item.get("tenant_wide")),
-                irreversible=bool(item.get("irreversible")),
-                preconditions=_preconditions(item, key),
-            )
+        runbook = _field(item, "runbook", key, problems)
+        option = RemediationOption(
+            key=key,
+            label=label,
+            cost=_number(item.get("cost"), f"{key}.cost"),
+            expected_loss_before=_number(item.get("expected_loss_before"), f"{key}.expected_loss_before"),
+            expected_loss_after=_number(item.get("expected_loss_after"), f"{key}.expected_loss_after"),
+            residual_risk=_field(item, "residual_risk", key, problems),
+            time_to_apply=_field(item, "time_to_apply", key, problems),
+            runbook=runbook,
+            preapproved=bool(item.get("preapproved")) and bool(runbook),
+            not_priced_reason=_field(item, "not_priced_reason", key, problems),
+            tenant_wide=bool(item.get("tenant_wide")),
+            irreversible=bool(item.get("irreversible")),
+            preconditions=_preconditions(item, key, problems),
         )
-        _check_sourced(out[-1], _sources(item, key))
-        _check_declared_reach(out[-1])
-        _check_effect_room(out[-1])
-        _check_readable(out[-1])
+        sourced = _sources(item, key, problems)
+        _check_effect_room(option, problems)
+        parsed.append((option, sourced))
+    if problems:
+        raise _length_refusal(problems)
+    out: list[RemediationOption] = []
+    for option, sourced in parsed:
+        _check_sourced(option, sourced)
+        _check_declared_reach(option)
+        _check_readable(option)
+        out.append(option)
     return out
 
 
@@ -317,6 +336,13 @@ def _check_readable(option: RemediationOption) -> None:
             f"option {option.key} label {problem}: write the button as the action in plain words "
             '("Upgrade the library", "Open a ticket instead"); ids and keys go in the case notes (#3024)'
         )
+    for precondition in option.preconditions:
+        reasons = unreadable_reasons(precondition)
+        if reasons:
+            raise DecisionInputError(
+                f"option {option.key} precondition is read by a person and holds {'; '.join(reasons)}: "
+                "word it in plain words and put the id in the case notes"
+            )
     text = f"{option.label} {_effect_line(option, figures=True, currency='')}"
     reasons = unreadable_reasons(text)
     if reasons:
@@ -327,8 +353,8 @@ def _check_readable(option: RemediationOption) -> None:
         )
 
 
-def _check_effect_room(option: RemediationOption) -> None:
-    """Refuse an option whose effect line, once composed, would not fit the card (#2179).
+def _check_effect_room(option: RemediationOption, problems: list[str]) -> None:
+    """Add to *problems* an option whose effect line, once composed, would not fit the card (#2179, #3609).
 
     Each field fits its own room, but the line joins the figures (or the not-priced
     reason), the residual risk, the time to apply and the runbook: measured with
@@ -339,10 +365,10 @@ def _check_effect_room(option: RemediationOption) -> None:
 
     length = len(_effect_line(option, figures=True, currency=_WIDEST_CURRENCY))
     if length > MAX_EFFECT_CHARS:
-        raise DecisionInputError(
+        problems.append(
             f"option {option.key} effect is {length} characters once its figures, residual risk, time to apply "
-            f"and runbook are joined, the card holds {MAX_EFFECT_CHARS}: shorten residual_risk, time_to_apply, "
-            "runbook, not_priced_reason or preconditions and put the detail in the case notes"
+            f"and runbook are joined, the card holds {MAX_EFFECT_CHARS} (shorten residual_risk, time_to_apply, "
+            "runbook, not_priced_reason or preconditions)"
         )
 
 
@@ -612,6 +638,31 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
     return "; ".join(parts)
 
 
+#: Words left dangling at the end of a case title once its ids are taken out ("Weak key on <id>").
+_TRAILING_CONNECTORS = frozenset({"on", "for", "of", "at", "in", "from", "to", "by", "with", "-", ":", "/"})
+
+
+def readable_case_question(case_title: object) -> str:
+    """The card question naming the case, with no id a person cannot read (#4484).
+
+    The title is platform-derived (a signal label, an asset id when the asset
+    has no name), so the calling agent cannot reword it. Each word the card's
+    guard refuses is left out, with the connector it leaves dangling; when
+    nothing readable remains, the question names "this CTEM case". The full
+    title stays in the work item's title and description, where ids belong.
+    """
+    from app.services.decision_ask import unreadable_reasons
+
+    words = [w for w in str(case_title or "").split() if not unreadable_reasons(w)]
+    while words and words[-1].lower().strip(",;") in _TRAILING_CONNECTORS:
+        words.pop()
+    title = " ".join(words).strip(" ,;:-")
+    question = f"Which remediation do we apply to the case {title}?"
+    if not title or unreadable_reasons(question):
+        return "Which remediation do we apply to this CTEM case?"
+    return question
+
+
 def decision_ask(
     case_title: str,
     options: list[RemediationOption],
@@ -631,14 +682,15 @@ def decision_ask(
     quantification currency, never a relabel); empty when none is known.
     *rate_line* states the reference rate into the profile's currency, when any. *severity* (P1 to P4) opens the context and
     *sla_due_at* is the ask's deadline, which the card shows in the reader's time
-    zone (#2174).
+    zone (#2174). *case_title* is platform-derived: its ids are kept out of the
+    question (#4484); the card's guard still refuses the caller's own text.
     """
     from app.services.decision_ask import normalize_ask
 
     choice = recommended(options, recommendation)
     lead = f"{severity.strip()} case. " if severity and severity.strip() else ""
     ask: dict[str, Any] = {
-        "question": _text(f"Which remediation do we apply to the case {case_title}?", 500),
+        "question": _text(readable_case_question(case_title), 500),
         "context": _text(
             f"{lead}The remediation decision waits because {reason}."
             + (f" {rate_line}" if figures and rate_line else ""),
@@ -665,35 +717,55 @@ def decision_ask(
 
 
 def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
-    """The case note of the outcome: the option chosen (or the wait) and each option's line.
+    """The case note of the outcome, in markdown for a person (#4361).
 
-    The case history is read by every viewer of the case, whatever their own
-    OpenCRQ access, so the note never carries a cost or an expected loss: the
-    figures stay in the ask and the tool answer of the deciding user.
+    A bold headline (the option chosen by its label, or the wait), the reason on
+    the next line, the chosen option's preconditions, then one bullet per option
+    by its label, never its key. The case history is read by every viewer of the
+    case, whatever their own OpenCRQ access, so the note never carries a cost or
+    an expected loss: the figures stay in the ask and the tool answer of the
+    deciding user.
     """
-    head = (
-        f"Remediation option {decision.chosen}: {decision.case_reason}"
-        if decision.chosen
-        else f"Remediation decision waits: {decision.case_reason}"
-    )
-    lines = [head]
     chosen = next((o for o in options if o.key == decision.chosen), None)
+    if decision.chosen:
+        head = f"{OUTCOME_DECIDED_HEAD} {chosen.label if chosen is not None else decision.chosen}**"
+    else:
+        head = f"{OUTCOME_WAITS_HEAD}**"
+    lines = [head]
+    reason = (decision.case_reason or "").strip().rstrip(".")
+    if reason:
+        lines.append(reason[:1].upper() + reason[1:] + ".")
     if chosen is not None and chosen.preconditions:
         # Written whoever decided (#2947): the ticket and every viewer read what must be done first.
-        lines.append(f"{PRECONDITIONS_NOTE_HEAD} {chosen.key}: {'; '.join(chosen.preconditions)}")
-    lines += [f"{o.key}. {o.label}: {option_effect(o, figures=False)}" for o in options]
+        lines.append(f"{PRECONDITIONS_NOTE_HEAD} {'; '.join(chosen.preconditions)}")
+    lines.append("")
+    lines += [f"- **{o.label}:** {option_effect(o, figures=False)}" for o in options]
     return "\n".join(lines)[:2000]
 
 
-#: The opening words of the outcome note line that names the chosen option's preconditions (#2947);
+#: The opening words of the outcome note of a decided remediation (#4361), and of a waiting one.
+OUTCOME_DECIDED_HEAD = "**Remediation decided:"
+OUTCOME_WAITS_HEAD = "**Remediation decision waits for a person"
+#: The opening words a decided outcome note had before #4361: older notes are read the same way.
+LEGACY_DECIDED_HEAD = "Remediation option "
+#: The SQL LIKE patterns of a decided outcome note, the current form and the older one.
+DECIDED_NOTE_LIKE = (OUTCOME_DECIDED_HEAD + " %", LEGACY_DECIDED_HEAD + "%")
+
+#: The line of the outcome note that names the chosen option's preconditions (#2947, #4361);
 #: :func:`preconditions_of_note` reads it back for the mobilize ticket.
-PRECONDITIONS_NOTE_HEAD = "Before applying option"
+PRECONDITIONS_NOTE_HEAD = "**Before applying:**"
+#: The same line as written before #4361 (``Before applying option <key>: ...``).
+LEGACY_PRECONDITIONS_HEAD = "Before applying option"
 
 
 def preconditions_of_note(text: str | None) -> list[str]:
     """The preconditions an outcome note names for its chosen option (#2947), else empty."""
     for line in (text or "").splitlines():
         if line.startswith(PRECONDITIONS_NOTE_HEAD):
+            rest = line[len(PRECONDITIONS_NOTE_HEAD) :]
+        elif line.startswith(LEGACY_PRECONDITIONS_HEAD):
             _, _, rest = line.partition(": ")
-            return [p.strip() for p in rest.split("; ") if p.strip()]
+        else:
+            continue
+        return [p.strip() for p in rest.split("; ") if p.strip()]
     return []

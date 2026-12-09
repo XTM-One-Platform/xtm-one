@@ -342,7 +342,8 @@ test.describe('Flows - selections the catalog does not list', () => {
       await page.locator('.react-flow__node').first().click();
 
       // Shown first and counted, rather than counted and nowhere to be seen.
-      const unavailable = page.getByRole('button', { name: /^Unavailable/ });
+      // By its description: the node library has an `Unavailable` heading too.
+      const unavailable = page.getByRole('button', { name: /^Unavailable No longer/ });
       await expect(unavailable).toBeVisible();
       await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
 

@@ -381,6 +381,7 @@ export function useDeleteDocument() {
       api.delete(`/knowledge-bases/${kbId}/documents/${docId}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["kb-documents"] });
+      qc.invalidateQueries({ queryKey: ["kb-documents-global"] });
       qc.invalidateQueries({ queryKey: ["knowledge-bases"] });
     },
   });

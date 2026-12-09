@@ -422,7 +422,9 @@ async def test_a_close_at_source_on_the_internal_id_reaches_the_signal_from_befo
     async def _primary(_db: Any) -> SimpleNamespace:
         return SimpleNamespace(id=ORG)
 
-    async def _close(_db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any) -> int:
+    async def _close(
+        _db: Any, *, organization_id: Any, provider: str, external_id: str, events: Any, note: Any = None
+    ) -> int:
         asked.append((provider, external_id))
         return 1 if external_id == before["external_id"] else 0
 
@@ -565,10 +567,16 @@ async def test_a_fixed_or_dismissed_dependabot_alert_closes_its_members(monkeypa
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
     closed: list = []
 
-    async def _close(provider, external_id):
+    async def _close(provider, external_id, *, note=None):
         closed.append((provider, external_id))
         return 1
 
+    async def _gone(_repository, _branch, _manifest):
+        return "abc123", None  # #4207: the manifest left the default branch, the fix is read
+
+    from app.services import ctem_dependabot_close_guard
+
+    monkeypatch.setattr(ctem_dependabot_close_guard, "_fetcher", lambda _integration_id: _gone)
     monkeypatch.setattr(listeners, "_close_at_source", _close)
     for action in ("fixed", "dismissed"):
         assert (
@@ -1036,6 +1044,15 @@ async def test_the_paths_name_their_sources_status_and_30_day_activity(client: A
         ("opencti", "pir_playbook", False),
         ("opencti", "cases_reader", False),
         ("github", "listener", False),
+        ("defender", "sync", False),
+        ("tenable", "sync", False),
+        ("cloudflare", "sync", False),
+        ("qualys", "sync", False),
+        ("rapid7", "sync", False),
+        ("crowdstrike", "sync", False),
+        ("sentinelone", "sync", False),
+        ("wiz", "listener", False),
+        ("prisma_cloud", "sync", False),
     }
     assert paths["code_flaw"]["status"] == "not_connected"
     assert paths["stale_asset"]["count_30d"] == 1 and paths["stale_asset"]["last_signal_at"]
@@ -1357,3 +1374,70 @@ async def test_an_admin_reads_the_organization_and_nothing_is_hidden(tools, monk
         "is_admin": True,
         "reason": "administrator",
     }
+
+
+async def _signal_with_evidence(call) -> dict:
+    return json.loads(
+        await call(
+            "record_ctem_signal",
+            trigger_path="new_vulnerability",
+            source_provider="manual",
+            subject_kind="vulnerability",
+            subject_ref="CVE-2026-42250",
+            subject_label="CVE-2026-42250 on nginx",
+            evidence={"cisa_kev": True, "epss_score": 0.9, "software": ["nginx"], "note": "x" * 4000},
+        )
+    )
+
+
+async def test_a_compact_list_answers_short_rows_with_the_routing_facts_and_no_evidence(tools):
+    """#4225: compact rows carry exactly the listed keys, the same total and counts as the full read."""
+    from app.services.ctem_signals import COMPACT_SIGNAL_KEYS
+
+    _, alice = tools(ALICE)
+    recorded = await _signal_with_evidence(alice)
+    full = json.loads(await alice("list_ctem_signals"))
+    compact = json.loads(await alice("list_ctem_signals", compact=True))
+    assert (compact["total"], compact["counts"], compact["scope"]) == (full["total"], full["counts"], full["scope"])
+    (row,) = compact["signals"]
+    assert tuple(row) == COMPACT_SIGNAL_KEYS and "evidence" not in row
+    assert row["id"] == recorded["signal"]["id"] and row["subject_label"] == "CVE-2026-42250 on nginx"
+    assert row["facts"] == {
+        "kev": True,
+        "epss_high": True,
+        "sighted": False,
+        "software_named": True,
+        "pir_flagged": False,
+    }
+    assert len(json.dumps(row)) < 600 < len(json.dumps(full["signals"][0]))
+
+
+async def test_fields_keep_only_the_named_keys_and_an_unknown_one_is_refused_with_the_valid_list(tools):
+    """#4225: fields on the full shape and on the compact one; a bad name lists the valid keys."""
+    from app.services.ctem_signals import COMPACT_SIGNAL_KEYS, SIGNAL_KEYS
+
+    _, alice = tools(ALICE)
+    await _signal_with_evidence(alice)
+    body = json.loads(await alice("list_ctem_signals", fields=["id", "case_id"]))
+    assert [set(r) for r in body["signals"]] == [{"id", "case_id"}]
+    short = json.loads(await alice("list_ctem_signals", compact=True, fields=["id", "facts"]))
+    assert [set(r) for r in short["signals"]] == [{"id", "facts"}]
+    refused = await alice("list_ctem_signals", fields=["nope"])
+    assert refused.startswith("Refused: unknown fields nope") and ", ".join(SIGNAL_KEYS) in refused
+    # facts is a compact key only: on the full shape it is unknown, and the compact list is named instead.
+    assert "valid fields: id, trigger_path, trigger_path_label" in await alice("list_ctem_signals", fields=["facts"])
+    compact_refused = await alice("list_ctem_signals", compact=True, fields=["evidence"])
+    assert compact_refused.endswith(f"valid fields: {', '.join(COMPACT_SIGNAL_KEYS)}.")
+
+
+async def test_the_default_and_signal_id_reads_keep_the_full_shape(tools):
+    """#4225: no new argument, no change; a signal_id read ignores compact and fields."""
+    from app.services.ctem_signals import SIGNAL_KEYS
+
+    _, alice = tools(ALICE)
+    recorded = await _signal_with_evidence(alice)
+    (row,) = json.loads(await alice("list_ctem_signals"))["signals"]
+    assert tuple(row) == SIGNAL_KEYS and row["evidence"]["cisa_kev"] is True
+    sid = recorded["signal"]["id"]
+    one = json.loads(await alice("list_ctem_signals", signal_id=sid, compact=True, fields=["id"]))
+    assert tuple(one["signals"][0]) == SIGNAL_KEYS and one["signals"][0] == row

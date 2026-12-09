@@ -5,12 +5,13 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Shield, LogIn, AlertCircle, Clock } from "lucide-react";
+import { AlertCircle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { useLogin, useRegister, useAuthConfig } from "@/hooks/api/useAuthApi";
 import { MfaCodeStep } from "@/components/auth/MfaCodeStep";
+import { SsoSignInButtons } from "@/components/auth/SsoSignInButtons";
 import { BrowserLoginStep, DesktopHandoffStep } from "@/components/auth/DesktopSignIn";
 import { clearAllTokens, getToken, setToken } from "@/lib/api";
 import { DESKTOP_PRODUCT_NAME } from "@/lib/desktop";
@@ -30,21 +31,6 @@ import { usePlatformName, usePlatformLogoUrl, usePlatformLoginMessage } from "@/
 import { useFormatter } from "@/i18n";
 import { AiDisabledNotice } from "@/components/ui/ai-disabled";
 
-
-/**
- * Microsoft logo SVG (inline, minimal). Used for the OIDC button when the
- * provider display name includes "Microsoft".
- */
-function MicrosoftIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 21 21" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <rect x="1" y="1" width="9" height="9" fill="#F25022" />
-      <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
-      <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
-      <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
-    </svg>
-  );
-}
 
 /** Simple email format check (no native browser popups). */
 function isValidEmail(value: string): boolean {
@@ -574,26 +560,6 @@ export default function Login() {
     if (formError) setFormError("");
   };
 
-  // Inside XTM One Desktop the SSO runs in the system browser: an
-  // identity provider inside the app's webview is where corporate sign-ins
-  // break (conditional access, passkeys, "use the browser you are signed in
-  // to"). In a browser the buttons navigate as they always did.
-  const handleOIDC = () => {
-    if (desktopBridge) {
-      setBrowserLogin("oidc");
-      return;
-    }
-    window.location.href = withBasePath("/api/auth/oidc/login");
-  };
-
-  const handleSAML = () => {
-    if (desktopBridge) {
-      setBrowserLogin("saml");
-      return;
-    }
-    window.location.href = withBasePath("/api/auth/saml/login");
-  };
-
   /** The browser handed the session back to the app: sign this window in. */
   const onBrowserSignedIn = (accessToken: string) => {
     setBrowserLogin(null);
@@ -605,7 +571,6 @@ export default function Login() {
   const logoSrc = usePlatformLogoUrl();
   const loginMessage = usePlatformLoginMessage();
 
-  const hasSso = authConfig?.oidc_enabled || authConfig?.saml_enabled;
   const isLoading = login.isPending || register.isPending;
 
   return (
@@ -717,51 +682,8 @@ export default function Login() {
             </div>
           )}
 
-          {/* ===== SSO Buttons ===== */}
-          {hasSso && (
-            <div className="space-y-3">
-              {authConfig?.oidc_enabled && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full gap-3 h-11 content-base font-medium"
-                  onClick={handleOIDC}
-                >
-                  {authConfig.oidc_display_name.toLowerCase().includes("microsoft") ? (
-                    <MicrosoftIcon className="h-5 w-5" />
-                  ) : (
-                    <LogIn className="h-4 w-4" />
-                  )}
-                  {t_i18n("Continue with {provider}", { provider: authConfig.oidc_display_name })}
-                </Button>
-              )}
-
-              {authConfig?.saml_enabled && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full gap-3 h-11 content-base font-medium"
-                  onClick={handleSAML}
-                >
-                  <Shield className="h-4 w-4" />
-                  {t_i18n("Continue with {provider}", { provider: authConfig.saml_display_name })}
-                </Button>
-              )}
-
-              {/* Divider */}
-              {authConfig?.local_enabled && (
-                <div className="relative my-4">
-                  <div className="absolute inset-0 flex items-center">
-                    <div className="w-full border-t border-elevation-subtle-soft" />
-                  </div>
-                  <div className="relative flex justify-center content-compact">
-                    <span className="layer-1 bg-elevation-default px-3 text-default-secondary">
-                      {t_i18n("or continue with email")}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
+          {authConfig && (
+            <SsoSignInButtons authConfig={authConfig} onBrowserLogin={desktopBridge ? setBrowserLogin : undefined} />
           )}
 
           {/* ===== Local Auth Form ===== */}

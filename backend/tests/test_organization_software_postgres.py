@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -195,6 +196,75 @@ async def test_an_sbom_gives_dependency_edges_and_the_assets_of_a_version_throug
     assert {i["via"] for i in through.items} == {None, "openssl 3.0.15", "web-app 2.0"}
 
 
+def _repo(external_id: str, *packages: tuple[str, str]) -> dict[str, Any]:
+    return {
+        "name": f"repo-{external_id}",
+        "category": "host",
+        "source": "openaev",
+        "external_id": external_id,
+        "software": [
+            {"vendor": "", "product": name, "version": purl.rsplit("@", 1)[1], "purl": purl} for name, purl in packages
+        ],
+    }
+
+
+async def test_same_name_packages_of_two_ecosystems_are_two_software_with_their_own_counts() -> None:
+    """#3910: npm tar on A and B, cargo tar on C; uuid 1.0.0 on npm (A) and on cargo (C)."""
+    rows = [
+        _repo("a", ("tar", "pkg:npm/tar@7.5.24"), ("uuid", "pkg:npm/uuid@1.0.0")),
+        _repo("b", ("tar", "pkg:npm/tar@7.5.24")),
+        _repo("c", ("tar", "pkg:cargo/tar@0.4.46"), ("uuid", "pkg:cargo/uuid@1.0.0")),
+    ]
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, rows)
+        items = {(s["name"], s["ecosystem"]): s for s in (await sw.list_software(session, org)).items}
+        details = {key: await sw.get_software(session, org, uuid.UUID(s["id"])) for key, s in items.items()}
+        unlinked = (
+            await session.execute(
+                select(OrganizationAssetSoftware.id).where(OrganizationAssetSoftware.software_version_id.is_(None))
+            )
+        ).all()
+    assert set(items) == {("tar", "npm"), ("tar", "cargo"), ("uuid", "npm"), ("uuid", "cargo")}
+    assert (items[("tar", "npm")]["asset_count"], items[("tar", "cargo")]["asset_count"]) == (2, 1)
+    assert (items[("tar", "npm")]["purl"], items[("tar", "cargo")]["purl"]) == ("pkg:npm/tar", "pkg:cargo/tar")
+    npm_uuid, cargo_uuid = details[("uuid", "npm")], details[("uuid", "cargo")]
+    assert npm_uuid is not None and cargo_uuid is not None
+    assert [(v["version"], v["purl"], v["ecosystem"], v["asset_count"]) for v in npm_uuid["versions"]] == [
+        ("1.0.0", "pkg:npm/uuid@1.0.0", "npm", 1)
+    ]
+    assert [(v["version"], v["purl"], v["ecosystem"], v["asset_count"]) for v in cargo_uuid["versions"]] == [
+        ("1.0.0", "pkg:cargo/uuid@1.0.0", "cargo", 1)
+    ]
+    assert unlinked == []
+
+
+async def test_a_mixed_record_stored_before_the_ecosystem_key_is_split_with_no_installation_lost() -> None:
+    """#3910: a record of the old key (no ecosystem) keeps its id for its own purl's ecosystem."""
+    rows = [_repo("a", ("tar", "pkg:npm/tar@7.5.24")), _repo("c", ("tar", "pkg:cargo/tar@0.4.46"))]
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, rows)
+        npm = (
+            await session.execute(select(OrganizationSoftware).where(OrganizationSoftware.ecosystem == "npm"))
+        ).scalar_one()
+        npm_id = npm.id
+        # The state an older build left: one record, no ecosystem, the cargo record folded into it.
+        await session.execute(sa_delete(OrganizationSoftware).where(OrganizationSoftware.ecosystem == "cargo"))
+        npm.ecosystem = ""
+        await session.commit()
+        assert await sw.has_legacy_package_record(session, org)
+        assert await store.rebuild_if_needed(session, org)
+        await session.commit()
+        after = {(s.ecosystem, s.id) for s in (await session.execute(select(OrganizationSoftware))).scalars()}
+        unlinked = (
+            await session.execute(
+                select(OrganizationAssetSoftware.id).where(OrganizationAssetSoftware.software_version_id.is_(None))
+            )
+        ).all()
+        legacy_left = await sw.has_legacy_package_record(session, org)
+    assert ("npm", npm_id) in after and {e for e, _ in after} == {"npm", "cargo"}
+    assert unlinked == [] and not legacy_left
+
+
 # ── Slice 1b: an administrator's writes ───────────────────────────────────────────
 
 PORTAL_CPE = "cpe:2.3:a:acme:portal:*:*:*:*:*:*:*:*"
@@ -295,6 +365,32 @@ async def test_a_hand_attachment_follows_the_asset_through_rebuilds_and_detaches
     assert docs == []
 
 
+async def test_attach_by_name_types_the_software_once_and_refuses_a_synced_one() -> None:  # #4025
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        asset_id = (await session.execute(select(OrganizationAsset.id))).scalars().one()
+        first = await sw.attach_software_by_name(
+            session, org, asset_id, vendor="Elastic", product="Kibana", version="8.15.0"
+        )
+        again = await sw.attach_software_by_name(
+            session, org, asset_id, vendor="elastic", product=" Kibana ", version="8.15.1"
+        )
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        found = await sw.software_by_name(session, org, "Elastic", "Kibana")
+        assert found is not None
+        attached = await sw.get_software(session, org, found.id)
+        with pytest.raises(sw.SoftwareError) as synced:
+            await sw.attach_software_by_name(session, org, asset_id, vendor="Google", product="Chrome")
+    assert first["created"] and not again["created"]
+    assert first["software_id"] == again["software_id"] == str(found.id)
+    assert attached is not None and sorted(i["version"] for i in attached["installations"]["items"]) == [
+        "8.15.0",
+        "8.15.1",
+    ]
+    assert synced.value.status == 422
+
+
 async def test_deleting_a_hand_typed_software_removes_its_attachments() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _setup(session, [HOST])
@@ -308,6 +404,52 @@ async def test_deleting_a_hand_typed_software_removes_its_attachments() -> None:
         names = [s["name"] for s in (await sw.list_software(session, org)).items]
     assert gone["detached"] == 1
     assert names == ["Google Chrome"]
+
+
+async def test_hand_typed_packages_of_two_ecosystems_attach_detach_and_delete_apart() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        asset_id = (await session.execute(select(OrganizationAsset.id))).scalars().one()
+        npm = uuid.UUID((await sw.create_software(session, org, vendor="", product="tar", purl="pkg:npm/tar"))["id"])
+        cargo = uuid.UUID(
+            (await sw.create_software(session, org, vendor="", product="tar", purl="pkg:cargo/tar"))["id"]
+        )
+        await sw.attach_software(session, org, npm, asset_id, version="6.2.1")
+        cargo_first = await sw.attach_software(session, org, cargo, asset_id, version="6.2.1")
+        removed = await sw.detach_software(session, org, npm, asset_id)
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        npm_after = await sw.get_software(session, org, npm)
+        cargo_after = await sw.get_software(session, org, cargo)
+        gone = await sw.delete_software(session, org, npm)
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        cargo_kept = await sw.get_software(session, org, cargo)
+    assert cargo_first["added"] and removed == 1
+    assert npm_after is not None and npm_after["asset_count"] == 0
+    assert cargo_after is not None and cargo_after["asset_count"] == 1
+    assert gone["detached"] == 0
+    assert cargo_kept is not None and cargo_kept["asset_count"] == 1 and cargo_kept["ecosystem"] == "cargo"
+
+
+async def test_a_purl_change_moves_a_hand_typed_software_and_its_attachments_to_the_new_ecosystem() -> None:
+    async with _database() as sessions, sessions() as session:
+        org = await _setup(session, [HOST])
+        asset_id = (await session.execute(select(OrganizationAsset.id))).scalars().one()
+        soft_id = uuid.UUID(
+            (await sw.create_software(session, org, vendor="", product="tar", purl="pkg:npm/tar"))["id"]
+        )
+        other = uuid.UUID((await sw.create_software(session, org, vendor="", product="tar", purl="pkg:pypi/tar"))["id"])
+        await sw.attach_software(session, org, soft_id, asset_id, version="1.0")
+        after, changed = await sw.update_software(session, org, soft_id, {"purl": "pkg:cargo/tar"})
+        with pytest.raises(sw.SoftwareError) as clash:
+            await sw.update_software(session, org, other, {"purl": "pkg:cargo/tar"})
+        await store.rebuild_from_profile(session, org)
+        await session.commit()
+        moved = await sw.get_software(session, org, soft_id)
+    assert after["ecosystem"] == "cargo" and changed["purl"] == ["pkg:npm/tar", "pkg:cargo/tar"]
+    assert clash.value.status == 409
+    assert moved is not None and moved["asset_count"] == 1 and moved["purl"] == "pkg:cargo/tar"
 
 
 async def test_the_csv_export_lists_the_software_and_neutralises_formulas() -> None:

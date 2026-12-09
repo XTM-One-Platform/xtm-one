@@ -441,6 +441,10 @@ export interface PrioritizationPolicy {
   pir_min_score_threat?: number;
   /** #2798: the relevance score (0 to 100) from which a threat is relevant; below it the case closes at scoping. Backend default 50. */
   relevance_min_score_threat?: number;
+  /** #4125: the severity a code flaw or a new vulnerability needs to open a case (source word, else its CVSS band); "" is no floor. Backend default "high". */
+  vulnerability_severity_min?: "" | "low" | "medium" | "high" | "critical";
+  /** #4125: a flaw in a development or test dependency goes to the watchlist ("watchlist", backend default) or is weighed as any other ("case"). */
+  dev_dependency?: "watchlist" | "case";
 }
 
 /** A case ticket status, as the backend stores it on `case.tickets` (ctem_case_loop.TICKET_STATUSES). */
@@ -640,6 +644,20 @@ export const IMPORT_SOURCE_NAMES: Record<string, string> = {
   servicenow: "ServiceNow",
   github: "GitHub",
   gitlab: "GitLab",
+  wiz: "Wiz",
+  aws: "AWS",
+  azure: "Microsoft Azure",
+  runzero: "runZero",
+  gcp: "Google Cloud",
+  tenable: "Tenable",
+  qualys: "Qualys",
+  rapid7: "Rapid7 InsightVM",
+  kubernetes: "Kubernetes",
+  entra: "Microsoft Entra ID",
+  okta: "Okta",
+  prisma_cloud: "Prisma Cloud",
+  sentinelone: "SentinelOne",
+  snyk: "Snyk",
 };
 
 /**
@@ -655,7 +673,103 @@ export const IMPORT_SOURCE_PROVIDER: Record<string, string> = {
   servicenow: "servicenow",
   github: "github",
   gitlab: "gitlab",
+  wiz: "wiz",
+  aws: "aws_security",
+  azure: "azure_cloud",
+  runzero: "runzero",
+  gcp: "gcp_cloud",
+  tenable: "tenable",
+  qualys: "qualys",
+  rapid7: "rapid7",
+  kubernetes: "kubernetes",
+  entra: "entra",
+  okta: "okta",
+  prisma_cloud: "prisma_cloud",
+  sentinelone: "sentinelone",
+  snyk: "snyk",
 };
+
+/**
+ * The kinds of import source and their group titles, in the order the sync dialog groups them
+ * (#3942). @i18n-keys
+ */
+export const IMPORT_SOURCE_CATEGORY_LABELS = {
+  filigran: "Filigran platforms",
+  endpoint: "Endpoint, EDR and MDM",
+  cloud: "Cloud and CNAPP",
+  vulnerability: "Vulnerability scanners",
+  identity: "Identity",
+  cmdb: "CMDB and IT asset management",
+  code: "Code",
+  network: "Network and SASE",
+  other: "Other",
+} as const;
+export type ImportSourceCategory = keyof typeof IMPORT_SOURCE_CATEGORY_LABELS;
+export const IMPORT_SOURCE_CATEGORY_ORDER = Object.keys(IMPORT_SOURCE_CATEGORY_LABELS) as ImportSourceCategory[];
+
+/**
+ * The words a search of the sync dialog also matches per category ("edr", "cmdb"), untranslated:
+ * an administrator types the industry's acronym in every language. Not catalogue keys.
+ */
+const IMPORT_SOURCE_CATEGORY_TERMS: Record<ImportSourceCategory, string> = {
+  filigran: "filigran xtm platform",
+  endpoint: "endpoint edr xdr mdm device",
+  cloud: "cloud cnapp cspm cwpp kubernetes",
+  vulnerability: "vulnerability scanner vm",
+  identity: "identity iam idp sso",
+  cmdb: "cmdb itam itsm asset",
+  code: "code repository scm sbom",
+  network: "network sase ztna firewall",
+  other: "",
+};
+
+/**
+ * The kind of every import source (#3942): a new source declares its category here once, next to its
+ * name; `organization-import-sources.test.ts` fails a source of IMPORT_SOURCE_NAMES without one.
+ */
+export const IMPORT_SOURCE_CATEGORY: Record<string, ImportSourceCategory> = {
+  opencti: "filigran",
+  openaev: "filigran",
+  opencrq: "filigran",
+  intune: "endpoint",
+  defender: "endpoint",
+  tanium: "endpoint",
+  crowdstrike: "endpoint",
+  servicenow: "cmdb",
+  github: "code",
+  gitlab: "code",
+  wiz: "cloud",
+  aws: "cloud",
+  azure: "cloud",
+  runzero: "cmdb",
+  gcp: "cloud",
+  tenable: "vulnerability",
+  qualys: "vulnerability",
+  rapid7: "vulnerability",
+  kubernetes: "cloud",
+  entra: "identity",
+  okta: "identity",
+  prisma_cloud: "cloud",
+  sentinelone: "endpoint",
+  snyk: "code",
+};
+
+/** The category of a source, "other" for one that declares none. */
+export function importSourceCategory(source: string): ImportSourceCategory {
+  return IMPORT_SOURCE_CATEGORY[source] ?? "other";
+}
+
+/**
+ * Whether a source matches the search of the sync dialog (#3942): every word of the query is found in
+ * its name, its key, its category's translated label or the category's search terms, case-insensitively.
+ */
+export function importSourceMatches(source: string, query: string, categoryLabel: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const category = importSourceCategory(source);
+  const haystack = [IMPORT_SOURCE_NAMES[source] ?? source, source, categoryLabel, IMPORT_SOURCE_CATEGORY_TERMS[category]].join(" ").toLowerCase();
+  return words.every((word) => haystack.includes(word));
+}
 
 /** The import sources a connected integration provider opens (an Intune integration opens Intune, a Defender one Defender). */
 export function importSourcesOfProvider(provider: string): string[] {

@@ -247,6 +247,8 @@ function EvaluationCard({
   return (
     <Card className={cn(
       "relative transition-all hover:bg-elevation-hover border-elevation-subtle h-full backdrop-blur-sm layer-1 bg-elevation-default hover:border-accent/30 focus-within:border-accent/30",
+      // The chat composer's working effect: a running evaluation stands out in the grid.
+      evaluation.has_active_runs && "active-border border-accent/30",
       // The blur makes each card its own stacking context: raised while its run menu is
       // open, or the next cards would paint over the menu.
       runMenuOpen && "z-20",

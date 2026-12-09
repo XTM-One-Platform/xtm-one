@@ -84,6 +84,7 @@ from app.services.company_managed_writes import (
     refuse_restricted_write,
     restricted_governors,
 )
+from app.services.fleet_health_cards import lost_blockers_result, supersede_past_due_cards, supersession_result
 from app.services.ownership_scope import ownership_clause
 from app.services.work_item_a2a_refs import delegating_agents, names_a2a_task, refuse_unknown_a2a_tasks
 from app.services.work_item_blocked_refs import all_satisfied as all_refs_satisfied
@@ -565,6 +566,9 @@ def work_item_stale_reason(
     # scheduler reopens it once they are done.
     if waits_on_items(item):
         return None
+    # A demo copy's gate card (#4385) is never production work: no stale flag.
+    if _is_demo_card(item):
+        return None
     now = now or datetime.now(UTC)
     due = _aware(item.due_at)
     if due is not None and not held_by_live_run(item, holders) and due < now:
@@ -618,6 +622,14 @@ def is_work_item_stale(
     inactivity, one waiting on a deployment nobody observes always is).
     """
     return work_item_stale_reason(item, now, holders) is not None
+
+
+def _is_demo_card(item: Any) -> bool:
+    """Whether *item* is a demo copy's gate card (#4385, pure): :func:`ctem_case_demo.demo_card_clause` in Python."""
+    from app.services.ctem_case_demo import DEMO_CARD_KEY, RESET_PAYLOAD_KEY
+
+    payload = getattr(item, "payload", None)
+    return isinstance(payload, dict) and (DEMO_CARD_KEY in payload or RESET_PAYLOAD_KEY in payload)
 
 
 def waits_on_items(item: Any) -> bool:
@@ -1686,6 +1698,13 @@ def parse_time_filter(value: str | datetime | None, name: str) -> datetime | Non
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _demo_card_sql() -> ColumnElement[bool]:
+    """SQL: a demo copy's gate card (#4385), left out of every person queue and stale count."""
+    from app.services.ctem_case_demo import demo_card_clause
+
+    return demo_card_clause()
+
+
 def _stale_sql_clause(now: datetime):
     """SQL mirror of :func:`is_work_item_stale` (non-terminal scope assumed).
 
@@ -1709,7 +1728,7 @@ def _stale_sql_clause(now: datetime):
     # Blocked on other items: never stale (``is_work_item_stale``).
     not_waiting = not_(and_(WorkItem.status == "blocked", WorkItem.blocked_on.is_not(None)))
     if window is None:
-        return and_(WorkItem.action_mode.is_(None), not_waiting, past_due)
+        return and_(WorkItem.action_mode.is_(None), not_waiting, not_(_demo_card_sql()), past_due)
     from app.services.work_item_blocked_refs import observed_deployment_repositories
 
     refs_text = cast(WorkItem.blocked_on_refs, String)
@@ -1739,8 +1758,10 @@ def _stale_sql_clause(now: datetime):
         not_(gated),
         elapsed,
     )
-    # A scheduled item is never stale (``is_work_item_stale``).
-    return and_(WorkItem.action_mode.is_(None), not_waiting, or_(past_due, never_releases, quiet))
+    # A scheduled item is never stale (``is_work_item_stale``); nor a demo copy's gate card (#4385).
+    return and_(
+        WorkItem.action_mode.is_(None), not_waiting, not_(_demo_card_sql()), or_(past_due, never_releases, quiet)
+    )
 
 
 def _iso_or_none(value: datetime | None) -> str | None:
@@ -2258,6 +2279,8 @@ async def create_work_item(
     # A notify ask is checked now, while its writer can still fix it.
     # A test item may only notify a test recipient.
     payload = normalize_notify_payload(payload, correlation_key=correlation_key, title=title)
+    # The requeue stamp is the platform's: never taken from a writer (#3560).
+    payload = carry_requeued_at(payload)
     from app.services.work_item_main_red import main_red_key_of, normalize_main_red
 
     # A red on main is carried once, whatever key it is filed under.
@@ -2361,9 +2384,15 @@ async def create_work_item(
         written_ask = structured_ask
         structured_ask = await _complete_case_ask(db, key, structured_ask)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
-        from app.services.ctem_decision_retarget import with_filed_for_version
+        from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
         payload = await with_filed_for_version(db, key, payload)
+        # A review decision records the threat package it asks a person to approve (#4177).
+        payload = await with_filed_for_package(db, key, payload)
+        # A Mobilize decision records the ticketing setting that refused the loop's create (#4421).
+        from app.services.ctem_mobilize_premise import with_ticketing_premise
+
+        payload = await with_ticketing_premise(db, key, payload)
         # The card the platform completed is held to the same readability rule as the agent's text (#3262).
         structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
         ask_warnings += composed_warnings
@@ -2393,7 +2422,10 @@ async def create_work_item(
                 found = await get_work_item(str(carriers[0].id), user_id=user_id)
                 if found is not None:
                     return {**found, "deduplicated": True, "dedupe_by": "main_red"}
-        if dedupe and key:
+        from app.services import ctem_retest_launches
+
+        # A re-test launch approval is joined below, never returned unchanged here (#4386).
+        if dedupe and key and not ctem_retest_launches.skips_generic_dedupe(key, needs_human):
             await _lock_dedupe_scope(db, owner_uuid, user_id, key)
             existing = await _same_open_item(db, user_id, key, match_title, named_workspace)
             if existing is None and workspace_id != named_workspace:
@@ -2510,6 +2542,77 @@ async def create_work_item(
                 reason = f"{ctem_decision_groups.GROUPED_REASON_LEAD}{group_item.id}"
                 # The person is asked by the group's card alone.
                 waits_for, waits_for_groups = None, None
+        if needs_human and key and grouped is None:
+            # One launch approval per scenario and asset (#4386): a re-test joins the one still waiting.
+            joined = await ctem_retest_launches.join_open_launch(
+                db,
+                correlation_key=key,
+                user_id=user_uuid,
+                owner_agent_id=owner_uuid,
+                workspace_id=workspace_id,
+                title=title,
+                payload=payload,
+                now=now,
+            )
+            if joined is not None:
+                await db.commit()
+                found = await get_work_item(str(joined.id), user_id=user_id)
+                if found is not None:
+                    return {**found, "deduplicated": True, "dedupe_by": "retest_launch"}
+
+        from app.services.work_item_case_decision_fold import fold_into_open_decision, waits_for_a_person
+
+        if (
+            key
+            and grouped is None
+            and waits_for_a_person(
+                needs_human=needs_human, owner_agent_id=owner_uuid, status=status, due_at=_parse_due(due_at)
+            )
+        ):
+            # One person, one open decision per CTEM case (#4388): a card about a case that already
+            # waits on that person is a note on the decision, whatever agent or assignment files it.
+            # An unowned dated card waits for its person once due, so it folds too (#4424).
+            fold = await fold_into_open_decision(
+                db,
+                key=key,
+                payload=payload,
+                title=title,
+                description=description,
+                person=waits_for or user_uuid,
+                now=now,
+            )
+            if fold is not None:
+                await db.commit()
+                warning = "Not created (#4388): the case already has this open decision for the same person; " + (
+                    "your card's text is a note on it."
+                    if fold.note
+                    else "a card with this key was already noted on it."
+                )
+                # The note is written: the answer never depends on the caller reading the decision.
+                found = await get_work_item(str(fold.decision_id), user_id=user_id)
+                return {
+                    **(found or {"id": str(fold.decision_id)}),
+                    "folded_into": str(fold.decision_id),
+                    "warnings": [warning],
+                }
+        if key and grouped is None:
+            from app.services import ctem_execution_failure_link
+
+            # One OpenAEV execution fault, one decision (#4334): a case's re-run gate and the
+            # injector fault of the same case name each other, and the gate waits on the fault.
+            linked = await ctem_execution_failure_link.link_at_create(
+                db, correlation_key=key, payload=payload, new_item_id=new_item_id, now=now
+            )
+            if linked is not None:
+                payload = linked.payload
+                line = linked.note_for(bool(needs_human))
+                description = f"{line}\n\n{description}" if description else line
+                if linked.park_on and needs_human:
+                    needs_human = None
+                    status = "blocked"
+                    blockers = list(dict.fromkeys([*(blockers or []), *linked.park_on]))
+                    reason = ctem_execution_failure_link.parked_reason(linked.park_on)
+                    # Its recipient is kept: the card it gets back goes to the same person.
         item = WorkItem(
             id=new_item_id,
             user_id=user_uuid,
@@ -2766,8 +2869,10 @@ async def update_work_item(
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids:
+        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None:
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
+            # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
+            # never from a read a concurrent requeue has since overwritten.
             query = query.with_for_update()
         item = (await db.execute(query)).scalar_one_or_none()
         if item is None:
@@ -2988,6 +3093,11 @@ async def update_work_item(
                 run_person_chosen=bool(getattr(writer, "run_person_chosen", False)),
             )
         previous_status = item.status
+        # What the item waited on before this write: a fleet health card about it
+        # is superseded when that changes (#3820).
+        blocked_on_before = list(getattr(item, "blocked_on", None) or [])
+        refs_before = list(getattr(item, "blocked_on_refs", None) or [])
+        due_before = getattr(item, "due_at", None)
         if title is not None:
             item.title = title.strip()[:2000] or item.title
         if description is not None:
@@ -3029,13 +3139,17 @@ async def update_work_item(
             # A test item may only notify a test recipient.
             # The work_item.past_due mark is the platform's too (#1662).
             # So are the decision marks: opened, unseen alert (#2390).
-            item.payload = carry_decision_marks(
-                carry_past_due_mark(
-                    normalize_notify_payload(
-                        payload,
+            # So is the requeue stamp (#3560).
+            item.payload = carry_requeued_at(
+                carry_decision_marks(
+                    carry_past_due_mark(
+                        normalize_notify_payload(
+                            payload,
+                            item.payload,
+                            correlation_key=item.correlation_key,
+                            title=item.title,
+                        ),
                         item.payload,
-                        correlation_key=item.correlation_key,
-                        title=item.title,
                     ),
                     item.payload,
                 ),
@@ -3182,10 +3296,22 @@ async def update_work_item(
         relay_holder = getattr(item, "claimed_by_run_id", None) if note else None
         relay_title = item.title
         finished = item.status in WORK_ITEM_TERMINAL_STATUSES and previous_status not in WORK_ITEM_TERMINAL_STATUSES
+        cards_result = supersession_result(
+            item,
+            previous_status=previous_status,
+            blocked_on_before=blocked_on_before,
+            refs_before=refs_before,
+            blockers_written=blockers is not None or refs is not None,
+            due_before=due_before,
+            now=now,
+        )
         await db.commit()
         item_id = str(item.id)
 
     await _publish(events)
+    if cards_result is not None:
+        # A fleet health past_due card about this item no longer describes it (#3820).
+        await supersede_past_due_cards(item_id, cards_result)
     if finished:
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(item_id)
@@ -4165,6 +4291,8 @@ async def complete_work_item(
         if cited_file_ids:
             item.attachment_file_ids = _with_cited_attachment_ids(item, cited_file_ids)
         previous_status = item.status
+        # Only an item with a due date can have a fleet health past_due card (#3820).
+        had_due = getattr(item, "due_at", None) is not None
         item.status = status
         _clear_person_wait_if_finished(item)
         if result is not None:
@@ -4184,6 +4312,9 @@ async def complete_work_item(
         await db.commit()
     await _publish(events)
     if previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+        if had_due:
+            # A fleet health past_due card about a finished item asks nothing any more (#3820).
+            await supersede_past_due_cards(wid, f"Superseded: the item is {status}.")
         # Its waiters are released by this write, not at the next tick (#11711).
         await release_dependants_of(wid)
     if finished_note is not None:
@@ -5223,6 +5354,22 @@ def release_exhausted_event(item: Any, *, previous_status: str | None) -> tuple[
     return ("work_item.release_exhausted", data)
 
 
+#: Stamped in the payload of an item put back in the queue: when it was filed again (#3560).
+#: The platform's alone: a writer's payload never sets, changes or drops it.
+REQUEUED_AT_FIELD = "_requeued_at"
+
+
+def carry_requeued_at(payload: Any, previous: Any = None) -> Any:
+    """*payload* (a writer's) with the stored requeue stamp kept and any caller value dropped (#3560)."""
+    if not isinstance(payload, dict):
+        return payload
+    kept = {k: v for k, v in payload.items() if k != REQUEUED_AT_FIELD}
+    stamp = previous.get(REQUEUED_AT_FIELD) if isinstance(previous, dict) else None
+    if stamp is not None:
+        kept[REQUEUED_AT_FIELD] = stamp
+    return kept
+
+
 async def requeue_work_item(
     work_item_id: str,
     *,
@@ -5251,8 +5398,11 @@ async def requeue_work_item(
     uid = safe_uuid(user_id) if user_id else None
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
+        # Locked like a payload update: the requeue stamp and a concurrent payload write never cross (#3560).
         item = (
-            await db.execute(select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)))
+            await db.execute(
+                select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer)).with_for_update()
+            )
         ).scalar_one_or_none()
         if item is None or await _gate_write(db, writer, item, "requeue") is None:
             return None
@@ -5262,6 +5412,8 @@ async def requeue_work_item(
             previous_status = item.status
             payload = dict(item.payload or {})
             payload.pop("_dispatch_attempts", None)
+            # Filed again now: a cleanup bounded by an earlier close leaves it alone (#3560).
+            payload[REQUEUED_AT_FIELD] = datetime.now(UTC).isoformat()
             item.payload = payload
             item.status = "open"
             item.claimed_by_agent_id = None
@@ -5352,6 +5504,13 @@ def _repeats_kept_answer(payload: object, key: str | None, words: str) -> bool:
     return same_option and (stored.get("text") or "") == words
 
 
+async def _answerer_is_admin(db: Any, uid: uuid.UUID) -> bool:
+    from app.models.user import User
+
+    role = (await db.execute(select(User.role).where(User.id == uid))).scalar_one_or_none()
+    return bool(role == "admin")
+
+
 async def answer_work_item(
     work_item_id: str,
     *,
@@ -5440,6 +5599,12 @@ async def answer_work_item(
             answer["answered_by"] = answered_by
         if acting_as:
             answer["actor"] = acting_as
+        from app.services.fleet_health_cards import past_due_answer_fields
+
+        # A fleet health past_due card's answer carries the due date its option or text names (#4304).
+        resolved = past_due_answer_fields(item.correlation_key, label, words, answered_at=now)
+        if resolved:
+            answer["past_due"] = resolved
         from app.services import ctem_decision_groups
         from app.services.ctem_decision_retarget import (
             NOT_APPLIED_KEY,
@@ -5499,6 +5664,16 @@ async def answer_work_item(
         from app.services import ctem_case_demo
 
         demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
+        if demo_case is not None and ctem_case_demo.takes_production_answer(demo_case, item.payload):
+            if uid is None or (item.waits_for_user_id != uid and not await _answerer_is_admin(db, uid)):
+                # A demo copy is an administrator's (#3475): only its card's recipient or an
+                # administrator starts its live work; anyone else the card is visible to does not.
+                await db.rollback()
+                return None
+            # A copy reset to a gate (#3528) is worked as in production from its answer on: the item
+            # reopens to its owner and the Gate answered run applies it, on the copy alone.
+            ctem_case_demo.go_live(demo_case)
+            demo_case = None
         if demo_case is not None:
             # A gate on a demo case (#3475): the answer is recorded on the case history and the
             # item ends done; no owner run is dispatched, no ticket, no event, no loop step.
@@ -5529,6 +5704,46 @@ async def answer_work_item(
             await db.commit()
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
+        from app.services import ctem_case_asset_retire
+
+        if (
+            key == ctem_case_asset_retire.PROPOSED_CLOSE_OPTION
+            and not ctem_decision_groups.is_group_key(item.correlation_key)
+            and isinstance((item.payload or {}).get(ctem_case_asset_retire.PROPOSED_CLOSE_PAYLOAD), dict)
+        ):
+            # The close the case sweep proposed (#4194): the person accepted it, the case closes now
+            # through the sweep's own close path; nothing is left for an owner run to apply.
+            from app.models.decision_hooks import answer_actor as close_actor
+            from app.services import ctem_case_loop
+
+            pending = ctem_case_loop.PendingEvents()
+            previous_status = item.status
+            # The decisions row records who answered by id (#4179), as every other answer does.
+            close_token = close_actor.set(uid)
+            item.needs_human = None
+            item.ask = None
+            item.blocked_on = None
+            item.blocked_on_refs = None
+            item.blocked_reason = None
+            item.claimed_by_agent_id = None
+            item.claimed_by_run_id = None
+            item.claimed_at = None
+            item.last_activity_at = now
+            try:
+                closed = await ctem_case_asset_retire.apply_proposed_close(
+                    db, item, answered_by=answered_by or acting_as or "", now=now, events=pending
+                )
+                if not closed:
+                    # The case closed meanwhile: the decision has nothing left to decide.
+                    item.status = "done"
+                    item.completed_at = now
+                    item.result = f"Answered: {said} (the case was already closed)"
+                await db.commit()
+            finally:
+                close_actor.reset(close_token)
+            await ctem_case_loop.publish_pending(pending)
+            await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
         if group_answer:
@@ -5540,38 +5755,44 @@ async def answer_work_item(
                 for fanned_id in fanned:
                     await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
                 return await _read_back(work_item_id, user_id=user_id, writer=writer)
-        previous_status = item.status
-        # A group answered whole is done, even when each case went back to its own card (#2801).
-        item.status = "done" if fanned or group_answer else "open"
-        if fanned or group_answer:
-            item.completed_at = now
-            item.result = f"Answered for {len(fanned)} grouped case(s): {said}"
-        item.claimed_by_agent_id = None
-        item.claimed_by_run_id = None
-        item.claimed_at = None
-        item.blocked_on = None
-        item.blocked_on_refs = None
-        item.blocked_reason = None
-        item.needs_human = None
-        item.ask = None
-        item.last_activity_at = now
-        unapplied = False
-        if item.status == "open":
-            from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
-
-            # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
-            unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
-            if unapplied:
-                item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
-                warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
-                # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
-                rest = item.description[len(note) :]
-                item.description = f"{note}\n\n{warn}{rest}"
         from app.models.decision_hooks import answer_actor
 
-        # The decisions row (#842, S2) records who answered by id, not by name.
+        # The decisions row (#842, S2) records who answered by id, not by name: set before
+        # needs_human clears, since a query below autoflushes and may close the row (#4179).
         token = answer_actor.set(uid)
         try:
+            previous_status = item.status
+            # A group answered whole is done, even when each case went back to its own card (#2801).
+            item.status = "done" if fanned or group_answer else "open"
+            if fanned or group_answer:
+                item.completed_at = now
+                item.result = f"Answered for {len(fanned)} grouped case(s): {said}"
+            item.claimed_by_agent_id = None
+            item.claimed_by_run_id = None
+            item.claimed_at = None
+            item.blocked_on = None
+            item.blocked_on_refs = None
+            item.blocked_reason = None
+            item.needs_human = None
+            item.ask = None
+            item.last_activity_at = now
+            if not group_answer:
+                from app.services import ctem_execution_failure_link
+
+                # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
+                await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+            unapplied = False
+            if item.status == "open":
+                from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
+
+                # Nothing enabled to apply it (#3127): recorded, flagged, replayed when one is enabled.
+                unapplied = not await has_answer_consumer(db, item, previous_status=previous_status)
+                if unapplied:
+                    item.payload = {**payload, "answer": {**answer, UNAPPLIED_KEY: True}}
+                    warn = stamped_note(UNAPPLIED_ANSWER_NOTE, now)
+                    # The ANSWERED note stays the first line (#2891 reads it there); the warning follows it.
+                    rest = item.description[len(note) :]
+                    item.description = f"{note}\n\n{warn}{rest}"
             await db.commit()
         finally:
             answer_actor.reset(token)
@@ -5614,6 +5835,40 @@ class WorkItemAskRefusedError(ValueError):
     """The ask cannot be sent: no agent, agent disabled, item finished, or a send already pending."""
 
 
+#: It's solved on an item waiting for a decision with options (#4111): the card is the answer.
+ASK_DECISION_REFUSAL = "this work item waits for a decision: pick an option on its card"
+#: Do it on such an item whose ask recommends no option: nothing to take for the person.
+ASK_NO_RECOMMENDATION_REFUSAL = "this work item waits for a decision with no recommended option: pick one on its card"
+
+
+def decision_options(item: Any) -> list[dict[str, Any]]:
+    """The options of the decision *item* waits for (``needs_human`` and an ask with options), else ``[]``."""
+    if not getattr(item, "needs_human", None):
+        return []
+    ask = getattr(item, "ask", None) or {}
+    options = ask.get("options") if isinstance(ask, dict) else None
+    return [o for o in options or [] if isinstance(o, dict) and o.get("key")]
+
+
+def ask_answer_option(item: Any, action: str) -> str | None:
+    """The option an ask answers on an item waiting for a decision with options (#4111), else ``None``.
+
+    A decision's owner hears its answer, never an ask: It's solved does not
+    say which option holds, so it is refused (the person picks on the card);
+    Do it takes the ask's recommended option, refused when it recommends
+    none. Re-check, or an item with no decision, is an ask as before.
+    """
+    options = decision_options(item)
+    if not options or action == "recheck":
+        return None
+    if action == "solved":
+        raise WorkItemAskRefusedError(ASK_DECISION_REFUSAL)
+    recommended = str(((getattr(item, "ask", None) or {}).get("recommendation")) or "").strip()
+    if not recommended or not any(str(o["key"]).casefold() == recommended.casefold() for o in options):
+        raise WorkItemAskRefusedError(ASK_NO_RECOMMENDATION_REFUSAL)
+    return recommended
+
+
 def ask_run_prompt(action: str, work_item_id: str, asked_by: str | None, text: str | None) -> str:
     """The fixed platform text a run started by an ask reads: the item by id, its content as data."""
     who = asked_by or "A person"
@@ -5645,6 +5900,86 @@ def ask_pending(item: Any, now: datetime) -> bool:
     return last is None or last <= at + timedelta(seconds=1)
 
 
+async def _record_ask(
+    db: Any,
+    item: Any,
+    *,
+    action: str,
+    via: str,
+    words: str | None,
+    asked_by: str | None,
+    agent: Any,
+    now: datetime,
+) -> tuple[str, str, str]:
+    """Write an ask on the locked *item* and commit: the stamped note, ``payload._ask``,
+    and through an inbox the item back to ``open``, unclaimed. Returns its previous
+    status, the note and its title."""
+    who = f" by {asked_by}" if asked_by else ""
+    said = f": {words}" if words else ""
+    note = stamped_note(f"{_ASK_NOTES[action]}{who}{said} (sent to {agent.name})", now)
+    item.description = f"{note}\n\n{item.description}" if item.description else note
+    payload = dict(item.payload or {})
+    payload["_ask"] = {
+        "action": action,
+        "at": now.isoformat(),
+        "by": asked_by,
+        "text": words,
+        "agent_id": str(agent.id),
+        "via": via,
+    }
+    previous_status = item.status
+    if via == "inbox":
+        payload.pop("_dispatch_attempts", None)
+        item.status = "open"
+        item.claimed_by_agent_id = None
+        item.claimed_by_run_id = None
+        item.claimed_at = None
+        # The agent re-asks or re-blocks when the wait still holds.
+        item.blocked_on = None
+        item.blocked_on_refs = None
+        item.needs_human = None
+        # The person's ask is the wake: a pickup deferral (a run's own, the
+        # unchanged-red or green hand-off defer) would keep the inbox from
+        # taking it until then, with a note saying it was sent (#1862).
+        item.not_before = None
+        payload.pop(RED_DEFERRED_UNTIL_KEY, None)
+    item.payload = payload
+    item.last_activity_at = now
+    item_title = item.title
+    await db.commit()
+    return previous_status, note, item_title
+
+
+async def _recheck_mobilize_premise(db: Any, item: Any, now: datetime) -> str | None:
+    """Re-read the ticketing premise of a Mobilize decision on Re-check (#4421) and commit when it lifted.
+
+    Answers the item's previous status when the card was cancelled (the loop
+    opened the ticket), else ``None`` and nothing is written: the ask goes on.
+    """
+    from app.services import ctem_mobilize_premise as premise
+
+    if not premise.is_mobilize_key(item.correlation_key):
+        return None
+    from app.core.config import settings as app_settings
+    from app.services import ctem_case_loop as case_loop
+
+    previous = str(item.status)
+    pending = case_loop.PendingEvents()
+    try:
+        async with db.begin_nested():
+            outcome = await premise.recheck(
+                db, item, base_url=getattr(app_settings, "frontend_url", "") or "", now=now, events=pending
+            )
+    except Exception:
+        logger.warning("Re-check of Mobilize decision %s: premise read failed", item.id, exc_info=True)
+        return None
+    if outcome.get("outcome") != "lifted":
+        return None
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    return previous
+
+
 async def ask_work_item(
     work_item_id: str,
     *,
@@ -5663,9 +5998,14 @@ async def ask_work_item(
     nudged), else a run of the agent as the person on fixed platform text
     naming the item (:func:`ask_run_prompt`). An item a live run holds keeps
     its claim: the note is relayed to that run as a steer (``via`` "holder"),
-    nothing is unclaimed and no run is started. Returns ``{"item", "agent",
-    "via"}``, ``None`` when the item is not found or not writable. Raises
-    :class:`WorkItemAskRefusedError` with the reason in words.
+    nothing is unclaimed and no run is started. The inbox is chosen only when
+    one of the owner's inboxes takes this item (its correlation prefix and
+    priority, the dispatch's own rule), else a run (#4111). On an item waiting
+    for a decision with options, Do it answers the recommended option through
+    :func:`answer_work_item` (``via`` "answer", the decision listener hears it)
+    and It's solved is refused (:func:`ask_answer_option`). Returns ``{"item",
+    "agent", "via"}``, ``None`` when the item is not found or not writable.
+    Raises :class:`WorkItemAskRefusedError` with the reason in words.
     """
     from app.core.database import async_session
     from app.models.agent import Agent
@@ -5699,6 +6039,14 @@ async def ask_work_item(
             raise WorkItemAskRefusedError(f"{agent.name} is disabled: enable it, or reassign the work item")
         if ask_pending(item, now):
             raise WorkItemAskRefusedError(f"already sent, waiting for {agent.name}")
+        if action == "recheck":
+            # A Mobilize decision filed under a ticketing setting re-reads it first (#4421):
+            # a setting that no longer refuses the case opens the ticket and cancels the card.
+            lifted = await _recheck_mobilize_premise(db, item, now)
+            if lifted is not None:
+                await publish_transition(wid, previous_status=lifted, note=None)
+                view = await _read_back(work_item_id, user_id=user_id, writer=writer)
+                return {"item": view, "agent": {"id": str(agent.id), "name": agent.name}, "via": "premise"}
         # A live run already holds the item: it keeps its claim and reads the
         # ask as a steer; unclaiming it or starting a run would work the item
         # twice (the claim model, #12040). The claim is released only by its
@@ -5710,44 +6058,32 @@ async def ask_work_item(
                 via = "holder"
             else:
                 holder_run_id = None
-        if via == "run" and item.owner_agent_id == agent.id:
-            inboxes = await load_assignment_inboxes(db)
-            if any(inbox.owner_agent_id == str(agent.id) for inbox in inboxes):
-                via = "inbox"
-        who = f" by {asked_by}" if asked_by else ""
-        said = f": {words}" if words else ""
-        note = stamped_note(f"{_ASK_NOTES[action]}{who}{said} (sent to {agent.name})", now)
-        item.description = f"{note}\n\n{item.description}" if item.description else note
-        payload = dict(item.payload or {})
-        payload["_ask"] = {
-            "action": action,
-            "at": now.isoformat(),
-            "by": asked_by,
-            "text": words,
-            "agent_id": str(agent.id),
-            "via": via,
-        }
-        previous_status = item.status
-        if via == "inbox":
-            payload.pop("_dispatch_attempts", None)
-            item.status = "open"
-            item.claimed_by_agent_id = None
-            item.claimed_by_run_id = None
-            item.claimed_at = None
-            # The agent re-asks or re-blocks when the wait still holds.
-            item.blocked_on = None
-            item.blocked_on_refs = None
-            item.needs_human = None
-            # The person's ask is the wake: a pickup deferral (a run's own, the
-            # unchanged-red or green hand-off defer) would keep the inbox from
-            # taking it until then, with a note saying it was sent (#1862).
-            item.not_before = None
-            payload.pop(RED_DEFERRED_UNTIL_KEY, None)
-        item.payload = payload
-        item.last_activity_at = now
         agent_ref = {"id": str(agent.id), "name": agent.name}
-        item_title = item.title
-        await db.commit()
+        # A decision with options is answered, never asked (#4111): its owner's
+        # decision listener hears an answer, not an ask.
+        answer_option = ask_answer_option(item, action) if via != "holder" else None
+        if answer_option is not None:
+            await db.rollback()
+        elif via == "run" and item.owner_agent_id == agent.id:
+            from app.services.work_item_answer_consumers import inbox_takes_item
+
+            # Only an inbox whose prefix and priority take THIS item (#4111): an
+            # owner's inbox that filters it out would leave it open in no queue.
+            if await inbox_takes_item(db, item):
+                via = "inbox"
+        if answer_option is None:
+            previous_status, note, item_title = await _record_ask(
+                db, item, action=action, via=via, words=words, asked_by=asked_by, agent=agent, now=now
+            )
+    if answer_option is not None:
+        # answer_work_item takes its own lock: the ask's session is closed first.
+        try:
+            view = await answer_work_item(
+                work_item_id, user_id=user_id, option=answer_option, answered_by=asked_by, writer=writer
+            )
+        except (WorkItemNotWaitingError, ValueError) as exc:
+            raise WorkItemAskRefusedError(str(exc)) from exc
+        return None if view is None else {"item": view, "agent": agent_ref, "via": "answer"}
     await publish_transition(wid, previous_status=previous_status, note=note)
     if via == "holder":
         from app.services import work_item_note_steering
@@ -6748,22 +7084,21 @@ def _waits_for_person_clause(user_uuid: uuid.UUID, now: datetime):
     agent, not for them (#2500, :func:`answered_keeps_waiting_clause`; the
     decisions inbox applies the same clause, ``decision_inbox.waiting_for``).
     """
+    from app.services.work_item_case_decision_fold import unowned_dated_clause
     from app.services.work_item_recipient import recipient_clause
 
     return and_(
         WorkItem.action_mode.is_(None),
+        # A demo copy's gate card (#4385) is answered from the copy's page, never owed in a queue.
+        not_(_demo_card_sql()),
         or_(
             and_(
                 WorkItem.needs_human.is_(True),
                 not_(answered_keeps_waiting_clause()),
                 recipient_clause(user_uuid),
             ),
-            and_(
-                WorkItem.user_id == user_uuid,
-                WorkItem.owner_agent_id.is_(None),
-                WorkItem.status == "open",
-                WorkItem.due_at < now,
-            ),
+            # The unowned dated branch is the one the #4388 fold and its repair read (#4424).
+            and_(WorkItem.user_id == user_uuid, unowned_dated_clause(now)),
         ),
     )
 
@@ -7791,10 +8126,14 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
     Returns how many items were reopened.
     """
     from app.core.database import async_session
+    from app.services import ctem_execution_failure_link
 
     now = datetime.now(UTC)
     reopened = 0
     unblocked_items: list[tuple[uuid.UUID, str]] = []
+    # Items whose blockers were all cancelled or are gone: a fleet health card
+    # about them asked about a wait that no longer exists (#3820).
+    lost_blockers: list[tuple[uuid.UUID, list[str]]] = []
     async with async_session() as db:
         rows = (
             await db.execute(
@@ -7805,6 +8144,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     WorkItem.blocked_on_refs,
                     WorkItem.payload,
                     WorkItem.needs_human,
+                    WorkItem.blocked_reason,
                 )
                 .where(
                     WorkItem.status == "blocked",
@@ -7818,7 +8158,9 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
         ).all()
         if not rows:
             return 0
-        wanted = {safe_uuid(str(b)) for _id, blockers, _notes, _refs, _payload, _human in rows for b in blockers or []}
+        wanted = {
+            safe_uuid(str(b)) for _id, blockers, _notes, _refs, _payload, _human, _reason in rows for b in blockers or []
+        }
         wanted.discard(None)
         statuses: dict[str, str] = {}
         verdicts: dict[str, str | None] = {}
@@ -7854,7 +8196,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     )
                 ).all()
             ]
-        for item_id, blockers, notes, refs, payload, waits_for_person in rows:
+        for item_id, blockers, notes, refs, payload, waits_for_person, why in rows:
             blockers = [str(b) for b in blockers or []]
             release_on = (payload or {}).get(RELEASE_ON_KEY) if isinstance(payload, dict) else None
             note = (
@@ -7870,6 +8212,7 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                 # Treated as a release of the dependency (#762): the rest of its
                 # wait (references) still holds it below, else back to its owner.
                 unblocked = True
+                lost_blockers.append((item_id, blockers))
             # A decided UX review among its blockers still waits for its verdict
             # comment, whether the other blockers finished or were cancelled.
             followers = _pending_verdict_comments(str(item_id), blockers, reviews, verdict_items) if unblocked else []
@@ -7885,6 +8228,11 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
                     .where(WorkItem.id == item_id, WorkItem.status == "blocked", WorkItem.blocked_on.is_not(None))
                     .values(blocked_on=followers, claim_notes=_with_note(notes, wait_note), updated_at=now)
                 )
+                continue
+            if unblocked and ctem_execution_failure_link.is_parked(why):
+                # A CTEM re-run gate parked behind an injector fault that ended unanswered (#4334):
+                # its card comes back instead of an open item nobody is asked about.
+                await ctem_execution_failure_link.restore_parked(db, item_id, note=note["text"], now=now)
                 continue
             if unblocked and ((refs and not all_refs_satisfied(refs)) or waits_for_person):
                 # Its items are done (or cancelled), its pull requests or issues
@@ -7933,6 +8281,8 @@ async def release_satisfied_dependencies(*, limit: int = _RELEASE_BATCH, blocker
         await db.commit()
     for item_id, text in unblocked_items:
         await publish_transition(item_id, previous_status="blocked", note=text)
+    for item_id, lost in lost_blockers:
+        await supersede_past_due_cards(item_id, lost_blockers_result(lost))
     return reopened
 
 

@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -43,6 +43,13 @@ class PlatformRegistration(Base):
     api_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     platform_title: Mapped[str] = mapped_column(String(255), nullable=False)
     platform_version: Mapped[str] = mapped_column(String(50), nullable=False)
+    # Every build the module's processes heartbeated recently, keyed by sender (the
+    # instance id a heartbeat carries, else the version): ``{key: {version,
+    # last_seen_at, instance?}}``, pruned past ``module_versions.LIVE_VERSION_WINDOW``
+    # on each heartbeat. ``platform_version`` stays the last heartbeat's; this map is
+    # what says the module runs two builds at once (xtm-one #4164). ``NULL`` = no
+    # heartbeat recorded since the column exists.
+    live_versions: Mapped[dict[str, dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
 
     contract: Mapped[str] = mapped_column(String(10), nullable=False, default="CE")
     license_type: Mapped[str | None] = mapped_column(String(50), nullable=True)

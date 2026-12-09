@@ -16,6 +16,7 @@ agent-builder surface:
 import json
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -25,6 +26,7 @@ import app.core.database as database
 import app.services.builtin_tools as builtin_tools_module
 from app.models.agent import Agent
 from app.models.knowledge_base import KnowledgeBase
+from app.services import custom_tool_versioning
 from app.services.builtin_tool_aliases import alias_scoped_functions
 from app.tools.base import ToolCall
 
@@ -5799,6 +5801,8 @@ async def test_builder_writes_still_work_on_an_entity_no_package_installed(
     monkeypatch.setattr(config_module.settings, "disable_custom_tools", False, raising=False)
     entity = SimpleNamespace(id=uuid.uuid4(), name="Mine", is_builtin=False, tags=[])
     _stub_manageable_gate(monkeypatch, entity=entity, package_origin=False)
+    # The history needs a real database (test_custom_tool_versioning_postgres.py).
+    monkeypatch.setattr(custom_tool_versioning, "record_custom_tool_version", AsyncMock())
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     id_arg = "tool_id" if "custom_tool" in tool_name else "knowledge_base_id"

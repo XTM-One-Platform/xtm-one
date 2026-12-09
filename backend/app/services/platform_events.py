@@ -205,6 +205,7 @@ _RUN_KEYS = (
     "stop_reason",
     "partial",
     "lost_to_restarts",
+    "resumed",
 )
 _TASK_KEYS = ("task_id", "agent_id", "parent_run_id", "work_item_id", "outcome_preview")
 _A2A_DELEGATION_KEYS = (
@@ -254,8 +255,17 @@ _CTEM_CASE_KEYS = (
     # unless an active use-case fleet takes the case's path.
     "owner_fleet",
 )
-#: ctem_case.validation_finished adds the OpenAEV delivery it reports (#918).
-_CTEM_CASE_VALIDATION_KEYS = (*_CTEM_CASE_KEYS, "openaev.event", "openaev.resource_type", "openaev.resource_id")
+#: ctem_case.validation_finished adds the OpenAEV delivery it reports (#918) and the window it closes (#3620).
+_CTEM_CASE_VALIDATION_KEYS = (
+    *_CTEM_CASE_KEYS,
+    "openaev.event",
+    "openaev.resource_type",
+    "openaev.resource_id",
+    "simulation_id",
+    "scenario_id",
+)
+#: ctem_case.validation_started: the declared window of a validation or re-test run (#3620).
+_CTEM_CASE_WINDOW_KEYS = (*_CTEM_CASE_KEYS, "simulation_id", "scenario_id", "agent_ids", "launched_by.agent_id")
 #: A CTEM signal event carries the signal id and its routing only (#1409): the run reads the
 #: read the signal with list_ctem_signals signal_id, under its own permissions.
 _CTEM_SIGNAL_KEYS = (
@@ -268,6 +278,23 @@ _CTEM_SIGNAL_KEYS = (
     "case_id",
     "pir_floor_met",
     "facts",
+)
+#: A training job event carries the job's plan fields and routing (``dev-docs/training.md`` >
+#: Planning board): the run reads the whole item with get_training_job, as an administrator.
+_TRAINING_JOB_KEYS = (
+    "job_id",
+    "name",
+    "status",
+    "previous_status",
+    "stage",
+    "priority",
+    "runner_id",
+    "base_model",
+    "method",
+    "evaluation_id",
+    "planned_start_at",
+    "verdict",
+    "accepted",
 )
 _VIDEO_KEYS = (
     "job_kind",
@@ -337,10 +364,11 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
             "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
-            "recipients were reminded, never ask again). Filter on owner_agent_id, "
-            "correlation_key (starts_with), priority or needs_human."
+            "recipients were reminded, never ask again) and waits_on_case_decision (it waits on an open "
+            "decision of its CTEM case alone, which got a note: file no card, #4388). Filter on owner_agent_id, "
+            "correlation_key (starts_with), priority, needs_human or waits_on_case_decision."
         ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human"),
+        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human", "waits_on_case_decision"),
     },
     "work_item.needs_human": {
         "description": (
@@ -365,7 +393,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "names the run that delegated it). stop_reason names why a run stopped before its task was done "
             "(deadline, budget_exhausted, max_iterations, timeout, waiting_on_tasks...): the run still "
             "completes with a partial result; null when it ended on its own terms. partial is true exactly "
-            "when stop_reason is set."
+            "when stop_reason is set. resumes counts its resumes after worker restarts, resumed is true when "
+            "it resumed at least once, completed_calls counts the tool calls its earlier attempts completed; "
+            "a resume alone never makes it partial or lost_to_restarts."
         ),
         "filter_keys": _RUN_KEYS,
     },
@@ -375,11 +405,17 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "names the run that delegated it). A delegated child run whose background task was "
             "cancelled (by its parent run, the user or an administrator) is stored cancelled and "
             "raises it with reason cancelled and cancelled true; filter cancelled false for failures only. "
+            "One cancelled after its task had started (its parent ended while it ran) carries partial true "
+            "and completed_calls. "
             "A run whose deadline was reached after worker restarts, once it had worked, carries "
             "lost_to_restarts true, partial true, resumes and completed_calls (partial work may be staged); "
-            "it is queued once more with a fresh budget."
+            "it is queued once more with a fresh budget. "
+            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history. "
+            "An event-triggered run that expired in the queue before any worker started it is replayed once; "
+            "when it is not (the assignment's replay_expired_runs is false, or it was already a replay) it "
+            "says expired_before_start true: its event is lost."
         ),
-        "filter_keys": (*_RUN_KEYS, "error", "cancelled"),
+        "filter_keys": (*_RUN_KEYS, "error", "cancelled", "expired_before_start"),
     },
     "run.orphaned": {
         "description": "A run or background task ended without finishing (its worker gone) while holding work items.",
@@ -465,7 +501,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     "platform.release.deployed": {
         "description": (
             "A new build of the platform was first seen serving (once per build, whatever the number of "
-            "pods): wait for a deployment on it instead of polling the release history. Platform-wide: "
+            "pods): wait for a deployment on it instead of polling the release history. Payload adds "
+            "covered_builds (builds first seen since the previous release and never released) and "
+            "still_seen_builds (older builds still answering at the release). Platform-wide: "
             "heard by every subscriber whatever its scope."
         ),
         "filter_keys": _RELEASE_KEYS,
@@ -533,10 +571,13 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
     },
     "ctem_case.resolved": {
         "description": (
-            "A CTEM case resolved on a passing validation reference (not exposed, or fixed): close the run. "
-            "Payload: case_id, vertical, state, trigger_path. Heard only by readers of the case."
+            "A CTEM case resolved, whatever the way (#3979): a passing validation, the source recompute, a "
+            "retired asset or member, a rollback, a person or an agent; once per close, so a bulk close raises "
+            "one per case. Payload: case_id, vertical, state, trigger_path, resolution_kind (fixed, not_exposed, "
+            "mitigated, accepted_risk, dismissed, not_relevant, closed_by_decision, closed_at_source, retired). "
+            'Filter on it, e.g. {"resolution_kind": "fixed"}. Heard only by readers of the case.'
         ),
-        "filter_keys": _CTEM_CASE_KEYS,
+        "filter_keys": (*_CTEM_CASE_KEYS, "resolution_kind"),
     },
     "ctem_case.sla_breached": {
         "description": (
@@ -555,12 +596,65 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": _CTEM_CASE_KEYS,
     },
+    "ctem_case.retargeted": {
+        "description": (
+            "An upgrade CTEM case moved to a higher fixed version and its open decisions filed for the old "
+            "one were flagged stale (#3484, #3882): cancel each with a note naming its replacement and file it "
+            "again for the new version. Raised once per case and new version, only when a decision was "
+            "flagged. Payload: case_id, vertical, state, trigger_path, from_version, to_version, decision_ids. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "from_version", "to_version"),
+    },
+    "ctem_case.deadline_at_risk": {
+        "description": (
+            "An open post-quantum readiness case covers a compliance requirement whose deadline is at risk "
+            "(within a year) or passed while its endpoints still owe it (#3975): file one decision on the case. "
+            "Raised by the case sweep once per case, requirement and status. Payload: case_id, vertical, state, "
+            "trigger_path, requirement, requirement_status, deadline. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requirement", "requirement_status"),
+    },
+    "ctem_case.owner_changed": {
+        "description": (
+            "A CTEM case changed owner (#4053): a person clicked Start, was assigned or "
+            "cleared (owner_kind person, user ids), or the fleet running it switched under fleet case "
+            "ownership (owner_kind fleet, owner tokens). Raised once per change, never for an owner written "
+            "unchanged. Payload: case_id, vertical, state, trigger_path, owner_fleet, from_owner, to_owner, "
+            "owner_kind. Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
+    },
+    "ctem_case.rescope_requested": {
+        "description": (
+            "A person or a supervising run asked the loop to run again on one open CTEM case (#4353), e.g. after "
+            "an approved re-scope: update_ctem_case request_loop with a reason, written on the case history "
+            "(loop_requested), once per case within 10 minutes. Read the reason and the newest scoping note, "
+            "run the loop from its next step. Payload: case_id, vertical, state, trigger_path, requested_by. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requested_by"),
+    },
+    "ctem_case.validation_started": {
+        "description": (
+            "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
+            "services/ctem_validation_window.py, #3620): the declared activity window, once per case waiting on "
+            "the scenario or simulation, else once with case_id null; also written on the case history "
+            "(validation_window). Match an EDR alert to it by device and time. Payload: the case fields (or "
+            "case_id null), simulation_id, scenario_id, platform_url, assets [{id, name, hostname, agent_ids}], "
+            "agent_ids, started_at, planned_end (UTC), launched_by {agent_id, run_id}. Heard only by readers of "
+            "the case; a caseless window by holders of a CTEM right."
+        ),
+        "filter_keys": _CTEM_CASE_WINDOW_KEYS,
+    },
     "ctem_case.validation_finished": {
         "description": (
             "An OpenAEV result a CTEM case waits on arrived (a simulation it references finished, a finding it "
             "holds changed or was deleted; services/ctem_openaev_events.py), once per case and occurrence: read "
             "the result and write it on the case with record_ctem_case_validation. Payload: the case fields and "
-            "openaev {event, resource_type, resource_id, platform_url}. Heard only by readers of the case."
+            "openaev {event, resource_type, resource_id, platform_url}; for a simulation whose launch declared "
+            "its window (#3620) also simulation_id, scenario_id, assets, started_at and finished_at, and raised "
+            "with case_id null for a caseless launch. Heard only by readers of the case."
         ),
         "filter_keys": _CTEM_CASE_VALIDATION_KEYS,
     },
@@ -601,6 +695,48 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_SIGNAL_KEYS, "previous_verdict"),
     },
+    "training_job.planned": {
+        "description": (
+            "A training job was planned (created or duplicated as a draft) on the Training planning board "
+            "(services/evaluation/training/plan.py): read it with get_training_job, which carries everything "
+            "needed to deliver it (objective, model, data, runner and GPUs, evaluation, next action). Payload: "
+            "the job fields (job_id, name, status, stage, priority, runner_id, base_model, method, "
+            "evaluation_id, planned_start_at). Heard only by administrators (training jobs are theirs)."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.due": {
+        "description": (
+            "A planned training job reached its planned start (raised once per planned start by the "
+            "scheduler sweep): start it with start_training_job when its runner is free, else wait for "
+            "training_job.status_changed on that runner. Payload: the job fields. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.status_changed": {
+        "description": (
+            "A training job changed status: queued (sent to its runner), running, completed, failed or "
+            "cancelled; an ending frees its runner for the next planned job (next_training_job). Payload: the "
+            "job fields, status and previous_status. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.scored": {
+        "description": (
+            "The evaluation finished scoring a completed job's held-out answers (once per job): the verdict "
+            "(much_better, better, similar, worse, chaotic, or null when the scoring failed) and accepted "
+            "(the verdict meets the job's acceptance verdict): deliver it with deliver_training_job, or plan "
+            "another run. Payload: the job fields, verdict and accepted. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
+    "training_job.delivered": {
+        "description": (
+            "A completed training job was delivered (its adapter handed over, with a delivery note): the plan "
+            "item is done. Payload: the job fields. Heard only by administrators."
+        ),
+        "filter_keys": _TRAINING_JOB_KEYS,
+    },
     "timer.due": {
         "description": (
             "A timer an agent armed with arm_timer reached its due time (services/platform_timers.py): "
@@ -608,6 +744,29 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "for the person it ran for; never raised when its unless condition was met, at most once."
         ),
         "filter_keys": ("correlation_key", "timer_id", "due_at", "armed_by_run_id", "payload.*"),
+    },
+    "assignment.paused": {
+        "description": (
+            "An assignment was switched off (services/assignment_pause.py), raised once the pause is "
+            "committed: reason auth_quarantine (repeated integration auth failures), stale_reference (a "
+            "resource its integration reports missing), invalid_schedule (a cron that does not parse), and "
+            "the other pause reasons (user_toggle, agent_tool, panic_stop, fleet_pause...). system is true for "
+            "a pause nobody decided; a copy born switched off or a seeded row raises nothing. provider, "
+            "integration_id, consecutive_failures and run_id are set when the engine knows them. Heard by "
+            "the assignment's agent and, with scope fleet, by its fleet's orchestrator: filter reason or "
+            "system true to watch the platform's own pauses."
+        ),
+        "filter_keys": (
+            "assignment_id",
+            "agent_id",
+            "reason",
+            "system",
+            "provider",
+            "integration_id",
+            "consecutive_failures",
+            "run_id",
+            "is_company_managed",
+        ),
     },
 }
 
@@ -623,6 +782,15 @@ PLATFORM_WIDE_EVENTS: frozenset[str] = frozenset(
     }
 )
 
+#: The events about a training job (Training planning board).
+TRAINING_JOB_EVENTS: tuple[str, ...] = (
+    "training_job.planned",
+    "training_job.due",
+    "training_job.status_changed",
+    "training_job.scored",
+    "training_job.delivered",
+)
+
 #: The events about an object whose readers only the object's own view decides
 #: (#933): a CTEM case is shared, its visibility is per viewer
 #: (``services/ctem_cases_view``); a CTEM signal is read by administrators and
@@ -635,10 +803,17 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.resolved",
         "ctem_case.sla_breached",
         "ctem_case.stalled",
+        "ctem_case.retargeted",
+        "ctem_case.deadline_at_risk",
+        "ctem_case.owner_changed",
+        "ctem_case.rescope_requested",
+        "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",
         "ctem_signal.recorded",
         "ctem_signal.triaged",
+        # A training job is an administrator's object (dev-docs/training.md > Access).
+        *TRAINING_JOB_EVENTS,
     }
 )
 
@@ -925,15 +1100,51 @@ def run_data(
     workspace_ids: Iterable[object] = (),
     personal_owner_ids: Iterable[object] = (),
     lost_to_restarts: Mapping[str, Any] | None = None,
+    cancelled_after_work: Mapping[str, Any] | None = None,
+    cancelled_completed_calls: int | None = None,
+    prior_work: tuple[int, int] | None = None,
+    expired_before_start: bool = False,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
+
+    *expired_before_start*: a failed event run that expired in the queue before any worker started it
+    and was not replayed (#4347): its event is lost, said ``expired_before_start`` true.
+
+    *prior_work*: ``(resumes, completed calls)`` of the run's earlier attempts, read off its record
+    whatever ended it (#4228, #4266): ``resumes``, ``resumed`` and ``completed_calls`` say them on a
+    completed, failed or cancelled run alike, so a resumed run never reads ``resumes: 0``. On a failed
+    run ``partial`` is also true when calls completed; a completed or cancelled run is never marked
+    partial (nor lost to restarts) only because it resumed.
 
     *lost_to_restarts*: a failed run whose deadline was reached after worker restarts, once it had
     worked (#3378): ``{"resumes": N, "completed_calls": N}``. The event then says ``lost_to_restarts``
     true, ``partial`` true (its earlier attempts may have staged work), ``resumes`` and
     ``completed_calls``, so a listener tells it from a run that never ran.
+
+    *cancelled_after_work*: a delegated child run cancelled after its task had started, its parent
+    ended while it was running (#3574): ``{"completed_calls": N}``. The event says ``partial`` true
+    and ``completed_calls``, never the zero of a task that never ran.
+
+    *cancelled_completed_calls*: a run ended ``cancelled`` after its task's turn
+    had started (#3568): the tool calls it completed. The event carries them as
+    ``completed_calls``, with ``partial`` true when at least one completed (its
+    work so far is kept on the task).
     """
     lost = dict(lost_to_restarts) if isinstance(lost_to_restarts, Mapping) else None
+    worked = dict(cancelled_after_work) if isinstance(cancelled_after_work, Mapping) else None
+    cancelled_calls = (
+        max(0, int(cancelled_completed_calls or 0)) if reason == "cancelled" and cancelled_completed_calls else 0
+    )
+    if lost is not None:
+        completed_calls = int(lost.get("completed_calls") or 0)
+    elif worked is not None:
+        completed_calls = max(int(worked.get("completed_calls") or 0), cancelled_calls)
+    else:
+        completed_calls = cancelled_calls
+    prior_resumes, prior_calls = prior_work if prior_work is not None else (0, 0)
+    prior_resumes, prior_calls = max(0, int(prior_resumes or 0)), max(0, int(prior_calls or 0))
+    completed_calls = max(completed_calls, prior_calls)
+    resumes = max(int(lost.get("resumes") or 0) if lost is not None else 0, prior_resumes)
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
     participants.discard(None)
     return {
@@ -950,10 +1161,19 @@ def run_data(
         # A completed run that stopped before its task was done, said outright:
         # a listener never has to know the list of unfinished stop reasons. A
         # run failed on a deadline lost to restarts after it worked too (#3378).
-        "partial": bool(stop_reason) or lost is not None,
+        # A cancelled run that had worked (#3574) or completed calls (#3568) too.
+        "partial": bool(stop_reason)
+        or lost is not None
+        or worked is not None
+        or cancelled_calls > 0
+        or (reason == "failed" and prior_calls > 0),
         "lost_to_restarts": lost is not None,
-        "resumes": int(lost.get("resumes") or 0) if lost is not None else 0,
-        "completed_calls": int(lost.get("completed_calls") or 0) if lost is not None else 0,
+        # An event run that expired before any worker started it, not replayed (#4347).
+        "expired_before_start": bool(expired_before_start),
+        "resumes": resumes,
+        # The run was resumed at least once after a worker restart (#4266): filter on it.
+        "resumed": resumes > 0,
+        "completed_calls": completed_calls,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",
         # The agent whose run it is raised the event (ignore_self_triggered_events).
@@ -1109,6 +1329,52 @@ def background_task_data(
         "participant_agent_ids": sorted(participants),
         "object_type": "background_task",
         "object_id": _str(task_id),
+    }
+
+
+def assignment_paused_data(
+    *,
+    assignment_id: object,
+    assignment_name: str | None,
+    agent_id: object,
+    reason: str,
+    system: bool,
+    details: str | None = None,
+    paused_by_label: str | None = None,
+    owner_user_id: object = None,
+    is_company_managed: bool = False,
+    provider: str | None = None,
+    integration_id: object = None,
+    consecutive_failures: int | None = None,
+    run_id: object = None,
+) -> dict[str, Any]:
+    """The payload of ``assignment.paused`` (#4416): the assignment, its agent, why and by whom.
+
+    A personal assignment's pause reaches only its owner's assignments; a
+    company-managed one has no personal owner. The platform raises it, never
+    the agent: ``actor_agent_id`` is ``None`` so the agent's own listeners hear
+    it under ``ignore_self_triggered_events``.
+    """
+    agent = _str(agent_id)
+    return {
+        "assignment_id": _str(assignment_id),
+        "assignment_name": (assignment_name or "")[:200] or None,
+        "agent_id": agent,
+        "reason": reason,
+        "system": bool(system),
+        "details": (details or "")[:_PREVIEW_MAX_CHARS] or None,
+        "paused_by_label": (paused_by_label or "")[:200] or None,
+        "is_company_managed": bool(is_company_managed),
+        "provider": provider or None,
+        "integration_id": _str(integration_id),
+        "consecutive_failures": int(consecutive_failures) if consecutive_failures is not None else None,
+        "run_id": _str(run_id),
+        "actor_agent_id": None,
+        "participant_agent_ids": [agent] if agent else [],
+        "object_type": "assignment",
+        "object_id": _str(assignment_id),
+        "user_id": _str(owner_user_id),
+        "personal_owner_id": None if is_company_managed else _str(owner_user_id),
     }
 
 
@@ -1539,6 +1805,10 @@ async def _deliver(name: str, payload: Mapping[str, Any], sub: Subscription, ass
         )
     if result.status == "dropped" and is_re_raised_event(name) and getattr(result, "reason", None) is None:
         await _record_queue_full(sub.assignment_id)
+        # #4021: its source raises it again within minutes, and the burst is surfaced.
+        from app.services.ctem_case_drop_catch_up import record_drop
+
+        await record_drop(sub.assignment_id, name, payload)
         return f"dropped: {QUEUE_FULL_OUTCOME}"
     return f"{result.status} run {result.run_id}"
 
@@ -1738,12 +2008,23 @@ def object_identities(sub: Subscription) -> set[str]:
 async def user_reads_object(user_id: str, payload: Mapping[str, Any]) -> bool:
     """Whether *user_id* reads the object of a viewer-checked event; any failure refuses."""
     kind = payload.get("object_type")
-    if kind not in ("ctem_case", "ctem_signal"):
+    if kind not in ("ctem_case", "ctem_signal", "openaev_simulation", "training_job"):
         return False  # a viewer-checked event of no known object reaches no one
     from app.core.database import async_session
 
     try:
         async with async_session() as db:
+            if kind == "training_job":
+                # Training jobs are administrators' only, as the Training page.
+                from app.models.user import User
+
+                user = await db.get(User, uuid.UUID(str(user_id)))
+                return bool(user is not None and user.is_active and user.is_admin)
+            if kind == "openaev_simulation":
+                # A caseless validation window (#3620): no case decides its readers, a CTEM right does.
+                from app.services import ctem_access
+
+                return await ctem_access.level(db, str(user_id)) is not None
             if kind == "ctem_signal":
                 from app.services.ctem_signals import user_reads_signal
 

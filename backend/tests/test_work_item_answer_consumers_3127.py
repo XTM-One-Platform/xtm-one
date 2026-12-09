@@ -210,3 +210,31 @@ def test_the_finding_is_an_owner_fix_with_its_advice():
     assert signals.FINDING_FIX["answered_decision_unapplied"] == signals.FIX_OWNER
     assert "enable" in signals.FINDING_ADVICE["answered_decision_unapplied"]
     assert timedelta(minutes=15) == signals.UNAPPLIED_AFTER
+
+
+# ── an ask sent to an inbox nobody took (#4111) ───────────────────────────
+
+
+def test_an_inbox_ask_left_unclaimed_past_the_window_is_a_finding() -> None:
+    sent = {"_ask": {"via": "inbox", "at": (NOW - timedelta(minutes=20)).isoformat()}}
+    at = NOW - timedelta(minutes=20)
+    assert signals.ask_left_unclaimed(sent, last_activity_at=at, now=NOW)
+    # Something moved on the item since the ask: an inbox took it.
+    assert not signals.ask_left_unclaimed(sent, last_activity_at=at + timedelta(minutes=2), now=NOW)
+    # Inside the window, or an ask that started a run: no finding.
+    assert not signals.ask_left_unclaimed(sent, last_activity_at=at, now=at + timedelta(minutes=5))
+    run = {"_ask": {"via": "run", "at": at.isoformat()}}
+    assert not signals.ask_left_unclaimed(run, last_activity_at=at, now=NOW)
+    assert not signals.ask_left_unclaimed({}, last_activity_at=at, now=NOW)
+    assert signals.FINDING_FIX["ask_inbox_unclaimed"] == signals.FIX_OWNER
+
+
+@pytest.mark.asyncio
+async def test_inbox_takes_item_reads_the_owner_inboxes(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = _item()
+    takes = AsyncMock(return_value=False)
+    monkeypatch.setattr(consumers, "_an_inbox_takes", takes)
+    assert not await consumers.inbox_takes_item(MagicMock(), item)
+    takes.assert_awaited_once()
+    item.owner_agent_id = None
+    assert not await consumers.inbox_takes_item(MagicMock(), item)

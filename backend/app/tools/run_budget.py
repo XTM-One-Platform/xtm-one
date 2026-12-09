@@ -87,6 +87,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.llm.base import usage_legs
 from app.services.budget_policy import (
     LIMIT_SPECS as BUDGET_LIMIT_SPECS,
 )
@@ -271,9 +272,13 @@ def count_usage_tokens(usage: dict | None) -> int:
     budget and the loop's logging can never disagree about how much a run
     spent; ``input``/``output`` (the Langfuse-normalised shape) are consulted
     only when no raw provider key is present, so nothing is double counted.
+    A usage several legs served (a failover's declined legs) counts each leg
+    in its own convention.
     """
     if not usage:
         return 0
+    if len(legs := usage_legs(usage)) > 1:
+        return sum(count_usage_tokens(leg) for leg in legs)
 
     total = reported_total_tokens(usage)
     if total:
@@ -353,6 +358,9 @@ class RunBudget:
         # ``_estimate_unaccounted_cost``).
         self._warned_total_only = False
         self._noted_unaccounted = False
+        # The limit that cut the run's work short, set by the loop when it
+        # stops on it (``record_stop``).
+        self._stopped_by: BudgetViolation | None = None
 
     # ── Introspection ────────────────────────────────────────────────────
 
@@ -396,6 +404,22 @@ class RunBudget:
         )
 
     @property
+    def stopped_by(self) -> BudgetViolation | None:
+        """The limit that cut this run's work short, or ``None``.
+
+        Set when the loop stops tool use or cuts an answer on the budget, so a
+        caller knows the answer was given from partial work even when it ends
+        on ``end_turn``. A call the budget only sized down, or a downgrade, is
+        not a stop.
+        """
+        return self._stopped_by
+
+    def record_stop(self, violation: BudgetViolation) -> None:
+        """Record the limit that cut the run's work short. The first one is kept."""
+        if self._stopped_by is None:
+            self._stopped_by = violation
+
+    @property
     def spent_cost_usd(self) -> Decimal:
         return self._spent_cost
 
@@ -428,6 +452,14 @@ class RunBudget:
         if self.max_duration_seconds is None or self._started is None:
             return None
         return self._started + self.max_duration_seconds
+
+    def duration_violation(self) -> BudgetViolation | None:
+        """The duration limit as the stop of a run its deadline ended, ``None`` without one."""
+        if self.max_duration_seconds is None or self._started is None:
+            return None
+        elapsed = self.elapsed_seconds
+        limit = self.max_duration_seconds
+        return BudgetViolation(BudgetDimension.DURATION, elapsed, elapsed, limit, limit)
 
     def describe_limits(self) -> str:
         parts: list[str] = []
@@ -611,8 +643,15 @@ class RunBudget:
         Priced by ``cost_calculator.price_usage``, the rule the trace store
         prices with too: a reported total above what the input / output
         split prices is debited as well, never as $0 - see
-        :meth:`_note_unaccounted_tokens`.
+        :meth:`_note_unaccounted_tokens`. A usage several legs served is
+        priced leg by leg, each in its own convention, at the run's price as
+        every call of the run is (a fallback's too): traces price each leg at
+        its own model.
         """
+        if usage and len(legs := usage_legs(usage)) > 1:
+            for leg in legs:
+                self.record_llm_usage(leg)
+            return
         tokens = count_usage_tokens(usage)
         if tokens:
             self._spent_tokens += tokens

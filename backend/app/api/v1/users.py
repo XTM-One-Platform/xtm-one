@@ -19,6 +19,7 @@ from app.api.deps import (
     AfterCommit,
     get_current_user,
     require_admin,
+    require_agentic_ai_licensed,
     run_after_commit,
     validate_password,
 )
@@ -32,6 +33,7 @@ from app.api.v1.schemas.column_limits import column_length_validator
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import create_access_token, hash_password_async
+from app.core.sso_helpers import note_password_set, password_is_idp_managed
 from app.core.utils import safe_uuid
 from app.integrations.granted_scopes import missing_scopes
 from app.models.agent import Agent
@@ -261,6 +263,9 @@ async def create_user(
         from app.core.sso_helpers import get_sso_config
 
         cfg = await get_sso_config(db)
+        if not (cfg.oidc_enabled or cfg.saml_enabled):
+            # Without a licence such an account, which has no password, could never sign in.
+            await require_agentic_ai_licensed(db)
         if cfg.saml_enabled:
             sso_provider = "saml"
         elif cfg.oidc_enabled:
@@ -1664,13 +1669,14 @@ async def set_user_password(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         raise HTTPException(
             status_code=400,
             detail="This account uses SSO for authentication. Password cannot be set — authentication is managed by the identity provider.",
         )
 
     validate_password(body.new_password)
+    note_password_set(user)
     user.hashed_password = await hash_password_async(body.new_password)
     user.password_changed_at = datetime.now(UTC)
     await db.flush()
@@ -1770,7 +1776,7 @@ async def send_password_reset(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    if user.sso_provider and not user.hashed_password:
+    if await password_is_idp_managed(db, user):
         raise HTTPException(
             status_code=400,
             detail="This account uses SSO for authentication. Password reset is not available — authentication is managed by the identity provider.",

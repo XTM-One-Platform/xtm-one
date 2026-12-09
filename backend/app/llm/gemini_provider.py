@@ -324,6 +324,9 @@ class GeminiProvider(BaseLLMProvider):
     # ``response_schema`` enforce the JSON schema while streaming too.
     supports_streaming_structured_output: bool = True
 
+    # ``response_mime_type`` alone: a JSON answer, no schema.
+    native_json_mode: dict[str, object] | None = {"response_mime_type": "application/json"}
+
     # Reasoning-effort mapping is MODEL-AWARE:
     #
     # * Gemini 2.5 models take a token ``thinking_budget``.

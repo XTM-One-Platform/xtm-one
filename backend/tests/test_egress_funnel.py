@@ -104,7 +104,6 @@ PLATFORM_INTERNAL = {
     "services/slack_events.py": "Slack identity lookups for the platform-hosted Slack bot",
     "services/telemetry.py": "Filigran telemetry",
     "services/tracing/clickhouse_client.py": "the platform's own trace store",
-    "services/tracing/price_loader.py": "the public model price list",
     "services/vault/azure.py": "the operator-declared Azure Key Vault and identity endpoints; a relay would see every secret",
     "services/vault/gcp.py": "Google Secret Manager with the platform's workload identity; a relay would see every secret",
     "services/vault/hashicorp.py": "the operator-declared HashiCorp Vault; a relay would see its token and every secret",

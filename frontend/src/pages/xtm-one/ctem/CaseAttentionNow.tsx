@@ -75,7 +75,8 @@ export function CaseAttentionNow({ c, now, onChanged }: { c: CtemCaseSummary; no
             <DateTimeCell value={c.updated_at ?? c.state_since} />
           </Fact>
           <Fact label={t_i18n("Due date")} testId="ctem-case-due">
-            <DateTimeCell value={c.sla_due_at ?? c.due_at} />
+            {/* The why line's date: an unproven case's SLA is indicative and shown in the header (#4312, UX r1 B2). */}
+            <DateTimeCell value={c.sla_provisional ? c.due_at : (c.sla_due_at ?? c.due_at)} />
           </Fact>
         </div>
       </CardContent>

@@ -1,0 +1,1316 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Re-scope the open CTEM cases against the current profile and inventory (#4181).
+
+A case opened on a subject that later stops being true stays open: the gate never moves a
+``case_opened`` signal, and the passes only open. :func:`rescope` decides again every member
+signal of the matched open cases and closes as ``not_relevant`` the cases whose every member
+no longer holds, through the close path of the #3950 rollback (pending gates and timers
+cancelled, decision groups pruned, open evidence requests answered, ``ctem_case.resolved``
+raised with the kind).
+
+Two rules are decided today. The ``stale_asset`` one, from both of its sources:
+
+- the inventory pass (``stale_asset:xtm_one:<detail>:<record id>``): an ``unseen`` record whose
+  ``last_seen_at`` is now within ``attack_surface.stale_after_days`` no longer holds (seen
+  again, or under a raised threshold); an ``orphaned`` record whose sync exists again no
+  longer holds;
+- the attack-surface pass (``stale_asset:attack_surface:<host>:unseen``): a host whose baseline
+  ``last_seen_at`` is within the threshold no longer holds.
+
+The ``surface_drift`` one (#4201), from both of its sources:
+
+- the attack-surface pass (``surface_drift:attack_surface:<host>:new_host``): a host the inventory
+  now declares (the pass's own matcher, then the merged inventory ``lookup_assets`` reads, #4233:
+  :func:`app.services.ctem_case_drift_declared.declared_asset`),
+  a host ``attack_surface.excluded_hosts`` now names, or a host the latest committed pass saw out
+  of the owned domains and ranges no longer holds;
+- OpenAEV (``surface_drift:openaev:<asset id>``, an ``asset_created`` delivery): an asset the
+  inventory now declares, matched on its name, hostname, external reference or address, no
+  longer holds.
+
+Declared is not safe (#4235): a declared host or asset whose drift evidence records an open port,
+a service or a CVE still holds, with the reason ``declared_but_exposed``. That exposure is judged
+on the latest observation (#4300, the sweep's own rule:
+:func:`app.services.ctem_case_drift_declared.current_exposure`): a validation or an attack-surface
+pass newer than the drift that no longer shows it no longer holds (``exposure_gone``, the case
+resolves ``fixed``), and a passive sighting older than ``attack_surface.drift_exposure_max_age_days``
+with no newer evidence no longer holds (``exposure_not_current``).
+
+A record, host or asset the platform cannot read any more holds (never a close on missing
+evidence), and so does a member of another source, path or detail (a port drift, runZero). A case
+with a validation plan is never closed by it (#857: it closes on its passing validation). A closed
+case's signals carry the decision and are re-keyed, and the attack-surface baseline forgets their
+key, so a record or host that crosses
+the threshold again raises a fresh signal and opens a fresh case. The kept ``unseen`` signals
+of the inventory have their label rewritten with the current threshold.
+
+A case whose gate waits for a person (#3802, #4201) gets the close proposed, never made, unless every
+member's verdict is proven by its own source (#4381, :data:`SOURCE_EVIDENCE`): the record or host seen
+again or under the threshold, the sync restored, the sensor or agent reporting again, the host declared,
+excluded or out of scope. Such a case resolves ``not_relevant`` through the held gate, its open
+decisions cancelled with the evidence line. A verdict that rests on doubt or on an exposure judgement
+(``exposure_gone``, ``exposure_not_current``, ``not_surface_drift``) keeps the proposal.
+
+``dry_run`` (the default) writes nothing. The caller commits, then publishes ``pending``.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+import uuid
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from dataclasses import field as dc_field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
+from app.models.ctem_signal import CtemSignal
+
+logger = logging.getLogger(__name__)
+
+#: The trigger paths a rule decides again today.
+RESCOPED_PATHS: tuple[str, ...] = ("stale_asset", "surface_drift", "blind_spot")
+#: Open cases one call reads at most, oldest id first; ``next_cursor`` continues.
+PAGE = 200
+#: The seconds one call spends before it answers what it counted and the next cursor.
+DEADLINE_SECONDS = 60.0
+#: Case ids one answer lists per list, the rest counted.
+ID_CAP = 200
+#: The reason code written on the signals of a case it closed.
+REASON_CODE = "rescoped_no_longer_holds"
+EVIDENCE_LEAD = "re-scope (#4181)"
+#: What a member's verdict says when it no longer holds.
+SEEN_AGAIN = "seen_again"
+UNDER_THRESHOLD = "under_threshold"
+SYNC_RESTORED = "sync_restored"
+#: Why a case stays open.
+OTHER_MEMBER_HOLDS = "other_member_holds"
+STILL_STALE = "still_stale"
+VALIDATION_PLAN = "validation_plan"
+NOT_READABLE = "not_readable"
+NO_RULE = "no_rescope_rule"
+
+#: What a ``surface_drift`` member's verdict says (#4201).
+DECLARED = "declared_since"
+EXCLUDED = "excluded_host"
+OUT_OF_SCOPE = "out_of_scope"
+STILL_DRIFTING = "still_drifting"
+#: A declared host whose drift still records open ports, services or CVEs holds (#4235).
+DECLARED_BUT_EXPOSED = "declared_but_exposed"
+#: A declared host whose exposure newer evidence no longer shows, or only an old sighting records (#4300).
+EXPOSURE_GONE = "exposure_gone"
+EXPOSURE_NOT_CURRENT = "exposure_not_current"
+#: #4307: an OpenAEV created asset the repair read and found unexposed (no drift, a new record).
+NOT_SURFACE = "not_surface_drift"
+#: The evidence flag the repair writes on such a signal (``ctem_openaev_asset_redecide``).
+NOT_SURFACE_FLAG = "not_surface_drift"
+
+_INVENTORY = "stale_asset:xtm_one:"
+_SURFACE = "stale_asset:attack_surface:"
+_DRIFT_HOST = "surface_drift:attack_surface:"
+_NEW_HOST = ":new_host"
+_DRIFT_ASSET = "surface_drift:openaev:"
+
+#: What a ``blind_spot`` member's verdict says (#4216).
+SENSOR_REPORTING = "sensor_reporting"
+AGENT_REPORTING = "agent_reporting"
+STILL_UNCOVERED = "still_uncovered"
+_SENSOR_GAP = "blind_spot:xtm_one:"
+_AGENT_GAP = "blind_spot:openaev-agent:"
+#: Evidence fields an OpenAEV agent gap names its asset by.
+_AGENT_ID_FIELDS: tuple[str, ...] = ("openaev_asset_id", "asset_id")
+#: #4391: an agent gap of an organisation OpenAEV serves through another executor (an EDR executor):
+#: the executor reaches the device (its EDR record reported within the threshold), so the gap is not one.
+EXECUTOR_REACHES = "executor_reaches"
+#: #4391: same mode, the executor does not reach the device: the gap holds, its agent-based decisions are
+#: flagged for a refile with executor options (restore the sensor / confirm the device retired / accept).
+AGENT_NOT_IN_USE = "agent_not_in_use"
+#: The OpenAEV executor type of its own simulation agent.
+AGENT_EXECUTOR_TYPE = "openaev_agent"
+
+
+@dataclass(frozen=True)
+class ExecutorMode:
+    """How OpenAEV runs injects on the organisation's endpoints, read from ``/api/executors`` (#4391).
+
+    ``agent_in_use`` is False only when OpenAEV answered and shows another executor active within the
+    threshold while its own agent executor is absent or idle; ``executors`` names the active ones.
+    """
+
+    agent_in_use: bool = True
+    executors: tuple[str, ...] = ()
+
+
+def executor_mode(executors: Any, *, limit: datetime) -> ExecutorMode:
+    """The :class:`ExecutorMode` of OpenAEV's executor list (pure); unreadable input keeps the agent mode.
+
+    An executor is active when its ``executor_updated_at`` is at or after *limit*. The agent is not in
+    use when at least one other executor is active and the ``openaev_agent`` one is not.
+    """
+    if not isinstance(executors, list):
+        return ExecutorMode()
+    agent_active = False
+    others: list[str] = []
+    for row in executors:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("executor_type") or "").strip().lower()
+        seen = _instant(row.get("executor_updated_at"))
+        if not kind or seen is None or seen < limit:
+            continue
+        if kind == AGENT_EXECUTOR_TYPE:
+            agent_active = True
+        else:
+            others.append(str(row.get("executor_name") or kind).strip()[:100])
+    if agent_active or not others:
+        return ExecutorMode()
+    return ExecutorMode(agent_in_use=False, executors=tuple(dict.fromkeys(others)))
+
+#: #4381: the verdicts a fact read from the subject's own source proves (inventory record, sensor or agent
+#: record, the profile's declared and excluded hosts, the latest committed pass). A case whose every member
+#: no longer holds on one of them resolves through a gate held by a person; any other verdict proposes.
+SOURCE_EVIDENCE: frozenset[str] = frozenset(
+    {
+        SEEN_AGAIN,
+        UNDER_THRESHOLD,
+        SYNC_RESTORED,
+        SENSOR_REPORTING,
+        AGENT_REPORTING,
+        DECLARED,
+        EXCLUDED,
+        OUT_OF_SCOPE,
+    }
+)
+#: The lead of the note on a decision a source-evidence close cancelled (#4381).
+SOURCE_CLOSE_LEAD = "closed on its source's evidence (#4381)"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """One member signal decided again: ``holds``, the reason code and the evidence line."""
+
+    holds: bool
+    reason: str
+    evidence: str = ""
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _recorded_seen(signal: Any) -> datetime | None:
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    try:
+        return _utc(datetime.fromisoformat(str(evidence.get("last_seen_at"))))
+    except (TypeError, ValueError):
+        return None
+
+
+def _seen_reason(signal: Any, seen: datetime) -> str:
+    """``seen_again`` when the subject was seen after the sighting the signal recorded, else ``under_threshold``."""
+    before = _recorded_seen(signal)
+    return SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD
+
+
+@dataclass(frozen=True)
+class DriftContext:
+    """What the ``surface_drift`` rule reads (#4201): the declared index, the exclusions, the scope, the latest pass."""
+
+    declared: Any
+    excluded: tuple[str, ...] = ()
+    domains: tuple[str, ...] = ()
+    ranges: tuple[str, ...] = ()
+    latest_pass_at: datetime | None = None
+    #: ``attack_surface.drift_exposure_max_age_days`` (#4300).
+    max_age_days: int = 14
+
+
+@dataclass(frozen=True)
+class CoverageContext:
+    """What the ``blind_spot`` rule reads (#4216).
+
+    ``sensor_seen`` maps a device key (``asset:<id>`` / ``record:<id>``, ``ctem_sensor_coverage.device_key``)
+    to the latest ``last_seen_at`` of an EDR record of the device (``None``: an EDR record with no date);
+    a device absent has no EDR record. ``agents`` maps an OpenAEV asset id and a host name key to the
+    inventory's OpenAEV record.
+    """
+
+    sensor_seen: dict[str, datetime | None]
+    agents: dict[str, Any]
+    #: #4391: how OpenAEV reaches endpoints (default: its agent, the #4216 rule).
+    mode: ExecutorMode = ExecutorMode()
+    #: #4391: host name key -> latest ``last_seen_at`` of an EDR record of that host (executor mode only).
+    edr_by_host: dict[str, datetime | None] = dc_field(default_factory=dict)
+
+
+def _sensor_device(key: str) -> tuple[str, str]:
+    """``(detail, device key)`` of an EDR pass ``blind_spot`` key, else ``("", "")``."""
+    if not key.startswith(_SENSOR_GAP):
+        return "", ""
+    detail, _, device = key[len(_SENSOR_GAP) :].partition(":")
+    if detail not in ("no_sensor", "sensor_silent") or not device.startswith(("asset:", "record:")):
+        return "", ""
+    return detail, device
+
+
+def _agent_refs(key: str, evidence: dict[str, Any]) -> tuple[list[str], str]:
+    """The OpenAEV asset ids and the host an OpenAEV agent gap names; ``([], "")`` for another gap."""
+    ids = [str(evidence.get(f) or "").strip() for f in _AGENT_ID_FIELDS]
+    ids = [i for i in dict.fromkeys(ids) if i]
+    host = key[len(_AGENT_GAP) :].strip() if key.startswith(_AGENT_GAP) else ""
+    if not key.startswith(_AGENT_GAP) and not (ids and str(evidence.get("source") or "").lower() == "openaev"):
+        return [], ""
+    return ids, host
+
+
+def _instant(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return _utc(value)
+    try:
+        return _utc(datetime.fromisoformat(str(value).replace("Z", "+00:00")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _decide_blind_spot(
+    signal: Any, key: str, evidence: dict[str, Any], coverage: CoverageContext, limit: datetime, stale_days: int
+) -> Verdict:
+    detail, device = _sensor_device(key)
+    if detail:
+        if device not in coverage.sensor_seen:
+            # No EDR record of the device: still a no_sensor gap; a silent sensor whose record is gone holds too.
+            return Verdict(True, STILL_UNCOVERED if detail == "no_sensor" else NOT_READABLE)
+        seen = _utc(coverage.sensor_seen[device])
+        if detail == "no_sensor":
+            when = f", last seen {seen.isoformat()}" if seen else ""
+            return Verdict(False, SENSOR_REPORTING, f"device {device}: an EDR sensor now reports it{when}")
+        if seen is None:
+            return Verdict(True, NOT_READABLE)
+        if seen < limit:
+            return Verdict(True, STILL_STALE)
+        before = _instant(evidence.get("sensor_last_seen_at"))
+        return Verdict(
+            False,
+            SEEN_AGAIN if before is None or seen > before else UNDER_THRESHOLD,
+            f"device {device}: its EDR sensor reported {seen.isoformat()}, within the {stale_days}-day threshold",
+        )
+    ids, host = _agent_refs(key, evidence)
+    if not ids and not host:
+        return Verdict(True, NO_RULE)
+    if not coverage.mode.agent_in_use:
+        return _decide_by_executor(ids, host, coverage, limit, stale_days)
+    record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
+    if record is None and host:
+        from app.services.organization_context_rows import name_key
+
+        record = coverage.agents.get(name_key(host))
+    if record is None:
+        return Verdict(True, NOT_READABLE)
+    seen = _utc(getattr(record, "last_seen_at", None))
+    # The gap's own sighting: the agent's last report it recorded, else when the gap was recorded.
+    sighting = _instant(evidence.get("last_seen_at")) or _instant(getattr(signal, "observed_at", None))
+    if seen is None or sighting is None:
+        return Verdict(True, NOT_READABLE)
+    fields = record.fields if isinstance(getattr(record, "fields", None), dict) else {}
+    status = str(fields.get("status") or "").strip().lower() or "not stated"
+    # #4216 comment: the copied status may lag a sync behind; a report after the sighting, within the
+    # threshold, is the agent reporting again whatever the status says.
+    if seen <= sighting or seen < limit:
+        return Verdict(True, STILL_STALE)
+    return Verdict(
+        False,
+        AGENT_REPORTING,
+        f"OpenAEV record {getattr(record, 'name', '?')} ({getattr(record, 'external_id', '') or 'no id'}, status "
+        f"{status}) last seen {seen.isoformat()}, after the gap's sighting {sighting.isoformat()}",
+    )
+
+
+def _decide_by_executor(
+    ids: list[str], host: str, coverage: CoverageContext, limit: datetime, stale_days: int
+) -> Verdict:
+    """An agent gap judged on the executor OpenAEV actually uses (#4391), never on the agent heartbeat."""
+    from app.services.organization_context_rows import name_key
+
+    names = ", ".join(coverage.mode.executors) or "another executor"
+    record = next((coverage.agents[i.lower()] for i in ids if i.lower() in coverage.agents), None)
+    keys = [name_key(host)] if host else []
+    for value in (getattr(record, "name", None), getattr(record, "hostname", None)):
+        if value:
+            keys.append(name_key(str(value)))
+    seen = None
+    found = False
+    for k in dict.fromkeys(k for k in keys if k):
+        if k in coverage.edr_by_host:
+            found = True
+            at = _utc(coverage.edr_by_host[k])
+            if at is not None and (seen is None or at > seen):
+                seen = at
+    label = host or (ids[0] if ids else "?")
+    if found and seen is not None and seen >= limit:
+        return Verdict(
+            False,
+            EXECUTOR_REACHES,
+            f"host {label}: OpenAEV runs endpoints through {names}, not its agent; the EDR record of the host "
+            f"reported {seen.isoformat()}, within the {stale_days}-day threshold",
+        )
+    return Verdict(True, AGENT_NOT_IN_USE)
+
+
+def _declared_line(asset: Any, by: str) -> str:
+    parts = [f"source {getattr(asset, 'source', '') or 'manual'}"]
+    owner = str(getattr(asset, "owner", "") or "")
+    if owner:
+        parts.append(f"owner {owner[:200]}")
+    parts.append(f"matched on {by}")
+    return f"record {str(getattr(asset, 'name', '') or '?')[:200]} ({', '.join(parts)})"
+
+
+def _declared_verdict(
+    subject: str,
+    evidence: dict[str, Any],
+    line: str,
+    *,
+    signal: Any = None,
+    row: Any = None,
+    validations: Any = None,
+    now: datetime | None = None,
+    max_age_days: int = 14,
+) -> Verdict:
+    """The verdict of a drift whose subject is now declared: it holds while its exposure is current (#4235, #4300)."""
+    from app.services import ctem_case_drift_declared as declared
+
+    seen = declared.current_exposure(
+        evidence,
+        seen_at=getattr(signal, "last_seen_at", None) or getattr(signal, "first_seen_at", None),
+        now=now or datetime.now(UTC),
+        baseline=row,
+        validations=validations,
+        max_age_days=max_age_days,
+    )
+    if seen.state == declared.EXPOSED:
+        return Verdict(
+            True,
+            DECLARED_BUT_EXPOSED,
+            f"{subject} is now declared ({line}) and still answers on {', '.join(seen.exposure[:8])}"[:300],
+        )
+    if seen.state == declared.GONE:
+        return Verdict(False, EXPOSURE_GONE, f"{subject} is now declared ({line}); {seen.line}"[:300])
+    if seen.state == declared.AGED:
+        return Verdict(False, EXPOSURE_NOT_CURRENT, f"{subject} is now declared ({line}); {seen.line}"[:300])
+    return Verdict(False, DECLARED, f"{subject} is now declared: {line}")
+
+
+def _decide_drift_host(
+    key: str,
+    evidence: dict[str, Any],
+    hosts: dict[str, Any],
+    drift: DriftContext,
+    *,
+    signal: Any = None,
+    validations: Any = None,
+    now: datetime | None = None,
+) -> Verdict:
+    from app.services.ctem_attack_surface import excluded_by, in_scope
+    from app.services.ctem_case_drift_declared import declared_asset
+
+    host = key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
+    ips = evidence.get("ips") or []
+    row = hosts.get(host)
+    ip = str(ips[0]) if ips else str(getattr(row, "ip", "") or "")
+    asset, by = declared_asset(drift.declared, host, ip)
+    if asset is not None:
+        return _declared_verdict(
+            f"host {host}",
+            evidence,
+            _declared_line(asset, by),
+            signal=signal,
+            row=row,
+            validations=validations,
+            now=now,
+            max_age_days=drift.max_age_days,
+        )
+    pattern = excluded_by(host, drift.excluded)
+    if pattern:
+        return Verdict(False, EXCLUDED, f"host {host} is now excluded by attack_surface.excluded_hosts {pattern!r}")
+    seen = _utc(getattr(row, "last_seen_at", None)) if row is not None else None
+    if seen is None or drift.latest_pass_at is None:
+        return Verdict(True, NOT_READABLE)
+    if seen >= drift.latest_pass_at and not in_scope(host, ip, drift.domains, drift.ranges):
+        return Verdict(
+            False,
+            OUT_OF_SCOPE,
+            f"host {host} seen by the pass of {drift.latest_pass_at.isoformat()} outside the owned domains and ranges",
+        )
+    return Verdict(True, STILL_DRIFTING)
+
+
+def _decide_drift_asset(
+    key: str,
+    evidence: dict[str, Any],
+    drift: DriftContext,
+    *,
+    signal: Any = None,
+    validations: Any = None,
+    now: datetime | None = None,
+) -> Verdict:
+    from app.services.ctem_case_drift_declared import declared_asset
+
+    asset_id = key[len(_DRIFT_ASSET) :]
+    if evidence.get(NOT_SURFACE_FLAG) is True:
+        # #4307: the asset_created repair read the asset and found no exposure: a new record.
+        category = str(evidence.get("asset_category") or "unknown category")
+        return Verdict(False, NOT_SURFACE, f"OpenAEV asset {asset_id} ({category}) carries no exposure fact")
+    keys: list[tuple[str, str]] = []
+    for field, kind in (("external_references", "external reference"), ("hostnames", "hostname"), ("assets", "name")):
+        values = evidence.get(field) or []
+        keys.extend((str(v), kind) for v in (values if isinstance(values, list) else [values]) if str(v or "").strip())
+    ips = evidence.get("ips") or []
+    keys.extend((str(v), "address") for v in (ips if isinstance(ips, list) else [ips]) if str(v or "").strip())
+    if not keys:
+        return Verdict(True, NOT_READABLE)
+    for value, kind in keys:
+        # #4371: the drift's own OpenAEV record never declares it, and a shared address declares nothing.
+        asset, by = declared_asset(
+            drift.declared,
+            value,
+            value if kind == "address" else "",
+            unique_ip=True,
+            own=("openaev", asset_id.split(":", 1)[0]),
+        )
+        if asset is not None:
+            return _declared_verdict(
+                f"OpenAEV asset {asset_id} ({kind} {value})",
+                evidence,
+                _declared_line(asset, by),
+                signal=signal,
+                validations=validations,
+                now=now,
+                max_age_days=drift.max_age_days,
+            )
+    return Verdict(True, STILL_DRIFTING)
+
+
+def decide_member(
+    signal: Any,
+    *,
+    records: dict[str, Any],
+    sync_ids: set[str],
+    hosts: dict[str, Any],
+    now: datetime,
+    stale_days: int,
+    drift: DriftContext | None = None,
+    coverage: CoverageContext | None = None,
+    record_sources: tuple[str, ...] = (),
+    validations: Any = None,
+) -> Verdict:
+    """Whether *signal* still holds today (pure): see the module rule.
+
+    *validations* are the case's validation references, read by the declared drift rule (#4300).
+
+    *record_sources* narrows the rule to inventory records of those sources (#4210): any other
+    member holds (``no_rescope_rule``), so the case stays open.
+    """
+    key = str(signal.dedupe_key or "")
+    if signal.trigger_path not in RESCOPED_PATHS:
+        return Verdict(True, NO_RULE)
+    if record_sources and not key.startswith(_INVENTORY):
+        return Verdict(True, NO_RULE)
+    if signal.trigger_path == "blind_spot":
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        if not _sensor_device(key)[0] and _agent_refs(key, evidence) == ([], ""):
+            # OpenCRQ evidence health and every other coverage gap keep their own path.
+            return Verdict(True, NO_RULE)
+        if coverage is None:
+            return Verdict(True, NOT_READABLE)
+        return _decide_blind_spot(signal, key, evidence, coverage, now - timedelta(days=stale_days), stale_days)
+    if signal.trigger_path == "surface_drift":
+        evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        is_host = key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST)
+        if not (is_host or key.startswith(_DRIFT_ASSET)):
+            return Verdict(True, NO_RULE)
+        if drift is None:
+            return Verdict(True, NOT_READABLE)
+        if is_host:
+            return _decide_drift_host(key, evidence, hosts, drift, signal=signal, validations=validations, now=now)
+        return _decide_drift_asset(key, evidence, drift, signal=signal, validations=validations, now=now)
+    limit = now - timedelta(days=stale_days)
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    if key.startswith(_INVENTORY):
+        record = records.get(str(evidence.get("record_id") or ""))
+        if record is None:
+            return Verdict(True, NOT_READABLE)
+        if record_sources and str(record.source or "") not in record_sources:
+            return Verdict(True, NO_RULE)
+        where = f"record {record.name} (source {record.source})"
+        if str(evidence.get("detail") or "") == "orphaned":
+            sync_id = str(record.sync_id or "")
+            if sync_id and sync_id not in sync_ids:
+                return Verdict(True, STILL_STALE)
+            return Verdict(False, SYNC_RESTORED, f"{where}: its sync exists again")
+        seen = _utc(record.last_seen_at)
+        if seen is None or seen < limit:
+            return Verdict(True, STILL_STALE)
+        return Verdict(
+            False,
+            _seen_reason(signal, seen),
+            f"{where} last seen {seen.isoformat()}, within the {stale_days}-day threshold",
+        )
+    if key.startswith(_SURFACE) and key.endswith(":unseen"):
+        host = key[len(_SURFACE) : -len(":unseen")]
+        row = hosts.get(host)
+        seen = _utc(getattr(row, "last_seen_at", None)) if row is not None else None
+        if seen is None:
+            return Verdict(True, NOT_READABLE)
+        if seen < limit:
+            return Verdict(True, STILL_STALE)
+        return Verdict(
+            False,
+            _seen_reason(signal, seen),
+            f"host {host} last seen {seen.isoformat()} by the attack-surface pass, within the {stale_days}-day threshold",
+        )
+    return Verdict(True, NO_RULE)
+
+
+def case_outcome(validation_plan: bool, signal_verdicts: list[Verdict], other_members: int) -> tuple[bool, str]:
+    """``(closes, reason)`` of one case from its open members (pure).
+
+    It closes only when it has at least one signal member, every one no longer holds, no member
+    of another source is open and it carries no validation plan; the reason is the most frequent
+    member reason of that side.
+    """
+    if validation_plan:
+        return False, VALIDATION_PLAN
+    if not signal_verdicts:
+        return False, NO_RULE
+    holding = [v.reason for v in signal_verdicts if v.holds]
+    if holding:
+        if len(holding) < len(signal_verdicts):
+            return False, OTHER_MEMBER_HOLDS
+        return False, Counter(holding).most_common(1)[0][0]
+    if other_members:
+        return False, OTHER_MEMBER_HOLDS
+    return True, Counter(v.reason for v in signal_verdicts).most_common(1)[0][0]
+
+
+def proven_by_source(signal_verdicts: list[Verdict]) -> bool:
+    """Whether every member verdict no longer holds on a fact read from its own source (pure, #4381)."""
+    return bool(signal_verdicts) and all(not v.holds and v.reason in SOURCE_EVIDENCE for v in signal_verdicts)
+
+
+def _cursor(value: str | None) -> uuid.UUID | None:
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        raise ValueError("cursor must be the next_cursor a previous call answered") from None
+
+
+async def _case_page(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    paths: list[str],
+    states: list[str],
+    case_ids: list[uuid.UUID],
+    after: uuid.UUID | None,
+    size: int,
+) -> tuple[int, list[CtemCase]]:
+    where = [
+        CtemCase.organization_id == organization_id,
+        CtemCase.state.in_(states),
+        CtemCase.demo.is_(False),
+        CtemCase.trigger_path.in_(paths),
+    ]
+    if case_ids:
+        where.append(CtemCase.id.in_(case_ids))
+    total = int((await db.execute(select(func.count()).select_from(CtemCase).where(*where))).scalar_one() or 0)
+    statement = select(CtemCase).where(*where)
+    if after is not None:
+        statement = statement.where(CtemCase.id > after)
+    return total, list((await db.execute(statement.order_by(CtemCase.id).limit(size))).scalars())
+
+
+async def _open_members(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[CtemCaseIssue]]:
+    out: dict[uuid.UUID, list[CtemCaseIssue]] = defaultdict(list)
+    if case_ids:
+        rows = await db.execute(
+            select(CtemCaseIssue).where(CtemCaseIssue.case_id.in_(case_ids), CtemCaseIssue.open.is_(True))
+        )
+        for row in rows.scalars():
+            out[row.case_id].append(row)
+    return out
+
+
+async def _signals(db: AsyncSession, ids: list[uuid.UUID]) -> dict[str, CtemSignal]:
+    if not ids:
+        return {}
+    rows = await db.execute(select(CtemSignal).where(CtemSignal.id.in_(ids)))
+    return {str(r.id): r for r in rows.scalars()}
+
+
+async def _records(db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal]) -> dict[str, Any]:
+    from app.models.organization_asset_record import OrganizationAssetRecord
+
+    ids: list[uuid.UUID] = []
+    for s in signals:
+        evidence = s.evidence if isinstance(s.evidence, dict) else {}
+        try:
+            ids.append(uuid.UUID(str(evidence.get("record_id"))))
+        except ValueError:
+            continue
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(OrganizationAssetRecord).where(
+            OrganizationAssetRecord.organization_id == organization_id, OrganizationAssetRecord.id.in_(ids)
+        )
+    )
+    return {str(r.id): r for r in rows.scalars()}
+
+
+async def _hosts(db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal]) -> dict[str, Any]:
+    from app.models.ctem_surface_observation import CtemSurfaceObservation
+
+    names = [host for host in (_surface_host(str(s.dedupe_key or "")) for s in signals) if host]
+    if not names:
+        return {}
+    rows = await db.execute(
+        select(CtemSurfaceObservation).where(
+            CtemSurfaceObservation.organization_id == organization_id, CtemSurfaceObservation.host.in_(names)
+        )
+    )
+    return {r.host: r for r in rows.scalars()}
+
+
+async def _gate_holds(db: AsyncSession, case: Any) -> bool:
+    """Whether an automatic close of *case* must go to its person (the sweep's helper, #3802)."""
+    from app.services import ctem_case_asset_retire as retire
+
+    return await retire._gate_holds(db, case)
+
+
+async def _propose_close(db: AsyncSession, case: Any, *, reason: str, now: datetime) -> bool:
+    """Write the proposed close in the case history once (the sweep's helper, #3802)."""
+    from app.services import ctem_case_asset_retire as retire
+
+    return await retire._propose_close(db, case, reason=reason[:300], evidence=EVIDENCE_LEAD, now=now)
+
+
+def _surface_host(key: str) -> str:
+    """The attack-surface host a ``stale_asset`` unseen or ``surface_drift`` new-host key names, else ``""``."""
+    if key.startswith(_SURFACE) and key.endswith(":unseen"):
+        return key[len(_SURFACE) : -len(":unseen")]
+    if key.startswith(_DRIFT_HOST) and key.endswith(_NEW_HOST):
+        return key[len(_DRIFT_HOST) : -len(_NEW_HOST)]
+    return ""
+
+
+async def _drift_context(db: AsyncSession, organization_id: uuid.UUID, profile: Any) -> DriftContext | None:
+    """The ``surface_drift`` rule's reads (#4201), or ``None`` when the inventory is unreadable (every drift holds)."""
+    from app.services import organization_asset_store as store
+    from app.services.ctem_attack_surface import _declared, _previous_pass
+    from app.services.ctem_case_drift_declared import DeclaredIndex
+
+    try:
+        # #4233: "declared" is the profile index and the merged inventory lookup_assets reads.
+        declared = DeclaredIndex(_declared(profile), await store.identifier_index(db, organization_id))
+        latest = await _previous_pass(db, organization_id)
+    except Exception:
+        logger.warning(
+            "CTEM re-scope: the inventory or the latest pass of %s is unreadable", organization_id, exc_info=True
+        )
+        return None
+    surface = getattr(profile, "attack_surface", None)
+    return DriftContext(
+        declared=declared,
+        excluded=tuple(getattr(surface, "excluded_hosts", None) or ()),
+        domains=tuple(getattr(profile, "owned_domains", None) or ()),
+        ranges=tuple(getattr(profile, "address_ranges", None) or ()),
+        latest_pass_at=latest.at if latest is not None else None,
+        max_age_days=int(getattr(surface, "drift_exposure_max_age_days", None) or 14),
+    )
+
+
+async def _coverage_context(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> CoverageContext | None:
+    """The ``blind_spot`` rule's reads (#4216), or ``None`` when the inventory is unreadable (every gap holds)."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.organization_context_rows import name_key
+
+    devices: set[str] = set()
+    agent_ids: set[str] = set()
+    hosts: set[str] = set()
+    for s in signals:
+        if getattr(s, "trigger_path", "") != "blind_spot":
+            continue
+        key = str(s.dedupe_key or "")
+        detail, device = _sensor_device(key)
+        if detail:
+            devices.add(device)
+            continue
+        ids, host = _agent_refs(key, s.evidence if isinstance(s.evidence, dict) else {})
+        agent_ids.update(i.lower() for i in ids)
+        if host:
+            hosts.add(name_key(host))
+    try:
+        sensor_seen: dict[str, datetime | None] = {}
+        asset_of: dict[str, uuid.UUID] = {}
+        record_ids = [uuid.UUID(d[len("record:") :]) for d in devices if d.startswith("record:")]
+        if record_ids:
+            rows = await db.execute(
+                select(Rec.id, Rec.asset_id, Rec.source, Rec.last_seen_at).where(
+                    Rec.organization_id == organization_id, Rec.id.in_(record_ids)
+                )
+            )
+            for rid, asset_id, source, seen in rows.all():
+                if str(source or "").lower() in EDR_SOURCES:
+                    sensor_seen[f"record:{rid}"] = seen
+                elif asset_id:
+                    # Matched to its canonical asset since the gap was recorded.
+                    asset_of[f"record:{rid}"] = asset_id
+        asset_ids = {uuid.UUID(d[len("asset:") :]) for d in devices if d.startswith("asset:")} | set(asset_of.values())
+        if asset_ids:
+            rows = await db.execute(
+                select(Rec.asset_id, func.max(Rec.last_seen_at))
+                .where(
+                    Rec.organization_id == organization_id,
+                    Rec.asset_id.in_(list(asset_ids)),
+                    func.lower(Rec.source).in_(EDR_SOURCES),
+                )
+                .group_by(Rec.asset_id)
+            )
+            by_asset = {asset_id: seen for asset_id, seen in rows.all()}
+            for asset_id, seen in by_asset.items():
+                sensor_seen[f"asset:{asset_id}"] = seen
+            for device, asset_id in asset_of.items():
+                if asset_id in by_asset:
+                    sensor_seen[device] = by_asset[asset_id]
+        agents: dict[str, Any] = {}
+        if agent_ids or hosts:
+            match = []
+            if agent_ids:
+                match.append(func.lower(Rec.external_id).in_(list(agent_ids)))
+            if hosts:
+                match.append(Rec.name_key.in_(list(hosts)))
+            rows = await db.execute(
+                select(Rec).where(
+                    Rec.organization_id == organization_id, func.lower(Rec.source) == "openaev", or_(*match)
+                )
+            )
+            for record in rows.scalars():
+                agents[str(record.external_id or "").lower()] = record
+                agents.setdefault(str(record.name_key or ""), record)
+    except Exception:
+        logger.warning("CTEM re-scope: the coverage records of %s are unreadable", organization_id, exc_info=True)
+        return None
+    mode = ExecutorMode()
+    edr_by_host: dict[str, datetime | None] = {}
+    if agent_ids or hosts:
+        mode = await _executor_mode(db)
+    if not mode.agent_in_use:
+        try:
+            edr_by_host = await _edr_by_host(db, organization_id, hosts, agents)
+        except Exception:
+            # An unreadable EDR inventory holds every agent gap (AGENT_NOT_IN_USE): never a close on a doubt.
+            logger.warning("CTEM re-scope: the EDR records of %s are unreadable", organization_id, exc_info=True)
+    return CoverageContext(sensor_seen=sensor_seen, agents=agents, mode=mode, edr_by_host=edr_by_host)
+
+
+#: #4391: an executor whose ``executor_updated_at`` is older than this is idle.
+EXECUTOR_ACTIVE_DAYS = 7
+
+
+async def _executor_mode(db: AsyncSession) -> ExecutorMode:
+    """How OpenAEV reaches endpoints (#4391), from ``/api/executors`` of a connected OpenAEV integration.
+
+    Read with the integration's reader identities (``ctem_openaev_events._read_object``); no
+    integration, or no answer, keeps the agent mode (the #4216 rule, unchanged).
+    """
+    from app.models.integration import Integration
+    from app.services.ctem_openaev_events import GONE, _read_object
+
+    try:
+        rows = await db.execute(
+            select(Integration.id).where(Integration.provider == "openaev", Integration.status == "connected")
+        )
+        integration_ids = [str(i) for i in rows.scalars()]
+    except Exception:
+        logger.info("CTEM re-scope: OpenAEV integrations unreadable; agent mode kept", exc_info=True)
+        return ExecutorMode()
+    limit = datetime.now(UTC) - timedelta(days=EXECUTOR_ACTIVE_DAYS)
+    for integration_id in integration_ids:
+        try:
+            body = await _read_object(integration_id, "/api/executors")
+        except Exception:
+            logger.info("CTEM re-scope: OpenAEV executors of %s unread", integration_id, exc_info=True)
+            continue
+        if body is None or body is GONE:
+            continue
+        return executor_mode(body, limit=limit)
+    return ExecutorMode()
+
+
+async def _edr_by_host(
+    db: AsyncSession, organization_id: uuid.UUID, hosts: set[str], agents: dict[str, Any]
+) -> dict[str, datetime | None]:
+    """Host name key -> latest ``last_seen_at`` of an EDR record of that host (#4391)."""
+    from app.models.organization_asset_record import OrganizationAssetRecord as Rec
+    from app.services.ctem_sensor_coverage import EDR_SOURCES
+    from app.services.organization_context_rows import name_key
+
+    keys = set(hosts)
+    for record in agents.values():
+        for value in (getattr(record, "name", None), getattr(record, "hostname", None)):
+            if value:
+                keys.add(name_key(str(value)))
+    keys.discard("")
+    if not keys:
+        return {}
+    rows = await db.execute(
+        select(Rec.name_key, func.max(Rec.last_seen_at))
+        .where(
+            Rec.organization_id == organization_id,
+            Rec.name_key.in_(sorted(keys)),
+            func.lower(Rec.source).in_(EDR_SOURCES),
+        )
+        .group_by(Rec.name_key)
+    )
+    return {str(k): seen for k, seen in rows.all()}
+
+
+async def _refile_for_executor(
+    db: AsyncSession, pending: Any, case: Any, mode: ExecutorMode, *, actor: str | None, now: datetime
+) -> int:
+    """Flag the agent-based open decisions of a kept agent-gap *case* and ask its loop to refile them (#4391).
+
+    One history row per case names the executor (``loop_requested``, the #4353 path), so the owner's
+    ruling applies to every sibling case in one pass; a decision already flagged writes nothing.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_decision_executor import flag_agent_decisions, refile_reason
+
+    flagged = await flag_agent_decisions(db, case, executors=mode.executors, now=now)
+    if not flagged:
+        return 0
+    names = ", ".join(mode.executors) or "another executor"
+    loop.request_loop(
+        db,
+        pending,
+        case,
+        actor=actor or rules.SYSTEM_ACTOR,
+        reason=refile_reason(names, len(flagged)),
+        history=[],
+        now=now,
+    )
+    return len(flagged)
+
+
+async def _sync_ids(db: AsyncSession) -> set[str]:
+    from app.models.organization_context import OrganizationContextSync
+
+    return {str(i) for i in (await db.execute(select(OrganizationContextSync.id))).scalars()}
+
+
+def _rekeyed(key: str, at: datetime) -> str:
+    """A closed signal's key, freed for the next sighting of the same record or host."""
+    suffix = f":rescoped:{int(at.timestamp())}"
+    return f"{key[: 200 - len(suffix)]}{suffix}"
+
+
+def _refreshed_label(signal: CtemSignal, record: Any, now: datetime, stale_days: int) -> str | None:
+    """The label of a kept inventory ``unseen`` signal as the pass writes it today, or ``None`` when unchanged.
+
+    Since #4210 the label carries no day count and no threshold (they are in the evidence).
+    """
+    from app.services.ctem_inventory_staleness import _reason
+
+    evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+    if record is None or evidence.get("detail") != "unseen" or not str(signal.dedupe_key).startswith(_INVENTORY):
+        return None
+    seen = _utc(record.last_seen_at)
+    if seen is None:
+        return None
+    days = max(stale_days, (now - seen).days)
+    label = f"{record.name}: {_reason('unseen', {'days_unseen': days}, stale_days)}"[:300]
+    return None if label == signal.subject_label else label
+
+
+def _relabel(signals: list[CtemSignal], records: dict[str, Any], now: datetime, stale_days: int) -> int:
+    """Write :func:`_refreshed_label` on each of *signals* that has one; answers how many changed (#4308).
+
+    Kept, withdrawn and released signals alike: a signal whose record is gone keeps its label.
+    """
+    changed = 0
+    for s in signals:
+        evidence = s.evidence if isinstance(s.evidence, dict) else {}
+        label = _refreshed_label(s, records.get(str(evidence.get("record_id") or "")), now, stale_days)
+        if label:
+            s.subject_label = label
+            s.updated_at = now
+            changed += 1
+    return changed
+
+
+#: The day count and threshold an inventory case title carried before #4210.
+_TITLE_COUNT = re.compile(r": not seen by its source for \d+ days \(threshold \d+\)")
+
+
+def refreshed_title(title: str) -> str | None:
+    """A ``stale_asset`` case title without the day count and threshold it was opened with (#4210, pure).
+
+    ``None`` when the title carries none.
+    """
+    new = _TITLE_COUNT.sub(": not seen by its source", title or "")
+    return None if new == title else new
+
+
+async def rescope(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    trigger_paths: list[str] | None = None,
+    states: list[str] | None = None,
+    case_ids: list[uuid.UUID] | None = None,
+    dry_run: bool = True,
+    cursor: str | None = None,
+    limit: int | None = None,
+    seconds: float | None = None,
+    reason: str | None = None,
+    actor: str | None = None,
+    clock: Any = time.monotonic,
+    now: datetime | None = None,
+    record_sources: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Re-scope the matched open cases; see the module rule. ``ValueError`` on a bad filter or cursor.
+
+    *record_sources* (#4210): only inventory records of those sources may close a case.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services import organization_context as org_context
+    from app.services.ctem_case_delete import cancel_case_work
+    from app.services.ctem_cases_store import answer_open_evidence_requests
+    from app.services.ctem_inventory_staleness import DEFAULT_STALE_DAYS
+
+    paths = list(dict.fromkeys(trigger_paths or RESCOPED_PATHS))
+    unknown = [p for p in paths if p not in RESCOPED_PATHS]
+    if unknown:
+        raise ValueError(f"trigger_path {unknown[0]!r} has no re-scope rule yet: one of {', '.join(RESCOPED_PATHS)}")
+    wanted = list(dict.fromkeys(states or OPEN_STATES))
+    closed_states = [s for s in wanted if s not in OPEN_STATES]
+    if closed_states:
+        raise ValueError(f"state {closed_states[0]!r} is not an open state: one of {', '.join(OPEN_STATES)}")
+    after = _cursor(cursor)
+    size = max(1, min(int(limit or PAGE), PAGE))
+    at = now or datetime.now(UTC)
+    deadline = clock() + (DEADLINE_SECONDS if seconds is None else max(0.0, float(seconds)))
+    version, profile = await org_context.current_profile(db, organization_id)
+    surface = getattr(profile, "attack_surface", None)
+    stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
+    total, cases = await _case_page(
+        db,
+        organization_id=organization_id,
+        paths=paths,
+        states=wanted,
+        case_ids=list(case_ids or []),
+        after=after,
+        size=size + 1,
+    )
+    more = len(cases) > size
+    cases = cases[:size]
+    members = await _open_members(db, [c.id for c in cases])
+    signal_ids: list[uuid.UUID] = []
+    for rows in members.values():
+        for m in rows:
+            if m.source == loop.SIGNAL_SOURCE:
+                try:
+                    signal_ids.append(uuid.UUID(m.external_id))
+                except ValueError:
+                    continue
+    signals = await _signals(db, signal_ids)
+    every = list(signals.values())
+    records = await _records(db, organization_id, every)
+    hosts = await _hosts(db, organization_id, every)
+    sync_ids = await _sync_ids(db)
+    drift = await _drift_context(db, organization_id, profile) if "surface_drift" in paths else None
+    coverage = await _coverage_context(db, organization_id, every) if "blind_spot" in paths else None
+    pending = loop.PendingEvents()
+    closing: list[str] = []
+    proposing: list[str] = []
+    #: #4381: the closes made through a gate held by a person, on source evidence (counted in closing too).
+    through_held: list[str] = []
+    kept: list[str] = []
+    by_reason: Counter[str] = Counter()
+    kept_by_reason: Counter[str] = Counter()
+    by_path: Counter[str] = Counter()
+    gates_cancelled = labels_refreshed = read = refiled = 0
+    version_no = getattr(version, "version", None)
+    lead = f"{EVIDENCE_LEAD}: {(reason or '').strip()}".rstrip(": ")[:200]
+    for index, case in enumerate(cases):
+        if index and clock() >= deadline:
+            break
+        read += 1
+        rows = members.get(case.id, [])
+        mine = [signals[m.external_id] for m in rows if m.source == loop.SIGNAL_SOURCE and m.external_id in signals]
+        others = len(rows) - len(mine)
+        verdicts = [
+            decide_member(
+                s,
+                records=records,
+                sync_ids=sync_ids,
+                hosts=hosts,
+                now=at,
+                stale_days=stale_days,
+                drift=drift,
+                coverage=coverage,
+                record_sources=record_sources,
+                validations=getattr(case, "validations", None),
+            )
+            for s in mine
+        ]
+        closes, why = case_outcome(bool(getattr(case, "validation_plan", False)), verdicts, others)
+        by_path[case.trigger_path] += 1
+        if not closes:
+            kept.append(str(case.id))
+            kept_by_reason[why] += 1
+            if not dry_run:
+                labels_refreshed += _relabel(mine, records, at, stale_days)
+                title = refreshed_title(case.title)
+                if title:
+                    case.title = title
+                    labels_refreshed += 1
+                if coverage is not None and any(v.reason == AGENT_NOT_IN_USE for v in verdicts):
+                    refiled += await _refile_for_executor(db, pending, case, coverage.mode, actor=actor, now=at)
+            continue
+        lines = [v.evidence for v in verdicts if v.evidence]
+        held = await _gate_holds(db, case)
+        if held and not proven_by_source(verdicts):
+            # #4201: a gate that waits for a person is never bypassed on a judgement (the sweep's rule,
+            # #3802 / #4194): the close is proposed in the case history, the person decides. A close every
+            # member's own source proves resolves through the held gate (#4381).
+            proposing.append(str(case.id))
+            if not dry_run:
+                await _propose_close(
+                    db, case, reason=f"{EVIDENCE_LEAD}: no longer holds: {why}; " + "; ".join(lines), now=at
+                )
+            continue
+        by_reason[why] += 1
+        closing.append(str(case.id))
+        if held:
+            through_held.append(str(case.id))
+        if dry_run:
+            continue
+        locked = await loop.locked_case(db, case.id)
+        if locked is None or locked.state not in OPEN_STATES or locked.validation_plan:
+            closing.pop()
+            by_reason[why] -= 1
+            if held:
+                through_held.pop()
+            continue
+        evidence_text = (
+            f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "
+            + "; ".join(lines)
+        )[:4000]
+        member_reason = f"no longer holds: {why}"
+        mine_ids = {str(s.id) for s in mine}
+        for member in (m for m in rows if m.external_id in mine_ids):
+            member.open = False
+            db.add(
+                loop._event(
+                    locked.id,
+                    actor or rules.SYSTEM_ACTOR,
+                    "issue_closed",
+                    at,
+                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    evidence=EVIDENCE_LEAD,
+                    reason=member_reason,
+                )
+            )
+        db.add(
+            loop._transition(
+                locked, "resolved", at, reason=member_reason, evidence=evidence_text, actor=actor or rules.SYSTEM_ACTOR
+            )
+        )
+        # #4300: newer evidence that no longer shows the exposure is a fix, not a re-scope.
+        locked.resolution_kind = "fixed" if why == EXPOSURE_GONE else rules.NOT_RELEVANT
+        item_result = f"Cancelled: CTEM case {locked.id} closed as not relevant ({why}, #4181)."
+        if held:
+            # #4381: the person's decision is cancelled with the evidence that made it moot.
+            item_result = (
+                f"Cancelled: CTEM case {locked.id} {SOURCE_CLOSE_LEAD}: {why}, read {at.isoformat()}: "
+                + "; ".join(lines)
+            )[:1000]
+        items, _ = await cancel_case_work(
+            db,
+            locked,
+            item_result=item_result,
+            timer_outcome=f"cancelled: CTEM case {locked.id} closed as not relevant ({REASON_CODE})",
+            now=at,
+            count_decision=True,
+        )
+        gates_cancelled += len(items)
+        await answer_open_evidence_requests(db, locked, now=at)
+        # #4308: the released signals and the closed case lose the old day count and threshold too.
+        labels_refreshed += _relabel(mine, records, at, stale_days)
+        title = refreshed_title(locked.title)
+        if title:
+            locked.title = title
+            labels_refreshed += 1
+        await _release(db, organization_id, mine, at=at, why=why)
+        pending.add(
+            loop.CASE_RESOLVED,
+            loop.case_data(locked),
+            loop._event_id(loop.CASE_RESOLVED, locked, f"rescope:{at.isoformat()}"),
+        )
+        pending.verticals.add(locked.vertical)
+        pending.frame(locked, "state", at)
+    if dry_run:
+        await db.rollback()
+    else:
+        await db.flush()
+    deferred = len(cases) - read
+    next_cursor = str(cases[read - 1].id) if cases and (deferred or more) else None
+    out: dict[str, Any] = {
+        "dry_run": dry_run,
+        "stale_after_days": stale_days,
+        "profile_version": version_no,
+        "matched": total,
+        "cases_read": read,
+        "would_close" if dry_run else "closed": len(closing),
+        "kept_open": len(kept),
+        # #4201: cases that no longer hold but whose gate waits for a person: the close is proposed, never made.
+        "would_propose_close" if dry_run else "close_proposed": len(proposing),
+        "case_ids_close_proposed": proposing[:ID_CAP],
+        # #4381: of the closes, those made through a gate held by a person on their source's evidence.
+        "would_close_through_held_gate" if dry_run else "closed_through_held_gate": len(through_held),
+        "by_reason": dict(by_reason),
+        "kept_open_by_reason": dict(kept_by_reason),
+        "by_path": dict(by_path),
+        "case_ids_closing" if dry_run else "case_ids_closed": closing[:ID_CAP],
+        "case_ids_kept_open": kept[:ID_CAP],
+        "deferred": deferred,
+        "next_cursor": next_cursor,
+        "truncated": next_cursor is not None,
+    }
+    if not dry_run:
+        out["gates_cancelled"] = gates_cancelled
+        # #4391: agent-based decisions flagged for a refile with executor options.
+        out["decisions_flagged_for_executor"] = refiled
+        out["labels_refreshed"] = labels_refreshed
+        out["pending"] = pending
+    return out
+
+
+#: Pages the daily pass walks at most (200 cases each); the rest waits for the next day.
+DAILY_PAGES = 25
+
+
+async def daily_blind_spot_pass(
+    db: AsyncSession, *, organization_id: uuid.UUID, now: datetime | None = None, clock: Any = time.monotonic
+) -> dict[str, Any]:
+    """#4216: the ``blind_spot`` re-scope at the end of the daily inventory evaluation, committed page by page.
+
+    A case whose coverage gap is gone resolves ``not_relevant``, through a gate held by a person too when
+    the sensor or agent record proves it (#4381); the counts of every page are summed. A failure is logged and answered, never raised into
+    the evaluation that called it.
+    """
+    from app.services import ctem_case_loop as loop
+
+    totals: Counter[str] = Counter()
+    by_reason: Counter[str] = Counter()
+    kept_by_reason: Counter[str] = Counter()
+    cursor: str | None = None
+    pages = 0
+    try:
+        while pages < DAILY_PAGES:
+            out = await rescope(
+                db,
+                organization_id=organization_id,
+                trigger_paths=["blind_spot"],
+                dry_run=False,
+                cursor=cursor,
+                reason="daily coverage re-scope",
+                clock=clock,
+                now=now,
+            )
+            pages += 1
+            await db.commit()
+            pending = out.pop("pending", None)
+            if pending is not None:
+                await loop.publish_pending(pending)
+            for name in ("cases_read", "closed", "kept_open", "close_proposed", "closed_through_held_gate", "gates_cancelled"):
+                totals[name] += int(out.get(name) or 0)
+            by_reason.update(out.get("by_reason") or {})
+            kept_by_reason.update(out.get("kept_open_by_reason") or {})
+            cursor = out.get("next_cursor")
+            if not cursor:
+                break
+    except Exception:
+        logger.warning("CTEM re-scope: the daily blind_spot pass of %s failed", organization_id, exc_info=True)
+        try:
+            await db.rollback()
+        except Exception:
+            logger.debug("CTEM re-scope: rollback after the failed pass failed too", exc_info=True)
+        return {**totals, "failed": True}
+    return {
+        **totals,
+        "by_reason": dict(by_reason),
+        "kept_open_by_reason": dict(kept_by_reason),
+        "pages": pages,
+        "truncated": bool(cursor),
+    }
+
+
+async def _release(
+    db: AsyncSession, organization_id: uuid.UUID, signals: list[CtemSignal], *, at: datetime, why: str
+) -> None:
+    """Re-key the signals of a closed case with their decision, and free their attack-surface key.
+
+    The record or host that crosses the threshold again then records a new signal (a re-sighting of
+    a ``case_opened`` one raises nothing), so a closed case does not silence the next staleness.
+    """
+    freed: dict[str, list[str]] = defaultdict(list)
+    for s in signals:
+        old = str(s.dedupe_key)
+        host = _surface_host(old)
+        if host:
+            freed[host].append(old)
+        s.dedupe_key = _rekeyed(old, at)
+        # As the #3950 rollback: a signal bound to the case keeps case_opened (the resolved case owns it),
+        # its decision says why; the re-key alone frees the next sighting.
+        s.evidence = {**(s.evidence if isinstance(s.evidence, dict) else {}), "rescoped": REASON_CODE, "key": old}
+        s.decision = {
+            **(s.decision if isinstance(s.decision, dict) else {}),
+            "outcome": "discarded",
+            "reason": f"the case closed: the member no longer holds ({why})",
+            "reason_code": REASON_CODE,
+            "decided_at": at.isoformat(),
+        }
+        s.updated_at = at
+    await _free_surface_keys(db, organization_id, freed)
+
+
+async def _free_surface_keys(db: AsyncSession, organization_id: uuid.UUID, freed: dict[str, list[str]]) -> None:
+    """Forget the signalled keys of the attack-surface baseline rows *freed* names (host -> old keys)."""
+    from app.models.ctem_surface_observation import CtemSurfaceObservation
+
+    if freed:
+        rows = await db.execute(
+            select(CtemSurfaceObservation).where(
+                CtemSurfaceObservation.organization_id == organization_id, CtemSurfaceObservation.host.in_(list(freed))
+            )
+        )
+        for row in rows.scalars():
+            gone = set(freed.get(row.host, []))
+            row.signalled = [k for k in (row.signalled or []) if k not in gone]

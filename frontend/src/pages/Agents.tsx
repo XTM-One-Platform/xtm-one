@@ -15,6 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import {
   Plus, Bot, MessageSquare, Sparkles,
   Zap, Power, PowerOff, Upload, Loader2, X,
@@ -46,7 +47,7 @@ import { useGeneralAssistantConfig } from "@/hooks/api/useSettingsApi";
 import { useEntityFilter } from "@/hooks/useEntityFilter";
 import { useViewMode } from "@/hooks/useViewMode";
 import { useFavoriteAgents } from "@/hooks/useFavoriteAgents";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, useCapability } from "@/hooks/useAuth";
 import { canManageEntity, cn, formatCompactNumber, isEntityShared } from "@/lib/utils";
 import { RoiListCell } from "@/components/roi/RoiListCell";
 import { useRoiSummary, type RoiSummaryByIds } from "@/hooks/api/useRoiReportApi";
@@ -446,11 +447,11 @@ export function AgentActions({ agent, isAdmin, userId, chatEnabled, isLinkedGA }
 
 export function AgentCard({ agent, isAdmin, userId, isRunning, chatEnabled = true, isLinkedGA = false, isFavorite, onToggleFavorite }: { agent: Agent; isAdmin: boolean; userId?: string; isRunning?: boolean; chatEnabled?: boolean; isLinkedGA?: boolean; isFavorite: boolean; onToggleFavorite: () => void }) {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
   const Icon = ICON_MAP[agent.icon] ?? Bot;
   const isShared = isEntityShared(agent, userId);
 
   const href = `/agents/${agent.id}`;
+  const routeClick = useRouteClick();
 
   return (
     <Card
@@ -459,7 +460,7 @@ export function AgentCard({ agent, isAdmin, userId, isRunning, chatEnabled = tru
         "transition-all h-full cursor-pointer hover:bg-elevation-hover",
         agent.enabled ? "border-elevation-subtle" : "border-elevation-subtle-soft opacity-60",
       )}
-      onClick={() => navigate(href)}
+      {...routeClick(href)}
     >
       <CardContent className="p-4 flex flex-col h-full">
         <div className="flex items-center gap-3">
@@ -730,6 +731,8 @@ function GateSuspendedNotice({ agents }: { agents: Agent[] }) {
 export default function Agents() {
   const { t_i18n } = useFormatter();
   const navigate = useNavigate();
+  // No create or import action for a person whose roles lack agents.create (#4093); the server refuses it anyway.
+  const mayCreate = useCapability("agents.create");
   const { data: allLoadedAgents, isLoading } = useAgents();
   // `?fleet=none` (the Fleets list's "Not in a fleet" line, #9977 S2): only the
   // agents with no home fleet; the filter lives in the URL (shareable, back button).
@@ -782,7 +785,7 @@ export default function Agents() {
         infoLabel={t_i18n("About agents")}
         info={t_i18n("Your AI agents work autonomously with configurable assignments, tools, and knowledge bases.")}
         actions={
-          <>
+          mayCreate && <>
             <AgenticGateDialog feature="Creating agents">
               {/* Default size, as "New Agent" and Presentations' Import: one
                   button height in the title row (design-system doc,
@@ -815,8 +818,8 @@ export default function Agents() {
               title="No agents yet"
               requiresAi
               description={agenticAIEnabled ? "Create your first agent from a template or from scratch." : "Agents will appear here once they are provisioned."}
-              actionLabel={agenticAIEnabled ? "Create Your First Agent" : undefined}
-              onAction={agenticAIEnabled ? () => navigate("/agents/new") : undefined}
+              actionLabel={agenticAIEnabled && mayCreate ? "Create Your First Agent" : undefined}
+              onAction={agenticAIEnabled && mayCreate ? () => navigate("/agents/new") : undefined}
             />
           ) : (
             // Standard v2: the shared toolbar of the records table (search, scope, Properties,

@@ -41,6 +41,7 @@ from app.api.v1.helpers import (
     writable_knowledge_base_error,
 )
 from app.core.feature_flags import FeatureFlag, is_feature_enabled
+from app.core.http_headers import headers_problem
 from app.core.lone_surrogates import lone_surrogate_error
 from app.core.security_options import security_option
 from app.core.utils import (
@@ -656,6 +657,7 @@ async def _load_writable_agent_for_builder(
     *,
     action: str = "modify",
     assignment_write: bool = False,
+    allow_builtin: bool = False,
 ) -> tuple[Agent | None, str | None]:
     """Load an agent and verify the caller can mutate it.
 
@@ -677,6 +679,11 @@ async def _load_writable_agent_for_builder(
     first and takes the admin bypass only when that misses and
     :func:`agent_tool_admin_bypass` allows it (``AGENT_TOOLS_STRICT_ADMIN_ACCESS``
     off), so the one-time warning names a write that needed it.
+
+    *allow_builtin* is forwarded to :func:`writable_agent_error` (gate 1
+    dropped, gates 2 and 3 and the Platform Health refusal kept). Only a
+    caller that changes no field of the agent passes it: the one-off run of
+    ``run_agent_once`` (#3884).
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
     from app.models.agent import Agent as _Agent
@@ -711,7 +718,7 @@ async def _load_writable_agent_for_builder(
         # existence of private agents owned by other users.
         return None, f"Agent `{agent_uuid}` not found."
 
-    err = writable_agent_error(agent_row, user, group_ids, action=action)
+    err = writable_agent_error(agent_row, user, group_ids, action=action, allow_builtin=allow_builtin)
     if err is not None:
         return None, err
     if bypassed:
@@ -3861,6 +3868,7 @@ def build_agent_builder_tool(
             copy_warnings,
             retain_agent_bindings,
             retain_copier_channels,
+            retain_copier_pipeline_refs,
             validate_personal_agent_bindings,
         )
         from app.services.agent_config_versioning import seed_initial_agent_versions
@@ -4016,6 +4024,7 @@ def build_agent_builder_tool(
                     _db, caller, clone.trace_supervision_target_agent_ids or [], group_ids
                 )
                 dropped = retain_agent_bindings(clone, keep)
+                dropped["pipeline_tool_refs"] = await retain_copier_pipeline_refs(_db, clone, user_id=uid)
                 original_channels = clone.channel_config or {}
                 kept_channels, dropped["channel_config"] = await retain_copier_channels(
                     _db, clone.channel_config, user=caller, user_group_ids=group_ids
@@ -4295,8 +4304,11 @@ def build_agent_builder_tool(
             if not isinstance(prompt, str) or not prompt.strip():
                 return "prompt is required: what the agent should do in this run."
             async with _builder_session() as _db:
+                # A run changes no field of the agent, so gate 1 (built-ins
+                # read-only) does not apply; a built-in stays administrator-only
+                # through gate 2 (#3884).
                 agent, perm_err = await _load_writable_agent_for_builder(
-                    _db, uid, agent_uuid, action="run"
+                    _db, uid, agent_uuid, action="run", allow_builtin=True
                 )
                 if perm_err is not None or agent is None:
                     return perm_err or f"Agent `{agent_id}` not found or you don't have access."
@@ -10671,6 +10683,12 @@ def build_agent_builder_tool(
             )
             _db.add(skill)
             try:
+                from app.services.skill_versioning import version_skill_if_changed
+
+                await _db.flush()
+                await version_skill_if_changed(
+                    _db, skill, author_id=uid, commit_message="Initial version"
+                )
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -10713,7 +10731,7 @@ def build_agent_builder_tool(
         from app.models.agent_skill import AgentSkill
         from app.services.skill_edits import SKILL_UPDATE_MODES, SkillEditError, new_skill_content
         from app.services.skill_source import fetch_skill_content, parse_skill_frontmatter
-        from app.services.skill_versioning import create_skill_version
+        from app.services.skill_versioning import version_skill_if_changed
 
         try:
             uid = uuid.UUID(user_id)
@@ -10769,8 +10787,6 @@ def build_agent_builder_tool(
                 return "Built-in skills cannot be modified."
 
             previous_content = getattr(skill, "content", None)
-            previous_description = getattr(skill, "description", None)
-            previous_compatibility = getattr(skill, "compatibility", None)
             detail = ""
             new_content: str | None = None
             if partial or (content or "").strip():
@@ -10874,16 +10890,11 @@ def build_agent_builder_tool(
                     return f"Nothing changed on skill **{skill.name}**:{access_note}"
                 return "No fields to update. Provide at least one field."
             try:
-                if getattr(skill, "content", None) is not None and (
-                    skill.content != previous_content
-                    or getattr(skill, "description", None) != previous_description
-                    or getattr(skill, "compatibility", None) != previous_compatibility
-                ):
-                    # A version per change, as the REST path writes: a
-                    # bad write is rolled back from the skill's history.
-                    await create_skill_version(
-                        _db, skill=skill, author_id=uid, commit_message=f"update_skill ({mode})"
-                    )
+                # A version per change, as every writer writes: a bad write
+                # is rolled back from the skill's history.
+                await version_skill_if_changed(
+                    _db, skill, author_id=uid, commit_message=f"update_skill ({mode})"
+                )
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -11432,6 +11443,8 @@ def build_agent_builder_tool(
         headers_dict, headers_err = _parse_json_object_arg(headers, "headers")
         if headers_err:
             return headers_err
+        if header_problem := headers_problem(headers_dict):
+            return f"MCP server not created - {header_problem}"
         if problem := secret_fields_problem({"env": env_dict, "headers": headers_dict}):
             return f"MCP server not created - {problem}."
 
@@ -11535,6 +11548,8 @@ def build_agent_builder_tool(
         headers_dict, headers_err = _parse_json_object_arg(headers, "headers")
         if headers_err:
             return headers_err
+        if header_problem := headers_problem(headers_dict):
+            return f"MCP server not updated - {header_problem}"
         if problem := secret_fields_problem(
             {"env": env_dict, "headers": headers_dict},
             {"client_id": client_id, "client_secret": client_secret},
@@ -11721,8 +11736,33 @@ def build_agent_builder_tool(
                 )
                 await _db.rollback()
                 return f"Failed to update MCP server `{server_id}`. Please try again."
+            # A save rediscovers the server's tools (#3946), as the page's
+            # refresh does: a tool the server added is offered on the next turn.
+            discovery = await _rediscover_mcp_server_tools(_db, srv, uid) if getattr(srv, "enabled", False) else ""
             # Never echo credentials — only report which fields changed.
-            return f"MCP server **{srv.name}** updated: {', '.join(updated)}."
+            return f"MCP server **{srv.name}** updated: {', '.join(updated)}.{discovery}"
+
+    async def _rediscover_mcp_server_tools(_db: Any, srv: Any, uid: uuid.UUID) -> str:
+        """Connect to *srv*, persist its tool list, and say how many it serves (#3946)."""
+        from datetime import UTC, datetime
+
+        from app.api.v1.helpers import build_mcp_runtime
+        from app.services.mcp_user_credentials import credential_for_runtime
+        from app.tools.mcp_client import MCPManager
+
+        try:
+            runtime = await build_mcp_runtime(srv, await credential_for_runtime(_db, srv, uid))
+            result = await MCPManager().test_connection(runtime)
+        except Exception:
+            logger.warning("Tool rediscovery failed for MCP server %s", srv.id, exc_info=True)
+            return " Its tools were not rediscovered: the connection failed."
+        tools = result.get("tools") or []
+        if result.get("status") not in ("ok", "auth_required") or not tools:
+            return " Its tools were not rediscovered: the server did not list any."
+        srv.discovered_tools = tools
+        srv.tools_discovered_at = datetime.now(UTC)
+        await _db.commit()
+        return f" Tools rediscovered: {len(tools)}."
 
     async def _delete_mcp_server(server_id: str) -> str:
         from sqlalchemy import select
@@ -11789,6 +11829,7 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from app.services.custom_tool_versioning import record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11831,6 +11872,7 @@ def build_agent_builder_tool(
             )
             _db.add(tool)
             try:
+                await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -11857,6 +11899,7 @@ def build_agent_builder_tool(
     ) -> str:
         from app.core.database import async_session as _builder_session
         from app.models.custom_tool import CustomTool
+        from app.services.custom_tool_versioning import record_custom_tool_version
 
         disabled = _custom_tools_disabled()
         if disabled:
@@ -11901,6 +11944,8 @@ def build_agent_builder_tool(
                 synced_err := await source_managed_custom_tool_error(_db, tool)
             ):
                 return f"{synced_err}."
+            # A tool without history keeps what this edit replaces.
+            await record_custom_tool_version(_db, tool, author_id=None)
 
             updated: list[str] = []
             # Free-text fields: whitespace-only = "leave unchanged", stored
@@ -11930,6 +11975,7 @@ def build_agent_builder_tool(
             if not updated:
                 return "No fields to update. Provide at least one field."
             try:
+                await record_custom_tool_version(_db, tool, author_id=uid)
                 await _db.commit()
             except Exception:
                 logger.exception(
@@ -13262,6 +13308,10 @@ def build_agent_builder_tool(
                 return perm_err or f"Integration `{integration_id}` not found."
             if getattr(integ, "is_builtin", False):
                 return "Built-in integrations cannot be edited."
+            from app.services.declared_integrations import declared_refusal
+
+            if declared := declared_refusal(integ, "edited"):
+                return declared
             # The REST update's rule: only an admin changes company-managed
             # status, refused before anything is written.
             cm_change = (
@@ -13674,6 +13724,10 @@ def build_agent_builder_tool(
                 return perm_err or f"Integration `{integration_id}` not found."
             if getattr(integ, "is_builtin", False):
                 return "Built-in integrations cannot be deleted."
+            from app.services.declared_integrations import declared_refusal
+
+            if declared := declared_refusal(integ, "deleted"):
+                return declared
             i_name = integ.name
             iid = str(integ.id)
             # Purge stale references from all agents' integration_bindings
@@ -17131,6 +17185,9 @@ def build_agent_builder_tool(
     definitions.extend(sync_source_defs)
 
     # A Platform Health run reads the platform here, never changes it (#8255).
+    # Roles (#4093): a creating tool is refused to an acting person without its capability.
+    from app.services.capabilities import guard_tool_capabilities
     from app.services.health.sandbox.guards import guard_agent_builder
 
+    guard_tool_capabilities(executor, user_id)
     return guard_agent_builder(definitions, executor), executor

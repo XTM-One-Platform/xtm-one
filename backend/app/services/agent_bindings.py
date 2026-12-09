@@ -318,6 +318,7 @@ COPY_WARNING_LABELS: dict[str, str] = {
     "integration_bindings": "integration",
     "handover_agent_ids": "handover agent",
     "custom_tool_ids": "custom tool",
+    "pipeline_tool_refs": "pipeline step",
     "skill_ids": "skill",
     "prompt_ids": "prompt",
     "work_item_owner_agent_ids": "work-item owner agent",
@@ -344,6 +345,26 @@ def copy_warnings(dropped: dict[str, int]) -> list[str]:
                 f"{'it' if count == 1 else 'them'}."
             )
     return warnings
+
+
+async def retain_copier_pipeline_refs(db: AsyncSession, agent: Agent, *, user_id: uuid.UUID) -> int:
+    """Leave out of a copy the pipeline steps its copier could not pin; the count left out.
+
+    The save rule (:func:`~app.services.integration_credentials.pipeline_refs_refusal`)
+    applied to every step, as the copy's other bindings are rechecked. A copy left
+    with no prepare step runs its LLM loop: ``skip_llm`` without one answers nothing.
+    """
+    from app.services.integration_credentials import PIPELINE_TOOL_REF_FIELDS, pipeline_refs_refusal
+
+    left_out = 0
+    for field in PIPELINE_TOOL_REF_FIELDS:
+        ref = getattr(agent, field)
+        if ref and await pipeline_refs_refusal(db, user_id, is_admin=False, refs=[ref], stored=[]):
+            setattr(agent, field, None)
+            left_out += 1
+    if left_out and agent.skip_llm and agent.prepare_tool_ref is None:
+        agent.skip_llm = False
+    return left_out
 
 
 async def retain_copier_channels(

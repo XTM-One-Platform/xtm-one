@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { ok, withAdmin } from '../helpers';
 
 /**
@@ -125,15 +125,11 @@ async function throttle(page: Page): Promise<void> {
   });
 }
 
-function previewFrame(page: Page): Frame {
-  const frame = page.frames().find((f) => f.url().includes('/video-studio/preview-page'));
-  if (!frame) throw new Error('the preview frame is not on the page');
-  return frame;
-}
-
 interface Sample {
   wall: number;
   picture: number | null;
+  /** The compositor holds the clock and the sounds while a video on screen cannot show its frame (`pictureWaits`). */
+  pictureWaits: boolean;
   voice: number;
   voicePaused: boolean;
   /** readyState, networkState and seekable end of the voice element, for the failure message. */
@@ -142,24 +138,39 @@ interface Sample {
   bedPaused: boolean;
 }
 
+/**
+ * Picture, voice and bed read in ONE synchronous task of the page: the media clocks do not move inside a task, so
+ * the three are compared at the same instant. Separate evaluate calls read each a round trip later, and on a
+ * loaded runner that skew alone passed MAX_DRIFT_S (xtm-one merge_group run 47063538987).
+ *
+ * The read runs in an animation frame, after the player's own frame: `PreviewStage` reads the picture's clock and
+ * moves each sound to it (`followStep`, a seek past SOUND_RESEEK_S 0.08 s) in a requestAnimationFrame callback it
+ * registered in the frame before, so it runs ahead of this one. Read from a plain task, a sample could land between
+ * the picture's step past a cut and the player's next frame, before the sound was moved: 0.106 to 0.108 s in
+ * merge_group run 47601232574, the sounds back under 0.06 s at the samples around it. Read in the frame, the sample
+ * sees what the player left on screen and in the speakers for that frame.
+ */
 async function sample(page: Page): Promise<Sample> {
-  const picture = await previewFrame(page).evaluate(
-    () => (window as unknown as { __xtm?: { clock?: () => number | null } }).__xtm?.clock?.() ?? null,
-  );
-  const [voice, voicePaused, voiceState] = await page
-    .getByTestId('video.editor.voice')
-    .evaluate(
-      (el: HTMLAudioElement) =>
-        [
-          el.currentTime,
-          el.paused,
-          `ready ${el.readyState} network ${el.networkState} seekable ${el.seekable.length ? el.seekable.end(0) : 'none'}`,
-        ] as const,
-    );
-  const [bed, bedPaused] = await page
-    .getByTestId('video.editor.music')
-    .evaluate((el: HTMLAudioElement) => [el.currentTime, el.paused] as const);
-  return { wall: Date.now(), picture, voice, voicePaused, voiceState, bed, bedPaused };
+  const read = await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const frame = document.querySelector<HTMLIFrameElement>('iframe[src*="/video-studio/preview-page"]');
+    const xtm = (frame?.contentWindow as unknown as { __xtm?: { clock?: () => number | null; pictureWaits?: () => boolean } } | null)
+      ?.__xtm;
+    const voice = document.querySelector<HTMLAudioElement>('[data-testid="video.editor.voice"]');
+    const bed = document.querySelector<HTMLAudioElement>('[data-testid="video.editor.music"]');
+    if (!frame || !voice || !bed) return null;
+    return {
+      picture: xtm?.clock?.() ?? null,
+      pictureWaits: xtm?.pictureWaits?.() ?? false,
+      voice: voice.currentTime,
+      voicePaused: voice.paused,
+      voiceState: `ready ${voice.readyState} network ${voice.networkState} seekable ${voice.seekable.length ? voice.seekable.end(0) : 'none'}`,
+      bed: bed.currentTime,
+      bedPaused: bed.paused,
+    };
+  });
+  if (!read) throw new Error('the preview frame, the voice or the bed is not on the page');
+  return { wall: Date.now(), ...read };
 }
 
 test('the editor preview keeps picture and sound together on a throttled connection', async ({ page }) => {
@@ -208,13 +219,19 @@ test('the editor preview keeps picture and sound together on a throttled connect
     await page.waitForTimeout(SAMPLE_MS);
   }
   // Every sample of the active window counts: a track that pauses or stops early while the picture runs fails here.
-  const active = samples.filter((s) => (s.picture as number) > 0.2 && (s.picture as number) < 3.6);
+  // A sample taken while the picture itself waits for its frame is a hold of everything (`pictureWaits`), not a run of
+  // the picture: the cut check below still fails a hold that lasts.
+  const active = samples.filter((s) => !s.pictureWaits && (s.picture as number) > 0.2 && (s.picture as number) < 3.6);
   expect(active.length, 'samples taken while the picture played').toBeGreaterThanOrEqual(4);
   for (const s of active) {
     expect(s.voicePaused, `the voice paused at ${s.picture}`).toBe(false);
     expect(s.bedPaused, `the bed paused at ${s.picture}`).toBe(false);
-    expect(Math.abs(s.voice - (s.picture as number)), `voice at ${s.picture} (${s.voiceState})`).toBeLessThan(MAX_DRIFT_S);
-    expect(Math.abs(s.bed - (s.picture as number)), `bed at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
+  }
+  for (const s of active) {
+    expect(Math.abs(s.voice - (s.picture as number)), `voice ${s.voice} at ${s.picture} (${s.voiceState})`).toBeLessThan(
+      MAX_DRIFT_S,
+    );
+    expect(Math.abs(s.bed - (s.picture as number)), `bed ${s.bed} at ${s.picture}`).toBeLessThan(MAX_DRIFT_S);
   }
 
   // The cut at 2 s between two scenes of one take: the clock went through it without a stall.

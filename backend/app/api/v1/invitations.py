@@ -173,7 +173,7 @@ async def create_invitation(
         # the link "was logged on the server" (it isn't).
         # Subject uses the resolved branded name so the email metadata
         # (inbox preview line + notification text) matches the body and
-        # the operator's custom branding — hard-coding "Filigran Copilot"
+        # the operator's custom branding — hard-coding "Filigran XTM One"
         # would show the wrong product to recipients on white-labelled
         # deployments, even though the body already renders the right
         # name via ``invitation_email`` → ``_brand_context``.

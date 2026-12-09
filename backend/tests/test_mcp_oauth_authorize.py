@@ -222,6 +222,7 @@ def _patch_successful_sign_in(monkeypatch, password: str) -> SimpleNamespace:
         full_name="Alice Example",
         is_active=True,
         hashed_password=security.hash_password(password),
+        sso_provider=None,
     )
 
 
@@ -246,6 +247,7 @@ async def test_authorize_post_authenticates_via_hashed_password(monkeypatch):
         full_name="Alice Example",
         is_active=True,
         hashed_password=security.hash_password(password),
+        sso_provider=None,
     )
     assert not hasattr(user, "password_hash"), (
         "the regression guard requires the stub user to lack the "
@@ -369,6 +371,7 @@ async def test_authorize_post_sso_only_user_rejected_without_crash(monkeypatch):
         full_name="SSO User",
         is_active=True,
         hashed_password=None,
+        sso_provider=None,
     )
     db = _StubDB([_make_client(), user])
     resp = await _call(db, email="sso@example.com", password="anything")
@@ -393,6 +396,7 @@ async def test_authorize_post_wrong_password_rejected(monkeypatch):
         full_name="Alice Example",
         is_active=True,
         hashed_password=security.hash_password("Correct1Password"),
+        sso_provider=None,
     )
     db = _StubDB([_make_client(), user])
     resp = await _call(db, email="alice@example.com", password="WrongPassword1")
@@ -416,6 +420,7 @@ async def test_authorize_post_disabled_account_rejected(monkeypatch):
         full_name="Alice Example",
         is_active=False,
         hashed_password=security.hash_password(password),
+        sso_provider=None,
     )
     db = _StubDB([_make_client(), user])
     resp = await _call(db, email="alice@example.com", password=password)
@@ -539,6 +544,7 @@ def _mfa_user(password: str, *, mfa_enabled: bool = True):
         full_name="Alice Example",
         is_active=True,
         hashed_password=security.hash_password(password),
+        sso_provider=None,
         password_changed_at=None,
         mfa_enabled=mfa_enabled,
         mfa_secret=mfa.encrypt_secret(secret) if mfa_enabled else None,

@@ -107,6 +107,18 @@ MeraGPT is prepaid and publishes no balance or usage API: the spend per day, mod
 
 The integration ships a ready-made **dashboard** of its models and prices - available, decision and chat models, context windows, output caps, input and output prices, the full catalog - created from its `Overview` like Abliteration's (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tools can also be given to an agent.
 
+### OVHcloud AI Endpoints
+
+The OVHcloud AI Endpoints integration connects an OVHcloud Public Cloud project to AI Endpoints - open models (gpt-oss, Qwen, Mistral, Llama, DeepSeek...) and embedding models (`bge-m3`, `Qwen3-Embedding-8B`...) hosted by OVHcloud in Europe behind one OpenAI-compatible API. It takes an AI Endpoints **API key** (Public Cloud project > `AI` > `AI Endpoints` > `API keys`, shown once; a project in Discovery mode, without a payment method, cannot use the service). It is a different integration from **OVHcloud**, which reads the account's infrastructure through the OVHcloud API. `Test connection` checks the key without spending anything.
+
+For the people who manage the integration, it adds:
+
+- `Models` - the catalog: each model's vendor, its kind, context window, output cap and price per million tokens, and the date OVHcloud added it. OVHcloud's listing names no model type, so the kind is read from what the model reads and writes: a **chat** model writes text, an **embedding** model reads text and writes none, and a speech, image or text-to-speech model has no text window at all. An administrator uses it to feed the platform's **OVHcloud AI Endpoints LLM provider**: offer the chat models you want, mark the default one, and create the provider - or link an OVHcloud AI Endpoints provider made in `Settings > AI Models`. The provider keeps a copy of the integration's API key, replaced whenever the key is replaced here, and the context window of every newly offered model is taken from the catalog. Only chat models are offered; the provider's embedding models are picked in `Settings > AI Models > Embeddings`. Only a company-managed integration can feed the platform provider.
+
+OVHcloud publishes no usage or key-management API for AI Endpoints: the calls and tokens per model are read in the project's `AI Endpoints > Metrics` tab, and keys are created and revoked there. A key allows 400 requests per minute per model.
+
+The integration ships a ready-made **dashboard** of its models and prices - chat and embedding models, vendors, context windows, output caps, input and output prices, the full catalog - created from its `Overview` like Abliteration's (see [Custom dashboards](../custom-dashboards.md#dashboards-shipped-with-an-integration)). Its read tool can also be given to an agent. The integration's `Overview` says whether the platform runs on it, as for OpenRouter.
+
 ### LM Studio
 
 The LM Studio integration connects an LM Studio server (0.4 or later). When the platform can reach the server - an LM Studio on the same machine or the same network - leave `Route through relay` on `Direct`: the platform calls the server itself. When it cannot, route the integration through a relay group, and every request leaves from a relay installed next to the server (see [Relays](relays.md)). It takes the **server URL** as the platform, or the relay, reaches it (for example `http://gpu-host:1234`, or `http://host.docker.internal:1234` for an LM Studio running on the machine that hosts the platform's containers; a `/v1` suffix is removed) and, only when *Require Authentication* is on in LM Studio's server settings, an **API token** (masked, never shown again). The integration is connected as soon as its server URL is set. `Test Connection` lists the server's models, on the integration's route.
@@ -359,7 +371,9 @@ An agent can review a Google Doc the way a person does, as the account that auth
 
 - **Reading.** `read_google_doc` returns the Doc's text (every tab, with headings, lists and tables) and, apart, its open comment threads: who wrote each one, the passage it is attached to, its replies. Pending suggestions show inline as `{++inserted++}` and `{--deleted--}`. `list_google_doc_comments` lists every thread, resolved ones included on request.
 - **Commenting.** `add_google_doc_comment` posts a comment attached to a passage, highlighted in the Doc like a comment made in the editor. The passage must occur exactly once in the Doc: otherwise nothing is posted, and the agent is told where the passage occurs or what the Doc's exact text is. Without a passage, the comment is on the whole file.
-- **Replying and resolving.** `reply_google_doc_comment` answers a thread, and can resolve or reopen it; `resolve_google_doc_comment` resolves one, with an optional closing message.
+- **Replying and resolving.** `reply_google_doc_comment` answers a thread, and can resolve or reopen it; `resolve_google_doc_comment` resolves one, with an optional closing message. Both take every comment ID the list returns, a `doco.` ID (a thread created through the Docs API) with or without its prefix, and a resolve or reopen reads the thread back to say whether its status changed. A comment attached to a passage is pinned to the revision the passage was found on: if the Doc changes meanwhile, nothing is posted and the agent is told to try again.
+- **Formatting.** `format_google_doc` changes the structure and look of a Doc without changing its words: a paragraph style (normal text, title, subtitle, headings 1 to 6), bullets added (bulleted, numbered, checkbox) or removed, a text style (bold, italic, underline, strikethrough, size, colour) and a page break before a paragraph. Each change targets exact text of the Doc or an index range; every target is located first, and a call where one matches nothing, or more often than expected, changes nothing. `dry_run` shows the matches. Accepting or rejecting a pending suggestion is not possible through Google's API: it stays an editor action.
+- **Replacing the whole content.** `replace_google_doc_content` overwrites an existing Doc with a Word, OpenDocument, RTF, HTML or text file of the conversation, converted by Drive with its formatting; the Doc keeps its file ID, sharing and comment threads. `upload_google_drive_file` with `convert` creates a new native Doc, Sheet or Slides deck from such a file.
 - **Changing the text.** `edit_google_doc` replaces text, by default as suggestions the Doc's editors accept or reject. It changes the text directly only when asked to (`mode='direct'`, which needs edit access). Every replacement is counted first: a call whose text matches nothing, or more often than expected, changes nothing, and `dry_run` shows each match in context without changing anything. A direct edit is applied only to the version of the Doc it counted: if someone edits the Doc in between, nothing is applied.
 - The four writing tools are writes: a read-only binding of the integration offers only the reading ones.
 
@@ -523,7 +537,7 @@ A Kubernetes integration lets an agent answer "what does this cluster expose" wi
 
 A Planhat integration connects in one of two ways, chosen with `Authentication mode` when you create it. Its `Setup guide` button shows the steps of the mode chosen: the OAuth Client in Planhat's App Center for OAuth, the Private App for an API key.
 
-- **OAuth: each person's own account.** A Planhat admin opens `App Center > New App > OAuth Client` in Planhat, sets its Redirect URL to the callback shown in the setup guide (`<your XTM One address>/api/oauth/callback`), and grants the data models the agents use. Paste the Client ID (`pk_...`) and the Client Secret (`sk_...`) in the integration, save, and click `Authorize`. The sign-in is Planhat's own, so it goes through your company's SSO when Planhat is set up with one.
+- **OAuth: each person's own account.** A Planhat admin opens `App Center > New App > OAuth Client` in Planhat, sets its Redirect URL to the callback shown in the setup guide (`<your XTM One address>/api/oauth/callback`), and grants the data models the agents use. Paste the Client ID (`pk_...`) and the Client Secret (`sk_...`) in the integration, save, and click `Authorize`. The sign-in is Planhat's own, so it goes through your company's SSO when Planhat is set up with one. XTM One always sends PKCE with the authorization, so the OAuth Client may be of type `Confidential` or `Public` (Planhat refuses a public client without PKCE).
 - **What the agent can do.** With OAuth, the agent reads and writes with the permissions both the OAuth Client and the person's Planhat role allow: a record the person cannot see in Planhat, the agent cannot see either.
 - **Everyone with their own account.** Share the integration (or make it company-managed) with `Don't share my connected account` on: each person then clicks `Connect your account` on the integration's page and the agent acts as them (see [Shared without the connected account](#shared-without-the-connected-account-each-person-authorizes-their-own)).
 - **How long a connection lasts.** The access token is renewed every hour, automatically. The renewal itself expires after a year: the person then authorizes again.
@@ -606,8 +620,28 @@ A GIPHY integration lets a conversational agent answer with a GIF or a sticker w
 - **Telling the agent when.** Bind the integration to the agent and say in its instructions when a GIF fits, for instance "end a resolved incident with a celebration GIF" or "only use a GIF when the user asks for one". Without one, the agent judges by itself when a GIF fits.
 - **What the agent can do.** Search GIFs or stickers by words, ask for the single best GIF for a phrase or a feeling, draw a random GIF for a tag, or list the trending ones.
 - **Content rating.** Every search asks GIPHY for GIFs rated G by default; the agent can go up to PG-13 when its instructions ask for it, never to R.
-- **Where it shows.** The GIF appears in the web chat, and as an image in Microsoft Teams, Slack, Telegram, Discord and Google Chat. WhatsApp takes only JPEG and PNG pictures, so a GIF reaches it as a link.
+- **Where it shows.** The GIF appears in the web chat, and as an image in the replies of a Microsoft Teams bot and in Slack, Telegram, Discord and Google Chat. WhatsApp takes only JPEG and PNG pictures, so a GIF reaches it as a link.
+- **Teams messages posted as a Microsoft account.** In a message the agent posts with a Microsoft Teams message tool of the Microsoft integration, a Markdown GIF line shows the picture alone, and so does a GIF in the Teams reply of an agent account. The GIPHY tools ask the agent to post an [Adaptive Card](#gif-card-for-teams) with its message tools, which adds the title, the GIPHY attribution and the link.
 - **A GIF library of your own.** A knowledge base can hold your favourite GIFs as a list of GIPHY links with when to use each one; an agent that reads it can answer with one of them, shown the same way, even without the integration.
+
+#### GIF card for Teams
+
+Pass this card as the `card` argument of a Microsoft Teams message tool, such as `send_microsoft_chat_message`. Replace the three placeholders: the title of the GIF, the URL of its image line (the `giphy-downsized.gif` rendition when GIPHY has one) and the URL of its GIPHY page.
+
+```json
+{
+  "type": "AdaptiveCard",
+  "version": "1.4",
+  "body": [
+    { "type": "TextBlock", "text": "<GIF title>", "weight": "Bolder", "wrap": true },
+    { "type": "Image", "url": "<GIF image URL>", "altText": "<GIF title>" },
+    { "type": "TextBlock", "text": "Powered by GIPHY", "isSubtle": true, "size": "Small" }
+  ],
+  "actions": [
+    { "type": "Action.OpenUrl", "title": "View on GIPHY", "url": "<GIF page URL>" }
+  ]
+}
+```
 
 ### SecurityScorecard: ratings, factors and findings
 

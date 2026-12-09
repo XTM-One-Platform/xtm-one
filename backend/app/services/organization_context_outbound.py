@@ -66,6 +66,9 @@ DIRECTIONS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     # #1982 S3: the assets XTM One owns as Systems, their software as Software and the installation as
     # ``uses``; only what the sync created is touched, the Systems of OpenCTI's connectors never are.
     ("assets", "opencti"): ((INBOUND, OUTBOUND), ""),
+    # #4230: the assets XTM One holds as OpenCRQ supporting assets, written through OpenCRQ's identity
+    # matcher (opencrq#669) so an asset OpenCRQ already knows is never duplicated; the inbound side is #4193.
+    ("assets", "opencrq"): ((INBOUND, OUTBOUND), ""),
     ("software", "openaev"): ((INBOUND,), "OpenAEV software inventory is read from its agents."),
 }
 
@@ -146,15 +149,28 @@ class OutboundPlan:
     relations_delete: list[tuple[str, str]] = field(default_factory=list)
     #: OpenCTI: Software keys no asset runs any more, forgotten (the observable is shared, never deleted).
     released: list[str] = field(default_factory=list)
+    #: OpenCRQ assets (#4230): ``(XTM One asset id, supporting asset id)`` of each new asset linked to an
+    #: existing OpenCRQ asset by a strong identity key, instead of created.
+    linked: list[tuple[str, str]] = field(default_factory=list)
+    #: Display name of a ``delete`` entry whose key is an id rather than a name (OpenCRQ assets, #4230).
+    delete_names: dict[str, str] = field(default_factory=dict)
 
     def summary(self) -> dict[str, Any]:
         ref = f"{self.platform}_asset_id"
         return {
             "create": [{"name": n, "criticality": c} for n, c in self.create],
             "update": [{ref: a, "name": n, "criticality": c} for a, n, c in self.update],
-            "delete": [{"name": k, ref: a} for k, a in self.delete],
+            "delete": [
+                {"name": self.delete_names.get(k, k), ref: a, **({"asset_id": k} if self.platform == "opencrq" else {})}
+                for k, a in self.delete
+            ],
             "skipped": list(self.skipped),
             **({"unlinked_members": list(self.unlinked)} if self.unlinked else {}),
+            **(
+                {"linked": [{"asset_id": a, ref: s} for a, s in self.linked]}
+                if self.platform == "opencrq" and self.linked
+                else {}
+            ),
             **(
                 {
                     "software_create": [dict(body) for _, body in self.software],
@@ -423,7 +439,7 @@ async def _run_asset_group_outbound(
         if isinstance(data, dict):
             groups[group_id] = data
     current = await org_context.current_version(db)
-    profile = await org_context.hydrated_profile(db, current)
+    profile = await org_context.hydrated_profile(db, current, whole=True)
     plan = plan_asset_group_outbound(profile, groups, ids, getattr(sync, "filters", None) or {})
     if not apply:
         return plan, ids
@@ -491,11 +507,9 @@ async def _run_ai_target_outbound(
     read = await _openaev_search(base_url, headers, "/api/ai_targets/search", None)
     if read.error:
         return OutboundPlan(platform="openaev", error=read.error), ids
-    if read.truncated:
-        return OutboundPlan(platform="openaev", error="OpenAEV: too many AI targets to compare; nothing written"), ids
     current = await org_context.current_version(db)
     plan = plan_ai_target_outbound(
-        await org_context.hydrated_profile(db, current), read.rows, ids, getattr(sync, "filters", None) or {}
+        await org_context.hydrated_profile(db, current, whole=True), read.rows, ids, getattr(sync, "filters", None) or {}
     )
     if not apply:
         return plan, ids
@@ -549,6 +563,11 @@ async def run_outbound(
         from app.services.organization_context_opencti_outbound import run_opencti_outbound
 
         return await run_opencti_outbound(db, sync, ids, user_id=user_id, apply=apply)
+    if sync.source == "opencrq" and sync.section == "assets":
+        # #4230: never the legacy createSupportingAsset path below, which would duplicate OpenCRQ's assets.
+        from app.services.organization_context_opencrq_outbound import run_opencrq_assets_outbound
+
+        return await run_opencrq_assets_outbound(db, sync, ids, user_id=user_id, apply=apply)
     connection = await ocrq._opencrq_connection(db, str(user_id))
     if isinstance(connection, str):
         return OutboundPlan(error=connection), ids

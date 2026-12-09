@@ -134,16 +134,26 @@ async def test_kb_to_response_precomputed_none_error_is_respected():
 async def test_load_kb_status_counts_groups_one_query():
     kb1, kb2 = _fake_kb(), _fake_kb()
     rows = [
-        SimpleNamespace(knowledge_base_id=kb1.id, ready=3, pending=0, error=1),
-        SimpleNamespace(knowledge_base_id=kb2.id, ready=0, pending=2, error=0),
+        SimpleNamespace(knowledge_base_id=kb1.id, ready=3, pending=0, error=1, permanent=1),
+        SimpleNamespace(knowledge_base_id=kb2.id, ready=0, pending=2, error=0, permanent=None),
     ]
     db = _RowsDB(rows)
 
     counts = await kb_mod._load_kb_status_counts(db, [kb1, kb2])
 
     assert db.execute_calls == 1  # single grouped query, not one per KB
-    assert counts[str(kb1.id)] == {"ready": 3, "pending": 0, "error": 1}
-    assert counts[str(kb2.id)] == {"ready": 0, "pending": 2, "error": 0}
+    assert counts[str(kb1.id)] == {
+        "ready": 3,
+        "pending": 0,
+        "error": 1,
+        "permanent": 1,
+    }
+    assert counts[str(kb2.id)] == {
+        "ready": 0,
+        "pending": 2,
+        "error": 0,
+        "permanent": 0,
+    }
 
 
 @pytest.mark.asyncio

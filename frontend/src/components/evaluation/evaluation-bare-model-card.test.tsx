@@ -15,8 +15,8 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 /**
  * The Bare models card of an evaluation's Configuration tab (#2508): the entry
  * alone, handed to a model. It lists what each bare model sends, adds one with
- * an optional system prompt and temperature, removes one and makes one the
- * baseline.
+ * an optional system prompt, temperature and JSON output, removes one and makes
+ * one the baseline.
  */
 
 const GPT: EvaluationExternalSubject = {
@@ -39,7 +39,11 @@ describe("EvaluationBareModelCard", () => {
     renderWithProviders(
       <EvaluationBareModelCard
         evaluationId="e-1"
-        subjects={[GPT, { ...GPT, id: "s-2", name: "Claude, briefed", system_prompt: "Answer in French.", temperature: 0.2 }]}
+        subjects={[
+          GPT,
+          { ...GPT, id: "s-2", name: "Claude, briefed", system_prompt: "Answer in French.", temperature: 0.2 },
+          { ...GPT, id: "s-3", name: "Foundation-Sec, JSON", temperature: 0, output_format: "json" },
+        ]}
         canManage
         editing={false}
       />,
@@ -47,6 +51,7 @@ describe("EvaluationBareModelCard", () => {
 
     expect(screen.getByText("No system prompt · Temperature 1")).toBeInTheDocument();
     expect(screen.getByText("System prompt: Answer in French. · Temperature 0.2")).toBeInTheDocument();
+    expect(screen.getByText("No system prompt · Temperature 0 · JSON output")).toBeInTheDocument();
     // Read-only: no form, no removal.
     expect(screen.queryByRole("button", { name: "Add bare model" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Remove from the evaluation/ })).toBeNull();
@@ -68,8 +73,32 @@ describe("EvaluationBareModelCard", () => {
         name: "GPT bare",
         system_prompt: null,
         temperature: null,
+        output_format: null,
       }),
     );
+  });
+
+  it("adds a bare model with JSON output", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<EvaluationBareModelCard evaluationId="e-1" subjects={[]} canManage editing />);
+
+    await user.type(screen.getByRole("textbox", { name: "Bare model name" }), "Foundation-Sec, JSON");
+    const jsonOutput = screen.getByRole("switch", { name: "JSON output" });
+    expect(jsonOutput).not.toBeChecked();
+    await user.click(jsonOutput);
+    await user.click(screen.getByRole("button", { name: "Add bare model" }));
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/evaluations/e-1/external-subjects", {
+        kind: "bare_model",
+        name: "Foundation-Sec, JSON",
+        system_prompt: null,
+        temperature: null,
+        output_format: "json",
+      }),
+    );
+    // Reset for the next one, as the other fields are.
+    await waitFor(() => expect(screen.getByRole("switch", { name: "JSON output" })).not.toBeChecked());
   });
 
   it("refuses a temperature outside 0 to 2", async () => {

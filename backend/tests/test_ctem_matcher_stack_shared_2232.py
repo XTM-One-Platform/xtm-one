@@ -100,6 +100,14 @@ class _FakeRedis:
         self.data.pop(key, None)
 
 
+class _Session:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+
 @pytest.fixture
 def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     row = SimpleNamespace(organization_id=uuid.uuid4(), version=3)
@@ -172,3 +180,101 @@ async def test_without_redis_the_stack_is_computed(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(source, "_compute_matcher_stack", compute)
     monkeypatch.setattr(source, "_stack_redis", client)
     assert await source._matcher_stack(None) == [{"label": "Chrome"}]  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_a_stale_stack_answers_at_once_and_is_refreshed_in_the_background(
+    monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace
+) -> None:
+    """#4152: past its fresh window the last stack answers, the next one is computed off the request."""
+    redis = _FakeRedis()
+    key = source._matcher_stack_key(org.organization_id, 3)
+    redis.data[key] = '[{"label": "Old"}]'  # cached, its fresh marker expired
+    release = asyncio.Event()
+    calls = 0
+
+    async def compute(_db: Any) -> list[dict[str, Any]]:
+        nonlocal calls
+        calls += 1
+        await release.wait()
+        return [{"label": "New"}]
+
+    async def client() -> Any:
+        return redis
+
+    monkeypatch.setattr(source, "_compute_matcher_stack", compute)
+    monkeypatch.setattr(source, "_stack_redis", client)
+    monkeypatch.setattr(source, "_open_session", _Session)
+    first, second = await asyncio.gather(source._matcher_stack(None), source._matcher_stack(None))  # type: ignore[arg-type]
+    assert first == second == [{"label": "Old"}]  # neither read waited on the computation
+    task = source._MATCHER_STACK_REFRESHES[key]
+    release.set()
+    await task
+    assert calls == 1  # one refresh for both reads
+    assert await source._matcher_stack(None) == [{"label": "New"}]  # type: ignore[arg-type]
+    assert f"{key}:fresh" in redis.data
+    assert f"{key}:lock" not in redis.data
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_stack_starts_no_refresh(monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace) -> None:
+    redis = _FakeRedis()
+    key = source._matcher_stack_key(org.organization_id, 3)
+    redis.data[key] = '[{"label": "Chrome"}]'
+    redis.data[f"{key}:fresh"] = "1"
+
+    async def compute(_db: Any) -> list[dict[str, Any]]:
+        raise AssertionError("a fresh stack is never computed again")
+
+    async def client() -> Any:
+        return redis
+
+    monkeypatch.setattr(source, "_compute_matcher_stack", compute)
+    monkeypatch.setattr(source, "_stack_redis", client)
+    assert await source._matcher_stack(None) == [{"label": "Chrome"}]  # type: ignore[arg-type]
+    assert key not in source._MATCHER_STACK_REFRESHES
+
+
+@pytest.mark.asyncio
+async def test_a_stale_stack_another_pod_refreshes_is_not_computed_here(
+    monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace
+) -> None:
+    redis = _FakeRedis()
+    key = source._matcher_stack_key(org.organization_id, 3)
+    redis.data[key] = '[{"label": "Old"}]'
+    redis.data[f"{key}:lock"] = "1"  # another pod refreshes it
+
+    async def compute(_db: Any) -> list[dict[str, Any]]:
+        raise AssertionError("the stack another pod refreshes is not computed here")
+
+    async def client() -> Any:
+        return redis
+
+    monkeypatch.setattr(source, "_compute_matcher_stack", compute)
+    monkeypatch.setattr(source, "_stack_redis", client)
+    assert await source._matcher_stack(None) == [{"label": "Old"}]  # type: ignore[arg-type]
+    await source._MATCHER_STACK_REFRESHES.get(key) or asyncio.sleep(0)
+    assert redis.data[f"{key}:lock"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_remediation_batches_are_read_at_once_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4152: the remediation batches overlap, the answers keep the batch order."""
+    in_flight = 0
+    peak = 0
+
+    async def graphql(_client: Any, _url: str, _headers: Any, query: str, variables: dict[str, Any]) -> Any:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        in_flight -= 1
+        node = {"query": "coa" if query == source._OCTI_REMEDIATIONS else "fix", "first": variables["to"][0]}
+        return {"stixCoreRelationships": {"edges": [{"node": node}]}}, None
+
+    monkeypatch.setattr(source, "_graphql", graphql)
+    ids = [f"v{i:04d}" for i in range(3 * source._PAGE)]
+    remediations, fixes = await source._remediations_of(None, "u", {}, ids)  # type: ignore[arg-type]
+    assert [r["first"] for r in remediations] == [ids[0], ids[source._PAGE], ids[2 * source._PAGE]]
+    assert [f["first"] for f in fixes] == [ids[0], ids[source._PAGE], ids[2 * source._PAGE]]
+    assert peak == 6  # three batches, two reads each, all at once

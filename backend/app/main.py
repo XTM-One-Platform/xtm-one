@@ -76,6 +76,7 @@ from app.api.v1 import (
     ctem_signals,
     custom_dashboards,
     custom_tool_sources,
+    custom_tool_versions,
     custom_tools,
     dashboard_public,
     dashboard_widget_packs,
@@ -113,6 +114,7 @@ from app.api.v1 import (
     learning,
     llm_proxy,
     lmstudio,
+    login_history,
     mcp_endpoint,
     mcp_oauth,
     mcp_platform,
@@ -128,6 +130,7 @@ from app.api.v1 import (
     openrouter,
     organization_context,
     organizations,
+    ovhcloud_ai_endpoints,
     panic,
     platform,
     platform_access_notices,
@@ -146,11 +149,13 @@ from app.api.v1 import (
     reports,
     resource_exposure,
     roi,
+    roles,
     runners,
     scim,
     search,
     secret_vaults,
     security_audit,
+    settings_sso,
     shared_state,
     supabase_console,
     tasks,
@@ -171,6 +176,7 @@ from app.api.v1 import (
     xtm_hub_registration,
 )
 from app.api.v1 import settings as settings_api
+from app.api.v1.agent_adoption import router as agent_adoption_router
 from app.api.v1.agent_chats import router as agent_chat_router
 from app.api.v1.agent_memory import router as agent_memory_router
 from app.api.v1.agent_skills import router as agent_skill_router
@@ -394,8 +400,15 @@ async def _autonomous_loop() -> None:
     """
     from app.core.redis import redis_client
     from app.services.autonomous import run_autonomous_tick
+    from app.services.platform_builds import refresh_running_build_if_due
 
     while True:
+        # Every worker keeps its own build seen, whoever wins the tick lock (#4253): the release event waits
+        # until no process of an older build answers.
+        try:
+            await refresh_running_build_if_due()
+        except Exception as e:
+            logger.error("Running build refresh error: %s", format_exception_message(e), exc_info=True)
         try:
             redis = await redis_client()
             # Acquire the window lock (55s TTL < 60s sleep, so each
@@ -1744,6 +1757,14 @@ async def _bootstrap_platform_data() -> None:
                 "Admin user pre-provisioned for seeding: %s", settings.admin_email
             )
 
+    # Integrations the deployment declares (XTM_INTEGRATIONS, #3943): owned by
+    # the admin resolved above, applied before anything reads them (the CTEM
+    # passes, the agents). Not behind the AI gate: an integration feeds the
+    # deterministic passes too. Never raises.
+    from app.services.declared_integrations import sync_declared_integrations
+
+    await sync_declared_integrations()
+
     # Runner event types are NOT behind the AI gate: they are what lets
     # `On event` / `Wait for event` bind at all, and UPGRADING promises
     # deterministic flows keep working with AI disabled (FR-014).
@@ -2132,6 +2153,15 @@ async def _do_all_startup_work() -> None:
         await refresh_vault_providers()
     except Exception:
         logger.exception("Could not read the vault providers at startup; the next refresh retries")
+    # The model catalog (LiteLLM's model map, read from GitHub by the scheduler)
+    # before traffic: the router classifies models and the agent loop sizes
+    # its budgets from it. The loop below keeps it current.
+    from app.llm.model_catalog import refresh_model_catalog
+
+    try:
+        await refresh_model_catalog()
+    except Exception:
+        logger.exception("Could not read the model catalog at startup; the next refresh retries")
     _security_options_refresh_task = asyncio.create_task(run_security_options_refresh_loop())
 
     # The IPv6 rate-limit key in use, a value stored in Settings > Access and security
@@ -2202,6 +2232,13 @@ async def _do_all_startup_work() -> None:
             "Custom tool sandbox startup check failed; continuing.", exc_info=True
         )
 
+    try:
+        from app.services._sandbox_selector import log_pooled_egress_at_startup
+
+        log_pooled_egress_at_startup()
+    except Exception:
+        logger.warning("Pooled sandbox egress notice failed; continuing.", exc_info=True)
+
     # Start the assignment scheduler
     _scheduler_task = asyncio.create_task(_autonomous_loop())
     logger.info("Assignment scheduler started")
@@ -2264,6 +2301,77 @@ async def _do_all_startup_work() -> None:
     _boot_handoff_task = asyncio.create_task(run_boot_handoffs(), name="fleet-boot-handoffs")
     _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
     _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4367: the (CVE, family) signals a commit id or a placeholder version split, merged once per
+    # repair version (a Redis marker, one replica under an advisory lock); held signals untouched.
+    from app.services.ctem_family_key_repair import run_upgrade_repair
+
+    _family_repair_task = asyncio.create_task(run_upgrade_repair(), name="ctem-family-key-repair")
+    _BACKGROUND_ONE_OFFS.add(_family_repair_task)
+    _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4418: the OpenAEV finding signals whose subject was the finding id get their asset, and the
+    # pseudo exposure key of their case is replaced, once per repair version, one replica.
+    from app.services.ctem_finding_subject_repair import run_upgrade_repair as run_finding_subject_repair
+
+    _finding_subject_task = asyncio.create_task(run_finding_subject_repair(), name="ctem-finding-subject-repair")
+    _BACKGROUND_ONE_OFFS.add(_finding_subject_task)
+    _finding_subject_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
+    # technique x root cause now) merged into the oldest, once per merge version, one replica.
+    from app.services.ctem_detection_gap_merge import run_upgrade_merge
+
+    _gap_merge_task = asyncio.create_task(run_upgrade_merge(), name="ctem-detection-gap-merge")
+    _BACKGROUND_ONE_OFFS.add(_gap_merge_task)
+    _gap_merge_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4383: the past_due cards and case-keyed items a case close left open, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock); held items untouched.
+    from app.services.ctem_past_due_repair import run_upgrade_repair as run_past_due_repair
+
+    _past_due_repair_task = asyncio.create_task(run_past_due_repair(), name="ctem-past-due-repair")
+    _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
+    _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4444: the open code_flaw / new_vulnerability cases opened before #4125 re-decided under the
+    # vulnerability policy of today, once per repair version (a Redis marker, one replica).
+    from app.services.ctem_scope_gate_backfill import run_upgrade_repair as run_vulnerability_backfill
+
+    _vuln_backfill_task = asyncio.create_task(run_vulnerability_backfill(), name="ctem-vulnerability-backfill")
+    _BACKGROUND_ONE_OFFS.add(_vuln_backfill_task)
+    _vuln_backfill_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
+    from app.services.ctem_copy_simulation import run_upgrade_sweep
+
+    _copy_gap_task = asyncio.create_task(run_upgrade_sweep(), name="ctem-copy-simulation-gap-sweep")
+    _BACKGROUND_ONE_OFFS.add(_copy_gap_task)
+    _copy_gap_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4379: the open items and armed timers of cases merged away before the merge ended them,
+    # cancelled once (a Redis marker, one replica under an advisory lock); idempotent.
+    from app.services.ctem_cases_store import run_merged_work_cleanup
+
+    _merged_work_task = asyncio.create_task(run_merged_work_cleanup(), name="ctem-merged-work-cleanup")
+    _BACKGROUND_ONE_OFFS.add(_merged_work_task)
+    _merged_work_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4388: the cards filed before one person, one open decision per CTEM case, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.work_item_case_decision_fold import run_upgrade_repair as run_case_decision_repair
+
+    _case_decision_task = asyncio.create_task(run_case_decision_repair(), name="ctem-case-decision-fold")
+    _BACKGROUND_ONE_OFFS.add(_case_decision_task)
+    _case_decision_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4435: the cases whose flagged agent-based decision the loop cancelled before its replacement
+    # could be filed get one loop run, once per repair version (a Redis marker, one replica).
+    from app.services.ctem_decision_executor import run_upgrade_repair as run_executor_refile_repair
+
+    _executor_refile_task = asyncio.create_task(run_executor_refile_repair(), name="ctem-executor-refile-repair")
+    _BACKGROUND_ONE_OFFS.add(_executor_refile_task)
+    _executor_refile_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
@@ -2941,7 +3049,7 @@ OPENAPI_TAGS: list[dict[str, str]] = [
     },
     {
         "name": "mcp-endpoint",
-        "description": "Expose Copilot agents as MCP tools via Streamable HTTP "
+        "description": "Expose XTM One agents as MCP tools via Streamable HTTP "
         "(JSON-RPC 2.0). Two modes: user-scoped and global.",
     },
     {
@@ -2964,6 +3072,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "name": "groups",
         "description": "Group management (admin only). Create groups and manage "
         "memberships for entity sharing.",
+    },
+    {
+        "name": "login-history",
+        "description": "A person's own last successful sign-ins, and the number "
+        "shown platform-wide (Enterprise Edition).",
     },
     {
         "name": "audit-logs",
@@ -4397,6 +4510,9 @@ application.include_router(
     settings_api.router, prefix="/api/v1/settings", tags=["settings"]
 )
 application.include_router(
+    settings_sso.router, prefix="/api/v1/settings", tags=["settings"]
+)
+application.include_router(
     file_retention_router, prefix="/api/v1/settings/file-retention", tags=["settings"]
 )
 application.include_router(
@@ -4428,6 +4544,10 @@ application.include_router(
 # The OpenRouter console: /api/v1/integrations/{id}/openrouter/...
 application.include_router(
     openrouter.router, prefix="/api/v1/integrations", tags=["integrations"]
+)
+# The OVHcloud AI Endpoints console: /api/v1/integrations/{id}/ovhcloud-ai-endpoints/...
+application.include_router(
+    ovhcloud_ai_endpoints.router, prefix="/api/v1/integrations", tags=["integrations"]
 )
 # The Supabase database access probe: /api/v1/integrations/{id}/supabase/probe
 application.include_router(
@@ -4489,6 +4609,7 @@ application.include_router(
 application.include_router(memory_consolidations_agent_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(memory_consolidations_me_router, prefix="/api/v1/settings", tags=["settings"])
 application.include_router(agent_chat_router, prefix="/api/v1/agents", tags=["agents"])
+application.include_router(agent_adoption_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(agent_skill_router, prefix="/api/v1/skills", tags=["skills"])
 application.include_router(agents.router, prefix="/api/v1/agents", tags=["agents"])
 # Platform Health (#101 S1): served under /api/v1/health; the former
@@ -4571,6 +4692,9 @@ application.include_router(
 )
 application.include_router(
     custom_tools.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
+)
+application.include_router(
+    custom_tool_versions.router, prefix="/api/v1/custom-tools", tags=["custom-tools"]
 )
 application.include_router(
     custom_tool_sources.router,
@@ -4774,6 +4898,7 @@ application.include_router(
 application.include_router(intents.router, prefix="/api/v1", tags=["intents"])
 application.include_router(users.router, prefix="/api/v1/users", tags=["users"])
 application.include_router(groups.router, prefix="/api/v1/groups", tags=["groups"])
+application.include_router(roles.router, prefix="/api/v1/roles", tags=["roles"])
 # SCIM 2.0 provisioning: the identity provider's surface (a SCIM token, nothing
 # else) and the administrator's tokens (api/v1/scim.py, dev-docs/scim.md).
 application.include_router(scim.scim_router, prefix="/api/v1/scim/v2", tags=["scim"])
@@ -4781,6 +4906,9 @@ application.include_router(scim.tokens_router, prefix="/api/v1/scim/tokens", tag
 application.include_router(insights.router, prefix="/api/v1/insights", tags=["insights"])
 application.include_router(
     audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"]
+)
+application.include_router(
+    login_history.router, prefix="/api/v1/login-history", tags=["login-history"]
 )
 application.include_router(
     admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"]
@@ -5171,7 +5299,7 @@ async def health_ready():
 #
 # The index.html is patched once at import time so link-preview crawlers
 # (which don't execute JS) see the correct title, description, and OG tags
-# for the configured platform mode (XTM One vs Filigran Copilot).
+# for the configured platform mode (XTM One vs Filigran XTM One).
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------

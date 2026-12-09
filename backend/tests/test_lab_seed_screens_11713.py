@@ -193,7 +193,11 @@ def test_the_peer_reads_the_ivanti_case_without_one_member_so_its_aggregates_are
 
 def test_the_lab_recomputes_the_screens_cases_and_reads_them_back():
     functions = _functions()
-    helper = ast.unparse(functions["seed_ctem_screens"]) + ast.unparse(functions["_ctem_screens_recompute"])
+    helper = (
+        ast.unparse(functions["seed_ctem_screens"])
+        + ast.unparse(functions["_ctem_screens_recompute"])
+        + ast.unparse(functions["ctem_cases_list"])
+    )
     for part in (
         "'POST', '/ctem-cases/recompute?vertical=cyber'",
         "/ctem-cases?vertical=cyber",
@@ -236,6 +240,9 @@ def _recompute_helper(answers: list) -> tuple:
         "CTEM_SCREENS_RECOMPUTE_WAIT",
         "CTEM_SCREENS_RECOMPUTE_ATTEMPTS",
         "CTEM_SCREENS_RECOMPUTE_BUSY",
+        "CTEM_CASES_REBUILT_WAIT",
+        "CTEM_CASES_REBUILT_ATTEMPTS",
+        "ctem_cases_list",
         "_ctem_screens_recompute",
     }
     nodes = [
@@ -246,6 +253,21 @@ def _recompute_helper(answers: list) -> tuple:
     ]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(LAB), "exec"), namespace)  # noqa: S102 - lab.py's own code
     return namespace["_ctem_screens_recompute"], calls, waits
+
+
+def test_the_case_list_is_read_again_while_it_is_rebuilt():
+    """#4133: the opt-in seed switches the CTEM loop on and the list answers 503 while it is rebuilt."""
+    three = {"cases": [{"id": "a"}, {"id": "b"}, {"id": "c"}]}
+    rebuilt = RuntimeError("GET /ctem-cases?vertical=cyber&limit=50: 503 The case list is being rebuilt")
+    recompute, calls, waits = _recompute_helper([{"applied": True}, rebuilt, rebuilt, three])
+    assert recompute("t") == three
+    assert [m for m, _ in calls] == ["POST", "GET", "GET", "GET"]
+    assert waits == [32, 32]
+    # Past the reads, the 503 is raised for the caller to log as not seeded.
+    recompute, _, waits = _recompute_helper([{"applied": True}] + [rebuilt] * 6)
+    with pytest.raises(RuntimeError, match="503"):
+        recompute("t")
+    assert waits == [32] * 5
 
 
 def test_the_screens_recompute_waits_out_a_taken_slot_and_recomputes_again():

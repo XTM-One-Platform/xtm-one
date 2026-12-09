@@ -191,6 +191,7 @@ def test_a_file_of_a_conversation_is_read_by_the_conversation_s_readers_whoever_
 
     monkeypatch.setattr(chat_api, "conversation_access", _access)
     monkeypatch.setattr(file_access, "_readable_presentation_names_file", _no_deck)
+    monkeypatch.setattr(file_access, "_visible_video_names_file", _no_deck)
     monkeypatch.setattr(helpers, "get_user_group_ids", _no_groups)
 
     def _can(file_att, user):

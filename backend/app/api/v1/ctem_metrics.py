@@ -51,6 +51,7 @@ from app.services.ctem_verticals import (
     STAGE_FACTS,
     normalize_vertical,
 )
+from app.services.readable_ids import scrub_prose
 
 logger = logging.getLogger(__name__)
 
@@ -1104,7 +1105,8 @@ def _parse_briefing(raw: str | None) -> dict | None:
     """Parse the briefing JSON from a run's result_summary (fence-tolerant).
 
     The organization-context info line is dropped from the prose: the page
-    shows it once, as its banner.
+    shows it once, as its banner. Internal ids ("case 96ba1fe7") are dropped
+    from every prose field (#3577): the page names things, links stay.
     """
     if not raw:
         return None
@@ -1117,7 +1119,7 @@ def _parse_briefing(raw: str | None) -> dict | None:
         data = json.loads(text)
     except (json.JSONDecodeError, TypeError):
         return None
-    return _strip_brief_notice(data) if isinstance(data, dict) else None
+    return scrub_prose(_strip_brief_notice(data)) if isinstance(data, dict) else None
 
 
 def _assessment_is_stale(generated_at: datetime | None, now: datetime | None = None) -> bool:

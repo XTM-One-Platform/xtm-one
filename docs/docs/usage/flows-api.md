@@ -44,6 +44,9 @@ A flow's graph is plain JSON — nodes, edges, viewport:
 published output variables), the edge kinds, the limits, and your live
 entities to bind — agents, flows, event types, tools, integrations. The
 builder UI and the validator both read this payload, so it never drifts.
+`unavailable_node_kinds` lists the kinds the platform has switched off, each
+with an `unavailable_reason` (`code_interpreter_disabled`,
+`custom_tools_disabled`, `runners_disabled`).
 
 Each `output_variables` entry carries a `type`: `text`, `number`,
 `boolean`, `object` or `list` when the node always publishes that kind of
@@ -64,7 +67,7 @@ nodes that declare one:
 
 | Node | Output | Declared structure |
 |---|---|---|
-| Agent | `fields` | The schema of a JSON answer whose root is an object: the wired `Structured output`'s schema, else the agent's own |
+| Agent | `fields` | The schema of a JSON answer whose root is an object (or a union of objects): the wired `Structured output`'s schema, else the agent's own, answered self-contained: local `$ref` (`#/$defs/...`) inlined and `allOf` merged |
 | Manual trigger | `payload` | Its declared parameters |
 | On event / Wait for event | `fields` | The fields of its event type |
 

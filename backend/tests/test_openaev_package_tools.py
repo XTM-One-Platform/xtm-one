@@ -3778,6 +3778,7 @@ async def test_injector_contract_search_pushes_providing_filter(monkeypatch):
             "key": "injector_contract_providing",
             "operator": "eq",
             "values": ["ipv4", "port"],
+            "mode": "or",
         }
     ]
     assert "filterGroup" not in calls[1]

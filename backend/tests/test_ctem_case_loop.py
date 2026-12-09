@@ -505,6 +505,9 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         return 0
 
     monkeypatch.setattr(ctem_case_asset_retire, "close_retired_asset_cases", none_retired)
+    from app.services import ctem_case_drift_declared
+
+    monkeypatch.setattr(ctem_case_drift_declared, "close_declared_drift_cases", none_retired)
     from app.services import ctem_case_owner
 
     async def no_decider(_db):
@@ -515,6 +518,9 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
 
     monkeypatch.setattr(ctem_case_owner, "decider_owner", no_decider)
     monkeypatch.setattr(ctem_case_owner, "backfill_owners", none_owned)
+    from app.services import ctem_case_demo
+
+    monkeypatch.setattr(ctem_case_demo, "expire_demo_cards", none_retired)
     events = loop.PendingEvents()
     counts = await loop.sweep(db, events=events, now=NOW)
     assert counts == {
@@ -525,9 +531,14 @@ async def test_the_sweep_skips_a_signal_it_cannot_open_and_goes_on(monkeypatch):
         "announced": 0,
         "stalled": 0,
         "retired": 0,
+        "declared": 0,
         "owned": 0,
         "merged": 0,
         "labelled": 0,
+        "repaired": 0,
+        "evidence_waits": 0,
+        "deadline_risks": 0,
+        "demo_cards_expired": 0,
     }
     bad.expired = False
     assert bad.state == "confirmed" and good.state == "case_opened"

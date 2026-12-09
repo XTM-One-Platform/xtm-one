@@ -18,6 +18,5 @@ belong to their respective owners and remain under their own license or terms.
 - `seed_data/skill_content/cti-*.md`
 - `seed_data/skill_resources/cti-*/**`
 - `seed_data/licenses/**`
-- `seed_data/model_prices_and_context_window.json`
 - `seed_data/knowledge_base/viginum-fimi-publications/**`
 - `seed_data/knowledge_base/viginum-fimi-doctrine/viginum-*.md`

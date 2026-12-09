@@ -28,6 +28,8 @@ The first touch of an organization imports its profile rows
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -36,6 +38,7 @@ from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models.organization_asset import OrganizationAsset
 from app.models.organization_asset_record import (
@@ -61,12 +64,31 @@ IN_CHUNK = 1000
 _PROVENANCE = ("source", "external_id", "sync_id")
 #: The source of a membership the record's own ``group`` field gives.
 MEMBERSHIP_FROM_RECORD = "record"
+#: How long a writer waits for the organization's asset lock before it answers busy (#4190).
+LOCK_WAIT_SECONDS = 20.0
+#: Between two tries of the lock while another writer holds it.
+LOCK_POLL_SECONDS = 0.5
+#: The busy answer, one text for the agent tools, the API and the sync's result.
+BUSY_MESSAGE = "another writer of this organization's assets is running; retry later, after it ends"
 #: Namespace of the ids a hand row gets (uuid5 of organization, position and name: a re-run gives the same id).
 _HAND_NAMESPACE = uuid.UUID("5d0f6c2e-1543-4c1e-9a43-2f9b0e8a1543")
 
 
 class RecordError(ValueError):
     """A row write the API answers 422 (a bad field, a synced field changed by hand, a missing group)."""
+
+
+class OrganizationAssetsBusyError(RuntimeError):
+    """Another writer held the organization's asset lock past :data:`LOCK_WAIT_SECONDS` (#4190).
+
+    Never a cancelled statement: the lock is polled with ``pg_try_advisory_xact_lock``, so the
+    wait never runs under the statement timeout. The message says "retry later", which the
+    sync's :func:`organization_context_sync.is_transient` reads as a retry within the hour.
+    """
+
+    def __init__(self, organization_id: uuid.UUID | None = None) -> None:
+        super().__init__(BUSY_MESSAGE)
+        self.organization_id = organization_id
 
 
 class StaleRowError(RecordError):
@@ -276,9 +298,40 @@ def _log(
 
 
 async def _lock(db: AsyncSession, organization_id: uuid.UUID) -> None:
-    """The organization's write lock (the asset store's key): writers of one organization run one at a time."""
+    """The organization's write lock (the asset store's key): writers of one organization run one at a time.
+
+    Polled with ``pg_try_advisory_xact_lock`` (re-entrant in the transaction) for at most
+    :data:`LOCK_WAIT_SECONDS`, then :class:`OrganizationAssetsBusyError` (#4190): a blocking
+    ``pg_advisory_xact_lock`` waited under the statement timeout and ended as a cancelled statement.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + LOCK_WAIT_SECONDS
+    while not await try_lock_organization(db, organization_id):
+        if loop.time() >= deadline:
+            raise OrganizationAssetsBusyError(organization_id)
+        await asyncio.sleep(LOCK_POLL_SECONDS)
+
+
+async def lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> None:
+    """Take the organization's write lock for the transaction of *db*, waiting for it without a bound.
+
+    For a background writer whose transaction carries its own statement timeout (the upgrade
+    rebuild, #4138); a request or a sync takes :func:`_lock`, bounded by :data:`LOCK_WAIT_SECONDS`.
+    """
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"organization_assets:{organization_id}"}
+    )
+
+
+async def try_lock_organization(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Take the organization's write lock for the transaction of *db* if it is free; never wait (#4138)."""
+    return bool(
+        (
+            await db.execute(
+                text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"),
+                {"k": f"organization_assets:{organization_id}"},
+            )
+        ).scalar()
     )
 
 
@@ -773,6 +826,32 @@ async def primary_asset_link_counts(db: AsyncSession, organization_id: uuid.UUID
     return out
 
 
+async def primary_asset_link_coverage(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+    """Per primary asset key, the records and groups linked to it and the links by source (#3880).
+
+    What an agent reads beside each ``primary_assets`` row: the links rules and
+    OpenCRQ wrote count with a person's, a removal (``removed``) left out.
+    ``{key: {"records": n, "groups": n, "by_source": {source: n}}}``, one grouped
+    query; a primary asset with no link is absent (the reader writes it as 0).
+    """
+    link = OrganizationPrimaryAssetLink
+    rows = (
+        await db.execute(
+            select(link.primary_asset_key, link.source, func.count(link.record_id), func.count(link.group_id))
+            .where(link.organization_id == organization_id, link.removed.is_(False))
+            .group_by(link.primary_asset_key, link.source)
+        )
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for primary_asset_key, source, records_count, groups_count in rows:
+        entry = out.setdefault(str(primary_asset_key), {"records": 0, "groups": 0, "by_source": {}})
+        entry["records"] += int(records_count)
+        entry["groups"] += int(groups_count)
+        name = str(source or "manual")
+        entry["by_source"][name] = entry["by_source"].get(name, 0) + int(records_count) + int(groups_count)
+    return out
+
+
 # ── Writes ────────────────────────────────────────────────────────────
 
 
@@ -913,6 +992,76 @@ async def update_record(
     _log(db, organization_id, "record", record.id, "update", origin=origin, actor=actor, before=old, after=new)
     await refresh_clusters(db, organization_id, [record.id])
     return record
+
+
+async def update_records(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    record_ids: Sequence[uuid.UUID],
+    changes: Mapping[str, Any],
+    *,
+    origin: str,
+    actor: str,
+) -> tuple[list[OrganizationAssetRecord], list[dict[str, str]]]:
+    """Set the same *changes* on several records in one write (#4129): one lock, one cluster refresh.
+
+    The bulk form of :func:`update_record`: a record that refuses the change (a field its sync sends, an unknown
+    group, a bad value) is reported with its reason and the others are written. An id of another organization is
+    reported as not found. Answers the records written (changed or already holding the value) and the refusals.
+    """
+    if len(record_ids) > MAX_BATCH:
+        raise RecordError(f"at most {MAX_BATCH} records per call")
+    await ensure_records(db, organization_id)
+    await _lock(db, organization_id)
+    wanted = list(dict.fromkeys(record_ids))
+    found: dict[uuid.UUID, OrganizationAssetRecord] = {}
+    for start in range(0, len(wanted), IN_CHUNK):
+        chunk = wanted[start : start + IN_CHUNK]
+        rows = await db.execute(
+            select(OrganizationAssetRecord).where(
+                OrganizationAssetRecord.organization_id == organization_id,
+                OrganizationAssetRecord.id.in_(chunk),
+            )
+        )
+        found.update({r.id: r for r in rows.scalars().all()})
+    patch = {k: v for k, v in changes.items() if k not in ("source", "external_id", "id")}
+    written: list[OrganizationAssetRecord] = []
+    changed: list[OrganizationAssetRecord] = []
+    refused: list[dict[str, str]] = []
+    diffs: list[tuple[uuid.UUID, dict[str, Any], dict[str, Any]]] = []
+    for record_id in wanted:
+        record = found.get(record_id)
+        if record is None:
+            refused.append({"id": str(record_id), "reason": "asset record not found"})
+            continue
+        before = record_row(record)
+        try:
+            value = validate_asset({**before, **patch})
+            if _is_hand(origin):
+                locked = _synced_change(record, value)
+                if locked:
+                    raise RecordError(
+                        f"'{record.name}' is kept in sync from {record.source}; {', '.join(locked)} cannot be changed by hand"
+                    )
+                await _check_group(db, organization_id, value)
+        except RecordError as exc:
+            refused.append({"id": str(record_id), "reason": str(exc)})
+            continue
+        written.append(record)
+        if value == before:
+            continue
+        _apply(record, value, actor)
+        changed.append(record)
+        old, new = _diff(before, value)
+        diffs.append((record.id, old, new))
+    if changed:
+        await db.flush()
+        await _write_identifiers(db, organization_id, changed)
+        await _write_memberships(db, organization_id, changed)
+        for record_id, old, new in diffs:
+            _log(db, organization_id, "record", record_id, "update", origin=origin, actor=actor, before=old, after=new)
+        await refresh_clusters(db, organization_id, [r.id for r in changed])
+    return written, refused
 
 
 def _apply(record: OrganizationAssetRecord, value: Mapping[str, Any], actor: str) -> None:
@@ -1473,24 +1622,33 @@ async def _write_things(
     sources = [_source_record(r) for r in records]
     refs = {s.ref for s in sources}
     sboms = {ref: docs for ref, docs in (await store.load_sboms(db, organization_id)).items() if ref in refs}
-    things = store.canonical_rows(
-        [record_row(r) for r in records],
-        key_order=key_order,
-        precedence=precedence,
-        decisions=await store.load_decisions(db, organization_id),
-        sboms=sboms,
+    decisions = await store.load_decisions(db, organization_id)
+    rows = [record_row(r) for r in records]
+    # Pure and CPU-bound over the whole organization on a rebuild (#4152): off the event loop, so a
+    # rebuild never stalls the web worker's requests and health probes.
+    things = await asyncio.to_thread(
+        functools.partial(
+            store.canonical_rows, rows, key_order=key_order, precedence=precedence, decisions=decisions, sboms=sboms
+        )
     )
     for thing in things:
-        thing["possible_matches"] = []  # recomputed against the whole organization below
+        # Weak-key hints are recomputed against the whole organization below; a strong-key match a more
+        # reliable key refused (#4229) stays: both of its assets are in this closure, rewritten together.
+        thing["possible_matches"] = [h for h in thing["possible_matches"] if h.get("kind") not in identity.WEAK_KINDS]
     held = await store.write_canonical(
         db, organization_id, things, known, profile_version=await imported_version(db, organization_id)
     )
     by_ref = {s.ref: r for s, r in zip(sources, records, strict=True)}
+    pointed: list[dict[str, Any]] = []
     for ref, asset_id in held.items():
         record = by_ref.get(ref)
         if record is not None:
-            record.asset_id = asset_id
-    await db.flush()
+            pointed.append({"id": record.id, "asset_id": asset_id})
+            # Kept in step without being dirtied (#4191): the next flush's listeners never walk
+            # every record of the organization again.
+            set_committed_value(record, "asset_id", asset_id)
+    for start in range(0, len(pointed), store.WRITE_CHUNK):
+        await db.execute(update(OrganizationAssetRecord), pointed[start : start + store.WRITE_CHUNK])
     return set(held.values())
 
 
@@ -1529,25 +1687,56 @@ async def _refresh_possible_matches(db: AsyncSession, organization_id: uuid.UUID
     for kind, value, asset_id in pairs:
         by_value.setdefault((kind, value), set()).add(asset_id)
     concerned = {a for holders in by_value.values() if len(holders) > 1 for a in holders} | assets
-    canon = _as_map(
-        (
-            await db.execute(
-                select(OrganizationAsset.id, OrganizationAsset.canonical_key).where(OrganizationAsset.id.in_(concerned))
+    rows = (
+        await db.execute(
+            select(OrganizationAsset.id, OrganizationAsset.canonical_key, OrganizationAsset.possible_matches).where(
+                OrganizationAsset.id.in_(concerned)
             )
-        ).all()
-    )
-    hints: dict[uuid.UUID, list[dict[str, str]]] = {a: [] for a in concerned}
-    for (kind, value), holders in sorted(by_value.items()):
-        for here in holders:
-            for there in sorted(holders - {here}, key=lambda a: canon.get(a, "")):
-                hint = {"kind": kind, "value": value, "with": canon.get(there, "")}
-                if hint not in hints[here]:
-                    hints[here].append(hint)
-    for asset_id, items in hints.items():
+        )
+    ).all()
+    canon = {asset_id: key for asset_id, key, _m in rows}
+    # The strong-key hints the match wrote (#4229) are kept ahead of the weak ones recomputed here.
+    strong = {asset_id: [h for h in (m or []) if h.get("kind") not in weak] for asset_id, _k, m in rows}
+    # Off the event loop (#4152): on a whole-organization rebuild this loop held the web worker 3-5 s.
+    hints = await asyncio.to_thread(weak_key_hints, by_value, canon, concerned)
+    for start, (asset_id, items) in enumerate(hints.items()):
         if asset_id in canon:
             await db.execute(
-                update(OrganizationAsset).where(OrganizationAsset.id == asset_id).values(possible_matches=items)
+                update(OrganizationAsset)
+                .where(OrganizationAsset.id == asset_id)
+                .values(possible_matches=[*strong.get(asset_id, []), *items])
             )
+        if start % _YIELD_EVERY == _YIELD_EVERY - 1:
+            await asyncio.sleep(0)
+
+
+#: Rows a rebuild writes between two turns it hands back to the event loop (#4152).
+_YIELD_EVERY = 200
+
+
+def weak_key_hints(
+    by_value: Mapping[tuple[str, str], set[uuid.UUID]],
+    canon: Mapping[uuid.UUID, str],
+    concerned: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, list[dict[str, str]]]:
+    """The weak-key hints of each *concerned* asset (pure, #4152): for every weak identifier value two or
+    more assets hold, one ``{kind, value, with}`` per other holder, ordered by value then canonical key,
+    each hint once. A membership set replaces the list scan and the holders of a value are ordered once
+    (one canonical-key read per holder), so the cost is linear in the hints."""
+    hints: dict[uuid.UUID, list[dict[str, str]]] = {a: [] for a in concerned}
+    seen: dict[uuid.UUID, set[tuple[str, str, str]]] = {a: set() for a in hints}
+    for (kind, value), holders in sorted(by_value.items()):
+        ordered = sorted(((canon.get(a, ""), a) for a in holders), key=lambda pair: pair[0])
+        for here in holders:
+            bucket, keys = hints.setdefault(here, []), seen.setdefault(here, set())
+            for with_key, there in ordered:
+                if there == here:
+                    continue
+                key = (kind, value, with_key)
+                if key not in keys:
+                    keys.add(key)
+                    bucket.append({"kind": kind, "value": value, "with": with_key})
+    return hints
 
 
 async def _sync_software(db: AsyncSession, organization_id: uuid.UUID) -> None:
@@ -1574,11 +1763,22 @@ async def _sync_software(db: AsyncSession, organization_id: uuid.UUID) -> None:
         bucket = by_asset.setdefault(record.asset_id, [])  # type: ignore[arg-type]
         bucket.append(source)
         bucket.extend(sboms.get(source.ref, ()))
-    merged = [identity.merge_software(records) for records in by_asset.values()]
+    # Pure and CPU-bound over every asset (#4152): off the event loop.
+    edges, types = await asyncio.to_thread(_software_edges_and_types, list(by_asset.values()))
+    await software_store.sync_software(db, organization_id, edges, types)
+
+
+def _software_edges_and_types(
+    by_asset: list[list[identity.SourceRecord]],
+) -> tuple[list[Any], Any]:
+    """The dependency edges and the declared software types of each asset's merged software (pure)."""
+    from app.services import organization_software_store as software_store
+
+    merged = [identity.merge_software(records) for records in by_asset]
     edges = [edge for software in merged for edge in software_store.dependency_edges(software)]
     # Software as an entity (#1495): the type the sources declare (library, operating system, ...).
     types = software_store.software_types(soft for software in merged for soft in software)
-    await software_store.sync_software(db, organization_id, edges, types)
+    return edges, types
 
 
 async def rebuild_from_records(db: AsyncSession, organization_id: uuid.UUID, *, locked: bool = False) -> int:
@@ -1919,10 +2119,24 @@ async def asset_rows(
 
 
 async def profile_lists(
-    db: AsyncSession, organization_id: uuid.UUID, *, cap: int = 5000
+    db: AsyncSession, organization_id: uuid.UUID, *, cap: int | None = 5000
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """``(assets_exposure, asset_groups, truncated)`` built from the tables, for the readers of one release."""
-    page = await asset_rows(db, organization_id, limit=cap + 1)
+    """``(assets_exposure, asset_groups, truncated)`` built from the tables, for the readers of one release.
+
+    ``cap=None`` reads every record by keyset pages of :data:`MAX_BATCH` (an outbound sync, #3923).
+    """
+    if cap is None:
+        page: list[OrganizationAssetRecord] = []
+        after: tuple[str, uuid.UUID] | None = None
+        while True:
+            batch = await asset_rows(db, organization_id, limit=MAX_BATCH, after=after)
+            page.extend(batch)
+            if len(batch) < MAX_BATCH:
+                break
+            after = (batch[-1].name_key, batch[-1].id)
+        cap = len(page)
+    else:
+        page = await asset_rows(db, organization_id, limit=cap + 1)
     groups = list(
         (
             await db.execute(

@@ -42,6 +42,7 @@ llm/
 ├── openai_compat.py           ← `OpenAICompatibleProvider` base class, `is_retryable_openai`, reasoning-effort normalization
 ├── openai_provider.py         ← OpenAI (chat, embeddings, images, Decisions API)
 ├── openrouter_provider.py     ← OpenRouter, one key for many vendors (System One decision endpoint)
+├── ovhcloud_ai_endpoints_provider.py ← OVHcloud AI Endpoints, open models hosted in Europe; chat and embeddings, the kind read from the listing's shape
 ├── provider_access.py         ← Who may use a provider: grants, exclusions, `provider_routing()`, `apply_provider_access()`
 ├── provider_errors.py         ← What a media provider's failed call says: HTTP status, its own words, the wait it asked for (Google `RetryInfo` included)
 ├── router.py                  ← Provider + model resolution, `FailoverLLMProvider`, embedding / image / speech / video / music provider, shared constants
@@ -58,7 +59,7 @@ llm/
 
 ## Supported Providers
 
-`PROVIDER_MAP` (`router.py`; `api/v1/settings.py` holds a copy of it) lists 21 provider types. Embeddings and images name the provider's built-in default model (`EMBEDDING_DEFAULTS` / `IMAGE_DEFAULTS`); "admin-selected" means the provider serves them only once an admin picks it and a model in Settings.
+`PROVIDER_MAP` (`router.py`; `api/v1/settings.py` holds a copy of it) lists 22 provider types. Embeddings and images name the provider's built-in default model (`EMBEDDING_DEFAULTS` / `IMAGE_DEFAULTS`); "admin-selected" means the provider serves them only once an admin picks it and a model in Settings.
 
 | Provider (`PROVIDER_MAP` key) | SDK | Chat, tools, streaming | Embeddings | Images | Default chat model |
 |----------|-----|------|------------|--------|---------------|
@@ -76,6 +77,7 @@ llm/
 | **LM Studio** (`lmstudio`) | `openai` (routed `httpx` client) | Yes | Admin-selected (models its native `/api/v1/models` types `embedding`) | No | the integration's choice |
 | **Abliteration** (`abliteration`) | `openai` | Yes | No | No | none: the config's (the project's catalog) |
 | **MeraGPT** (`meragpt`) | `openai` | Task models: the last user message is the input, no tool calls | No | No | `restyler-1` |
+| **OVHcloud AI Endpoints** (`ovhcloud_ai_endpoints`) | `openai` | Yes (tools on the models that support them) | Admin-selected (`/v1/embeddings`, the `/v1/models` entries with a `context_length` and no `max_completion_tokens`) | No | `gpt-oss-120b` |
 | **Embedding server** (`tei`) | `httpx` | No (embedding-only, `EMBEDDING_ONLY_PROVIDERS`) | Admin-selected (no model needed) | No | `tei-embedding` |
 | **Filigran AI Gateway** (`filigran_gateway`) | `openai` + `httpx` auth | Yes | Admin-selected (`/v1/embeddings`) | Admin-selected (`/v1/images/generations`), else the listing's `default_for: ["image"]` model (last fallback) | The listing's `default_for: ["chat"]` model, else the `default` alias |
 | **ElevenLabs** (`elevenlabs`) | `httpx` | No (`only_capability` `speech`) | No | Admin-selected (Image & Video API) | speech: `eleven_multilingual_v2`, music: `music_v2_5` (video models offered, none built in) |
@@ -237,7 +239,7 @@ nearest, `images.nearest_aspect_ratio`, shared with Gemini).
 
 ### OpenAI-Compatible Base (`openai_compat.py`)
 
-OpenRouter, Ollama, Mistral, SpaceXAI, Azure OpenAI, LiteLLM, Custom OpenAI-Compatible and the Filigran AI Gateway all subclass `OpenAICompatibleProvider`.
+OpenRouter, OVHcloud AI Endpoints, Ollama, Mistral, SpaceXAI, Azure OpenAI, LiteLLM, Custom OpenAI-Compatible and the Filigran AI Gateway all subclass `OpenAICompatibleProvider`.
 It implements `chat()`, `chat_stream()`, `chat_stream_with_tools()` and `list_models()` with the OpenAI SDK configured with
 a custom `base_url`; its `embed()` raises `NotImplementedError`. Subclasses set class attributes, parse their credential
 and override model listing, and `embed()` / `generate_image()` where their API serves them.
@@ -260,6 +262,7 @@ and override model listing, and `embed()` / `generate_image()` where their API s
 | LM Studio | none: the config stores `integration`, the URL, token and relay group are the integration's |
 | Abliteration | Project API key `ak_...` (the Admin API key is refused for inference) |
 | MeraGPT | `mg-live-...` |
+| OVHcloud AI Endpoints | AI Endpoints API key (Public Cloud project > AI Endpoints > API keys) |
 | Embedding server (`tei`) | `token\|\|base_url` (`none` / `dummy` for no token) |
 | Filigran AI Gateway | `base_url[\|\|target_provider[\|\|token]]` (no token: a per-request XTM Suite JWT) |
 | ElevenLabs | `sk_...`, or `sk_...\|\|base_url` for a regional endpoint |

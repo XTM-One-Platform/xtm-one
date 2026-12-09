@@ -166,6 +166,7 @@ from app.services.agent_bindings import (
     filter_integration_bindings,
     retain_agent_bindings,
     retain_copier_channels,
+    retain_copier_pipeline_refs,
     revert_company_managed_to_private,
     sanitize_handover_config,
     strip_personal_bindings,
@@ -217,6 +218,7 @@ from app.services.assignment_pause import (
     pause_assignment,
 )
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.company_managed_writes import coordination_access_payload
 from app.services.element_scope import normalize_scope_enforcement
 from app.services.fleets import (
@@ -527,7 +529,12 @@ async def _refuse_missing_agent_provider(
         raise HTTPException(status_code=422, detail=problem)
 
 
-@router.post("", response_model=AgentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("agents.create"))],
+    response_model=AgentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_agent(
     body: CreateAgentRequest,
     request: Request,
@@ -3614,6 +3621,7 @@ async def transfer_agent(
 
 @router.post(
     "/{agent_id}/duplicate",
+    dependencies=[Depends(require_capability("agents.create"))],
     response_model=DuplicateAgentResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -3822,6 +3830,7 @@ async def copy_agent_for_user(
             db, user, new_agent.trace_supervision_target_agent_ids or [], user_group_ids
         )
         dropped = retain_agent_bindings(new_agent, keep)
+        dropped["pipeline_tool_refs"] = await retain_copier_pipeline_refs(db, new_agent, user_id=user.id)
         original_channels = new_agent.channel_config or {}
         kept_channels, dropped["channel_config"] = await retain_copier_channels(
             db, new_agent.channel_config, user=user, user_group_ids=user_group_ids
@@ -4422,6 +4431,7 @@ async def suggest_import_fixes(
 
 @router.post(
     "/import-file",
+    dependencies=[Depends(require_capability("agents.create"))],
     response_model=ImportAgentFileResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -4511,7 +4521,10 @@ async def import_agent_file(
 
 
 @router.post(
-    "/import", response_model=AgentResponse, status_code=status.HTTP_201_CREATED
+    "/import",
+    dependencies=[Depends(require_capability("agents.create"))],
+    response_model=AgentResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def import_agent(
     body: ImportAgentRequest,
@@ -4552,6 +4565,7 @@ async def import_agent(
 
 @router.post(
     "/import/confirm",
+    dependencies=[Depends(require_capability("agents.create"))],
     response_model=ImportAgentFileResponse,
     status_code=status.HTTP_201_CREATED,
 )

@@ -1241,6 +1241,28 @@ def _collect_warnings(
                     )
                 )
                 continue
+            # A Structured output's schema is the wired agent's contract: one
+            # the run cannot hold it to (not JSON, not a JSON Schema object)
+            # fails the agent node (``wired_capabilities``), never runs empty.
+            # A warning, not an error: an error refuses the save, and the
+            # builder saves while the schema is being typed.
+            if node_kind.kind == "capability.structured_output" and cfg.name == "schema":
+                from app.services.output_format import output_schema_problem
+
+                _schema, problem = output_schema_problem(value)
+                if problem:
+                    issues.append(
+                        ValidationIssue(
+                            "structured_output.invalid_schema",
+                            f"`{cfg.label}` cannot be used: {problem}. An agent "
+                            "this node is wired into fails rather than answer "
+                            "without it.",
+                            severity=SEVERITY_WARNING,
+                            node_id=node_id,
+                            field=cfg.name,
+                        )
+                    )
+                continue
             # JSON text that does not parse stays text, and every reader of a
             # JSON field takes an object or a list: the step would run as if
             # the field were empty. Say so while authoring.

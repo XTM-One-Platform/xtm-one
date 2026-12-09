@@ -210,17 +210,18 @@ def render_summary(
     from app.services.organization_context import (
         CONTRACT_FIELDS,
         brief_notice_instruction,
+        cached_profile,
         identity_only,
         missing_fields,
         missing_for_run,
-        parse_profile,
         rate_notice,
     )
 
     if row is None:
         return ""
     identity = identity_only()
-    profile = parse_profile(row.profile)
+    # Parsed once per saved version on this worker (#4191 S3): every chat turn reads this block.
+    profile = cached_profile(row)
     facts: dict[str, Any] = {}
     if profile.name:
         facts["name"] = _short(profile.name, 120)
@@ -319,13 +320,19 @@ def render_inventory_line(sizes: dict[str, int] | None) -> str:
 
     if not sizes:
         return ""
+    # #3880: the inventory counts the primary assets that have linked assets; beside the profile's
+    # count it says so, so "7 primary assets" is never read against the profile's 9.
+    primary_label = "primary assets"
+    if "profile_primary_assets" in sizes:
+        in_profile = int(sizes.get("profile_primary_assets") or 0)
+        primary_label = f"primary assets with linked assets (of {in_profile} in the profile)"
     counts = ", ".join(
         f"{int(sizes.get(key) or 0)} {label}"
         for key, label in (
             ("assets", "assets"),
             ("software", "software"),
             ("asset_groups", "asset groups"),
-            ("primary_assets", "primary assets"),
+            ("primary_assets", primary_label),
         )
     )
     line = f"Inventory: {counts}. Query it, never guess it: {', '.join(INVENTORY_QUERY_TOOLS)}."
@@ -333,16 +340,23 @@ def render_inventory_line(sizes: dict[str, int] | None) -> str:
 
 
 async def _inventory_sizes(db: AsyncSession, row: Any) -> dict[str, int] | None:
-    """The four inventory counts of *row*'s organization, ``None`` without one (Copilot mode included)."""
+    """The four inventory counts of *row*'s organization, ``None`` without one (Copilot mode included).
+
+    Plus ``profile_primary_assets``, the primary assets the profile names (#3880).
+    """
+    import contextlib
     import uuid
 
-    from app.services.organization_context import identity_only
+    from app.services.organization_context import cached_profile, identity_only
     from app.services.organization_inventory_query import inventory_sizes
 
     organization_id = getattr(row, "organization_id", None)
     if identity_only() or not isinstance(organization_id, uuid.UUID):
         return None
-    return await inventory_sizes(db, organization_id)
+    sizes = await inventory_sizes(db, organization_id)
+    with contextlib.suppress(ValueError):  # an unreadable profile: the inventory counts alone
+        sizes["profile_primary_assets"] = len(cached_profile(row).primary_assets)
+    return sizes
 
 
 async def assignment_run_organization_context(

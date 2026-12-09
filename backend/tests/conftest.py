@@ -292,6 +292,32 @@ def reap_loop_watchdogs() -> list[str]:
 
 
 @pytest.fixture(autouse=True)
+def _model_catalog_of_the_suite():
+    """The model catalog every test reads: the subset of LiteLLM's map the tests name.
+
+    Production reads it from GitHub (``app.llm.model_catalog``); here it is
+    installed before each test, so a test that installs another one (or none)
+    leaves no trace on the next.
+    """
+    from app.llm import model_catalog
+
+    model_catalog.install(_suite_catalog(), "suite-fixture")
+
+
+def _suite_catalog() -> dict:
+    global _SUITE_CATALOG
+    if _SUITE_CATALOG is None:
+        import json
+
+        path = Path(__file__).parent / "fixtures" / "model_catalog" / "litellm_subset.json"
+        _SUITE_CATALOG = json.loads(path.read_text(encoding="utf-8"))
+    return _SUITE_CATALOG
+
+
+_SUITE_CATALOG: dict | None = None
+
+
+@pytest.fixture(autouse=True)
 def _no_platform_event_dispatch(monkeypatch):
     """Keep platform event delivery out of the unit suite.
 
@@ -304,6 +330,11 @@ def _no_platform_event_dispatch(monkeypatch):
     from app.services import platform_events
 
     monkeypatch.setattr(platform_events, "_registered", True)
+    # A launch's window declaration (#3620) reads OpenAEV and the database: the OpenAEV fakes of the
+    # unit suite record every request, so it stays off unless the test of the window turns it on.
+    from app.services import ctem_validation_window
+
+    monkeypatch.setattr(ctem_validation_window, "ACTIVE", False)
     yield
 
 
@@ -352,6 +383,14 @@ def _ctem_exclusions_read_fresh() -> None:
     from app.services.ctem_signal_sources import forget_exclusions
 
     forget_exclusions()
+
+
+@pytest.fixture(autouse=True)
+def _gateway_rejections_forgotten() -> None:
+    """A gateway 401 in one test never holds off another test's listing (#3555)."""
+    from app.llm.gateway_provider import forget_listing_rejections
+
+    forget_listing_rejections()
 
 
 @pytest.fixture(autouse=True)
@@ -527,6 +566,23 @@ def _no_group_disables_ai():
     group_ai_access._cache = (frozenset(), float("inf"))
     yield
     group_ai_access.invalidate_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_role_narrows_capabilities():
+    """Answer "no role narrows anything" for every test, without a read (#4093).
+
+    ``services/capabilities`` caches whether any role is narrower than every
+    capability, and every creation route and builder tool asks it, so a test
+    whose session is a stand-in would otherwise meet an unexpected ``execute``
+    (the same reason as ``_no_group_disables_ai``). The tests OF the feature
+    drop the cache themselves.
+    """
+    from app.services import capabilities
+
+    capabilities._cache = (False, capabilities.ALL_CAPABILITIES, float("inf"))
+    yield
+    capabilities.invalidate_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -858,6 +914,9 @@ def _forget_ctem_read_memos():
         metrics = sys.modules.get("app.api.v1.ctem_metrics")
         if metrics is not None:
             metrics._profile_stamp_memo.clear()
+        cases_source = sys.modules.get("app.services.ctem_cases_source")
+        if cases_source is not None:
+            cases_source._creds_memo.clear()
 
     forget()
     yield

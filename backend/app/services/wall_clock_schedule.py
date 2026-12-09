@@ -100,9 +100,9 @@ SKILL_REFRESH = Job("skill_refresh", timedelta(hours=1), timedelta(minutes=15))
 AI_METRICS_SYNC = Job("ai_metrics_sync", timedelta(hours=1), timedelta(minutes=15))
 
 
-def model_prices_git_sync(minutes: int) -> Job:
-    """The model prices git sync, at the cadence its setting gives."""
-    return Job("model_prices_git_sync", timedelta(minutes=max(1, int(minutes))), timedelta(minutes=10))
+def model_catalog_sync(minutes: int) -> Job:
+    """The model catalog read from its GitHub file (and its prices, when enabled), at the cadence its setting gives."""
+    return Job("model_catalog_sync", timedelta(minutes=max(1, int(minutes))), timedelta(minutes=10))
 
 
 #: Per-process memory used when Redis cannot be read.

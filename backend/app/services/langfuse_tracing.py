@@ -73,6 +73,8 @@ from app.core.utils import (
     format_exception_message,
     strip_null_bytes,
 )
+from app.llm.base import USAGE_PARTS_KEY, usage_parts
+from app.llm.base import is_usage_count as _is_usage_count
 from app.services.branding import get_cached_branding
 
 if TYPE_CHECKING:
@@ -636,6 +638,63 @@ def serialize_file_refs(files: list | None, limit: int | None = None) -> list[di
             logger.debug("serialize_file_refs: skipping malformed ref", exc_info=True)
             continue
     return out
+
+
+#: Where a trace that was asked to (:func:`keep_tool_schemas`) keeps the JSON
+#: schema of every tool its model calls were offered: this key of its input.
+TOOL_SCHEMAS_KEY = "tool_schemas"
+_LOCAL_TOOL_SCHEMAS = "local_tool_schemas"
+
+
+def keep_tool_schemas(trace_ctx: dict | None) -> None:
+    """Have a trace keep the JSON schema of every tool its model calls are offered.
+
+    Off unless asked: a trace records a tool's name and description, and a
+    catalogue's schemas on every chat turn would multiply what a trace stores.
+    The turn an evaluation scores asks (``run_agent_chat``): its trace can be
+    read back as a training trajectory, which renders the tools as the model
+    was given them (``services/evaluation/training/trajectories.py``).
+    """
+    if isinstance(trace_ctx, dict) and "local_trace_id" in trace_ctx:
+        trace_ctx.setdefault(_LOCAL_TOOL_SCHEMAS, {})
+
+
+def _record_tool_schemas(parent_ctx: dict | None, tools: list | None) -> None:
+    """Keep each offered tool's schema on the trace root, once per tool and run.
+
+    Only for a trace that asked (:func:`keep_tool_schemas`). Written with the
+    trace's input by :func:`end_trace`, as a list in the order the tools were
+    first offered (a JSONB object would lose it). The first definition of a
+    name is kept: a tool keeps its schema for a run. Never raises.
+    """
+    if not tools:
+        return
+    try:
+        root = _root_local_context(parent_ctx)
+        registry = root.get(_LOCAL_TOOL_SCHEMAS) if root is not None else None
+        if not isinstance(registry, dict):
+            return
+        for tool in tools:
+            name = getattr(tool, "name", None)
+            if not isinstance(name, str) or not name or name in registry:
+                continue
+            schema = getattr(tool, "input_schema", None)
+            registry[name] = {
+                "name": name,
+                "description": str(getattr(tool, "description", "") or ""),
+                "parameters": _to_jsonable(schema) if isinstance(schema, dict) else None,
+            }
+    except Exception as exc:
+        logger.debug("_record_tool_schemas failed: %s", format_exception_message(exc), exc_info=True)
+
+
+def _input_with_tool_schemas(ctx: dict) -> Any:
+    """The trace's input, with the tool schemas the run recorded, if any."""
+    local_input = ctx.get("local_input")
+    schemas = ctx.get(_LOCAL_TOOL_SCHEMAS)
+    if not schemas:
+        return local_input
+    return {**(local_input if isinstance(local_input, dict) else {}), TOOL_SCHEMAS_KEY: list(schemas.values())}
 
 
 def build_trace_input(
@@ -1843,21 +1902,17 @@ def _flatten_usage_details(prefix: str, detail_map: dict[str, int]) -> dict[str,
 # each convention it finds: the sum of an Anthropic call (``input_tokens``) and
 # an OpenAI call (``prompt_tokens``) reads the Anthropic call only, and the
 # OpenAI call's ``total_tokens`` stands for the whole run. Such a run's
-# usage also carries its calls' usage per convention and model under this key,
-# and every reader here reads each part with its own convention. A run whose sum
-# reads back exactly carries no parts: its usage, and every number read from it,
-# are what they were.
-USAGE_PARTS_KEY = "usage_parts"
+# usage also carries its calls' usage per convention and model under
+# ``USAGE_PARTS_KEY`` (owned by ``app.llm.base``, as is its parser
+# ``usage_parts``), and every reader here reads each part with its own
+# convention. A run whose sum reads back exactly carries no parts: its usage,
+# and every number read from it, are what they were.
 
 # The keys ``_normalize_usage`` reads a count from, in the order it tries them:
 # Anthropic, then OpenAI (and every provider in its schema), then Langfuse.
 _USAGE_INPUT_KEYS = ("input_tokens", "prompt_tokens", "input")
 _USAGE_OUTPUT_KEYS = ("output_tokens", "completion_tokens", "output")
 _USAGE_TOTAL_KEYS = ("total_tokens", "total")
-
-
-def _is_usage_count(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def usage_convention(usage: dict) -> tuple[str | None, bool]:
@@ -1877,26 +1932,6 @@ def usage_convention(usage: dict) -> tuple[str | None, bool]:
         None,
     )
     return family, any(_is_usage_count(usage.get(key)) for key in _USAGE_TOTAL_KEYS)
-
-
-def usage_parts(usage: dict | None) -> list[tuple[str | None, dict]] | None:
-    """``(model, usage)`` per part of a run's summed *usage*, or ``None``.
-
-    ``None`` for a call's own usage, for a run whose sum reads back exactly and
-    for anything malformed: its flat keys are then read as they always were.
-    """
-    raw = usage.get(USAGE_PARTS_KEY) if isinstance(usage, dict) else None
-    if not isinstance(raw, list) or not raw:
-        return None
-    parts: list[tuple[str | None, dict]] = []
-    for part in raw:
-        if not isinstance(part, dict):
-            return None
-        model, part_usage = part.get("model"), part.get("usage")
-        if not isinstance(part_usage, dict) or not (model is None or isinstance(model, str)):
-            return None
-        parts.append((model, part_usage))
-    return parts
 
 
 def _sum_normalized_usage(normalized: Iterable[dict[str, int]]) -> dict[str, int]:
@@ -2635,7 +2670,7 @@ def end_trace(
             else None,
             environment=settings.platform_mode,
             metadata=trace_metadata,
-            input=ctx.get("local_input"),
+            input=_input_with_tool_schemas(ctx),
             output=ctx.get("local_output"),
             tags=ctx.get("local_tags") if isinstance(ctx.get("local_tags"), list) else [],
             level="ERROR" if error else "DEFAULT",
@@ -2979,6 +3014,16 @@ def start_flow_node_span(
 #: Explorer and ``inspect_my_traces`` group on it, which is how "how often does
 #: the breaker fire, and on which tool" is answered without reading transcripts.
 LOOP_OBSERVATION_KIND = "loop"
+#: ``metadata.observation_kind`` of a model call of the agent loop, and of the
+#: calls that complete an answer the loop's own call left cut or empty. A
+#: reader of a trace tells a run's turns by them (training trajectories).
+LLM_GENERATION_OBSERVATION_KIND = "llm_generation"
+CONTINUATION_OBSERVATION_KIND = "continuation"
+EMPTY_RESPONSE_RETRY_OBSERVATION_KIND = "empty_response_retry"
+#: Metadata of the tool span whose result ended the run as its answer, the
+#: final model call skipped (the agent loop's ``finalize_on_tool``): the
+#: model's last turn of such a run is the call of that tool.
+FINAL_LLM_CALL_SKIPPED_KEY = "agent.final_llm_call_skipped"
 
 
 def start_loop_span(
@@ -3059,9 +3104,10 @@ def start_llm_generation(
     _turn_stages = turn_stages.of_root(_root_local_context(parent_ctx))
     if _turn_stages is not None:
         _turn_stages.close()
-    meta: dict = {"observation_kind": "llm_generation"}
+    meta: dict = {"observation_kind": LLM_GENERATION_OBSERVATION_KIND}
     if metadata:
         meta.update(metadata)
+    _record_tool_schemas(parent_ctx, tools)
     return _start_child_observation(
         parent_ctx,
         as_type="generation",
@@ -3144,7 +3190,7 @@ def start_continuation_generation(
     if prior_message_count is not None:
         input_payload["prior_message_count"] = prior_message_count
     input_payload["continuation_attempt"] = n
-    meta: dict = {"observation_kind": "continuation", "attempt": n}
+    meta: dict = {"observation_kind": CONTINUATION_OBSERVATION_KIND, "attempt": n}
     if metadata:
         meta.update(metadata)
     return _start_child_observation(
@@ -3188,7 +3234,7 @@ def start_empty_response_retry_generation(
     input_payload = build_trace_input(messages=delta_messages)
     if prior_message_count is not None:
         input_payload["prior_message_count"] = prior_message_count
-    meta: dict = {"observation_kind": "empty_response_retry"}
+    meta: dict = {"observation_kind": EMPTY_RESPONSE_RETRY_OBSERVATION_KIND}
     if metadata:
         meta.update(metadata)
     return _start_child_observation(

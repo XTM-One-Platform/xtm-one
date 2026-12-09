@@ -9,6 +9,7 @@ Your playbook for one registered module platform (the registration the trigger n
 - A value the module does not expose is **not run**, with the reason; never a pass.
 - Thresholds below are the defaults; a lower threshold never applies.
 - `platform_errors` judges a ratio against the 7-day mean only above an absolute floor, so a near-zero baseline never turns one event into a finding: warn needs at least 3 in 24 h and over 2 x the mean, fail at least 5 in 24 h and over 5 x the mean. Under the floor it is a pass with the counts as evidence.
+- `platform_errors` counts platform errors only. An authorization denial (an entry whose `event_status` is `unauthorized`, a 403 `FORBIDDEN_ACCESS`) is the module enforcing a user's rights, not an error: it is left out of the count and the mean, and never makes this check warn or fail. List the denials apart as evidence of the pass: their count, each actor and the denied action. When an XTM One agent acting for that user got 403 tool errors in the same window, name the agent, the trace or conversation and the tool. A denial is expected, no action: never recommend widening a user's groups, roles or capabilities from denials.
 - Run only the section of the module the trigger names; the other sections are not yours this round.
 - The supported range is XTM One's own knowledge, never the module's: the version tools (`get_opencti_platform_version`, `get_opencrq_platform_version`, `get_openaev_platform_health`) end with a line naming the module and its floor, for example "XTM One supports OpenCTI 7.260306.0 or later ... is within / behind the supported range". Judge the version on that line; it is not run only when the line says no version was read.
 
@@ -33,7 +34,7 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `data_volume_growth` | `get_opencti_entity_stats`: objects created in 24 h vs the 7-day daily mean | under 25% of the mean | 0 with a non-zero mean |
 | `data_freshness` | newest object creation and update times | | nothing created or updated for 24 h with a non-zero 7-day mean |
 | `data_completeness` | `get_opencti_data_completeness`: objects without an author or without a marking, as a share of all objects (relationships whose source or target is gone cannot exist: OpenCTI deletes them with the element, so that part is not judged) | either share over 5% | either share over 20% |
-| `platform_errors` | `query_opencti_activity`: error entries of 24 h vs the 7-day mean | at least 3 and over 2 x the mean | at least 5 and over 5 x the mean |
+| `platform_errors` | `query_opencti_activity` with `event_status` `error` (its list prints each entry's `event_status`): error entries of 24 h vs the 7-day mean, `unauthorized` denials apart | at least 3 and over 2 x the mean | at least 5 and over 5 x the mean |
 | `works_in_error` | works in error in 24 h, counted platform-wide, never per source | over 10% of the works | over 30% |
 
 ## OpenAEV
@@ -48,7 +49,7 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `data_volume_growth` | simulations, scenarios, assets and findings created in 7 days vs the 4-week weekly mean | under 25% of the mean | |
 | `data_completeness` | `get_openaev_data_health`: scenarios with no inject, simulations with no target, assets in no asset group (dynamic groups resolved), injects with no expectation, each as a share of its total; the worst share is judged | over 10% | over 30% |
 | `data_consistency` | `get_openaev_data_health`: assets duplicated by hostname or by IP (groups and assets involved) | any duplicate | |
-| `platform_errors` | error entries and failed internal jobs of 24 h vs the 7-day mean | at least 3 and over 2 x the mean | at least 5 and over 5 x the mean |
+| `platform_errors` | error entries and failed internal jobs of 24 h vs the 7-day mean, authorization denials (403) apart | at least 3 and over 2 x the mean | at least 5 and over 5 x the mean |
 | `module_link` | `get_openaev_data_health`: the OpenCTI link configured and its last call result (none recorded since OpenAEV last started: pass with a note), never the linked module's data | | configured and its last call failed |
 
 ## OpenCRQ
@@ -61,5 +62,5 @@ Store every check with `record_module_check_report` before you end: its verdict,
 | `scenario_inputs` | `list_opencrq_risk_scenarios`, `get_opencrq_tef_input`, `get_opencrq_financial_profile`: scenarios missing an input | any | over 25% |
 | `data_completeness` | scenarios never scored, or scored before their inputs last changed (`get_opencrq_crq_settings` for the scoring setup) | any | over 25% |
 | `data_volume_growth` | risk scenarios and CRQ runs created in 30 days vs the previous 30 | 0 after a non-zero month | |
-| `platform_errors` | failed internal jobs and error entries of 24 h vs the 7-day mean | at least 3 and over 2 x the mean | at least 5 and over 5 x the mean |
+| `platform_errors` | failed internal jobs and error entries of 24 h vs the 7-day mean, authorization denials (403) apart | at least 3 and over 2 x the mean | at least 5 and over 5 x the mean |
 | `module_link` | the configured links to OpenCTI and OpenAEV: configured and their last call result, never the linked modules' data | | configured and failing |

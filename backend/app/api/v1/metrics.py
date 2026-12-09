@@ -358,6 +358,15 @@ async def _read_render_relaunches(db: AsyncSession, platform_id: str) -> None:
         VIDEO_RENDER_RELAUNCH_LOST_FRAMES_GAUGE.labels(version=version, platform_id=platform_id).set(lost)
 
 
+async def refresh_render_relaunches(db: AsyncSession) -> None:
+    """Set the render relaunch gauges from the render rows now, as a scrape would: ``query_platform_metrics`` reads
+    this worker's registry, which holds nothing on a platform no Prometheus scrapes (#3452)."""
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+
+    ps = await get_platform_settings(db)
+    await _read_render_relaunches(db, str(ps.id) if ps else "unknown")
+
+
 @router.get("/metrics", dependencies=[Depends(verify_prometheus_access)])
 async def metrics(db: AsyncSession = Depends(get_db)) -> Response:
     """Expose Prometheus metrics, fetching the latest quota usage from Redis and Postgres."""

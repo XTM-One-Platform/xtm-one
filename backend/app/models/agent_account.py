@@ -100,6 +100,10 @@ class AgentAccount(Base):
     reaction_feedback: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     #: The owner is notified of each reply the account posts on its own.
     notify_on_send: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    #: The account shows itself available on its platform while enabled and
+    #: inside its active hours (#3877); NULL = the mode's default
+    #: (``rules.shows_presence``: on for an AI user, off for a delegate).
+    show_presence: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     #: What a mailbox files on each email the agent triaged - follow-up flag,
     #: read, categories - and whether a handed-over one notifies the owner
     #: (``triage.normalize_mailbox_actions``); NULL = ``triage.DEFAULT_MAILBOX_ACTIONS``.

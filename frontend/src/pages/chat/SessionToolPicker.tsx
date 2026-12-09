@@ -85,7 +85,9 @@ export function SessionToolPicker({
   // each beside the person's own integrations of the same provider, which
   // they may pick instead.
   // Settled once it answered or failed: a failed read lends nothing here.
-  const { data: agentDetail, isFetched: agentDetailSettled } = useAgent(agentObj?.id ?? "");
+  const { data: agentDetail, isFetched: agentDetailSettled } = useAgent(agentObj?.id ?? "", {
+    notFoundIsOrdinary: true,
+  });
   const lent = lentIntegrations(agentDetail?.lent_integrations, agentObj?.owner_name, (provider, owner) =>
     t_i18n("{owner}'s {provider}, through this agent", {
       owner: owner ?? t_i18n("Its owner"),

@@ -30,14 +30,17 @@ Since #1543 the asset records are the source of the rows; the store is their can
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+import time
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.organization_asset import (
@@ -55,6 +58,8 @@ from app.models.organization_asset_record import (
 )
 from app.models.organization_context import OrganizationContextVersion
 from app.services import organization_asset_identity as identity
+
+logger = logging.getLogger(__name__)
 
 #: The most rows a page answers; a larger ``limit`` is clamped.
 MAX_PAGE = 200
@@ -169,6 +174,86 @@ async def rebuild_from_profile(db: AsyncSession, organization_id: uuid.UUID | No
     return await records.rebuild_from_records(db, org)
 
 
+#: Rows :func:`write_canonical` sends in one INSERT statement (#4152, #4191).
+WRITE_CHUNK = 500
+
+
+def canonical_insert_rows(
+    organization_id: uuid.UUID,
+    things: Sequence[Mapping[str, Any]],
+    known: Mapping[str, uuid.UUID],
+    *,
+    profile_version: int,
+    now: datetime | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], dict[identity.RecordRef, uuid.UUID]]:
+    """The asset, source and installation rows of *things* as plain column dicts (pure, #4191).
+
+    Built in a thread by :func:`write_canonical`: no ORM object per row, so no flush
+    listener walks them. Every column is given (the ORM defaults are not applied to a
+    Core INSERT). Answers the three row lists and the asset id of every source record.
+    """
+    stamp = now or datetime.now(UTC)
+    assets: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
+    software: list[dict[str, Any]] = []
+    held: dict[identity.RecordRef, uuid.UUID] = {}
+    for thing in things:
+        asset_id = known.get(thing["canonical_key"]) or uuid.uuid4()
+        assets.append(
+            {
+                "id": asset_id,
+                "organization_id": organization_id,
+                "canonical_key": thing["canonical_key"],
+                "name": thing["name"],
+                "name_key": _key(thing["name"])[:300],
+                "fields": _jsonable(thing["fields"]),
+                "merged_on": thing["merged_on"],
+                "possible_matches": thing["possible_matches"],
+                "profile_version": profile_version,
+                "created_at": stamp,
+                "updated_at": stamp,
+            }
+        )
+        for rec in thing["sources"]:
+            held[identity.RecordRef(rec["source"], rec["external_id"])] = asset_id
+            sources.append(
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": organization_id,
+                    "asset_id": asset_id,
+                    "source": _cut(rec["source"], 80),
+                    "external_id": _cut(rec["external_id"], 200),
+                    "identifiers": rec["identifiers"],
+                    "fields": _jsonable(rec["fields"]),
+                    "last_seen_at": rec["last_seen"],
+                }
+            )
+        for soft in thing["software"]:
+            software.append(
+                {
+                    "id": uuid.uuid4(),
+                    "organization_id": organization_id,
+                    "asset_id": asset_id,
+                    "vendor": _cut(soft["vendor"], 200),
+                    "product": _cut(soft["product"], 200),
+                    "vendor_key": _key(soft["vendor"])[:200],
+                    "product_key": _key(soft["product"])[:200],
+                    "version": _cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
+                    "cpe": _cut(soft["cpe"], 300),
+                    "purl": _cut(soft["purl"], 500),
+                    "raw_vendor": _cut(soft.get("raw_vendor"), 200),
+                    "raw_product": _cut(soft.get("raw_product"), 300),
+                    "install_date": _cut(soft["install_date"], 40),
+                    "bundled_in": _cut(soft.get("bundled_in"), 300),
+                    "first_seen_at": _seen(soft["first_seen"]),
+                    "last_seen_at": _seen(soft["last_seen"]),
+                    "sources": list(soft["sources"]),
+                    "software_version_id": None,
+                }
+            )
+    return assets, sources, software, held
+
+
 async def write_canonical(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -177,58 +262,27 @@ async def write_canonical(
     *,
     profile_version: int,
 ) -> dict[identity.RecordRef, uuid.UUID]:
-    """Write *things* (:func:`canonical_rows`) as assets with their sources and installations; flushed.
+    """Write *things* (:func:`canonical_rows`) as assets with their sources and installations.
 
     The caller deleted the assets they replace. An asset whose canonical key is in
     *known* keeps that id. Answers the asset id of every source record written.
+
+    Core multi-row INSERTs of :data:`WRITE_CHUNK` rows (#4191): an ORM object per asset,
+    source and installation made every flush walk each attribute of each object in the
+    session's ``before_flush`` listeners, 2.5-7 s of the web worker's loop held per
+    organization sync on a production-sized inventory. The rows are built in a thread;
+    the engine guard still strips and redacts every bound string.
     """
-    held: dict[identity.RecordRef, uuid.UUID] = {}
-    for thing in things:
-        asset = OrganizationAsset(
-            id=known.get(thing["canonical_key"]) or uuid.uuid4(),
-            organization_id=organization_id,
-            canonical_key=thing["canonical_key"],
-            name=thing["name"],
-            name_key=_key(thing["name"])[:300],
-            fields=_jsonable(thing["fields"]),
-            merged_on=thing["merged_on"],
-            possible_matches=thing["possible_matches"],
-            profile_version=profile_version,
-        )
-        db.add(asset)
-        for rec in thing["sources"]:
-            held[identity.RecordRef(rec["source"], rec["external_id"])] = asset.id
-            db.add(
-                OrganizationAssetSource(
-                    organization_id=organization_id,
-                    asset_id=asset.id,
-                    source=_cut(rec["source"], 80),
-                    external_id=_cut(rec["external_id"], 200),
-                    identifiers=rec["identifiers"],
-                    fields=_jsonable(rec["fields"]),
-                    last_seen_at=rec["last_seen"],
-                )
-            )
-        for soft in thing["software"]:
-            db.add(
-                OrganizationAssetSoftware(
-                    organization_id=organization_id,
-                    asset_id=asset.id,
-                    vendor=_cut(soft["vendor"], 200),
-                    product=_cut(soft["product"], 200),
-                    vendor_key=_key(soft["vendor"])[:200],
-                    product_key=_key(soft["product"])[:200],
-                    version=_cut(soft["version"], 100) or identity.UNKNOWN_VERSION,
-                    cpe=_cut(soft["cpe"], 300),
-                    purl=_cut(soft["purl"], 500),
-                    install_date=_cut(soft["install_date"], 40),
-                    bundled_in=_cut(soft.get("bundled_in"), 300),
-                    first_seen_at=_seen(soft["first_seen"]),
-                    last_seen_at=_seen(soft["last_seen"]),
-                    sources=list(soft["sources"]),
-                )
-            )
-    await db.flush()
+    assets, sources, software, held = await asyncio.to_thread(
+        canonical_insert_rows, organization_id, things, known, profile_version=profile_version
+    )
+    for model, rows in (
+        (OrganizationAsset, assets),
+        (OrganizationAssetSource, sources),
+        (OrganizationAssetSoftware, software),
+    ):
+        for start in range(0, len(rows), WRITE_CHUNK):
+            await db.execute(insert(model), rows[start : start + WRITE_CHUNK])
     return held
 
 
@@ -424,6 +478,71 @@ class SbomImportError(ValueError):
     """An SBOM import the store refuses on an unknown asset (the API answers 404)."""
 
 
+#: The crypto inventory source of a CycloneDX CBOM imported on an asset (#4073).
+CBOM_SOURCE = "cbom"
+#: The identifier kinds a CBOM's components are stored on, in order: the one a case and a scan name first.
+_CBOM_REF_KINDS: tuple[str, ...] = ("fqdn", "hostname", "ip", "cloud_resource_id")
+
+
+def cbom_asset_ref(name: object, identifiers: Sequence[Mapping[str, Any]]) -> str:
+    """The host key a CBOM imported on an asset is stored on (pure).
+
+    Its records' first FQDN, else host name, address or cloud id, else its name: the
+    asset page matches every one of them, a case matches the host it names.
+    """
+    from app.services.ctem_attack_surface import host_key
+
+    for kind in _CBOM_REF_KINDS:
+        for ids in identifiers:
+            value = ids.get(kind) if isinstance(ids, Mapping) else None
+            for item in value if isinstance(value, list) else [value]:
+                key = host_key(item) if item else ""
+                if key:
+                    return key
+    return host_key(name) if name else ""
+
+
+async def _import_cbom(db: AsyncSession, organization_id: uuid.UUID, asset_id: uuid.UUID, doc: Any) -> int:
+    """Store the ``cryptographic-asset`` components of a CycloneDX document on the asset (#4073).
+
+    They join the crypto inventory as source ``cbom`` on the asset's host key, replacing
+    the CBOM components stored on that key before (the last CBOM of an asset wins); the
+    other assets' CBOMs are kept. A document with none writes nothing. Answers the count stored.
+    """
+    from app.services import ctem_crypto_inventory as crypto
+    from app.services.ctem_crypto_store import store_inventory
+
+    if not crypto.from_cyclonedx(doc, asset_ref="-"):
+        return 0
+    name = (
+        await db.execute(
+            select(OrganizationAsset.name).where(
+                OrganizationAsset.organization_id == organization_id, OrganizationAsset.id == asset_id
+            )
+        )
+    ).scalar_one_or_none()
+    identifiers = (
+        (
+            await db.execute(
+                select(OrganizationAssetSource.identifiers)
+                .where(
+                    OrganizationAssetSource.organization_id == organization_id,
+                    OrganizationAssetSource.asset_id == asset_id,
+                )
+                .order_by(OrganizationAssetSource.source, OrganizationAssetSource.external_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ref = cbom_asset_ref(name, [i for i in identifiers if isinstance(i, Mapping)])
+    if not ref:
+        return 0
+    items = crypto.from_cyclonedx(doc, asset_ref=ref, source=CBOM_SOURCE)
+    counts = await store_inventory(db, organization_id, CBOM_SOURCE, items, complete=False)
+    return counts["components"]
+
+
 def sbom_components(sbom: Any) -> list[dict[str, Any]]:
     """The rows an SBOM gives an asset: one per vendor, product and version, bundling component kept.
 
@@ -468,7 +587,24 @@ def sbom_document_key(doc: Any, file_name: str) -> str:
 
 #: Software documents an endpoint source writes on its own device records (#1251): ``format`` is the
 #: source, so the software ranks by that source's class (``mdm``, ``edr``), not as an SBOM.
-ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset({"intune", "defender", "tanium", "github", "gitlab"})
+ENDPOINT_SOFTWARE_FORMATS: frozenset[str] = frozenset(
+    {
+        "intune",
+        "defender",
+        "tanium",
+        "github",
+        "gitlab",
+        "wiz",
+        "aws",
+        "azure",
+        "gcp",
+        "tenable",
+        "kubernetes",
+        "sentinelone",
+        "runzero",
+        "snyk",
+    }
+)
 
 
 #: The format of the hand document that carries an administrator's software attachments on an asset (#1495).
@@ -555,6 +691,8 @@ async def replace_endpoint_software(
                 "cpe": _cut(e.get("cpe"), 500),
                 "purl": _cut(e.get("purl"), 500),
                 "bundled_in": "",
+                # The strings the source reported before they were made readable (#4148).
+                **{k: _cut(e.get(k), 300) for k in ("raw_vendor", "raw_product") if e.get(k)},
             }
             for e in entries
             if isinstance(e, Mapping) and str(e.get("product") or "").strip()
@@ -620,7 +758,8 @@ async def import_sbom(
         raise SbomImportError("Asset not found")
     sbom = sbom_parser.parse_bytes(data)
     components = sbom_components(sbom)
-    document_key = sbom_document_key(json.loads(data), file_name)
+    doc = json.loads(data)
+    document_key = sbom_document_key(doc, file_name)
     source, external_id = str(anchor[0]), str(anchor[1])
     row = (
         await db.execute(
@@ -647,12 +786,14 @@ async def import_sbom(
     row.author_user_id = author_user_id
     row.imported_at = datetime.now(UTC)
     await db.flush()
+    crypto = await _import_cbom(db, organization_id, asset_id, doc) if sbom.format == "cyclonedx" else 0
     await rebuild_from_profile(db, organization_id)
     return {
         "id": str(row.id),
         "format": sbom.format,
         "document": document_key,
         "components": len(components),
+        "crypto_components": crypto,
         "unknown_versions": sum(1 for c in components if c["version"] == identity.UNKNOWN_VERSION),
         "bundled": sum(1 for c in components if c["bundled_in"]),
         "replaced": replaced,
@@ -676,15 +817,134 @@ async def ensure_built(db: AsyncSession, organization_id: uuid.UUID | None = Non
     Since #1543 the records (``organization_asset_records``) are the source of
     truth and every row write refreshes its identity clusters itself: the first
     call for an organization imports its profile rows and builds the store
-    once, later calls cost one indexed probe.
+    once, later calls cost a few indexed probes.
+
+    A store an older release built (:func:`needs_upgrade_rebuild`) is rebuilt in the
+    background (:func:`schedule_upgrade_rebuild`), never in the caller's transaction
+    (#4138): a read answers what the store holds at once instead of waiting on the
+    organization lock behind a rebuild of the whole organization, and a read that
+    never commits can no longer roll the rebuild back and start it again.
     """
     from app.services import organization_asset_records as records
 
     org = await records.ensure_records(db, organization_id)
-    if org is not None and await _unlinked_installation(db, org):
-        # A store built before software was an entity (#1495): one rebuild links it.
-        await records.rebuild_from_records(db, org)
+    if org is None or _probed_clean(org):
+        return org
+    if await needs_upgrade_rebuild(db, org):
+        schedule_upgrade_rebuild(org)
+    else:
+        _mark_clean(org)
     return org
+
+
+#: When this process last found each organization's store clean (``time.monotonic``), #4162.
+_CLEAN_SINCE: dict[uuid.UUID, float] = {}
+#: How long a clean answer of :func:`needs_upgrade_rebuild` is trusted before the probes run again (#4162).
+#: The probes scan every installation and software of the organization (regular expressions no index
+#: serves), so a read never pays them more than once per window and per process.
+CLEAN_PROBE_SECONDS = 600.0
+
+
+def _probed_clean(organization_id: uuid.UUID) -> bool:
+    """Whether this process found *organization_id*'s store clean less than :data:`CLEAN_PROBE_SECONDS` ago."""
+    since = _CLEAN_SINCE.get(organization_id)
+    return since is not None and time.monotonic() - since < CLEAN_PROBE_SECONDS
+
+
+def _mark_clean(organization_id: uuid.UUID) -> None:
+    _CLEAN_SINCE[organization_id] = time.monotonic()
+
+
+async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether the store of *organization_id* was built by an older release and needs one rebuild.
+
+    A store built before software was an entity (#1495), before a language package was keyed by
+    its ecosystem (#3910), before publishers were folded (#4119), or before a Store app's
+    certificate publisher was read (#4148): one rebuild links it, splits the mixed records,
+    renames the installations and merges the twins of one product. A few bounded probes.
+    """
+    from app.services import organization_software_store as software_store
+
+    return (
+        await _unlinked_installation(db, organization_id)
+        or await software_store.has_legacy_package_record(db, organization_id)
+        or await software_store.has_unfolded_publisher_record(db, organization_id)
+        or await software_store.has_certificate_publisher_record(db, organization_id)
+    )
+
+
+async def rebuild_if_needed(db: AsyncSession, organization_id: uuid.UUID, *, wait: bool = True) -> bool:
+    """Run the upgrade rebuild of *organization_id* in *db* when one is needed; answer whether it ran.
+
+    Takes the organization lock first: with *wait* false, a lock another writer holds answers
+    ``False`` at once (that writer, or the next call, does it). The probes are read again under
+    the lock, so two callers never rebuild twice. The caller commits.
+    """
+    from app.services import organization_asset_records as records
+
+    if wait:
+        await records.lock_organization(db, organization_id)
+    elif not await records.try_lock_organization(db, organization_id):
+        return False
+    if not await needs_upgrade_rebuild(db, organization_id):
+        return False
+    await records.rebuild_from_records(db, organization_id, locked=True)
+    return True
+
+
+#: Organizations whose upgrade rebuild runs in this process (one task each).
+_UPGRADE_REBUILDS: dict[uuid.UUID, asyncio.Task[None]] = {}
+#: The statement timeout of the background rebuild's transaction: the web pool's 30 s is a read's
+#: budget, not a rebuild's (#4138).
+_UPGRADE_REBUILD_TIMEOUT_SQL = "SET LOCAL statement_timeout = '600s'"
+#: The longest a background rebuild runs before it is cancelled and rolled back (the next read retries).
+UPGRADE_REBUILD_SECONDS = 3600
+
+
+def schedule_upgrade_rebuild(organization_id: uuid.UUID) -> asyncio.Task[None] | None:
+    """Start the upgrade rebuild of *organization_id* in the background, once per process (#4138).
+
+    The task opens its own session, takes the organization lock without waiting, rebuilds
+    under a statement timeout of its own and commits, so the reads that scheduled it never
+    wait for it and never roll it back. Answers the task (``None`` without a running loop).
+    """
+    running = _UPGRADE_REBUILDS.get(organization_id)
+    if running is not None and not running.done():
+        return running
+    try:
+        task = asyncio.get_running_loop().create_task(
+            _upgrade_rebuild(organization_id), name=f"asset-store-upgrade-rebuild:{organization_id}"
+        )
+    except RuntimeError:
+        return None
+    _UPGRADE_REBUILDS[organization_id] = task
+    task.add_done_callback(lambda done: _forget_upgrade_rebuild(organization_id, done))
+    return task
+
+
+def _forget_upgrade_rebuild(organization_id: uuid.UUID, done: asyncio.Task[None]) -> None:
+    if _UPGRADE_REBUILDS.get(organization_id) is done:
+        del _UPGRADE_REBUILDS[organization_id]
+
+
+async def _upgrade_rebuild(organization_id: uuid.UUID) -> None:
+    from sqlalchemy import text
+
+    from app.core.database import async_session
+
+    try:
+        async with asyncio.timeout(UPGRADE_REBUILD_SECONDS), async_session() as db:
+            await db.execute(text(_UPGRADE_REBUILD_TIMEOUT_SQL))
+            if await rebuild_if_needed(db, organization_id, wait=False):
+                await db.commit()
+                _mark_clean(organization_id)
+                logger.info("Asset store of %s rebuilt after an upgrade", organization_id)
+            else:
+                await db.rollback()
+    except Exception:
+        logger.warning(
+            "Asset store upgrade rebuild of %s failed; the next read retries", organization_id, exc_info=True
+        )
 
 
 async def _unlinked_installation(db: AsyncSession, organization_id: uuid.UUID) -> bool:
@@ -1045,9 +1305,16 @@ async def list_assets(
 
 
 def _software_dict(row: OrganizationAssetSoftware) -> dict[str, Any]:
+    from app.services.organization_software_store import display_name
+
     return {
         "vendor": row.vendor,
         "product": row.product,
+        # The name shown (#4148): ``vendor product`` unless the product already says the vendor.
+        "name": display_name(row.vendor, row.product),
+        # What the source reported before it was made readable (a Store app's certificate and package id).
+        "raw_vendor": row.raw_vendor or None,
+        "raw_product": row.raw_product or None,
         "version": row.version,
         "cpe": row.cpe,
         "purl": row.purl,
@@ -1068,8 +1335,13 @@ async def get_asset(
     *,
     software_offset: int = 0,
     software_limit: int = 100,
+    software_q: str = "",
 ) -> dict[str, Any] | None:
-    """One asset with its fields and their origins, its source records and a page of its software."""
+    """One asset with its fields and their origins, its source records and a page of its software.
+
+    ``software_q`` (#4040): a case-insensitive substring on vendor, product, version or purl narrows the
+    software page, and ``software.total`` counts the matches.
+    """
     asset = (
         await db.execute(
             select(OrganizationAsset).where(
@@ -1092,6 +1364,24 @@ async def get_asset(
     )
     limit, offset = _limit(software_limit), max(0, int(software_offset or 0))
     soft_where = OrganizationAssetSoftware.asset_id == asset.id
+    needle = (software_q or "").strip().lower()
+    if needle:
+        soft_where = and_(
+            soft_where,
+            or_(
+                *(
+                    func.lower(func.coalesce(column, "")).contains(needle, autoescape=True)
+                    for column in (
+                        OrganizationAssetSoftware.vendor,
+                        OrganizationAssetSoftware.product,
+                        OrganizationAssetSoftware.version,
+                        OrganizationAssetSoftware.purl,
+                        # A Store app is still found by the package identity it was reported with (#4148).
+                        OrganizationAssetSoftware.raw_product,
+                    )
+                )
+            ),
+        )
     soft_total = (
         await db.execute(select(func.count()).select_from(OrganizationAssetSoftware).where(soft_where))
     ).scalar() or 0
@@ -1302,6 +1592,87 @@ def _tiers(
         if ids:
             return kind, ids, set()
     return "", set(), set()
+
+
+@dataclass
+class InventoryIdentity:
+    """One merged asset as an identity match names it: its name, owner and first source (#4233).
+
+    ``refs`` holds the ``(source, external_id)`` of each of its source records, so a caller can
+    tell an asset held only by the record that raised a signal from one another source declares (#4371).
+    """
+
+    id: uuid.UUID
+    name: str
+    owner: str = ""
+    source: str = ""
+    refs: set[tuple[str, str]] = field(default_factory=set)
+
+
+@dataclass
+class IdentifierIndex:
+    """The organisation's merged inventory by every identifier key, read once (#4233).
+
+    :meth:`match` answers a value exactly as :func:`match_assets_by_identifier` reads its
+    :data:`MATCH_TIERS` (the reference forms aside), so a caller that decides "is this host
+    declared" over many hosts (the drift sweep, the re-scope rule) agrees with ``lookup_assets``
+    without one scan of the source records per host.
+    """
+
+    held: dict[tuple[str, str], set[uuid.UUID]] = field(default_factory=dict)
+    by_name: dict[str, set[uuid.UUID]] = field(default_factory=dict)
+    assets: dict[uuid.UUID, InventoryIdentity] = field(default_factory=dict)
+
+    def match(self, value: str) -> tuple[str, list[InventoryIdentity]]:
+        """``(match_kind, assets)`` of the strongest tier holding *value*, ordered by name; ``("", [])`` when none."""
+        text_value = str(value or "").strip()
+        if not text_value:
+            return "", []
+        kind, ids, _possible = _tiers(text_value, _lookup_keys(text_value), self.held, self.by_name)
+        found = sorted((self.assets[i] for i in ids if i in self.assets), key=lambda a: (_key(a.name), str(a.id)))
+        return (kind, found) if found else ("", [])
+
+
+async def identifier_index(db: AsyncSession, organization_id: uuid.UUID) -> IdentifierIndex:
+    """The merged inventory of *organization_id* by identifier, for :meth:`IdentifierIndex.match` (#4233)."""
+    out = IdentifierIndex()
+    sources: dict[uuid.UUID, str] = {}
+    refs: dict[uuid.UUID, set[tuple[str, str]]] = {}
+    for asset_id, source, external_id, identifiers in (
+        await db.execute(
+            select(
+                OrganizationAssetSource.asset_id,
+                OrganizationAssetSource.source,
+                OrganizationAssetSource.external_id,
+                OrganizationAssetSource.identifiers,
+            ).where(OrganizationAssetSource.organization_id == organization_id)
+        )
+    ).all():
+        sources.setdefault(asset_id, str(source or ""))
+        refs.setdefault(asset_id, set()).add((str(source or ""), str(external_id or "")))
+        record = identity.SourceRecord(source="lookup", external_id="", identifiers=dict(identifiers or {}))
+        for kind in LOOKUP_KINDS:
+            for key in record.keys(kind):
+                out.held.setdefault((kind, key), set()).add(asset_id)
+        for key in _hostname_fqdns(identifiers):
+            out.held.setdefault(("fqdn", key), set()).add(asset_id)
+    asset = OrganizationAsset
+    for asset_id, name, name_key, fields in (
+        await db.execute(
+            select(asset.id, asset.name, asset.name_key, asset.fields).where(asset.organization_id == organization_id)
+        )
+    ).all():
+        out.by_name.setdefault(name_key, set()).add(asset_id)
+        entry = (fields or {}).get("owner")
+        owner = entry.get("value") if isinstance(entry, Mapping) else None
+        out.assets[asset_id] = InventoryIdentity(
+            id=asset_id,
+            name=str(name or ""),
+            owner=str(owner or ""),
+            source=sources.get(asset_id, ""),
+            refs=refs.get(asset_id, set()),
+        )
+    return out
 
 
 async def find_assets_by_identifier(

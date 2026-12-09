@@ -221,7 +221,7 @@ def test_no_hourly_job_counts_ticks_in_memory_any_more():
     ):
         assert not hasattr(autonomous, name), name
     source = inspect.getsource(autonomous._run_autonomous_tick_inner)
-    for job in ("HOURLY_MAINTENANCE", "SKILL_REFRESH", "AI_METRICS_SYNC", "model_prices_git_sync("):
+    for job in ("HOURLY_MAINTENANCE", "SKILL_REFRESH", "AI_METRICS_SYNC", "model_catalog_sync("):
         assert f"wall_clock_schedule.{job}" in source, job
 
 

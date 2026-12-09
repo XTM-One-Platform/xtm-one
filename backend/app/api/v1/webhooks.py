@@ -53,6 +53,8 @@ Signature validation (both endpoints):
   - Perk: Tk-Signature header (HMAC-SHA256)
   - Aikido Security: X-Aikido-Webhook-Signature header (HMAC-SHA256, 30 s replay window)
   - Airwallex: x-signature over x-timestamp + body (HMAC-SHA256, 5 min replay window)
+  - LearnWorlds: Learnworlds-Webhook-Signature header (v1= and the school's
+    pre-shared signature; none configured: refused, every refusal counted)
   - Rydoo: unsigned expense events, refused unless the URL carries the
     integration's webhook_token as ?token= (no token configured: refused)
   - Spendesk: x-spendesk-webhook-signature header (HMAC-SHA256)
@@ -200,6 +202,12 @@ from app.integrations.providers.airwallex.webhooks import TIMESTAMP_HEADER as AI
 from app.integrations.providers.airwallex.webhooks import is_delivery as is_airwallex_delivery
 from app.integrations.providers.airwallex.webhooks import trigger_event as airwallex_trigger_event
 from app.integrations.providers.airwallex.webhooks import verify_signature as verify_airwallex_signature
+from app.integrations.providers.learnworlds.webhooks import SIGNATURE_FIELD as LEARNWORLDS_SIGNATURE_FIELD
+from app.integrations.providers.learnworlds.webhooks import SIGNATURE_HEADER as LEARNWORLDS_SIGNATURE_HEADER
+from app.integrations.providers.learnworlds.webhooks import is_delivery as is_learnworlds_delivery
+from app.integrations.providers.learnworlds.webhooks import refused_deliveries as learnworlds_refused_deliveries
+from app.integrations.providers.learnworlds.webhooks import signature_matches as learnworlds_signature_matches
+from app.integrations.providers.learnworlds.webhooks import trigger_event as learnworlds_trigger_event
 from app.integrations.providers.rydoo.webhooks import TOKEN_FIELD as RYDOO_TOKEN_FIELD
 from app.integrations.providers.rydoo.webhooks import TOKEN_PARAM as RYDOO_TOKEN_PARAM
 from app.integrations.providers.rydoo.webhooks import is_delivery as is_rydoo_delivery
@@ -208,6 +216,14 @@ from app.integrations.providers.rydoo.webhooks import trigger_event as rydoo_tri
 from app.integrations.providers.spendesk.webhooks import SIGNATURE_HEADER as SPENDESK_SIGNATURE_HEADER
 from app.integrations.providers.spendesk.webhooks import event_key as spendesk_event_key
 from app.integrations.providers.spendesk.webhooks import verify_signature as verify_spendesk_signature
+from app.integrations.providers.wiz_webhooks import TOKEN_HEADER as WIZ_TOKEN_HEADER
+from app.integrations.providers.wiz_webhooks import event_key as wiz_event_key
+from app.integrations.providers.wiz_webhooks import is_wiz_delivery
+from app.integrations.providers.workramp.webhooks import TOKEN_FIELD as WORKRAMP_TOKEN_FIELD
+from app.integrations.providers.workramp.webhooks import TOKEN_PARAM as WORKRAMP_TOKEN_PARAM
+from app.integrations.providers.workramp.webhooks import is_delivery as is_workramp_delivery
+from app.integrations.providers.workramp.webhooks import token_matches as workramp_token_matches
+from app.integrations.providers.workramp.webhooks import trigger_event as workramp_trigger_event
 from app.models.agent import Agent
 from app.models.assignment import (
     Assignment,
@@ -267,6 +283,7 @@ from app.services.vault import SecretOwner, SecretUnavailableError, reveal_ciphe
 
 if TYPE_CHECKING:
     from app.integrations.pull_request_events import PullRequestEvent
+    from app.services.ctem_signal_source_admission import SourceFacts
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -2235,12 +2252,29 @@ def _extract_event_key(request: Request, payload: dict) -> str:
     if is_rydoo_delivery(payload):
         return rydoo_trigger_event(payload["eventType"])
 
+    # WorkRamp: ``eventType`` (assignmentCompleted.guide), ``timestamp`` and
+    # ``user``; the trigger key is workramp_ and its snake form
+    # (workramp_assignment_completed_guide).
+    if is_workramp_delivery(payload):
+        return workramp_trigger_event(payload["eventType"])
+
+    # LearnWorlds: ``type`` (enrolledFreeCourse), ``school_id`` and ``data``,
+    # signed with the school's pre-shared header; the trigger key is
+    # learnworlds_ and its snake form (learnworlds_enrolled_free_course).
+    if request.headers.get(LEARNWORLDS_SIGNATURE_HEADER) and is_learnworlds_delivery(payload):
+        return learnworlds_trigger_event(payload["type"])
+
     # Spendesk: ``event.entity`` and ``event.eventType`` name the event
     # (payables + created -> payables_created), signed per delivery.
     if request.headers.get(SPENDESK_SIGNATURE_HEADER):
         spendesk_key = spendesk_event_key(payload)
         if spendesk_key:
             return spendesk_key
+
+    # Wiz Automation Rule (#3925): the token header and a Wiz object; the key is
+    # wiz_<object>_<trigger> (wiz_issue_created, wiz_vulnerability_finding_resolved).
+    if is_wiz_delivery(request.headers, payload):
+        return wiz_event_key(payload)
 
     # Generic / OpenCTI
     return payload.get("type", payload.get("action", "unknown"))
@@ -2275,8 +2309,14 @@ def _generic_webhook_event_key(payload: object, request: Request) -> object:
         return airwallex_trigger_event(payload["name"])
     if is_rydoo_delivery(payload):
         return rydoo_trigger_event(payload["eventType"])
+    if is_workramp_delivery(payload):
+        return workramp_trigger_event(payload["eventType"])
+    if request.headers.get(LEARNWORLDS_SIGNATURE_HEADER) and is_learnworlds_delivery(payload):
+        return learnworlds_trigger_event(payload["type"])
     if request.headers.get(SPENDESK_SIGNATURE_HEADER) and spendesk_event_key(payload):
         return spendesk_event_key(payload)
+    if is_wiz_delivery(request.headers, payload):
+        return wiz_event_key(payload)  # type: ignore[arg-type]
     gh_action = payload.get("action", "") if isinstance(payload, dict) else ""
     gh_event = request.headers.get("X-GitHub-Event", "")
     return f"{gh_event}.{gh_action}" if gh_event else gh_action
@@ -2618,6 +2658,7 @@ def _verify_signature(
     spendesk_sig = request.headers.get(SPENDESK_SIGNATURE_HEADER, "")
     opencti_token = request.headers.get("X-OpenCTI-Token", "")
     openaev_token = request.headers.get(_OPENAEV_HEADER, "")
+    wiz_token = request.headers.get(WIZ_TOKEN_HEADER, "")
 
     # HubSpot signatures (any version present → use the dedicated verifier)
     hs_sig = (
@@ -2674,6 +2715,11 @@ def _verify_signature(
             raise HTTPException(
                 status_code=401, detail="Invalid OpenAEV webhook token"
             )
+    elif wiz_token:
+        # A Wiz Automation Rule webhook sends the integration's webhook_secret
+        # as a custom header the administrator adds (#3925).
+        if not timing_safe_header_eq(wiz_token, secret):
+            raise HTTPException(status_code=401, detail="Invalid Wiz webhook token")
     else:
         generic_sig = request.headers.get("X-Signature", "")
         if generic_sig:
@@ -2887,8 +2933,9 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 
 # Request headers that carry credentials or replayable authentication
 # material and therefore must never be persisted in a run's trigger payload:
-# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` are the raw
-# webhook secret itself, ``Authorization`` / ``Cookie`` / API-key headers are
+# ``X-Webhook-Token`` / ``X-Webhook-Secret`` / ``X-OpenCTI-Token`` /
+# ``X-OpenAEV-Token`` / ``X-Wiz-Webhook-Token`` are the raw webhook secret
+# itself, ``Authorization`` / ``Cookie`` / API-key headers are
 # bearer credentials (``Authorization: Bearer <secret>`` is an accepted
 # static-token scheme, so it carries the live secret too), and HMAC signature
 # headers would let anyone who can read the stored run replay the same body
@@ -2898,7 +2945,7 @@ _OPENAEV_HEADER = "X-OpenAEV-Token"
 # LinkedIn, Perk, and HubSpot v1/v2 signatures are body-bound HMACs with no
 # timestamp component, so a persisted value stays replayable indefinitely.
 _SENSITIVE_WEBHOOK_HEADERS: frozenset[str] = frozenset(
-    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER)}
+    {header.lower() for header in (*_STATIC_TOKEN_HEADERS, _OPENCTI_HEADER, _OPENAEV_HEADER, WIZ_TOKEN_HEADER)}
     | {
         "authorization",
         "proxy-authorization",
@@ -4010,6 +4057,28 @@ def _verify_rydoo_webhook_token(extra_config_enc: str | None, request: Request, 
         raise HTTPException(status_code=401, detail="Missing or invalid Rydoo webhook token")
 
 
+def _verify_workramp_webhook_token(extra_config_enc: str | None, request: Request, *, context: str) -> None:
+    """Refuse (401) a WorkRamp delivery that does not carry the integration's webhook token.
+
+    WorkRamp neither signs its webhook deliveries nor sets a custom header, so
+    the subscription URL carries the integration's ``webhook_token`` as
+    ``?token=`` (``X-Webhook-Token`` is accepted too). No token configured
+    refuses every delivery: the integration URL is never left open.
+    """
+    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
+    configured = _usable_secret(
+        extra.get(WORKRAMP_TOKEN_FIELD), refusal="Missing or invalid WorkRamp webhook token", context=context
+    )
+    if not configured:
+        logger.warning("WorkRamp webhook delivery refused (%s): no webhook token configured", context)
+        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
+    presented = str(request.query_params.get(WORKRAMP_TOKEN_PARAM) or "") or request.headers.get(
+        _STATIC_TOKEN_HEADERS[0], ""
+    )
+    if not workramp_token_matches(presented, configured):
+        raise HTTPException(status_code=401, detail="Missing or invalid WorkRamp webhook token")
+
+
 async def _store_notion_verification_token(integration_id: str, token: str) -> bool:
     """Keep a Notion handshake's token on the integration when none is stored; ``True`` when kept."""
     from app.core.security import encrypt_value
@@ -4026,6 +4095,33 @@ async def _store_notion_verification_token(integration_id: str, token: str) -> b
         integration.extra_config_enc = encrypt_value(json.dumps(extra))
         await db.commit()
     return True
+
+
+def _verify_learnworlds_signature(extra_config_enc: str | None, request: Request, *, context: str) -> None:
+    """Refuse (401) a LearnWorlds delivery that does not carry the school's webhook signature.
+
+    LearnWorlds sends ``Learnworlds-Webhook-Signature: v1=<signature>``, the
+    pre-shared value of Settings > Developers > Webhooks, which the admin pastes
+    in the integration's ``webhook_signature_secret``. No signature configured
+    refuses every delivery: the integration URL is never left open. Every
+    refusal is counted (``learnworlds_webhook_refused_total``) by reason.
+    """
+    refusal = "Missing or invalid LearnWorlds webhook signature"
+    extra = _read_webhook_config(extra_config_enc, context=context) if extra_config_enc else {}
+    try:
+        configured = _usable_secret(extra.get(LEARNWORLDS_SIGNATURE_FIELD), refusal=refusal, context=context)
+    except HTTPException:
+        learnworlds_refused_deliveries.labels(reason="unusable_secret").inc()
+        raise
+    if not configured:
+        learnworlds_refused_deliveries.labels(reason="not_configured").inc()
+        logger.warning("LearnWorlds webhook delivery refused (%s): no webhook signature configured", context)
+        raise HTTPException(status_code=401, detail=refusal)
+    presented = request.headers.get(LEARNWORLDS_SIGNATURE_HEADER, "")
+    if not learnworlds_signature_matches(presented, configured):
+        learnworlds_refused_deliveries.labels(reason="missing" if not presented else "mismatch").inc()
+        logger.warning("LearnWorlds webhook delivery refused (%s): missing or invalid signature", context)
+        raise HTTPException(status_code=401, detail=refusal)
 
 
 async def _handle_notion_webhook(
@@ -4210,6 +4306,14 @@ async def receive_integration_webhook(integration_id: str, request: Request) -> 
         # Rydoo expense webhook: unsigned, so the integration's webhook token
         # in the URL gates it before the dedup cache; refused without one.
         _verify_rydoo_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
+    if integ_pre and integ_pre.provider == "workramp":
+        # WorkRamp webhook: unsigned, so the integration's webhook token in the
+        # URL gates it before the dedup cache; refused without one.
+        _verify_workramp_webhook_token(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
+    if integ_pre and integ_pre.provider == "learnworlds":
+        # LearnWorlds webhook: the school's pre-shared signature header gates it
+        # before the dedup cache; refused (and counted) without one.
+        _verify_learnworlds_signature(integ_pre.extra_config_enc, request, context=f"integration={integration_id}")
     if integ_pre and integ_pre.extra_config_enc:
         # HubSpot signs every delivery with the app client secret, so the
         # signature must be verified for the configured provider regardless of
@@ -4838,24 +4942,73 @@ async def receive_signal_source_webhook(
     (``database.intake_session``), so an OpenCTI catch-up never holds the web
     pool, and a verified delivery is never throttled: the per-source limit
     applies to an unsigned one only.
+
+    #4354: a burst is bounded per process before anything is read
+    (``ctem_signal_source_admission``): past the bound a delivery waits for a
+    slot without reading its body or taking a connection, never refused
+    (OpenCTI never retries a webhook) and never a pool timeout, and the gate
+    facts of a source are read in one narrow query (never the whole ``state``).
     """
     source_uuid = safe_uuid(source_id)
     if not is_valid_uuid(integration_id) or source_uuid is None:
         return {"status": "ignored", "reason": "invalid integration or source id"}
-    body = await request.body()
-    from app.models.ctem_signal_source import CtemSignalSource
+    from app.services.ctem_signal_source_admission import ADMISSION
 
+    await ADMISSION.enter()
+    try:
+        return await _receive_signal_source_delivery(integration_id, source_uuid, source_id, request, response)
+    finally:
+        await ADMISSION.leave()
+
+
+async def _load_signal_source_facts(integration_id: str, source_uuid: _uuid_mod.UUID) -> "SourceFacts | None":
+    """The gate facts of one signal source in one narrow query (#4354), ``None`` when it is not found.
+
+    The third-party path's organization ids are read out of ``state`` by PostgreSQL: the
+    rest of the provisioning state is never decoded on the request path.
+    """
+    from app.models.ctem_signal_source import CtemSignalSource
+    from app.services.ctem_signal_source_admission import SourceFacts as Facts
+
+    # One path read (``#>``): PostgreSQL returns the organizations alone, never the whole state.
+    organizations = CtemSignalSource.state[("paths", "third_party_event", "organizations")]
     async with async_session() as db:
-        integration = (
+        row = (
             await db.execute(
-                select(Integration)
-                .options(load_only(Integration.id, Integration.provider, Integration.extra_config_enc))
-                .where(Integration.id == integration_id)
+                select(
+                    Integration.id,
+                    Integration.provider,
+                    Integration.extra_config_enc,
+                    CtemSignalSource.enabled,
+                    organizations.label("organizations"),
+                )
+                .join(CtemSignalSource, CtemSignalSource.integration_id == Integration.id)
+                .where(Integration.id == integration_id, CtemSignalSource.id == source_uuid)
             )
-        ).scalar_one_or_none()
-        source = await db.get(CtemSignalSource, source_uuid)
-    if integration is None or source is None or str(source.integration_id) != str(integration.id):
+        ).first()
+    if row is None:
+        return None
+    return Facts(
+        integration_id=str(row.id),
+        provider=row.provider,
+        extra_config_enc=row.extra_config_enc,
+        enabled=bool(row.enabled),
+        organizations=row.organizations,
+    )
+
+
+async def _receive_signal_source_delivery(
+    integration_id: str,
+    source_uuid: _uuid_mod.UUID,
+    source_id: str,
+    request: Request,
+    response: Response,
+) -> dict:
+    """One admitted delivery of :func:`receive_signal_source_webhook`."""
+    facts = await _load_signal_source_facts(integration_id, source_uuid)
+    if facts is None:
         return {"status": "ignored", "reason": "signal source not found"}
+    body = await request.body()
     context = f"integration={integration_id} signal_source={source_id}"
 
     async def _throttle() -> None:
@@ -4867,20 +5020,20 @@ async def receive_signal_source_webhook(
             bucket=str(source_uuid),
         )
 
-    verified = _signed_with_webhook_secret(integration.extra_config_enc)
+    verified = _signed_with_webhook_secret(facts.extra_config_enc)
     if not verified:
         # Unsigned: no secret to check, so every delivery counts against the per-source limit.
         await _throttle()
     try:
-        _try_verify_webhook_signature(body, integration.extra_config_enc, request, context=context)
-        _verify_opencti_token_header(integration.extra_config_enc, request, context=context)
+        _try_verify_webhook_signature(body, facts.extra_config_enc, request, context=context)
+        _verify_opencti_token_header(facts.extra_config_enc, request, context=context)
     except HTTPException:
         # A delivery that fails verification still counts against the limit (review of #2592):
         # only a verified delivery is never throttled. A flood of bad tokens is answered 429.
         if verified:
             await _throttle()
         raise
-    if not source.enabled:
+    if not facts.enabled:
         return {"status": "ignored", "reason": "signal source is off"}
     is_duplicate, cached_response, dedup_key = await _claim_webhook_dedup_slot(
         request, body, scope=f"integrations:{integration_id}:signal-sources:{source_id}"
@@ -4893,7 +5046,7 @@ async def receive_signal_source_webhook(
         except ValueError:
             payload_raw = {"raw_body": body.decode("utf-8", errors="replace")}
         payload = payload_raw if isinstance(payload_raw, dict) else {"raw_body": str(payload_raw)}
-        provider = integration.provider
+        provider = facts.provider
         event_key = _extract_event_key(request, payload)
         if provider == "opencti":
             _normalize_opencti_payload(payload)
@@ -4901,16 +5054,20 @@ async def receive_signal_source_webhook(
             # source's third-party trigger resolved at provisioning; recorded as path 11 by the drain.
             from app.services.ctem_signal_inbox import TRACKED_KEY, tracked_named
 
-            named = tracked_named(source.state, payload)
+            named = tracked_named(facts.tracking_state(), payload)
             if named:
                 payload[TRACKED_KEY] = named
         elif provider == "openaev":
             event_key = _normalize_openaev_payload(payload) or event_key
-        # #2570: written to the durable inbox and answered at once. OpenCTI never retries a
-        # webhook, so a delivery is never answered 429/503 nor held while it is recorded; the
-        # autonomous tick records it off the request path (ctem_signal_inbox.drain), on the
-        # intake engine's own connections (#2584).
+        # #2570: written to the durable inbox and answered at once, never held while it is
+        # recorded; the autonomous tick records it off the request path (ctem_signal_inbox.drain),
+        # on the intake engine's own connections (#2584). A burst waits at the admission before
+        # the body is read, never refused (#4354).
         await ctem_signal_inbox.accept(provider, str(integration_id), event_key, payload, verified=verified)
+        # #4281: counted per minute and per source, the inbox's accepted rate and baseline (never raises).
+        from app.services.ctem_signal_inbox_metrics import note_accepted
+
+        await note_accepted(provider, str(integration_id), event_key)
         response.status_code = status.HTTP_202_ACCEPTED
     except Exception:
         await _release_webhook_dedup_slot(dedup_key)
@@ -4970,6 +5127,12 @@ async def receive_assignment_webhook(
                 .where(Integration.id == integration_id)
             )
         ).scalar_one_or_none()
+    if integ_pre and integ_pre.provider == "learnworlds":
+        # LearnWorlds: the school's pre-shared signature header gates the
+        # per-assignment URL too, refused (and counted) without one.
+        _verify_learnworlds_signature(
+            integ_pre.extra_config_enc, request, context=f"integration={integration_id} assignment={assignment_id}"
+        )
     if integ_pre and integ_pre.extra_config_enc:
         # HubSpot signs every delivery with the app client secret, so verify
         # for the configured provider regardless of payload shape (a non-list
@@ -5177,6 +5340,8 @@ async def receive_assignment_webhook(
                     event_key,
                     payload,
                     verified=_signed_with_webhook_secret(integration.extra_config_enc),
+                    # #4301: read for the scenario of a finished simulation.
+                    integration_id=str(integration_id),
                 )
 
             # ── 6. Resolve the specific assignment ────────────────────────────

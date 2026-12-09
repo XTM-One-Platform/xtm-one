@@ -1377,35 +1377,77 @@ def _shared(one: tuple[float, float, float, float], other: tuple[float, float, f
     return width * height / max(smaller, 1e-9)
 
 
-#: The coarse sizes of :func:`brand_marks_on` are first matched on the frame at half its working size: a size whose
-#: best score there stays this far under its bar is not matched again at full size (a mark there scores about its
-#: full-size score at half size, a frame with no mark stays far under). Only sizes at least
-#: :data:`MARK_HALF_MIN_WIDTH` pixels wide at half size are screened so; the refined sizes are always matched in full.
+#: Each size of :func:`brand_marks_on` is first matched on the frame at a quarter, then at half its working size: a size
+#: whose best score at one of them stays this far under its bar is not matched again at full size (a mark there scores
+#: about its full-size score at a smaller size, a frame with no mark stays far under). Only sizes at least
+#: :data:`MARK_HALF_MIN_WIDTH` pixels wide at that smaller size are screened by it.
 MARK_HALF_MARGIN = 0.15
 MARK_HALF_MIN_WIDTH = 16
+#: The smaller sizes of the frame each size is screened on, cheapest first (:func:`_screened_out`).
+MARK_SCREEN_FACTORS = (4, 2)
+
+
+#: The bytes of template spectra a :class:`MarkTemplates` keeps for one duplicate logo pass (issue #3451): the sizes
+#: every frame tries (the coarse ones, the small sizes never screened) are transformed once for the pass, not once a
+#: frame. Past it, a size is transformed again for each frame that needs it.
+MARK_TEMPLATE_BYTES = 192 << 20
+
+
+class MarkTemplates:
+    """The transformed templates of the brand marks for one duplicate logo pass (:func:`brand_marks_on`): a mark's
+    spectra at one size and FFT shape are the same on every frame of the pass, so they are computed once and kept,
+    up to :data:`MARK_TEMPLATE_BYTES`. Safe to share between the threads of the pass: two threads computing one entry
+    at once both get the same values."""
+
+    def __init__(self, budget: int | None = None) -> None:
+        import threading
+
+        self.budget = MARK_TEMPLATE_BYTES if budget is None else int(budget)
+        self.used = 0
+        self._kept: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, kind: str, mark: Any, size: tuple[int, int], shape: tuple[int, int], make: Any) -> Any:
+        """The entry of *mark* (kept alive beside it, so its ``id`` stays its own) at *size* and FFT *shape*, made by
+        *make* when not kept yet; kept while the budget holds it."""
+        key = (kind, id(mark), size, shape)
+        held = self._kept.get(key)
+        if held is not None:
+            return held[1]
+        value = make()
+        weight = sum(getattr(part, "nbytes", 0) for part in (value or ()))
+        with self._lock:
+            if key not in self._kept and self.used + weight <= self.budget:
+                self._kept[key] = (mark, value)
+                self.used += weight
+        return value
 
 
 class _FrameSpectra:
     """The normalised cross-correlations of :func:`_correlation` and :func:`_colour_correlation` over one frame, its own
-    spectra computed once per padded FFT shape and shared by every size a mark is tried at (issue #3451): a size costs
-    the template's transforms and three inverse ones, never the frame's again. Same values as those two functions."""
+    spectra computed once (one FFT shape for every size) and shared by every size a mark is tried at (issue #3451): a
+    size costs three inverse transforms, the mark's own transforms taken from *templates* when a pass keeps them
+    (:class:`MarkTemplates`). Same values as those two functions."""
 
-    def __init__(self, pixels: Any) -> None:
+    def __init__(self, pixels: Any, templates: MarkTemplates | None = None) -> None:
         import numpy as np
 
         self.pixels = pixels
         self.grey = pixels @ np.array([0.299, 0.587, 0.114])
         self.height, self.width = self.grey.shape
         self._spectra: dict[tuple[str, tuple[int, int]], list[Any]] = {}
+        self.templates = templates if templates is not None else MarkTemplates(0)
 
     def _shape(self, h: int, w: int) -> tuple[int, int]:
+        """The FFT shape of every size: the frame's own, brought to a fast length. Only the places where the mark
+        fits whole are kept (``valid``), and a circular correlation at least as long as the frame wraps nothing into
+        those: no padding by the mark's size is needed, so one shape serves every size and the frame's spectra are
+        computed once (issue #3451, about twice fewer FFT points on the large sizes)."""
         from scipy import fft
 
-        # Rounded up to 32 first: the sizes of one pass share a few shapes, so the frame's spectra are reused.
-        return (
-            fft.next_fast_len(-(-(self.height + h - 1) // 32) * 32, True),
-            fft.next_fast_len(-(-(self.width + w - 1) // 32) * 32, True),
-        )
+        if h > self.height or w > self.width:
+            raise ValueError(f"a {w}x{h} mark does not fit a {self.width}x{self.height} frame")
+        return fft.next_fast_len(self.height, True), fft.next_fast_len(self.width, True)
 
     def _frame(self, kind: str, shape: tuple[int, int]) -> list[Any]:
         from scipy import fft
@@ -1425,21 +1467,28 @@ class _FrameSpectra:
         import numpy as np
         from scipy import fft
 
-        template = _grey_over_neutral(mark, size)
-        h, w = template.shape
-        centred = template - template.mean()
-        spread = float(np.sqrt((centred * centred).sum()))
-        if spread < 1e-6:
-            return None
+        w, h = size
         shape = self._shape(h, w)
+
+        def make() -> tuple[Any, ...] | None:
+            template = _grey_over_neutral(mark, size)
+            centred = template - template.mean()
+            spread = np.sqrt((centred * centred).sum())
+            if float(spread) < 1e-6:
+                return None
+            return fft.rfft2(np.ones_like(template), shape), fft.rfft2(centred[::-1, ::-1], shape), spread
+
+        made = self.templates.get("shape", mark, size, shape, make)
+        if made is None:
+            return None
+        ones, flipped, spread = made
         image, squares = self._frame("grey", shape)
-        ones = fft.rfft2(np.ones_like(template), shape)
         valid = (slice(h - 1, self.height), slice(w - 1, self.width))
         sums = fft.irfft2(image * ones, shape)[valid]
         squared = fft.irfft2(squares * ones, shape)[valid]
-        products = fft.irfft2(image * fft.rfft2(centred[::-1, ::-1], shape), shape)[valid]
+        products = fft.irfft2(image * flipped, shape)[valid]
         variance = np.maximum(squared - sums * sums / (h * w), 1e-6)
-        return products / (np.sqrt(variance) * spread)
+        return products / (np.sqrt(variance) * float(spread))
 
     def colour(self, mark: Any, size: tuple[int, int]) -> Any:
         """:func:`_colour_correlation` of the frame and *mark* at *size*."""
@@ -1447,21 +1496,30 @@ class _FrameSpectra:
         from PIL import Image
         from scipy import fft
 
-        rgba = np.asarray(mark.convert("RGBA").resize(size, Image.Resampling.LANCZOS), dtype=np.float64)
-        mask = (rgba[..., 3] > 127).astype(np.float64)
-        opaque = float(mask.sum())
-        if opaque < FIND_MIN_PIXELS:
-            return None
-        count = 3 * opaque
-        centred = (rgba[..., :3] - (rgba[..., :3] * mask[..., None]).sum() / count) * mask[..., None]
-        spread = float(np.sqrt((centred * centred).sum()))
-        if spread < 1e-6:
-            return None
-        h, w = mask.shape
+        w, h = size
         shape = self._shape(h, w)
+
+        def make() -> tuple[Any, ...] | None:
+            rgba = np.asarray(mark.convert("RGBA").resize(size, Image.Resampling.LANCZOS), dtype=np.float64)
+            mask = (rgba[..., 3] > 127).astype(np.float64)
+            opaque = float(mask.sum())
+            if opaque < FIND_MIN_PIXELS:
+                return None
+            count = 3 * opaque
+            centred = (rgba[..., :3] - (rgba[..., :3] * mask[..., None]).sum() / count) * mask[..., None]
+            spread = np.sqrt((centred * centred).sum())
+            if float(spread) < 1e-6:
+                return None
+            colours = [fft.rfft2(centred[::-1, ::-1, c], shape) for c in range(3)]
+            return fft.rfft2(mask[::-1, ::-1], shape), *colours, spread, np.float64(count)
+
+        made = self.templates.get("colour", mark, size, shape, make)
+        if made is None:
+            return None
+        flipped, red, green, blue, spread, count = made
+        spread, count = float(spread), float(count)
         sums_of, squares_of, *channels = self._frame("colour", shape)
-        flipped = fft.rfft2(mask[::-1, ::-1], shape)
-        product = sum(channels[c] * fft.rfft2(centred[::-1, ::-1, c], shape) for c in range(3))
+        product = channels[0] * red + channels[1] * green + channels[2] * blue
         valid = (slice(h - 1, self.height), slice(w - 1, self.width))
         sums = fft.irfft2(sums_of * flipped, shape)[valid]
         squares = fft.irfft2(squares_of * flipped, shape)[valid]
@@ -1473,7 +1531,9 @@ class _FrameSpectra:
         return self.shape(mark, size) if flat else self.colour(mark, size)
 
 
-def brand_marks_on(frame: Any, marks: dict[str, Any]) -> list[tuple[str, tuple[float, float, float, float], float]]:
+def brand_marks_on(
+    frame: Any, marks: dict[str, Any], *, templates: MarkTemplates | None = None
+) -> list[tuple[str, tuple[float, float, float, float], float]]:
     """Every place of *frame* (a drawn frame, RGB) showing one of the template's brand *marks* (``role -> RGBA``):
     ``(role, 0-1 box, score)``, best first, one per place (``duplicate_logo``).
 
@@ -1484,8 +1544,10 @@ def brand_marks_on(frame: Any, marks: dict[str, Any]) -> list[tuple[str, tuple[f
     (:data:`MARK_REFINE_STEPS`), so a logo between two coarse sizes is matched too. The corner watermark,
     drawn smaller than :data:`MARK_MIN_SHARE`, is :func:`watermark_on`'s.
 
-    The frame's spectra are shared by every size (:class:`_FrameSpectra`), and a coarse size is first screened on the
-    frame at half size (:data:`MARK_HALF_MARGIN`): issue #3451, a sample in about a second instead of about ten.
+    The frame's spectra are shared by every size (:class:`_FrameSpectra`, one FFT shape for all of them), and every
+    size, coarse or refined, is first screened on the frame at a quarter then at half size (:data:`MARK_HALF_MARGIN`,
+    :data:`MARK_SCREEN_FACTORS`): issue #3451, a sample in a few tenths of a second instead of about ten. A pass reading
+    many frames passes one *templates* (:class:`MarkTemplates`): each mark is transformed at each size once for it.
     """
     import numpy as np
     from PIL import Image
@@ -1495,9 +1557,11 @@ def brand_marks_on(frame: Any, marks: dict[str, Any]) -> list[tuple[str, tuple[f
     if scale < 1.0:
         sample = sample.resize((max(1, round(sample.width * scale)), max(1, round(sample.height * scale))), Image.Resampling.BOX)
     pixels = np.asarray(sample, dtype=np.float64)
-    spectra = _FrameSpectra(pixels)
-    half_picture = sample.resize((max(1, sample.width // 2), max(1, sample.height // 2)), Image.Resampling.BOX)
-    half = _FrameSpectra(np.asarray(half_picture, dtype=np.float64))
+    spectra = _FrameSpectra(pixels, templates)
+    smaller: list[tuple[int, _FrameSpectra]] = []
+    for factor in MARK_SCREEN_FACTORS:
+        picture = sample.resize((max(1, sample.width // factor), max(1, sample.height // factor)), Image.Resampling.BOX)
+        smaller.append((factor, _FrameSpectra(np.asarray(picture, dtype=np.float64), templates)))
     width = spectra.width
     found: list[tuple[str, tuple[float, float, float, float], float]] = []
     for role, mark in marks.items():
@@ -1507,14 +1571,14 @@ def brand_marks_on(frame: Any, marks: dict[str, Any]) -> list[tuple[str, tuple[f
         bar = MARK_MIN_SHAPE_MATCH if flat else MIN_MATCH
         best: tuple[float, float] | None = None
         for share in np.geomspace(MARK_MIN_SHARE, MARK_MAX_SHARE, MARK_SCALES):
-            top = _screened_out(mark, share * width, half, flat, bar)
+            top = _screened_out(mark, share * width, smaller, flat, bar)
             if top is None:
                 top = _mark_places(role, mark, share * width, spectra, found, flat=flat)
             if top is not None and (best is None or top > best[0]):
                 best = (top, share * width)
         if best is not None and best[0] >= MARK_REFINE_FROM:
             for factor in np.linspace(1 - MARK_REFINE_SPREAD, 1 + MARK_REFINE_SPREAD, MARK_REFINE_STEPS):
-                if factor != 1.0:
+                if factor != 1.0 and _screened_out(mark, best[1] * factor, smaller, flat, bar) is None:
                     _mark_places(role, mark, best[1] * factor, spectra, found, flat=flat)
     found.sort(key=lambda item: -item[2])
     kept: list[tuple[str, tuple[float, float, float, float], float]] = []
@@ -1524,21 +1588,27 @@ def brand_marks_on(frame: Any, marks: dict[str, Any]) -> list[tuple[str, tuple[f
     return kept
 
 
-def _screened_out(mark: Any, logo_width: float, half: _FrameSpectra, flat: bool, bar: float) -> float | None:
-    """The best score of *mark* at *logo_width* (pixels of the full working frame) on the frame at half size (*half*)
-    when it stays :data:`MARK_HALF_MARGIN` under *bar* there: that size is not matched at full size. ``None`` when
-    the size must be matched at full size (it reaches the margin, or is too small to screen)."""
+def _screened_out(
+    mark: Any, logo_width: float, smaller: list[tuple[int, _FrameSpectra]], flat: bool, bar: float
+) -> float | None:
+    """The best score of *mark* at *logo_width* (pixels of the full working frame) on the first of the *smaller*
+    frames (``(factor, spectra)``, :data:`MARK_SCREEN_FACTORS`) where it stays :data:`MARK_HALF_MARGIN` under *bar*:
+    that size is not matched at full size. ``None`` when the size must be matched at full size (it reaches the margin
+    on every smaller frame, or is too small to screen there)."""
     import numpy as np
 
-    w = round(logo_width / 2)
-    h = round(w * mark.height / max(mark.width, 1))
-    if w < MARK_HALF_MIN_WIDTH or h < 8 or w >= half.width or h >= half.height:
-        return None
-    scores = half.scores(mark, (w, h), flat)
-    if scores is None:
-        return None
-    top = float(np.nanmax(scores)) if scores.size else -1.0
-    return top if math.isfinite(top) and top < bar - MARK_HALF_MARGIN else None
+    for factor, frame in smaller:
+        w = round(logo_width / factor)
+        h = round(w * mark.height / max(mark.width, 1))
+        if w < MARK_HALF_MIN_WIDTH or h < 8 or w >= frame.width or h >= frame.height:
+            continue
+        scores = frame.scores(mark, (w, h), flat)
+        if scores is None:
+            continue
+        top = float(np.nanmax(scores)) if scores.size else -1.0
+        if math.isfinite(top) and top < bar - MARK_HALF_MARGIN:
+            return top
+    return None
 
 
 def _mark_places(

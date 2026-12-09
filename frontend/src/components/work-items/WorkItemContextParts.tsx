@@ -19,10 +19,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * placeholder), the pickup state, why the reader sees it and where it came
  * from. The rows of Operations > Work Items and the detail dialog share them.
  */
-import { workItemPath } from "@/lib/task-routes";
+import { workItemPath, workItemsPath } from "@/lib/task-routes";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ElementType, MouseEvent, ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   Ban,
@@ -326,6 +326,9 @@ const PULL_REQUEST_STATE_TIPS = {
  */
 export function WorkItemBlockers({ blockers, nowrap = false }: { blockers: WorkItemBlockerRef[]; nowrap?: boolean }) {
   const { t_i18n } = useFormatter();
+  const { pathname, search } = useLocation();
+  // On Tasks, the list's filters travel with the link: Back on the blocker's page returns to them (#2471).
+  const listFilters = pathname.startsWith(workItemsPath()) ? search : undefined;
   return (
     <span
       className={cn("inline-flex min-w-0 max-w-full items-center gap-x-2", nowrap ? "flex-nowrap overflow-hidden" : "flex-wrap")}
@@ -335,7 +338,7 @@ export function WorkItemBlockers({ blockers, nowrap = false }: { blockers: WorkI
         blocker.accessible && blocker.id ? (
           <Link
             key={blocker.id}
-            to={workItemPath(blocker.id)}
+            to={workItemPath(blocker.id, listFilters)}
             onClick={stop}
             className="inline-flex min-w-0 max-w-full items-center gap-1 text-accent hover:underline"
           >

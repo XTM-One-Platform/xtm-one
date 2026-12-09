@@ -255,6 +255,8 @@ async def test_a_launch_marks_its_evaluation_and_runs_agents_and_flows(monkeypat
     assert sorted(launch.run_ids) == sorted(r.id for r in runs)
     assert [(e.adapter, e.payload["evaluation_id"]) for e in executions] == [("evaluation", str(evaluation.id))]
     assert {r.owner_execution_id for r in runs} == {executions[0].id}
+    # One launch, its agent's run and its flow's alike.
+    assert len({r.launch_id for r in runs}) == 1 and runs[0].launch_id is not None
 
 
 @pytest.mark.integration

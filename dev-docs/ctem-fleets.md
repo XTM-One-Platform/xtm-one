@@ -59,7 +59,20 @@ its `-dev.<sha>`): `get_platform_overview` returns it per module under
 `last_heartbeat_at`), and each of the three version tools names it beside the
 module's live answer, labelled a fallback; when the two differ the answer
 names both and infers no upgrade or downgrade (`core/module_versions.py`,
-#888).
+#888). The registered version is the last heartbeat's: when the processes of
+one module run two builds (a rollout, a worker role on another image), each
+heartbeat also lands in `PlatformRegistration.live_versions` (keyed by the
+optional `instance_id` the heartbeat sends, else by the version, pruned past
+`LIVE_VERSION_WINDOW`, 10 minutes), `registered_modules` adds `versions_live`
+(version, commit, instance, `last_seen_at`) and `mixed`, the version tools say
+"Mixed builds" with both, and a heartbeat whose version another process
+already reports live is a flip: it raises no `integration.version.changed`
+and stamps no restart (#4164). Without `instance_id`, a version not seen inside
+the window is an upgrade: the older version-keyed builds are marked
+`superseded_at` and leave `versions_live`, so a single-process upgrade is not
+mixed; a superseded build heartbeated again is live again (mixed). Known limit
+without `instance_id`: a rollback to a build seen inside the window reads as a
+flip and as mixed until the newer build ages out; `instance_id` removes it.
 The OpenCTI integration exposes notifier and trigger management
 (`manage_opencti_trigger`, `manage_opencti_notifier`) that S2 builds on; per
 the program brief, the OpenCTI integration event is a create / update / delete
@@ -166,10 +179,16 @@ Common rules:
   owns every case on every trigger path (section 14). Its "Case opened or
   reopened" automation (platform_event, scope all, seeded off) hears
   `ctem_case.opened`, `ctem_case.reopened`, `ctem_case.sla_breached`,
-  `ctem_case.validation_finished`, `ctem_case.retest_requested` and
-  `ctem_case.stalled`. A case never waits on nobody: the hourly case sweep
-  raises `ctem_case.stalled` on an open case with no open needs_human `ctem:`
-  item of the case, no armed `ctem-loop-reminder:` timer and no case event for
+  `ctem_case.validation_finished`, `ctem_case.retest_requested`,
+  `ctem_case.stalled`, `ctem_case.retargeted` (#3882: an upgrade case moved
+  to a higher fixed version flagged open decisions filed for the old one; the
+  run cancels each and files it again for the new version),
+  `ctem_case.deadline_at_risk` and `ctem_case.rescope_requested` (#4353: a
+  person or a supervising run asked the loop to run again on one open case with
+  `update_ctem_case` `request_loop` and a reason, e.g. an approved re-scope). A case never waits
+  on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
+  with no open needs_human `ctem:` item of the case (a decision flagged stale
+  by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
   `CTEM_CASE_STALL_HOURS` (default 6), once per stall window, and the owning
   fleet re-runs its loop; every loop run ends on an ask to a named person with a
   deadline, an armed reminder, or a terminal state. A deferred or not-validated
@@ -201,7 +220,12 @@ Common rules:
   case automation answered (no run of the case since it, no open case item)
   is made again after 15 minutes (`REASK_AFTER_SECONDS`) under a new event
   id, 3 asks in all (`MAX_ASKS`), so a delivery lost to an exhausted pool
-  never leaves a case unowned (#2101). A run the delivery queue dropped
+  never leaves a case unowned (#2101). A reopen (a `state` case event from a
+  closed into an open state, a person's or agent's `update_case` included,
+  which raises `ctem_case.reopened`) starts a fresh ask budget: only the asks
+  and the case runs since the last reopen count, and until the reopened
+  case's loop files a `ctem:` decision the automatic sweeps treat it as
+  gated and propose its close instead of closing it. A run the delivery queue dropped
   before it started (`skipped` with the "Delivery dropped by the assignment
   queue:" error: trimmed `queue full` or evicted `drop_oldest`) answers no
   ask, for any case its batch carried (#2693). A pass asks no more cases of
@@ -2513,7 +2537,16 @@ the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a
 draft gone with no live case clears both ids, names the loss in
 `missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
-item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. A draft deleted or
+validated in OpenCTI closes the cards that ask about it (#4382,
+`_DRAFT_CARDS_CHECK`): every run lists the open `approval:draft:` cards, reads
+each draft, and for a draft that answers not found closes its approval card and
+every other open `opencti:pir-desk:` item naming its id (a marking card, a
+follow-up; never a `lost:` card), `done` with `DRAFT_VALIDATED_RESULT` when the
+case is live, else `cancelled` with `DRAFT_GONE_RESULT`. An error or a timeout
+is not a not found. Because the check reads every open card, the orphans left
+before the fix are closed by the first run after the upgrade, with no
+migration. Both prefixes sit under
 `APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).
@@ -2559,6 +2592,54 @@ gets a drafted rule; the others get a remediation naming the log source or
 the collector. The findings data model and the logging validation are read
 when the connected OpenAEV exposes them and never required. A gap closes on
 a re-test result only, never on a remediation marked done.
+
+Execution failures (#3987): a pair whose payload never ran is `not_executed`
+and stays out of the coverage (#2380), but an inject whose execution ended
+in `ERROR` or `TIMEOUT` is also a fault to fix. The Coverage Gap Analyst
+lists it in `execution_failures` (inject, injector id or inject contract
+id, status, execution trace message), with or without expectations, so a
+recon-only simulation reports it too. **Simulation finished** raises at
+most one `needs_human` item per injector, keyed
+`openaev:detection-desk:execution-failure:` followed by the injector id
+(`EXECUTION_FAILURE_PREFIX`, deduped on the key: a recurring failure adds a
+note to the same item), owned by the orchestrator; its payload names the
+simulation and, when the simulation validates a CTEM case, the case
+(`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
+hears that prefix and records the decision; it files no re-test. Coverage
+rates are unchanged.
+
+One fault, one decision (#4334): the CTEM loop and the desk both hear the
+same `simulation_finished`, so one injector fault used to raise two unlinked
+cards, the case's re-run gate `ctem:validation:<case id>` and the desk's
+execution-failure item, and a re-run approved before the fix timed out again.
+The loop now records a result whose injects ended `ERROR` or `TIMEOUT` as
+not executed (`result pending`, `conclusive false`, `CTEM_EXECUTION_FAILURE_RULE`),
+and the platform links the two items where they are written
+(`services/ctem_execution_failure_link.py`, called from `create_work_item`),
+whichever comes first: a re-run gate filed while an execution-failure item of
+the case is open (`payload.case_id` or `ctem_case_id`) is filed blocked on it
+with no card (`blocked_reason` opening with `PARKED_REASON_LEAD`); an
+execution-failure item filed while the gate waits for a person parks that
+gate the same way. Each payload names the other (`execution_failure_item_ids`
+on the gate, `ctem_validation_gate_id` on the fault). The fault's options are
+`fixed` and `accept` (`EXECUTION_FAILURE_FIXED`, `EXECUTION_FAILURE_ACCEPT`):
+either answer gives the gate its card back (`release_on_answer`, in
+`answer_work_item`), and `accept` adds the injector to the gate's
+`excluded_injectors`, which the loop's **Gate answered** run leaves out of the
+re-run's `inject_ids`. A fault finished another way (done or cancelled
+unanswered) gives the card back through the dependency sweep
+(`restore_parked`). The stall sweep and `open_gate_item_keys` count a parked
+gate as a decision the case waits on, like a grouped one. Tests:
+`tests/test_ctem_execution_failure_link.py`.
+
+The weekly report checks each open gap against its live work items (#3764):
+the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`
+`work_items: [list_work_items, get_work_item]`, `REPORTER_WORK_ITEM_READS`),
+never a create, update, claim or complete, and its report lists apart the
+gaps with a live remediation item (`open_gaps`), the gaps whose item is
+cancelled or done without a passing re-test (`gaps_item_not_live`) and the
+gaps with no item (`gaps_without_item`). An existing tenant receives the
+scope at the next seed sync (`seed._sync_agent_fields`).
 
 Tests: `tests/test_openaev_detection_desk_fleet.py`.
 

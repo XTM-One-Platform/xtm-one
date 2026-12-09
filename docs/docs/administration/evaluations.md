@@ -57,7 +57,15 @@ A dataset saves a new version each time its entries, files, JSON schema or label
 - `HuggingFace` imports a dataset from the HuggingFace Hub: enter its id, choose the split and the rows, then map its columns to the prompt, the expected answer and the judge instructions. A dataset identical to one you already have opens that one instead.
 - From GitHub, administrators click **GitHub** on the Datasets page, name a public repository (and a branch, tag or commit), check its folders and license, and hand it to the assistant; they can also ask the General Assistant directly (its `dataset-import-from-github` skill). It reads the repository, explains what the data holds, how it maps onto a dataset and its license, writes a conversion script run in the code sandbox, previews the dataset until the import accepts it, and imports it once you agree. The dataset records the repository, commit, files and script it came from, and its description says how it departs from the published data. It needs the code interpreter.
 - `Import ZIP` and `Export as ZIP` move a dataset, files included, between platforms. A ZIP can reach 500 MB, and a file attached to an entry 40 MB. Behind a reverse proxy, its body-size limit must allow them ([Exposing the platform](../deployment/installation.md#exposing-the-platform)).
-- `Read-only` locks a dataset's entries, settings and output family, and prevents deleting it, until you turn it off. Its sharing, set through the API, is not locked.
+- `Read-only` locks a dataset's entries, settings and output family, and prevents deleting it, until you turn it off. Its sharing and its owner are not locked.
+
+### Share and transfer
+
+Evaluations, datasets and training jobs each have **Share** and **Transfer** buttons on their page.
+
+- `Share` adds the people and groups you pick, each with `Can view` or `Can edit`, or makes it company-managed: it then appears in every administrator's lists. Evaluations stay open to administrators only: sharing decides whose lists show it, and any administrator can still open and edit it from its link.
+- `Transfer` gives it to another active administrator; `Keep edit access` keeps you on its sharing. An evaluation runs as its owner, so the new owner must see every agent and flow it evaluates. Built-in datasets and the datasets Platform Health builds cannot be transferred.
+- The Training page lists your own jobs, those shared with you and the company-managed ones. The jobs that existed before sharing was added are company-managed.
 
 ## Create an evaluation
 
@@ -114,7 +122,9 @@ An agent rarely answers in exactly the shape the evaluation scores: it may wrap 
 
 - **Source**: the agent's answer, or the output or input of the agent's last successful call to a named tool.
 - **Operations**, run in order, each on the previous one's result: find the JSON in a text, read a text as JSON, take the value at a path, list an object's keys or values, and others.
-- **Output kind**: what the last operation must produce: a label set for `Classification`, an object or an array for `JSON`.
+- **Output kind**: what the last operation must produce: a label set for `Classification`, an object or an array for `JSON`, an object for `STIX bundle`.
+
+On a STIX bundle evaluation, an extractor that finds the bundle in a fenced or wrapped answer lets its entities and relationships be scored. `Readable Bundle` and `Valid STIX 2.1` still read the answer as written, so a wrapped bundle keeps their penalty: add `Readable Bundle` to the `Overall Score Composition` to count it in the overall score.
 
 The preview runs the extractor on a stored result or a pasted sample, so you can check it before saving. An agent with no extractor is scored on its raw answer. On a run's page, an entry shows the extracted answer next to the raw one, or why the extraction failed.
 
@@ -139,10 +149,13 @@ Add a bare model with the `Bare model` kind. A bare model receives each entry's 
 
 - `System prompt`: optional. Left empty, the model receives the entry alone, as in a chat window.
 - `Temperature`: optional, from 0 to 2. Left empty, the vendors' default, 1.
+- `JSON output`: off by default. On, the platform asks the provider for a JSON object, through the provider's JSON mode where it has one (OpenAI and OpenAI-compatible endpoints, LM Studio, Gemini; Anthropic and Bedrock have none), and scores the JSON in the answer without a code fence or text around it, as for an agent whose output format is JSON. Turn it on for a `STIX Bundle` or `Structured JSON` evaluation: off, a bundle wrapped in a ```` ```json ```` fence is scored as written, and scores 0 for its wrapping. It does not fix the content: a bundle with a wrong type or broken JSON still scores what it is worth. OpenAI's JSON mode needs the word JSON somewhere in the request: if the entries do not say it, say it in the system prompt, or the provider refuses each entry.
 
-Both are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
+These settings are fixed once the bare model is added: to try another setup, add another bare model. Its runs are labeled `Bare model`. An evaluation with a bare model cannot be exported, and a placebo comparison or callback mode applies to agents only.
 
 The model is reached through the providers the platform uses, not through a vendor's chat application, which adds its own instructions and tools: a bare model measures the model, not the application.
+
+A bare model and `LLM Only` ask for each answer with the model's maximum output, as `Full Loop with Tools` does. Some providers refuse a request when the prompt and that maximum together exceed the model's context window: the entry then fails with the provider's message. Lower that model's maximum output on its provider configuration (the `max_output_tokens` field of the provider settings API) and run again.
 
 #### Imported answers
 
@@ -159,7 +172,7 @@ In both modes, a run measures the model it names: every model call of the evalua
 
 ### Prediction reuse
 
-With `Prediction Reuse` on, the default, a run copies a stored answer instead of running the agent again when nothing that shapes the answer changed: the agent, model, execution mode, persona, prompt and setting versions, the entry and its files, and the knowledge bases. Only successful answers are copied, and scores are always recomputed. A copied entry is marked `Reused`: its performance metrics are its source run's.
+With `Prediction Reuse` on, the default, a run copies a stored answer instead of running the agent again when nothing that shapes the answer changed: the agent, model, execution mode, persona, prompt and setting versions, the entry and its files, and the knowledge bases. Only successful answers are copied, and scores are always recomputed. An answer produced in a degraded state is scored in its own run but never copied, so a later run asks the agent again: an MCP server could not be reached, a `Prepare tool` or `Finalize tool` failed, the run budget cut the answer short or stopped the agent's work before it answered, the model did not answer in time, or the answer ended on a tool call held for approval. A copied entry is marked `Reused`: its performance metrics are its source run's.
 
 ### Prompt guards
 
@@ -192,9 +205,11 @@ The evaluation's `Overview` ranks its agents and models on each score: the `Lead
 
 ### Activity
 
-`Activity` lists the runs in groups, newest first, with each run's scores, versions and status. Select runs to re-run, re-score, compare or delete them.
+`Activity` lists the runs grouped by the launch that started them (a click on `Run`, a schedule, a placebo comparison, a re-run, an import), newest first, with each run's scores, versions and status. Runs recorded before launches were tracked are grouped by the minute they started and their reason. Select runs to re-run, re-score, compare or delete them.
 
-`Columns` picks the scores shown: the three overall scores and every quality metric of the evaluation's family. A `STIX Bundle` evaluation shows `Bundle F1`, `Entity F1` and `Relationship F1` until you pick, with `Judge Quality` when its judge is on and `Overall Performance`; another family shows the three overall scores. A metric shows the run's own figure over the entries its scores count, before the consistency penalty `Overall Quality` applies. `Bundle F1` counts the objects and the relationships together, as the comparison does. The pick is kept on the evaluation, the same for everyone who opens it; only the people who can edit the evaluation change it, and changing its family brings back the family's columns.
+`Columns` picks the columns shown: the three overall scores, `Cost` and every quality metric of the evaluation's family. A `STIX Bundle` evaluation shows `Bundle F1`, `Entity F1` and `Relationship F1` until you pick, with `Judge Quality` when its judge is on and `Overall Performance`; another family shows the three overall scores. A metric shows the run's own figure over the entries its scores count, before the consistency penalty `Overall Quality` applies. `Bundle F1` counts the objects and the relationships together, as the comparison does. The pick is kept on the evaluation, the same for everyone who opens it; only the people who can edit the evaluation change it, and changing its family brings back the family's columns.
+
+`Cost` is hidden until you pick it. It shows each run's total estimated cost, in US dollars: the agent's LLM calls, added up over the entries the run's scores count, without the judge. A reused answer is priced from the execution it reuses, so the figure is what the run's answers cost to produce, not necessarily what that launch spent; it has no cost where that execution's usage cannot be counted. A total marked `partial` adds up only some of those entries, and `N/A` means none has a recorded cost, for instance because its model has no price. Where the deployment hides cost data (`OBSERVABILITY_COST_DATA_ENABLED=false`), every cost on the evaluation pages reads `--$`: this column, a run's and an entry's `Estimated LLM Cost`, the comparison with its `Leaderboard`, `Results` and run review, and their CSV exports. `Leaderboard` then offers no cost ranking and `Results` charts quality against time only. Costs are still recorded, and an exported evaluation package carries them.
 
 ### A run
 
@@ -211,7 +226,7 @@ Some entries are measured but left out of the scores, and the run says how many 
 
 - **Execution anomalies**: an entry that failed with a transient provider error (an overload, a rate limit, a server error) or that the platform could not run. They say nothing about the agent: re-run them.
   - An agent with `Skip LLM` whose `Prepare tool` or `Finalize tool` refused or returned an error (no input, no licence, an integration without a base URL) is one the platform could not run. The entry shows the tool's message; fix the configuration and run again. Its answer is never reused.
-  - An answer of a bare model or of `LLM Only` cut at its first output budget is asked again with all the room the model has. Still cut there, it is not one the platform could not run: the model answered, too long for its own limit, so the entry fails and counts as 0.
+  - An answer of a bare model or of `LLM Only` is asked for once, with all the output room the model has. Cut there, it is not one the platform could not run: the model answered, too long for its own limit, so the entry fails and counts as 0.
   - An entry whose answer still came although some of the model calls made for it were refused (a tool that went on without them: the provider rejected the key or its spending limit is spent, or a quota or licence stopped them) is one the platform could not run properly: the answer measures the refusal, not the model. It is still judged and scored, for information only: the entry is marked `For information only`, its judge score shown in parentheses, and the comparisons draw it faded on a dashed line, in no figure. Fix the key or the budget and run it again.
 - **Judge failures**: a verdict the judge could not deliver, or cut at its output budget. The entry keeps its other metrics.
 - An entry with no value for a counted metric is left out of that metric, and the run lists the reasons.
@@ -294,17 +309,33 @@ Kubernetes node running a headless runner.
 
 ### Prepare the GPU machine
 
-1. Install Docker, the NVIDIA driver and the NVIDIA container toolkit.
+1. Install Docker, the NVIDIA driver (580 branch or later: the trainer runs on
+   CUDA 13) and the NVIDIA container toolkit.
 2. Enroll a headless runner on it and turn on its **Fine-tuning** capability.
 3. Open **Training > Trainer on runners** and click **Install**. The runner
    pulls the trainer image, checks its version, tests the GPUs, and keeps the
    previous version so you can **Roll back**. With **Update automatically
-   between jobs**, a new platform version updates the trainer when no job runs.
+   between jobs**, a platform upgrade that ships a new trainer updates it when
+   no job runs.
    A roll back turns that switch off for the runner, so the next update does not
    bring back the version you left; turn it on again once a fixed version ships.
 
 Models from gated Hugging Face repositories need `HF_TOKEN` in the runner's
 environment.
+
+If the machine also serves a model (vLLM on the same GPUs), a job cannot load
+next to it. Add to the runner's `config.json` the commands that stop the
+service before a job and start it again afterwards, each written as a list of
+arguments:
+
+```json
+"training_pause": {
+  "before": [["systemctl", "--user", "stop", "vllm"]],
+  "after": [["systemctl", "--user", "start", "vllm"]]
+}
+```
+
+The job page shows when the service was paused and resumed, and for how long.
 
 ### Train
 
@@ -313,8 +344,16 @@ environment.
       dataset teaches the model to answer with the bundle), or **DPO** to
       prefer the expected answer over the answers an evaluation run scored
       low;
-    - the base model (a Hugging Face id), LoRA or QLoRA (4-bit, less memory);
-    - the share of entries held out for the evaluation, and the runner.
+    - the base model (a Hugging Face id), LoRA or QLoRA (4-bit, less memory).
+      A model published quantized, such as an FP8 release, trains with LoRA
+      as it is;
+    - for a mixture-of-experts model, the expert weights to train, if any:
+      left empty, the experts stay frozen and only the other layers learn;
+    - **Run the model repository's code** when the model ships its tokenizer
+      as code (Qwen4 does); allow it only for a repository you trust;
+    - the share of entries held out for the evaluation, and the runner;
+    - **Evaluate the trained model after training**, and an evaluation of the
+      dataset, to score the trained model against its base (see below).
 2. Click **Start**. The job page shows live the loss (raw and smoothed), the
    evaluation loss, the learning rate, the gradient norm, the throughput, the
    remaining time, every GPU's use, memory, temperature and power, and the
@@ -322,9 +361,110 @@ environment.
 3. Compare two jobs on the loss chart, or **Duplicate** a job to try other
    settings on the same split.
 
-The adapter is written on the runner. Serve it with its base model (the job page
-gives the `vllm serve` line), add the model to an integration, and run an
-evaluation on the held-out entries.
+### Check what training changed
+
+With **Evaluate the trained model after training** on, the trainer answers every
+held-out entry twice once the training ends: with the trained adapter and
+without it. The evaluation you chose scores both sets with its own metrics and
+judge, as two runs named after the job (**· fine-tuned** and **· base**). The job
+page then shows both scores and a verdict:
+
+| Verdict | When |
+|---|---|
+| 🤩 Much better | the trained model scores 10 points or more above its base, on average |
+| 🙂 Better | 2 points or more above |
+| 😐 About the same | within 2 points |
+| 🙁 Worse | 2 points or more below |
+| 😵‍💫 Chaotic | a quarter of the entries or more gained 15 points or more while a quarter or more lost as much: the average hides it, read the runs |
+
+The answers come from the model as the trainer loads it, without tools or an
+agent. To evaluate it as your agents use it, serve the adapter with its base
+model (the job page gives the `vllm serve` line), add the model to an
+integration, and run an evaluation on the held-out entries.
+
+### Train a model to work as an agent
+
+A dataset of expected answers teaches a model the answer. To have an
+open-weight model do an agent's work, calling the agent's tools itself, train
+it on the runs the agent did well. Each training row is then a whole run: the
+agent's system prompt, the tools it was offered, every tool call, every tool
+result and the answer.
+
+1. Run an evaluation of the agent, with a model that does the work well, on
+   entries you keep for training. Never use the entries that will measure the
+   trained model.
+2. In **Evaluations > Training**, click **Dataset from traces**, then pick:
+    - **Evaluation runs to read**: the finished runs of an agent;
+    - **Minimum score** and **Scored on**: the judge's score, or one of the
+      quality metrics of the runs. A result under it is left out, and one run
+      is kept per prompt, the best scored;
+    - **Keep apart the entries of**: the evaluations that will measure the
+      trained model. None of their entries is written, nor the same prompt
+      held by another dataset.
+3. Read the preview: how many runs are kept, the tools they call, the longest
+   run, and each result with its score, its assistant turns and its tool
+   calls. A result left out says why; hover the reason to read what to do.
+4. Click **Create and train**: the dataset is created and a training job
+   opens on it. The job is marked **Agent trajectories** where an ordinary
+   job is **Single-turn**.
+
+The dataset is marked **For training** in **Evaluations > Datasets**. It is
+for training only: its entries copy those your evaluations already score, so
+evaluating it would score a model on what it was trained on. The evaluation
+dataset pickers leave it out, linking it is refused, and an evaluation that
+linked one earlier does not run until you unlink it. To measure the trained
+model, evaluate the datasets the runs come from.
+
+| Reason | What it means |
+|---|---|
+| Below the minimum score | the run did not do well enough to learn from |
+| Entry of an evaluation kept apart | the entry measures the trained model: it never trains it |
+| Tools not recorded | the run was made before runs kept their tool definitions: run the evaluation again |
+| No final answer | the run stopped before answering (a budget, a cancel) |
+| Another run answers this prompt better | one run is kept per prompt |
+| Too large | the run does not fit in a training row |
+
+What to know before training:
+
+- The base model must support tool calls: its chat template has to render the
+  tool definitions, the calls and their results, and keep the start of the
+  conversation as it was once the model has answered (some templates show the
+  system prompt only until the model's first answer). The trainer checks it
+  before loading the model, and the job fails at once, naming the row, when it
+  does not.
+- A run longer than **Max sequence length** is cut, and what follows is not
+  learned. The form gives the longest run in characters and the trainer's log
+  in tokens: a run of dozens of tool calls needs a long sequence, and the
+  memory that goes with it.
+- Only the agent's own turns are learned. What a tool does on its side, such
+  as asking a model of its own, is not.
+- **Evaluate the trained model after training** is not offered: that step asks
+  the model without its tools. Serve the adapter with its base model, with
+  tool calling turned on in the server, add the model to an integration, and
+  run the evaluation you kept apart with the agent on that model.
+### Plan the trainings on your GPUs
+
+**Training > Planning** shows every training job as a card on a board, by stage
+(Planned, Queued, Training, Scoring, Review, Delivered, Failed or cancelled) or
+by runner. When you create a job, give it a plan: an **objective**, a
+**priority**, a **planned start** (empty: as soon as its runner is free) and
+**Delivered when** (the held-out verdict the job must reach). Each card shows
+the model, the data, the runner and its GPUs, the progress, the verdict and the
+next action, so it says on its own what to do.
+
+Drag a card to act on it: from Planned to Queued starts the job, from Queued or
+Training to Failed stops it, from Review to Delivered delivers it with a note
+(where the adapter is served), and an ended job dragged to Planned runs again.
+By runner, drag a planned job to another runner to train it there.
+
+An agent can deliver the board for you. The platform raises
+`training_job.planned`, `training_job.due` (the planned start is reached),
+`training_job.status_changed`, `training_job.scored` and
+`training_job.delivered`; an administrator's assignment subscribed to them
+(scope **Every object**) wakes on each and works the board with the training
+tools (`get_training_job`, `next_training_job`, `start_training_job`,
+`deliver_training_job`...): start each job at its planned start, start the
+next job when a runner is freed, deliver the jobs that reach their verdict.
 
 ## Next step
 

@@ -630,6 +630,73 @@ _FULL_OUTPUT_PAYLOAD_FIELDS = (
 )
 
 
+#: Commands that leave an endpoint changed after the run (xtm-one #4108): a
+#: service, a scheduled task, an account added or enabled, a registry value.
+#: Small and conservative on purpose: a match without a cleanup command keeps
+#: the inject disabled, a miss changes nothing.
+_DESTRUCTIVE_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("sc create", re.compile(r"\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?create\b", re.IGNORECASE)),
+    ("schtasks /create", re.compile(r"\bschtasks(?:\.exe)?\b[^\n]*?\s/create\b", re.IGNORECASE)),
+    ("net user /add", re.compile(r"\bnet1?(?:\.exe)?\s+user\b[^\n]*?\s/add\b", re.IGNORECASE)),
+    ("net user /active:yes", re.compile(r"\bnet1?(?:\.exe)?\s+user\b[^\n]*?\s/active:yes\b", re.IGNORECASE)),
+    ("reg add", re.compile(r"\breg(?:\.exe)?\s+add\b", re.IGNORECASE)),
+    ("New-Service", re.compile(r"\bNew-Service\b", re.IGNORECASE)),
+    ("Set-LocalUser -Enabled", re.compile(r"\bSet-LocalUser\b[^\n]*?\s-Enabled\b", re.IGNORECASE)),
+    ("Enable-LocalUser", re.compile(r"\bEnable-LocalUser\b", re.IGNORECASE)),
+)
+
+
+def destructive_command_markers(command: str) -> list[str]:
+    """The destructive patterns *command* matches, in list order."""
+    text = command or ""
+    return [name for name, pattern in _DESTRUCTIVE_COMMAND_PATTERNS if pattern.search(text)]
+
+
+def destructive_without_cleanup(payload: Any) -> list[str]:
+    """The destructive patterns of a payload that carries no cleanup command.
+
+    Empty when the payload has a ``payload_cleanup_command``, runs no
+    destructive command, or is not a payload (a native contract).
+    """
+    if not isinstance(payload, dict):
+        return []
+    if str(payload.get("payload_cleanup_command") or "").strip():
+        return []
+    return destructive_command_markers(str(payload.get("command_content") or ""))
+
+
+async def read_contract_payload(
+    get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
+    contract_id: str,
+    contract: Any = None,
+    *,
+    full_record: bool = False,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The payload behind an injector contract, read for its command and cleanup.
+
+    *get_json(path, action)* answers ``(decoded JSON, error)``; *contract* is a
+    record already read (an inject row's embedded contract), else it is read;
+    *full_record* says it is the whole ``GET /api/injector_contracts/{id}``
+    answer, so a record without a payload is a native contract, never re-read.
+    Returns ``({}, None)`` for a native contract, ``(None, error)`` when it
+    cannot be read. A contract whose embedded payload lacks the command or
+    cleanup field is completed from ``GET /api/payloads/{id}``.
+    """
+    if not isinstance(contract, dict) or (not full_record and "injector_contract_payload" not in contract):
+        contract, err = await get_json(f"/api/injector_contracts/{contract_id}", "read injector contract payload")
+        if err or not isinstance(contract, dict):
+            return None, err or "no injector contract answered"
+    payload = contract.get("injector_contract_payload")
+    if not isinstance(payload, dict):
+        return {}, None
+    if not payload.get("payload_id") or ("command_content" in payload and "payload_cleanup_command" in payload):
+        return payload, None
+    full, err = await get_json(f"/api/payloads/{payload['payload_id']}", "read payload cleanup")
+    if err or not isinstance(full, dict):
+        return None, err or "no payload answered"
+    return full, None
+
+
 def _without_providing_filter(filter_group: dict | None) -> dict | None:
     """Drop producing-filter clauses; return None if no filters remain.
 
@@ -1591,7 +1658,7 @@ def _search_body(
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"page": page, "size": size}
     if filter_group:
-        body["filterGroup"] = filter_group
+        body["filterGroup"] = _normalize_filter_group(filter_group)
     if text_search:
         body["textSearch"] = text_search
     return body
@@ -1620,6 +1687,42 @@ FILTER_OPERATORS = [
 
 FILTER_MODES = ["and", "or"]
 
+#: Operators whose values are alternatives (``x = A`` or ``x = B``). OpenAEV's
+#: ``Filter.mode`` defaults to ``and`` (openaev-model ``Filters.java``), so a
+#: filter sent with several values and no mode of its own combines them with
+#: AND and matches nothing (``x = A AND x = B``), with a 200 and a total of 0.
+#: The OpenAEV UI always sends ``mode: "or"`` on such a filter (xtm-one #3566).
+#: The negative operators are left alone: their values are combined with AND.
+OR_BY_DEFAULT_OPERATORS = frozenset({"eq", "contains", "starts_with", "ends_with"})
+
+
+def _normalize_filter_group(filter_group: Any) -> Any:
+    """Give every multi-value positive filter the UI's ``mode: "or"``, in place.
+
+    A filter that already carries a ``mode`` keeps it; a single-value filter
+    and a negative operator are unchanged. Nested groups
+    (``filters[].filterGroup``) are normalised too. Idempotent; returns the
+    group it was given.
+    """
+    if not isinstance(filter_group, dict):
+        return filter_group
+    for f in filter_group.get("filters") or []:
+        if not isinstance(f, dict):
+            continue
+        nested = f.get("filterGroup")
+        if isinstance(nested, dict):
+            _normalize_filter_group(nested)
+        values = f.get("values")
+        operator = str(f.get("operator") or "eq").lower()
+        if (
+            f.get("mode") is None
+            and isinstance(values, list)
+            and len(values) > 1
+            and operator in OR_BY_DEFAULT_OPERATORS
+        ):
+            f["mode"] = "or"
+    return filter_group
+
 
 def _validate_filter_group(filter_group: Any) -> str:
     """Validate a caller-supplied ``FilterGroup``. Returns ``""`` when valid.
@@ -1627,6 +1730,8 @@ def _validate_filter_group(filter_group: Any) -> str:
     Guards against OpenAEV's silent operator/mode coercion: an unknown operator
     would otherwise degrade to ``eq`` and quietly change the meaning of the
     query. Nested groups (``filters[].filterGroup``) are validated recursively.
+    A valid group is normalised in place (``_normalize_filter_group``), so every
+    caller sends a multi-value filter's values as alternatives (xtm-one #3566).
     """
     if filter_group is None:
         return ""
@@ -1655,6 +1760,13 @@ def _validate_filter_group(filter_group: Any) -> str:
                 f"the query would return the wrong rows with a 200. Use one of: "
                 f"{', '.join(FILTER_OPERATORS)}."
             )
+        filter_mode = f.get("mode")
+        if filter_mode is not None and str(filter_mode).lower() not in FILTER_MODES:
+            return (
+                f"Unknown filter mode '{filter_mode}' at filters[{idx}]. OpenAEV "
+                f"silently treats an unrecognised mode as 'and', which matches "
+                f"nothing on several values. Use one of: {', '.join(FILTER_MODES)}."
+            )
         if not f.get("key"):
             return (
                 f"filterGroup.filters[{idx}] is missing 'key'. Filter keys are "
@@ -1668,6 +1780,7 @@ def _validate_filter_group(filter_group: Any) -> str:
             nested_err = _validate_filter_group(nested)
             if nested_err:
                 return nested_err
+    _normalize_filter_group(filter_group)
     return ""
 
 
@@ -1995,6 +2108,8 @@ class Finding:
     last_seen: str | None = None
     #: True when ``last_seen`` is OpenAEV's detection time, False when it is the update time.
     seen_reported: bool = False
+    #: ``finding_name``: what a ``text`` finding is about (``discovered_hosts``); ``""`` when none (#4292).
+    name: str = ""
 
     @property
     def closed(self) -> bool:
@@ -2059,6 +2174,7 @@ def parse_finding(raw: Any) -> Finding | None:
         first_seen=first_seen or created_at,
         last_seen=last_seen or updated_at,
         seen_reported=last_seen is not None,
+        name=str(raw.get("finding_name") or "").strip(),
     )
 
 
@@ -2143,6 +2259,60 @@ def _degrade_after_transient_retry(err: str) -> str:
         "NOT immediately re-issue it; continue with another action, or record a "
         "GAP and move on."
     )
+
+
+#: A write error that leaves open whether OpenAEV applied the write: the client
+#: timed out, the transfer broke, or a gateway answered 5xx while the server
+#: kept working (a delete cascade longer than the 30 s client timeout).
+_OUTCOME_UNKNOWN = re.compile(r"request timed out|request failed while trying to|server error \(5\d\d\)")
+
+
+def write_outcome_unknown(err: str | None) -> bool:
+    """Whether a write's error leaves open that OpenAEV applied it (xtm-one #4451)."""
+    return bool(err and _OUTCOME_UNKNOWN.search(err))
+
+
+async def delete_with_read_back(
+    base_url: str,
+    headers: dict[str, str],
+    path: str,
+    action: str,
+    *,
+    what: str,
+    read_path: str | None = None,
+    api: Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]] | None = None,
+    **kwargs: Any,
+) -> tuple[str | None, str]:
+    """DELETE *path*; on an ambiguous failure, re-read the object once before answering.
+
+    A delete whose cascade outlives the client timeout is applied server-side
+    while the call reports a timeout (xtm-one #4451). On such an error
+    (:func:`write_outcome_unknown`) the object is read again (*read_path*,
+    default *path*): a 404 means the delete landed, so the answer is a success;
+    a 200 means it did not, so the error says it is still present and safe to
+    retry once, alone; a read that fails too says the outcome is unknown.
+
+    Returns ``(error, note)``: ``error`` is None on success, and ``note`` is
+    the text to append to the success line when the success was confirmed by
+    the re-read. *api* is the caller module's ``_api`` (so a test patching it
+    there drives both calls); *kwargs* go to both calls (``tenant_id``...).
+    """
+    call = api or _api
+    _, err = await call(base_url, headers, "delete", path, action, **kwargs)
+    if not err or not write_outcome_unknown(err):
+        return err, ""
+    _, read_err = await call(base_url, headers, "get", read_path or path, f"re-read {what} after its delete", **kwargs)
+    if read_err is None:
+        return (
+            f"{err} Read-back: {what} is still present, the delete did not apply. "
+            "Retry it once, alone (not in a parallel batch)."
+        ), ""
+    if is_not_found_error(read_err):
+        return None, " (confirmed by a re-read: the delete call timed out but was applied)"
+    return (
+        f"{err} Outcome unknown: the re-read failed too ({read_err}). Check whether "
+        f"{what} still exists before any retry."
+    ), ""
 
 
 def _annotate_not_found(err: str) -> str:
@@ -2444,7 +2614,85 @@ def _fmt_asset(a: dict[str, Any], base_url: str = "", tag_names: dict[str, str] 
         names = tag_names or {}
         lines.append(f"  Tags: {', '.join(f'{names[t]} ({t})' if names.get(t) else t for t in tags)}")
     lines.extend(_fmt_asset_metadata(a.get("asset_metadata")))
+    lines.extend(_fmt_asset_agents(a))
     return "\n".join(lines)
+
+
+#: Agents one asset read prints at most (#4391).
+_ASSET_AGENTS_MAX = 10
+
+
+def _fmt_asset_agents(a: dict[str, Any]) -> list[str]:
+    """Which executor reaches the asset (#4391): one line per agent, plus the source that last saw it.
+
+    OpenAEV answers ``asset_agents`` (each with ``agent_executor`` {name, type}, ``agent_active``,
+    ``agent_last_seen``, ``agent_deployment_mode``) and ``asset_last_seen_source`` on the endpoint
+    read; an asset with neither prints nothing (a search page carries no agents).
+    """
+    lines: list[str] = []
+    source = str(a.get("asset_last_seen_source") or "").strip()
+    if source:
+        lines.append(f"  Last seen by: {source[:100]}")
+    agents = a.get("asset_agents")
+    if not isinstance(agents, list):
+        return lines
+    if not agents:
+        lines.append("  Agents: none (no executor reaches it)")
+        return lines
+    lines.append(f"  Agents ({len(agents)}):")
+    for agent in agents[:_ASSET_AGENTS_MAX]:
+        if not isinstance(agent, dict):
+            continue
+        for line in asset_agent_facts([agent]):
+            parts = [f"executor {line['executor_name'] or '?'} (type {line['executor_type'] or '?'})"]
+            parts.append("active" if line["active"] else "inactive")
+            parts.append(f"last seen {line['last_seen'] or 'never'}")
+            if line["deployment_mode"]:
+                parts.append(f"deployment {line['deployment_mode']}")
+            lines.append("    - " + ", ".join(parts))
+    if len(agents) > _ASSET_AGENTS_MAX:
+        lines.append(f"    ... {len(agents) - _ASSET_AGENTS_MAX} more")
+    return lines
+
+
+def asset_agent_facts(agents: Any) -> list[dict[str, Any]]:
+    """The executor facts of an OpenAEV asset's ``asset_agents`` (#4391, pure), as the read tools and the
+    ``blind_spot`` re-scope read them: ``executor_name``, ``executor_type``, ``active``, ``last_seen``
+    (ISO 8601 UTC, "" when unread), ``deployment_mode``.
+    """
+    out: list[dict[str, Any]] = []
+    for agent in agents if isinstance(agents, list) else []:
+        if not isinstance(agent, dict):
+            continue
+        raw = agent.get("agent_executor")
+        executor: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        out.append(
+            {
+                "executor_name": str(executor.get("executor_name") or "").strip()[:100],
+                "executor_type": str(executor.get("executor_type") or "").strip()[:100],
+                "active": agent.get("agent_active") is True,
+                "last_seen": _iso_instant(agent.get("agent_last_seen")),
+                "deployment_mode": str(agent.get("agent_deployment_mode") or "").strip()[:50],
+            }
+        )
+    return out
+
+
+def _iso_instant(value: Any) -> str:
+    """An OpenAEV instant (ISO text or epoch seconds) as ISO 8601 UTC, "" when unreadable (pure)."""
+    from datetime import UTC, datetime
+
+    if value is None or value == "" or isinstance(value, bool):
+        return ""
+    try:
+        if isinstance(value, (int, float)):
+            seen = datetime.fromtimestamp(float(value), tz=UTC)
+        else:
+            seen = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+            seen = seen.replace(tzinfo=UTC) if seen.tzinfo is None else seen.astimezone(UTC)
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return seen.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 #: Bounds of the ``asset_metadata`` block (the free-form map collectors write).
@@ -2543,8 +2791,9 @@ ASSET_GROUP_MEMBERS_MAX = 100
 def describe_filter_group(group: Any) -> str:
     """An OpenAEV ``FilterGroup`` as one readable line (``""`` when empty).
 
-    ``asset_name contains [web, db] AND (asset_tags eq [t1] OR ...)``: the
-    values of one filter are alternatives, the group's mode joins the filters.
+    ``asset_name contains [web, db] AND (asset_status in [INACTIVE, AGENTLESS] OR ...)``:
+    the values of one filter are alternatives unless its own mode is ``and``
+    (written ``all of``), the group's mode joins the filters.
     """
     if not isinstance(group, dict):
         return ""
@@ -2566,6 +2815,10 @@ def describe_filter_group(group: Any) -> str:
         values = [str(v) for v in (f.get("values") or [])]
         if operator in ("empty", "not_empty") or not values:
             parts.append(f"{key} {operator}")
+        elif len(values) > 1 and str(f.get("mode") or "").lower() == "and":
+            parts.append(f"{key} {operator} all of [{', '.join(values)}]")
+        elif len(values) > 1 and operator == "eq":
+            parts.append(f"{key} in [{', '.join(values)}]")
         else:
             parts.append(f"{key} {operator} [{', '.join(values)}]")
     return f" {mode} ".join(parts)
@@ -3560,6 +3813,7 @@ __all__ = [
     "_fmt_vulnerability",
     "_headers",
     "_multi_contains_filter",
+    "_normalize_filter_group",
     "_openaev_tag_names",
     "_require_response",
     "_scope_path",
@@ -3568,6 +3822,7 @@ __all__ = [
     "_validate_filter_group",
     "_with_scope_hint",
     "asset_group_member_ids_lines",
+    "delete_with_read_back",
     "describe_filter_group",
     "expectation_label",
     "expectation_result_type",
@@ -3580,4 +3835,5 @@ __all__ = [
     "mirror_content_targets",
     "scoped_safe_request",
     "stored_targets_line",
+    "write_outcome_unknown",
 ]

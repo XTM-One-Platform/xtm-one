@@ -77,7 +77,7 @@ def test_full_autonomous_decides_by_policy_and_still_writes_the_precondition() -
     decision = _decide(options, level="autonomous", threshold=None, gate_by="level autonomous")
     assert not decision.waits and decision.chosen == "A"
     note = rd.outcome_note(decision, rd.parse_options(options))
-    assert "Before applying option A: check no secrets are left" in note
+    assert "**Before applying:** check no secrets are left" in note
     assert rd.preconditions_of_note(note) == ["check no secrets are left"]
 
 

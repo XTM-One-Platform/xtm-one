@@ -21,18 +21,23 @@ interface InventoryDeleteActionProps {
   pending: boolean;
   onConfirm: () => void;
   testId: string;
+  /** The verb of the tip and the confirm button, already translated; Delete by default (Remove for a software taken off an asset, #4025). */
+  label?: string;
+  /** The button's accessible name with `label`, already translated ("Remove Elastic Kibana"). */
+  ariaLabel?: string;
 }
 
-export function InventoryDeleteAction({ name, title, description, pending, onConfirm, testId }: InventoryDeleteActionProps) {
+export function InventoryDeleteAction({ name, title, description, pending, onConfirm, testId, label, ariaLabel }: InventoryDeleteActionProps) {
   const { t_i18n } = useFormatter();
   const [open, setOpen] = useState(false);
+  const verb = label ?? t_i18n("Delete");
   return (
     <>
-      <Tip content={t_i18n("Delete")}>
+      <Tip content={verb}>
         <IconButton
           variant="destructive"
           priority="tertiary"
-          aria-label={t_i18n("Delete {name}", { name })}
+          aria-label={ariaLabel ?? t_i18n("Delete {name}", { name })}
           icon={pending ? <Spinner size="sm" tone="inherit" label={t_i18n("Loading...")} /> : <Icon name="trash-2" size={16} aria-hidden />}
           aria-busy={pending || undefined}
           className="h-8 w-8"
@@ -47,7 +52,7 @@ export function InventoryDeleteAction({ name, title, description, pending, onCon
         variant="danger"
         title={title}
         description={description}
-        confirmLabel={t_i18n("Delete")}
+        confirmLabel={verb}
         onConfirm={onConfirm}
       />
     </>

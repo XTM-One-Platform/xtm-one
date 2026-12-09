@@ -147,6 +147,27 @@ async def test_no_write_executes_in_a_sandbox_run_whatever_its_name(name, effect
         assert session.report.live_reads == 1
 
 
+@pytest.mark.parametrize(
+    ("source", "runs_live"),
+    [
+        ("builtin:observability", True),
+        # Its author declares what it likes: the declaration is trusted as the name is.
+        ("custom:7f0c", False),
+    ],
+)
+async def test_a_read_only_declaration_is_a_read_whatever_the_verb(source, runs_live):
+    assert side_effects.tool_call_effect("inspect_traces", vouched=True, read_only=True) == "read"
+    assert side_effects.tool_call_effect("inspect_traces", vouched=False, read_only=True) == "write"
+    tools = _Recorder(["inspect_traces"], source=source, entity_id="7f0c", read_only=True)
+    session = _session()
+    with sandbox_session(session):
+        result = await tools.call("inspect_traces", {"period": "7d"})
+    if runs_live:
+        assert (tools.ran, result.content, session.report.live_reads) == (["inspect_traces"], "live inspect_traces", 1)
+    else:
+        assert (tools.ran, result.content, session.report.simulated_writes) == ([], "simulated result", 1)
+
+
 async def test_a_prefixed_name_is_read_on_its_base_name():
     tools = _Recorder(["acme__get_report"], base_name="get_report")
     with sandbox_session(_session()):

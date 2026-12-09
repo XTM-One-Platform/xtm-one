@@ -392,6 +392,8 @@ async def test_a_measured_skill_change_queues_its_re_evaluation(monkeypatch, bas
                 assert await candidate_module.copies_awaiting_a_verdict(db, [copy.id]) == {copy.id}
         async with sessionmaker() as db:
             candidate = await db.get(EvaluationRun, applied.candidate_run_id)
+            # A launch of its own.
+            assert candidate.launch_id is not None
             candidate.status, candidate.score = "completed", 60.0
             await db.commit()
         async with sessionmaker() as db:
@@ -478,3 +480,90 @@ async def test_an_unmeasured_change_ends_its_watch_with_no_verdict(proposal_type
 
         assert (result.changed, result.status) == (True, "failed")
         assert await _text(sessionmaker, seeded, proposal_type) == CHANGE
+
+
+async def _expire_copies(sessionmaker) -> None:
+    async with sessionmaker() as db:
+        for copy in (await db.execute(select(SandboxCopy))).scalars():
+            copy.expires_at = datetime.now(UTC) - timedelta(days=1)
+        await db.commit()
+
+
+async def _purge(sessionmaker) -> int:
+    from app.services.health.sandbox.copies import purge_expired_sandbox_copies
+
+    async with sessionmaker() as db:
+        purged = await purge_expired_sandbox_copies(db)
+        await db.commit()
+        return purged
+
+
+async def _baseline_run_id(sessionmaker, proposal_id) -> uuid.UUID:
+    async with sessionmaker() as db:
+        return (await db.get(ImprovementProposal, proposal_id)).baseline_run_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+async def test_a_pending_proposals_baseline_copy_outlives_its_expiry_until_decided(monkeypatch, decision):
+    """The expired copy a pending proposal's baseline ran is kept with its run,
+    so the proposal can still be approved (#3511); once rejected, the purge takes it."""
+    _in_scope(monkeypatch)
+    async with _temp_database(f"handler_kept_{decision}") as sessionmaker:
+        seeded = await _seed(sessionmaker)
+        proposal_id = await _measured_world(sessionmaker, seeded, baseline_on="sandbox_copy")
+        baseline_run_id = await _baseline_run_id(sessionmaker, proposal_id)
+        await _expire_copies(sessionmaker)
+
+        assert await _purge(sessionmaker) == 0
+        async with sessionmaker() as db:
+            assert await db.get(EvaluationRun, baseline_run_id) is not None
+
+        if decision == "approve":
+            applied = await _approve(sessionmaker, proposal_id, seeded["owner"])
+            assert (applied.status, applied.candidate_run_id is not None) == (STATUS_WATCHING, True)
+            return
+        async with sessionmaker() as db:
+            await proposals.reject(
+                db, user=await db.get(User, seeded["owner"].id), proposal_id=proposal_id, reason=None
+            )
+            await db.commit()
+        # The purge above retained the copy another TTL; it ends.
+        await _expire_copies(sessionmaker)
+        assert await _purge(sessionmaker) == 1
+        async with sessionmaker() as db:
+            assert await db.get(EvaluationRun, baseline_run_id) is None
+
+
+@pytest.mark.asyncio
+async def test_a_flow_copy_that_ran_a_pending_baseline_is_kept():
+    """A flow copy is matched by the run's flow, as an agent copy by its agent."""
+    from app.models.flow import Flow
+
+    async with _temp_database("handler_kept_flow") as sessionmaker:
+        seeded = await _seed(sessionmaker)
+        proposal_id = await _measured_world(sessionmaker, seeded, baseline_on="agent")
+        async with sessionmaker() as db:
+            proposal = await db.get(ImprovementProposal, proposal_id)
+            flow_copy = Flow(id=uuid.uuid4(), name="Invoice flow (copy)", user_id=None, is_sandbox=True)
+            db.add(flow_copy)
+            await db.flush()
+            copy = SandboxCopy(
+                source_type="flow",
+                source_id=uuid.uuid4(),
+                copy_flow_id=flow_copy.id,
+                expires_at=datetime.now(UTC) - timedelta(days=1),
+            )
+            baseline = EvaluationRun(
+                evaluation_id=proposal.evaluation_id,
+                flow_id=flow_copy.id,
+                model_id="model-a",
+                status="completed",
+                trigger_reason="manual",
+            )
+            db.add_all([copy, baseline])
+            await db.flush()
+            proposal.baseline_run_id = baseline.id
+            await db.commit()
+
+            assert await candidate_module.copies_awaiting_a_verdict(db, [copy.id]) == {copy.id}

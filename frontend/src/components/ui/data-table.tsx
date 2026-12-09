@@ -35,6 +35,7 @@ import { TagFilter } from "@/components/ui/tag-filter";
 import { ViewToggle } from "@/components/ui/view-toggle";
 import { VisibilityFilter } from "@/components/ui/visibility-filter";
 import { useFitToViewport, usePageStickyHead } from "@/hooks/useFitToViewport";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import type { ViewMode } from "@/hooks/useViewMode";
 import type { Visibility as VisibilityScope } from "@/lib/visibility";
 import { Pagination } from "@/components/ui/pagination";
@@ -90,6 +91,13 @@ export interface DataTableColumn<T> {
   align?: "left" | "right";
   className?: string;
   headerClassName?: string;
+  /**
+   * The column takes the free width of an auto-layout table (a trailing Sources or Signals
+   * column). Every other column of that table then keeps its cells on one line, so the free
+   * width never squeezes a short label (a Status, a Kind) onto three or four lines (#4188);
+   * a long free-text cell keeps its own width cap with `TruncatedText`. Ignored under `layout="fixed"`.
+   */
+  fill?: boolean;
   /**
    * Drawn only once the table's box reaches this container width (xl 36rem, 3xl 48rem,
    * 4xl 56rem, 6xl 72rem, 7xl 80rem, 8xl 88rem): a secondary column steps aside in a narrow card instead of
@@ -441,6 +449,8 @@ export interface DataTableProps<T> {
   rowOpens?: (row: T) => boolean;
   /** Detail route of a row: the first non-interactive cell becomes a real link, the row opens it. Undefined: that row opens nothing. */
   rowHref?: (row: T) => string | undefined;
+  /** With `rowHref`: the router state a plain click passes (a back link); a new tab opens without it. */
+  rowHrefState?: unknown;
   rowClassName?: (row: T) => string | undefined;
   /** Rows kept above the others whatever the sort (favourites). */
   pinFirst?: (row: T) => boolean;
@@ -626,6 +636,7 @@ function DataTableView<T>({
   facetGrid = true,
   onRowClick,
   rowOpens,
+  rowHrefState,
   rowHref,
   rowClassName,
   pinFirst,
@@ -759,6 +770,13 @@ function DataTableView<T>({
   /** The container-query class: kept on a fixed column, on a hideable one only until the table is measured. */
   const widthClass = (column: DataTableColumn<T>) =>
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
+  /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
+  const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
+  const fillRole = (column: DataTableColumn<T>): "fill" | "fit" | undefined => (!hasFill ? undefined : column.fill ? "fill" : "fit");
+  const fillClass = (column: DataTableColumn<T>) => {
+    const role = fillRole(column);
+    return role === "fill" ? "w-full" : role === "fit" ? "whitespace-nowrap" : undefined;
+  };
 
   const filterOptions = useMemo(
     () =>
@@ -986,21 +1004,26 @@ function DataTableView<T>({
           return (
             <td
               key={column.key}
+              data-fill={fillRole(column)}
               className={cn(
                 rowCellPadding,
                 column.align === "right" && "text-right tabular-nums",
                 cellClip,
                 widthClass(column),
+                fillClass(column),
                 column.className,
               )}
             >
               {column.key === linkColumnKey && href ? (
-                <Link to={href} className="block" onClick={(event) => event.stopPropagation()}>
+                // A real <a href>: the context menu, the URL preview and the browser's own Ctrl/Cmd and
+                // middle click read it; the row's handler opens every other cell the same way (#4319).
+                <Link to={href} state={rowHrefState} className="block" onClick={(event) => event.stopPropagation()} onAuxClick={(event) => event.stopPropagation()}>
                   {cellContent(content)}
                 </Link>
               ) : column.interactive ? (
                 <div
                   onClick={(event) => event.stopPropagation()}
+                  onAuxClick={(event) => event.stopPropagation()}
                   className={cn("flex items-center gap-1", column.align === "right" && "justify-end")}
                 >
                   {content}
@@ -1013,7 +1036,7 @@ function DataTableView<T>({
         })}
         {rowActions && (
           <td className={cn(rowCellPadding, "text-right")}>
-            <div onClick={(event) => event.stopPropagation()} className="flex items-center justify-end gap-1">
+            <div onClick={(event) => event.stopPropagation()} onAuxClick={(event) => event.stopPropagation()} className="flex items-center justify-end gap-1">
               {rowActions(row)}
             </div>
           </td>
@@ -1042,7 +1065,7 @@ function DataTableView<T>({
       rowClassName?.(row),
     );
     const line = href ? (
-      <HrefRow key={key} href={href} className={className} testId={rowTestId} focusable={hrefFocusable}>
+      <HrefRow key={key} href={href} state={rowHrefState} className={className} testId={rowTestId} focusable={hrefFocusable} dataAttributes={rowDataAttributes?.(row)}>
         {cells}
       </HrefRow>
     ) : (
@@ -1111,7 +1134,7 @@ function DataTableView<T>({
             </td>
           )}
           {drawnColumns.map((column, columnIndex) => (
-            <td key={column.key} className={cn(rowCellPadding, cellClip, widthClass(column), column.className)}>
+            <td key={column.key} data-fill={fillRole(column)} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className)}>
               <div className={cn("flex", column.align === "right" && "justify-end")}>
                 <Skeleton className={cn("h-3", columnIndex === 0 ? (index % 2 === 0 ? "w-3/4" : "w-3/5") : "w-1/2")} />
               </div>
@@ -1219,10 +1242,12 @@ function DataTableView<T>({
                     onSort={column.sortValue ? onSort : undefined}
                     align={column.align}
                     truncate={fixedLayout}
+                    fill={fillRole(column)}
                     style={column.width !== undefined ? { width: column.width } : undefined}
                     className={cn(
                       density === "compact" && "px-3",
                       widthClass(column),
+                      fillClass(column),
                       column.headerClassName,
                     )}
                   />
@@ -1286,7 +1311,8 @@ function DataTableView<T>({
                     {drawnColumns.map((column) => (
                       <td
                         key={column.key}
-                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), column.className)}
+                        data-fill={fillRole(column)}
+                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className)}
                       >
                         {cellContent(column.key === firstColumnKey ? item.label : column.cell(item.row))}
                       </td>
@@ -1670,34 +1696,44 @@ const COMPACT_TOOLBAR_BELOW_PX = 896;
  */
 const ONE_ROW_TOOLBAR_MIN_PX = 852;
 
-/** A row that opens its detail route; the router hook lives here so a table without links needs no router. */
+/**
+ * A row that opens its detail route; the router hook lives here so a table without links needs no router.
+ * The whole row behaves as a link (#4319): a plain click navigates, Ctrl/Cmd, Shift and middle click
+ * open a new tab and keep the list, a click that ends a text selection opens nothing.
+ */
 function HrefRow({
   href,
+  state,
   className,
   testId,
   focusable,
+  dataAttributes,
   children,
 }: {
   href: string;
+  state?: unknown;
   className: string;
   testId?: string;
   /** No link cell in the row: the row is the tab stop and Enter opens it. */
   focusable: boolean;
+  dataAttributes?: Record<`data-${string}`, string | undefined>;
   children: ReactNode;
 }) {
   const navigate = useNavigate();
+  const routeClick = useRouteClick();
   return (
     <tr
+      {...dataAttributes}
       data-testid={testId}
       className={className}
-      onClick={() => navigate(href)}
+      {...routeClick(href, state === undefined ? undefined : { state })}
       tabIndex={focusable ? 0 : undefined}
       onKeyDown={
         focusable
           ? (event) => {
               if (event.target !== event.currentTarget || event.key !== "Enter") return;
               event.preventDefault();
-              navigate(href);
+              navigate(href, state === undefined ? undefined : { state });
             }
           : undefined
       }

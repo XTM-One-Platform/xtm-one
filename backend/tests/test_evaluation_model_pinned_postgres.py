@@ -50,31 +50,52 @@ class _PolicyDeniedError(Exception):
         super().__init__(f"Error code: 403 - model '{model}' is not allowed by this issuer's policy (policy_denied)")
 
 
+class _OutOfCreditsError(Exception):
+    """What a gateway raised for an account out of credits: a 402, the model never asked."""
+
+    status_code = 402
+
+    def __init__(self, model: str | None) -> None:
+        super().__init__("Error code: 402 - Retry after in-flight requests settle, or add credits")
+
+
+class _CreditBalanceError(Exception):
+    """An account out of credit reported as a 400 ``invalid_request_error``."""
+
+    status_code = 400
+
+    def __init__(self, model: str | None) -> None:
+        super().__init__(
+            "Error code: 400 - invalid_request_error: Your credit balance is too low to access the API."
+        )
+
+
 class _SpyProvider(BaseLLMProvider):
     """One provider config's instance: records the model each call runs on, denies or answers.
 
     A call that names no model runs on the provider's default one, as a real provider does.
     """
 
-    def __init__(self, config, *, denies: bool) -> None:
+    def __init__(self, config, *, denies: bool, error: type[Exception] = _PolicyDeniedError) -> None:
         self.provider_name = config.provider
         self.provider_config_id = str(config.id)
         self.default_model = (config.available_models or [None])[0]
         self.denies = denies
+        self.error = error
         self.models: list[str] = []
 
     async def chat(self, messages, model=None, **kwargs):
         model = model or self.default_model
         self.models.append(model)
         if self.denies:
-            raise _PolicyDeniedError(model)
+            raise self.error(model)
         return ChatResponse(content="An answer.", model=model, usage={})
 
     async def chat_stream(self, messages, model=None, **kwargs):
         model = model or self.default_model
         self.models.append(model)
         if self.denies:
-            raise _PolicyDeniedError(model)
+            raise self.error(model)
         yield "An answer."
 
     async def embed(self, text, model=None):
@@ -137,12 +158,14 @@ def _stub_around_the_turn(monkeypatch) -> None:
     monkeypatch.setattr(ee, "_build_run_price_rows", _no_price_rows)
 
 
-async def _run_on_a_denied_model(monkeypatch) -> tuple[EvaluationRun, list[EvaluationResult], dict[str, _SpyProvider]]:
-    """One Full Loop run on a model its gateway denies, beside a provider that would answer."""
+async def _run_on_a_denied_model(
+    monkeypatch, error: type[Exception] = _PolicyDeniedError
+) -> tuple[EvaluationRun, list[EvaluationResult], dict[str, _SpyProvider]]:
+    """One Full Loop run on a model its gateway denies with *error*, beside a provider that would answer."""
     spies: dict[str, _SpyProvider] = {}
 
     def _build(config, *, api_key=None):
-        spy = _SpyProvider(config, denies=config.provider == "filigran_gateway")
+        spy = _SpyProvider(config, denies=config.provider == "filigran_gateway", error=error)
         spies[config.provider] = spy
         return spy
 
@@ -214,6 +237,21 @@ async def test_a_denied_model_is_never_answered_by_another_model(monkeypatch):
     assert len(results) == _ENTRIES
     assert [r.execution_anomaly_kind for r in results] == [ANOMALY_KIND_PLATFORM_ERROR] * _ENTRIES
     assert [r.agent_output.startswith("Error: Error code: 403") for r in results] == [True] * _ENTRIES
+
+
+@pytest.mark.parametrize("error", [_OutOfCreditsError, _CreditBalanceError], ids=["402", "400_credit_balance"])
+async def test_a_model_whose_provider_account_is_out_of_credits_scores_no_zero(monkeypatch, error):
+    """An account out of credit (a 402, or a 400 naming the balance) is the provider
+    account's, not the model's: every entry is left out as a platform error, never
+    judged 0, so the model is not ranked at 0."""
+    run, results, _spies = await _run_on_a_denied_model(monkeypatch, error=error)
+
+    assert run.status == "failed"
+    assert run.error == ee.NOTHING_COUNTED_ERROR
+    assert run.score is None
+    assert run.anomaly_count == _ENTRIES
+    assert [r.execution_anomaly_kind for r in results] == [ANOMALY_KIND_PLATFORM_ERROR] * _ENTRIES
+    assert [r.execution_details["agent_run_failure"]["failure_cause"] for r in results] == ["provider_auth_rejected"] * _ENTRIES
 
 
 async def test_the_same_turn_outside_evaluation_still_fails_over(monkeypatch):

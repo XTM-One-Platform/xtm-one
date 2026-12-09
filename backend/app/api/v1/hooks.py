@@ -24,6 +24,7 @@ from app.api.v1.helpers import parse_path_id
 from app.core.database import get_db
 from app.models.user import User
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.event_bus import (
     AGENT_CHAT_RESPONSE,
     AGENT_CREATED,
@@ -143,7 +144,12 @@ async def list_hooks(
     ]
 
 
-@router.post("", response_model=HookResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    dependencies=[Depends(require_capability("automations.create"))],
+    response_model=HookResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_hook(
     body: CreateHookRequest,
     request: Request,

@@ -176,7 +176,7 @@ async def test_the_read_tells_a_missing_object_from_an_unread_one(
             return None
 
         async def get(self, model: object, key: object) -> Any:
-            return type("I", (), {"provider": aev.PROVIDER, "user_id": uuid.uuid4()})()
+            return type("I", (), {"provider": aev.PROVIDER, "user_id": uuid.uuid4(), "name": "OpenAEV"})()
 
     async def token(*args: object, **kwargs: object) -> str:
         return "https://aev.example||t"

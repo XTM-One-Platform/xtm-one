@@ -44,6 +44,9 @@ was read from, so one read tells a fleet orchestrator everything the seeded
 * ``answered_decision_unapplied``: an open, unclaimed item a person answered
   :data:`UNAPPLIED_AFTER` ago or more that nothing applied, its owner having no
   enabled automation taking it (:mod:`app.services.work_item_answer_consumers`, #3127).
+* ``ask_inbox_unclaimed``: an open, unclaimed item a person's Re-check, It's solved
+  or Do it sent to its owner's inbox :data:`UNAPPLIED_AFTER` ago or more, nothing
+  having moved on it since: no inbox took it (#4111).
 * ``decision_card_not_readable``: an open item waiting for a person whose ask
   is missing, incomplete or holds ids and timestamps
   (:func:`app.services.work_item_ask_backfill.card_unreadable`, #776).
@@ -60,7 +63,11 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   (#2326).
 * ``disabled_owner``: a disabled member that still owns open items.
 * ``oversize_state``: an active shared-state entry of the fleet over the soft
-  size limit (``shared_state_value_soft_limit_chars``).
+  size limit (``shared_state_value_soft_limit_chars``). An archive (its items
+  carry the archive stamp, or another entry's retention names it as
+  ``archive_key``) is judged against the hard limit instead (#4338): the
+  platform bounds it there and by the archive purge, so between the two
+  limits it is working as designed and the fleet could not clear it.
 * ``handover_not_allowed``: a handover into a non-exposed member
   (:func:`app.services.fleets.fleet_boundary_violations`).
 * ``cost_spike``: a member whose tokens of the last day are over
@@ -70,6 +77,27 @@ was read from, so one read tells a fleet orchestrator everything the seeded
   per-user) it does not lend and that are not already shared with every group
   and person it is shared with: those people run without them (#2719).
   Lending is the owner's choice, never a safe fix.
+* ``case_deliveries_dropped``: an enabled automation of a member whose re-raised
+  case events were dropped at its queue limit in the last burst (#4021,
+  :mod:`app.services.ctem_case_drop_catch_up`); evidence ``assignment_id:dropped``,
+  the summary names the cases still waiting for their catch-up.
+* ``ctem_pass_cancelled``: a fleet with a case automation (a ``platform_event``
+  trigger on ``ctem_case.*``) while a CTEM background pass was cancelled past its
+  budget within the hour (#4049, :func:`app.services.ctem_background_passes.cancelled_passes`);
+  evidence ``pass name:count``, the summary says what the cancellation left.
+* ``ctem_pass_stalled``: same fleets, while a CTEM decide pass (the new-signal
+  recheck, the lookup retry) decided 0 rows on each of its newest runs and left
+  rows waiting every time (#4349, :func:`app.services.ctem_pass_runs.stalled_passes`);
+  evidence ``pass name:deferred``.
+* ``runs_expired_before_start``: member runs of the last :data:`UNSTARTED_WINDOW`
+  that ended without any worker starting them (``stop_reason`` ``expired_not_started``
+  or ``superseded``, #4347), per assignment with their oldest and newest end;
+  evidence the run ids. Severity high when an event-triggered run expired (its
+  event is replayed once, else lost), medium for superseded schedule fires. A
+  schedule whose every fire of the window ended so is also ``assignment_silent``.
+* ``worker_starvation``: while an assignment queue starvation episode is open
+  (:mod:`app.services.run_queue_starvation`, #2040), its start alone (the counts span
+  every tenant): the platform's workers, not the fleet, are short.
 
 Reads only, on the caller's session and under the caller's visibility (the
 runs of ``run_visible_filter``, the work items and entries the caller may
@@ -110,6 +138,18 @@ SPIKE_FACTOR = 3.0
 SPIKE_MIN_TOKENS = 200_000
 #: Evidence ids kept per finding (the count is always whole).
 MAX_EVIDENCE = 20
+#: How far back runs ended without a start are read (#4347).
+UNSTARTED_WINDOW = timedelta(hours=24)
+#: The ``stop_reason`` values of a run no worker ever started (#4347): expired in the queue
+#: (``orchestration_adapters.assignment.EXPIRED_NOT_STARTED_STOP_REASON``) or replaced by the next
+#: fire of its schedule (``schedule_overlap.SUPERSEDED_STOP_REASON``).
+EXPIRED_NOT_STARTED = "expired_not_started"
+SUPERSEDED = "superseded"
+UNSTARTED_STOP_REASONS = (EXPIRED_NOT_STARTED, SUPERSEDED)
+#: The trigger types whose run carries an event nobody re-sends (``assignment_engine.EVENT_RUN_TRIGGER_TYPES``).
+EVENT_TRIGGER_TYPES = frozenset({"integration_event", "platform_event", "webhook"})
+#: Assignments named in the ``runs_expired_before_start`` summary (the rest are counted).
+UNSTARTED_SUMMARY_ASSIGNMENTS = 5
 
 #: How each kind is fixed: ``auto`` (the orchestrator applies it, safe and
 #: reversible), ``owner`` (the fleet's owner decides), ``remind`` (the evidence
@@ -128,6 +168,7 @@ FINDING_FIX: dict[str, str] = {
     "decision_past_due": FIX_REMIND,
     "not_picked_up": FIX_OWNER,
     "answered_decision_unapplied": FIX_OWNER,
+    "ask_inbox_unclaimed": FIX_OWNER,
     "blocked_without_blocker": FIX_OWNER,
     "decision_card_not_readable": FIX_OWNER,
     "decision_unseen": FIX_REMIND,
@@ -139,6 +180,11 @@ FINDING_FIX: dict[str, str] = {
     "handover_not_allowed": FIX_OWNER,
     "cost_spike": FIX_OWNER,
     "shared_agent_without_lending": FIX_OWNER,
+    "case_deliveries_dropped": FIX_OWNER,
+    "ctem_pass_cancelled": FIX_OWNER,
+    "ctem_pass_stalled": FIX_OWNER,
+    "runs_expired_before_start": FIX_OWNER,
+    "worker_starvation": FIX_OWNER,
 }
 
 #: The recommendation each kind carries, one line.
@@ -160,6 +206,10 @@ FINDING_ADVICE: dict[str, str] = {
     "answered_decision_unapplied": (
         "A person answered and nothing applied it: enable the owner's fleet or its Gate answered listener "
         "(the answer is applied once, at the enable), or hand the item to an agent whose inbox takes it."
+    ),
+    "ask_inbox_unclaimed": (
+        "A person's ask reopened the item for its owner's inbox and no inbox took it: enable the inbox, widen "
+        "its correlation prefix or priority to take the item, or send the ask again once it does."
     ),
     "blocked_without_blocker": (
         "Give it an owner and a blocker the platform releases (blocked_on, blocked_on_refs), or park it for a "
@@ -183,7 +233,10 @@ FINDING_ADVICE: dict[str, str] = {
         "not release its chain, reopen it; any other blocker, unblock it or re-point the waits."
     ),
     "disabled_owner": "Hand the items to an enabled member or cancel them.",
-    "oversize_state": "Archive or split the entry (keep_last_json with archive_key, or one key per object).",
+    "oversize_state": (
+        "Archive or split the entry (keep_last_json with archive_key, or one key per object); an archive key "
+        "over the hard limit gets its own retention (keep_last or max_chars) instead."
+    ),
     "handover_not_allowed": (
         "The sources are agents outside this fleet (each named with its home fleet): point their handover at "
         "the fleet's orchestrator, or remove it. Exposing the target lets every other fleet reach it, so "
@@ -193,6 +246,27 @@ FINDING_ADVICE: dict[str, str] = {
     "shared_agent_without_lending": (
         "Its owner withholds these integrations, so the people it is shared with run without them: the owner "
         "lends them again (update_agent integration_lending='true') or switches the binding to per-user."
+    ),
+    "case_deliveries_dropped": (
+        "The automation's queue was full and case openings were dropped; the platform asks those cases again "
+        "within minutes. If bursts repeat, raise its max_concurrent_runs or batch size."
+    ),
+    "ctem_pass_cancelled": (
+        "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
+        "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
+    ),
+    "ctem_pass_stalled": (
+        "A CTEM decide pass ends every run with rows deferred and none decided, so its backlog waits. Read "
+        "get_ctem_pass_outcomes: the phases of its outcome name the step that spends the budget."
+    ),
+    "runs_expired_before_start": (
+        "No worker took these runs in time (a worker outage or a saturated pool): an expired event run is "
+        "replayed once, else its event is lost (run.failed says expired_before_start); check the workers and "
+        "redo the lost events' work by hand. Superseded schedule fires need nothing once the workers are back."
+    ),
+    "worker_starvation": (
+        "The platform's assignment workers are short right now: an administrator checks the workers and the "
+        "queue; nothing in the fleet fixes it, and runs past their queue bound end expired before start."
     ),
 }
 
@@ -209,6 +283,8 @@ class FleetFinding:
     id: str = ""
     #: Every evidence id, uncapped: what the id is computed on (never answered).
     full_evidence: tuple[str, ...] = field(default=(), repr=False)
+    #: ``high`` or ``medium`` for a kind that grades itself (#4347); empty, and not answered, otherwise.
+    severity: str = ""
 
     @property
     def all_evidence(self) -> Sequence[str]:
@@ -225,13 +301,20 @@ class FleetFinding:
     def as_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data.pop("full_evidence", None)
+        if not data.get("severity"):
+            data.pop("severity", None)
         return {**data, "fix": self.fix, "advice": self.advice}
 
 
-def _finding(kind: str, summary: str, ids: Sequence[object]) -> FleetFinding:
+def _finding(kind: str, summary: str, ids: Sequence[object], *, severity: str = "") -> FleetFinding:
     names = [str(i) for i in ids]
     return FleetFinding(
-        kind=kind, summary=summary, evidence=names[:MAX_EVIDENCE], count=len(names), full_evidence=tuple(names)
+        kind=kind,
+        summary=summary,
+        evidence=names[:MAX_EVIDENCE],
+        count=len(names),
+        full_evidence=tuple(names),
+        severity=severity,
     )
 
 
@@ -242,6 +325,82 @@ def assignment_is_failing(runs: Sequence[tuple[str | None, str | None]]) -> bool
     """Whether the newest :data:`FAILING_RUNS` judged runs, newest first, all failed."""
     judged = [o for o in (run_outcome(s, e) for s, e in runs) if o in (OUTCOME_OK, OUTCOME_FAILED)]
     return len(judged) >= FAILING_RUNS and all(o == OUTCOME_FAILED for o in judged[:FAILING_RUNS])
+
+
+@dataclass
+class UnstartedRuns:
+    """The runs of one assignment that ended with no worker starting them in the window (#4347)."""
+
+    run_ids: list[str] = field(default_factory=list)
+    expired: int = 0
+    superseded: int = 0
+    #: Event-triggered runs among the expired ones: their event was replayed once, else lost.
+    expired_events: int = 0
+    oldest: datetime | None = None
+    newest: datetime | None = None
+
+
+def group_unstarted_runs(
+    rows: Iterable[tuple[object, object, str | None, str | None, datetime | None]],
+) -> dict[str, UnstartedRuns]:
+    """Group ``(assignment_id, run_id, stop_reason, trigger type, completed_at)`` rows by assignment.
+
+    Only the stop reasons of :data:`UNSTARTED_STOP_REASONS` count; any other row is ignored.
+    """
+    out: dict[str, UnstartedRuns] = {}
+    for aid, run_id, reason, trigger, ended in rows:
+        if reason not in UNSTARTED_STOP_REASONS:
+            continue
+        group = out.setdefault(str(aid), UnstartedRuns())
+        group.run_ids.append(str(run_id))
+        if reason == EXPIRED_NOT_STARTED:
+            group.expired += 1
+            if trigger in EVENT_TRIGGER_TYPES:
+                group.expired_events += 1
+        else:
+            group.superseded += 1
+        if isinstance(ended, datetime):
+            group.oldest = ended if group.oldest is None or ended < group.oldest else group.oldest
+            group.newest = ended if group.newest is None or ended > group.newest else group.newest
+    return out
+
+
+def unstarted_severity(groups: dict[str, UnstartedRuns]) -> str:
+    """``high`` when an event-triggered run expired (its event may be lost), ``medium`` otherwise."""
+    return "high" if any(g.expired_events for g in groups.values()) else "medium"
+
+
+def unstarted_summary(groups: dict[str, UnstartedRuns], *, window: timedelta = UNSTARTED_WINDOW) -> str:
+    """The ``runs_expired_before_start`` summary: totals, then the assignments with the most such runs."""
+    total = sum(len(g.run_ids) for g in groups.values())
+    events = sum(g.expired_events for g in groups.values())
+    hours = int(window.total_seconds() // 3600)
+    summary = f"{total} run(s) of {len(groups)} assignment(s) ended with no worker starting them in the last {hours}h"
+    if events:
+        summary += f", {events} of them event-triggered (each replayed once, else its event is lost)"
+    ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1].run_ids), kv[0]))
+    parts = []
+    for aid, g in ranked[:UNSTARTED_SUMMARY_ASSIGNMENTS]:
+        kinds = ", ".join(
+            text for n, text in ((g.expired, f"{g.expired} expired"), (g.superseded, f"{g.superseded} superseded")) if n
+        )
+        span = ""
+        if g.oldest is not None and g.newest is not None:
+            span = f", {g.oldest:%d %b %H:%M}Z to {g.newest:%d %b %H:%M}Z"
+        parts.append(f"assignment {aid}: {kinds}{span}")
+    summary += ": " + "; ".join(parts)
+    if len(ranked) > UNSTARTED_SUMMARY_ASSIGNMENTS:
+        summary += f"; +{len(ranked) - UNSTARTED_SUMMARY_ASSIGNMENTS} more assignment(s)"
+    return summary
+
+
+def fires_never_started(fired: int, unstarted: int) -> bool:
+    """A schedule whose every fire of the window (*fired*, at least one) ended with no start (#4347).
+
+    Every superseded or expired fire stamps ``last_triggered_at``, so :func:`missed_schedule_slots`
+    never sees such a schedule; a fire that never started is not a pass.
+    """
+    return fired > 0 and unstarted >= fired
 
 
 def missed_schedule_slots(
@@ -419,6 +578,7 @@ async def build_fleet_health_report(
         findings.append(_finding("disabled_owner", f"{len(held)} disabled member(s) still own open work items", held))
 
     findings += await _assignment_findings(db, ids, run_scope=run_scope, now=now)
+    findings += await _starvation_findings(db, now=now)
     findings += await _work_item_findings(db, fleet, ids, user_id=user_id, now=now, person_waits=person_waits)
     findings += await _shared_state_findings(db, fleet, ids, user_id=user_id)
     findings += await _handover_findings(db, fleet)
@@ -481,6 +641,10 @@ async def _assignment_findings(
         )
         if missed:
             missed_by[aid] = missed
+    unstarted = await _unstarted_runs(db, rows, run_scope=run_scope, now=now)
+    for aid in await _schedules_never_started(db, rows, unstarted, run_scope=run_scope, now=now):
+        # #4347: every fire of the window superseded or expired; reported as one missed slot.
+        missed_by.setdefault(aid, 1)
     silent = list(missed_by)
     rank = (
         func.row_number()
@@ -524,7 +688,149 @@ async def _assignment_findings(
                 silent,
             )
         )
+    if unstarted:
+        out.append(
+            _finding(
+                "runs_expired_before_start",
+                unstarted_summary(unstarted),
+                [run_id for _aid, group in sorted(unstarted.items()) for run_id in group.run_ids],
+                severity=unstarted_severity(unstarted),
+            )
+        )
+    out += await _dropped_delivery_findings([r[0] for r in rows])
+    if any(_hears_case_events(trigger, config) for _aid, trigger, config, *_rest in rows):
+        out += await _cancelled_pass_findings()
+        out += await _stalled_pass_findings()
     return out
+
+
+async def _unstarted_runs(
+    db: AsyncSession, rows: Sequence[Any], *, run_scope: Any, now: datetime
+) -> dict[str, UnstartedRuns]:
+    """#4347: the members' runs ended in :data:`UNSTARTED_WINDOW` with no worker starting them, by assignment."""
+    from app.models.assignment import AssignmentRun
+
+    trigger_of = {str(aid): trigger for aid, trigger, *_rest in rows}
+    found = (
+        await db.execute(
+            select(AssignmentRun.assignment_id, AssignmentRun.id, AssignmentRun.stop_reason, AssignmentRun.completed_at)
+            .where(
+                AssignmentRun.assignment_id.in_([r[0] for r in rows]),
+                AssignmentRun.stop_reason.in_(UNSTARTED_STOP_REASONS),
+                AssignmentRun.completed_at >= now - UNSTARTED_WINDOW,
+                run_scope,
+            )
+            .order_by(AssignmentRun.completed_at, AssignmentRun.id)
+        )
+    ).all()
+    return group_unstarted_runs(
+        (aid, run_id, reason, trigger_of.get(str(aid)), ended) for aid, run_id, reason, ended in found
+    )
+
+
+async def _schedules_never_started(
+    db: AsyncSession, rows: Sequence[Any], unstarted: dict[str, UnstartedRuns], *, run_scope: Any, now: datetime
+) -> list[uuid.UUID]:
+    """#4347: the schedules with unstarted fires whose every run of the window ended with no start."""
+    from app.models.assignment import AssignmentRun
+
+    candidates = [aid for aid, trigger, *_rest in rows if trigger == "schedule" and str(aid) in unstarted]
+    if not candidates:
+        return []
+    fired = dict(
+        (
+            await db.execute(
+                select(AssignmentRun.assignment_id, func.count())
+                .where(
+                    AssignmentRun.assignment_id.in_(candidates),
+                    AssignmentRun.created_at >= now - UNSTARTED_WINDOW,
+                    run_scope,
+                )
+                .group_by(AssignmentRun.assignment_id)
+            )
+        ).all()
+    )
+    return [
+        aid for aid in candidates if fires_never_started(int(fired.get(aid) or 0), len(unstarted[str(aid)].run_ids))
+    ]
+
+
+async def _starvation_findings(db: AsyncSession, *, now: datetime) -> list[FleetFinding]:
+    """#4347: the open assignment queue starvation episode (#2040), as a platform-level finding.
+
+    The episode's counts span every tenant, so the finding answers only that the workers are short
+    and since when: no queue depth, oldest wait or expiry count reaches a fleet owner.
+    """
+    from app.services.run_queue_starvation import open_starvation_episode
+
+    episode = await open_starvation_episode(db, now=now)
+    if not episode:
+        return []
+    summary = f"The platform's assignment workers are short since {episode['since']}: due runs wait for a free worker"
+    return [_finding("worker_starvation", summary, [f"since:{episode['since']}"], severity="high")]
+
+
+def _hears_case_events(trigger: object, config: object) -> bool:
+    """#4049: an automation the CTEM case passes feed (a ``platform_event`` trigger on a ``ctem_case.*`` event)."""
+    from app.services.platform_events import TRIGGER_TYPE, event_names
+
+    if trigger != TRIGGER_TYPE or not isinstance(config, dict):
+        return False
+    return any(name.startswith("ctem_case.") for name in event_names(config))
+
+
+async def _cancelled_pass_findings() -> list[FleetFinding]:
+    """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
+    from app.services.ctem_background_passes import cancel_note, cancelled_passes
+
+    cancelled = await cancelled_passes()
+    if not cancelled:
+        return []
+    parts = [
+        f"'{name}' x{c['count']}{_last_at_text(c.get('last_at'))} ({cancel_note(name)})"
+        for name, c in sorted(cancelled.items())
+    ]
+    summary = f"{len(cancelled)} CTEM pass(es) cancelled past their budget in the last hour: " + "; ".join(parts)
+    return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
+
+
+async def _stalled_pass_findings() -> list[FleetFinding]:
+    """#4349: the CTEM decide passes whose newest runs decided nothing while rows waited for them."""
+    from app.services.ctem_pass_runs import stalled_passes
+
+    stalled = await stalled_passes()
+    if not stalled:
+        return []
+    parts = [
+        f"'{name}' decided 0 rows on its last {s['runs']} runs, {s['deferred']} left waiting"
+        for name, s in sorted(stalled.items())
+    ]
+    summary = f"{len(stalled)} CTEM decide pass(es) stalled: " + "; ".join(parts)
+    return [_finding("ctem_pass_stalled", summary, [f"{name}:{s['deferred']}" for name, s in sorted(stalled.items())])]
+
+
+def _last_at_text(last_at: object) -> str:
+    """#4076: ', last at HH:MMZ' for a cancellation's epoch seconds, so a reader sees when they stopped."""
+    try:
+        moment = datetime.fromtimestamp(int(str(last_at)), tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    return f", last at {moment:%H:%M}Z"
+
+
+async def _dropped_delivery_findings(assignment_ids: Sequence[uuid.UUID]) -> list[FleetFinding]:
+    """#4021: the automations whose re-raised case events were dropped at their queue limit this burst."""
+    from app.services.ctem_case_drop_catch_up import dropped_bursts
+
+    bursts = await dropped_bursts(assignment_ids)
+    if not bursts:
+        return []
+    dropped = sum(b["count"] for b in bursts.values())
+    waiting = sum(b["waiting"] or 0 for b in bursts.values())
+    summary = f"{dropped} case delivery(ies) dropped at the queue limit of {len(bursts)} automation(s)"
+    if waiting:
+        summary += f", {waiting} case(s) still waiting for their catch-up"
+    return [_finding("case_deliveries_dropped", summary, [f"{aid}:{b['count']}" for aid, b in sorted(bursts.items())])]
 
 
 async def _work_item_findings(
@@ -576,6 +882,12 @@ async def _work_item_findings(
     ).all()
     past_due = [wid for wid, human in overdue if not human]
     if past_due:
+        # Late only because it waits on its case's open decision: not an owner's question (#4388).
+        from app.services.work_item_case_decision_fold import items_waiting_on_case_decision
+
+        behind = await items_waiting_on_case_decision(db, past_due)
+        past_due = [wid for wid in past_due if wid not in behind]
+    if past_due:
         out.append(_finding("past_due", f"{len(past_due)} open item(s) past their due date", past_due))
     # A person's open decision past its due date: its card is the decision (remind, never a new card).
     decisions_due = [wid for wid, human in overdue if human]
@@ -605,6 +917,16 @@ async def _work_item_findings(
                 f"{len(unapplied)} answered decision(s) open for {int(UNAPPLIED_AFTER.total_seconds() // 60)} "
                 "minutes or more that nothing applied: their owner has no enabled automation taking them",
                 unapplied,
+            )
+        )
+    asked = await _asked_unclaimed(db, scope, now)
+    if asked:
+        out.append(
+            _finding(
+                "ask_inbox_unclaimed",
+                f"{len(asked)} item(s) a person sent to their owner's inbox "
+                f"{int(UNAPPLIED_AFTER.total_seconds() // 60)} minutes ago or more that no inbox took",
+                asked,
             )
         )
     blocked = (
@@ -799,6 +1121,47 @@ async def _answered_unapplied(db: AsyncSession, scope: Any, now: datetime) -> li
     return [wid for wid, payload, last in rows if unapplied_answer(payload, last_activity_at=last)]
 
 
+def ask_left_unclaimed(payload: Any, *, last_activity_at: datetime | None, now: datetime) -> bool:
+    """Whether an ask sent through the inbox (``payload._ask.via`` "inbox") waits since
+    :data:`UNAPPLIED_AFTER` or more with nothing moved on the item since (#4111)."""
+    sent = (payload or {}).get("_ask") if isinstance(payload, dict) else None
+    if not isinstance(sent, dict) or sent.get("via") != "inbox":
+        return False
+    try:
+        at = datetime.fromisoformat(str(sent.get("at")))
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    if now - at < UNAPPLIED_AFTER:
+        return False
+    if last_activity_at is None:
+        return True
+    last = last_activity_at if last_activity_at.tzinfo else last_activity_at.replace(tzinfo=UTC)
+    return last <= at + timedelta(seconds=1)
+
+
+async def _asked_unclaimed(db: AsyncSession, scope: Any, now: datetime) -> list[uuid.UUID]:
+    """Open, unclaimed items an ask sent to their owner's inbox that no inbox took (#4111)."""
+    from app.models.work_item import WorkItem
+
+    rows = (
+        await db.execute(
+            select(WorkItem.id, WorkItem.payload, WorkItem.last_activity_at)
+            .where(
+                scope,
+                WorkItem.status == "open",
+                WorkItem.claimed_by_agent_id.is_(None),
+                WorkItem.action_mode.is_(None),
+                WorkItem.last_activity_at < now - UNAPPLIED_AFTER,
+            )
+            .order_by(WorkItem.created_at.desc())
+            .limit(NOT_PICKED_UP_SCAN)
+        )
+    ).all()
+    return [wid for wid, payload, last in rows if ask_left_unclaimed(payload, last_activity_at=last, now=now)]
+
+
 async def _work_item_listeners(db: AsyncSession, owners: set[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
     """Per owner, the ``correlation_key`` match values of its enabled ``platform_event``
     assignments that hear ``work_item.*`` events on a filtered key.
@@ -910,32 +1273,63 @@ async def _shared_state_findings(
     from app.core.config import settings
     from app.core.utils import safe_uuid
     from app.models.shared_state import SHARED_STATE_ACTIVE_STATUS, SharedState
-    from app.services.shared_state import _workspace_tiers, shared_state_visible_clause
+    from app.services.shared_state import ARCHIVE_STAMP, _workspace_tiers, shared_state_visible_clause
 
     limit = int(settings.shared_state_value_soft_limit_chars)
+    hard = int(settings.shared_state_value_hard_limit_chars or 0)
     readable, _ = await _workspace_tiers(db, user_id)
     parts = [SharedState.workspace_id == fleet.workspace_id] if fleet.workspace_id else []
     if agent_ids:
         parts.append(SharedState.owner_agent_id.in_(list(agent_ids)))
     if not parts:
         return []
-    keys = (
-        (
-            await db.execute(
-                select(SharedState.key).where(
-                    shared_state_visible_clause(safe_uuid(user_id) if user_id else None, readable),
-                    or_(*parts),
-                    SharedState.status == SHARED_STATE_ACTIVE_STATUS,
-                    func.length(cast(SharedState.value, String)) > limit,
-                )
-            )
+    visible = (
+        shared_state_visible_clause(safe_uuid(user_id) if user_id else None, readable),
+        or_(*parts),
+        SharedState.status == SHARED_STATE_ACTIVE_STATUS,
+    )
+    size = func.length(cast(SharedState.value, String))
+    rows = (
+        await db.execute(
+            select(
+                SharedState.key,
+                size,
+                cast(SharedState.value, String).contains(f'"{ARCHIVE_STAMP}"'),
+            ).where(*visible, size > limit)
         )
+    ).all()
+    if not rows:
+        return []
+    policies = (
+        (await db.execute(select(SharedState.retention).where(*visible, SharedState.retention.is_not(None))))
         .scalars()
         .all()
     )
+    keys = oversize_state_keys(rows, archive_keys(policies), hard=hard)
     if not keys:
         return []
     return [_finding("oversize_state", f"{len(keys)} shared-state entr(y/ies) over {limit:,} characters", keys)]
+
+
+def archive_keys(policies: Iterable[object]) -> set[str]:
+    """The keys the retention policies roll into (their ``archive_key``)."""
+    return {
+        p["archive_key"] for p in policies if isinstance(p, dict) and isinstance(p.get("archive_key"), str)
+    }
+
+
+def oversize_state_keys(rows: Iterable[Sequence[Any]], archives: set[str], *, hard: int) -> list[str]:
+    """The keys of *rows* (key, size, archive-stamped) that are an ``oversize_state`` finding (#4338).
+
+    *rows* are already over the soft limit. An archive (stamped items, or named
+    in *archives*) is reported only over the *hard* limit (0: never).
+    """
+    out = []
+    for key, size, stamped in rows:
+        if (stamped or key in archives) and not (hard > 0 and (size or 0) > hard):
+            continue
+        out.append(key)
+    return out
 
 
 async def _handover_findings(db: AsyncSession, fleet: Fleet) -> list[FleetFinding]:

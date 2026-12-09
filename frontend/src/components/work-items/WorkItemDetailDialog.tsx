@@ -16,8 +16,11 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 /**
  * Everything one work item says: who acts on it and whether anything
  * will, where it came from and for whom, why the reader sees it, its full
- * description, result and payload, and its timeline. Opened from a row or
- * from a link carrying `?item=<id>` (a run's "Scheduled" badge).
+ * description, result and payload, and its timeline. Two containers draw it:
+ * the full page of Tasks (`pages/WorkItemDetail.tsx`, #2471) from the
+ * exported parts, and `WorkItemDetailDialog` over a host page that must stay
+ * behind it (a fleet's or a workspace's Work Items list with `?item=<id>`, a
+ * CTEM case with `?decision=<id>`).
  *
  * Layout: the badges, then a compact grid of the item's facts (who
  * created it, where, for whom, its key, its time), then the description and
@@ -457,27 +460,62 @@ function Timeline({ item }: { item: WorkItem }) {
   );
 }
 
-function Body({
+/** The state of an item at a glance: status, priority, staleness, visibility. */
+export function WorkItemBadges({ item }: { item: WorkItem }) {
+  const { t_i18n } = useFormatter();
+  const scheduled = isScheduledItem(item) ? item : null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {scheduled ? (
+        <ScheduleStateBadge scheduled={scheduled.scheduled} />
+      ) : blockedKind(item) ? (
+        // The same chip as the row: Waiting or Blocked, with why.
+        <BlockedStatusBadge
+          kind={blockedKind(item) ?? "action"}
+          blockers={unfinishedBlockers(item).map((b) => b.title || t_i18n("a work item you cannot open"))}
+          cancelled={cancelledBlockers(item).map((b) => b.title || t_i18n("a work item you cannot open"))}
+          reason={blockedReason(item)}
+        />
+      ) : (
+        <Badge variant="secondary" className="content-caption">{t_i18n(STATUS_LABELS[item.status])}</Badge>
+      )}
+      {!scheduled && blockedWithoutReason(item) && <WorkItemNoReasonChip />}
+      <Badge variant="secondary" className="content-caption">{t_i18n(PRIORITY_LABELS[item.priority])}</Badge>
+      {item.is_stale && (
+        <Tip content={staleReasonText(t_i18n, item)} wrap>
+          <Badge
+            variant="secondary"
+            className="content-caption gap-1 text-feedback-warning-tertiary bg-feedback-alert-primary/10"
+            data-testid="work-item-stale-badge"
+          >
+            <AlertTriangle className="h-3 w-3" aria-hidden /> {staleBadgeText(t_i18n, item)}
+          </Badge>
+        </Tip>
+      )}
+      {item.context && <WorkItemVisibilityBadge visibility={item.context.visibility} />}
+    </div>
+  );
+}
+
+/**
+ * The body of an item, top to bottom, for a container that spaces its
+ * children. *onDone* runs once an answer or an ask left the item.
+ */
+export function WorkItemSections({
   item,
   actions,
-  onClose,
+  onDone,
   inCase = false,
 }: {
   item: WorkItem;
   actions: WorkItemActions;
-  onClose: () => void;
+  onDone: () => void;
   inCase?: boolean;
 }) {
   const { t_i18n } = useFormatter();
   const context = item.context;
   const scheduled = isScheduledItem(item) ? item : null;
   const payload = visiblePayload(item.payload);
-  const closable = canClose(item) && !!actions.close;
-  // Read but not writable for the reader (#1845): the write actions stay
-  // visible, disabled, with why, instead of answering "not found".
-  const lockedReason = item.can_write === false ? item.read_only_reason || t_i18n("Read-only for you.") : null;
-  // The decision recipient may cancel an item they cannot otherwise change (#1910).
-  const cancelLocked = item.can_cancel === true ? null : lockedReason;
   // An item waiting for the reader leads with its decision; the run notes
   // below it are history, folded until asked for.
   const deciding = !scheduled && waitsForAnswer(item);
@@ -490,142 +528,179 @@ function Body({
   );
   return (
     <>
-      <DialogHeader>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {scheduled ? (
-            <ScheduleStateBadge scheduled={scheduled.scheduled} />
-          ) : blockedKind(item) ? (
-            // The same chip as the row: Waiting or Blocked, with why.
-            <BlockedStatusBadge
-              kind={blockedKind(item) ?? "action"}
-              blockers={unfinishedBlockers(item).map((b) => b.title || t_i18n("a work item you cannot open"))}
-              cancelled={cancelledBlockers(item).map((b) => b.title || t_i18n("a work item you cannot open"))}
-              reason={blockedReason(item)}
-            />
-          ) : (
-            <Badge variant="secondary" className="content-caption">{t_i18n(STATUS_LABELS[item.status])}</Badge>
-          )}
-          {!scheduled && blockedWithoutReason(item) && <WorkItemNoReasonChip />}
-          <Badge variant="secondary" className="content-caption">{t_i18n(PRIORITY_LABELS[item.priority])}</Badge>
-          {item.is_stale && (
-            <Tip content={staleReasonText(t_i18n, item)} wrap>
-              <Badge
-                variant="secondary"
-                className="content-caption gap-1 text-feedback-warning-tertiary bg-feedback-alert-primary/10"
-                data-testid="work-item-stale-badge"
-              >
-                <AlertTriangle className="h-3 w-3" aria-hidden /> {staleBadgeText(t_i18n, item)}
-              </Badge>
-            </Tip>
-          )}
-          {context && <WorkItemVisibilityBadge visibility={context.visibility} />}
-        </div>
-      </DialogHeader>
-
-      <div className="max-h-[62vh] space-y-5 overflow-y-auto pr-1" data-testid="work-item-detail">
-        {deciding && <WorkItemDecisionCard item={item} inCase={inCase} canAnswer={!!actions.answer} onAnswered={onClose} />}
-        {/* An item on a CTEM case, answered or not, opens its case first (#2370); the card above carries it when deciding.
-            Opened over its own case page (#3021), it links nowhere: the reader is on the case already. */}
-        {!deciding && !inCase && <WorkItemCaseLink item={item} />}
-        {!deciding && !scheduled && offersAskTheAgent(item) && (
-          <section className="rounded-sm border border-elevation-subtle p-3" data-testid="work-item-ask-agent-section">
-            <WorkItemAskAgent item={item} bordered={false} onDone={onClose} />
-          </section>
+      {deciding && <WorkItemDecisionCard item={item} inCase={inCase} canAnswer={!!actions.answer} onAnswered={onDone} />}
+      {/* An item on a CTEM case, answered or not, opens its case first (#2370); the card above carries it when deciding.
+          Opened over its own case page (#3021), it links nowhere: the reader is on the case already. */}
+      {!deciding && !inCase && <WorkItemCaseLink item={item} />}
+      {!deciding && !scheduled && offersAskTheAgent(item) && (
+        <section className="rounded-sm border border-elevation-subtle p-3" data-testid="work-item-ask-agent-section">
+          <WorkItemAskAgent item={item} bordered={false} onDone={onDone} />
+        </section>
+      )}
+      <Facts item={item} context={context} />
+      {scheduled && <ScheduledDetails item={scheduled} full />}
+      <Section icon={FileText} title={t_i18n("Details")}>
+        {deciding && item.description ? (
+          <details data-testid="work-item-description-folded">
+            <DisclosureSummary>{t_i18n("Show the full description")}</DisclosureSummary>
+            <div className="pt-2">{description}</div>
+          </details>
+        ) : (
+          description
         )}
-        <Facts item={item} context={context} />
-        {scheduled && <ScheduledDetails item={scheduled} full />}
-        <Section icon={FileText} title={t_i18n("Details")}>
-          {deciding && item.description ? (
-            <details data-testid="work-item-description-folded">
-              <DisclosureSummary>{t_i18n("Show the full description")}</DisclosureSummary>
-              <div className="pt-2">{description}</div>
-            </details>
-          ) : (
-            description
-          )}
+      </Section>
+      {item.result && !scheduled && (
+        <Section icon={CheckCircle2} title={t_i18n("Result")}>
+          <ChatMarkdown content={item.result} className="chat-markdown content-base" remoteImages={false} />
+          <OutcomeReview block={item.roi} className="mt-3" />
         </Section>
-        {item.result && !scheduled && (
-          <Section icon={CheckCircle2} title={t_i18n("Result")}>
-            <ChatMarkdown content={item.result} className="chat-markdown content-base" remoteImages={false} />
-            <OutcomeReview block={item.roi} className="mt-3" />
-          </Section>
-        )}
-        {(item.attachments?.files.length || item.attachments?.gone) ? (
-          <Section icon={Paperclip} title={t_i18n("Files")}>
-            <WorkItemFiles attachments={item.attachments} />
-          </Section>
-        ) : null}
-        {context && !scheduled && <WhoActs item={item} context={context} />}
-        {context && (
-          <Section icon={Eye} title={t_i18n("Why you see it")}>
-            <p>
-              {t_i18n(VISIBILITY_EXPLANATIONS[context.visibility.reason], {
-                workspace: context.visibility.workspace?.name ?? "",
-              })}
-            </p>
-          </Section>
-        )}
-        {payload && (
-          <Section icon={Braces} title={t_i18n("Payload")}>
-            <pre className="max-h-56 overflow-auto rounded-sm border border-elevation-subtle bg-elevation-hover p-2 font-mono-plex text-[11px]">
-              {JSON.stringify(payload, null, 2)}
-            </pre>
-          </Section>
-        )}
-        <Timeline item={item} />
-      </div>
+      )}
+      {(item.attachments?.files.length || item.attachments?.gone) ? (
+        <Section icon={Paperclip} title={t_i18n("Files")}>
+          <WorkItemFiles attachments={item.attachments} />
+        </Section>
+      ) : null}
+      {context && !scheduled && <WhoActs item={item} context={context} />}
+      {context && (
+        <Section icon={Eye} title={t_i18n("Why you see it")}>
+          <p>
+            {t_i18n(VISIBILITY_EXPLANATIONS[context.visibility.reason], {
+              workspace: context.visibility.workspace?.name ?? "",
+            })}
+          </p>
+        </Section>
+      )}
+      {payload && (
+        <Section icon={Braces} title={t_i18n("Payload")}>
+          <pre className="max-h-56 overflow-auto rounded-sm border border-elevation-subtle bg-elevation-hover p-2 font-mono-plex text-[11px]">
+            {JSON.stringify(payload, null, 2)}
+          </pre>
+        </Section>
+      )}
+      <Timeline item={item} />
+    </>
+  );
+}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-elevation-subtle pt-3">
-        {actions.remove && (
-          <Tip content={lockedReason} wrap="auto" wrapClassName="mr-auto inline-flex">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mr-auto gap-1 text-feedback-error-primary"
-              disabled={actions.busy || !!lockedReason}
-              onClick={() => actions.remove?.(item)}
-            >
-              <Trash2 className="h-3.5 w-3.5" /> {t_i18n("Delete")}
-            </Button>
-          </Tip>
-        )}
-        {scheduled && <ScheduleActions item={scheduled} />}
-        {actions.requeue && canRequeue(item) && (
-          <Tip content={lockedReason ?? t_i18n(REQUEUE_EFFECT)} wrap="auto">
+/** Whether `WorkItemActionButtons` draws anything for this reader. */
+export function hasWorkItemActions(item: WorkItem, actions: WorkItemActions): boolean {
+  return (
+    !!actions.remove ||
+    isScheduledItem(item) ||
+    (!!actions.requeue && canRequeue(item)) ||
+    (!!actions.close && canClose(item))
+  );
+}
+
+/**
+ * The actions of an item, for a container that lays them in a row.
+ * *removeClassName* places Delete apart from the others (a dialog footer).
+ */
+export function WorkItemActionButtons({
+  item,
+  actions,
+  removeClassName,
+}: {
+  item: WorkItem;
+  actions: WorkItemActions;
+  removeClassName?: string;
+}) {
+  const { t_i18n } = useFormatter();
+  const scheduled = isScheduledItem(item) ? item : null;
+  const closable = canClose(item) && !!actions.close;
+  // Read but not writable for the reader (#1845): the write actions stay
+  // visible, disabled, with why, instead of answering "not found".
+  const lockedReason = item.can_write === false ? item.read_only_reason || t_i18n("Read-only for you.") : null;
+  // The decision recipient may cancel an item they cannot otherwise change (#1910).
+  const cancelLocked = item.can_cancel === true ? null : lockedReason;
+  return (
+    <>
+      {actions.remove && (
+        <Tip content={lockedReason} wrap="auto" wrapClassName={cn("inline-flex", removeClassName)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn("gap-1 text-feedback-error-primary", removeClassName)}
+            disabled={actions.busy || !!lockedReason}
+            onClick={() => actions.remove?.(item)}
+          >
+            <Trash2 className="h-3.5 w-3.5" /> {t_i18n("Delete")}
+          </Button>
+        </Tip>
+      )}
+      {scheduled && <ScheduleActions item={scheduled} />}
+      {actions.requeue && canRequeue(item) && (
+        <Tip content={lockedReason ?? t_i18n(REQUEUE_EFFECT)} wrap="auto">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1"
+            disabled={actions.busy || !!lockedReason}
+            onClick={() => actions.requeue?.(item)}
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Put back in the queue")}
+          </Button>
+        </Tip>
+      )}
+      {closable && (
+        <>
+          <Tip content={cancelLocked ?? t_i18n(CLOSE_EFFECTS.cancelled)} wrap="auto">
             <Button
               variant="ghost"
               size="sm"
               className="gap-1"
-              disabled={actions.busy || !!lockedReason}
-              onClick={() => actions.requeue?.(item)}
+              disabled={!!cancelLocked}
+              onClick={() => actions.close?.(item, "cancelled")}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Put back in the queue")}
+              <XCircle className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Cancel work item")}
             </Button>
           </Tip>
-        )}
-        {closable && (
-          <>
-            <Tip content={cancelLocked ?? t_i18n(CLOSE_EFFECTS.cancelled)} wrap="auto">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1"
-                disabled={!!cancelLocked}
-                onClick={() => actions.close?.(item, "cancelled")}
-              >
-                <XCircle className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Cancel work item")}
+          {/* Not on an item that waits for open dependencies: the row hides it too. */}
+          {offersMarkDone(item) && (
+            <Tip content={lockedReason ?? t_i18n(CLOSE_EFFECTS.done)} wrap="auto">
+              <Button size="sm" className="gap-1" disabled={!!lockedReason} onClick={() => actions.close?.(item, "done")}>
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Mark done")}
               </Button>
             </Tip>
-            {/* Not on an item that waits for open dependencies: the row hides it too. */}
-            {offersMarkDone(item) && (
-              <Tip content={lockedReason ?? t_i18n(CLOSE_EFFECTS.done)} wrap="auto">
-                <Button size="sm" className="gap-1" disabled={!!lockedReason} onClick={() => actions.close?.(item, "done")}>
-                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> {t_i18n("Mark done")}
-                </Button>
-              </Tip>
-            )}
-          </>
-        )}
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+/** An item that cannot be read: deleted, or not one of the reader's. */
+export function WorkItemUnavailable() {
+  return (
+    <EmptyState
+      icon={ListTodo}
+      title="This work item is no longer available."
+      description="It was deleted, or it is not one you can see."
+    />
+  );
+}
+
+function Body({
+  item,
+  actions,
+  onClose,
+  inCase,
+}: {
+  item: WorkItem;
+  actions: WorkItemActions;
+  onClose: () => void;
+  inCase: boolean;
+}) {
+  return (
+    <>
+      <DialogHeader>
+        <WorkItemBadges item={item} />
+      </DialogHeader>
+      <div className="max-h-[62vh] space-y-5 overflow-y-auto pr-1" data-testid="work-item-detail">
+        <WorkItemSections item={item} actions={actions} onDone={onClose} inCase={inCase} />
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-elevation-subtle pt-3">
+        <WorkItemActionButtons item={item} actions={actions} removeClassName="mr-auto" />
       </div>
     </>
   );
@@ -666,14 +741,9 @@ export function WorkItemDetailDialog({
         ) : item ? (
           <Body item={item} actions={actionsFor(item)} onClose={onClose} inCase={inCase} />
         ) : (
-          <EmptyState
-            icon={ListTodo}
-            title="This work item is no longer available."
-            description="It was deleted, or it is not one you can see."
-          />
+          <WorkItemUnavailable />
         )}
       </DialogContent>
     </Dialog>
   );
 }
-

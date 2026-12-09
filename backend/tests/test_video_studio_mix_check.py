@@ -177,7 +177,7 @@ def _pace(scene: str, words: int, seconds: float, speed: float = 1.0, start: flo
 
 
 def test_words_a_minute_per_scene_are_reported_and_out_of_range_flagged():
-    paces = [_pace("intro", 15, 9.0), _pace("demo", 22, 8.0, start=11.0), _pace("outro", 10, 3.0, start=20.5)]
+    paces = [_pace("intro", 15, 9.0), _pace("demo", 22, 8.0, start=11.0), _pace("outro", 30, 9.0, start=20.5)]
     report = mix_check.analyse(_blocks(lambda _t: -16.0, 24.0), duration=24.0, scenes=SCENES, paces=paces)
     rows = {row["scene_id"]: row for row in report.scenes}
     assert rows["intro"]["wpm"] == 100.0 and rows["demo"]["wpm"] == 165.0 and rows["outro"]["wpm"] == 200.0

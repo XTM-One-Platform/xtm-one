@@ -59,8 +59,11 @@ from app.integrations.providers.anyrun import build_tools as anyrun_tools
 from app.integrations.providers.ashby import build_tools as ashby_tools
 from app.integrations.providers.attackiq import build_tools as attackiq_tools
 from app.integrations.providers.aws_security import build_tools as aws_security_tools
+from app.integrations.providers.azure_cloud import build_tools as azure_tools
 from app.integrations.providers.bluesky import build_tools as bluesky_tools
 from app.integrations.providers.brave_search import build_tools as brave_search_tools
+from app.integrations.providers.censys import build_tools as censys_tools
+from app.integrations.providers.cloudflare import build_tools as cloudflare_tools
 from app.integrations.providers.concord import build_tools as concord_tools
 from app.integrations.providers.credly import build_tools as credly_tools
 from app.integrations.providers.crowdsec import build_tools as crowdsec_tools
@@ -90,6 +93,7 @@ from app.integrations.providers.figma import build_tools as figma_tools
 from app.integrations.providers.filigran_ai import build_tools as filigran_ai_tools
 from app.integrations.providers.flashpoint import build_tools as flashpoint_tools
 from app.integrations.providers.fortisiem import build_tools as fortisiem_tools
+from app.integrations.providers.gcp_cloud import build_tools as gcp_cloud_tools
 from app.integrations.providers.gemini import build_tools as gemini_tools
 from app.integrations.providers.giphy import MEDIA_HOSTS as GIPHY_MEDIA_HOSTS
 from app.integrations.providers.giphy import build_tools as giphy_tools
@@ -116,6 +120,7 @@ from app.integrations.providers.intune import build_tools as intune_tools
 from app.integrations.providers.jira import build_tools as jira_tools
 from app.integrations.providers.kubernetes import build_tools as kubernetes_tools
 from app.integrations.providers.kubernetes import encode_ca_segment as kubernetes_ca_segment
+from app.integrations.providers.learnworlds import build_tools as learnworlds_tools
 from app.integrations.providers.letsignit import build_tools as letsignit_tools
 from app.integrations.providers.linkedin import build_tools as linkedin_tools
 from app.integrations.providers.lmstudio import (
@@ -135,6 +140,7 @@ from app.integrations.providers.netsuite import build_tools as netsuite_tools
 from app.integrations.providers.newsapi import build_tools as newsapi_tools
 from app.integrations.providers.notion import build_tools as notion_tools
 from app.integrations.providers.odoo import build_tools as odoo_tools
+from app.integrations.providers.okta import build_tools as okta_tools
 from app.integrations.providers.onepassword import build_tools as onepassword_tools
 from app.integrations.providers.openaev import build_tools as openaev_tools
 from app.integrations.providers.openai import build_tools as openai_tools
@@ -147,12 +153,14 @@ from app.integrations.providers.opencrq import build_tools as opencrq_tools
 from app.integrations.providers.opencrq.procedure_manifest import PROBE, Manifest, ProbeLater
 from app.integrations.providers.opencti import build_tools as opencti_tools
 from app.integrations.providers.ovhcloud import build_tools as ovhcloud_tools
+from app.integrations.providers.ovhcloud_ai_endpoints import build_tools as ovhcloud_ai_endpoints_tools
 from app.integrations.providers.pagerduty import build_tools as pagerduty_tools
 from app.integrations.providers.pennylane import build_tools as pennylane_tools
 from app.integrations.providers.perk import build_tools as perk_tools
 from app.integrations.providers.picus import build_tools as picus_tools
 from app.integrations.providers.planhat import build_tools as planhat_tools
 from app.integrations.providers.platform_email import build_tools as platform_email_tools
+from app.integrations.providers.prisma_cloud import build_tools as prisma_cloud_tools
 from app.integrations.providers.proofpoint import build_tools as proofpoint_tools
 from app.integrations.providers.purview import build_tools as purview_tools
 from app.integrations.providers.qradar import build_tools as qradar_tools
@@ -166,6 +174,7 @@ from app.integrations.providers.recorded_future import (
     build_tools as recorded_future_tools,
 )
 from app.integrations.providers.rss import build_tools as rss_tools
+from app.integrations.providers.runzero import build_tools as runzero_tools
 from app.integrations.providers.rydoo import build_tools as rydoo_tools
 from app.integrations.providers.securityscorecard import (
     build_tools as securityscorecard_tools,
@@ -178,6 +187,7 @@ from app.integrations.providers.ses import build_tools as ses_tools
 from app.integrations.providers.shodan import build_tools as shodan_tools
 from app.integrations.providers.slack import build_tools as slack_tools
 from app.integrations.providers.slack_bot import build_tools as slack_bot_tools
+from app.integrations.providers.snyk import build_tools as snyk_tools
 from app.integrations.providers.socradar import build_tools as socradar_tools
 from app.integrations.providers.spendesk import build_tools as spendesk_tools
 from app.integrations.providers.splunk import build_tools as splunk_tools
@@ -204,12 +214,14 @@ from app.integrations.providers.whatsapp_gateway import BACKEND_GATEWAY as WHATS
 from app.integrations.providers.whatsapp_gateway import gateway_token as whatsapp_gateway_token
 from app.integrations.providers.wiz import build_tools as wiz_tools
 from app.integrations.providers.wordsmith import build_tools as wordsmith_tools
+from app.integrations.providers.workramp import build_tools as workramp_tools
 from app.integrations.providers.x import build_tools as x_tools
 from app.integrations.providers.xdr import build_tools as xdr_tools
 from app.integrations.providers.xsoar import build_tools as xsoar_tools
 from app.integrations.providers.xtm_hub import build_tools as xtm_hub_tools
 from app.integrations.providers.youtrack import build_tools as youtrack_tools
 from app.integrations.providers.zendesk import build_tools as zendesk_tools
+from app.integrations.providers.zscaler import build_tools as zscaler_tools
 from app.integrations.service_token_exchange import (
     oauth_exchange_spec,
     read_service_token_answer,
@@ -1039,6 +1051,8 @@ PROVIDER_TOOLS = {
     "intune": intune_tools,
     "defender": defender_tools,
     "entra": entra_tools,
+    "azure_cloud": azure_tools,
+    "gcp_cloud": gcp_cloud_tools,
     "purview": purview_tools,
     "tanium": tanium_tools,
     "xsoar": xsoar_tools,
@@ -1067,11 +1081,18 @@ PROVIDER_TOOLS = {
     "aikido": aikido_tools,
     "airwallex": airwallex_tools,
     "rydoo": rydoo_tools,
+    "workramp": workramp_tools,
     "spendesk": spendesk_tools,
+    "learnworlds": learnworlds_tools,
     "sublime": sublime_tools,
     "proofpoint": proofpoint_tools,
     "servicenow": servicenow_tools,
     "tenable": tenable_tools,
+    "okta": okta_tools,
+    "snyk": snyk_tools,
+    "runzero": runzero_tools,
+    "prisma_cloud": prisma_cloud_tools,
+    "zscaler": zscaler_tools,
     "thehive": thehive_tools,
     "threatconnect": threatconnect_tools,
     "cyware": cyware_tools,
@@ -1092,10 +1113,14 @@ PROVIDER_TOOLS = {
     "lmstudio": lmstudio_tools,
     # The MeraGPT catalog and requests behind its console and shipped dashboard: read tools only.
     "meragpt": meragpt_tools,
+    # The OVHcloud AI Endpoints catalog behind its console and shipped dashboard: a read tool only.
+    "ovhcloud_ai_endpoints": ovhcloud_ai_endpoints_tools,
     "misp": misp_tools,
     "mitre_atlas": mitre_atlas_tools,
     "mitre_attack": mitre_attack_tools,
     "shodan": shodan_tools,
+    "censys": censys_tools,
+    "cloudflare": cloudflare_tools,
     "urlscan": urlscan_tools,
     "picus": picus_tools,
     "anomali": anomali_tools,
@@ -1800,6 +1825,12 @@ class _SafeIntegrationExecutor(CallableToolExecutor):
     error messages via ``format_http_error`` / ``format_network_error``
     for anything that slips through.
     """
+
+    def __init__(self) -> None:
+        super().__init__()
+        #: Integration ids whose token the platform re-mints (platform-managed):
+        #: the run's auth guard retries their 401 once with a forced re-mint (#4165).
+        self.remintable: set[str] = set()
 
     async def execute_tool(self, call: ToolCall) -> ToolResult:
         handler = self._handlers.get(call.name)
@@ -2689,6 +2720,54 @@ async def _resolve_token(
         )
         return None
 
+    # --- Microsoft Azure (Resource Manager, app-only client credentials) ---
+    # Same compound as Entra's app-only mode: tenant_id (extra config) and the
+    # client id and secret columns; the provider mints its own ARM token.
+    if provider == "azure_cloud":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (azure_cloud): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        tenant_id = str(extra.get("tenant_id") or "").strip()
+        client_id = (
+            decrypt_value(integ.client_id_enc) if integ.client_id_enc else str(extra.get("client_id") or "")
+        ).strip()
+        client_secret = ((await reveal_field(integ, "client_secret_enc")) or "").strip()
+        if not (tenant_id and client_id and client_secret):
+            logger.warning(
+                "Integration '%s' (azure_cloud) is missing the tenant ID, client ID or client secret.",
+                integ.name,
+            )
+        # Partial compound (not None): the provider names what to fix at call time.
+        return f"{tenant_id}||{client_id}||{client_secret}"
+
+    # --- Google Cloud (Cloud Asset Inventory, service account JSON key) ---
+    # The key in api_key_enc, the scope in extra config; the provider mints its
+    # own access token and defaults the scope to the key's project.
+    if provider == "gcp_cloud":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (gcp_cloud): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        scope = str(extra.get("scope") or "").strip()
+        sa_json = ((await reveal_field(integ, "api_key_enc")) or "").strip()
+        if not sa_json:
+            logger.warning("Integration '%s' (gcp_cloud) is missing the service account JSON key.", integ.name)
+        # Partial compound (not None): the provider names what to fix at call time.
+        return f"{scope}||{sa_json}"
+
     # --- Microsoft Entra ID (Azure AD identity & access management) ---
     # Entra uses a single Microsoft Graph audience, so the OAuth (delegated)
     # mode falls through to the generic OAuth token-decryption path below — the
@@ -3137,6 +3216,27 @@ async def _resolve_token(
         rydoo_secret = (await reveal_field(integ, "api_key_enc")) or ""
         return rydoo_token_from_config(rydoo_secret, rydoo_extra)
 
+    # --- WorkRamp (bearer API token, US or EU host, optional academy id) ---
+    # The API token is the API key column; the region and the academy id live
+    # in extra_config. The provider gets ``base_url||academy_id||api_token``.
+    if provider == "workramp":
+        from app.integrations.providers.workramp import (
+            token_from_config as workramp_token_from_config,
+        )
+
+        workramp_extra = {}
+        if integ.extra_config_enc:
+            try:
+                workramp_extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (workramp): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        workramp_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        return workramp_token_from_config(workramp_secret, workramp_extra)
+
     # --- Spendesk (OAuth2 client credentials, production or sandbox host) ---
     # The client secret is the API key column; the environment and the client
     # id live in extra_config. The provider gets ``environment||client_id||secret``
@@ -3158,6 +3258,28 @@ async def _resolve_token(
                 )
         spendesk_secret = (await reveal_field(integ, "api_key_enc")) or ""
         return spendesk_token_from_config(spendesk_secret, spendesk_extra)
+
+    # --- LearnWorlds (school host, Lw-Client, client credentials or access token) ---
+    # The client secret (or access token) is the API key column; the school
+    # URL, the client id and the credential type live in extra_config. The
+    # provider gets ``school_url||client_id||credential_type||secret``.
+    if provider == "learnworlds":
+        from app.integrations.providers.learnworlds import (
+            token_from_config as learnworlds_token_from_config,
+        )
+
+        learnworlds_extra = {}
+        if integ.extra_config_enc:
+            try:
+                learnworlds_extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (learnworlds): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        learnworlds_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        return learnworlds_token_from_config(learnworlds_secret, learnworlds_extra)
 
     # --- CrowdSec (two independent x-api-key credentials) ---
     # The CTI API (cti.api.crowdsec.net) and the Service API
@@ -3668,6 +3790,61 @@ async def _resolve_token(
                 integ.name,
             )
         return f"{api_endpoint_url}||{wiz_client_id}||{client_secret}"
+
+    # --- Prisma Cloud (access key exchanged for a login JWT) ---
+    # The provider needs ``api_url||access_key_id||secret_key``: the secret key
+    # lives in api_key_enc, the access key ID and the stack's API URL in
+    # extra_config (an empty URL is https://api.prismacloud.io). The secret is
+    # the FINAL segment, parsed with greedy_last. A partial compound keeps the
+    # tools and surfaces the call-time configuration error (as Wiz).
+    if provider == "prisma_cloud":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (prisma_cloud): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        secret_key = (await reveal_field(integ, "api_key_enc")) or ""
+        prisma_url = (extra.get("api_url") or "").strip().rstrip("/")
+        access_key_id = (extra.get("access_key_id") or "").strip()
+        if not (access_key_id and secret_key):
+            logger.warning(
+                "Integration '%s' (prisma_cloud) is missing the access key ID or the secret key. "
+                "Set the access key ID in extra config and the secret key in the API Key field.",
+                integ.name,
+            )
+        return f"{prisma_url}||{access_key_id}||{secret_key}"
+
+    # --- Zscaler (ZIdentity client credentials, ZIA and ZPA through OneAPI) ---
+    # The provider needs ``vanity_domain||cloud||customer_id||client_id||client_secret``:
+    # the client secret lives in api_key_enc, the rest in extra_config (an empty
+    # cloud is production, an empty customer ID withholds nothing but makes the
+    # ZPA tools answer a configuration error). The secret is the FINAL segment,
+    # parsed with greedy_last. A partial compound keeps the tools (as Wiz).
+    if provider == "zscaler":
+        extra = {}
+        if integ.extra_config_enc:
+            try:
+                extra = await _reveal_extra(integ)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to decrypt extra_config for '%s' (zscaler): %s",
+                    integ.name,
+                    format_exception_message(exc),
+                )
+        client_secret = (await reveal_field(integ, "api_key_enc")) or ""
+        parts = [(extra.get(key) or "").strip() for key in ("vanity_domain", "cloud", "customer_id", "client_id")]
+        if not (parts[0] and parts[3] and client_secret):
+            logger.warning(
+                "Integration '%s' (zscaler) is missing the vanity domain, the client ID or the client secret. "
+                "Set them in extra config and the client secret in the API Key field.",
+                integ.name,
+            )
+        return "||".join([*parts, client_secret])
 
     # --- Databricks (PAT *or* OAuth machine-to-machine on a workspace host) ---
     # The provider needs ``workspace_url||client_id||warehouse_id||secret``. The
@@ -4295,7 +4472,10 @@ async def _resolve_token(
     # required-base_url providers below emit. Picus also defaults its base URL,
     # and so does XTM Hub (https://hub.filigran.io), whose token is the
     # credential-less ``__no_auth__`` marker. GitLab defaults to
-    # https://gitlab.com; a self-managed instance sets its URL.
+    # https://gitlab.com; a self-managed instance sets its URL. Snyk defaults
+    # to https://api.snyk.io; a regional tenant sets api.eu/au/us.snyk.io.
+    # runZero defaults to https://console.runzero.com; a self-hosted console
+    # sets its URL.
     if provider in (
         "gitlab",
         "infoblox",
@@ -4305,6 +4485,8 @@ async def _resolve_token(
         "picus",
         "sublime",
         "flashpoint",
+        "snyk",
+        "runzero",
         "xtm_hub",
     ):
         base_url = ""
@@ -4324,7 +4506,7 @@ async def _resolve_token(
         return f"{base_url}||{token}"
 
     # Metabase / OpenCTI / OpenAEV / n8n / Grafana / YouTrack / Tanium /
-    # SentinelOne / HarfangLab / AttackIQ / LogRhythm / MISP / TheHive /
+    # SentinelOne / Okta / HarfangLab / AttackIQ / LogRhythm / MISP / TheHive /
     # Mattermost: prepend base_url from extra_config (the tools parse
     # ``base_url||token``). These providers
     # REQUIRE a base URL, so a missing one is a real misconfiguration and
@@ -4344,6 +4526,7 @@ async def _resolve_token(
         "youtrack",
         "tanium",
         "sentinelone",
+        "okta",
         "harfanglab",
         "attackiq",
         "logrhythm",
@@ -4569,6 +4752,8 @@ async def _resolve_token(
 
     # Providers that prepend a single extra_config field to the token
     extra_field_providers: dict[str, str] = {
+        # Censys: the organization id (optional) is prepended as ``organization_id||token``.
+        "censys": "organization_id",
         "credly": "organization_id",
         "concord": "organization_id",
         # DealHub: the instance host (api.dealhub.io when unset) as ``host||token``.
@@ -6942,6 +7127,7 @@ async def _build_integration_tools_inner(
                     refresh_fn = _make_platform_jwt_refresh_fn(
                         integration_id, context.get("user_id")
                     )
+                    executor.remintable.add(str(integration_id))
                 else:
                     # Keyed by the holder: a person's refresh refreshes their
                     # own credential.
@@ -6964,6 +7150,16 @@ async def _build_integration_tools_inner(
                 # so this must stay provider-scoped.
                 if provider == "opencti" and context.get("autonomous"):
                     _builder_kwargs["autonomous"] = True
+                # The OpenCTI credential is the acting person's own account: the
+                # builder then pre-checks their role in chat too (#4464), never
+                # for a service account shared by everyone.
+                if provider == "opencti" and _acts_as_own_account(
+                    _row_cache.get(integration_id),
+                    _integ_auth_type,
+                    (context.get("binding_origin_map") or {}).get(binding_key)
+                    or (context.get("binding_origin_map") or {}).get(provider),
+                ):
+                    _builder_kwargs["user_credentials"] = True
                 # Platform MCP servers (/mcp/opencti) bypass the draft gate:
                 # they are stateless (a draft header set by one JSON-RPC
                 # request cannot persist to the next) so knowledge mutations
@@ -7718,6 +7914,20 @@ TEMPLATE_ORIGIN_OWN = "template_binding"
 #: from :data:`TEMPLATE_ORIGIN_OWN` so downstream logs and traces show which
 #: credentials a run actually used.
 TEMPLATE_ORIGIN_COMPANY_FALLBACK = "template_binding_company_fallback"
+
+
+def _acts_as_own_account(integration: Any, auth_type: str | None, origin: str | None) -> bool:
+    """Whether a binding's credential is the acting person's own account.
+
+    A ``per_user`` integration (each person's own credential on it), a
+    ``platform_managed`` one (a JWT minted for the acting person), or a per-user
+    (template) binding that resolved to their own integration; a service
+    account shared by everyone (a direct binding to a stored token, the
+    company-wide fallback) is not.
+    """
+    if auth_type == "platform_managed" or origin == TEMPLATE_ORIGIN_OWN:
+        return True
+    return integration is not None and is_per_user(integration)
 
 
 def is_company_wide_integration(integ: Any) -> bool:

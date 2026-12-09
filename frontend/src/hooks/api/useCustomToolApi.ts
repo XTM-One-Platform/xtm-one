@@ -15,7 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 /** Custom tool API hooks. */
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { API_BASE, api, getToken } from "@/lib/api";
 import { entityListKey, entityListPath } from "@/lib/entity-list-scope";
@@ -28,6 +28,10 @@ import type {
   EntityListOptions,
   GenerateCustomToolCodeRequest,
   GenerateCustomToolCodeResponse,
+  VersionDetailResponse,
+  VersionDiffResponse,
+  VersionListItem,
+  VersionListResponse,
 } from "@/types";
 
 // --- Custom Tools (User-defined JavaScript tools) ---
@@ -76,12 +80,85 @@ export function useGenerateCustomToolCode() {
 export function useUpdateCustomTool() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: string; user_id?: string | null } & Partial<CreateCustomToolRequest>) =>
+    mutationFn: ({ id, ...data }: { id: string; user_id?: string | null; commit_message?: string } & Partial<CreateCustomToolRequest>) =>
       api.put(`/custom-tools/${id}`, data),
-    onSuccess: () => {
+    onSuccess: (_d, { id }) => {
       syncFlowNodeCatalog(qc);
+      invalidateVersions(qc, id);
       return qc.invalidateQueries({ queryKey: ["custom-tools"] });
     },
+  });
+}
+
+// --- Version history ---
+
+function invalidateVersions(qc: QueryClient, toolId: string) {
+  qc.invalidateQueries({ queryKey: ["custom-tool-versions", toolId] });
+  qc.invalidateQueries({ queryKey: ["custom-tool-version-diff", toolId] });
+}
+
+const VERSIONS_PAGE = 100;
+
+/** The tool's whole history, newest first: the table searches, sorts and pages it. */
+export function useCustomToolVersions(toolId: string) {
+  return useQuery<VersionListItem[]>({
+    queryKey: ["custom-tool-versions", toolId],
+    queryFn: async () => {
+      const versions: VersionListItem[] = [];
+      for (;;) {
+        const page: VersionListResponse = await api.get(
+          `/custom-tools/${toolId}/versions?limit=${VERSIONS_PAGE}&offset=${versions.length}`,
+        );
+        versions.push(...page.items);
+        if (!page.items.length || versions.length >= page.total) return versions;
+      }
+    },
+  });
+}
+
+export function useCustomToolVersionDiff(toolId: string, fromVersion: number | null, toVersion: number | null, enabled: boolean) {
+  return useQuery<VersionDiffResponse>({
+    queryKey: ["custom-tool-version-diff", toolId, fromVersion, toVersion],
+    queryFn: () => api.get(`/custom-tools/${toolId}/versions/diff?from=${fromVersion}&to=${toVersion}`),
+    enabled: enabled && fromVersion !== null && toVersion !== null,
+  });
+}
+
+/** One version as a text document, asked when it is needed (before a rollback). */
+export function useFetchCustomToolVersion() {
+  return useMutation<VersionDetailResponse, Error, { toolId: string; version: number }>({
+    mutationFn: ({ toolId, version }) => api.get(`/custom-tools/${toolId}/versions/${version}`),
+    meta: { readOnly: true },
+  });
+}
+
+export function useRollbackCustomToolVersion() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { toolId: string; version: number; commit_message?: string }>({
+    mutationFn: ({ toolId, version, commit_message }) =>
+      api.post(`/custom-tools/${toolId}/versions/${version}/rollback`, { commit_message }),
+    onSuccess: (_d, { toolId }) => {
+      syncFlowNodeCatalog(qc);
+      invalidateVersions(qc, toolId);
+      return qc.invalidateQueries({ queryKey: ["custom-tools"] });
+    },
+  });
+}
+
+export function useDeleteCustomToolVersion() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { toolId: string; version: number }>({
+    mutationFn: ({ toolId, version }) => api.delete(`/custom-tools/${toolId}/versions/${version}`),
+    onSuccess: (_d, { toolId }) => invalidateVersions(qc, toolId),
+  });
+}
+
+export function useSetCustomToolVersionLock() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { toolId: string; version: number; locked: boolean }>({
+    mutationFn: ({ toolId, version, locked }) =>
+      api.post(`/custom-tools/${toolId}/versions/${version}/${locked ? "lock" : "unlock"}`, {}),
+    onSuccess: (_d, { toolId }) => invalidateVersions(qc, toolId),
   });
 }
 

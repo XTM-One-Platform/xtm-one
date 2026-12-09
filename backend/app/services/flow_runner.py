@@ -85,6 +85,7 @@ from app.core.scopes import (
     COORDINATION_SCOPES,
 )
 from app.core.utils import format_exception_message, parse_delay, safe_uuid
+from app.integrations.base import RUN_CONTEXT_LOST
 from app.models.flow import Flow
 from app.models.flow_run import (
     FLOW_CALL_MAX_DEPTH,
@@ -351,15 +352,39 @@ def _json_object(text: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def flow_integration_context(user_id: Any) -> dict[str, Any]:
+def flow_integration_context(user_id: Any, run_scope: dict[str, str] | None = None) -> dict[str, Any]:
     """The context a flow step builds its integration tools with.
 
     The person the run acts as: an integration whose people each connect their
     own account acts with theirs. Autonomous: a step asks nobody during the
     run, so a write that waits for a person (OpenCTI's knowledge draft) is
     provisioned the way an assignment's is, never answered with a question.
+
+    *run_scope* is the run's own scope dict: a provider reads the context its
+    writes go to from it and mirrors it back, so every step of the run writes
+    into the same one (an OpenCTI draft) until a step chooses another.
     """
-    return {"source": "flow", "credential_user_id": str(user_id), "autonomous": True}
+    context: dict[str, Any] = {"source": "flow", "credential_user_id": str(user_id), "autonomous": True}
+    if run_scope is not None:
+        context["scope_headers"] = run_scope
+    return context
+
+
+def lost_context_error(before: str | None, run_scope: dict[str, str], failed: bool, answer: str) -> str | None:
+    """Why a step fails over the run's write context, or None.
+
+    A step fails when it lost that context (*before* is what the scope already
+    marked as lost when it started), or when it answered an error while the
+    context is lost: an answered error would otherwise only warn, and the run
+    would end as if its changes had been made.
+    """
+    lost = run_scope.get(RUN_CONTEXT_LOST)
+    if not lost or (lost == before and not failed):
+        return None
+    return (
+        f"The context this run writes into ({lost}) is no longer available, and "
+        f"nothing is written outside it. {answer}"
+    )
 
 
 def operation_data(result: Any) -> dict[str, Any]:
@@ -532,6 +557,9 @@ def wired_capabilities(
         "skills": [],
         "knowledge_bases": [],
         "output_schema": None,
+        # Why the wired Structured output holds no usable schema, when one
+        # is wired and does not: the agent node fails rather than run free.
+        "output_schema_problem": None,
         "memory": None,
         "guardrails": None,
     }
@@ -557,9 +585,18 @@ def wired_capabilities(
         # Singular settings — the FIRST wired one wins (validator warns on
         # a second), mirroring structured output.
         if handle == "output" and source_kind == "capability.structured_output":
-            schema = source_config.get("schema")
-            if isinstance(schema, dict) and wired["output_schema"] is None:
-                wired["output_schema"] = schema
+            # The first wired schema is the agent's contract, usable or not:
+            # one the run cannot hold the agent to (text that is not JSON, a
+            # list, an invalid JSON Schema, nothing) is reported, never
+            # skipped for a later one or for the agent's own format.
+            if wired["output_schema"] is None and wired["output_schema_problem"] is None:
+                from app.services.output_format import output_schema_problem
+
+                schema, problem = output_schema_problem(source_config.get("schema"))
+                if schema is not None:
+                    wired["output_schema"] = schema
+                else:
+                    wired["output_schema_problem"] = problem or "it is empty"
             continue
         if handle == "memory" and source_kind == "capability.memory":
             if wired["memory"] is None:
@@ -1036,6 +1073,9 @@ class FlowWalker:
         self.state.setdefault("vars_tainted", [])
         self.state.setdefault("node_counters", {})
         self.state.setdefault("untrusted", [])
+        # What the run's writes go into (a provider's draft), kept across its
+        # steps; a `flow.call` child starts in its caller's.
+        self.state.setdefault("run_scope", dict((run.trigger_context or {}).get("run_scope") or {}))
         # Run attachments (trigger_payload["files"]), loaded once per burst.
         self._trigger_files_cache: list | None = None
         self._renderer: _Renderer | None = None
@@ -2111,6 +2151,12 @@ class FlowWalker:
             return await self._exec_render_video(config)
         if kind == "action.deep_investigation":
             return await self._exec_deep_investigation(config)
+        if kind.startswith("action.training_"):
+            return await self._exec_training(kind, config)
+        if kind == "action.evaluation_run":
+            return await self._exec_evaluation_run(config)
+        if kind == "action.evaluation_compare":
+            return await self._exec_evaluation_compare(config)
         if kind == "action.http_request":
             return await self._exec_http_request(config)
         if kind == "integration":
@@ -2190,6 +2236,16 @@ class FlowWalker:
         # REPLACE (chat-session semantics), so the union is built here; None
         # when nothing is wired keeps the agent's behaviour byte-identical.
         wired = self._wired_capabilities(node["id"])
+        if wired["output_schema_problem"]:
+            # Run without it, the agent would answer in its own format and
+            # every `{{node.fields.*}}` downstream would render empty.
+            return _NodeResult(
+                error=(
+                    "The Structured output wired into this agent has no usable "
+                    f"JSON Schema: {wired['output_schema_problem']}. The agent was "
+                    "not run: fix the schema and run the flow again."
+                )
+            )
 
         def _union(own: list | None, extra: list[str]) -> list[str] | None:
             if not extra:
@@ -2365,6 +2421,9 @@ class FlowWalker:
             session_work_item_workspace_id=work_item_workspace_id,
             session_workspace_id=session_workspace_id,
             flow_run_id=str(self.run.id),
+            # The agent works in the run's write context; the turn keeps its own
+            # copy, so a context the agent opens stays its own.
+            scope_headers=self.state.get("run_scope") or None,
             session_workset=session_workset,
             session_tools_from_flow=True,
             budget_overrides=budget_overrides,
@@ -4028,6 +4087,223 @@ class FlowWalker:
             next_handles=["ok" if ready else "fail"],
         )
 
+    # ── Training & evaluation (dev-docs/training.md > Planning board) ──────
+
+    @staticmethod
+    def _training_outputs(item: dict | None, tainted: bool) -> dict:
+        """What a training node publishes of a plan item (empty values when none)."""
+        item = item or {}
+        scoring = item.get("scoring") or {}
+        return {
+            "job_id": item.get("id") or "",
+            "stage": item.get("stage") or "",
+            "status": item.get("status") or "",
+            "next_action": item.get("next_action") or {},
+            "verdict": scoring.get("verdict") or "",
+            "accepted": bool(item.get("accepted")),
+            "job": item,
+            "_tainted": tainted,
+        }
+
+    async def _exec_training(self, kind: str, config: dict) -> _NodeResult:
+        """The training nodes, through ``services/evaluation/training/actions`` as the flow's owner."""
+        from app.services.evaluation.training import actions
+
+        user_id = str(self.user.id)
+        if kind == "action.training_get":
+            ref = self._render(config.get("job_id") or "")
+            try:
+                item = await actions.get(user_id, ref.text.strip())
+            except actions.TrainingActionError as exc:
+                return _NodeResult(error=str(exc))
+            return _NodeResult(outputs=self._training_outputs(item, ref.tainted))
+        if kind == "action.training_next":
+            ref = self._render(config.get("runner_id") or "")
+            try:
+                item = await actions.next_job(user_id, runner_id=ref.text.strip() or None)
+            except actions.TrainingActionError as exc:
+                return _NodeResult(error=str(exc))
+            return _NodeResult(
+                outputs={"job_id": (item or {}).get("id") or "", "job": item or {}, "_tainted": ref.tainted},
+                next_handles=["found" if item else "none"],
+            )
+        if kind == "action.training_plan":
+            spec: dict[str, Any] = {}
+            tainted = False
+            for name in ("name", "base_model", "source_run_id", "objective", "planned_start_at"):
+                rendered = self._render(config.get(name) or "")
+                tainted = tainted or rendered.tainted
+                if rendered.text.strip():
+                    spec[name] = rendered.text.strip()
+            for name in ("method", "dataset_id", "runner_id", "evaluation_id", "priority", "acceptance_verdict"):
+                if config.get(name):
+                    spec[name] = str(config[name])
+            if config.get("hyperparameters"):
+                hyper, hyper_tainted = self._render_json(config.get("hyperparameters"))
+                tainted = tainted or hyper_tainted
+                if not isinstance(hyper, dict):
+                    return _NodeResult(error="The hyper-parameters must be a JSON object.")
+                spec["hyperparameters"] = hyper
+            try:
+                item = await actions.plan_job(user_id, spec)
+            except actions.TrainingActionError as exc:
+                return _NodeResult(error=str(exc))
+            return _NodeResult(outputs=self._training_outputs(item, tainted))
+        # action.training_control: a refusal is the Fail pin, never a run failure.
+        ref = self._render(config.get("job_id") or "")
+        note = self._render(config.get("note") or "")
+        tainted = ref.tainted or note.tainted
+        plan: Any = {}
+        if config.get("plan"):
+            plan, plan_tainted = self._render_json(config.get("plan"))
+            tainted = tainted or plan_tainted
+            if not isinstance(plan, dict):
+                plan = None
+        operation = config.get("operation") or "start"
+        job_id = ref.text.strip()
+        try:
+            if plan is None:
+                raise actions.TrainingActionError("The plan changes must be a JSON object.")
+            if operation == "start":
+                item = await actions.start(user_id, job_id)
+            elif operation == "cancel":
+                item = await actions.cancel(user_id, job_id)
+            elif operation == "run_again":
+                item = await actions.rerun(user_id, job_id, start_now=True, changes=plan)
+            elif operation == "reschedule":
+                item = await actions.update_plan(user_id, job_id, plan)
+            elif operation == "deliver":
+                item = await actions.deliver(user_id, job_id, note.text.strip())
+            else:
+                raise actions.TrainingActionError(f"Unknown operation {operation!r}.")
+        except actions.TrainingActionError as exc:
+            return _NodeResult(
+                outputs={**self._training_outputs(None, tainted), "job_id": job_id, "error": str(exc)},
+                next_handles=["fail"],
+            )
+        return _NodeResult(outputs={**self._training_outputs(item, tainted), "error": ""}, next_handles=["ok"])
+
+    async def _run_evaluation_tool(self, tool: str, arguments: dict) -> tuple[Any, str | None]:
+        """Run one evaluation tool as the flow's owner: ``(parsed JSON, None)`` or ``(None, error)``."""
+        from app.services.builtin_tools.evaluations import build_evaluation_tools
+        from app.tools.base import ToolCall
+
+        _defs, executor = build_evaluation_tools(None, str(self.user.id))  # type: ignore[arg-type]
+        result = await executor.execute_tool(ToolCall(id="flow", name=tool, arguments=arguments))
+        text = _to_text(result.content)
+        if result.is_error or text.startswith("Error"):
+            return None, text[:2000] or f"{tool} failed."
+        try:
+            return json.loads(text), None
+        except ValueError:
+            return None, text[:2000] or f"{tool} answered nothing readable."
+
+    async def _exec_evaluation_run(self, config: dict) -> _NodeResult:
+        """`action.evaluation_run` — the ``trigger_evaluation`` tool; Wait parks on the runs."""
+        models: Any = None
+        tainted = False
+        if config.get("model_ids"):
+            models, tainted = self._render_json(config.get("model_ids"))
+            if not (isinstance(models, list) and all(isinstance(m, str) for m in models)):
+                return self._evaluation_refused("The models must be a JSON list of model ids.", tainted)
+        arguments: dict[str, Any] = {"evaluation_id": str(config.get("evaluation_id") or "")}
+        if models:
+            arguments["model_ids"] = models
+        answer, error = await self._run_evaluation_tool("trigger_evaluation", arguments)
+        if error is not None:
+            return self._evaluation_refused(error, tainted)
+        run_ids = [str(r.get("id")) for r in (answer or {}).get("runs") or [] if isinstance(r, dict) and r.get("id")]
+        if not run_ids:
+            return self._evaluation_refused("The evaluation started no run.", tainted)
+        waiting = {"kind": "evaluation_runs", "run_ids": run_ids, "tainted": tainted}
+        if (config.get("mode") or "wait") != "wait":
+            return _NodeResult(
+                outputs={
+                    "run_id": run_ids[0],
+                    "run_ids": run_ids,
+                    "runs": [{"id": rid, "status": "pending"} for rid in run_ids],
+                    "status": "started",
+                    "score": None,
+                    "error": "",
+                    "_tainted": tainted,
+                },
+                next_handles=["ok"],
+            )
+        wake = datetime.now(UTC) + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
+        return _NodeResult(park={**waiting, "wake_at": wake.isoformat()})
+
+    @staticmethod
+    def _evaluation_refused(message: str, tainted: bool) -> _NodeResult:
+        return _NodeResult(
+            outputs={
+                "run_id": "",
+                "run_ids": [],
+                "runs": [],
+                "status": "refused",
+                "score": None,
+                "error": message,
+                "_tainted": tainted,
+            },
+            next_handles=["fail"],
+        )
+
+    @staticmethod
+    def _evaluation_runs_result(runs: list[Any], waiting: dict) -> _NodeResult:
+        """The node's outcome once every run ended: `ok` only when all completed."""
+        summaries = [
+            {
+                "id": str(run.id),
+                "status": run.status,
+                "model_id": run.model_id,
+                "score": run.score,
+                "quality_score": run.quality_score,
+                "performance_score": run.performance_score,
+                "error": run.error,
+            }
+            for run in runs
+        ]
+        failed = [r for r in summaries if r["status"] != "completed"]
+        run_ids = [str(r) for r in waiting.get("run_ids") or []]
+        return _NodeResult(
+            outputs={
+                "run_id": run_ids[0] if run_ids else "",
+                "run_ids": run_ids,
+                "runs": summaries,
+                "status": "failed" if failed else "completed",
+                "score": summaries[0]["score"] if summaries else None,
+                "error": "; ".join(f"{r['id']}: {r['status']} {r['error'] or ''}".strip() for r in failed),
+                "_tainted": bool(waiting.get("tainted")),
+            },
+            next_handles=["fail" if failed or not summaries else "ok"],
+        )
+
+    async def _exec_evaluation_compare(self, config: dict) -> _NodeResult:
+        """`action.evaluation_compare` — the ``compare_evaluation_runs`` tool, branched on the judge's score."""
+        from app.services.evaluation_comparison import QUALITY_METRIC
+
+        baseline = self._render(config.get("baseline_run_id") or "")
+        candidate = self._render(config.get("candidate_run_id") or "")
+        tainted = baseline.tainted or candidate.tainted
+        answer, error = await self._run_evaluation_tool(
+            "compare_evaluation_runs",
+            {"baseline_run_id": baseline.text.strip(), "candidate_run_id": candidate.text.strip()},
+        )
+        if error is not None:
+            return _NodeResult(error=error)
+        metric = next((m for m in (answer or {}).get("metrics") or [] if m.get("metric") == QUALITY_METRIC), None)
+        verdict = (metric or {}).get("verdict")
+        if verdict not in ("progression", "neutral", "regression"):
+            return _NodeResult(error="One of the runs has no judge score: nothing to compare.")
+        return _NodeResult(
+            outputs={
+                "verdict": verdict,
+                "delta": (metric or {}).get("delta"),
+                "comparison": answer,
+                "_tainted": tainted,
+            },
+            next_handles=[verdict],
+        )
+
     async def _exec_deep_investigation(self, config: dict) -> _NodeResult:
         """`action.deep_investigation` — one investigation, through the metered turn.
 
@@ -4304,14 +4580,18 @@ class FlowWalker:
         schema = config.get("arguments_schema")
         if isinstance(schema, dict) and schema:
             arguments = coerce_tool_arguments(schema, arguments)
+        run_scope = dict(self.state.get("run_scope") or {})
         try:
             result_text = await _call_tool_by_name(
                 self.db, self.user, tool_name, arguments,
                 scope=await self._flow_tool_scope(),
                 pin=tool_pin(config).get(tool_name),
+                run_scope=run_scope,
             )
         except ToolResolutionError as exc:
             return _NodeResult(error=str(exc))
+        finally:
+            self.state["run_scope"] = run_scope
         if result_text is None:
             return _NodeResult(error=unavailable_tool_message(tool_name))
         # `arguments` is deliberately NOT published here. In LLM mode it is
@@ -4390,16 +4670,19 @@ class FlowWalker:
         if chosen is not None and isinstance(chosen.input_schema, dict):
             arguments = coerce_tool_arguments(chosen.input_schema, arguments)
 
+        run_scope = dict(self.state.get("run_scope") or {})
         try:
             result_text = (
                 await run_offered_tool(
-                    self.db, self.user, chosen, arguments, scope=scope
+                    self.db, self.user, chosen, arguments, scope=scope, run_scope=run_scope
                 )
                 if chosen is not None
                 else None
             )
         except ToolResolutionError as exc:
             return _NodeResult(error=str(exc))
+        finally:
+            self.state["run_scope"] = run_scope
         if result_text is None:
             # The model chose from a list we resolved a moment ago, so this is
             # a genuine disappearance (a tool deleted mid-run), not a bad pick.
@@ -4718,6 +5001,8 @@ class FlowWalker:
         if integration is None:
             return _NodeResult(error="The configured integration no longer exists.")
 
+        run_scope = dict(self.state.get("run_scope") or {})
+        lost_before = run_scope.get(RUN_CONTEXT_LOST)
         definitions, executor = await build_integration_tools(
             self.db,
             ToolBindings(
@@ -4725,7 +5010,7 @@ class FlowWalker:
                 basis=BindingBasis.UNCHECKED,
                 reason="a flow Integration node: checked on save only",
             ),
-            context=flow_integration_context(self.user.id),
+            context=flow_integration_context(self.user.id, run_scope),
         )
         known = {d.name for d in definitions}
         if operation not in known:
@@ -4754,7 +5039,10 @@ class FlowWalker:
                 arguments=arguments,
             )
         )
+        self.state["run_scope"] = run_scope
         text = _to_text(result.content)
+        if lost := lost_context_error(lost_before, run_scope, result.is_error, text):
+            return _NodeResult(error=lost)
         if result.is_error and (
             not result.error_returned
             or config.get("fail_on_error_result") in (True, "true")
@@ -4864,6 +5152,7 @@ class FlowWalker:
                     or args_tainted
                     or self.run.trigger_type in UNTRUSTED_TRIGGER_TYPES,
                     **({"budget_overrides": child_budget} if child_budget else {}),
+                    **({"run_scope": dict(self.state["run_scope"])} if self.state.get("run_scope") else {}),
                     **self._sandbox_child_context(),
                 },
                 user_id=self.user.id,
@@ -5681,6 +5970,24 @@ class FlowWalker:
             self._persist_state()
             return BurstOutcome(kind="park", wake_at=wake)
 
+        if kind == "evaluation_runs":
+            from app.models.evaluation import EvaluationRun
+
+            ids = [rid for rid in (_coerce_uuid(r) for r in waiting.get("run_ids") or []) if rid is not None]
+            runs = list(
+                (await self.db.execute(select(EvaluationRun).where(EvaluationRun.id.in_(ids)))).scalars().all()
+            )
+            if all(run.status in ("completed", "failed", "cancelled") for run in runs):
+                # Every run left ended (a deleted one is gone: it never ends, and none left fails the node).
+                await self._finish_parked_node(node, waiting, self._evaluation_runs_result(runs, waiting))
+                return None
+            # Still scoring: evaluations take minutes, polled.
+            self.run.status = FLOW_RUN_STATUS_AWAITING
+            wake = datetime.now(UTC) + timedelta(seconds=ASSIGNMENT_POLL_SECONDS)
+            waiting["wake_at"] = wake.isoformat()
+            self._persist_state()
+            return BurstOutcome(kind="park", wake_at=wake)
+
         if kind == "video_render":
             from app.models.video_studio import JOB_TERMINAL_STATUSES, VideoRender
 
@@ -6009,6 +6316,10 @@ class ToolResolutionError(Exception):
     error."""
 
 
+class RunContextLostError(ToolResolutionError):
+    """The tool ran into the loss of the context the run writes into."""
+
+
 class AmbiguousToolNameError(ToolResolutionError):
     """A tool name that designates more than one custom tool."""
 
@@ -6324,6 +6635,7 @@ async def run_offered_tool(
     arguments: dict,
     *,
     scope: CustomToolScope,
+    run_scope: dict[str, str] | None = None,
 ) -> str | None:
     """Run the tool *definition* offered the model (``resolve_callable_definitions``).
 
@@ -6334,7 +6646,7 @@ async def run_offered_tool(
     """
     if definition.source != "custom":
         return await _call_tool_by_name(
-            db, user, definition.name, arguments, scope=scope
+            db, user, definition.name, arguments, scope=scope, run_scope=run_scope
         )
     from app.models.custom_tool import CustomTool
 
@@ -6365,6 +6677,7 @@ async def _call_tool_by_name(
     *,
     scope: CustomToolScope,
     pin: str | None = None,
+    run_scope: dict[str, str] | None = None,
 ) -> str | None:
     """Resolve *tool_name* across built-ins, custom tools and integrations.
 
@@ -6419,13 +6732,17 @@ async def _call_tool_by_name(
         definitions, executor = await build_integration_tools(
             db,
             ToolBindings(bindings, basis=BindingBasis.CALLER_CHECKED, reason="the caller's own integrations"),
-            context=flow_integration_context(user.id),
+            context=flow_integration_context(user.id, run_scope),
         )
         if any(d.name == tool_name for d in definitions):
+            lost_before = (run_scope or {}).get(RUN_CONTEXT_LOST)
             result = await executor.execute_tool(
                 ToolCall(id="flow", name=tool_name, arguments=arguments)
             )
-            return _to_text(result.content)
+            text = _to_text(result.content)
+            if run_scope is not None and (lost := lost_context_error(lost_before, run_scope, result.is_error, text)):
+                raise RunContextLostError(lost)
+            return text
     return None
 
 

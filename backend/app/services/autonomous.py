@@ -2089,6 +2089,13 @@ async def _run_autonomous_tick_inner() -> int:
                 from app.services.work_item_a2a_refs import release_ended_a2a_tasks
 
                 await release_ended_a2a_tasks()
+                # Deployments awaited on another instance's build (#4285).
+                from app.services.work_item_blocked_refs import poll_instance_deployments
+
+                await _within_housekeeping_budget(
+                    "instance deployment references",
+                    lambda deadline: poll_instance_deployments(deadline=deadline),
+                )
                 # The class of defect: every reference met, the item still blocked.
                 await release_satisfied_blocks()
                 # Items waiting on each other through items or gated pull requests (#606).
@@ -2685,6 +2692,17 @@ async def _run_autonomous_tick_inner() -> int:
                     failed = await stale_job_sweep()
                     if failed:
                         logger.info("Failed %d training job(s) their runner stopped reporting on", failed)
+                    # The planning board (dev-docs/training.md > Planning board):
+                    # raise training_job.due on the planned starts reached and
+                    # training_job.scored on the held-out verdicts that landed.
+                    from app.services.evaluation.training.plan import due_sweep, scored_sweep
+
+                    due = await due_sweep()
+                    if due:
+                        logger.info("Raised training_job.due for %d planned training job(s)", due)
+                    scored = await scored_sweep()
+                    if scored:
+                        logger.info("Raised training_job.scored for %d training job(s)", scored)
                 except Exception as e:
                     logger.error(
                         "Training sweep error: %s", format_exception_message(e), exc_info=True
@@ -2755,41 +2773,52 @@ async def _run_autonomous_tick_inner() -> int:
             await db.rollback()
 
         _tick_clock.mark("5e")
-        # --- 5e. Periodic model-prices git sync (optional) ---
-        if settings.model_prices_git_sync_enabled:
-            _prices_claim = await wall_clock_schedule.claim(
-                wall_clock_schedule.model_prices_git_sync(settings.model_prices_git_sync_interval_minutes)
-            )
-            if _prices_claim is not None:
-                try:
-                    from app.services.tracing.price_loader import (
-                        pull_model_prices_git_source,
-                        sync_model_prices,
-                    )
+        # --- 5e. Model catalog read from its GitHub file (+ prices, optional) ---
+        # LiteLLM's model map is not shipped: the first tick reads it, then
+        # every interval. Its prices are synced into llm_model_prices only when
+        # MODEL_PRICES_GIT_SYNC_ENABLED; the runtime fields (modes, token
+        # limits) are always kept (``app.llm.model_catalog``).
+        _catalog_claim = await wall_clock_schedule.claim(
+            wall_clock_schedule.model_catalog_sync(settings.model_prices_git_sync_interval_minutes)
+        )
+        if _catalog_claim is not None:
+            _catalog_read = True
+            try:
+                from app.llm.model_catalog import ModelCatalogSourceError, current_sha256, pull_model_catalog
 
-                    updated, payload = await pull_model_prices_git_source()
-                    synced_count, skipped_custom_count = await sync_model_prices(
-                        db,
-                        payload=payload,
-                    )
-                    if updated:
+                _catalog_known = current_sha256() is not None
+                try:
+                    if settings.model_prices_git_sync_enabled:
+                        from app.services.tracing.price_loader import sync_model_catalog_prices
+
+                        result = await sync_model_catalog_prices(db)
                         logger.info(
-                            "Model prices git sync pulled updates and synced %d row(s); "
-                            "skipped %d custom override(s)",
-                            synced_count,
-                            skipped_custom_count,
+                            "Model catalog read from %s (%d models%s); %d price row(s) synced, %d custom skipped",
+                            result.fetched_from,
+                            result.model_count,
+                            ", changed" if result.changed else "",
+                            result.synced_count,
+                            result.skipped_custom_count,
                         )
                     else:
-                        logger.debug(
-                            "Model prices git sync found no upstream changes; "
-                            "refreshed %d row(s)",
-                            synced_count,
+                        pull = await pull_model_catalog()
+                        logger.info(
+                            "Model catalog read from %s (%d models%s)",
+                            pull.fetched_from,
+                            pull.model_count,
+                            ", changed" if pull.changed else "",
                         )
-                except Exception as e:
-                    logger.error("Model prices git sync error: %s", format_exception_message(e), exc_info=True)
-                    await db.rollback()
-                # A failed pull waits for the next interval, as it did before.
-                await wall_clock_schedule.complete(_prices_claim)
+                except ModelCatalogSourceError as e:
+                    # No catalog yet (first boot, GitHub out of reach): the pass
+                    # is not completed, so its lock expiring retries it soon
+                    # instead of after a whole interval.
+                    _catalog_read = _catalog_known
+                    logger.warning("Model catalog could not be read: %s", e)
+            except Exception as e:
+                logger.error("Model catalog sync error: %s", format_exception_message(e), exc_info=True)
+                await db.rollback()
+            if _catalog_read:
+                await wall_clock_schedule.complete(_catalog_claim)
 
         await _run_trace_storage_maintenance(db)
 
@@ -3090,10 +3119,12 @@ async def _run_autonomous_tick_inner() -> int:
         # --- 9a. Scheduled syncs of the organization profile (#11913) ---
         # No model call: platform reads mapped to profile rows, so it runs with
         # AI off too, like the import it repeats.
+        # #4191: a live worker runs them (background_role); the web process only without one.
         try:
+            from app.services.background_role import web_runs_background_work
             from app.services.organization_context_sync import run_due_syncs
 
-            synced = await run_due_syncs(db)
+            synced = await run_due_syncs(db) if await web_runs_background_work() else 0
             if synced:
                 logger.info("Organization context: %d scheduled sync(s) ran", synced)
         except Exception as e:
@@ -3561,9 +3592,11 @@ async def _run_trace_storage_maintenance(db: AsyncSession) -> None:
         try:
             from app.api.v1.platform_settings_helpers import get_platform_settings
             from app.services.audit_retention import purge_expired_audit_logs
+            from app.services.login_history import sign_ins_to_keep
 
             ps = await get_platform_settings(db)
-            await purge_expired_audit_logs(db, getattr(ps, "audit_log_retention_days", None))
+            keep = sign_ins_to_keep(getattr(ps, "login_history_count", None))
+            await purge_expired_audit_logs(db, getattr(ps, "audit_log_retention_days", None), keep_sign_ins=keep)
         except Exception as e:
             logger.error("Audit log retention purge error: %s", format_exception_message(e), exc_info=True)
             await db.rollback()
@@ -5070,6 +5103,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
     refreshed = 0
     failed = 0
     auth_failed = 0
+    fetched: list[AgentSkill] = []
     async with egress_client(timeout=30, follow_redirects=True) as client:
         for plan in plans:
             skill = plan.skill
@@ -5125,6 +5159,7 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                     skill.license = meta["license"]
 
                 refreshed += 1
+                fetched.append(skill)
                 _SKILL_REFRESH_OUTCOMES.labels(
                     outcome="success", auth=plan.auth_label
                 ).inc()
@@ -5226,6 +5261,15 @@ async def _refresh_stale_skills(db: AsyncSession) -> int:
                 # Transient errors do not count toward the quarantine threshold.
                 skill.fetched_at = now - timedelta(hours=23)
                 failed += 1
+
+    # Versioned after the fetch loop, which runs without the pooled
+    # connection, so a refreshed body is what an evaluation run pins.
+    from app.services.skill_versioning import version_skill_if_changed
+
+    for skill in fetched:
+        await version_skill_if_changed(
+            db, skill, author_id=None, commit_message="Refreshed from URL"
+        )
 
     if refreshed or failed:
         await db.commit()

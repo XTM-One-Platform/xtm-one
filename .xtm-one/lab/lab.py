@@ -4916,8 +4916,8 @@ def seed_org_syncs(token: str, base: str) -> dict[str, dict[str, str]]:
     The administrator saves a daily OpenCTI assets sync; a second administrator with a long address
     (:data:`ORG_SYNC_OWNER_EMAIL`) saves a weekly OpenAEV asset groups sync, is then demoted, and a run now
     pauses that sync with the real reason ("no longer an administrator"). ``LAB_ORG_IMPORT=1`` makes the
-    preview read the fixture of ``lab_asgi``. Read back: ``GET /organization-context/syncs`` lists both, one
-    paused, and ``POST /organization-context/import/preview`` answers rows with no error. Logged
+    import read the fixture of ``lab_asgi``. Read back: ``GET /organization-context/syncs`` lists both, one
+    paused, and ``GET /organization-context/import/sources`` offers OpenCTI for assets. Logged
     ``seeded organization syncs: <base>/settings/organization``. May raise: the caller logs and skips.
     """
     def saved(rows: object) -> list[dict]:
@@ -4947,15 +4947,15 @@ def seed_org_syncs(token: str, base: str) -> dict[str, dict[str, str]]:
     rows = saved(api("GET", "/organization-context/syncs", token))
     if len(rows) < 2 or not any(r.get("paused_reason") for r in rows):
         raise RuntimeError(f"stored, but GET /organization-context/syncs answers {str(rows)[:200]}")
-    preview = api("POST", "/organization-context/import/preview", token, {
-        "section": "assets", "source": "opencti", "filters": {}, "batch_type": "",
-    })
-    plan = preview.get("plan") if isinstance(preview, dict) else None
-    if not isinstance(plan, dict) or plan.get("error") or not plan.get("read"):
-        raise RuntimeError(f"the import preview answers {str(preview)[:200]}")
+    # No preview step any more (#3923): the read-back is that OpenCTI is offered as an assets source.
+    sources = api("GET", "/organization-context/import/sources", token)
+    assets = next((s for s in (sources or {}).get("sections") or [] if s.get("section") == "assets"), {}) if isinstance(sources, dict) else {}
+    opencti = next((s for s in assets.get("sources") or [] if s.get("source") == "opencti"), {})
+    if not opencti.get("available"):
+        raise RuntimeError(f"GET /organization-context/import/sources answers {str(sources)[:200]}")
     url = f"{base}/settings/organization"
     log(f"seeded organization syncs: {url}")
-    return {"organization syncs": {"id": f"{len(rows)} syncs, {plan.get('read')} rows previewed", "url": url}}
+    return {"organization syncs": {"id": f"{len(rows)} syncs, OpenCTI offered", "url": url}}
 
 
 #: The custom integration provider every lab imports (#67): a ``filigran-integration-v1`` bundle with an
@@ -5657,10 +5657,15 @@ def seed_ctem_fleet_optin(token: str, base: str) -> tuple[dict[str, dict[str, st
     on = next((row for row in states.values() if row["state"] == "on"), None)
     if on is None:
         raise RuntimeError(f"no fleet seeded on: {str(states)[:300]}")
-    estimate = api("GET", f"/fleets/{on['id']}/run-estimate", token)
-    runs = estimate.get("expected_runs_per_month") if isinstance(estimate, dict) else None
-    if not (runs or 0) > 0:
-        raise RuntimeError(f"the fleet seeded on reads no run estimate: {str(estimate)[:300]}")
+    if on.get("tracked", True):
+        estimate = api("GET", f"/fleets/{on['id']}/run-estimate", token)
+        runs = estimate.get("expected_runs_per_month") if isinstance(estimate, dict) else None
+        if not (runs or 0) > 0:
+            raise RuntimeError(f"the fleet seeded on reads no run estimate: {str(estimate)[:300]}")
+    else:
+        # #4133: the ON fleet has no automation serving the tracked organizations (the CTEM loop reads
+        # the primary profile), so its estimate counts nothing: the state is seeded, the figure is not.
+        skipped["CTEM fleet run estimate"] = "the fleet seeded on has no automation serving tracked organizations"
     for row in states.values():
         health_state = next((s for s in (row["state"], *(row.get("also") or [])) if s in ("stale", "failing")), None)
         if health_state is not None:
@@ -6235,6 +6240,23 @@ CTEM_SCREENS_RECOMPUTE_ATTEMPTS = 4
 #: The recompute's answers that mean "try again shortly": the per-user slot taken (429) or another
 #: recompute of the organization's cases running (409, #1953).
 CTEM_SCREENS_RECOMPUTE_BUSY = (": 429 ", ": 409 ")
+#: Seconds between two reads of the case list while it is rebuilt (503 "retry in 30 s"), and the reads (#4133):
+#: the fleet opt-in seed switches the CTEM loop on, which rebuilds the list right before the cases seed.
+CTEM_CASES_REBUILT_WAIT = 32
+CTEM_CASES_REBUILT_ATTEMPTS = 6
+
+
+def ctem_cases_list(token: str, sleep=time.sleep) -> dict | list:
+    """``GET /ctem-cases?vertical=cyber&limit=50``, read again while it answers 503 (the list being rebuilt)."""
+    for attempt in range(CTEM_CASES_REBUILT_ATTEMPTS):
+        try:
+            return api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+        except RuntimeError as exc:
+            if ": 503 " not in str(exc) or attempt == CTEM_CASES_REBUILT_ATTEMPTS - 1:
+                raise
+            log(f"CTEM case list being rebuilt (attempt {attempt + 1}): waiting {CTEM_CASES_REBUILT_WAIT}s")
+            sleep(CTEM_CASES_REBUILT_WAIT)
+    return {}
 
 
 def _ctem_screens_recompute(token: str, sleep=time.sleep) -> dict | list:
@@ -6257,12 +6279,12 @@ def _ctem_screens_recompute(token: str, sleep=time.sleep) -> dict | list:
             continue
         if not isinstance(answer, dict) or not answer.get("applied"):
             raise RuntimeError(f"the CTEM cases recompute answered {str(answer)[:300]}")
-        listed = api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+        listed = ctem_cases_list(token, sleep)
         cases = listed.get("cases") if isinstance(listed, dict) else None
         if cases and len(cases) >= 3:
             return listed
     if not listed:
-        listed = api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+        listed = ctem_cases_list(token, sleep)
     return listed
 
 
@@ -6274,16 +6296,22 @@ def seed_ctem_gates(token: str, base: str) -> dict[str, dict[str, str]]:
     waiting, expired, cancelled and passed automatically), with its interpreter and environment. Read back on
     ``GET /ctem-cases/{id}``: its ``gates`` carry at least the answered, waiting and passed records. A restart
     finds the gate items by their keys and writes nothing.
+
+    A second case (#4133) carries the remediation decision waiting with its remediation options and the
+    analyst review answered in free text, read back the same way, so every gate state a decision card draws
+    has a case page.
     """
     admin = _created(api("GET", "/auth/me", token))
-    listed = api("GET", "/ctem-cases?vertical=cyber&limit=50", token)
+    listed = ctem_cases_list(token)
     cases = listed.get("cases") if isinstance(listed, dict) else None
     if not cases:
         raise RuntimeError(f"no CTEM case to seed the gates on: {str(listed)[:300]}")
     case_id = str(cases[0]["id"])
+    second = str(cases[1]["id"]) if len(cases) > 1 else ""
     out = ROOT / "ctem_gates.json"
     process = subprocess.run(
-        [sys.executable, str(CHECKOUT / ".xtm-one" / "lab" / "seed_ctem_gates.py"), admin, case_id, str(out)],
+        [sys.executable, str(CHECKOUT / ".xtm-one" / "lab" / "seed_ctem_gates.py"), admin, case_id, str(out),
+         *([second] if second else [])],
         cwd=CHECKOUT / "backend", env=seed_script_env(), capture_output=True, text=True, timeout=120,
     )
     if process.returncode != 0:
@@ -6297,10 +6325,22 @@ def seed_ctem_gates(token: str, base: str) -> dict[str, dict[str, str]]:
     if not isinstance(package, dict) or package.get("state") != "drafted":
         raise RuntimeError(f"the CTEM case threat package read back {str(package)[:300]}")
     url = f"{base}/ctem/cases/{case_id}"
-    return {
+    seeded = {
         f"CTEM case gates ({len(statuses)})": {"id": case_id, "url": url},
         "CTEM case threat package drafted": {"id": case_id, "url": url},
     }
+    if not second:
+        raise RuntimeError(f"one CTEM case only: no case for the remediation options and the free-text answer ({seeded})")
+    other = api("GET", f"/ctem-cases/{second}", token)
+    gates = {g.get("key"): g for g in (other.get("gates") or [])} if isinstance(other, dict) else {}
+    remediation = gates.get("ctem.remediation.decision") or {}
+    review = gates.get("ctem.analyst_review") or {}
+    if remediation.get("status") != "waiting" or review.get("status") != "answered" or not review.get("comment"):
+        raise RuntimeError(f"the second CTEM case gates read back {str(gates)[:300]}")
+    second_url = f"{base}/ctem/cases/{second}"
+    seeded["CTEM case remediation options waiting"] = {"id": second, "url": second_url}
+    seeded["CTEM case review answered in free text"] = {"id": second, "url": second_url}
+    return seeded
 
 
 def seed_ctem_screens_states(token: str, base: str) -> dict[str, dict[str, str]]:
@@ -8259,6 +8299,19 @@ def seed_entities() -> None:
     log_seeded(seeded, skipped)
 
 
+def not_seeded_summary() -> str:
+    """The ready line's tail (#4133): ``; not seeded (N): <entity>, ...`` from ``seeded.json``, ``""`` when none.
+
+    A seed step that failed is named on the ``lab up`` line itself, so a round reading only the ready line
+    knows which screens have no data (the ``not seeded <entity>: <why>`` lines above carry the reasons).
+    """
+    try:
+        skipped = json.loads((ROOT / "seeded.json").read_text()).get("skipped") or {}
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return f"; not seeded ({len(skipped)}): {', '.join(sorted(skipped))}" if skipped else ""
+
+
 def log_seeded(seeded: dict[str, dict[str, str]], skipped: dict[str, str]) -> None:
     """One ``seeded <entity>: <url>`` line per seeded row, then one ``not seeded <entity>: <why>`` per skipped one."""
     for entity, row in seeded.items():
@@ -9262,7 +9315,7 @@ def main() -> None:
         log_chatbot_host_urls()
     LAB_UP.set()
     log(f"lab up: sign in as {os.environ.get('ADMIN_EMAIL', '')} (password in [service.lab] env)"
-        f" or as the non-admin {PEER_EMAIL} ({PEER_PASSWORD})")
+        f" or as the non-admin {PEER_EMAIL} ({PEER_PASSWORD}){not_seeded_summary()}")
     while True:
         for child in CHILDREN:
             if child.poll() is not None:

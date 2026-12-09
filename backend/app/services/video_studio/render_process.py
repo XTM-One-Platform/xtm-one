@@ -108,7 +108,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from app.core.config import settings
 from app.core.utils import format_exception_message, safe_uuid
@@ -1251,6 +1251,17 @@ async def run_isolated(
     finally:
         if outcome is not None and outcome.kind not in _RUNS_AGAIN:
             shutil.rmtree(workdir, ignore_errors=True)
+        if (
+            outcome is not None
+            and outcome.kind not in _RUNS_AGAIN
+            and outcome.kind == "failed"
+            and await kept_for_relaunch(render_id)
+        ):
+            # Failed past its frames (a post-frame stage): everything it stored stays for the relaunch that resumes it.
+            logger.warning(
+                "Video render %s: failed resumable, its frames and encoded video kept for a relaunch", render_id
+            )
+        elif outcome is not None and outcome.kind not in _RUNS_AGAIN:
             # Replaced by the render of a newer revision still to draw: its segments are that render's to take.
             # Failed by its checks after its drawing: kept for the next render of the revision, until the sweep.
             await render_segments.forget_unless_kept(render_id)
@@ -1570,8 +1581,22 @@ async def hand_over(
     never waited for.
     """
     from app.services.orchestration_reconciler import stop_signal
+    from app.services.video_studio import render_segments
 
     kept = compositor.frames_kept(workdir)
+    if not given_back:
+        # Another worker resumes it from the store alone: the segments its process closed but left on this disk are
+        # stored first, and the frames said kept are those the store holds (#3452: 28,640 said, 27,440 found).
+        try:
+            stored = await render_segments.keep_unstored(render_id, Path(workdir))
+            if stored is not None:
+                kept = min(kept, stored)
+        except Exception as exc:  # best effort: the hand-over goes on, the next worker says what it found
+            logger.warning(
+                "Video render %s: its segments not checked in the store at its hand-over: %s",
+                render_id,
+                format_exception_message(exc),
+            )
     if given_back:
         said = (
             f"Gave its slot back at {ended.progress}% to a whole render a stopped worker left (the render lane lent it "
@@ -1982,9 +2007,14 @@ def relaunch_totals(rows: Iterable[object]) -> dict[tuple[str, str], tuple[int, 
     return totals
 
 
-async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps: float = 0.0) -> bool:
+async def record_resumed_from(
+    render_id: str, frame: int, *, total: int = 0, fps: float = 0.0, stages: dict[str, float] | None = None
+) -> bool:
     """Say on the render's newest relaunch the frame its drawing resumed from: the frames kept from the
     attempts before, on this worker's disk or from the store. Once per relaunch; whether it was written.
+
+    *stages*: the seconds each stage before the drawing took on this attempt (media, figures, inserts), kept on the
+    relaunch as ``stages_before_drawing`` so its time to drawing again reads by stage in ``get_video_jobs`` (#3452).
 
     With the render's *total* frames, also the frames its drawing had reached (:func:`frames_reached`) and those the
     relaunch drew again (``frames_lost``, ``video_seconds_lost`` at *fps*). The row is the record ``/metrics`` reads
@@ -2016,18 +2046,30 @@ async def record_resumed_from(render_id: str, frame: int, *, total: int = 0, fps
         if (took := _seconds_since(relaunches[-1].get("at"))) is not None:
             # How long the relaunch took to draw again: what a rollout faster than this costs the render.
             relaunches[-1]["drawing_after_seconds"] = took
-            if took > RESUME_TO_DRAWING_BOUND_SECONDS:
-                logger.warning(
-                    "Video render %s: drawing again %d s after its relaunch, past the %d s bound",
-                    render_id,
-                    took,
-                    RESUME_TO_DRAWING_BOUND_SECONDS,
-                    extra={"render_id": render_id, "drawing_after_seconds": took},
-                )
+        split = _stage_split(stages)
+        if split:
+            relaunches[-1]["stages_before_drawing"] = split
+        if took is not None and took > RESUME_TO_DRAWING_BOUND_SECONDS:
+            logger.warning(
+                "Video render %s: drawing again %d s after its relaunch, past the %d s bound",
+                render_id,
+                took,
+                RESUME_TO_DRAWING_BOUND_SECONDS,
+                extra={"render_id": render_id, "drawing_after_seconds": took, "stages_before_drawing": split},
+            )
         return await jobs.mark_if_open("render", render_id, relaunches=relaunches)
     except Exception as exc:  # diagnostics: never what decides the render
         logger.warning("Video render %s: the frame it resumed from was not recorded: %s", render_id, format_exception_message(exc))
         return False
+
+
+def _stage_split(stages: dict[str, float] | None) -> dict[str, float]:
+    """The stages before the drawing with their seconds, rounded to a tenth; a stage not measured is left out."""
+    split: dict[str, float] = {}
+    for name, seconds in (stages or {}).items():
+        if isinstance(name, str) and isinstance(seconds, int | float) and not isinstance(seconds, bool):
+            split[name] = round(max(0.0, float(seconds)), 1)
+    return split
 
 
 def _seconds_since(at: object) -> int | None:
@@ -2080,6 +2122,10 @@ def relaunch_line(relaunches: list | None) -> str:
             took = entry.get("drawing_after_seconds")
             if isinstance(took, int) and not isinstance(took, bool):
                 text += f" {took:,} s after its relaunch"
+                split = entry.get("stages_before_drawing")
+                if isinstance(split, dict) and split:
+                    # Where that time went: each stage the attempt ran again before its first frame (#3452).
+                    text += " (" + ", ".join(f"{name} {seconds:g} s" for name, seconds in split.items()) + ")"
                 if took > RESUME_TO_DRAWING_BOUND_SECONDS:
                     text += f" (past its {RESUME_TO_DRAWING_BOUND_SECONDS // 60} min bound)"
         elif int(entry.get("progress") or 0) >= READBACK_PROGRESS:
@@ -2158,8 +2204,11 @@ async def settle(
         message += f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
     if ended.kind == "stalled" and resumes:
         message += f" It had been resumed in place {resumes} time{'s' if resumes > 1 else ''} after earlier stalls."
-    logger.warning("Video render %s failed: %s", render_id, message)
     failure = {"failure": render_retry.failure_record(cause, retried=retried)} if cause else {}
+    if failure and (resumable := await resumable_failure(render_id, ended)):
+        failure["failure"].update(resumable)
+        message += f" {resumed_words(resumable)}"
+    logger.warning("Video render %s failed: %s", render_id, message)
     if not await jobs.mark_if_open(
         "render", render_id, status=JOB_FAILED, error=message[:2000], finished_at=now, stage=None, **failure
     ):
@@ -2184,6 +2233,10 @@ async def _platform_failed(
         if record is not None:
             return JobOutcome("again", message, cause=cause, again=record)
     message += f" This was its last attempt ({attempt[0]} of {attempt[1]})." if attempt else " This was its last attempt."
+    record = render_retry.failure_record(cause, retried=retried)
+    if resumable := await resumable_failure(render_id, ended):
+        record.update(resumable)
+        message += f" {resumed_words(resumable)}"
     logger.warning("Video render %s failed: %s", render_id, message)
     if not await jobs.mark_if_open(
         "render",
@@ -2192,10 +2245,53 @@ async def _platform_failed(
         error=message[:2000],
         finished_at=datetime.now(UTC),
         stage=None,
-        failure=render_retry.failure_record(cause, retried=retried),
+        failure=record,
     ):
         return JobOutcome("done")
     return JobOutcome("failed", message, cause=cause)
+
+
+#: Where a failed render's row (``VideoRender.failure``) records that its frames were all drawn and encoded, kept
+#: for a relaunch of its revision at its quality, which resumes it as the same job (``jobs.relaunchable``) (#3856).
+RESUMABLE_KEY = jobs.RESUMABLE_FAILURE_KEY
+
+
+async def resumable_failure(render_id: str, ended: RenderExit) -> dict[str, Any] | None:
+    """What the row of a whole render the platform failed after its frames were encoded keeps: the stage it failed in
+    and that a relaunch resumes it from there (``{resumable, stage, progress}``); ``None`` when nothing past the
+    frames was stored (``render_segments.encoded_kept``) - a relaunch then resumes from the segments it kept, if any.
+    Best effort: unread is ``None``."""
+    try:
+        if not await render_segments.encoded_kept(render_id):
+            return None
+    except Exception as exc:
+        logger.info(
+            "Video render %s: whether its encoded video is kept was not read: %s",
+            render_id,
+            format_exception_message(exc),
+        )
+        return None
+    return {RESUMABLE_KEY: True, "stage": (ended.stage or "")[:200] or None, "progress": int(ended.progress or 0)}
+
+
+def resumed_words(resumable: dict[str, Any]) -> str:
+    """``Its frames are kept: render it again at the same quality and it resumes from Mixing the sound, never drawn
+    again.``"""
+    stage = resumable.get("stage") or "the stage it failed in"
+    return f"Its frames are kept: render it again at the same quality and it resumes from {stage}, never drawn again."
+
+
+async def kept_for_relaunch(render_id: str) -> bool:
+    """Whether the ended render *render_id* failed resumable (:data:`RESUMABLE_KEY`): its stored segments, encoded
+    video and scene ranges stay for the relaunch that resumes it (``jobs.relaunchable``, the sweeps). ``False`` unread."""
+    try:
+        row = await jobs.load("render", render_id)
+    except Exception:
+        return False
+    failure = getattr(row, "failure", None)
+    return (
+        row is not None and row.status == JOB_FAILED and isinstance(failure, dict) and bool(failure.get(RESUMABLE_KEY))
+    )
 
 
 # ── The render process ────────────────────────────────────────────────────

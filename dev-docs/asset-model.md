@@ -229,6 +229,22 @@ Re-import is keyed on source and `external_id`: a row this source wrote is updat
 (`manual`, `csv`, `api`) is never overwritten, and a row this source wrote that the read no longer returns
 is reported as gone, kept unless the administrator removes it. A truncated or failed read removes nothing.
 
+### Outbound to OpenCRQ (#4230)
+
+An outbound `assets` sync to `opencrq` (`backend/app/services/organization_context_opencrq_outbound.py`)
+pushes one OpenCRQ supporting asset per merged XTM One asset, keyed in `outbound_ids` on the XTM One asset id
+(a rename updates the same OpenCRQ asset). Mapping: name, category / subcategory (the taxonomy is OpenCRQ's),
+criticality and exposure (`unknown` never sent), owner, URL, tags, group, and `properties` with every identity key
+the merged records hold (hostname, FQDN, cloud resource id, directory device id, hardware UUID, MAC, IP, AI
+endpoint URL). A merged asset whose only source is `opencrq` (the inbound side, #4193) is never pushed back.
+
+Deduplication: the write goes through `supportingAssets.upsertPushedAssets` (OpenCRQ #669), which resolves each
+asset with OpenCRQ's identity matcher and answers the canonical id; a run on an OpenCRQ that does not serve it (or
+its withdrawal `supportingAssets.withdrawPushedAssets`) is refused and writes nothing, never falling back to
+`createSupportingAsset`. Before any create the planner also links a new asset to an existing OpenCRQ asset when a
+strong identity key (hostname / FQDN, cloud resource id, device id, hardware UUID, normalised URL) names exactly
+one of them; a name alone never links. An asset leaving XTM One or the filters withdraws XTM One's observation only.
+
 ### Outbound to OpenCTI (#1982 S3)
 
 An outbound `assets` sync to `opencti` (`backend/app/services/organization_context_opencti_outbound.py`)
@@ -262,13 +278,21 @@ records several sources hold on one thing into one canonical thing; the store of
   manager sends and the hostname `Amanis-MacBook-Pro` macOS derives from it are one key). An IP address is weak: it never
   merges, it is answered as a possible match. No merge when one source holds two ids, when a higher-ranked key
   differs on both sides, or when an administrator split the pair; an administrator's merge wins over the keys.
+  A MAC address merges on a shared value but never vetoes (`MERGE_ONLY_KINDS`, #4229): each source sees its own
+  subset of a machine's adapters, so two MAC lists with nothing in common do not split a host matched on its
+  hostname. A strong-key match a higher-ranked key refused (two serials under one hostname) is kept as a possible
+  match of that kind (`{kind: "hostname", value, with}`) on both assets, so an administrator can merge the pair.
   The answer does not depend on the order of the records and says why (`merged on serial`).
 - Code repositories (#1554): a row of category `source_code` and subcategory `code_repository` is keyed
   `repository`, `host/owner/repo` (GitLab `host/group/subgroup/project`) read from its URL, else from a name shaped
   `owner/repo` (read on github.com, the only host guessed, and only for two segments), lower-cased with `.git`,
   scheme, `www.` and web sub-pages dropped. OpenAEV's `OpenCTI-Platform/opencti` and GitHub's repository are one
   asset (`merged on repository`); a row of any other category never carries the key, and two repositories with
-  different numeric ids (`cloud_resource_id`, ranked above) never merge on the path.
+  different numeric ids (`cloud_resource_id`, ranked above) never merge on the path. Its `last_seen` is the day of
+  the GitHub or GitLab sync run that read it, never its last push (`pushed_at`, `last_activity_at`), which is the
+  `last-activity:<day>` tag: a quiet repository is not an unseen one, so `stale_asset` (path 6) fires only when the
+  sync stops reporting it; a complete daily pass closes the open `stale_asset` cases of repositories seen again
+  through the case re-scope, limited to the `github` and `gitlab` records (#4210).
 - Fields: each field keeps every source's value; the value shown follows a per-field precedence of source classes
   (`DEFAULT_PRECEDENCE`: endpoint manager and EDR for OS and software, OpenCRQ for criticality, OpenAEV for
   exposure, except a `code_repository`, whose `internet_facing` and `status` come from its source control system
@@ -324,8 +348,14 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
 
 - `GET /api/v1/organization-context/assets?q=&offset=&limit=`: canonical assets by name, each with its sources and
   software count.
-- `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=`: one asset, each field with the
-  source that set it and every source's value, the merge explanation, its records and a page of its software.
+- `GET /api/v1/organization-context/assets/{id}?software_offset=&software_limit=&software_q=`: one asset, each field with the
+  source that set it and every source's value, the merge explanation, its records and a page of its software;
+  `software_q` (#4040) keeps the software whose vendor, product, version or purl holds it (case-insensitive) and
+  `software.total` counts the matches. Each record carries `url` (#4299, `services/organization_asset_links.py`): its
+  page in the product it came from, the URL the source sent (`fields.url`, a repository's web URL) first, else the
+  product's route from the module's registered `platform_url` (OpenCTI `/dashboard/id/{id}`, OpenAEV
+  `/admin/assets/{id}`) or the portal device page (Intune admin center, Defender portal `machines/v2/{id}`); `null`
+  when no reliable address is known, never a guessed one.
 - `GET /api/v1/organization-context/assets/by-software?product=&vendor=&version=`: the assets running a software,
   with the version each runs.
 - `POST /api/v1/organization-context/assets/lookup` `{keys: [...]}` (at most 200): the cross-product pivot of
@@ -392,6 +422,10 @@ and `asset_groups` into row writes (`apply_profile_lists`). Row API, administrat
   optional): the record; 409 on a stale `If-Match`, 422 when a hand write changes a field a sync owns (#1367).
 - `DELETE /api/v1/organization-context/assets/records/{id}` (`If-Match` optional): 204.
 - `POST /api/v1/organization-context/assets/bulk-delete` `{ids}` (at most 1,000): `{removed}`.
+- `POST /api/v1/organization-context/assets/bulk-update` `{ids, patch}` (at most 1,000, #4129): the same fields set
+  on every record in one write (one lock, one cluster refresh): `{written, refused: [{id, reason}], records}`; a
+  record whose sync owns a field of the patch is refused alone, the others are written. `owner` is a local field
+  (`DEFAULT_LOCAL_FIELDS`): the owner a person sets on a synced record is the asset's owner.
 - `POST /api/v1/organization-context/assets/records/batch` `{rows}` (at most 10,000, matched on
   `(source, external_id)`): `{created, updated, removed, unchanged}`; a row equal to its record is not written.
 - `POST`, `PATCH /{id}`, `DELETE /{id}` on `/api/v1/organization-context/asset-groups`: the same for groups; a
@@ -450,6 +484,9 @@ sets the memberships that source owns to that answer at every import or sync run
 the member source with that id, so it lands on the merged asset whatever source created it; one no record holds
 is counted on the group (`unresolved_members`, "not in the inventory"), never dropped silently.
 `members_synced_at` is the last whole read. A group absent from the answer keeps its memberships.
+An OpenAEV `assets` import or sync reads the same memberships and writes them after its own records, so a
+record it creates joins the groups already in the inventory in the same run, whatever the order of the two
+syncs; a failed member read there keeps the stored memberships and never fails the assets run.
 
 The other group sources (`organization_context_groups`, #1556) answer members in their own asset ids, so
 they bind to the asset records the same source wrote: Microsoft Intune (Entra security groups holding Intune
@@ -533,7 +570,28 @@ CPE, plus `x_opencti_product`) so a later pivot to OpenCTI converts it field for
 kept across the rebuilds of the store (their ids are stable), filled by `organization_software_store.sync_software`
 at the end of every rebuild:
 
-- `organization_software`: one per organization, vendor and product (case-folded keys). Type (`application`,
+- `organization_software`: one per organization, vendor, product (case-folded keys) and `ecosystem`: the purl type
+  of a language package (`npm`, `cargo`, `pypi`...; empty for any other software), so same-name packages of two
+  ecosystems are two software, each with its own versions and asset counts. A record stored before the ecosystem
+  was a key is split by the next rebuild (`ensure_built` probes for one). `get_software` takes `npm:tar` or a purl;
+  an ambiguous bare name answers its candidates. The vendor key is the folded publisher (#4119,
+  `ctem_case_versions.publisher_key`): `Google LLC`, `Google, LLC` and `Google` are one software, and an empty
+  vendor joins the single record of the same product and ecosystem whose vendor is known (two publishers sharing
+  a product name stay two). Twins synced before the fold are merged by the next rebuild (`ensure_built` probes
+  with `has_unfolded_publisher_record`): a hand-typed record is kept first, else the one already keyed by the
+  folded publisher, its id, type and CPE override stay; the merged ids are logged (`twin->kept`), every
+  installation is relinked and nothing is lost, so a second run merges nothing. A Store / MSIX app an endpoint
+  source reports with its signing certificate subject as publisher and its package identity as name (#4148,
+  `software_names.normalize_software`, applied by `intune_software` and `merge_software`) is stored readable:
+  the vendor is the subject's `O=` else `CN=`, a Store publisher id takes its vendor from the identity prefix
+  (`PACKAGE_VENDORS`) else none, the product is read from the identity (`Microsoft.MicrosoftEdge.Stable` reads
+  `Microsoft Edge`, so it folds with the Win32 install); the installation keeps the reported strings as
+  `raw_vendor` / `raw_product` (the asset page tooltip, the software filter). A store built before is renamed and
+  merged by one rebuild (`has_certificate_publisher_record`). `get_software` by name reads
+  the shown name and the product together: several records answer as candidates, never one silently.
+  `search_software` ranks exact product or name, then whole word, prefix and contains, then asset count.
+  The CVE matcher still reads one entry per vendor and product,
+  across ecosystems (`matcher_software` merges them). Type (`application`,
   `operating_system`, `library`, `firmware`, `container_image`, `saas`), product-level CPE 2.3 (version `*`) and
   its state (`override`, `reported`, `high`, `medium`, `low`, `unresolved`, the `resolve_cpe` rule: never guessed),
   the administrator's `cpe_override`, product PURL (no `@version`), sources, first and last seen. `origin`
@@ -549,6 +607,16 @@ at the end of every rebuild:
 code repository) and names its `software_version_id`; one store, no copy. A synced software nothing installs any
 more is removed with its versions; a manual one stays. A store built before this change is linked by the next
 read (`ensure_built` finds an installation without a version and rebuilds once).
+
+**The upgrade rebuild never runs in a read (#4138).** When `ensure_built` finds a store an older release built
+(`needs_upgrade_rebuild`: an installation with no version, a mixed ecosystem record, an unfolded publisher, a
+certificate publisher), it
+schedules `schedule_upgrade_rebuild` and answers at once: the read serves what the store holds. The background
+task runs once per organization and process, in its own session, takes the organization lock with
+`pg_try_advisory_xact_lock` (held: another writer is at work, the next read retries), reads the probes again
+under the lock, rebuilds with a statement timeout of its own and commits, so a read never waits on the lock
+behind a whole-organization rebuild and a read that never commits can no longer roll it back.
+`rebuild_if_needed` runs the same rebuild in the caller's transaction (tests, maintenance).
 
 Reads (any signed-in user):
 
@@ -581,12 +649,23 @@ Writes (administrators, audited `entity_type organization_context`, `entity_name
   version again changes nothing. A synced software is attached by its sources only (422).
 - `DELETE /api/v1/organization-context/software/{id}/installations/{asset_id}?version=`: remove the hand
   attachment (every version when `version` is empty); 404 when the asset holds none.
+- Agents: `upsert_organization_rows` section `software` with rows carrying `asset_id` (and `vendor`, `product`,
+  `version`, or `detach: true`) attach or detach the software by hand on that asset, typing it by hand when
+  no software has that vendor and product (`attach_software_by_name`); preview with `apply` false, one audit
+  entry and one rebuild per call, the same 422 for a synced software. Rows with and without `asset_id` go in
+  separate calls.
 
 UI (slice 2): CTEM > Inventory has a Software tab (`/ctem/inventory/software`, the old `tech-stack` tab redirects
 there) listing every software with its type, asset and version counts, CPE or its state, and sources, filtered on
 type, origin and CPE state; each row opens `/ctem/inventory/software/{id}`: the identity and CPE card, versions with
 asset counts (`unknown` named), the assets it is installed on (server paged), depends on and used by. Each row of
 an asset page's Software section carries `software_id` and opens that page.
+
+An administrator adds software to an asset by hand from its page (Add software, beside Import SBOM; not on a code
+repository): a hand-typed software is picked (the picker searches `origin manual` only, a synced software being
+attached by its sources) or typed new by vendor and product (`POST /software` then the attach), at a version, empty
+for `unknown`. A Software row whose sources include `manual` carries Remove, which detaches that version
+(`DELETE .../installations/{asset_id}?version=`); the software itself stays.
 
 Next slice: the `tech_stack` profile rows migrated to manual software
 and the concept retired, every reader moved to the Software entity, the CVE matcher of the CTEM case source
@@ -611,6 +690,16 @@ repository): an inventory asset, never a primary asset.
   (`primaryAssets.getPrimaryAssets` per organization), criticality = the highest rated need, `min_criticality`
   empty by default (every primary asset). Rows an older build imported from supporting assets are superseded at
   the next sync (`ReadResult.superseded`); a row a person typed is kept.
+- Assets import (`organization_context_opencrq_assets`, `_read_opencrq_assets`): OpenCRQ is an `assets` source.
+  `supportingAssets.listSupportingAssets` is read page by page (500 a page), filtered on category, subcategory and
+  `min_criticality` (empty: every asset, `unknown` included); `supportingAssets.getSupportingAsset` is read for at
+  most 500 assets per run, the most critical first, for the identity keys of `properties` (typed
+  `manualProperties` over the observed ones): `hostname` (and `fqdn` when dotted), `directoryDeviceId` as
+  `device_id`, `cloudResourceId`, MAC and IP. Category, subcategory and criticality are kept as OpenCRQ writes them
+  (section 1 and 3 share its taxonomy), `exposure` maps to `internet_facing`. The record (`source=opencrq`,
+  `external_id` = the supporting asset id) merges with the OpenAEV, Intune, Defender or GitHub record of the same
+  thing, and `DEFAULT_PRECEDENCE` ranks OpenCRQ first for criticality: `unknown` never wins. The primary-asset
+  section is unchanged; `superseded` still applies to it only.
 - Outbound: XTM One no longer pushes primary assets to OpenCRQ supporting assets; OpenCRQ is the source.
 - Links (`organization_context_opencrq_links`): the OpenCRQ primary-asset sync, option `link_supporting_assets`
   in its filters (on unless `"false"`), imports the OpenCRQ `support_to_primary` links onto

@@ -9,7 +9,11 @@ Microsoft integration:
   Entra device id) and ``detectedApps`` (software with versions);
 - ``defender``: Defender for Endpoint ``/api/machines`` (machines, OS build,
   exposure level, Entra device id) and ``/api/machines/SoftwareInventoryByMachine``
-  (software with versions, one export for the whole tenant).
+  (software with versions, one export for the whole tenant), then
+  ``/api/machines/SoftwareVulnerabilitiesByMachine`` (Defender Vulnerability Management, #3927):
+  each device's CVEs with the installed version, recorded as CTEM ``new_vulnerability`` signals
+  after the sync is saved (``ctem_code_findings.DEFENDER_TVM``). Without ``Vulnerability.Read.All``
+  the devices and software still sync and no vulnerability is recorded or closed.
 
 The mapping is pure (no I/O) and tested on fixtures: a device becomes an asset
 row carrying its identity keys (serial, Entra device id, hostname, MAC, IP),
@@ -49,7 +53,8 @@ MDE_SCOPE = "https://api.securitycenter.microsoft.com/.default"
 #: The permissions each source needs, named in the error when the API refuses.
 REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     INTUNE: ("DeviceManagementManagedDevices.Read.All",),
-    DEFENDER: ("Machine.Read.All", "Software.Read.All"),
+    # Vulnerability.Read.All: the vulnerability export of #3927; without it the devices and software still sync.
+    DEFENDER: ("Machine.Read.All", "Software.Read.All", "Vulnerability.Read.All"),
 }
 #: The filters each source supports, in the order the Sources panel shows them.
 FILTERS: dict[str, tuple[str, ...]] = {
@@ -193,22 +198,29 @@ def intune_device_row(device: dict[str, Any], *, include_owner: bool = False) ->
 
 
 def intune_software(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Intune detected apps as software entries (``version`` ``unknown`` when Intune gives none)."""
+    """Intune detected apps as software entries (``version`` ``unknown`` when Intune gives none).
+
+    A Microsoft Store / MSIX app comes with its package signing certificate subject as publisher
+    and its package identity as name (#4148): both are read as the readable pair
+    (``software_names.normalize_software``), the reported strings kept as ``raw_vendor`` and
+    ``raw_product``.
+    """
+    from app.services.software_names import normalize_software
+
     out: dict[tuple[str, str, str], dict[str, Any]] = {}
     for app in apps:
-        product = _text(app.get("displayName"), 300)
-        if not product:
+        reported = _text(app.get("displayName"), 300)
+        if not reported:
             continue
         version = _text(app.get("version"), 100) or "unknown"
-        vendor = _text(app.get("publisher"), 200)
-        out.setdefault(
-            (vendor.lower(), product.lower(), version.lower()),
-            {
-                "vendor": vendor,
-                "product": product,
-                "version": version,
-            },
-        )
+        named = normalize_software(_text(app.get("publisher"), 200), reported)
+        vendor, product = named["vendor"][:200], named["product"][:300]
+        entry: dict[str, Any] = {"vendor": vendor, "product": product, "version": version}
+        if named["raw_vendor"]:
+            entry["raw_vendor"] = named["raw_vendor"]
+        if named["raw_product"]:
+            entry["raw_product"] = named["raw_product"]
+        out.setdefault((vendor.lower(), product.lower(), version.lower()), entry)
     return list(out.values())
 
 
@@ -276,6 +288,57 @@ def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, lis
             },
         )
     return {machine: list(items.values()) for machine, items in out.items()}
+
+
+#: The Defender Vulnerability Management export of every device's vulnerable software (#3927), one tenant-wide read.
+VULNERABILITIES_URL = f"{MDE_BASE}/machines/SoftwareVulnerabilitiesByMachine?pageSize=50000"
+#: Vulnerability rows read at most; a cut export closes nothing (a device it did not reach says nothing).
+MAX_VULNERABILITY_ROWS = 2_000_000
+
+
+def defender_vulnerabilities_by_machine(
+    entries: list[dict[str, Any]], machines: dict[str, dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """The ``SoftwareVulnerabilitiesByMachine`` export as findings per machine id (#3927, pure).
+
+    *machines* maps each machine read in this sync to its asset row: every one of them is listed,
+    with no finding when Defender reports none, so a clean rescan closes its cases. One finding per
+    (device, CVE, software), keyed ``<deviceId>:<cveId>:<vendor>/<software>``: an upgrade that leaves
+    the CVE open keeps its key and carries the new installed version.
+    """
+    out: dict[str, dict[str, dict[str, Any]]] = {machine: {} for machine in machines}
+    for entry in entries:
+        machine = _text(entry.get("deviceId") or entry.get("machineId"))
+        cve = _text(entry.get("cveId"), 40).upper()
+        product = _text(entry.get("softwareName"), 300)
+        if machine not in out or not cve or not product:
+            continue
+        vendor = _text(entry.get("softwareVendor"), 200)
+        key = f"{machine}:{cve}:{vendor.lower()}/{product.lower()}"
+        if key in out[machine]:
+            continue
+        row = machines[machine]
+        out[machine][key] = {
+            "external_id": key,
+            "cve_id": cve,
+            "vendor": vendor,
+            "product": product,
+            "version": _text(entry.get("softwareVersion"), 100),
+            "severity": _text(entry.get("vulnerabilitySeverityLevel"), 40),
+            "exploitability": _text(entry.get("exploitabilityLevel"), 60),
+            "recommended_update": _text(
+                entry.get("recommendedSecurityUpdate")
+                or entry.get("fixingKbId")
+                or entry.get("recommendedSecurityUpdateId"),
+                200,
+            ),
+            "first_seen": _seen(entry.get("firstSeenTimestamp")),
+            "last_seen": _seen(entry.get("lastSeenTimestamp")),
+            "device_id": machine,
+            "device_name": row.get("name") or _text(entry.get("deviceName")),
+            "identity_keys": [v for v in (row.get("device_id"), row.get("hostname"), row.get("fqdn")) if v],
+        }
+    return {machine: list(found.values()) for machine, found in out.items()}
 
 
 def intune_odata_filter(filters: dict[str, Any], *, now_iso: str = "") -> str:
@@ -439,6 +502,10 @@ class EndpointRead:
     software_unread: set[str] = field(default_factory=set)
     #: The first reason a software read failed (said in the run status, never a silent zero).
     software_error: str = ""
+    #: Defender vulnerabilities per machine read whole (#3927), recorded as CTEM signals at save.
+    findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Why the vulnerability export was not read (a missing ``Vulnerability.Read.All``), "" when it was.
+    findings_error: str = ""
 
 
 async def _get_json(client: Any, url: str, headers: dict[str, str], source: str) -> tuple[dict[str, Any] | None, str]:
@@ -566,6 +633,18 @@ async def read_intune(token: str, filters: dict[str, Any], *, limit: int, client
             await http.__aexit__(None, None, None)
 
 
+async def _read_vulnerabilities(http: Any, headers: dict[str, str], result: EndpointRead) -> None:
+    """The machines' vulnerabilities into ``result.findings`` (#3927); a failed or cut export records nothing."""
+    entries, cut, err = await _paged(http, VULNERABILITIES_URL, headers, DEFENDER, MAX_VULNERABILITY_ROWS)
+    if err or cut:
+        # Never taken for "no vulnerability": an unread export closes no case.
+        result.findings_error = err or f"{DEFENDER}: vulnerability export cut at {MAX_VULNERABILITY_ROWS} rows"
+        logger.info("Defender vulnerability export unread: %s", result.findings_error)
+        return
+    machines = {r["external_id"]: r for r in result.rows if r["external_id"]}
+    result.findings = defender_vulnerabilities_by_machine(entries, machines)
+
+
 async def read_defender(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
     """Machines and the tenant's software inventory export, paged (``limit`` machines at most)."""
     from urllib.parse import quote
@@ -606,6 +685,7 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
             if machine_id in wanted:
                 result.software[machine_id] = software
                 result.software_rows += len(software)
+        await _read_vulnerabilities(http, headers, result)
         return result
     except Exception as exc:
         logger.warning("Defender read failed: %s", format_exception_message(exc))

@@ -1,13 +1,13 @@
 # Editions and licensing
 
-XTM One ships as one platform with two editions. Which one you are on decides a single thing: whether AI is licensed, and therefore available. Whether it actually runs is a separate, administrator-held switch (see [Running Enterprise Edition without AI](#running-enterprise-edition-without-ai)).
+XTM One ships as one platform with two editions. Which one you are on decides whether AI is licensed, and therefore available, along with a few Enterprise Edition sign-in features. Whether it actually runs is a separate, administrator-held switch (see [Running Enterprise Edition without AI](#running-enterprise-edition-without-ai)).
 
 ## The two editions
 
 | Edition | When | What you get |
 |---|---|---|
-| **Community Edition** | No Filigran license is installed and no connected OpenCTI, OpenAEV or OpenCRQ platform is in Enterprise Edition | The platform runs with AI off. Identity, settings, platform connections, integrations and the exposure dashboards keep working. Agents, chat and automations are listed and reachable, marked unavailable. |
-| **Enterprise Edition** | A Filigran license is installed, **or** at least one connected platform is in Enterprise Edition | Everything is on as long as AI is switched on: agentic chat across your platforms, autonomous agents and assignments, flows, knowledge bases, skills, prompts, MCP servers, custom tools, integrations, [Agent-to-Agent interoperability](../usage/resources/agent-to-agent.md), the full integration catalog and AI adoption analytics. |
+| **Community Edition** | No Filigran license is installed and no connected OpenCTI, OpenAEV or OpenCRQ platform is in Enterprise Edition | The platform runs with AI off, without [single sign-on](../deployment/authentication.md#sso-without-a-license) or login history. Password sign-in, two-factor authentication, users and groups, settings, platform connections, integrations and the exposure dashboards keep working. Agents, chat and automations are listed and reachable, marked unavailable. |
+| **Enterprise Edition** | A Filigran license is installed, **or** at least one connected platform is in Enterprise Edition | Everything is on as long as AI is switched on: agentic chat across your platforms, autonomous agents and assignments, flows, knowledge bases, skills, prompts, MCP servers, custom tools, integrations, [Agent-to-Agent interoperability](../usage/resources/agent-to-agent.md), the full integration catalog and AI adoption analytics. Also, whether AI is on or off, single sign-on (OIDC, SAML), SCIM provisioning and login history. |
 
 There is nothing in between. A connected Enterprise Edition platform activates every capability of XTM One, exactly as a license does.
 
@@ -21,7 +21,7 @@ A Filigran license carries two things and nothing else:
 - **Agentic capacity** - the number of agentic executions allowed per day, per month and per year. One agentic execution is one complete request handled by the platform - a chat turn, an assignment run, or a background task - however many agents and tools it involves. Requests with no account behind them count too: anonymous channel users, visitors of a public chat widget and calls made with the platform MCP key (see [Requests with no account](settings.md#requests-with-no-account)).
 - **Module editions** - which connected OpenCTI, OpenAEV or OpenCRQ platforms are in Enterprise Edition.
 
-A license never switches individual features on or off. Every capability of XTM One is available to every Enterprise Edition deployment.
+A license never switches individual features on or off. Every Enterprise Edition feature of XTM One is available to every Enterprise Edition deployment.
 
 ## The included allowance
 
@@ -58,6 +58,7 @@ A deployment returns to Community Edition when its last source of Enterprise Edi
 - Scheduled assignments, integration events, webhooks and channel bots start no AI work. A person writing to a bot, where the bot would answer (a direct message, a mention, a channel it listens to), is told that Enterprise Edition is required and how to activate it; a webhook sender receives a `403` carrying the same explanation.
 - A flow containing an AI step is held back and recorded as skipped with the reason. Flows without AI steps keep running.
 - Work that was scheduled but had not started does not start: it is held. An assignment run waiting on its configured delay, a run resumed from a human-review pause (the answer is kept), a background task that had not begun and the pending runs of an evaluation are shown as **Held** and run by themselves within about five minutes of Enterprise Edition becoming active again; a conversation waiting on a held background task hears back when the task finally runs. Work held longer than `AI_UNAVAILABLE_HOLD_MAX_SECONDS` (one week by default, `0` to fail it at its start instead) is recorded as failed with the cause `AI not licensed`. Deliveries waiting in an assignment's queue stay queued and documents waiting to be indexed stay pending; both are picked up once Enterprise Edition is active again.
+- [Single sign-on](../deployment/authentication.md#sso-without-a-license) is no longer offered and password sign-in is on; [SCIM provisioning](../deployment/scim-provisioning.md#without-a-license) only deactivates and deletes accounts; login history is hidden. The stored configuration and the SCIM tokens are kept.
 - Nothing is charged to the agentic quota, and nothing is disabled, paused or deleted. Schedules, integration events, webhooks, channel bots and flows resume on their own once Enterprise Edition is active again; a scheduled assignment or flow catches up with one run, not one per occurrence it missed.
 
 Work already running when the edition changes finishes under its own time limit. If the platform briefly cannot read its license state when scheduled work comes due, for example during a database failover, that work is not failed: it is retried shortly afterwards. A channel bot written to meanwhile answers a direct message that the AI service is temporarily unavailable, and stays silent in a group channel.

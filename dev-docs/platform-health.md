@@ -44,7 +44,7 @@ These rules win over anything below.
   This replaces the Concierge `scope_mode = "all"`.
 - Migration: an agent or flow whose `concierge_improvement_opt_in` is true keeps an
   enrolment (an owner's explicit choice); nothing else is enrolled. The migration logs the
-  count per table; the count on Filigran Copilot is read on the slice S1 PR from the live
+  count per table; the count on Filigran XTM One is read on the slice S1 PR from the live
   database by the deploying admin, not guessed here.
 - Conversation-content reads (memory consolidation, quality diagnosis) stay a **second,
   separate opt-in** inside an enrolled agent, with the user opt-out kept
@@ -499,8 +499,11 @@ registration token. The `health_refresh_requested` answer comes with the Health 
   never depends on it.
 - Runs only when the finding set of a module changed (hash of open finding ids and
   severities), at most once a day per module, plus on demand by an admin.
-- Platform routing (light) model, no conversation content in the prompt, prompt caching
-  on the static part.
+- Platform routing (light) model when one is set, else the platform fallback model, else the
+  router's default tiers (agent default model, platform default, any configured provider):
+  `analysis.resolve_analysis_model`, the way a routing-source agent falls through (#4376).
+  `no_model` only when nothing resolves; `GET /health/analysis` answers the resolved name
+  (`model`, no call). No conversation content in the prompt, prompt caching on the static part.
 - What one finding sends (`analysis.build_prompt`, #1638): a deterministic finding its check
   id, severity, category, subject, `evidence.values` and `evidence.threshold`; an agentic
   finding of a module checker (`evidence.source` `module_checker`, section 13.6) its check
@@ -526,9 +529,11 @@ registration token. The `health_refresh_requested` answer comes with the Health 
   follows the subtitle in normal flow, never pinned to the card bottom: the dividers of one
   grid row share one y and the spare height falls below the footer content. A module with no open finding, or the analysis off, shows
   no block and its card no footer (`analysisRowFor` decides it in the overview); a refused or failed analysis shows one muted line with its
-  reason in plain words, never a success badge. Analyse now is the item of the card's
-  actions menu, disabled with its reason while AI is off, the analysis is off or a ceiling
-  is cleared. Administrators only (overview scope `all`). The former full-width Analysis
+  reason in plain words, never a success badge (`no_price` names the model it resolved).
+  The popover footer names the model the summary ran on ("As of ... · Model X", #4376).
+  Analyse now is the item of the card's actions menu, disabled with its reason while AI is
+  off, the analysis is off, a ceiling is cleared or no model resolves (overview `model`
+  null; then a second item, "Open the model settings", opens Settings > AI and models). Administrators only (overview scope `all`). The former full-width Analysis
   panel (`HealthAnalysisPanel.tsx`) is removed. One AI block per card: the Module Analyst
   line of section 12.7 joins this block, never a second one.
 - As built (S9a): `services/health/analysis.py`, tables `health_module_analyses` and
@@ -600,8 +605,8 @@ One compact "Platform Health" section (Settings > Agents and automations > Platf
   (`HEALTH_SWITCH_ANCHORS`): `enabled` ("Platform Health for XTM One"),
   `module_analyst.enabled` ("Platform Health for the modules", XTM One modes),
   `analysis.enabled`, `alert_emails.enabled`, `dry_run`. Each line says why it cannot run:
-  XTM One off or no `module_run_as_user_id` for the modules; AI off, no routing model or
-  `ceilings_set` false for the analysis (`analysisBlocker`, the prerequisites of section 6);
+  XTM One off or no `module_run_as_user_id` for the modules; AI off, no model resolving
+  (overview `model` null, #4376) or `ceilings_set` false for the analysis (`analysisBlocker`, the prerequisites of section 6);
   SMTP not configured for the alerts. The module checks the modules push have no switch:
   `run_pass` and the ingestion never read `enabled`, so the modules' switch is the Module
   Analyst's. Same draft and PUT as the other blocks: no setting renamed, no API change. The
@@ -1132,7 +1137,7 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | objects created in the last 24 h, platform-wide, vs the 7-day daily mean | under 25% of the mean warn, 0 with a non-zero mean fail |
 | `data_freshness` | the newest object creation and update times, platform-wide | no object created or updated for 24 h on a platform with a non-zero 7-day mean fail |
 | `data_completeness` | the module's own objects without author or without marking, as a share of all objects (`get_opencti_data_completeness`, #2997); relationships whose source or target no longer exists cannot occur (OpenCTI deletes them with the element, `elDeleteElements` -> `getRelationsToRemove`), so that part is judged by design and not read | over 5% warn, over 20% fail |
-| `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit errors) vs the 7-day mean | at least 3 and rate over 2 x the mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
+| `platform_errors` | platform error log entries and error rate of the last 24 h (activity and audit entries whose `event_status` is `error`) vs the 7-day mean; authorization denials (`unauthorized`, 403 `FORBIDDEN_ACCESS`) are left out of the count and the mean and listed apart as evidence of a pass (count, actor, denied action, the XTM One agent, trace and tool when its 403 tool errors match), never a recommendation to widen rights (#4465) | at least 3 and rate over 2 x the mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `works_in_error` | works in error in the last 24 h, counted platform-wide, never per source | over 10% of the works warn, over 30% fail |
 
 **OpenAEV** (`health-module-checks`, section OpenAEV):
@@ -1147,7 +1152,7 @@ module's own objects, and generic integration health.
 | `data_volume_growth` | simulations, scenarios, assets and findings created in the last 7 days vs the 4-week weekly mean | under 25% of the mean warn |
 | `data_completeness` | scenarios with no inject, simulations with no target, assets in no asset group (dynamic groups resolved by their filter), injects with no expectation (`get_openaev_data_health`, from OpenAEV's health data endpoint, #2997) | over 10% warn, over 30% fail; an OpenAEV without the endpoint: `not_run` |
 | `data_consistency` | assets duplicated by hostname or by IP: groups and assets involved (`get_openaev_data_health`, #2997) | any duplicate warn |
-| `platform_errors` | platform error log entries and failed internal jobs in the last 24 h, platform-wide | at least 3 and rate over 2 x the 7-day mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
+| `platform_errors` | platform error log entries and failed internal jobs in the last 24 h, platform-wide, authorization denials (403) apart (#4465) | at least 3 and rate over 2 x the 7-day mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `module_link` | the configured link to the Filigran module it reads (OpenCTI): configured and its last call, recorded by OpenAEV in memory since it last started (`get_openaev_data_health`, #2997) | configured and last call failed fail |
 
 **OpenCRQ** (`health-module-checks`, section OpenCRQ):
@@ -1160,7 +1165,7 @@ module's own objects, and generic integration health.
 | `scenario_inputs` | risk scenarios missing a TEF input or a financial profile | any warn, over 25% fail |
 | `data_completeness` | risk scenarios never scored, or scored before their inputs last changed | any warn, over 25% fail |
 | `data_volume_growth` | risk scenarios and CRQ runs created in the last 30 days vs the previous 30 | 0 after a non-zero month warn |
-| `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide | at least 3 and rate over 2 x the 7-day mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
+| `platform_errors` | failed internal jobs and platform error entries in the last 24 h, platform-wide, authorization denials (403) apart (#4465) | at least 3 and rate over 2 x the 7-day mean warn, at least 5 and over 5 x fail (absolute floor, #3370) |
 | `module_link` | the configured links to the Filigran modules it reads (OpenCTI, OpenAEV): configured and last successful call | configured and failing fail |
 
 The supported range is XTM One's knowledge, not the module's (#2997): no module API

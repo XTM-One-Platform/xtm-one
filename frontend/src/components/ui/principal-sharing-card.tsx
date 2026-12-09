@@ -47,6 +47,7 @@ export function PrincipalSharingCard({
   permissionDescriptions = SHARE_PERMISSION_DESCRIPTIONS,
   withPermissions = true,
   restrictionCopy,
+  sharingCopy,
 }: {
   sharedGroupIds: string[] | null;
   onChange: (ids: string[] | null) => void;
@@ -74,6 +75,12 @@ export function PrincipalSharingCard({
    * empty list leaves.
    */
   restrictionCopy?: { title: string; restricted: string; open: string; empty: string };
+  /**
+   * The sharing switch's wording on an owned resource, untranslated: what
+   * sharing it gives and what keeping it unshared leaves, where "visible" and
+   * "private" would be untrue (a work every administrator opens anyway).
+   */
+  sharingCopy?: { shared: string; private: string };
 }) {
   const { t_i18n } = useFormatter();
   const { data: groups } = useGroups();
@@ -233,8 +240,8 @@ export function PrincipalSharingCard({
       ? t_i18n(restrictionCopy?.restricted ?? "Only the people and groups below can see this. Everyone else on the platform cannot.")
       : t_i18n(restrictionCopy?.open ?? "Visible to everyone on the platform. Toggle on to limit it to specific people and groups.")
     : enabled
-      ? t_i18n("Visible to the people and groups below.")
-      : t_i18n("Private to you. Toggle on to share with specific people or groups.");
+      ? t_i18n(sharingCopy?.shared ?? "Visible to the people and groups below.")
+      : t_i18n(sharingCopy?.private ?? "Private to you. Toggle on to share with specific people or groups.");
 
   return (
     <div className="flex flex-col gap-3 rounded-sm bg-elevation-hover p-3">

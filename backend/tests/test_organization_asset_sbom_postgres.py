@@ -128,6 +128,69 @@ async def test_the_sbom_follows_its_asset_through_a_rebuild_and_a_merge() -> Non
     assert soft["openssl"]["version"] == "3.0.15"
 
 
+CBOM = {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.6",
+    "metadata": {"component": {"name": "web-02 TLS"}},
+    "components": [
+        {"type": "library", "name": "openssl", "version": "3.0.15"},
+        {
+            "type": "cryptographic-asset",
+            "bom-ref": "algo-rsa",
+            "name": "RSA-2048",
+            "cryptoProperties": {
+                "assetType": "algorithm",
+                "algorithmProperties": {"parameterSetIdentifier": "2048", "nistQuantumSecurityLevel": 0},
+            },
+        },
+        {
+            "type": "cryptographic-asset",
+            "name": "web-02 leaf",
+            "cryptoProperties": {
+                "assetType": "certificate",
+                "certificateProperties": {"subjectName": "CN=web-02", "subjectPublicKeyRef": "algo-rsa"},
+            },
+        },
+        {
+            "type": "cryptographic-asset",
+            "name": "tls",
+            "cryptoProperties": {"assetType": "protocol", "protocolProperties": {"type": "tls", "version": "1.3"}},
+        },
+    ],
+}
+
+
+async def test_a_cbom_fills_the_asset_crypto_and_keeps_its_software() -> None:
+    from app.services.ctem_crypto_store import components_for_asset
+
+    async with _database() as sessions, sessions() as session:
+        org, asset_id = await _setup(session, [SERVER])
+        result = await store.import_sbom(session, org, asset_id, data=json.dumps(CBOM).encode())
+        await session.commit()
+        soft = await _software(session, org, asset_id)
+        detail = await store.get_asset(session, org, asset_id)
+        assert detail is not None
+        crypto = await components_for_asset(session, org, detail.get("name"), detail.get("records") or [])
+    assert set(soft) == {"openssl"}
+    assert result["components"] == 1 and result["crypto_components"] == 3
+    by_kind = {(c["kind"], c["name"]): c for c in crypto["items"]}
+    assert {c["source"] for c in crypto["items"]} == {"cbom"}
+    assert by_kind[("algorithm", "RSA-2048")]["quantum_vulnerable"] == "yes"
+    assert by_kind[("certificate", "RSA-2048")]["certificate"] == "CN=web-02"
+    assert ("protocol", "TLS 1.3") in by_kind
+
+
+async def test_an_sbom_without_cryptography_stores_no_crypto_component() -> None:
+    from app.models.ctem_crypto_inventory import CtemCryptoInventory
+
+    async with _database() as sessions, sessions() as session:
+        org, asset_id = await _setup(session, [SERVER])
+        result = await store.import_sbom(session, org, asset_id, data=json.dumps(IMAGE).encode())
+        await session.commit()
+        rows = (await session.execute(select(func.count()).select_from(CtemCryptoInventory))).scalar()
+    assert result["crypto_components"] == 0 and rows == 0
+
+
 async def test_an_unknown_asset_is_refused() -> None:
     async with _database() as sessions, sessions() as session:
         org, _ = await _setup(session, [SERVER])

@@ -275,6 +275,93 @@ async def _requeue_after_restarts(
     if (run.trigger_context or {}).get("type") == "work_item":
         # Its work item is released back to its owner's inbox, which dispatches it again.
         return None
+    marker = assignment_run_resume.REQUEUED_AFTER_RESTARTS_KEY
+    fresh_id = await _queue_fresh_run(db, assignment, agent, run, marker_key=marker)
+    if fresh_id is None:
+        return None
+    logger.warning(
+        "Assignment run %s lost its deadline to restarts after it worked: queued once more as run %s",
+        run.id,
+        fresh_id,
+    )
+    return fresh_id
+
+
+#: The ``stop_reason`` of a run expired in the queue before any worker started it (the assignment adapter's
+#: ``EXPIRED_NOT_STARTED_STOP_REASON``, the same string; repeated here, the adapter imports this module).
+EXPIRED_NOT_STARTED_STOP_REASON = "expired_not_started"
+
+#: ``trigger_context`` key of an event-triggered run queued again after it expired in the queue before
+#: any worker started it (#4347): the id of the run it replaces. A run carrying it is never replayed again.
+REQUEUED_AFTER_EXPIRY_KEY = "requeued_after_expiry"
+
+#: The trigger types whose run carries an event nobody re-sends: lost when its run expires unstarted (#4347).
+EVENT_RUN_TRIGGER_TYPES = frozenset({"integration_event", "platform_event", "webhook"})
+
+
+def is_event_run(run: Any) -> bool:
+    """Whether *run* was triggered by an event (an integration event, a platform event, a webhook) (#4347)."""
+    context = getattr(run, "trigger_context", None)
+    return isinstance(context, dict) and context.get("type") in EVENT_RUN_TRIGGER_TYPES
+
+
+def replays_expired_runs(assignment: Any) -> bool:
+    """Whether *assignment* replays an event run expired before start (#4347): on unless
+    ``trigger_config.replay_expired_runs`` is ``false``."""
+    config = getattr(assignment, "trigger_config", None)
+    return not (isinstance(config, dict) and config.get("replay_expired_runs") is False)
+
+
+def may_replay_after_expiry(run: Any) -> bool:
+    """Whether *run*, expired before start, may be replayed: an event run, never replayed already
+    (``requeued_after_expiry``), never queued again already (``requeued_as``). Once per trigger."""
+    context = getattr(run, "trigger_context", None)
+    if not is_event_run(run) or not isinstance(context, dict):
+        return False
+    return not context.get(REQUEUED_AFTER_EXPIRY_KEY) and not context.get("requeued_as")
+
+
+async def requeue_after_expiry(db: AsyncSession, run: AssignmentRun) -> str | None:
+    """Replay *run*, an event run expired in the queue before any worker started it, once (#4347).
+
+    The event it carries is re-sent by nobody, so a fresh run of the same trigger is queued with a
+    fresh queue bound, marked :data:`REQUEUED_AFTER_EXPIRY_KEY` (never replayed twice); its id is
+    recorded on *run* (``requeued_as``). Not replayed: a run :func:`may_replay_after_expiry` refuses,
+    an assignment gone, disabled or with ``replay_expired_runs`` false, an owner deactivated or who can
+    no longer open it. Flushes; the caller commits. Best effort: ``None`` when not replayed.
+    """
+    if not may_replay_after_expiry(run):
+        return None
+    try:
+        assignment = await db.get(Assignment, run.assignment_id) if run.assignment_id else None
+        if assignment is None or not assignment.enabled or not replays_expired_runs(assignment):
+            return None
+        agent = await db.get(Agent, assignment.agent_id)
+        if agent is None or not agent.enabled:
+            return None
+    except Exception as exc:
+        logger.warning("Expired run %s not replayed: %s", run.id, format_exception_message(exc))
+        return None
+    fresh_id = await _queue_fresh_run(db, assignment, agent, run, marker_key=REQUEUED_AFTER_EXPIRY_KEY)
+    if fresh_id is not None:
+        logger.warning(
+            "Assignment run %s expired before any worker started it: its event is replayed once as run %s",
+            run.id,
+            fresh_id,
+        )
+    return fresh_id
+
+
+async def _queue_fresh_run(
+    db: AsyncSession, assignment: Assignment, agent: Any, run: AssignmentRun, *, marker_key: str
+) -> str | None:
+    """Queue a fresh run of *run*'s trigger with a fresh budget and queue bound; its id, or ``None``.
+
+    Shared by the replays of #3378 (deadline lost to restarts) and #4347 (expired before start): the
+    new run starts from the trigger without the resume or charge state, carries *marker_key* = the id
+    of *run* (so it is never queued again for that reason), and *run* records it as ``requeued_as``.
+    Refused for an owner deactivated or who can no longer open the run. Flushes; never raises.
+    """
     try:
         if await is_paused_by_deactivated_owner(db, assignment):
             return None
@@ -284,8 +371,12 @@ async def _requeue_after_restarts(
         ) and not await can_open_continued_run(db, run, identity):
             return None
         context = assignment_run_resume.without_resume_state(without_charge_state(run.trigger_context)) or {}
-        context = {k: v for k, v in context.items() if k != assignment_run_resume.LOST_TO_RESTARTS_KEY}
-        context[assignment_run_resume.REQUEUED_AFTER_RESTARTS_KEY] = str(run.id)
+        # The expired run's queue record (``started: false``) is its own, never the replay's.
+        dropped = {assignment_run_resume.LOST_TO_RESTARTS_KEY}
+        if marker_key == REQUEUED_AFTER_EXPIRY_KEY:
+            dropped.add("queue")
+        context = {k: v for k, v in context.items() if k not in dropped}
+        context[marker_key] = str(run.id)
         fresh = AssignmentRun(
             assignment_id=assignment.id,
             agent_id=assignment.agent_id,
@@ -331,17 +422,13 @@ async def _requeue_after_restarts(
         await db.flush()
     except Exception as exc:
         logger.error(
-            "Assignment run %s lost its deadline to restarts and was not queued again: %s",
+            "Assignment run %s was not queued again (%s): %s",
             run.id,
+            marker_key,
             format_exception_message(exc),
             exc_info=True,
         )
         return None
-    logger.warning(
-        "Assignment run %s lost its deadline to restarts after it worked: queued once more as run %s",
-        run.id,
-        fresh_id,
-    )
     return fresh_id
 
 
@@ -699,6 +786,18 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 stop_reason=getattr(run, "stop_reason", None) if reason == "completed" else None,
                 # A run failed on a deadline lost to restarts after it worked (#3378).
                 lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
+                # The resumes and calls of its earlier attempts, whatever ended it (#4228, #4266).
+                prior_work=assignment_run_resume.prior_work(context),
+                # An event run expired before any worker started it, not replayed (#4347).
+                expired_before_start=(
+                    reason == "failed" and getattr(run, "stop_reason", None) == EXPIRED_NOT_STARTED_STOP_REASON
+                ),
+                # A delegated run cancelled after its task had worked (#3574).
+                cancelled_after_work=(
+                    assignment_run_resume.cancelled_after_work_of(context) if reason == "cancelled" else None
+                ),
+                # A delegated run cancelled after its task worked (#3568).
+                cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
                 participant_agent_ids=participant_agent_ids,
                 workspace_ids=workspace_ids,
                 personal_owner_ids=personal_owner_ids,
@@ -836,11 +935,16 @@ def _loop_timeout_error(
     max_iterations: int,
     *,
     deadline_cut: bool,
+    trigger_context: dict[str, Any] | None = None,
+    deadline_at: datetime | None = None,
 ) -> TimeoutError:
     """What a ``TimeoutError`` around the agent loop is recorded as.
 
     The deadline's (:class:`DeadlineCutTimeoutError`) when the ``wait_for``
-    fired on a bound the deadline cut; the run's own
+    fired on a bound the deadline cut; :class:`DeadlineLostToRestartsError`
+    when that run worked in attempts before worker restarts (*trigger_context*
+    names its resumes or a hand-back), so it is marked lost to restarts and
+    queued once more (#4228); the run's own
     (:class:`AssignmentTimeoutError`) when it fired on the run's budget; a
     plain ``TimeoutError`` for a timeout raised before the bound elapsed (a
     setup call), which did not stop the run on its timeout.
@@ -850,6 +954,9 @@ def _loop_timeout_error(
     )
     bound_fired = run_timeout is not None and elapsed_seconds >= run_timeout
     if deadline_cut and bound_fired:
+        _lost = assignment_run_resume.deadline_lost_to_restarts_message(trigger_context, deadline_at)
+        if _lost:
+            return DeadlineLostToRestartsError(_lost)
         return DeadlineCutTimeoutError(
             f"{message}: what its deadline left of its {int(budget or 0)}s budget"
         )
@@ -2053,6 +2160,7 @@ async def _track_assignment_auth_failures(
                 ),
                 actor_user_id=None,
                 actor_label=_ENGINE_PAUSE_ACTOR_LABEL,
+                event_extra={"consecutive_failures": consecutive, "run_id": run_id},
             )
             logger.error(
                 "Assignment '%s' auto-disabled after %d consecutive run(s) "
@@ -2293,12 +2401,15 @@ async def _shown_result_summary(
     bindings: dict | None,
     *,
     guard: bool,
+    json_payload: bool = False,
+    schema: dict[str, Any] | None = None,
 ) -> str | None:
     """``run.result_summary`` as the Result card and the notifications show it.
 
     The links on a bound platform's internal URL are moved onto its
     registered URL and, with *guard*, the ``/dashboard`` links are
-    validated. *bindings* are the run's own, the ones its tools were
+    validated (inside the JSON values for a structured result,
+    *json_payload*, within its output *schema*). *bindings* are the run's own, the ones its tools were
     built from. Applied once, to the summary the run keeps.
     """
     if not run.result_summary:
@@ -2310,6 +2421,8 @@ async def _shown_result_summary(
         lambda: collect_platform_link_bases(db, bindings),
         run_id=str(run.id),
         guard=guard,
+        json_payload=json_payload,
+        schema=schema,
     )
 
 
@@ -2483,12 +2596,20 @@ async def _track_stale_reference_failure(
             and streak >= threshold
         ):
             details = _stale_pause_details(error, streak)
+            stale_refs = _stale_references_payload(error)
+            first_ref = stale_refs[0] if stale_refs else {}
             pause_assignment(
                 locked,
                 reason="stale_reference",
                 details=details,
                 actor_user_id=None,
                 actor_label=_ENGINE_PAUSE_ACTOR_LABEL,
+                event_extra={
+                    "provider": first_ref.get("provider"),
+                    "integration_id": first_ref.get("integration_id"),
+                    "consecutive_failures": streak,
+                    "run_id": str(run.id),
+                },
             )
             logger.error(
                 "Assignment '%s' auto-paused after %d consecutive scheduled "
@@ -4378,6 +4499,43 @@ def apply_run_usage_accounting(
         )
 
 
+async def _reprompt_run_for_schema(
+    loop_kwargs: dict[str, Any],
+    usage_out: list[tuple[dict[str, Any], str | None]],
+    corrective: str,
+    answer: str,
+) -> str | None:
+    """The one corrective call of a run answer off its output schema (#3811).
+
+    The run's model, with no tools, sees the run's messages, its own answer and
+    the error list, and answers again (the chat turn's ``_reprompt_for_schema``,
+    #2765). The call's usage goes in *usage_out* for the run to count.
+    """
+    from app.llm.base import ChatMessage
+    from app.tools.agent_loop import _resolve_effective_max_tokens
+
+    llm = loop_kwargs["llm"]
+    model = loop_kwargs.get("model")
+    extra: dict[str, Any] = {}
+    if loop_kwargs.get("structured_output"):
+        extra["structured_output"] = loop_kwargs["structured_output"]
+    retry = await llm.chat(
+        messages=[
+            *loop_kwargs["messages"],
+            ChatMessage(role="assistant", content=answer),
+            ChatMessage(role="user", content=corrective),
+        ],
+        tools=None,
+        model=model,
+        temperature=loop_kwargs.get("temperature", 0.7),
+        max_tokens=loop_kwargs.get("max_tokens") or _resolve_effective_max_tokens(llm, model),
+        **extra,
+    )
+    if retry.usage:
+        usage_out.append((retry.usage, retry.model))
+    return retry.content or None
+
+
 # ── Seeded-automation agentic-quota exemption ───────────────────────────────
 # Built-in CTEM agents (the five stage analysts + the exposure briefing analyst)
 # run a per-user WEEKLY schedule that fans out to every active user. Metering
@@ -5362,6 +5520,13 @@ async def execute_assignment_run(
         # from before an assignment always carried its owner) is metered too,
         # against the platform-wide tiers alone.
         effective_user_id = _acting_identity(run.user_id, agent)
+        # The agentic charge of the run goes to the agent's owner when the
+        # agent is shared with the person it acts for (#4093,
+        # ``quota.quota_payer``); every charge, record and credit below names
+        # that payer, the run itself still acts as ``effective_user_id``.
+        from app.services.quota import quota_payer
+
+        quota_user_id = quota_payer(agent, effective_user_id)
         # Every AI call of the run is for that person, those with no user of
         # their own included (memory, compaction, embeddings): their LLM
         # provider exclusions hold. The adapter scopes the binding.
@@ -5433,17 +5598,17 @@ async def execute_assignment_run(
                     outage = await quota_store_outage()
                     if outage is not None:
                         raise outage
-                await check_agentic_quota(db, effective_user_id)
+                await check_agentic_quota(db, quota_user_id)
                 charging = True
                 await increment_agentic_usage(
-                    effective_user_id,
+                    quota_user_id,
                     db=db,
                     agent_id=agent.id,
                 )
                 _quota_trace_meta = {
                     "quota_actions_consumed": 1,
                     "quota_reason": (
-                        "charged" if effective_user_id else "charged_no_account"
+                        "charged" if quota_user_id else "charged_no_account"
                     ),
                 }
                 # Record the charge DURABLY, on the run itself. The failure
@@ -5568,7 +5733,7 @@ async def execute_assignment_run(
             run,
             charge_id=charge_id,
             attempt=attempt,
-            user_id=effective_user_id,
+            user_id=quota_user_id,
             expected=replaceable_charge,
             epoch=charge_epoch,
         ):
@@ -5580,7 +5745,7 @@ async def execute_assignment_run(
                 run_id,
             )
             try:
-                await refund_agentic_usage(effective_user_id, db=db, agent_id=agent.id)
+                await refund_agentic_usage(quota_user_id, db=db, agent_id=agent.id)
             except Exception:
                 logger.warning(
                     "Assignment run %s: could not give back the charge of a "
@@ -6052,6 +6217,13 @@ async def execute_assignment_run(
                     enforced=_fleet_enforced,
                 )
 
+            # Who in the fleet reads EDR and device-management facts (#4311): stated
+            # to a member that routes work, so it delegates the read instead of
+            # writing the fact "not readable" and gating a person.
+            from app.services.fleet_source_holders import fleet_source_holders_block
+
+            rendered_prompt += await fleet_source_holders_block(db, agent, getattr(_run_fleet, "fleet_id", None))
+
             # ── Memory (load enabled tiers + user memory before building prompt) ──
             agent_memory_text, user_memory_text = await _load_memory_context(
                 db,
@@ -6297,7 +6469,7 @@ async def execute_assignment_run(
                     # use the run's charged/owning user so those dispatches
                     # stay metered instead of silently bypassing the check.
                     quota_user_id=(
-                        str(effective_user_id) if effective_user_id else None
+                        str(quota_user_id) if quota_user_id else None
                     ),
                     assignment_run_id=str(run.id),
                 )
@@ -6358,6 +6530,12 @@ async def execute_assignment_run(
             # this one delegates to inherit (the OpenCTI draft the run works in,
             # #2688); its consults, transfers and background tasks forward it.
             _run_scope_headers: dict[str, str] = {}
+            # A resumed run starts in the write context its lost attempt was in
+            # (the OpenCTI draft, #4036), restored before its tools are built.
+            if _run_replay is not None and _run_replay.run_scope:
+                from app.integrations.base import restore_run_scope
+
+                restore_run_scope(_run_scope_headers, _run_replay.run_scope)
             if effective_bindings:
                 try:
                     from app.services.assignment_helpers import resolve_hitl
@@ -6799,7 +6977,7 @@ async def execute_assignment_run(
                     # See the matching comment on the load_custom_tools call
                     # above — company-managed runs still need the combined
                     # quota check charged to the run's owning user.
-                    quota_user_id=str(effective_user_id) if effective_user_id else "",
+                    quota_user_id=str(quota_user_id) if quota_user_id else "",
                     assignment_run_id=str(run.id),
                     image_sink=code_images,
                 )
@@ -6842,6 +7020,7 @@ async def execute_assignment_run(
                     db,
                     effective_user_id,
                     conversation_id=None,
+                    quota_user_id=str(quota_user_id) if quota_user_id else None,
                 )
                 composite.add_tools(di_defs, di_exec)
 
@@ -7626,6 +7805,7 @@ async def execute_assignment_run(
                                                 allow_handover=_nested_handover,
                                                 allowed_handover_types=_nested_types,
                                                 session_output_schema=_call_schema,
+                                                session_output_schema_from_caller=True,
                                                 delegation_depth=1,
                                                 handover_context={
                                                     "type": "consult",
@@ -8890,6 +9070,8 @@ async def execute_assignment_run(
                     user_id=effective_user_id,
                 )
                 loop_kwargs["on_checkpoint"] = _run_checkpoint.offer
+                # Every snapshot keeps the run's write contexts, for its resume (#4036).
+                _run_checkpoint.run_scope = _run_scope_headers
                 # The run's own build and narrowing, replayed by the loop when a
                 # tool of the run changes an integration it is bound to (#1874).
                 if loop_kwargs["executor"] is not None and _rebuild_integration_tools is not None:
@@ -9091,6 +9273,8 @@ async def execute_assignment_run(
                     time.monotonic() - _loop_started,
                     effective_max_iterations,
                     deadline_cut=deadline_cut,
+                    trigger_context=run.trigger_context,
+                    deadline_at=deadline_at,
                 ) from None
             except HumanInputRequestedError as hitl:
                 end_trace(wf_trace_ctx, output="Paused for human input")
@@ -9383,15 +9567,17 @@ async def execute_assignment_run(
             # ── Link output files to the assignment run ──────────────
             await _link_run_output_files(db, run, file_context, trigger_file_ids)
 
-            # ── Structured output validation (SAP) ─────────────────────
-            # ``emit_repaired_json`` re-serializes the repaired
-            # payload as soon as it parses (schema validation errors are
-            # log-only) and returns None on parse failure or root-type
-            # mismatch, in which case ``result_summary`` keeps whatever
-            # ``select_best_result_summary`` selected above.  A payload the
-            # per-run budget cut short is kept as it came, ending
-            # with the budget message: repairing it would re-serialize a
-            # partial payload as a complete one.
+            # ── Structured output contract (SAP, #3811) ────────────────
+            # The same contract as a chat turn: the answer is repaired, a
+            # payload off its schema or rebuilt by a lossy repair (#3376) gets
+            # one corrective re-prompt of the run's model (no tools), and an
+            # answer still off it ends the run partial (schema_violation /
+            # output_invalid) with its errors, never a clean completion. A
+            # payload only a lossy repair produced is not published:
+            # ``result_summary`` keeps what ``select_best_result_summary``
+            # selected above. A payload the per-run budget cut short is kept as
+            # it came, ending with the budget message: repairing it would
+            # re-serialize a partial payload as a complete one.
             from app.tools.agent_loop import answer_cut_by_budget
 
             _repaired_json: str | None = None
@@ -9401,31 +9587,55 @@ async def execute_assignment_run(
                 and loop_result.content
                 and not answer_cut_by_budget(loop_result)
             ):
-                from app.services.structured_output import (
-                    emit_repaired_json_in_thread,
-                )
+                from app.services.structured_output import deliver_run_json_answer
 
-                # In a thread: repairing a large answer is CPU-bound and would
-                # block the worker's event loop (and its health probe).
-                _repaired_json = await emit_repaired_json_in_thread(
+                _reprompt_usage: list[tuple[dict[str, Any], str | None]] = []
+                _schema_reprompt = None
+                if not (cancel_event is not None and cancel_event.is_set()):
+                    _schema_reprompt = functools.partial(_reprompt_run_for_schema, loop_kwargs, _reprompt_usage)
+                # The repair runs in a thread: it is CPU-bound and would block
+                # the worker's event loop (and its health probe).
+                _run_json = await deliver_run_json_answer(
                     loop_result.content,
                     agent.output_schema,
                     log_context=f"assignment {assignment.id}",
+                    reprompt=_schema_reprompt,
                 )
+                if _reprompt_usage:
+                    from app.tools.agent_loop import add_call_usage
+
+                    for _usage, _served in _reprompt_usage:
+                        loop_result.usage = add_call_usage(
+                            loop_result.usage, _usage, run_model=loop_result.model, served_model=_served
+                        )
+                    apply_run_usage_accounting(run, loop_result.usage, wf_trace_ctx)
+                if _run_json.stop_reason and run.stop_reason is None:
+                    run.stop_reason = _run_json.stop_reason
+                if _run_json.error:
+                    run.error = _run_json.error
+                _repaired_json = _run_json.payload
                 if _repaired_json is not None:
                     run.result_summary = _repaired_json
+                    # A case link the schema marks is built from the run's own case
+                    # reads, never taken from the model (#3784).
+                    from app.services.builtin_tools.ctem_cases import ground_case_links
+
+                    run.result_summary = ground_case_links(run.result_summary, agent.output_schema, messages)
 
             # ── Platform URL guard: validate / auto-correct deep links ─
             # Deterministic post-processing on the deliverable
             # surface (Result card + notifications), and a link on a
             # platform's internal URL shown on its registered URL,
             # applied once to the summary the run keeps. A repaired JSON
-            # payload only has its links moved: the guard never rewrote it.
+            # payload is guarded value by value: a platform URL field the
+            # guard cannot salvage is dropped, never left dead (#3519).
             run.result_summary = await _shown_result_summary(
                 db,
                 run,
                 effective_bindings,
-                guard=_repaired_json is None,
+                guard=True,
+                json_payload=_repaired_json is not None,
+                schema=agent.output_schema if isinstance(agent.output_schema, dict) else None,
             )
             # A JSON-output agent's degraded coverage goes in a ``_coverage``
             # key of its JSON object, where its readers look, instead of the
@@ -10001,7 +10211,7 @@ async def execute_assignment_run(
                 _pool_report: dict = {}
                 if _free_credit:
                     _refunded = await refund_agentic_usage_for_provider_outage(
-                        effective_user_id,
+                        quota_user_id,
                         agent.id,
                         db=db,
                         reason=f"assignment run {run_id}",
@@ -10009,7 +10219,7 @@ async def execute_assignment_run(
                     )
                 else:
                     _refunded = await refund_agentic_usage_for_failure(
-                        effective_user_id,
+                        quota_user_id,
                         agent.id,
                         db=db,
                         reason=f"assignment run {run_id}",
@@ -11611,8 +11821,10 @@ async def _drop_delivery_over_quota(
         or getattr(assignment, "user_id", None)
         or getattr(agent, "user_id", None)
     )
+    from app.services.quota import quota_payer
+
     try:
-        await check_agentic_quota(db, user_id)
+        await check_agentic_quota(db, quota_payer(agent, user_id))
         return False
     except QuotaExceededError as qe:
         error = str(qe)

@@ -55,6 +55,8 @@ export interface NavFlags {
   aiLicensed: boolean;
   /** `DEEP_INVESTIGATION`: the investigation packs live behind it. */
   deepInvestigation: boolean;
+  /** `FILIGRAN_EXPERIENCE`: the Filigran Experience page lives behind it. */
+  filigranExperience: boolean;
   /** `VIDEO_STUDIO`: the Videos page lives behind it. */
   videoStudio: boolean;
   /** `DASHBOARD_STUDIO`: the Dashboards pages live behind it. */
@@ -415,12 +417,16 @@ export const NAV_SECTIONS: NavSection[] = [
         family: [
           { to: "/users-and-groups", icon: "user", label: "Users" },
           { to: "/users-and-groups/groups", icon: "users", label: "Groups" },
+          /* What the members of each group may create (#4093). */
+          { to: "/users-and-groups/roles", icon: "shield", label: "Roles" },
         ],
       },
       /* Database, not Boxes: the cube is the Fleets row's (N2d). */
       leaf("/objects", "database", "Objects"),
       /* Row and h1 read the same (#9301 A1). */
       leaf("/logs", "history", "Audit logs"),
+      /* Behind FILIGRAN_EXPERIENCE (#3594); the badge, no other Administration row uses it. */
+      leaf("/filigran-experience", "badge-check", "Filigran Experience", (f) => f.filigranExperience),
       leaf("/settings", "settings", "Settings"),
     ],
   },

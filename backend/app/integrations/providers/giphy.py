@@ -14,9 +14,11 @@ Four read-only tools: search, the best single GIF for a phrase (translate),
 a random one for a tag, and the trending ones. Each GIF is answered with a
 Markdown image line on its ``downsized`` rendition (under 2 MB, the size the
 channels accept), so the agent copies that line into its answer: the web chat
-draws it, and :data:`MEDIA_HOSTS` lets the external channels (Teams, Slack,
+draws it, and :data:`MEDIA_HOSTS` lets the external channels (Teams bot, Slack,
 Telegram, Discord, Google Chat, WhatsApp) send it as an image
-(``channels.base.resolve_channel_images``).
+(``channels.base.resolve_channel_images``). A Teams message posted as a
+Microsoft account shows it as a bare picture card, so :data:`_DELIVERY` asks a
+message tool for a card with GIPHY's attribution and link.
 
 Every call sends a content rating, ``g`` by default and never above ``pg-13``:
 without one GIPHY answers every rating, ``r`` included.
@@ -125,10 +127,15 @@ def format_gif(gif: dict[str, Any], index: int | None = None) -> str | None:
     return "\n".join(lines)
 
 
-_USAGE = (
-    "To show a GIF, copy its Markdown image line into your answer as is: the web chat draws it and "
-    "the external channels (Teams, Slack...) send it as an image. Powered by GIPHY."
+#: How a GIF is delivered, said by every tool description and every answer.
+_DELIVERY = (
+    "To show a GIF in your answer (web chat, Teams bot, Slack and the other channels), copy its Markdown "
+    "image line as is. In a Teams message you post with a Microsoft Teams message tool, that line shows the "
+    "picture alone: pass an Adaptive Card as the tool's card instead, with in the body a TextBlock "
+    "(the title), an Image (url: the image line's URL, altText: the title) and a TextBlock 'Powered by "
+    "GIPHY' (isSubtle true), and as action an Action.OpenUrl 'View on GIPHY' to the GIF's page URL."
 )
+_USAGE = f"{_DELIVERY} Powered by GIPHY."
 
 
 def format_gifs(gifs: list[Any], what: str) -> str:
@@ -269,10 +276,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         "default": DEFAULT_RESULTS,
         "description": f"GIFs to return (1 to {MAX_RESULTS}).",
     }
-    answer_note = (
-        " Each GIF comes with a Markdown image line to copy into the answer as is; it shows in the web chat "
-        "and as an image in Teams, Slack and the other channels."
-    )
+    answer_note = f" Each GIF comes with a Markdown image line and its page URL. {_DELIVERY}"
     return [
         ToolDefinition(
             name="search_giphy_gifs",

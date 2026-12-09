@@ -58,6 +58,10 @@ ALL_FIXED_BELOW_RUNNING = (
 DISMISSED = "dismissed"
 #: An agent closing a case as out of scope at scoping (#2675): no validation is owed then.
 NOT_RELEVANT = "not_relevant"
+#: The source recompute closed the case because every member closed at source (#3979).
+CLOSED_AT_SOURCE_KIND = "closed_at_source"
+#: Every member of the case was retired by a source re-key (#3979).
+RETIRED_KIND = "retired"
 #: The trigger path of a case on a control whose evidence is missing or stale (#2937).
 CONTROL_DECAY_PATH = "control_decay"
 #: The option key of a CTEM gate ask that rejects and closes the case as not relevant (#2252).
@@ -171,6 +175,10 @@ class SourceIssue:
     course_of_action_id: str | None = None
     course_of_action_name: str | None = None
     cvss: float | None = None
+    #: #4442: the CVSS major version ``cvss`` was read in (``"3"``, ``"4"``), else ``None`` (unknown).
+    cvss_version: str | None = None
+    #: #4442: where ``cvss`` comes from: ``opencti`` or ``advisory`` (the signal's own), else ``None``.
+    cvss_source: str | None = None
     epss: float | None = None
     #: ``None`` on a signal member whose CVEs were not read from OpenCTI (#2225): unknown, never "not KEV".
     kev: bool | None = False
@@ -178,6 +186,10 @@ class SourceIssue:
     kev_cves: tuple[str, ...] = ()
     #: A signal member (#2225): every CVE it names whose facts were not read (OpenCTI unread or silent on it).
     unknown_cves: tuple[str, ...] = ()
+    #: A signal member (#4362): the severity its advisory gives (``low`` ... ``critical``), else ``None``.
+    advisory_severity: str | None = None
+    #: A signal member (#4362): the dependency scope its alert names (``runtime``, ``development``), else ``None``.
+    dependency_scope: str | None = None
     assets: tuple[str, ...] = ()
     primary_assets: tuple[str, ...] = ()
     #: The names of ``primary_assets`` reached only through an inferred link (#2396): a rule link, a name
@@ -190,6 +202,9 @@ class SourceIssue:
     assets_not_in_inventory: tuple[str, ...] = ()
     #: How many more such hosts its decision counted past the recorded cap (#2890).
     assets_not_in_inventory_more: int = 0
+    #: #4295: per name of ``assets`` that is an inventory asset, the other names the source gave that
+    #: same asset (hostname, FQDN, IP), folded away from ``assets``: ``((name, (alias, ...)), ...)``.
+    asset_aliases: tuple[tuple[str, tuple[str, ...]], ...] = ()
     first_seen_at: datetime | None = None
     #: The version the organization profile declares for the matched product (CTEM-11).
     installed_version: str | None = None
@@ -710,6 +725,19 @@ def passing(validation: dict[str, Any] | None) -> bool:
     )
 
 
+#: The history note written when a scoping close ends a case's validation plan (#4466).
+VALIDATION_PLAN_ENDED = "validation plan ended: closed as not relevant (scoping), no re-test owed"
+
+
+def ends_validation_plan(validation_plan: bool, target: str, resolution_kind: str | None) -> bool:
+    """Whether a move to *target* with *resolution_kind* ends the case's validation plan (#4466, pure).
+
+    A ``resolved`` close as ``not_relevant`` says the case is out of scope: no re-test is owed, so the
+    plan ends with the close (a history note names it) and a later reopen starts without one.
+    """
+    return bool(validation_plan) and target == "resolved" and resolution_kind == NOT_RELEVANT
+
+
 def check_transition(
     *,
     current: str,
@@ -746,6 +774,9 @@ def check_transition(
     works is missing or stale: an agent resolves it only on a passing
     validation reference or an answered ``ctem.close_without_retest``, never
     on a declared control (#2937); ``not_relevant`` (scoping) stays open to it.
+    A ``resolved`` close with ``resolution_kind`` ``not_relevant`` is a scoping verdict, not a fix claim
+    (#4466): the validation-plan guard does not apply to it (evidence is still required); the plan ends
+    with the close (:func:`ends_validation_plan`).
     """
     if target not in CASE_STATES:
         raise CaseRuleError(f"unknown state {target!r}")
@@ -772,7 +803,8 @@ def check_transition(
         raise CaseRuleError("resolving a case needs evidence (a ticket, a change or a validation run)")
     proven = passing(latest_validation(validations))
     decided = actor_kind == "user" or close_without_retest_answered
-    if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided:
+    scoping = target == "resolved" and resolution_kind == NOT_RELEVANT
+    if target in ("resolved", "mitigated_watching") and validation_plan and not proven and not decided and not scoping:
         raise CaseRuleError("this case has a validation plan: it closes only on a passing validation reference")
     if (
         target == "resolved"
@@ -858,7 +890,11 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
                     proven.add(key)
     inferred = reached - proven
     cvss = [m.cvss for m in members if m.cvss is not None]
+    # #4442: the member giving the highest CVSS names its version and source (the first such member).
+    top = max((m for m in members if m.cvss is not None), key=lambda m: m.cvss or 0.0, default=None)
     epss = [m.epss for m in members if m.epss is not None]
+    # #4362: the highest advisory severity, the case's word when no member carries a numeric score.
+    severities = [s for m in members if (s := (m.advisory_severity or "").lower()) in ADVISORY_SEVERITIES]
     seen = [m.first_seen_at for m in members if m.first_seen_at is not None]
     # #2635: a case that matched no asset and no primary asset says what put it in scope instead.
     unmatched = not assets and not proven and not inferred
@@ -871,6 +907,15 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
         "opened_on": opened_on,
         "kev_count": sum(1 for m in members if m.kev),
         "max_cvss": max(cvss) if cvss else None,
+        "max_cvss_version": top.cvss_version if top else None,
+        "max_cvss_source": top.cvss_source if top else None,
         "max_epss": max(epss) if epss else None,
+        "max_severity": max(severities, key=ADVISORY_SEVERITIES.index) if severities else None,
+        # #4362: every member is a development dependency (none runtime or unknown).
+        "development_only": bool(members) and all(m.dependency_scope == "development" for m in members),
         "first_seen_at": min(seen) if seen else None,
     }
+
+
+#: #4362: the advisory severities, lowest first.
+ADVISORY_SEVERITIES: tuple[str, ...] = ("low", "medium", "high", "critical")

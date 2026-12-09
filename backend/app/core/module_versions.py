@@ -17,6 +17,10 @@ between the two is said with both values, never read as an upgrade or a downgrad
   registration that owns an integration, read when a module's version tool runs.
 * :func:`version_answer`: a module version tool's answer with the registered version beside
   the live one.
+* :func:`record_live_version` and :func:`live_versions`: every build the module's processes
+  heartbeated inside :data:`LIVE_VERSION_WINDOW` (``PlatformRegistration.live_versions``), so a
+  module whose processes run two builds (a rollout, a worker role on another image) reads
+  ``mixed`` instead of alternating with the last heartbeat (xtm-one #4164).
 """
 
 from __future__ import annotations
@@ -26,8 +30,8 @@ import logging
 import re
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -104,6 +108,157 @@ def _iso(moment: datetime | None) -> str | None:
     return moment.isoformat() if moment is not None else None
 
 
+#: How long a build a heartbeat reported stays live: twice the modules' heartbeat
+#: cadence (5 minutes), so one missed heartbeat keeps a running process listed and a
+#: process gone for two cycles drops out.
+LIVE_VERSION_WINDOW = timedelta(minutes=10)
+#: Most senders kept per registration: a bound on the stored map, whatever the senders send.
+_MAX_LIVE_SENDERS = 20
+#: Longest sender id kept.
+_MAX_SENDER = 100
+
+
+@dataclass(frozen=True)
+class LiveVersion:
+    """One build a process of the module heartbeated inside :data:`LIVE_VERSION_WINDOW`."""
+
+    version: str
+    last_seen_at: datetime
+    instance: str | None = None
+    #: When a newer build replaced this one on a version-keyed entry (no ``instance_id``):
+    #: kept inside the window only to tell a flip (it is seen again) from an upgrade.
+    superseded_at: datetime | None = None
+
+    @property
+    def commit(self) -> str | None:
+        return build_commit(self.version)
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "version": self.version,
+            "commit": self.commit,
+            "instance": self.instance,
+            "last_seen_at": self.last_seen_at.isoformat(),
+        }
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _seen(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return _aware(datetime.fromisoformat(value))
+    except ValueError:
+        return None
+
+
+def _entries(stored: object, now: datetime) -> dict[str, LiveVersion]:
+    """The stored senders still live at *now*, by sender key; anything that does not read is dropped."""
+    if not isinstance(stored, dict):
+        return {}
+    now = _aware(now)
+    live: dict[str, LiveVersion] = {}
+    for key, entry in stored.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        version = _clean(entry.get("version"))
+        seen = _seen(entry.get("last_seen_at"))
+        if not version or seen is None or now - seen > LIVE_VERSION_WINDOW:
+            continue
+        instance = entry.get("instance")
+        live[key] = LiveVersion(
+            version,
+            seen,
+            instance if isinstance(instance, str) and instance else None,
+            _seen(entry.get("superseded_at")),
+        )
+    return live
+
+
+def live_versions(
+    stored: object, now: datetime | None = None, *, include_superseded: bool = False
+) -> list[LiveVersion]:
+    """The builds live at *now*, one per version (the latest sighting), newest first.
+
+    A superseded version-keyed entry is not live: a build replaced by a newer one is
+    live again only once it is seen again after it.
+    """
+    by_version: dict[str, LiveVersion] = {}
+    for entry in _entries(stored, now or datetime.now(UTC)).values():
+        if entry.superseded_at is not None and not include_superseded:
+            continue
+        kept = by_version.get(entry.version)
+        if kept is None or entry.last_seen_at > kept.last_seen_at:
+            by_version[entry.version] = entry
+    return sorted(by_version.values(), key=lambda e: (e.last_seen_at, e.version), reverse=True)
+
+
+def version_live(stored: object, version: str | None, now: datetime | None = None) -> bool:
+    """Whether *version* was heartbeated inside the window, by any process of the module.
+
+    A superseded build counts: without instance ids, the first heartbeat of an older
+    build seen again inside the window cannot be told from a second process still on
+    it, so it is compared as a flip (see :func:`compared_version`).
+    """
+    wanted = _clean(version)
+    return bool(wanted) and any(e.version == wanted for e in live_versions(stored, now, include_superseded=True))
+
+
+def record_live_version(
+    stored: object, version: str | None, now: datetime, *, instance: str | None = None
+) -> dict[str, dict[str, str]]:
+    """The map to store after a heartbeat reporting *version*: a new dict, stale senders pruned.
+
+    Keyed by the sender's *instance* id when the module sends one (a restarted process
+    replaces its own entry at once), else by the version (one entry per build). Without
+    an instance id, a version not seen inside the window is an upgrade: the other
+    version-keyed builds are marked superseded, so a single process moving from A to B
+    is not mixed. A superseded build seen again after the newer one is live again: two
+    processes alternating, which is what mixed means without instance ids.
+    """
+    live = _entries(stored, now)
+    shown = _clean(version)
+    sender = instance.strip()[:_MAX_SENDER] if isinstance(instance, str) and instance.strip() else None
+    if shown:
+        key = f"instance:{sender}" if sender else f"version:{shown}"
+        if not sender and key not in live:
+            live = {
+                other: replace(entry, superseded_at=entry.superseded_at or _aware(now))
+                if other.startswith("version:")
+                else entry
+                for other, entry in live.items()
+            }
+        live[key] = LiveVersion(shown, _aware(now), sender)
+    newest = sorted(live.items(), key=lambda item: item[1].last_seen_at, reverse=True)[:_MAX_LIVE_SENDERS]
+    return {
+        key: {
+            "version": entry.version,
+            "last_seen_at": entry.last_seen_at.isoformat(),
+            **({"instance": entry.instance} if entry.instance else {}),
+            **({"superseded_at": entry.superseded_at.isoformat()} if entry.superseded_at else {}),
+        }
+        for key, entry in newest
+    }
+
+
+def compared_version(stored: object, previous: str | None, version: str | None, now: datetime) -> str | None:
+    """The version a heartbeat is compared with for a restart and ``integration.version.changed``.
+
+    *previous* (the last heartbeat's) unless *version* is already live from another
+    process of the module: then the heartbeat is a flip between two running builds,
+    not an upgrade, and is compared with itself (no change). Known limit without an
+    ``instance_id``: a rollback to a build seen inside the window reads as a flip (no
+    restart, no ``integration.version.changed``) and the module reads mixed until the
+    newer build ages out of the window; a module that sends ``instance_id`` has neither.
+    """
+    if previous is not None and _clean(previous) != _clean(version) and version_live(stored, version, now):
+        return version
+    return previous
+
+
 @dataclass(frozen=True)
 class RegisteredVersion:
     """What a module's registration says of the build it runs."""
@@ -113,32 +268,43 @@ class RegisteredVersion:
     status: str
     registered_at: datetime | None
     last_heartbeat_at: datetime | None
+    #: Every build heartbeated inside :data:`LIVE_VERSION_WINDOW`, newest first.
+    live: tuple[LiveVersion, ...] = ()
 
     @property
     def commit(self) -> str | None:
         return build_commit(self.version)
 
+    @property
+    def mixed(self) -> bool:
+        """Whether the module's processes run more than one build right now."""
+        return len(self.live) > 1
 
-def _row_version(row: PlatformRegistration) -> RegisteredVersion:
+
+def _row_version(row: PlatformRegistration, now: datetime | None = None) -> RegisteredVersion:
     return RegisteredVersion(
         platform_identifier=row.platform_identifier,
         version=_clean(row.platform_version),
         status=row.status,
         registered_at=row.registered_at,
         last_heartbeat_at=row.last_heartbeat_at or row.registered_at,
+        live=tuple(live_versions(row.live_versions, now)),
     )
 
 
 async def registered_modules(db: AsyncSession) -> list[dict[str, object]]:
     """Every module registration, the rows the Command Center chips read, oldest first.
 
-    ``version`` is the string the chips show, ``commit`` the one it names after
-    ``-dev.`` (``None`` for a release build).
+    ``version`` is the string the chips show (the last heartbeat's), ``commit`` the one it
+    names after ``-dev.`` (``None`` for a release build); ``versions_live`` every build a
+    process heartbeated inside :data:`LIVE_VERSION_WINDOW` and ``mixed`` whether there are
+    several (#4164).
     """
     rows = (await db.execute(select(PlatformRegistration).order_by(PlatformRegistration.created_at))).scalars().all()
+    now = datetime.now(UTC)
     modules: list[dict[str, object]] = []
     for row in rows:
-        registered = _row_version(row)
+        registered = _row_version(row, now)
         modules.append(
             {
                 # OpenAEV registered under its former identifier is one module (as the chips read it).
@@ -148,6 +314,8 @@ async def registered_modules(db: AsyncSession) -> list[dict[str, object]]:
                 "commit": registered.commit,
                 "status": row.status,
                 "healthy": row.is_healthy(),
+                "versions_live": [entry.payload() for entry in registered.live],
+                "mixed": registered.mixed,
                 "registered_at": _iso(registered.registered_at),
                 "last_heartbeat_at": _iso(registered.last_heartbeat_at),
             }
@@ -239,6 +407,15 @@ def version_answer(
         f"{json.dumps(registered.version)}{commit}, registration {registered.status}, "
         f"last heartbeat {_iso(registered.last_heartbeat_at) or 'unknown'}.",
     ]
+    if registered.mixed:
+        builds = ", ".join(
+            f"{json.dumps(entry.version)} (last seen {entry.last_seen_at.isoformat()})" for entry in registered.live
+        )
+        lines.append(
+            f"Mixed builds: {module}'s processes heartbeated {len(registered.live)} builds in the last "
+            f"{int(LIVE_VERSION_WINDOW.total_seconds() // 60)} minutes: {builds}. The registered version is "
+            "the last heartbeat's, not every process's: a fix is carried only once a single build is live."
+        )
     live = _clean(live_version)
     if not live:
         lines.append(f"{module} gave no live version: the registered version is the only source.")

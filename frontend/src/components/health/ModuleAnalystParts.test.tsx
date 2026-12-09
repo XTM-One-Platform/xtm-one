@@ -32,6 +32,7 @@ const INVESTIGATION = {
 const OVERVIEW = {
   enabled: true,
   ceilings_set: true,
+  model: "m",
   modules: [{ module: "opencti", status: "completed", summary: "Restart the stalled connector.", reason: null, analysed_at: "2026-11-21T11:00:00Z" }],
 } as unknown as HealthAnalysisOverview;
 

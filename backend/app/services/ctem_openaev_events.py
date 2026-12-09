@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.services.ctem_validation_window import caseless_data, finish_data, read_window
 
 logger = logging.getLogger(__name__)
 
@@ -100,10 +101,16 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
     """#3208: write a delivered finding's type, value and assets on the normalized event.
 
     OpenAEV's notification names the finding by id and a free-text message only, so the
-    finding is read once with the integration owner's credential and its facts are carried
+    finding is read once (:func:`_read_object`, #4292: as a person OpenAEV knows) and its facts are carried
     as the resync carries them (``ctem_signal_listeners.finding_meta``): the scope gate then
     resolves the signal on its host, IP and assets. Verified ``finding_created`` deliveries
     only; a delivery that already carries them is left as is. Never raises; ``True`` when written.
+
+    #4211: OpenAEV's message is a generic event line (``[finding] Cve created``), so once the
+    finding is read the label is always composed from it as the resync composes it
+    (``finding_label``: the value on its assets, a credential by its type alone); OpenAEV's
+    line is kept as ``openaev_message`` for the evidence. A finding that cannot be read keeps a
+    label that names its id, so two unread findings never share one label.
     """
     from urllib.parse import quote
 
@@ -121,17 +128,29 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
         body = await _read_object(integration_id, f"/api/findings/{quote(finding_id, safe='')}")
     except Exception:
         logger.warning("OpenAEV finding %s not read for its host and assets", finding_id, exc_info=True)
-        return False
+        body = None
     finding = parse_finding(body) if isinstance(body, dict) else None
-    if finding is None:
-        return False
-    facts = finding_meta(finding)
-    if not facts:
+    facts = finding_meta(finding) if finding is not None else {}
+    if finding is None or not facts:
+        meta["message"] = unread_finding_label(meta.get("message"), finding_id)
         return False
     meta.update(facts)
-    if not str(meta.get("message") or "").strip():
-        meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels)
+    original = str(meta.get("message") or "").strip()
+    if original:
+        meta["openaev_message"] = original
+    meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels, finding.name)
     return True
+
+
+def unread_finding_label(message: Any, finding_id: str) -> str:
+    """#4211: the label of a finding that was not read (pure): OpenAEV's line with the finding id.
+
+    ``Finding <id>`` when the delivery carried no line; the id is not added twice.
+    """
+    text = str(message or "").strip()
+    if not text:
+        return f"Finding {finding_id}"
+    return text if finding_id in text else f"{text} ({finding_id})"
 
 
 #: #3509: the OpenAEV endpoint fields an ``asset_created`` delivery carries as its identity keys.
@@ -143,10 +162,30 @@ ASSET_FACT_FIELDS: tuple[str, ...] = (
 )
 #: #3509: the most MAC addresses one delivery carries (an endpoint reports one per interface).
 ASSET_MACS_KEPT = 20
+#: #4307: the OpenAEV fields that say what kind of asset was created and whether it is exposed:
+#: the persistence type (``endpoint`` / ``asset`` / ``security_platform``), the category
+#: (``HOST``, ``SOURCE_CODE``...), the internet-facing flag, its addresses and URL, the source
+#: that last saw it, its creation date, and whether an agent enrolled it.
+ASSET_KIND_TEXT_FIELDS: tuple[str, ...] = (
+    "asset_type",
+    "asset_category",
+    "asset_subcategory",
+    "asset_seen_ip",
+    "asset_url",
+    "asset_last_seen_source",
+    "asset_created_at",
+    "endpoint_platform",
+)
+#: #4307: the most addresses one delivery carries.
+ASSET_IPS_KEPT = 20
 
 
 def asset_facts(body: Any) -> dict[str, Any]:
-    """#3509: the identity keys of an OpenAEV asset read (pure): name, hostname, MACs, external reference."""
+    """#3509: the identity keys of an OpenAEV asset read (pure): name, hostname, MACs, external reference.
+
+    #4307: and what kind of asset it is (:data:`ASSET_KIND_TEXT_FIELDS`, ``asset_internet_facing``,
+    ``asset_ips``, ``asset_agent_enrolled``), so the listener tells an exposure from a new record.
+    """
     if not isinstance(body, dict):
         return {}
     out: dict[str, Any] = {}
@@ -159,7 +198,44 @@ def asset_facts(body: Any) -> dict[str, Any]:
         kept = [str(m).strip()[:64] for m in macs if str(m or "").strip()]
         if kept:
             out["asset_mac_addresses"] = list(dict.fromkeys(kept))[:ASSET_MACS_KEPT]
+    if not out:
+        return out
+    for name in ASSET_KIND_TEXT_FIELDS:
+        field = body.get(name)
+        if isinstance(field, str) and field.strip():
+            out[name] = field.strip()[:300]
+    if isinstance(body.get("asset_internet_facing"), bool):
+        out["asset_internet_facing"] = body["asset_internet_facing"]
+    ips = body.get("asset_ips")
+    if isinstance(ips, list):
+        kept = [str(i).strip()[:64] for i in ips if str(i or "").strip()]
+        if kept:
+            out["asset_ips"] = list(dict.fromkeys(kept))[:ASSET_IPS_KEPT]
+    agents = body.get("asset_agents")
+    if isinstance(agents, list):
+        out["asset_agent_enrolled"] = bool(agents)
     return out
+
+
+async def read_asset_facts(integration_id: str, asset_id: str) -> dict[str, Any] | None:
+    """#4307: one OpenAEV asset read for :func:`asset_facts` (``/api/endpoints/{id}``, else ``/api/assets/{id}``).
+
+    ``{}`` when OpenAEV answers the asset does not exist (or carries no identity key), ``None``
+    when it was not read. Raises what the read raises.
+    """
+    from urllib.parse import quote
+
+    facts: dict[str, Any] = {}
+    unread = False
+    for path in (f"/api/endpoints/{quote(asset_id, safe='')}", f"/api/assets/{quote(asset_id, safe='')}"):
+        body = await _read_object(integration_id, path)
+        if body is None:
+            unread = True
+            continue
+        facts = asset_facts(body) if body is not GONE else {}
+        if facts:
+            return facts
+    return None if unread else facts
 
 
 async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_id: str, verified: bool) -> bool:
@@ -172,8 +248,6 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
     ``asset_created`` deliveries only; a delivery that already carries them is left as is. Never
     raises; ``True`` when written.
     """
-    from urllib.parse import quote
-
     from app.core.config import settings
 
     meta = payload.get("_openaev_event") if isinstance(payload, dict) else None
@@ -184,16 +258,11 @@ async def stamp_asset_facts(event: str, payload: dict[str, Any], *, integration_
         return False
     if any(meta.get(name) for name in ASSET_FACT_FIELDS):
         return False
-    facts: dict[str, Any] = {}
-    for path in (f"/api/endpoints/{quote(asset_id, safe='')}", f"/api/assets/{quote(asset_id, safe='')}"):
-        try:
-            body = await _read_object(integration_id, path)
-        except Exception:
-            logger.warning("OpenAEV asset %s not read for its identity keys", asset_id, exc_info=True)
-            return False
-        facts = asset_facts(body) if body is not GONE else {}
-        if facts:
-            break
+    try:
+        facts = await read_asset_facts(integration_id, asset_id)
+    except Exception:
+        logger.warning("OpenAEV asset %s not read for its identity keys", asset_id, exc_info=True)
+        return False
     if not facts:
         return False
     meta.update(facts)
@@ -212,11 +281,71 @@ async def _read_assertion_flag(integration_id: str, scenario_id: str) -> bool | 
 #: told apart from ``None`` (unread: unreachable, 5xx, no credential), which fails open.
 GONE: Any = object()
 
+#: #4292: the identity OpenAEV last accepted for an integration's receiver reads, by integration id
+#: (process-local): tried first, so a read pays the refused identities once per process.
+_ACCEPTED_READER: dict[str, str | None] = {}
 
-async def owner_connection(integration_id: str) -> tuple[str, Any] | None:
-    """The base URL and request headers of an OpenAEV integration, with its owner's credential.
 
-    ``None`` when the integration is not an OpenAEV one or no credential is held.
+async def reader_ids(db: AsyncSession, integration: Any) -> list[str | None]:
+    """#4292: the identities a receiver read of *integration* tries, in order.
+
+    A stored credential (API key, OAuth) is the owner's, as before: ``[owner]``. A
+    ``platform_managed`` row mints a JWT per person, and its owner is often the seed account
+    (a company-managed row), which OpenAEV does not know (401 on every read). So the people
+    OpenAEV can know come first, the same order as the PIR read (``organization_pirs``):
+    the run-as users of the integration's OpenAEV signal sources, then the active
+    administrators, the owner last; the seed account and inactive users are left out. The
+    identity OpenAEV last accepted is tried first.
+    """
+    owner = str(integration.user_id) if integration.user_id else None
+    if getattr(integration, "auth_type", None) != "platform_managed":
+        return [owner]
+    from app.models.ctem_signal_source import CtemSignalSource
+    from app.models.user import User
+    from app.services.organization_pirs import ordered_identities
+
+    async def user(user_id: Any) -> Any:
+        return await db.get(User, user_id) if user_id else None
+
+    sources = (
+        (
+            await db.execute(
+                select(CtemSignalSource.run_as_user_id)
+                .where(
+                    CtemSignalSource.provider == PROVIDER,
+                    CtemSignalSource.integration_id == integration.id,
+                    CtemSignalSource.run_as_user_id.is_not(None),
+                )
+                .order_by(CtemSignalSource.enabled.desc(), CtemSignalSource.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    admins = (
+        (
+            await db.execute(
+                select(User).where(User.role == "admin", User.is_active.is_(True)).order_by(User.created_at).limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    people = ordered_identities(
+        None, [await user(u) for u in dict.fromkeys(sources)], list(admins), await user(integration.user_id)
+    )
+    ids: list[str | None] = [str(p.id) for p in people]
+    accepted = _ACCEPTED_READER.get(str(integration.id))
+    if accepted in ids:
+        ids.remove(accepted)
+        ids.insert(0, accepted)
+    return ids
+
+
+async def reader_connection(integration_id: str, user_id: str | None) -> tuple[str, Any] | None:
+    """The base URL and request headers of an OpenAEV integration with *user_id*'s credential.
+
+    ``None`` when the integration is not an OpenAEV one or no credential resolves for them.
     """
     import uuid
 
@@ -229,32 +358,78 @@ async def owner_connection(integration_id: str) -> tuple[str, Any] | None:
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None or integration.provider != PROVIDER:
             return None
-        owner = str(integration.user_id) if integration.user_id else None
-        token = await _get_token(db, integration_id, PROVIDER, user_id=owner, integ=integration)
+        token = await _get_token(db, integration_id, PROVIDER, user_id=user_id, integ=integration)
     if not token or "||" not in str(token):
         return None
     base_url, _, api_token = str(token).partition("||")
     return base_url.strip().rstrip("/"), _headers(api_token.strip())
 
 
-async def _read_object(integration_id: str, path: str) -> Any:
-    """One OpenAEV object read with the integration owner's credential.
+async def _readers(integration_id: str) -> tuple[str, list[str | None]] | None:
+    """The integration's name and :func:`reader_ids`; ``None`` when it is no OpenAEV integration."""
+    import uuid
 
-    ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason.
+    from app.core.database import async_session
+    from app.models.integration import Integration
+
+    async with async_session() as db:
+        integration = await db.get(Integration, uuid.UUID(integration_id))
+        if integration is None or integration.provider != PROVIDER:
+            return None
+        return str(integration.name or integration_id), await reader_ids(db, integration)
+
+
+def refused(err: str | None) -> bool:
+    """#4292: whether *err* is OpenAEV refusing the identity (401 or 403), worded by ``format_http_error``."""
+    return bool(err) and (" authentication failed" in str(err) or " access denied" in str(err))
+
+
+#: #4292: the most identities one receiver read tries before it gives up.
+MAX_READERS = 5
+
+
+async def _read_object(integration_id: str, path: str) -> Any:
+    """One OpenAEV object read with the first identity OpenAEV accepts (:func:`reader_ids`).
+
+    ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason; an
+    identity OpenAEV refuses (401, 403) hands the read to the next one. A read no identity
+    could make is logged with the integration and why (#4292: it was silent).
     """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
 
-    connection = await owner_connection(integration_id)
-    if connection is None:
+    found = await _readers(integration_id)
+    if found is None:
         return None
-    base_url, headers = connection
-    resp, err = await _api(base_url, headers, "get", path, f"GET {path}")
-    if err and is_not_found_error(err):
-        return GONE
-    if err or resp is None:
-        return None
-    return resp.json()
+    name, ids = found
+    tried = refusals = 0
+    for user_id in ids[:MAX_READERS]:
+        connection = await reader_connection(integration_id, user_id)
+        if connection is None:
+            continue
+        tried += 1
+        base_url, headers = connection
+        resp, err = await _api(base_url, headers, "get", path, f"GET {path}")
+        if refused(err):
+            refusals += 1
+            continue
+        _ACCEPTED_READER[integration_id] = user_id
+        if err and is_not_found_error(err):
+            return GONE
+        if err or resp is None:
+            return None
+        return resp.json()
+    _ACCEPTED_READER.pop(integration_id, None)
+    logger.warning(
+        "OpenAEV integration %s (%s): %s not read, %s",
+        name,
+        integration_id,
+        path,
+        f"OpenAEV refused all {refusals} identities tried"
+        if tried
+        else f"no credential resolved for any of {len(ids[:MAX_READERS])} identities",
+    )
+    return None
 
 
 #: The events OpenAEV delivers again on every later update of the same object: its live
@@ -338,14 +513,20 @@ async def release_occurrence(claim: str | None) -> None:
         logger.warning("OpenAEV occurrence claim %s not released", claim, exc_info=True)
 
 
-def references(case: CtemCase, issues: list[CtemCaseIssue], resource_id: str) -> bool:
-    """Whether *case* waits on the OpenAEV object *resource_id* (a validation reference or a member)."""
+def references(case: CtemCase, issues: list[CtemCaseIssue], resource_id: str, scenario_id: str | None = None) -> bool:
+    """Whether *case* waits on the OpenAEV object *resource_id* (a validation reference or a member).
+
+    *scenario_id* (#4301): the scenario of a finished simulation; a ``scenario:<id>`` reference
+    matches every simulation of that scenario (a recurring scan gets a new simulation id each run).
+    """
     if not resource_id:
         return False
+    scenario = f"scenario:{scenario_id}" if scenario_id else None
     for entry in case.validations or []:
         if not isinstance(entry, Mapping) or str(entry.get("provider") or "").lower() != PROVIDER:
             continue
-        if resource_id in str(entry.get("ref") or ""):
+        ref = str(entry.get("ref") or "")
+        if resource_id in ref or (scenario is not None and ref == scenario):
             return True
     return any(i.source == PROVIDER and i.external_id == resource_id for i in issues)
 
@@ -357,13 +538,14 @@ def event_id(case: CtemCase, event: str, facts: Mapping[str, str]) -> str:
     return f"ctem-case-{digest}"
 
 
-async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
-    """The cases that wait on *resource_id*, newest first."""
+async def matching_cases(db: AsyncSession, resource_id: str, scenario_id: str | None = None) -> list[CtemCase]:
+    """The cases that wait on *resource_id* (or on *scenario_id*, the scenario it ran), newest first."""
     cases = (
         (
             await db.execute(
                 select(CtemCase)
-                .where(CtemCase.state.in_(WAITING_STATES), CtemCase.demo.is_(False))
+                # A demo copy gone live (#3528) takes its own validation results back, as in production.
+                .where(CtemCase.state.in_(WAITING_STATES), CtemCase.demo.is_(False) | CtemCase.demo_live.is_(True))
                 .order_by(CtemCase.updated_at.desc())
                 .limit(SCAN_LIMIT)
             )
@@ -390,13 +572,44 @@ async def matching_cases(db: AsyncSession, resource_id: str) -> list[CtemCase]:
     by_case: dict[Any, list[CtemCaseIssue]] = {}
     for member in members:
         by_case.setdefault(member.case_id, []).append(member)
-    return [c for c in cases if references(c, by_case.get(c.id, []), resource_id)]
+    return [c for c in cases if references(c, by_case.get(c.id, []), resource_id, scenario_id)]
+
+
+async def simulation_scenario(integration_id: str | None, simulation_id: str) -> str | None:
+    """The scenario a simulation (exercise) belongs to (#4301), ``None`` when unread. Never raises."""
+    if not integration_id or not simulation_id:
+        return None
+    from urllib.parse import quote
+
+    try:
+        body = await _read_object(integration_id, f"/api/exercises/{quote(simulation_id, safe='')}")
+    except Exception:
+        logger.warning("OpenAEV simulation %s not read for its scenario", simulation_id, exc_info=True)
+        return None
+    if not isinstance(body, dict):
+        return None
+    scenario = body.get("exercise_scenario")
+    if isinstance(scenario, Mapping):
+        scenario = scenario.get("scenario_id")
+    return str(scenario).strip() or None if scenario else None
 
 
 async def route(
-    db: AsyncSession, event: str, payload: Mapping[str, Any], *, now: datetime | None = None
+    db: AsyncSession,
+    event: str,
+    payload: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+    demo_ids: set[str] | None = None,
+    integration_id: str | None = None,
 ) -> list[tuple[str, dict[str, Any], str]]:
-    """Write the history entries of a delivery; the platform events to raise after the commit."""
+    """Write the history entries of a delivery; the platform events to raise after the commit.
+
+    ``demo_ids`` collects the ids of the live demo copies (#3528) the delivery moved: their
+    frames go to administrators alone, as the copies themselves. ``integration_id`` (#4301):
+    the delivering OpenAEV integration, read for the scenario of a finished simulation so the
+    cases planned on that scenario (``scenario:<id>``) move on each of its runs.
+    """
     from app.services.ctem_case_loop import case_data
     from app.services.ctem_cases import SYSTEM_ACTOR
 
@@ -408,7 +621,13 @@ async def route(
         return []
     now = now or datetime.now(UTC)
     out: list[tuple[str, dict[str, Any], str]] = []
-    for case in await matching_cases(db, resource_id):
+    # #3620: the window its launch declared, so the listener closes what it opened.
+    window = await read_window(resource_id) if event == "simulation_finished" else None
+    closed = finish_data(window, now) if window else {}
+    scenario_id = await simulation_scenario(integration_id, resource_id) if event == "simulation_finished" else None
+    for case in await matching_cases(db, resource_id, scenario_id):
+        if demo_ids is not None and getattr(case, "demo", False):
+            demo_ids.add(str(case.id))
         db.add(
             CtemCaseEvent(
                 case_id=case.id,
@@ -424,16 +643,27 @@ async def route(
             "event": event,
             "resource_type": facts.get("resource_type"),
             "resource_id": resource_id,
+            "scenario_id": scenario_id,
             "platform_url": facts.get("platform_url"),
         }
-        data = {**case_data(case), "openaev": {k: v for k, v in openaev.items() if v}}
+        data = {**case_data(case), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
         out.append((CASE_VALIDATION_FINISHED, data, event_id(case, event, facts)))
+    if window and not out:
+        # A caseless launch (#3620) declared its window: its close is raised too.
+        openaev = {"event": event, "resource_type": facts.get("resource_type"), "resource_id": resource_id}
+        data = {**caseless_data(window), "openaev": {k: v for k, v in openaev.items() if v}, **closed}
+        out.append((CASE_VALIDATION_FINISHED, data, f"ctem-window-{resource_id}-finished"))
     return out
 
 
-def case_frames(pending: list[tuple[str, dict[str, Any], str]], at: datetime) -> list[dict[str, str]]:
-    """One ``ctem_case_update`` frame per case a delivery moved (CTEM-15-UI, #956): ids and states only."""
-    from app.services.ctem_loop_stream import case_frame
+def case_frames(
+    pending: list[tuple[str, dict[str, Any], str]], at: datetime, admins_only: set[str] | None = None
+) -> list[dict[str, str]]:
+    """One ``ctem_case_update`` frame per case a delivery moved (CTEM-15-UI, #956): ids and states only.
+
+    A case in ``admins_only`` (a live demo copy, #3528) gets the administrators-only marker.
+    """
+    from app.services.ctem_loop_stream import ADMINS_ONLY, case_frame
 
     frames: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -442,11 +672,16 @@ def case_frames(pending: list[tuple[str, dict[str, Any], str]], at: datetime) ->
         if not case_id or case_id in seen:
             continue
         seen.add(case_id)
-        frames.append(case_frame(case_id, str(data.get("state") or ""), HISTORY_KIND, at.isoformat()))
+        frame = case_frame(case_id, str(data.get("state") or ""), HISTORY_KIND, at.isoformat())
+        if admins_only and case_id in admins_only:
+            frame[ADMINS_ONLY] = "1"
+        frames.append(frame)
     return frames
 
 
-async def note_event(event: str, payload: Mapping[str, Any], *, verified: bool) -> int:
+async def note_event(
+    event: str, payload: Mapping[str, Any], *, verified: bool, integration_id: str | None = None
+) -> int:
     """Move the cases an OpenAEV delivery is about; never raises. How many case events were raised.
 
     XTM One mode only, and only for a delivery verified against the
@@ -462,13 +697,14 @@ async def note_event(event: str, payload: Mapping[str, Any], *, verified: bool) 
 
     try:
         now = datetime.now(UTC)
+        demo_ids: set[str] = set()
         async with async_session() as db:
-            pending = await route(db, event, payload, now=now)
+            pending = await route(db, event, payload, now=now, demo_ids=demo_ids, integration_id=integration_id)
             if not pending:
                 return 0
             await db.commit()
         # The case page, the board and Act now re-read at once (live, no poll).
-        await publish_case_updates(case_frames(pending, now))
+        await publish_case_updates(case_frames(pending, now, demo_ids))
         from app.services.ctem_case_routing import stamp_owners
 
         # Exactly one fleet hears each case event: its owner (#1390).

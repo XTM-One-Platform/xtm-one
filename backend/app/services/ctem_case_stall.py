@@ -11,7 +11,14 @@ Rules here, no model call, run by the scheduled case sweep
 (``ctem_case_loop.sweep``):
 
 - A case waits on a person when a needs_human work item keyed ``ctem:...``
-  followed by the case id is open (a gate of the case, any prefix).
+  followed by the case id is open (a gate of the case, any prefix). A decision
+  a retarget flagged stale (``stale_target``, #3484) waits on nobody: its answer
+  is never applied (#3496), so a case whose only decisions are stale is raised
+  like any idle case, the backstop of ``ctem_case.retargeted`` (#3882).
+- A case waits on a person too when that person cancelled its remediation
+  decision (``ctem:remediation:CASE_ID``) and nothing about the case changed
+  since (no validation result, signal, member, retarget or reopen, #4312): the
+  cancel holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed.
 - An open case that waits on neither, with no case activity for
@@ -23,14 +30,16 @@ Rules here, no model call, run by the scheduled case sweep
 
 from __future__ import annotations
 
+import logging
 import os
+import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, String, cast, exists, literal, or_, select
+from sqlalchemy import ColumnElement, String, and_, cast, exists, literal, or_, select
 
-from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,12 +56,21 @@ DEFAULT_STALL_HOURS = 6
 STALL_BATCH = 100
 #: Every key a CTEM loop mints starts with it (``builtin_agents.CTEM_KEY_PREFIX``).
 GATE_KEY_PREFIX = "ctem:"
+#: The key prefix of a case's remediation decision; a person's cancel of it holds (#4312).
+REMEDIATION_KEY_PREFIX = "ctem:remediation:"
 #: The timer prefixes of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX`` and its legacy ones).
 REMINDER_PREFIXES: tuple[str, ...] = ("ctem-loop-reminder:", "ctem-gate-watch:", "ctem-loop-watch:")
 
 NOBODY = "nobody"
 PERSON = "person"
 TIME = "time"
+
+#: Longest step a case read serves from a reminder's payload (#4309).
+NEXT_CHECK_ACTION_MAX = 200
+#: The payload fields a reminder names its deferred step in, first found wins (#4309).
+NEXT_CHECK_ACTION_FIELDS: tuple[str, ...] = ("action", "note", "reason")
+
+logger = logging.getLogger(__name__)
 
 
 def stall_hours() -> int:
@@ -79,16 +97,123 @@ def waiting_on(case_id: str, gate_keys: Iterable[str], timer_keys: Iterable[str]
     return NOBODY
 
 
+def reminder_action(payload: object) -> str | None:
+    """The step a loop reminder defers, from its payload's ``action`` (else ``note``, ``reason``), capped; ``None`` when none."""
+    if not isinstance(payload, dict):
+        return None
+    for field in NEXT_CHECK_ACTION_FIELDS:
+        value = payload.get(field)
+        if isinstance(value, str) and value.strip():
+            text = " ".join(value.split())
+            if len(text) > NEXT_CHECK_ACTION_MAX:
+                text = text[: NEXT_CHECK_ACTION_MAX - 3].rstrip() + "..."
+            return text
+    return None
+
+
+def _iso(value: object) -> str | None:
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
+    return value if isinstance(value, str) and value else None
+
+
+def next_check_of(due_at: object, payload: object, sla_due_at: object = None) -> dict[str, Any] | None:
+    """``{kind: "time", due_at, action, after_sla}`` for one armed reminder (#4309); ``None`` without a due time.
+
+    ``after_sla``: the reminder falls after the case's SLA due date, so the deferral lands past the breach.
+    """
+    due = _iso(due_at)
+    if due is None:
+        return None
+    sla = _iso(sla_due_at)
+    after = False
+    if sla:
+        try:
+            after = datetime.fromisoformat(due) > datetime.fromisoformat(sla)
+        except ValueError:
+            after = False
+    return {"kind": TIME, "due_at": due, "action": reminder_action(payload), "after_sla": after}
+
+
+async def armed_reminders(db: AsyncSession, case_ids: Iterable[object]) -> dict[str, tuple[datetime, dict[str, Any]]]:
+    """The earliest armed loop reminder of each case, ``{case id: (due_at, payload)}`` (#4309).
+
+    One query over every reminder prefix of the loop; a case with none is absent.
+    """
+    from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+    ids = sorted({str(cid) for cid in case_ids if cid})
+    if not ids:
+        return {}
+    keys = {key: cid for cid in ids for key in reminder_keys(cid)}
+    rows = (
+        await db.execute(
+            select(PlatformTimer.correlation_key, PlatformTimer.due_at, PlatformTimer.payload).where(
+                PlatformTimer.state == TIMER_ARMED,
+                PlatformTimer.correlation_key.in_(sorted(keys)),
+            )
+        )
+    ).all()
+    found: dict[str, tuple[datetime, dict[str, Any]]] = {}
+    for key, due_at, payload in rows:
+        cid = keys.get(key)
+        if cid is None or not isinstance(due_at, datetime):
+            continue
+        if cid not in found or due_at < found[cid][0]:
+            found[cid] = (due_at, payload if isinstance(payload, dict) else {})
+    return found
+
+
+async def with_next_check(db: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Add ``next_check`` to each open case row waiting on an armed loop reminder (#4309), in place.
+
+    What a deferred case waits for and when the loop looks again: the reminder's due time and the step it
+    carries, next to the gate wait (``waiting_on``). Absent on a case with no armed reminder. A failed read
+    leaves the rows as they are: the case read answers without it.
+    """
+    ids: list[str] = []
+    for row in rows:
+        try:
+            if row.get("id") and row.get("state") in OPEN_STATES:
+                ids.append(str(uuid.UUID(str(row["id"]))))
+        except (ValueError, TypeError):
+            continue
+    if not ids:
+        return
+    try:
+        reminders = await armed_reminders(db, ids)
+    except Exception:
+        logger.warning("CTEM case loop reminders unreadable; the case read answers without them", exc_info=True)
+        return
+    for row in rows:
+        armed = reminders.get(str(row.get("id")))
+        if armed is None:
+            continue
+        check = next_check_of(armed[0], armed[1], row.get("sla_due_at"))
+        if check is not None:
+            row["next_check"] = check
+
+
 def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: an open needs_human ``ctem:`` item of the case, or an armed reminder of the case (``waiting_on`` in SQL)."""
     from app.models.platform_timer import TIMER_ARMED, PlatformTimer
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
     from app.services.ctem_decision_groups import GROUPED_REASON_LEAD
+    from app.services.ctem_decision_retarget import STALE_KEY
+    from app.services.ctem_execution_failure_link import PARKED_REASON_LEAD
 
+    stale = WorkItem.payload[STALE_KEY].as_string()
     gated = exists().where(
-        # A decision of its own, or one grouped with others of the same kind (#2451).
-        or_(WorkItem.needs_human.is_(True), WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%")),
+        # A decision of its own, one grouped with others of the same kind (#2451), or a re-run
+        # parked behind the injector fault the person answers first (#4334).
+        or_(
+            WorkItem.needs_human.is_(True),
+            WorkItem.blocked_reason.like(f"{GROUPED_REASON_LEAD}%"),
+            WorkItem.blocked_reason.like(f"{PARKED_REASON_LEAD}%"),
+        ),
         WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        # A decision flagged stale by a retarget is never applied (#3496): nobody waits on it (#3882).
+        or_(stale.is_(None), stale != "true"),
         WorkItem.correlation_key.like(f"{GATE_KEY_PREFIX}%"),
         WorkItem.correlation_key.like(literal("%", String) + case_id_text),
     )
@@ -96,7 +221,47 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
         PlatformTimer.state == TIMER_ARMED,
         or_(*(PlatformTimer.correlation_key == literal(prefix, String) + case_id_text for prefix in REMINDER_PREFIXES)),
     )
-    return or_(gated, reminded)
+    return or_(gated, reminded, _cancel_holds(case_id_text))
+
+
+def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
+    """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_loop import FACT_EVENT_KINDS
+    from app.services.ctem_decision_executor import FLAG_KEY
+    from app.services.work_item_case_decision_fold import PLATFORM_CANCEL_KEY
+
+    # Two levels deep: the case row and the decision row come from the enclosing queries.
+    fact_since = (
+        exists()
+        .where(
+            CtemCaseEvent.case_id == CtemCase.id,
+            CtemCaseEvent.at >= WorkItem.completed_at,
+            or_(
+                CtemCaseEvent.kind.in_(FACT_EVENT_KINDS),
+                and_(
+                    CtemCaseEvent.kind == "state",
+                    CtemCaseEvent.from_value.in_(CLOSED_STATES),
+                    CtemCaseEvent.to_value.in_(OPEN_STATES),
+                ),
+            ),
+        )
+        .correlate(CtemCase, WorkItem)
+    )
+    return (
+        exists()
+        .where(
+            WorkItem.correlation_key == literal(REMEDIATION_KEY_PREFIX, String) + case_id_text,
+            WorkItem.status == "cancelled",
+            WorkItem.completed_at.is_not(None),
+            # A cancel the platform wrote (#4388) is never a person's.
+            WorkItem.payload[PLATFORM_CANCEL_KEY].as_string().is_(None),
+            # Nor the cancel of a decision the re-scope asked to refile (#4391, #4435).
+            WorkItem.payload[FLAG_KEY].as_string().is_(None),
+            ~fact_since,
+        )
+        .correlate(CtemCase)
+    )
 
 
 async def sweep_stalled(

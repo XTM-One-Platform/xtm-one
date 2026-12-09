@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -130,6 +130,18 @@ async def check_dataset_families(db: AsyncSession, evaluation: Evaluation) -> No
         )
 
 
+async def check_no_training_datasets(db: AsyncSession, evaluation: Evaluation) -> None:
+    """Refuse a launch on a dataset built from agent runs for training (409), naming each.
+
+    Linking refuses one; this catches a link made before that rule
+    (``training.dataset_use``).
+    """
+    from app.services.evaluation.training.dataset_use import evaluation_training_datasets, refusal
+
+    if (reason := refusal(await evaluation_training_datasets(db, evaluation.id))) is not None:
+        raise LaunchRefusedError(reason, status_code=409)
+
+
 #: Why an evaluation whose owner lost the right to run it does not launch.
 OWNER_CANNOT_RUN = (
     "This evaluation's owner is no longer an active administrator, so it does not run. "
@@ -146,9 +158,27 @@ SUBJECT_NOT_VISIBLE = (
 )
 
 
-def subject_not_visible(names: Sequence[str]) -> str:
+SubjectKind = Literal["agent", "flow"]
+
+
+@dataclass(frozen=True)
+class HiddenSubject:
+    """An agent or flow outside someone's three tiers: its *kind* and how it is named."""
+
+    kind: SubjectKind
+    label: str
+
+
+def name_hidden_subjects(subjects: Sequence[HiddenSubject]) -> str:
+    """*subjects* as the refusal messages name them."""
+    return ", ".join(subject.label for subject in subjects)
+
+
+def subject_not_visible(subjects: Sequence[HiddenSubject]) -> str:
     """:data:`SUBJECT_NOT_VISIBLE`, naming the agents and flows its owner cannot see."""
-    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {', '.join(names)}." if names else SUBJECT_NOT_VISIBLE
+    if not subjects:
+        return SUBJECT_NOT_VISIBLE
+    return f"{SUBJECT_NOT_VISIBLE} Not visible to its owner: {name_hidden_subjects(subjects)}."
 
 
 async def hidden_subjects(
@@ -158,10 +188,10 @@ async def hidden_subjects(
     agent_ids: Iterable[uuid.UUID] = (),
     flow_ids: Iterable[uuid.UUID] = (),
     group_ids: list[str] | None = None,
-) -> list[str]:
-    """The names of the agents and flows among these that are outside
-    *user_id*'s three tiers, agents first, each in name order; empty when all
-    are in them.
+) -> list[HiddenSubject]:
+    """The agents and flows among these that are outside
+    *user_id*'s three tiers, agents first, each in name order and then the
+    count of those deleted since; empty when all are in them.
 
     No admin bypass: evaluating an agent acts with what it carries, which its
     owner lends by sharing it, so an administrator evaluates the ones shared
@@ -170,8 +200,12 @@ async def hidden_subjects(
     """
     from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 
-    names: list[str] = []
-    for model, label, ids in ((Agent, "agent", set(agent_ids)), (Flow, "flow", set(flow_ids))):
+    subjects: tuple[tuple[type[Agent] | type[Flow], SubjectKind, set[uuid.UUID]], ...] = (
+        (Agent, "agent", set(agent_ids)),
+        (Flow, "flow", set(flow_ids)),
+    )
+    hidden: list[HiddenSubject] = []
+    for model, kind, ids in subjects:
         if not ids:
             continue
         if group_ids is None:
@@ -187,8 +221,10 @@ async def hidden_subjects(
         if not hidden_ids:
             continue
         rows = (await db.execute(select(model.id, model.name).where(model.id.in_(hidden_ids)))).all()
-        names += sorted(f"{label} '{row.name}'" for row in rows) or [f"{len(hidden_ids)} {label}(s)"]
-    return names
+        hidden += [HiddenSubject(kind, label) for label in sorted(f"{kind} '{row.name}'" for row in rows)]
+        if deleted := len(hidden_ids) - len(rows):
+            hidden.append(HiddenSubject(kind, f"{deleted} {kind}(s)"))
+    return hidden
 
 
 async def owner_refusal(db: AsyncSession, evaluation: Evaluation, *, run: EvaluationRun | None = None) -> str | None:
@@ -251,11 +287,12 @@ async def check_owner_may_run(db: AsyncSession, evaluation: Evaluation) -> None:
 
 async def check_launchable(db: AsyncSession, evaluation: Evaluation) -> None:
     """The checks every launch that runs an agent passes: an owner who may run it,
-    family, callback secret, dataset families."""
+    family, callback secret, dataset families, no dataset for training only."""
     await check_owner_may_run(db, evaluation)
     check_family(evaluation)
     check_callback_secret(evaluation)
     await check_dataset_families(db, evaluation)
+    await check_no_training_datasets(db, evaluation)
 
 
 async def check_models_served(
@@ -502,6 +539,8 @@ async def add_launch_runs(
     the flow's version, which the run stamps again when it starts. Each
     external subject (#2508) gets one run per model of ``plan.external_models``;
     a placebo launch with one is refused too.
+
+    Every run of the call shares one ``launch_id``: one call is one launch.
     """
     from app.services.agent_version_snapshots import resolve_agent_version_snapshots
     from app.services.evaluation import dataset_versioning
@@ -516,6 +555,7 @@ async def add_launch_runs(
             agent_id, plan.skip_llm_agent_ids, model_list, default_mid
         )
         agent_models.extend((agent_id, model_id) for model_id in models)
+    launch_id = uuid.uuid4()
 
     def _run(agent_id: uuid.UUID, model_id: str, **arm: object) -> EvaluationRun:
         persona_version, prompt_versions, config_versions, skill_versions = snapshots.get(
@@ -536,6 +576,7 @@ async def add_launch_runs(
             pinned_dataset_versions=pinned or None,
             tags=dict(tags) if tags else None,
             owner_execution_id=owner_execution_id,
+            launch_id=launch_id,
             **arm,
         )
         db.add(run)
@@ -563,6 +604,7 @@ async def add_launch_runs(
                     pinned_dataset_versions=pinned or None,
                     tags=dict(tags) if tags else None,
                     owner_execution_id=owner_execution_id,
+                    launch_id=launch_id,
                 )
                 db.add(run)
                 runs.append(run)
@@ -579,6 +621,7 @@ async def add_launch_runs(
                     pinned_dataset_versions=pinned or None,
                     tags=dict(tags) if tags else None,
                     owner_execution_id=owner_execution_id,
+                    launch_id=launch_id,
                 )
                 db.add(run)
                 runs.append(run)

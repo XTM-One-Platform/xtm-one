@@ -58,6 +58,9 @@ class _FakeDB:
     async def refresh(self, _obj):
         pass
 
+    async def flush(self):
+        pass
+
     async def execute(self, stmt):
         if getattr(stmt, "_for_update_arg", None) is not None or "pg_advisory" in str(stmt):
             # The provider config lock and existence check: the
@@ -143,6 +146,7 @@ class _DummyAgent:
         self.work_item_owner_agent_ids = None
         self.trace_supervision_target_agent_ids = None
         self.handover_conditions = None
+        self.deprecated_handover_agent_ids = None
         self.allow_self_fanout = True
         self.accept_caller_output_format = False
         self.config = None

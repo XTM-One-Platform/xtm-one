@@ -435,7 +435,7 @@ def register(
             return _client_only_hint(err)
         return (
             f"Created organization '{name}' (id: {org_id}). Use "
-            "update_opencrq_organization to set sector, country, revenue "
+            "update_opencrq_organization to set sector, countries, revenue "
             "band, and employee count."
         )
 
@@ -445,7 +445,7 @@ def register(
         description: str | None = None,
         legal_entity_name: str | None = None,
         sector_id: str | None = None,
-        country_id: str | None = None,
+        country_ids: list[str] | None = None,
         revenue_band: str | None = None,
         employee_count: int | str | None = None,
         domain: str | None = None,
@@ -467,11 +467,12 @@ def register(
             ("description", description),
             ("legalEntityName", legal_entity_name),
             ("sectorId", sector_id),
-            ("countryId", country_id),
             ("domain", domain),
         ):
             if value is not None:
                 payload[key] = value or None
+        if country_ids is not None:
+            payload["countryIds"] = _clean_ids(country_ids)
         if revenue_band is not None:
             revenue_band = revenue_band.strip().lower()
             if revenue_band and revenue_band not in _REVENUE_BANDS:
@@ -1259,7 +1260,7 @@ def register(
                 "Create an organization (risk scope) in an OpenCRQ tenant. "
                 "Needs a user session (a service account is refused). "
                 "Confirm with the user before creating; use "
-                "update_opencrq_organization to set sector, country, revenue "
+                "update_opencrq_organization to set sector, countries, revenue "
                 "band, and employee count. The reaction times are in hours "
                 "and feed the CRQ; give all three or none. Mapping an asset "
                 "the caller cannot see is refused."
@@ -1288,7 +1289,7 @@ def register(
             name="update_opencrq_organization",
             description=(
                 "Update an OpenCRQ organization: name, description, legal "
-                "entity name, sector, country, revenue band, employee count, "
+                "entity name, sector, countries, revenue band, employee count, "
                 "domain, reaction time, estate mode, mapped assets. Fields you "
                 "omit are left unchanged; an empty string removes an optional "
                 "field. The reaction times are in hours and feed the CRQ: give "
@@ -1319,11 +1320,13 @@ def register(
                             "removes the sector."
                         ),
                     },
-                    "country_id": {
-                        "type": "string",
+                    "country_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
                         "description": (
-                            "Country UUID (list_opencrq_countries); an empty string "
-                            "removes the country."
+                            "Every country the scope operates in, as country UUIDs "
+                            "(list_opencrq_countries): the list replaces the stored "
+                            "one, and an empty list removes them all."
                         ),
                     },
                     "revenue_band": {

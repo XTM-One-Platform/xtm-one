@@ -118,10 +118,15 @@ therefore get both halves, scoped by the same read/write grants as
 | `list_knowledge_documents` | read | Exact enumeration — ids, titles, embedding status, size. |
 | `get_knowledge_document` | read | The whole verbatim source of one document (by id or exact title) plus its status. Windows large documents explicitly via `offset`/`max_chars` — never silently truncated. Works while a document is still `pending`, which is what makes write-then-read possible. `outline: true` returns the markdown heading outline (index, level, text, offset, length); `section` returns one section verbatim with its character range. |
 | `update_knowledge_document` | write | Change the source of an existing document and automatically re-embed it; the document keeps its id. Modes: `replace` (whole source; refused when it would remove more than half of a source of 2,000+ characters unless `confirm_shrink`), `append`, `replace_section` and `insert_after` (one heading section, every other character kept), `edit` (`edits`: exact find/replace, the `edit_file_content` contract). `file_id` takes the new content from a text file of the conversation; a `content` that is only a `[[FILE:...]]` marker is refused. `store_knowledge` still creates new documents. |
+| `delete_knowledge_document` | write | Delete one document (by `document_id`, or exact `title`; `knowledge_base` when the agent may write to several) with its chunks: its pending jobs are cancelled, the KB counters and revision are kept in sync and the delete is logged in the activity. Behind the same write gate as the other write tools (package-installed, built-in and read-only KBs refuse it) and listed in the `always_ask` knowledge writes. |
+
+**Unembeddable content.** `kb.MIN_EMBEDDABLE_CHUNK_CHARS` (10, the threshold of the embedding pass) is the shortest chunk that embeds. `store_knowledge` refuses content with no chunk that long before any row is written, and `update_knowledge_document` refuses a new source with fewer non-blank characters before the source is reset, so the previous version and its vectors stay. Such a document would otherwise end in `error` for good: every re-embed fails the same way.
 
 **Sections.** `services/kb_sections.py` is the pure parser behind `outline`, `section`, `replace_section` and `insert_after`. A section runs from its ATX heading line (`#` to `######`, never inside fenced code) to the next heading of the same or a higher level, or to the end of the source. A selector is the exact heading text (case-insensitive fallback), a heading path `Parent > Child` (the heading and its nearest ancestors) or the 1-based outline index (`#3`). A selector matching several headings is refused with each offset, one matching none with the three closest headings, and nothing is written. Section content must start with its heading line, so the document keeps its structure.
 
 **Ranking across knowledge bases.** `search_knowledge` runs ONE hybrid ranking (vector + full text, RRF, `services/hybrid_search.py`) over every bound knowledge base, and a large collection of near matches can fill its whole top-k. `vector._diversified_hybrid_search` then probes each bound collection the ranking left out (at most `_MAX_DIVERSITY_PROBES`, one `top_k=1` hybrid query each, ranked within that collection) and `diversify_across_knowledge_bases()` gives a slot to a probe that is genuinely relevant: it matches every query term (a full-text rank) or it is as close to the query as the weakest global hit, within `_DIVERSITY_VECTOR_TOLERANCE`. At most half the slots go to such hits, each replacing the lowest hit of a collection that holds several, so no collection loses its only hit and an unrelated one is never promoted. `tests/test_knowledge_search_diversity_postgres.py` reproduces the reported case on real pgvector.
+
+**Permanent failures in the health banner.** `KnowledgeBaseResponse.permanent_error_count` counts the `error` documents whose stored reason is a content failure (`kb_document_errors.CONTENT_FAILURE_SENTENCES`: no content, no extractable text), on both the list (grouped) and the single-KB paths (`knowledge_bases._permanent_error_count_column`). The dashboard banner names them permanent and points to a delete from the document list; its re-embed advice counts only the other failures, and the documents page offers a confirmed delete instead of a retry on those rows.
 
 Re-embedding on update goes through the regular SAQ document-processing queue
 (not an inline embed) so large documents, provider retries, and the recovery
@@ -171,7 +176,7 @@ document / crawl / one-shot import / delete routes, the agent-builder
 `add_kb_document` / `update_kb_document` / `delete_kb_document` /
 `delete_knowledge_base` tools (the caller's rights: they reach a KB of another
 agent or office the caller manages, with no write grant on the agent),
-`store_knowledge` / `update_knowledge_document` (no user: the agent writes under
+`store_knowledge` / `update_knowledge_document` / `delete_knowledge_document` (no user: the agent writes under
 its own grant; their read-only and built-in sentences are their own) and the
 chat upload all call it - never re-spell one of its checks in a route or a tool.
 
@@ -239,7 +244,7 @@ access to an authoritative collection. Enforcement is two-layered:
 
 1. Read-only KBs are stripped from every agent's **write scope** before the write
    tools are built, in chat, in assignment runs and on the XTM One MCP server —
-   so `store_knowledge` / `update_knowledge_document` are never even offered for a
+   so `store_knowledge` / `update_knowledge_document` / `delete_knowledge_document` are never even offered for a
    locked KB, and the system-prompt KB list marks it `[read-only: ground truth]`
    when the agent *had* a grant. The same goes for a KB installed by a skill
    package or a built-in KB (tagged `[read-only: maintained at its source]`):
@@ -248,14 +253,14 @@ access to an authoritative collection. Enforcement is two-layered:
    (one origin query per scope, never one per KB), and the API serves the same
    answer as `content_lock` on a knowledge base, which the agent's Knowledge
    section reads to refuse the write toggle with the matching notice.
-2. Both write tools re-check at execution time and refuse, in case a scope was
+2. Every write tool re-checks at execution time and refuses, in case a scope was
    resolved before the KB was locked.
 
 What the lock blocks vs. deliberately allows:
 
 | Blocked | Allowed |
 |---|---|
-| `store_knowledge`, `update_knowledge_document` | `search_knowledge`, `list_knowledge_documents`, `get_knowledge_document` |
+| `store_knowledge`, `update_knowledge_document`, `delete_knowledge_document` | `search_knowledge`, `list_knowledge_documents`, `get_knowledge_document` |
 | Document add / upload / URL-crawl / one-shot import | Configured import (sync) sources, and their manual trigger / force-resync |
 | Document update, document delete | Re-embedding (`reprocess`), which rebuilds the index from unchanged source |
 | Deleting the knowledge base itself | Editing the KB's own config — including unlocking it |

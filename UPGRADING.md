@@ -5,6 +5,10 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## Roles and capabilities on groups
+
+**No action needed.** The migration `r4093roles01` adds the `roles` and `group_roles` tables and the two built-in roles, `Administrator` and `Default`. `Default` carries every capability and is the platform default role, so every user keeps what they could do before. An administrator narrows creation rights by giving a narrower role to a group or setting another default role ([Users and groups > Roles and capabilities](docs/docs/administration/users-and-groups.md#roles-and-capabilities)). `is_admin` keeps its meaning; no route, payload or tool is removed; `GET /auth/me` gains `capabilities`.
+
 ## The OpenSandbox images default to their published names
 
 **No migration. Action only on a host that builds the sandbox images itself.**

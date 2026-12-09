@@ -231,6 +231,20 @@ _MAPPING = [
         ["SETTINGS_SECURITYACTIVITY"],
         ["SETTINGS_SETACCESSES", "KNOWLEDGE"],
     ),
+    # users / user: SETTINGS_SETACCESSES or VIRTUAL_ORGANIZATION_ADMIN
+    ("manage_opencti_user", {"action": "list"}, "Users", ["SETTINGS_SETACCESSES"], ["KNOWLEDGE"]),
+    ("manage_opencti_user", {"action": "list"}, "Users", ["VIRTUAL_ORGANIZATION_ADMIN"], ["SETTINGS_SECURITYACTIVITY"]),
+    # groups / group: also SETTINGS_SECURITYACTIVITY; groupAdd: SETTINGS_SETACCESSES only
+    ("manage_opencti_group", {"action": "list"}, "Groups", ["SETTINGS_SECURITYACTIVITY"], ["KNOWLEDGE"]),
+    (
+        "manage_opencti_group",
+        {"action": "create", "name": "g"},
+        "GroupAdd",
+        ["SETTINGS_SETACCESSES"],
+        ["SETTINGS_SECURITYACTIVITY"],
+    ),
+    # roles / role: SETTINGS_SETACCESSES
+    ("manage_opencti_role", {"action": "list"}, "Roles", ["SETTINGS_SETACCESSES"], ["VIRTUAL_ORGANIZATION_ADMIN"]),
 ]
 
 
@@ -467,6 +481,73 @@ async def test_interactive_callers_are_unchanged(monkeypatch, build_kwargs):
     assert operations == ["PirEntities", "Pirs"]
 
 
+# The role the issue was seen with (#4464): no SETTINGS_* capability.
+_ANALYST = ["KNOWLEDGE", "EXPLORE", "INVESTIGATION", "AUTOMATION", "PIRAPI", "KNOWLEDGE_KNPARTICIPATE"]
+
+
+@pytest.mark.asyncio
+async def test_a_chat_on_the_persons_own_account_sends_no_call_their_role_cannot_pass(monkeypatch):
+    """Interactive run, per-user credential, analyst role: the admin reads are skipped, unsent."""
+    operations = _stub(monkeypatch, _ANALYST)
+    executor = _executor(autonomous=False, user_credentials=True)
+    for tool, arguments in (
+        ("manage_opencti_user", {"action": "list"}),
+        ("manage_opencti_group", {"action": "list"}),
+        ("manage_opencti_role", {"action": "list"}),
+        ("query_opencti_activity", {"stream": "History", "mode": "list"}),
+        ("query_opencti_activity", {"stream": "History", "mode": "count"}),
+    ):
+        result = await _call(executor, tool, **arguments)
+        assert result.content.startswith("Skipped:"), (tool, result.content)
+        assert result.no_op, tool
+    assert operations == ["MeCapabilities"], "only the probe is sent, once"
+
+
+@pytest.mark.asyncio
+async def test_a_chat_on_an_admins_own_account_is_answered_as_before(monkeypatch):
+    """Interactive run, per-user credential, a role that passes: every call is sent."""
+    operations = _stub(monkeypatch, [*_ANALYST, "SETTINGS_SETACCESSES", "SETTINGS_SECURITYACTIVITY"])
+    executor = _executor(autonomous=False, user_credentials=True)
+    for tool, arguments in (
+        ("manage_opencti_user", {"action": "list"}),
+        ("manage_opencti_group", {"action": "list"}),
+        ("manage_opencti_role", {"action": "list"}),
+        ("query_opencti_activity", {"stream": "Activity", "mode": "list"}),
+    ):
+        assert not (await _run(executor, tool, **arguments)).startswith("Skipped:"), tool
+    assert operations == ["MeCapabilities", "Users", "Groups", "Roles", "Audits"]
+
+
+@pytest.mark.asyncio
+async def test_a_chat_on_the_persons_own_account_fails_open(monkeypatch):
+    """An unreadable probe gates nothing, in chat as in unattended runs."""
+    operations = _stub(monkeypatch, None, probe_error="boom")
+    executor = _executor(autonomous=False, user_credentials=True)
+    await _run(executor, "manage_opencti_user", action="list")
+    assert operations == ["MeCapabilities", "Users"]
+
+
+def test_only_the_persons_own_credential_counts_as_their_account():
+    """Per-user and platform-minted credentials are gated in chat; a shared service account is not."""
+    from types import SimpleNamespace
+
+    from app.services.integration_tools import (
+        DIRECT_BINDING_ORIGIN,
+        TEMPLATE_ORIGIN_COMPANY_FALLBACK,
+        TEMPLATE_ORIGIN_OWN,
+        _acts_as_own_account,
+    )
+
+    shared = SimpleNamespace(credential_mode="shared")
+    per_user = SimpleNamespace(credential_mode="per_user")
+    assert _acts_as_own_account(per_user, "api_key", DIRECT_BINDING_ORIGIN)
+    assert _acts_as_own_account(shared, "platform_managed", TEMPLATE_ORIGIN_COMPANY_FALLBACK)
+    assert _acts_as_own_account(shared, "api_key", TEMPLATE_ORIGIN_OWN)
+    assert not _acts_as_own_account(shared, "api_key", DIRECT_BINDING_ORIGIN)
+    assert not _acts_as_own_account(shared, "api_key", TEMPLATE_ORIGIN_COMPANY_FALLBACK)
+    assert not _acts_as_own_account(None, None, None)
+
+
 @pytest.mark.asyncio
 async def test_ungated_tools_do_not_probe(monkeypatch):
     operations = _stub(monkeypatch, ["KNOWLEDGE"])
@@ -504,7 +585,14 @@ async def test_each_instance_probes_with_its_own_credentials(monkeypatch):
 # does not apply by name, instead of dropping them silently (the unapplied-arguments
 # contract, tests/test_opencti_pir_unapplied_args.py).
 _REFUSES_UNKNOWN_ARGUMENTS = frozenset(
-    {"manage_opencti_pir", "manage_opencti_playbook", "manage_opencti_security_coverage"}
+    {
+        "manage_opencti_pir",
+        "manage_opencti_playbook",
+        "manage_opencti_security_coverage",
+        "manage_opencti_user",
+        "manage_opencti_group",
+        "manage_opencti_role",
+    }
 )
 
 

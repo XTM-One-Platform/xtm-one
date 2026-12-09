@@ -19,6 +19,7 @@ No model call and no human gate on this path. The native OpenAEV capability
 | `attack_surface.integrations` | More provider integrations read in the same pass (up to 10), merged per host. |
 | `attack_surface.cadence_hours` | Hours between two passes (24 by default). |
 | `attack_surface.stale_after_days` | A host unseen for this many days is a stale asset (14 by default). |
+| `attack_surface.drift_exposure_max_age_days` | A passive sighting older than this many days no longer keeps a declared host's drift case open nor reopens it (14 by default). Its exposure is judged on the latest observation: a validation of the case newer than the drift, then the host's baseline row newer than the drift, then the drift evidence. Newer evidence that no longer shows the port resolves the case `fixed` with that evidence named. |
 
 These are exposure fields: read by the pass, never dumped into the always-on
 profile block, not contract fields. Per-asset expectations stay out of the
@@ -57,8 +58,15 @@ count. The purge resync (`resync_passes`) gives the slot back and runs the pass 
    whether the name resolves); with several providers, `merge_observations`
    joins them per host (ports and certificate names joined, a host resolves when
    any provider saw it resolve) and the evidence names the providers that saw it.
-   Every declared reader must answer: one failed read fails the pass, because a
-   partial view would age the hosts only that provider sees into path 6. Inside
+   A provider whose read fails (a refused credential, every query failed) no
+   longer fails the pass when another provider answers (#4180): its coverage is
+   one `failed` read with scope `*` (kind `credential` or `provider`, status
+   `<provider>|*: failed`), the pass commits on the others and names it under
+   `failed_providers` in its counts with the provider's error, and a baseline host
+   whose stored providers (`source_provider`, the providers that returned that host,
+   split on `+`) name it, or name none,
+   is not aged into path 6 `unseen` by that pass. Only when every provider fails
+   does the read fail the pass, with the backoff of section 2. Inside
    the Shodan reader each query fails alone (#2613): a 404 on `/dns/domain` (a
    domain Shodan holds no DNS data for) is an empty read; a 5xx or a rate limit
    marks that scope's coverage `failed` and the other scopes are still read; a
@@ -95,11 +103,241 @@ shape the tests record, never approximated.
 | Provider | Reader | What it reads | Limits |
 |---|---|---|---|
 | Shodan (`shodan`) | `ShodanSurfaceReader` | `GET /dns/domain/{domain}` paged on `more` (records and listed subdomains), `GET /shodan/host/search` on `hostname:` and `net:` paged on `total` (banners: address, port, transport, product, certificate CN) | Up to 5 DNS pages and 3 search pages per query (section 2quater); a query at its bound is a truncated read. |
+| Censys (`censys`) | `CensysSurfaceReader` | Censys Platform API v3 (not the legacy Search API v2): `POST /v3/global/search/query` with CenQL `host.dns.names` or `host.services.cert.names` per owned domain and `host.ip` per range, paged on `next_page_token` up to `total_hits` (hosts: address, names, services, `scan_time`, TLS); one bulk `POST /v3/global/asset/certificate` for the CA keys of the presented chains. Token `organization_id\|\|personal_access_token` (the id bills the organization's credits). | Up to 3 search pages of 100 per query and 1,000 chain certificates per pass; a query at its bound is a truncated read; a failed chain read leaves the chains unknown. No unresolved name: path 6 comes from Shodan only. |
 | Google Threat Intelligence ASM (`gti`) | `GtiAsmSurfaceReader` | `GET /asm/projects`, then per project `GET /asm/search/entities/type:Intrigue::Entity::IpAddress` (in-scope IP entities: `summary.ports.tcp/udp`, `summary.resolutions`), kept when a resolution is under an owned domain or the address is in an owned range | Up to 5 projects and 10 pages of 100 per pass. ASM lists no unresolved name: path 6 "resolves to nothing" comes from Shodan only. Needs the ASM module on the license. |
 | SecurityScorecard | not supported | | Scores and findings per issue type, no host inventory with open ports. |
 | SOCRadar | not supported | | The ASM digital asset list (`GET /company/{id}/asm`) carries names, source and monitoring state, no address and no open ports. |
 | DomainTools | not supported | | DNS and WHOIS history, no open ports; the registrar's view, not the reachable surface. |
 | Rapid7 | not supported | | InsightVM assets are the inside scan of managed assets, not the outside view. |
+
+## 2quinquies. TLS crypto posture and drift (#3832)
+
+`services/ctem_surface_crypto.py` reads the TLS posture a provider states per port
+(`Port.tls`, a `TlsPosture`): protocol versions, the key exchange group the
+server picked, the post-quantum groups it accepts, the leaf key type and size,
+the signature algorithm and the CA keys of the presented chain (an ECDSA P-256
+authority is flagged `ca_p256`). Shodan: the banner's `ssl` block (`versions`,
+a leading `-` for a refused one; `cert.pubkey`, `cert.sig_alg`; the chain PEMs
+parsed for their keys); it names no group. Censys: `tls.versions`,
+`tls.key_exchange_group`, `tls.pqc_groups`, `cert.parsed` and the chain keys of
+the bulk certificate read. Two providers on one port complete each other.
+
+The key exchange class is passive and never more than the source says:
+`pqc_hybrid` when the source states an ML-KEM or Kyber group, `classical` when
+it states none (Censys returned `pqc_groups`, or the service answers no TLS 1.3,
+which every hybrid group needs), else `unknown`, a blind spot the OpenAEV TLS
+readiness injector closes with a handshake.
+
+The posture is stored on the observation's port (`ports[].tls`) and is the
+baseline of the next pass. Rules, no noise:
+
+- A port's first crypto read joins the baseline silently, and the first pass
+  raises nothing.
+- A regression on a known port is a signal: a lower protocol version accepted
+  (`tls_version:<v>`), a weaker leaf key by NIST SP 800-57 strength
+  (`leaf_key:<label>`), a weaker signature hash (`signature:<alg>`), a new ECDSA
+  P-256 authority (`ca_p256`), a post-quantum key exchange gone
+  (`kex_classical`, flagged `quantum_vulnerable`). A field one pass did not
+  state is no change.
+- A new host whose source states a classical-only key exchange raises
+  `classical_only` (flagged `quantum_vulnerable`) with its path 7 new-host
+  signal; an `unknown` one raises nothing.
+- Path 7 (surface drift) for an undeclared host, path 5 (new exposure) for a
+  declared asset that may answer.
+
+The signal key's detail is `crypto:<port>:<change>`; it is held while the change
+still describes the port and released once fixed, so a later regression raises
+again. A `quantum_vulnerable` signal is filed by the case loop under the
+cryptography migration of its subject (#3824). The full inventory is never a
+signal: the pass counts it in `counts.crypto` (`tls_services`,
+`classical_only`, `pqc_hybrid_stated`, `unknown_key_exchange`, `ca_p256`,
+`classical_only_hosts`), the input of the post-quantum readiness work.
+
+Counted per observed endpoint (#3956). Shodan and Censys scan an address and
+port without SNI, so one reading behind a shared ingress is one endpoint
+(`<ip>:<port>`), whatever the number of names the provider lists for the
+address: each posture carries `ip`, `provider` and `sni` (false for both
+providers today), `tls_services` counts the distinct endpoints, and
+`hostname_services` keeps the old per-name figure beside it. `counts.crypto.endpoints`
+lists the first 100 endpoints with their provider, key exchange class and the
+names behind them, so the count reconciles with what the providers returned. A
+default certificate presented without SNI (a subject naming a fake or default
+certificate, or listed names, the subject CN when the source lists none as
+Shodan does, covering none of the hostnames) is never lent to
+those names: its key and chain are dropped, its versions and key exchange kept.
+A crypto change of a shared reading is raised once, on the first name behind
+the endpoint, with `endpoint`, `endpoint_names` and `endpoint_names_total` in
+its evidence; the readiness roll-up counts the endpoint once per group.
+
+### Post-quantum readiness roll-up (#3939)
+
+From the first crypto reading on, the pass (`services/ctem_pqc_readiness.py`)
+rolls every TLS endpoint up per readiness group: the declared asset's `group`,
+else the owned domain the host sits under, else `ungrouped`. Per endpoint it
+lists `classical_kex` (a classical-only key exchange the source states),
+`legacy_tls` (a protocol below TLS 1.2), `cert_debt` (an RSA leaf below 3072
+bits or an ECDSA P-256 authority) and `unknown` (the key exchange not stated,
+listed with its reason, never a case alone). A measured verdict wins: a signal
+whose evidence carries `tls_pqc: {host, port, kex_class}` (an OpenAEV `tls-pqc`
+result) replaces the passive class of that endpoint.
+
+A group with debt records one `new_exposure` signal (detail `pqc_readiness`)
+carrying `pqc_readiness` (endpoints, counts, unknowns, a fingerprint of the debt
+set), `quantum_vulnerable` and a `case_fix` keyed
+`migrate_cryptography:pqc_readiness/<group>`. The listed endpoints, unknowns and
+hostnames are halved until the evidence fits 6,000 characters (under the signal
+store's 8,000), the totals (`endpoints_total`, `unknown_total`, the counts) stay
+whole, so a group of any size records its finding. The key is
+`migrate_cryptography:pqc_readiness/<group>`: one open "Migrate cryptography"
+case per (organization, group), with its retest plan, behind the scope gate as
+any signal. A pass whose debt set matches the stored fingerprint records
+nothing. Severity floors the gate's: `high` (P2) on a classical-only key
+exchange or TLS below 1.2, `medium` (P3) on certificate debt only. A group whose
+every endpoint reads hybrid opens no case, and closes its open readiness case
+on a passing rescan validation. The pass counts it in `counts.pqc_readiness`
+(`groups`, `with_debt`, `unchanged`, `ready`, `endpoints`, `closed`). The drift
+rules above are unchanged.
+
+### Post-quantum compliance (#3975)
+
+`services/ctem_pqc_compliance.py` maps that readiness work to dated
+requirements (`REQUIREMENTS`): NIST SP 800-52 Rev. 2 (TLS 1.2 minimum,
+`legacy_tls`), Chrome's end of trust in ECDSA P-256 authorities on 15 March 2027
+(`ca_p256`, counted apart inside `cert_debt` since #3975, marked on each listed
+endpoint), NIST IR 8547 deprecated in 2030 and disallowed in 2035
+(`classical_kex`, `cert_debt`), and NSA CNSA 2.0 for web servers and cloud
+services (exclusive use by 2033, `classical_kex`). It reads the readiness
+signals (system-recorded, dedupe key ending `:pqc_readiness`, newest per group),
+their cases and the measured `tls_pqc` verdicts; a read, no model call and no
+write. A group counts against a requirement while its case is open or no case
+holds its signal yet; a resolved case clears it, an accepted risk is counted
+apart. Status: `no_data` (nothing read), `ready` (no open debt covered),
+`migrating`, `at_risk` (open debt, deadline within 365 days), `overdue`. A group
+recorded before the `ca_p256` count marks the Chrome row `partial` until its
+next pass (the fingerprint carries the P-256 mark, so that pass records it once).
+`GET /api/v1/ctem-cases/pqc-compliance` answers the view;
+`GET /api/v1/ctem-cases/pqc-compliance/evidence` downloads the audit export (the
+view, each group's listed endpoint verdicts, the measured verdicts, and the
+state, validation, gate, owner and due history of every covering case).
+
+A deadline at risk raises a decision. The hourly case sweep (`ctem_case_loop.sweep`,
+in a savepoint) calls `ctem_pqc_compliance.sweep_deadline_risks`: for every open
+readiness case that covers a requirement `at_risk` or `overdue`, it writes one
+`deadline_risk` case event (`to_value` `<requirement>:<status>`, the reason in
+plain words: deadline, days left or past, endpoints that still owe it) and
+raises `ctem_case.deadline_at_risk` (payload: the case routing plus
+`requirement`, `requirement_status`, `deadline`). The marker is one per case,
+requirement and status: a replayed sweep raises nothing, a requirement that moves
+from `at_risk` to `overdue` raises it again. The case listeners of both CTEM
+fleets hear it and file one needs_human decision keyed `ctem:remediation:<case id>`
+(accelerate, accept the risk with a review date, defer with a new date), or add
+the requirement to the one already open. A resolved, accepted or demo case, and a
+group with no case yet, raise nothing. No existing case flow changes.
+
+The Governance & Risk page shows the view as the "Post-quantum compliance" card
+(`frontend/src/pages/xtm-one/ctem/PqcComplianceCard.tsx`): one row per
+requirement with its deadline, the days left or past, the status badge, the open
+and accepted endpoints and a link to each open readiness case, and an "Export
+evidence" button that saves the audit export. Before any TLS endpoint is read
+the card says so and offers no export. The card never recomputes a status.
+
+### Cryptographic inventories (CBOM, #3976)
+
+The discovery tools an organization already runs state more cryptography than
+the outside view: `services/ctem_crypto_inventory.py` (pure) turns each into
+`CryptoComponent` rows on the asset the source names (kind `algorithm`,
+`certificate`, `protocol` or `key`, name, key size, protocol, certificate,
+location) with a quantum verdict: `yes` for a public-key scheme Shor's algorithm
+breaks (RSA, DSA, Diffie-Hellman, elliptic curves), `no` for a post-quantum or
+hybrid scheme (ML-KEM, ML-DSA, SLH-DSA and their predecessors) and for symmetric
+ciphers and hashes, `unknown` otherwise. A CycloneDX `nistQuantumSecurityLevel`
+wins over the name; a protocol below TLS 1.3 is `yes` (it cannot negotiate a
+hybrid group), TLS 1.3 alone is `unknown`.
+
+Parsers, each tested on a document shaped like the source's output:
+
+| Source | Input | Components |
+| --- | --- | --- |
+| CycloneDX 1.6 CBOM | `cryptographic-asset` components of a file imported on an asset (`POST /organization-context/assets/{id}/sbom`, administrators, audited; source `cbom`, stored on the asset's first FQDN, else host name, address, cloud id or name; the last CBOM of an asset replaces the one before; its software components still go to the software store, #4073) | algorithms, keys, certificates (key and signature by `bom-ref`), TLS protocols and their cipher suites |
+| Tenable | export findings of plugins 10863, 56984, 21643, 70657 | certificate key and signature, TLS versions, cipher suites per version, SSH key exchange and host key algorithms |
+| Cloudflare | zone settings and certificate packs | minimum TLS version, TLS 1.3 at the edge (hybrid key exchange), edge certificate signature |
+| OpenAEV `tls-pqc` | the report (`action_output`) the injector stores on the execution trace of its finished injects, atomic testings and simulations, read through `execution_structured_output` of `/api/injects/status-all-traces` (an OpenAEV that does not expose it stops the read, nothing erased); the newest measure of a host wins; source `openaev`, asset ref the endpoint host, location `<port>/tcp` | accepted TLS versions, the negotiated key exchange group (hybrid `X25519MLKEM768` is `no`, a classical group `yes`), every chain certificate's key and signature |
+| Wiz | graph entities `CERTIFICATE` and `ENCRYPTION_KEY`, which are not inventory rows (asset ref: the entity's own key as `organization_context_wiz.resource_key` writes it, the cloud id with its case kept, else `wiz:<graph id>`; joined to an inventory asset at storage by the attached resource, else the certificate's domain names) | certificate key and signature algorithms, managed key spec (a symmetric spec is `no`) |
+| CrowdStrike | Falcon external assets, per service | TLS version, negotiated cipher, certificate key and signature |
+
+The roll-up (`rollup(..., components=)`) joins each host's components to its
+readiness group: the vulnerable ones are listed in `pqc_readiness.components`
+(with `components_total`, `components_vulnerable`, `component_sources`), their
+hosts join `hostnames`, and they enter the fingerprint and the severity (a key
+exchange or a protocol is `classical_kex`, `high`; anything else is
+`cert_debt`, `medium`). A group with no component keeps its evidence and
+fingerprint byte for byte. The ranking of the cases is unchanged. A new
+vulnerable component on a business-critical asset (criticality `high` or
+`very_high`, or supporting a primary asset) is a drift (`new_vulnerable`,
+`drift_evidence`, detail `cbom_drift`).
+
+**Storage and drift signal** (`services/ctem_crypto_store.py`, table
+`ctem_crypto_inventories`, `models/ctem_crypto_inventory.py`): one row per
+organization, source and asset ref holds the components of that source's last
+complete read, replaced whole by the next one (`store_inventory`). The sync
+stores once per pass, every integration of the source together: when every
+integration was read (`complete`), the source's stored refs the pass no longer
+reports are deleted (a decommissioned host, an output no longer emitted, an
+integration taken off the source), so a gone component never stays in the
+readiness roll-up. A failed or cut read never reaches the store: a pass with
+one integration unread only replaces the refs it read and keeps the rest, so it
+never erases an inventory. An asset ref
+read for the first time is a baseline. On a ref read before, a new
+quantum-vulnerable component on a business-critical declared asset records one
+`new_exposure` signal (dedupe `new_exposure:<source>:<asset>:cbom_drift`,
+evidence `cbom_drift` plus `quantum_vulnerable: true`, at most 20 components).
+The readiness roll-up of every pass reads the stored components back by host
+key (`load_components`) and joins them to the asset's group; an out-of-scope
+host stays out, an unreadable store leaves the TLS reading alone.
+
+**On the asset page** (slice 5): `GET /organization-context/assets/{id}`
+answers `crypto` (`components_for_asset`): the stored components whose asset
+ref is one of the asset's host keys (`asset_refs`: its name and its records'
+FQDN, host name, address and cloud resource id, through `host_key`), every
+source kept apart, the quantum-vulnerable first, then by kind and name, cut at
+200 (`ASSET_CAP`) with `total` and `counts`. The Cryptography section of the
+asset page (`AssetCryptoSection`) lists them with their verdict in words
+(Quantum-vulnerable, Quantum-safe, Not known), the key size beside the name and
+the source. Read only; nothing is recomputed in the page.
+
+**On a post-quantum case** (slice 5b): `GET /ctem/cases/{id}` answers `crypto`
+on a `migrate_cryptography` case (`_crypto_of`, `components_for_case`): the
+stored components whose asset ref is a host key (`case_refs`, at most 500,
+`CASE_REF_CAP`) of the assets the viewer's visible issues name or the hosts
+their evidence named, never a restricted row's; the same view as the asset page,
+each component naming its asset. `null` on any other case or when the store is
+unreadable (the case still reads). The "Cryptographic components" card of the
+case page (`CaseCryptoComponents`) lists them with their asset, verdict, kind
+and source, and renders nothing when there is none.
+
+**Readers**: the daily Tenable scanner sync (`ctem_scanner_findings`) stores
+the components of the same export's certificate, TLS and SSH plugin outputs
+(`tenable_crypto`, open rows only) after its findings are recorded. Wiz and
+CrowdStrike are read by their own daily pass (`services/ctem_crypto_sync.py`,
+started on the scanner sync tick, a Redis slot per provider and an hour of
+backoff after a read that did not complete): Wiz with a `graphSearch` on
+`CERTIFICATE` and `ENCRYPTION_KEY` across every project, CrowdStrike with the
+Falcon Exposure Management external assets (`/fem/queries/external-assets/v1`
+then `/fem/entities/external-assets/v1`). Every connected integration of the
+provider not taken off `<provider>:sync` is read with its owner's token, and
+the components are stored once per pass (complete only when every integration
+was read; nothing stored when none was). Cloudflare rides on the same pass
+with its own provider (`integrations/providers/cloudflare.py`, an API token
+with Zone: Read, Zone Settings: Read and SSL and Certificates: Read): every
+zone the token reads (`/zones`, 50 a page), its settings (`min_tls_version`,
+`tls_1_3`) and its certificate packs, parsed by `from_cloudflare` onto the
+zone name with the location `edge`. Unreadable settings stop the read of that
+integration; a token without the certificate permission (HTTP 403, envelope
+code 9109 or 10000) still gives the TLS settings, and any other failed
+certificate read (429, 5xx past its retries, a malformed answer) stops the read
+as a partial one, so the stored certificates are never replaced by none. The
+switch `cloudflare:sync` is listed on the new-vulnerability path of the signal
+sources drawer, on once Cloudflare is connected like the other syncs.
 
 ## 2quater. Read completeness and the pass summary (#1498)
 
@@ -164,6 +402,42 @@ hosts) discards the open path 7 `new_host` signals of the outside lens that carr
 no `previous_pass_at` (raised before this rule), with the verdict
 `false_positive` and reason code `partial_previous_read`. The hosts stay in the
 baseline; a signal that opened a case is left to the case step.
+
+A provider added to the policy (#3950): a port of a known host is new only when at
+least one read that reports it (`Observation.port_reads`, kept per port by
+`merge_observations`) was complete in the previous pass; a port only reads absent
+or incomplete before report (the provider just added, a scope read for the first
+time) joins the baseline silently, counted in the pass as `new_port_withheld` and
+`new_port_withheld_by_reason`. Port findings carry `port_reads` and
+`previous_pass_at`. Rollback of a pass raised before this rule:
+`POST /api/v1/ctem-signals/attack-surface/rollback-provider-added` with
+`{"dry_run": false}` (administrators; `dry_run` true by default; `pass_at` names
+the pass, else the latest pass whose provider set grew) discards every drift and
+new-exposure signal that pass first raised (reason code `provider_added_pass`,
+`confirmed` ones the paced opener had not opened included) and closes the cases
+they opened as `not_relevant` once no other open member holds them, cancelling
+their pending gates and timers. The baseline keeps the hosts and ports. Each
+rolled-back signal ends `discarded` with its `case_id` kept as the trace; only the
+signals of a case another open member keeps open stay `case_opened` (#4204). The
+signal's `decision.state` is the gate's state at decision time, so `confirmed` next
+to `outcome: discarded` is the history, not a contradiction. One-off repair of the
+signals an older rollback left `case_opened` on a closed case:
+`POST /api/v1/ctem-signals/attack-surface/repair-rolled-back-case-opened`
+(administrators, `dry_run` true by default; a second run lists none).
+
+Per-pass cap (#3950): one pass sends at most `CTEM_SURFACE_PASS_SIGNAL_CAP`
+(default 100; 0 or less: no cap) drift and new-exposure findings to the gate,
+ranked declared assets' new exposure first, then new hosts, then ports and crypto
+changes of undeclared hosts. The rest are recorded held: on the watchlist with
+reason code `pass_cap_held`, no gate run, no case opened, their keys held on the
+baseline. The pass record counts them (`pass_cap`, `pass_cap_held`,
+`pass_cap_held_by_path`, `pass_cap_held_hosts`). An administrator reviews them as
+one batch: `POST /api/v1/ctem-signals/attack-surface/release-pass-held` with
+`{"dry_run": false}` puts them back to `new` for the scheduled drain, and the
+cases the gate confirms open through the paced opener (`CTEM_CASE_OPEN_PER_MINUTE`,
+#2570) with decision grouping as usual (a P1 case whose SLA ends within 72 hours
+keeps its own card, `ctem_decision_groups.NEAR_SLA`); the rollback above
+discards them instead.
 
 Baseline re-raise (#2969): `POST /api/v1/ctem-signals/attack-surface/reraise-baseline`
 with `{"dry_run": false}` (administrators; `dry_run` true by default answers the
@@ -235,8 +509,11 @@ loop trace shows their evidence as raw lines.
 
 ## 4. Failures
 
-A provider read that fails records nothing and keeps the baseline; the next try
-comes after the backoff of section 2. A query that fails on one scope only
+A provider read that fails, when it is the only provider or every declared
+provider failed, records nothing and keeps the baseline; the next try comes after
+the backoff of section 2. With several providers, one that fails is reported
+under `failed_providers` and retried at the next pass while the pass commits on
+the others (#4180). A query that fails on one scope only
 leaves that scope unread and the pass commits on the others. A missing or unsupported integration is skipped with its
 reason in the log; the pass runs on the other declared integrations, and is
 skipped when none is left.

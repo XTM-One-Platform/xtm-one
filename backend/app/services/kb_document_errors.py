@@ -99,6 +99,15 @@ _EXACT_MESSAGES: dict[str, DocumentErrorCode] = {
 #: one of them is served, and searched, exactly as written.
 PLATFORM_SENTENCES: frozenset[str] = frozenset(_EXACT_MESSAGES)
 
+#: Fixed sentences of content failures (#4387): the stored source holds no
+#: text that can ever embed, so a re-embed fails the same way forever and the
+#: only remedy is to delete the document or write real content.
+CONTENT_FAILURE_SENTENCES: frozenset[str] = frozenset(
+    sentence
+    for sentence, code in _EXACT_MESSAGES.items()
+    if code in {DocumentErrorCode.NO_CONTENT, DocumentErrorCode.NO_EXTRACTABLE_TEXT}
+)
+
 #: Fixed sentences of failures another embedding provider can fix; content
 #: failures are not. A dimension mismatch is a valued sentence.
 PROVIDER_FAILURE_SENTENCES: frozenset[str] = frozenset(

@@ -51,6 +51,7 @@ const FIX_FAMILY_LABEL: Readonly<Record<string, string>> = {
   restore_control: "Restore control",
   supplier_action: "Supplier action",
   restore_coverage: "Restore coverage",
+  migrate_cryptography: "Migrate cryptography",
 };
 
 /** The `?c_group=` value read back; anything unknown is no grouping. */

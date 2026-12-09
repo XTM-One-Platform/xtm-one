@@ -71,6 +71,13 @@ UNITS: dict[str, int] = {"days": 24, "hours": 1}
 NOT_SELECTED = "not selected in the purge dialog"
 #: Told of each entity a route reads (#2652): the purge job's live progress; set by :func:`resync`.
 _ON_READ: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar("ctem_resync_on_read", default=None)
+#: The route whose entities are read in this task (#4290): the job's progress counts each read on its route.
+_ROUTE: ContextVar[str | None] = ContextVar("ctem_resync_route", default=None)
+
+
+def current_route() -> str | None:
+    """The route key the entity being read belongs to (#4290); ``None`` outside a route."""
+    return _ROUTE.get()
 
 
 async def _tick() -> None:
@@ -590,6 +597,8 @@ async def resync_world(
         if not window.entity_type:
             continue
         out = routes[window.key] = _route(window.key, windows)
+        # #4290: the world routes run one after the other in this task; each read counts on its own.
+        _ROUTE.set(window.key)
         if window.key not in windows:
             # Unticked in the purge dialog (#2745): not queried at all.
             out["skipped"] = NOT_SELECTED
@@ -1193,7 +1202,7 @@ def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | Non
         "operation": "CREATE",
         "resource_type": "FINDING",
         "resource_id": finding.id,
-        "message": finding_label(finding.type, finding.value, finding.asset_labels),
+        "message": finding_label(finding.type, finding.value, finding.asset_labels, finding.name),
         # #3208: the type, value and assets as fields, so the scope gate matches the inventory on them.
         **finding_meta(finding),
     }
@@ -1598,6 +1607,9 @@ async def _resync(
             found = {key: {**_route(key, spans), "skipped": NOT_SELECTED} for key in keys}
         else:
             try:
+                if name != "world":
+                    # #4290: this task reads one route; the world step names each of its own.
+                    _ROUTE.set(name)
                 extra: dict[str, Any] = {"actor_id": actor_id} if name in as_actor else {}
                 if name == "world":
                     extra["on_route"] = report

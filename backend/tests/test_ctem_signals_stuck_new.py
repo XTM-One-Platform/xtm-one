@@ -54,7 +54,7 @@ def fake_io(monkeypatch):
     async def _profile_of(_db, _org):
         return oc.parse_profile({"assets_exposure": [{"name": h, "criticality": "high"} for h in inventory]})
 
-    async def _scenarios(_db, *, user_id):
+    async def _scenarios(_db, *, user_id, **_kw):
         return gate.ScenarioIndex()
 
     async def _no_reader(_db):

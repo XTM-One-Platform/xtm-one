@@ -19,7 +19,7 @@ lenses disagree. Before this change none of that had a place to land.
 
 | # | `trigger_path` | Default lens | Listener today |
 |---|---|---|---|
-| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside) |
+| 1 | `new_vulnerability` | world | OpenCTI Vulnerability created or updated; OpenCTI `has` relationship to a Vulnerability (lens inside); Defender Vulnerability Management after a Defender asset sync (lens inside, #3927); Tenable vulnerability export, Qualys host detections, Rapid7 InsightVM assets, CrowdStrike Spotlight vulnerabilities, SentinelOne application CVEs: daily scanner sync (lens inside, #3927) |
 | 2 | `relevant_threat` | world | OpenCTI Intrusion Set, Threat Actor, Campaign or Malware created or updated |
 | 3 | `code_flaw` | inside | Aikido `issue.open.created` (and its open-source and SAST variants), `issue.sla.breached` (re-sights the issue's signal), `ci.gate.failed`, `scan.image.finished` with issues; GitHub `dependabot_alert` created, reopened, auto-reopened or reintroduced (#1331) |
 | 4 | `proven_exploitable` | inside | OpenAEV `critical_asset_reached`: a finished simulation's attack path reached a high or very high criticality asset, the simulation as subject (CTEM-13); tool and API |
@@ -28,9 +28,9 @@ lenses disagree. Before this change none of that had a place to land.
 | 7 | `surface_drift` | outside | tool and API |
 | 8 | `mitigation_regression` | inside | OpenAEV scenario score degraded (CTEM-15) |
 | 9 | `control_decay` | inside | tool and API |
-| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint) |
-| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet) |
-| 12 | `blind_spot` | inside | tool and API |
+| 10 | `credential_leak` | world | Aikido `leaked_secret` issue; an OpenCTI `user-account` or `email-addr` observable with a domain, the identity as subject (the secret is never stored: a fingerprint); Entra ID Protection high-risk, compromised or leaked accounts: daily sync (lens inside, #3927) |
+| 11 | `third_party_event` | world | an OpenCTI report or incident naming a tracked organization by identity, one signal per organization (the tracked-organizations trigger of the third-party fleet); a SecurityScorecard rating of a tracked organization at grade D or F or down 7 points or more in 30 days: daily sync, off by default (#3927) |
+| 12 | `blind_spot` | inside | inventory devices no EDR sensor reports, or whose sensor went silent: daily inventory evaluation, off by default (#3927); tool and API |
 
 Path and subject kind (#2797): `normalize()` refuses a subject kind the path does not take
 (`PATH_SUBJECT_KINDS`: `relevant_threat` takes `threat` only), and the refusal names the
@@ -57,13 +57,19 @@ chooses it from the asset type and the tenant's live integrations, read at
 decision time, a permanent control first: (1) a control an integration already
 offers for the asset (a repository with Aikido: enable Aikido scanning; an IP
 or host with a vulnerability scanner such as Tenable, Qualys, Rapid7 or Wiz:
-permanent scanning; an endpoint with an EDR: its policy or coverage); (2) a
+permanent scanning; an endpoint with an EDR: its policy or coverage; a network
+or web control with a gateway such as Zscaler: the gateway policy, measured by a
+recurring OpenAEV scenario through it with PREVENTION expectations); (2) a
 recurring OpenAEV scenario at a period below `evidence_health.max_age_days`,
 with DETECTION or PREVENTION expectations on a covered technique or OpenAEV
 generic vulnerability scanning (CVE output, which OpenCRQ books); (3) a one-off
 only when neither fits, with the reason (its result expires and the pass opens
 the case again). A port-only scan with no expectation and no CVE output reaches
-OpenCRQ as nothing: never the measurement, never reused as evidence. Several
+OpenCRQ as nothing: never the measurement, never reused as evidence. A
+compensating control at the edge (#3929: the gateway classifies or blocks the
+threat's URLs, read with its tools at decision time) is cited as "blocked at the
+edge" with the rule or category; it lowers the urgency and can be the interim
+remediation, never the measurement and never a close on its own. Several
 options may be offered, the recommended one first, each saying permanent or
 one-off and what OpenCRQ will and will not update; nothing applicable at all:
 "no measuring source connected" and the integration to connect, no scan. The
@@ -135,14 +141,50 @@ validation of kind `rescan` (`ctem_case_loop.close_signal_members`).
 
 An asset the inventory retires closes its cases too
 (ctem-autoresolve-archived-asset, `ctem_case_asset_retire.close_retired_asset_cases`,
-run by the scheduled case sweep): a signal member whose `asset` subject names
-inventory records that are all `inactive` (an archived repository, a retired
-host), or a record of that name the change log shows deleted, is closed with the
-evidence `asset archived` or `asset removed`. A case whose every open member is
-such a signal resolves `not_exposed` with that evidence, raises
-`ctem_case.resolved` and cancels its open `ctem:<gate>:<case id>` decision items.
-A subject the inventory never held (an outside-lens hostname) is never retired,
-and a case with a source issue or one live asset left keeps its state.
+run by the scheduled case sweep), on a lifecycle fact only (#3802): a signal
+member whose `asset` subject names inventory records that all carry a lifecycle
+tag (`archived`, `retired`, `decommissioned`: an archived repository), with no
+record of the same canonical asset alive in another source, or a record of that
+name the change log shows deleted, is closed with the evidence `asset archived`
+or `asset removed`. A source's activity status (`inactive`, `stale`,
+`agentless`: OpenAEV's `asset_status`, agent not seen) never retires an asset:
+for a blind spot that inactivity is the finding. A case whose every open member
+is such a signal resolves `not_exposed` with that evidence, the record id, source
+and status read named in its history, raises `ctem_case.resolved` and cancels its
+open `ctem:<gate>:<case id>` decision items, unless an open gate of the case
+waits for a person at the owning fleet's autonomy level (`full_gates`): then the
+close is proposed once as a case note and the person decides. A subject the
+inventory never held (an outside-lens hostname) is never retired, and a case
+with a source issue or one live asset left keeps its state, and closes its retired
+members one by one (`issue_closed`, same evidence, the read time named; a
+first-measurement roll-up recounts its title): a member close waits for no gate
+and leaves the case's decisions open. A code finding (`subject_kind` `code`: a
+Dependabot, code scanning or secret scanning alert) is retired on the repository
+its evidence names (`repository`), and an asset a repository owns (a CI workflow,
+named `<owner>/<repo>: <workflow>`, whose own records, if any, are `source_code`)
+is retired with its archived or removed repository. The daily Dependabot pass
+(`ctem_dependabot_gone`) reads GitHub's 403 "not available for archived
+repositories" as an archive: when the repository's record carries the
+`archived` tag it closes each member `asset archived` (record, source, read
+time), else it counts an error as before. The same pass first
+reopens a case it closed `asset archived` under the earlier activity-status rule
+when its records carry no lifecycle fact (`reopen_misretired_cases`).
+
+A code repository learns its lifecycle from every source that holds it (#4186).
+The GitHub and GitLab syncs list archived repositories whatever
+`include_archived` says: a repository the filter leaves out only updates the
+record the source already holds (tag `archived`, status `inactive`,
+`ReadResult.update_only`), never adds one, and is never reported gone. The
+OpenAEV import maps the lifecycle a collector states
+(`openaev_lifecycle_tags`: metadata `<prefix>_archived`, `<prefix>_state`
+`archived` or `deleted`, a past `<prefix>_end_date`, tag names
+`<prefix>-state:<value>`) to the same tags. A lifecycle-tagged record never
+raises `stale_asset` (`ctem_inventory_staleness.findings`, counted
+`lifecycle_ended`). When a code host record (GitHub, GitLab) of the asset states
+a lifecycle end, a sibling record of another source that states neither a
+lifecycle nor the status `active` does not keep the asset alive
+(`ctem_case_asset_retire._silent_sibling`); a sibling reporting `active`, or a
+code host record with no end, still does.
 
 A GitHub Dependabot alert (#1331, slice 2 of the code repository sources) is
 a path 3 signal keyed `<repository id>:<alert number>` (alert numbers restart
@@ -154,6 +196,74 @@ a first patched version the case is an upgrade in that repository, keyed
 `upgrade:<repository>/<package>@<version>` and titled "Upgrade <package> to
 <version> in <repository>". `fixed`, `dismissed` and `auto_dismissed` close its
 members as Aikido's `issue.closed` does. Read-only: nothing is written to GitHub.
+The signal's reference is the package; its label reads `<advisory>: <package> in
+<repository>` (the CVE id, else the GHSA id, else no prefix; the repository by its
+name), so alerts on one package read one row each (`dependabot_signal_name`,
+#3530). The label is a display name: the evidence carries `display_label: true`
+and the scope gate (`ctem_scope_gate.signal_cve_ids`) reads no CVE id out of such a
+label, so the gate's inputs are those of the package-named signal. The signals
+recorded under the package alone are renamed by an administrator's one-off
+`POST /api/v1/ctem-signals/dependabot/rename` (`dry_run` true by default answers
+the count and a sample): only the label and that flag change, a signal whose label
+moved since it was read is left to its newer name, a second run renames nothing,
+nothing runs it at startup.
+
+OpenAEV finding labels (#4292). A live `finding_created` finding is read
+(`ctem_openaev_events._read_object`) as the first identity OpenAEV accepts: on a
+`platform_managed` row, whose JWT is minted per person and whose owner is often the
+seed account OpenAEV does not know, the run-as users of the integration's OpenAEV
+signal sources, then the active administrators, the owner last
+(`organization_pirs.ordered_identities`); the identity accepted is tried first next
+time, and a read no identity could make logs a warning naming the integration. A
+stored credential is the owner's, as before. The label is per type
+(`ctem_signal_listeners.finding_label`): a host, IP or port shows its value; a `text`
+finding its `finding_name` and the first host of the value (`discovered_hosts
+chat.example.com`); a credential its type alone. The signals recorded before with
+OpenAEV's line are read again by an administrator's one-off
+`POST /api/v1/ctem-signals/openaev/finding-labels` (`ctem_openaev_finding_relabel`):
+`dry_run` (default) counts them without reading OpenAEV; an apply reads one page,
+writes the live label and facts, decides each signal again and answers `next_cursor`.
+
+An OpenAEV `asset_created` delivery records `surface_drift` only for an exposed,
+network-reachable asset (#4307, `ctem_signal_listeners.asset_exposure`): OpenAEV's
+internet-facing flag, or a public address of its own on an asset of a reachable
+category no agent enrolled. A code-platform object (`SOURCE_CODE`), an identity, a
+container workload, an agent's endpoint or an asset whose kind was not read is a new
+record, not drift: nothing is recorded, the next OpenAEV asset sync brings it into
+the inventory. The label is composed from the observation (`New internet-facing host
+<hostname> (<ip>) seen by OpenAEV <source>, <date>`, `display_label: true`), OpenAEV's
+line kept as `openaev_message`. The administrator's one-off
+`POST /api/v1/ctem-signals/openaev/asset-created/redecide` (`dry_run` true by
+default; `cursor`, `limit`) reads every stored one again in OpenAEV: an exposed asset
+is relabelled, an unexposed one that holds no case is discarded `not_surface_drift`
+and re-keyed, an unexposed case member is flagged for the case re-scope
+(`POST /api/v1/ctem-cases/rescope`, reason `not_surface_drift`; a case another member
+holds stays open), an asset OpenAEV does not answer holds.
+
+GitHub sends no webhook when it deletes a Dependabot alert (an advisory revision
+replaces alert N by alert M for the same GHSA), so a deleted alert's member would
+stay open. The daily background pass "dependabot deleted alerts"
+(`ctem_dependabot_gone`, #4224) lists each repository's open alerts, then reads
+each open member's alert by number with the same credential: a 404 while the
+listing answered closes the member through `close_signal_members` with the note
+"alert deleted at GitHub", "(superseded by alert M)" when the repository holds an
+open alert of the same GHSA and package. A by-number read answering 200 with
+`state` `fixed`, `dismissed` or `auto_dismissed` (#4356: the closing delivery for
+that alert was missed) closes the member with the note "alert <state> at GitHub",
+with GitHub's `fixed_at` / `dismissed_at` time when present, counted as
+`closed_at_source`; a 200 `open` stays present. A `fixed` or `auto_dismissed` alert
+goes through the manifest guard of the webhook path first (`ctem_dependabot_close_guard.check`
+on the REST alert body): a pin still in the vulnerable range records a
+`source_contradiction` and keeps the member open (counted `contradicted`), a patched
+pin closes with the guard's note, an unread manifest closes nothing and counts an
+error; a person's `dismissed` closes as it reads. Whatever the source, the last
+member closing never resolves a case whose `ctem:remediation:<case>` decision is
+open, nor a patch or upgrade case whose running versions still read an asset below
+the fixed version: the rescan is stored inconclusive with a `note` event ("close
+proposed" or "close held") and the case keeps its state and its work
+(`ctem_case_loop.source_close_hold`). A 403, an error, a listing that did not
+answer or no credential closes nothing and counts an error. A run stops at its
+deadline and the next cycle goes on from the repository it stopped before.
 
 A GitLab dependency vulnerability (#1331, slice 3) comes with the GitLab asset
 source, not from a webhook: the project's dependency list
@@ -168,6 +278,193 @@ dependency list names no fixed version, so the case keys on the path and the
 package (`ctem_case_loop.fix_of`), never a guessed version. A vulnerability
 a project read whole no longer lists closes its members (a cut, refused or
 off-tier list closes nothing). Read-only: nothing is written to GitLab.
+
+A Defender device vulnerability (#3927, slice 1) comes with the Defender asset
+source the same way: after the machines and the software inventory,
+`organization_context_microsoft.read_defender` reads the tenant's
+`/api/machines/SoftwareVulnerabilitiesByMachine` export (permission
+`Vulnerability.Read.All`) into findings per machine read in the sync. After the
+sync saved, `record_findings` with `ctem_code_findings.DEFENDER_TVM` records
+each one as a path 1 signal (`new_vulnerability`, lens `inside`, subject the
+CVE), provider `defender`, keyed `<deviceId>:<cveId>:<vendor>/<software>`, with
+the software, the installed version Defender measured, severity,
+exploitability, the recommended update, and the device's name, Defender id and
+identity keys (Entra device id, hostname, FQDN) in `evidence.assets`. The case
+reads `installed_version` as the running version, so a workstation case shows
+a verified version instead of one inferred by name matching. A CVE a device read
+whole no longer lists closes its members; a refused or cut export records and
+closes nothing, and the devices and software still sync. It is the source
+`defender:sync` of path 1 (kind `sync`, on by default: it mirrors the OpenCTI
+cases reader on inventory software with a measured version), bound once a
+Defender integration is connected; taking it off the path stops the recording.
+Read-only: nothing is written to Defender.
+
+Vulnerability scanners on one shared finding model (#3927, slice 2,
+`ctem_scanner_findings`): each scanner reader answers `ScannerFinding`s per
+scanner asset id (asset name, identity keys: hostname, FQDN, IPs, the asset id;
+MACs; the CVE; the scanner's check id; severity; the installed and fixed
+versions the scanner wrote in its own output, never guessed; first and last
+seen; state). Each open finding is one path 1 signal (`new_vulnerability`, lens
+`inside`, subject the CVE, key `<asset id>:<CVE>:<check id>`) recorded through
+`ctem_code_findings.record_findings`; a finding reported fixed, or no longer
+reported on an asset a complete export listed, closes its members; a failed or
+cut export records and closes nothing. Tenable is the first reader (the
+`/vulns/export` of open, reopened and fixed findings, one finding per CVE of a
+plugin, versions from the plugin output). The `scanner sync` pass of the CTEM
+tick starts each scanner's export once a day, detached from the pass budget,
+with a one-hour backoff after a read that did not complete, on the platform's
+connected integrations; never on copilot. It is the source `tenable:sync` of
+path 1 (kind `sync`, on by default: it mirrors `defender:sync`, a measured
+version on an inventory asset). Read-only: nothing is written to the scanner.
+Qualys (slice 2b) reads every page of `/api/2.0/fo/asset/host/vm/detection/`
+(New, Active, Re-Opened and Fixed, results shown, `id_min` followed from the
+truncation warning, XML parsed with defusedxml), then the KnowledgeBase CVEs of
+each QID in batches of 200; a potential detection is no measurement and records
+nothing; the check id is `qid-<QID>`. Rapid7 InsightVM (slice 2b) reads every
+cursor page of `POST /vm/v4/integration/assets?includeSame=true` (new and same
+findings open, remediated ones close), then the CVEs of each vulnerability id
+from `/vm/v4/integration/vulnerabilities`; versions come from the finding's
+proof; the check id is `vuln-<id>`. Both are cut past 200 pages (records and
+closes nothing) and are the sources `qualys:sync` and `rapid7:sync`, on by
+default for the same reason as `tenable:sync`.
+
+The EDRs join the same model (slice 4). CrowdStrike Spotlight reads every
+`after` page of `/spotlight/combined/vulnerabilities/v1` (status open, reopen
+and closed, facets cve, host_info, remediation): one finding per CVE on a host
+(`aid`), the installed version read from the app's `product_name_version`, no
+fixed version (Spotlight names an action, never a version), the check id
+`spotlight`; a closed record lists its host so its CVE closes. SentinelOne
+reads every cursor page of `/web/api/v2.1/agents` (not decommissioned), then
+of `/installed-applications/cves`: one finding per CVE of an application on a
+listed agent, the installed version the agent reported, the check id
+`app-<application>`; a CVE on an agent the read did not list is left out.
+Both are cut past 200 pages and are the sources `crowdstrike:sync` and
+`sentinelone:sync`, on by default as `defender:sync` (a version the sensor
+measured). The CrowdStrike cryptographic inventory (#3976) stays with
+`ctem_crypto_sync`: the vulnerability pass never stores or clears it.
+
+EDR sensor coverage (#3927 slice 4b, `ctem_sensor_coverage`): the source
+`xtm_one:pass` of `blind_spot`, off by default (new after #2436, it mirrors no
+default-on source). It runs at the end of the daily inventory evaluation
+(`ctem_inventory_staleness`, `sensor_coverage` in its outcome), once the
+inventory was read whole, and also when path 6 is excluded. It reads the
+inventory records of category `host` page by page (keyset on the record id,
+20,000 at most) and, per canonical asset, the latest `last_seen_at` of a record
+of an EDR source (`defender`, `crowdstrike`, `sentinelone`, `tanium`). A device
+with no EDR record is `no_sensor`; one whose EDR records were all last seen
+past `attack_surface.stale_after_days` is `sensor_silent`; an EDR record with
+no date is never silent. One signal per device (dedupe key
+`blind_spot:xtm_one:<detail>:asset:<id>`, or `record:<id>` while the identity
+engine has not matched it), lens inside, the device's name and identity keys
+in `evidence.assets`. Nothing is evaluated while no record of an EDR source
+exists (`skipped: no_edr_source`): without a sensor fleet every host would
+read as a blind spot.
+
+Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
+a day, started on the `scanner sync` tick, each connected Entra ID integration
+not taken off the source is read whole: `/identityProtection/riskyUsers`
+(at risk or confirmed compromised) and the open `leakedCredentials` detections
+of `/identityProtection/riskDetections` (next pages followed on Microsoft Graph
+only, cut past 100 pages). An account at high risk, confirmed compromised, or
+whose credentials Microsoft found in a leak is one path 10 signal
+(`credential_leak`, lens `inside`, subject `identity`, the user principal name;
+key `<integration id>:<user id>`): one case per account. An account a whole
+read no longer lists (risk remediated or dismissed in Entra) closes its case
+members; a failed or cut read records and closes nothing and backs off one
+hour. A medium or low risk with no leak is left to Entra's own policies. The
+evidence carries the risk level, state, detail and detection types, never a
+credential. It is the source `entra:sync` of path 10, off by default (#2436:
+new, it mirrors no default-on source); never on copilot. Read-only: confirming
+or dismissing a risk stays the agent tools behind a person's decision.
+
+SecurityScorecard ratings of tracked suppliers (#3927 slice 5,
+`ctem_supplier_ratings`): once a day, started on the `scanner sync` tick, each
+connected SecurityScorecard integration not taken off the source is read whole:
+`/portfolios` and `/portfolios/{id}/companies` (cut past 50 portfolios or 5,000
+companies in one portfolio). A company is matched to a live tracked organization
+by its name, else by its domain (whole, or its label left of the suffix); an
+unmatched company is never recorded. A matched company at score under 70 (grade
+D or F) or whose score dropped 7 points or more over 30 days is one path 11
+signal (`third_party_event`, lens `world`, subject `third_party`, the tracked
+organization's name; key `<integration id>:<domain>`), so the scope gate opens a
+case when a primary asset depends on it and watches it otherwise, as for the
+OpenCTI listener. A company a whole read no longer flags (score recovered, or out
+of every portfolio) closes its case members; a failed or cut read records and
+closes nothing and backs off one hour. The evidence carries the domain, score,
+grade, 30-day change, industry, portfolios, the reasons (`poor_grade`,
+`score_drop`) and the organization's relationship and criticality. It is the
+source `securityscorecard:sync` of path 11, off by default (#2436: new, it
+mirrors no default-on source); never on copilot. Read-only: following or
+unfollowing a vendor stays the agent tools behind a person's decision.
+
+A runZero asset no other inventory source knows (#3929,
+`ctem_runzero_unknown_assets`): after every asset write of the records
+(`apply_record_import`, any source), the runZero source records whose
+inventory asset no other source record joins are path 7 signals
+(`surface_drift`, lens `outside`, subject `asset`, key
+`unknown:<runZero asset id>`) through the shared sync recorder, with the
+asset's runZero id, name and identity keys in `evidence.assets`. An asset
+another source now knows, or that runZero no longer lists, closes its case
+members. Above 1,000 unknown assets nothing is recorded (an inventory coverage
+gap, logged). It is the source `runzero:sync` of path 7, off by default
+(#2436: new, it mirrors no default-on source); never on copilot. Read-only:
+nothing is written to runZero.
+
+An Okta identity at risk (#3929, `ctem_okta_risk_events`): an hourly
+detached read (background pass `okta risk events`) of each connected Okta
+integration's System Log over the last 24 hours, narrowed to
+`user.risk.detect`, `user.risk.change`,
+`user.account.report_suspicious_activity_by_enduser` and
+`security.session.detect_client_roaming`. The newest event per Okta user is
+a path 10 signal (`credential_leak`, lens `world`, subject `identity`: the
+user's login, key `<okta user id>:risk`) through the shared sync recorder,
+with the user id, risk level, detection names and client context in the
+evidence (no credential value: an Okta event carries none). A newest event
+that lowers the risk to `LOW` or `NONE` closes the identity's case members;
+a read that fails or passes 20 pages records and closes nothing. It is the
+source `okta:sync` of path 10, off by default (#2436: new, it mirrors no
+default-on source), one integration taken off it per #2736; never on
+copilot. Read-only: nothing is written to Okta.
+
+A Snyk open issue (#3929, `ctem_snyk_issues`): a detached read every 6 hours
+(background pass `snyk issues`) of each connected Snyk integration: every org
+the token reaches, its projects, and its open, not ignored issues of types
+`package_vulnerability` and `code` (REST `/orgs/{org_id}/issues`). Each issue
+is a path 3 signal (`code_flaw`, lens `inside`, subject `code`: the package,
+else the issue title; key `<org id>:<issue id>`) through the shared sync
+recorder, with the installed version, the smallest fixed version above it (an
+upgrade case keys on it), the CVE, CWEs, severity, Snyk id and project in the
+evidence, and the repository (the project name before `:`), the project name
+and id in `evidence.assets`. An issue an org read whole no longer lists closes
+its case members; an org whose read fails or passes 20 pages records and
+closes nothing. It is the source `snyk:sync` of path 3, off by default (#2436:
+new, it mirrors no default-on source), one integration taken off it per #2736;
+never on copilot. Read-only: nothing is written to Snyk.
+
+A Prisma Cloud open alert (#3929, `ctem_prisma_alerts`): a detached read every
+6 hours (background pass `prisma cloud alerts`) of each connected Prisma Cloud
+integration: the cloud accounts the key reaches (`GET /cloud/name`), then the
+open alerts of every age (`POST /v2/alert`, time range `to_now` / `EPOCH`) of
+the policy type each included source reads, mirroring the Wiz model of #3925:
+a `network` policy alert is a path 5 signal (`new_exposure`, lens `outside`),
+a `config` policy alert a path 3 signal (`code_flaw`, lens `inside`), a
+`workload_vulnerability` policy alert a path 1 signal (`new_vulnerability`, lens
+`inside`), all on subject `asset` (the resource name; key `<path>|<cloud account id>:<alert id>`)
+through the shared sync recorder, with the policy, severity, resource type,
+cloud, account and region in the evidence, and the resource id, RRN and name in
+`evidence.assets`. An alert a cloud account read whole no longer lists
+(resolved, dismissed or snoozed) closes its case members, a clean account
+included; a read that fails or passes 20 pages records and closes nothing. The
+same read asks the Code Security periodic scan for its open secrets
+(`POST /code/api/v2/code-issues/branch_scan`, category `Secrets`, status
+`Error`, paged by offset while `hasNext`): each one is a path 10 signal
+(`credential_leak`, lens `world`, subject `code`) on its repository (key
+`credential_leak|code:<violation>|<repository>|<file>`, the file path in the
+evidence, the secret never read), one group read whole so a clean scan closes
+what it opened. They are the sources `prisma_cloud:sync` of paths 1, 3, 5 and
+10, off by default (#2436:
+new, they mirror no default-on source), one integration taken off them per
+#2736; never on copilot. Read-only: nothing is written to Prisma Cloud.
 
 A repository dependency known vulnerable in OpenCTI (#1331, slice 4,
 `ctem_dependency_matches`): after a GitHub or GitLab sync is saved, each
@@ -197,6 +494,43 @@ from OpenCTI lands on the same subject (related signals, one case per fix). The
 evidence names the GHSA and CVE ids, severity, CVSS score, summary, advisory
 link, affected packages with their vulnerable range and patched versions, and
 writes the repository to `evidence.assets` as for a Dependabot alert.
+
+A Wiz Automation Rule delivery (#3925 S3) reaches the provider webhook route
+with the custom header `X-Wiz-Webhook-Token`, compared in constant time with the
+Wiz integration's `webhook_secret`. Its event key is `wiz_<object>_<trigger>`
+(`integrations/providers/wiz_webhooks.event_key`: `wiz_issue_created`,
+`wiz_vulnerability_finding_resolved`). Four listener sources, each off by default
+(new after #2436, none mirrors a default-on source): `wiz:listener:vulnerability`
+(path 1, lens inside: a vulnerability finding with a CVE, subject the CVE so it
+joins OpenCTI's subject, `fixed_version` keying the upgrade case), `wiz:listener:secret`
+(path 10: the secret's type and path, never its value),
+`wiz:listener:exposure` (path 5: an issue whose title or control says internet,
+public or exposed; a `THREAT_DETECTION` issue never records, OpenCTI's `wiz-cloud`
+connector holds incidents) and `wiz:listener:configuration` (path 3). The
+resource's graph id (the Wiz inventory row's external id, #3938), its cloud id
+(`providerUniqueId`) and name go to `evidence.assets`. A `resolved`, `rejected` or
+`deleted` delivery closes the members the finding or issue id opened and records
+nothing; an unsigned delivery closes nothing.
+
+The polled side (#3925 S3b, `services/ctem_wiz_findings.py`) shares the source
+`wiz:listener:vulnerability` on path 1 (UX round 1 on #3969: one source and one
+switch for both sides of the same findings, never a second chip), off by default. It
+reads the open and resolved vulnerability findings every 6 hours
+(`vulnerabilityFindings`, the query of `list_wiz_vulnerability_findings`) with the
+first connected Wiz integration not taken off that source, read as its owner, in the
+CTEM background passes. An open finding with a CVE records the same signal as the
+listener (provider `wiz`, the finding id as external id), so a finding both sides saw
+is one signal; a resolved finding closes the members it opened
+(`close_signal_members`). It reads nothing while the source is off on the path
+(`is_excluded`).
+
+The pass keeps to the CTEM pass budget (review on #3969): each finding is written in
+its own savepoint, each batch of `BATCH_SIZE` findings is committed and its case
+events published, then the cursor (the page and the findings done in it) is kept in
+Redis (`ctem:wiz-findings:cursor`, one hour). Past the deadline it stops after the
+batch and the next cycle resumes from the cursor. The 6-hour slot is set only once a
+read reached its end (or `MAX_FINDINGS`); a read Wiz refused holds it
+`ERROR_RETRY_SECONDS` and keeps the cursor.
 
 ## 2bis. Signal sources (the dialog of the command center)
 
@@ -288,6 +622,13 @@ connected OpenCTI). A source whose provider has no integration here is folded
 into one muted "+N possible" whose tooltip lists them with "Not connected on
 this platform" (`splitSources`, `sourceState`); a path with no source of a
 connected provider lists them muted inline, under its Not connected status.
+A path with more than four sources (nine on New vulnerability on a running
+version with the #3927 scanners) keeps its row at two lines (UX round 1 on
+#3996, B1): line 1 at most three chips of the sources on, in error or
+waiting, line 2 every other source in the one-line compact form (short names
+with their state, cut with an ellipsis). Line 1 never clips a chip (UX round 2
+on #3996, B1): its chips narrow, each name cut with an ellipsis, and the
+line 2 tooltip lists every source of the path with its state.
 Connect sends a listener to
 `/integrations/new?provider=`; Connect or Turn on sends a pass and the
 playbook to their card in Settings > Organization (attack surface: outside
@@ -455,20 +796,39 @@ scores dropped first).
 
 The Signals page reads one page at a time; it never downloads every signal.
 
+- **Several providers (#4013).** A source several providers saw in one pass
+  (the attack-surface pass stores `shodan+censys`) is read as its providers:
+  `provider_keys` splits it, the API adds `source.providers` (`["shodan",
+  "censys"]`) and `source.name` reads `Shodan, Censys`; the `source_provider`
+  filter, the source facet counts and the trigger filter match per provider
+  (`provider_condition`: Censys keeps `shodan+censys`). The UI draws each
+  provider's logo and name (`SourceBadge`, the first two logos then `+N`),
+  never the joined key; the CSV export writes the names.
 - **Filters.** `trigger_path` and `source_provider` take several values
   (repeat the parameter: any of them); `q` searches the subject label and
   reference, the source key and product name, and the type label
   (`search_condition`, case-insensitive); `sort` is one of `last_seen`
-  (default, newest first), `first_seen`, `subject`, `path`, `source`,
+  (default, newest first), `first_seen`, `subject`, `path`, `lens`, `source`,
   `state`, `case`, with `direction` `asc` or `desc`, the id last so a page
   never repeats or skips a row.
 - **`view=row`.** The compact row (`to_row_dict`): no decision record and no
   evidence body, about 1 KB instead of up to 75 KB. Its `decision` keeps the
   keys the state chip and the reason sentence read (`reason_code`, `outcome`,
   `reason_params`, `decided_at`, `incomplete`, `lookup_retry`,
-  `reconcile.threat_lookup` and `cve_lookup`), its `evidence` the `link`. The
+  `reconcile.threat_lookup` and `cve_lookup`), its `evidence` the `link` and
+  `software` (the first product family an inside signal names). The
   JSON keys are read on the page's ids only, never on the rows an OFFSET
   skips. The loop trace reads the whole record by id.
+- **A CVE's world and inside signals (#4439).** One CVE gives a `world`
+  signal (the vulnerability object) and one `inside` signal per product
+  family it relates to; both carry the CVE id as subject. The list shows a
+  Lens column (World, Inside, Outside; sortable, in the CSV) and the Signal
+  cell names the product of an inside row (`CVE-X · dcs for windows`). The
+  type label follows the lens (`signal_path_label`, `PATH_LENS_LABELS`):
+  `new_vulnerability` seen through the world lens reads "New vulnerability
+  published", through the inside lens "New vulnerability on a running
+  version"; the filter options keep the path's own label. No dedupe key and
+  no setting change.
 - **`facets=true`.** `facets` beside the page (`signal_facets`, three
   GROUP BY queries): `trigger_path` counts under every filter but the path,
   `source` under every filter but the source (the faceted count of the
@@ -535,6 +895,16 @@ source.
   (`webhooks.receive_signal_source_webhook`): integration `webhook_secret`,
   per-source throttle, delivery de-duplication, then `note_event` records the
   signal. A source that is off or unknown is ignored. No run starts here.
+- **Burst admission (#4354).** At most `CTEM_SIGNAL_SOURCE_WEBHOOK_CONCURRENCY`
+  deliveries (default 8, clamped to 1..64 and to half of
+  `DB_POOL_SIZE + DB_MAX_OVERFLOW`) are handled at once per process
+  (`ctem_signal_source_admission`); past it a delivery waits for a slot before
+  it reads the body or takes a pool connection, so a notifier burst never
+  exhausts the web pool. It is never refused (no 429, no 503): OpenCTI never
+  retries a webhook, so a refused delivery would be lost. The receiver reads
+  the integration and source in one narrow row (provider, webhook config,
+  enabled, the third-party path's organization ids), never the whole
+  provisioning `state`.
 - **Owners (#2640).** `GET /ctem-signals/sources` answers each object of a
   source with its `owner` (`Signals`) and, for a per-event trigger, its module
   `event`. The objects the fleets' assignments provisioned on the same
@@ -599,6 +969,8 @@ once (`adopted_from`).
 ## 4quater. The inventory evaluation of path 6 (#2642)
 
 `services/ctem_inventory_staleness.py` evaluates the inventory records of the primary organization as they stand: a record whose `last_seen_at` is older than `attack_surface.stale_after_days` (14 by default) is `unseen`, a record whose `sync_id` names a sync that no longer exists is `orphaned`. A record of a sync whose last run failed or that paused itself is withheld and counted (`withheld_sync_failed`): its age is the sync's failure. Each finding is recorded through `record_signal` (source `xtm_one:pass`, dedupe `stale_asset:xtm_one:<detail>:<record id>`). It runs daily on the autonomous tick (Redis slot `ctem:inventory-staleness:pass`) and once in the resync step of a purge (`resync_passes`); the source is always on and can be taken off the path like any other.
+
+On the background loop the evaluation honours the pass deadline (#3578): records are handled in batches of 100, each batch's findings recorded, committed and published, then a keyset cursor is kept (`ctem:inventory-staleness:cursor`: organization, the run's `at`, last record id, counts so far, the inputs it was judged on: `stale_after_days`, the ids of every sync and the ids of the failed syncs; 2 days). A cursor whose inputs differ from the current ones is dropped and the run starts again from the first record, so one run never mixes two thresholds, and a sync deleted with its rows left (which turns them into orphans) restarts the run too. A run that reaches the deadline stops between two batches, answers `complete: false, deferred: true` and gives the daily slot back, so the next cycle resumes from the cursor with the same `at` and counts (`resumed` counts the cycles). The slot is kept, the cursor cleared and the outcome kept only once the cursor reaches the end. A run that fails or is cancelled past its budget (`asyncio.CancelledError`) also gives the slot back. The purge resync and `run_ctem_pass` pass no deadline: they evaluate the whole inventory from the first record.
 
 The last outcome is kept (`ctem:inventory-staleness:last`, 30 days). `GET /ctem-signals/paths` answers, on every path that is on with no signal in 30 days, `silent_reason` `{code, detail, evaluation?}`: `never_evaluated`, `no_asset_past_threshold`, `upstream_sync_failed` or `inventory_truncated` (the inventory holds more records than one evaluation reads, 100,000 in pages of 5,000 keyed on the record id; the outcome counts them as `truncated`) for path 6, `listener_never_fired` for a path no source ever fed.
 
@@ -681,9 +1053,10 @@ anyone else is answered `Refused: ...` and nothing is read or changed.
 | `purge_ctem_signals` | `POST /ctem-signals/purge` | `confirm` (the word), `resync`, `resync_windows`, `resync_sources` (validated by `ctem_signal_resync.plan`), `module_artifacts` (`keep` default, `remove`; section 6ter), `keep_manual` (default true; section 6ter); `always_ask`: every call waits for a person; a running job is refused; the job writes its own audit row |
 | `run_ctem_pass` | `module.release_pass_slot` then `module.scheduled_pass`, as the resync step | `attack_surface`, `evidence_health` (control decay, blind spot), `inventory_staleness` (alias `inside_state`); refused while a purge job runs or intake is paused; a pass off in the profile answers `skipped`; the answer carries `settings` (the profile values the pass runs with, `ctem_pass_runs.pass_settings`: the profile stays the source of truth, no settings argument) and `run` (the kept run, below); `dry_run: true` answers `settings` alone and runs nothing (#3059); `attack_surface_reraise` (#3079) runs `ctem_attack_surface.reraise_baseline` as `POST /ctem-signals/attack-surface/reraise-baseline` does (commit, then `publish_pending`), `dry_run` answering the hosts |
 | `evaluate_ctem_signals` | `POST /ctem-signals/evaluate`, `POST /ctem-signals/{id}/evaluate` | one `signal_id`, or one page of the gated signals (#2882): optional `state` (one gated state, `watchlist` for a held-signal recheck), `limit` (default 200, cap `MAX_BULK`) and `cursor`; rows are read oldest id first after the cursor and decided until `TRIAGE_DEADLINE_SECONDS` (60 s), the decided rows committed; the answer is `evaluated`, `counts` (by state after), `deferred`, `total` (the whole selection, never cut), `next_cursor` (`null` at the end) and `truncated`; the caller calls again with `next_cursor` until it is `null`; a signal that opened a case is refused |
-| `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042); filter `decided_since` on that time; no rows. A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
-| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `evidence_health`, `inventory_staleness`, `lookup_retry` and `new_signal_recheck` (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); never runs a pass |
+| `count_ctem_signals` | `ctem_signals.count_signals` | counts grouped by `trigger_path`, `state`, `reason_code` (the gate decision's, `null` before a decision), `source`, `recorded_hour` and `recorded_day` (#4281: the UTC hour or day the signal was recorded, its volume per source over time), `decided_hour` (the UTC hour of the gate's latest `decision.decided_at`, #3042), `case_state` (`open` or `closed` by the state of the signal's case, `null` for a signal in no case, #4241); filter `decided_since` on that time; no rows. A `case_opened` signal of a closed case counts under the `state` key `case_closed` and the `case_opened` filter keeps the signals of an open case only (#4241); `GET /ctem-signals?state=case_closed` lists the others, and each list row carries `case_state` (`open`, `closed`, `null`). A signal decided twice counts once, at its latest decision: there is no transition history, so decisions per hour are the latest decision of each signal |
+| `get_ctem_pass_outcomes` | `ctem_admin.pass_outcomes` | read only (#3042): the attack surface's latest committed pass (`pass_to_dict` without `coverage`, or `never_run` with `why_no_pass`), the inventory evaluation's kept outcome (`ctem_inventory_staleness.last_outcome`) and the evidence health pass's kept outcome (`ctem_evidence_health.last_outcome`: `at`, `scenarios`, `recorded`, `new`, the events, `by_state` per OpenCRQ state, or `skipped`); `null` for a pass with no outcome kept (never ran, or older than the 30-day Redis key); `runs` (#3059): the last run of `attack_surface`, `evidence_health`, `inventory_staleness`, `lookup_retry`, `new_signal_recheck` and `signal_inbox` (#4172) (`ctem_pass_runs.read_all`: `started_at`, `finished_at`, `duration_s`, `settings`, `trigger` `schedule` / `run_ctem_pass` / `purge_resync`, `state` `running` / `completed` / `skipped` / `failed` / `interrupted`, `outcome` or `error`); `signal_inbox_depth` (#4172): the verified deliveries waiting in the signal inbox, `null` when unreadable; `signal_inbox` (#4281): the top provider and event key groups waiting, the oldest age, accepted and settled per minute over 15 and 60 minutes, `drain_eta_minutes` (`null` when the inbox does not drain) and `deferral_reason` (`pass_budget_reached`, `only_retries`, `gate_reads_building`, `nothing_recorded`, `pass_failed`, `pass_interrupted`, `batch_limit`, `no_run_kept`); with `inbox` (dimensions `provider`, `integration_id`, `event_key`, `attempts`, `age`, comma-separated, or `true`) it answers the inbox composition alone: count, oldest and newest per group (at most 200 rows, `truncated`), the integration's name, the rates, and `head`, the first 10 deliveries of the claim order without payload (`ctem_signal_inbox_metrics`, read only, on the intake engine); with `name` (#4414) it answers that pass alone (`ctem_admin.named_pass_outcome`: `run`, its kept `outcome` or, for `signal_inbox`, the inbox figures) and its `history`, the last `NAMED_HISTORY_LIMIT` (5) runs unless `since`, `until` or `limit` say otherwise, never `passes`; an unknown name is refused with the valid ones; never runs a pass |
 | `ctem_ticket_priorities` | `ctem_admin.ticket_priority_view`; a save as `PATCH /organization-context` with `ticketing` | read (#3079): `priority_map`, the provider's `defaults` (`DEFAULT_JIRA_PRIORITY` or `DEFAULT_SERVICENOW_URGENCY`), and for Jira `allowed`, the priority names the project offers for `record_type` (`null`: the scheme could not be read); `priority_map` `{P1, P2, P3: name}` replaces the map, checked by `ctem_ticketing.target_problem` as the settings save is (a name the project lacks is refused with the allowed ones), and saves the next profile version (`saved_version`); refused with no ticketing target |
+| `repair_ctem_signals` | `ctem_attack_surface.repair_rolled_back_case_opened` (`POST /ctem-signals/attack-surface/repair-rolled-back-case-opened`), `ctem_attack_surface.repair_partial_read_new_hosts` (`POST /ctem-signals/attack-surface/repair-new-hosts`) | #4249: `kind` `rolled_back_case_opened` or `new_hosts`; `dry_run` true unless the call passes `false` (a missing or unreadable value stays a dry run); answers the route's body with `kind`: `discarded`, `cases` or `hosts`, the capped `signals`; commits as the route |
 
 A pass run (#3059, `services/ctem_pass_runs.py`) is written `running` at its
 start with its settings and a heartbeat key (60 s, refreshed while it runs),
@@ -705,6 +1078,16 @@ the path counted nothing; per source `count_30d` and `last_signal_at`
 `cve` filter (#2880, `ctem_signals.cve_condition`): a CVE id, any case, matched
 in `subject_ref`, `subject_label` and the evidence text, never a longer id;
 anything but a CVE id is refused.
+
+`list_ctem_signals` takes `compact` and `fields` for a bulk read (#4225).
+`compact=true` answers one short row per signal (`ctem_signals.to_compact`,
+keys `COMPACT_SIGNAL_KEYS`: `id`, `trigger_path`, `state`, `decision`,
+`case_id`, `subject_label`, `last_seen_at`, `seen_count` and `facts`, the
+`routing_facts` of the evidence) and never the evidence; `fields` keeps only
+the named top-level keys of the shape asked for (`SIGNAL_KEYS` for the full
+shape), an unknown key refused with the valid list. `total`, `counts` and the
+`scope` block are the same as the full read; a `signal_id` read and a call
+without these arguments keep the full `to_dict` shape.
 
 ## 6bis. Signal events and the CTEM signal trigger (#1409)
 
@@ -896,7 +1279,32 @@ order:
      (`finding_delivery`: same `_openaev_event` shape, keyed on the finding id, so
      a second resync adds nothing; #3208: it also carries `finding_type`,
      `finding_value` and `finding_assets`, which `_openaev_signal` turns into the
-     `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on,
+     `hostnames` / `ips` / `urls` / `assets` evidence the scope gate resolves on;
+     #4418: the signal's `subject_ref` is the asset the finding is on
+     (`finding_subject`: a named asset of its location, else the host, IP or URL
+     its value names, else its asset), never `openaev finding <id>`; a finding
+     that names no asset keeps that reference, which the case loop keys as
+     `<kind>:finding/<id>` and the case views never list as an affected asset;
+     `ctem_finding_subject_repair` re-subjects the rows stored before, once per
+     repair version at boot, with the same order (the named assets of the
+     stored evidence, `stored_asset_names`, an unnamed asset id and the own value
+     of a `computer` or `asset` finding left out, before
+     the host its value names), and swaps their case's pseudo exposure key;
+     from repair version `4418-2` a row whose stored evidence names no asset
+     has its finding's location read once from OpenAEV (`read_location_names`,
+     at most `MAX_READS_PER_RUN` findings per organization and run), the names
+     written on its `assets` evidence, its subject and its case's
+     `<kind>:finding/<id>` key moved to that asset, the views of the changed
+     verticals retired; a finding OpenAEV locates on no named asset is flagged
+     `finding_location_read` on its evidence and never read again, and the boot
+     run records its version done only when no finding was left `unread`
+     (OpenAEV not reached) or `capped` (past the read cap), so the next boot
+     continues; from repair version `4418-3` one boot runs each organization
+     in passes (`_repair_organization`, at most `MAX_PASSES_PER_BOOT`,
+     `PASS_PAUSE_SECONDS` apart) until nothing is capped, stopping on a pass
+     that settles nothing, and a row whose evidence names no integration is
+     flagged with no read and takes no slot of the cap; `decision_assets` never lists `openaev finding <id>`
+     from a decision stored before,
      and a live `finding_created` delivery gets the same fields from one
      `GET /api/findings/{id}` read with the owner's credential,
      `ctem_openaev_events.stamp_finding_facts`; a CVE value is named once in the
@@ -1083,7 +1491,7 @@ deletes the job lock and the pause, writes the interrupted status back, writes
 one `audit_logs` row with action `purge_lock_cleared` and answers `{lock, pause,
 job, resume}`.
 
-## 6quater. Retention of discarded, watchlist and unmatched signals (#2581, #2726)
+## 6quater. Retention of discarded and watchlist signals (#2581, #2726, #4282)
 
 Without it a signal is only deleted by the purge (section 6ter) or with its
 organization. `services/ctem_signal_retention.py` deletes the signals nobody will
@@ -1095,7 +1503,7 @@ retentions):
 |---|---|---|---|
 | `discarded` by the scope gate | not seen (`last_seen_at`) for the window | `coordination_retention.ctem_signal_discarded_days` | `CTEM_SIGNAL_DISCARDED_RETENTION_DAYS`, 30 |
 | `watchlist` | not seen for the window | `coordination_retention.ctem_signal_watchlist_days` | `CTEM_SIGNAL_WATCHLIST_RETENTION_DAYS`, 90 |
-| `to_validate` (unmatched, #2726) | not seen for the window | `coordination_retention.ctem_signal_unmatched_days` | `CTEM_SIGNAL_UNMATCHED_RETENTION_DAYS`, 30 |
+| `to_validate` (parked, #4282) | never: parked signals are the archive, no event lost | `ctem_signal_unmatched_days` is kept as a setting and read by nothing | n/a |
 
 - **0 turns a rule off.** The windows are keys of
   `platform_settings.coordination_retention` (`services/coordination_retention.py`),
@@ -1111,15 +1519,13 @@ retentions):
 - **Watchlist re-decided on every sighting:** a new sighting of a watchlist
   signal runs the scope gate again (`ctem-scope-gate.md` section 1), so it
   rarely reaches its window while it keeps being seen.
-- **Unmatched re-decisions bounded (#2726):** the same unmatched window bounds
-  the profile-change re-decision (`ctem_scope_gate_store.recheck_parked`,
-  `seen_within_days`): only `to_validate` signals seen within it are decided
-  again after a profile change; an older one is left as it is and decided again
-  at its next sighting. A 0 window keeps both the
-  signal and the unbounded re-decision. `GET /api/v1/ctem-signals/{id}` adds
-  `unmatched_retention_days` on an unmatched signal, and the loop trace's next
-  step reads "Deleted if not seen for N days, decided again at its next
-  sighting" (the inventory sentence when the window is 0).
+- **Parked signals kept and re-decided whatever their age (#4282, replaces
+  #2726):** the sweep never deletes a `to_validate` signal
+  (`ctem_signal_retention.NEVER_DELETED`; `expired_rules` refuses the state), and
+  every profile change decides all of them again
+  (`ctem_scope_gate_store.recheck_parked`, `seen_within_days=0`).
+  `GET /api/v1/ctem-signals/{id}` answers `unmatched_retention_days: 0` on a
+  parked signal, so the loop trace reads its inventory sentence.
 - **Batches:** `SIGNAL_RETENTION_BATCH` (1,000) per transaction, oldest
   sighting first; the DELETE re-applies every rule, so a signal seen again or
   joined to a case meanwhile stays. A pass deletes at most

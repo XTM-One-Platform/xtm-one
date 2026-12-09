@@ -35,10 +35,9 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
 - After a profile change (assets, groups, primary assets, owned domains, tech
   stack, shipped products): the autonomous tick decides again the unmatched
   signals last decided before the newest profile version, 500 per tick
-  (`recheck_parked`), only those seen within the unmatched retention window
-  (#2726, `ctem_signal_unmatched_days`, 30 by default; 0 takes every one): an
-  older one is left as it is and decided again at its next sighting. A signal
-  it confirms opens its case at the next case sweep, grouped by case key,
+  (`recheck_parked`), every one whatever its age (#4282: no retention window
+  bounds it any more, so a CVE parked for months is placed the day its product
+  is added). A signal it confirms opens its case at the next case sweep, grouped by case key,
   never one case per host.
 - After an inbound asset sync (#3509): an asset sync writes records, never a
   profile version, so the pass above never sees it. A run of an inbound
@@ -58,6 +57,16 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   cannot complete it (a provider error, a failed recheck, an exception) records
   `source_recheck_pending` on its `last_result`, so the obligation survives
   until a run decides the backlog. Signals of another source are never read.
+  A run cut under the recheck (#4329: a worker shutdown cancels it, its
+  connection closes inside a savepoint) ends there instead of logging a recheck
+  warning: its writes roll back, the sync row records `interrupted: true`,
+  `transient: true`, `error: "interrupted (worker shutdown), retried"` and its
+  own `started_at` / `ended_at`, and the scheduler retries it after the first
+  retry delay (5 minutes). A live run refreshes its Redis lock every
+  `LOCK_REFRESH_SECONDS` (60 s; the lock lives `LOCK_SECONDS`, 300 s), so a run
+  of any length keeps it and a second run of the same sync is `skipped`; a
+  scheduler tick that finds the lock held records nothing and tries again after
+  the first retry delay.
 - Identity keys (#3509): an evidence's `macs` (normalized, virtual-interface
   prefixes ignored) and `external_references` match an inventory row's `mac`
   and `external_id`, so a machine one source created (OpenAEV fed by Defender)
@@ -92,15 +101,92 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   deadline, optionally one gated `state`; the caller loops on `next_cursor`,
   #2882), after a policy change or a change
   of an asset's criticality. A watchlist signal re-enters the gate this way.
+  The cases the gate opened before a policy change are never moved by it: `GET
+  /api/v1/ctem-signals/vulnerability-policy/preview` (#4125, administrator,
+  `ctem_scope_gate_backfill.preview`) decides again, writing nothing, the
+  signals of every open `code_flaw` and `new_vulnerability` case and counts the
+  cases whose every signal no longer opens one (`would_close`, `by_outcome`,
+  `by_reason`, `by_repository`), one page per call within 60 s (`next_cursor`).
+  A person reads the count before deciding a purge.
+  `POST /api/v1/ctem-signals/vulnerability-policy/apply` (#4444, administrator,
+  `ctem_scope_gate_backfill.apply`) is its write side, run once per repair
+  version at boot (`run_upgrade_repair`, Redis marker, advisory lock, 10 pages
+  of 200 cases per organization): an open `code_flaw` / `new_vulnerability`
+  case in `new`, `analyzing` or `waiting_decision` (with a validation plan too,
+  #4466: the plan ends with a history note, counted in `validation_plans_ended`),
+  whose every signal today's gate keeps out on a vulnerability reason
+  (`score_below_policy`, `below_severity_floor`, `dev_dependency`; never
+  `score_missing`), on a settled OpenCTI score read (`reconcile.score_lookup`
+  in `LOOKUP_SETTLED`: a failed read never ruled KEV out, so the case stays
+  `unchanged` for a later pass) and with no open member of another source, resolves
+  `not_relevant`: its gates, timers and evidence requests cancelled, each signal
+  re-keyed with its new decision record and the failed checks in the history
+  line. A case whose gate waits for a person gets the close proposed once
+  (#3802). A case kept by a scenario, scope or criticality reason, or by one
+  signal still `case`, is `unchanged`. Answers `re_decided`, `close_proposed`,
+  `unchanged`, `errors` (a case that raises is rolled back alone) and
+  `next_cursor`. It reads no OpenCTI software remotely beyond the prefetch and
+  adds nothing to `new_signal_recheck`.
+  #4442: the boot run (repair version `4442`) first decides again, per
+  organization, the `code_flaw` / `new_vulnerability` watchlist signals held
+  with `score_missing` (`ctem_scope_gate_store.recheck_score_missing`, 10
+  batches of 200, oldest first, each signal in its own savepoint): before
+  #4442 the gate read OpenCTI's CVSS v3 only, so a CVE scored in v4 alone was
+  "no score read". They are now weighed on the effective CVSS (v4, then v3,
+  then v2); a signal still unscored keeps `score_missing`, one the gate confirms
+  waits for the case sweep. Then the open cases are re-decided as above. The
+  totals add `score_missing_decided`.
   These two calls read the OpenCRQ risk scenarios with the administrator's
   OpenCRQ connection; the pass at recording time does not (no user to read
   them for), and its decision says so.
 - A signal in `case_opened` is never moved back: the case step owns it.
-- Retention (#2581, #2726, `ctem-signals.md` section 6quater): a gate-discarded
-  signal not seen for 30 days, a watchlist signal not seen for 90 days and an
-  unmatched signal not seen for 30 days are deleted by the hourly retention
-  pass; a later sighting records the signal again and this gate decides it as a first sighting. A signal a person
-  dismissed (`dismissed_by_user`) or in a case is never deleted.
+- Retention (#2581, #4282, `ctem-signals.md` section 6quater): a gate-discarded
+  signal not seen for 30 days and a watchlist signal not seen for 90 days are
+  deleted by the hourly retention pass; a later sighting records the signal again
+  and this gate decides it as a first sighting. A parked (`to_validate`:
+  `subject_unresolved`, `version_not_verified`) signal is never deleted, whatever
+  its age and `ctem_signal_unmatched_days` (#4282: parked signals are the archive;
+  no event is lost). A signal a person dismissed (`dismissed_by_user`) or in a
+  case is never deleted.
+- One gate only (#4282): nothing decides relevance before a signal is recorded.
+  Every delivery that passes the source and integration exclusions becomes a
+  signal or a sighting of one, and this gate places it.
+- Sightings (#4282): an OpenCTI `update` of an object already recorded (same
+  dedupe key) is a sighting of its signal (`seen_count`, `last_seen_at`, evidence
+  merged), never a new row. A sighting that changes a field the gate reads
+  (`GATE_EVIDENCE_KEYS`: CVSS, EPSS, KEV, CPE, software, fixed versions,
+  `remediates`) is decided again in any gated state but a dismissal; any other
+  sighting of a `to_validate` or `watchlist` signal is decided again as before
+  (#1505, #2581). The check reads only the row already locked by the upsert: no
+  network or LLM call on the record path.
+- Family dedupe (#3162, #4282): a version range opened inside a bracket
+  (`Windows Server 2019 10.0.17763.0 (<10.0.17763.9487)`) is cut at the bracket,
+  so the family is `windows server 2019` and a CVE holds one signal per release
+  family, not one per build. The signals split before the fix are merged by the
+  one-off repair `repair_ctem_signals` kind `split_family_keys`
+  (`ctem_family_key_repair.py`): dry run unless `dry_run` is false; evidence
+  merged, `seen_count` summed, nothing in a case, in `case_opened` or dismissed
+  merged away; one call reads every row in pages of 20,000 (keyset on the key)
+  and looks each corrected key up in the whole table, so an existing family
+  signal is merged into, never collided with.
+- Commit ids and placeholder versions (#4367): `software_family` also drops a
+  trailing hex commit id (7 to 40 hex characters with a digit and a letter),
+  bare, as a range bound or in brackets (`linux 42f0d3d8aa (<c741433faa)`), and
+  a placeholder version (`0`, `0.0`, `*`, `-`: `libexpat 0 (<=2.8.3)` is
+  `libexpat`); a bare release integer stays (`windows 11`). The same
+  `split_family_keys` repair merges the signals split before, a sibling whose
+  evidence named no version giving its old key's family as its version; it runs
+  once at boot per repair version (`run_upgrade_repair`, a Redis marker, one
+  replica under an advisory lock), signals in a case or dismissed untouched.
+- OS build against the fix (#4282, version rule 4282): a hop reached only by a
+  bare OS family reference (`Windows`) compares each full OS build the device
+  reports (`os_version` / `os_build` with four numbers, `10.0.17763.9000`) with
+  the CVE's fix of the same release line (`10.0.17763.9487`): below it the hop is
+  `version_verified` with basis `below_fix` and is no longer `family_only`; at or
+  above every fix of its line the device is not affected and is not reached. A
+  device with no full build, or on a line no fix names, stays family-only and
+  unverified (`version_not_verified`). The rule bump makes the lookup retry pass
+  decide the held backlog again.
 
 ## 2. Reconcile
 
@@ -200,7 +286,71 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    prefetch of `_decide_again` stops 5 s before the pass deadline
    (`DECIDE_RESERVE_SECONDS`, always reading the first row) and only the rows it
    read are decided, the rest counted `deferred`, so a slow OpenCTI never leaves
-   a pass that decided nothing (#3044). On its own background pass (`lookup
+   a pass that decided nothing (#3044). Each OpenCTI and OpenCRQ read of the
+   prefetch is also bounded by the time left before that deadline
+   (`ctem_cve_software.read_deadline` / `read_timeout`): a read past it is not
+   taken and counts as failed, so the reads of one row never carry the pass past
+   its budget into the hard cut. #4409: the prefetch also reads that deadline
+   between the read steps of a row and after each row; a row it cut mid-read is
+   not prepared. The rows prepared are decided even when the prefetch ran into
+   the pass deadline (`DECIDE_FLOOR_SECONDS`, at most twice that past it, inside
+   the pass's own stop), the OpenCRQ scenario read of that step bounded by the
+   same decision bound (on the pass deadline it would get no time once the
+   prefetch ran past it, and every prepared row would be deferred), and
+   `recheck_new` moves the `updated_at` of the rows it reached but left `new`,
+   so the next pass reaches the rows behind them instead
+   of reading the same oldest rows again. #4409 reopen: inside the prefetch,
+   `resolve_off_loop` (the CPU-bound resolve in a worker thread) waits no longer
+   than the read deadline either and raises `ReadDeadlinePassedError`, so the row is
+   not prepared (the resolves around the bounded reads had carried a 15 s
+   prefetch to 22-23 s); the decision step (`remote=False`) looks the session
+   cache up before any resolve, so a row with nothing read costs no resolve; and
+   `recheck_new` commits its decisions every `DECIDE_CHECKPOINT_ROWS` (10) rows
+   and counts them in the pass progress, so a pass stopped at its own limit
+   keeps and reports what it decided instead of rolling the batch back.
+   #4409 second reopen: on a production profile one row's decision took seconds
+   (the resolve ran up to four times per row, and the threads a deadline cut kept
+   the executor busy), so no pass reached its tenth row. Now `resolve_off_loop`
+   shares one resolve per profile, link index and facts (`_resolve_task`, an LRU
+   of `RESOLVE_MEMO_SIZE` tasks): the prefetch's resolve serves the decision step,
+   a resolve cut by the deadline finishes for the next caller instead of running
+   again, and `gate.decide` takes the `resolution` the store already has. The
+   checkpoint also fires after any row decided once `DECIDE_CHECKPOINT_SECONDS`
+   (1 s) passed since the last commit. `drain_new` sizes its batch by the last
+   pass of the process (`_adaptive_batch`): one that left rows undecided makes
+   the next select twice what it decided, at least `DECIDE_CHECKPOINT_ROWS`, the
+   whole batch again once a pass decides all it selected.
+   #4409 third reopen: the decision step still took ~10 s a row with a warm
+   cache, because the resolve memo was keyed on the whole facts and the
+   decision's facts carry the scores and lookup notes read after the
+   prefetch's resolve: every decision ran a cold resolve. The memo is now keyed
+   on `resolve_facts(facts)`, the facts with the fields `gate.resolve` never
+   reads reset (`_RESOLVE_IGNORED_FACTS`), and the prefetch starts the resolve
+   of the facts it read (a fixed version included) inside its own bound. The
+   outcome's `phases` also carry `rows_prepared` (the rows the decision step
+   got) and the slowest row's seconds, `slowest_row` and
+   `slowest_row_<step>` by step of `evaluate` (`reads`, `related`, `resolve`,
+   `decide`, `inventory`).
+   #4409 sixth reopen: with the bulk read answering in about a second, the
+   prefetch still held its whole window on one row: a CVE that OpenCTI relates
+   to hundreds of Software names made each `gate.resolve` scan every pair of
+   references (`tail_refs`, `generic_refs`), every profile software row against
+   every reference and every repository asset against every reference, seconds
+   per resolve, and the prefetch resolves a row up to three times. Those scans
+   now read only the references sharing a word with the row
+   (`ProductIndex.sharing`) or the repository token, with the same answers.
+   `recheck_lookup_failed` decides its rows
+   `LOOKUP_RETRY_CHUNK` (25) at a time and commits each chunk before the next,
+   starting none past the deadline less the reserve: a decided row leaves the
+   selection by its backoff, so a pass under a slow OpenCTI keeps what it decided
+   and the next pass takes other rows (#4293). Since the #4293 reopen the OpenCRQ
+   risk scenarios, the profile and the link index are read once per session (not
+   once per chunk), the scenarios bounded by the pass deadline (a read it cuts
+   defers its rows: `OpenCRQ not read: the read timed out`), the OpenCRQ score read
+   resolves its tenant inside its timeout, and the pass stops itself
+   `LOOKUP_RETRY_STOP_SECONDS` (5 s) past its budget, inside the grace: its run is
+   kept `partial`, the rows committed counted and the rest `deferred`, never
+   cancelled at the hard limit. On its own background pass (`lookup
    retry`, after `new-signal recheck`, its own budget, #3044),
    `recheck_lookup_failed` decides again, 500 per call, the
    `to_validate` / `subject_unresolved` rows flagged incomplete (or, written by
@@ -256,6 +406,8 @@ Then, in order, each check stops at the first that fails, with its reason:
 |---|---|
 | An unexpired accepted risk on the subject, a CVE or a product (and its scope) | watchlist, owner and expiry named |
 | CVE-bearing signal: `kev_always_in` and a KEV flag pass; else `cvss_min`, `epss_min`, each score read from the evidence, then the vulnerability in OpenCTI, then the recorder's OpenCRQ CVE knowledge base for a score OpenCTI lacks (#2966: the check records its `source`, `reconcile.score_lookup_opencrq` how that read went); a score read nowhere follows `missing_score` | watchlist, the score and minimum named |
+| #4125, `code_flaw` and `new_vulnerability` only, skipped when a test proved the exposure: `dev_dependency` (a `development`, `dev` or `test` dependency scope, read from `evidence.scope`) passes only when KEV (`kev_always_in`) or critical | watchlist, reason `dev_dependency` |
+| #4125, same paths: `vulnerability_severity_min`, the flaw's severity (the source's word, `moderate` read as `medium`, else the CVSS v3 band) at or above the floor; KEV or an EPSS at or above `epss_min` lifts it; a severity read nowhere is not held (the check notes "no severity read") | watchlist, reason `below_severity_floor`, the severity and floor named |
 | `internet_exposure_required`: an internet-facing asset, or the outside lens | watchlist |
 | `min_primary_asset_criticality` | watchlist |
 | `require_risk_scenario`: a risk scenario holds the subject | watchlist, or "OpenCRQ not read" with why |
@@ -302,6 +454,16 @@ So a critical asset seen by one lens is P2, by two lenses P1; a high asset
 proven by a test is P1. The SLA is `sla_hours` of the policy for that
 severity; the case step sets the case's due date from it.
 
+#4243, no exposure recorded: a `surface_drift` or `new_exposure` signal whose
+evidence records `ports` as an empty list and names no port (`port`,
+`new_port`), no service (`services`) and no CVE (a `new_host` drift answering
+on nothing) is capped at P3, whatever the scope criticality and its basis (a
+primary asset reached by an inferred rule link included). The record keeps the
+severity the table gave in `severity_uncapped` and names the cap in
+`severity_capped_by` (`no_exposure_recorded`). Evidence that does not record
+ports at all (a manual signal) is not read as no exposure; a host answering on
+a port, or a new port finding, follows the table.
+
 ## 5. Policy fields (prioritization policy of the profile)
 
 | Field | Default | Meaning |
@@ -309,6 +471,10 @@ severity; the case step sets the case's due date from it.
 | `scope_min_criticality` | `high` | The threshold X, on the primary-asset scale `low` to `critical` |
 | `require_risk_scenario` | `false` | A case also needs an OpenCRQ risk scenario; off so the loop works without OpenCRQ |
 | `sla_hours.p1`, `.p2`, `.p3` | 24, 72, 720 | Hours to fix a case of each severity |
+| `vulnerability_severity_min` | `high` | #4125: the flaw severity a code flaw or new vulnerability needs to open a case, whatever the asset (empty: no floor) |
+| `dev_dependency` | `watchlist` | #4125: a development or test dependency goes to the watchlist unless KEV or critical (`case`: weighed as any dependency) |
+
+#4125: the asset's criticality, and the basis of its primary asset link (inferred by a rule or proven), no longer lift a low or medium flaw into a case: the flaw checks run before the scope threshold. A Dependabot or repository advisory signal names its CVE as `evidence.cve_id` only (its label is a display name, #3530): `score_cve_ids` reads it for the score checks and the store's score read (`inputs.score_cves`), so `cvss_min` and `epss_min` weigh dependency alerts too. The store reads the scores of a code flaw or a new vulnerability whenever `vulnerability_severity_min` is set or `dev_dependency` is `watchlist`, with no score minimum set: the KEV lift and the CVSS band of both checks come from OpenCTI when the evidence lacks them.
 
 The existing fields (`cvss_min`, `epss_min`, `kev_always_in`,
 `internet_exposure_required`, `min_primary_asset_criticality`, `exclusions`,
@@ -327,12 +493,14 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
+  "severity_capped_by": "no_exposure_recorded (#4243, only when capped)",
+  "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",
   "state": "confirmed | watchlist | to_validate | discarded",
   "reason": "one line",
-  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled",
-  "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count"},
+  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported",
+  "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count", "reason"},
   "decided_at": "ISO-8601"
 }
 ```
@@ -350,6 +518,24 @@ profile's `owned_domains`; its scope criticality is the policy's
 (`account_disabled`). A `credential_leak` signal never stores a secret: every
 secret-named evidence field (`password`, `token`, `secret`, `credential`...) is
 kept as its SHA-256 fingerprint, whatever the intake.
+
+Repository not imported (#4205): the GitHub repository listeners (Dependabot,
+repository advisory, secret scanning, code scanning) write `repository_fork` /
+`repository_archived` true in the evidence when the delivery's repository is a
+fork or archived. An unresolved GitHub signal so flagged, whose kind every
+enabled GitHub assets sync leaves out (`include_forks` / `include_archived` off,
+the sync defaults when there is none; `organization_context_code.left_out_kinds`),
+is discarded `repository_not_imported` with `{reason: fork | archived}`, never
+`to_validate`: the sync never imports it. With the switch on, the repository is
+imported and the signal resolves to it as any other; a non-flagged repository
+not imported yet stays `subject_unresolved`. Turning the switch on re-decides
+the discarded ones: every GitHub `assets` sync run that wrote takes, beside its
+`subject_unresolved` signals (`recheck_source_unmatched`), the `discarded` /
+`repository_not_imported` signals of a kind some enabled sync now includes
+(`repository_kinds_included`); a kind still left out is never read again. The signals recorded before the
+flags are repaired once by `POST /api/v1/ctem-signals/repair-repository-scope`
+(administrators, `dry_run` by default; `ctem_repository_scope_repair`), which
+reads each named repository once with the administrator's GitHub credential.
 
 `reason` is the English line agents and logs read. The UI never draws it: it
 translates `reason_code` with `reason_params` (one code per outcome branch of

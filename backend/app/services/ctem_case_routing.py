@@ -301,6 +301,74 @@ async def _answered_case_ids(db: AsyncSession, asks: dict[str, datetime | None])
     return answered
 
 
+@dataclass
+class _Asked:
+    """The asks of one case to one owner: ``total`` ever made, ``count`` and ``last`` since the last reopen."""
+
+    total: int = 0
+    count: int = 0
+    last: datetime | None = None
+
+
+@dataclass
+class _AskHistory:
+    """The catch-up asks per ``(case id, owner)`` and the last reopen time per case id (#4231)."""
+
+    owners: dict[tuple[str, str], _Asked]
+    reopened: dict[str, datetime]
+
+
+def _ask_history_query(case_ids: list[Any]) -> Any:
+    """The ``owner_requested`` events and the reopens (a state event from a closed into an open state) of *case_ids*.
+
+    Rows: ``(case id, to_value, at, kind)``; ``to_value`` is the owner asked on an ask.
+    """
+    from sqlalchemy import and_, or_
+
+    from app.models.ctem_case import CLOSED_STATES
+
+    return select(CtemCaseEvent.case_id, CtemCaseEvent.to_value, CtemCaseEvent.at, CtemCaseEvent.kind).where(
+        CtemCaseEvent.case_id.in_(case_ids),
+        or_(
+            CtemCaseEvent.kind == OWNER_REQUESTED,
+            and_(
+                CtemCaseEvent.kind == "state",
+                CtemCaseEvent.from_value.in_(CLOSED_STATES),
+                CtemCaseEvent.to_value.in_(OPEN_STATES),
+            ),
+        ),
+    )
+
+
+def _ask_history(rows: Iterable[Any]) -> _AskHistory:
+    """Fold the rows of :func:`_ask_history_query` (pure, #4231).
+
+    A reopened case starts a fresh ask budget: an ask made before its last reopen
+    counts in ``total`` (so the next ask gets a new event id) but not in ``count``
+    or ``last``, and a run that answered it answers nothing after the reopen.
+    """
+    rows = list(rows)
+    reopened: dict[str, datetime] = {}
+    for cid, _value, at, kind in rows:
+        at = _aware(at)
+        if kind != OWNER_REQUESTED and at is not None and (str(cid) not in reopened or at > reopened[str(cid)]):
+            reopened[str(cid)] = at
+    owners: dict[tuple[str, str], _Asked] = {}
+    for cid, owner, at, kind in rows:
+        if kind != OWNER_REQUESTED:
+            continue
+        asked = owners.setdefault((str(cid), owner), _Asked())
+        asked.total += 1
+        at = _aware(at)
+        since = reopened.get(str(cid))
+        if since is not None and (at is None or at < since):
+            continue
+        asked.count += 1
+        if asked.last is None or (at is not None and at > asked.last):
+            asked.last = at
+    return _AskHistory(owners=owners, reopened=reopened)
+
+
 def _sort_key(case: CtemCase) -> tuple[int, float]:
     due = case.sla_due_at
     if due is not None and due.tzinfo is None:
@@ -373,20 +441,7 @@ async def plan_catch_up_asks(
     )
     if not cases:
         return []
-    asked_rows = (
-        await db.execute(
-            select(CtemCaseEvent.case_id, CtemCaseEvent.to_value, CtemCaseEvent.at).where(
-                CtemCaseEvent.kind == OWNER_REQUESTED,
-                CtemCaseEvent.case_id.in_([c.id for c in cases]),
-            )
-        )
-    ).all()
-    # (case id, owner) -> (asks made, the last one's time).
-    already: dict[tuple[str, str], tuple[int, datetime | None]] = {}
-    for cid, owner, at in asked_rows:
-        count, last = already.get((str(cid), owner), (0, None))
-        at = _aware(at)
-        already[(str(cid), owner)] = (count + 1, at if last is None or (at is not None and at > last) else last)
+    asks = _ask_history((await db.execute(_ask_history_query([c.id for c in cases]))).all())
     reask_before = now - timedelta(seconds=REASK_AFTER_SECONDS)
     picked: list[tuple[CtemCase, str, int]] = []
     # Case id -> its last ask (None: a first ask), each checked against the case runs (#2319).
@@ -395,16 +450,19 @@ async def plan_catch_up_asks(
         owner = owner_of(case.trigger_path, fleets)
         if owner not in active or (only is not None and owner not in only):
             continue
-        asked = already.get((str(case.id), owner))
-        if asked is not None:
-            count, last = asked
-            if count >= MAX_ASKS or last is None or last > reask_before:
+        asked = asks.owners.get((str(case.id), owner))
+        total = asked.total if asked is not None else 0
+        if asked is not None and asked.count:
+            if asked.count >= MAX_ASKS or asked.last is None or asked.last > reask_before:
                 continue
-            pending_asks[str(case.id)] = last
-            picked.append((case, owner, count))
+            pending_asks[str(case.id)] = asked.last
+            picked.append((case, owner, total))
             continue
-        pending_asks[str(case.id)] = None
-        picked.append((case, owner, 0))
+        # Never asked since its last reopen (#4231): a run of the case created after the reopen
+        # answers it (None when never reopened: only a waiting run does). The ask number counts
+        # every ask, so the ask made after a reopen gets an event id of its own.
+        pending_asks[str(case.id)] = asks.reopened.get(str(case.id))
+        picked.append((case, owner, total))
     answered = await _answered_case_ids(db, pending_asks)
     picked = [p for p in picked if str(p[0].id) not in answered]
     taken = await _open_case_item_ids(db, [str(c.id) for c, _, _ in picked], (f.key for f in fleets))
@@ -509,22 +567,15 @@ async def asks_spent(db: AsyncSession, case_ids: Iterable[object]) -> set[str]:
         owners = {cid: owner for cid, owner in owners.items() if owner in active}
         if not owners:
             return set()
-        rows = (
-            await db.execute(
-                select(CtemCaseEvent.case_id, CtemCaseEvent.to_value, CtemCaseEvent.at).where(
-                    CtemCaseEvent.kind == OWNER_REQUESTED,
-                    CtemCaseEvent.case_id.in_([c.id for c in cases if str(c.id) in owners]),
-                )
-            )
-        ).all()
-        asks: dict[str, tuple[int, datetime | None]] = {}
-        for cid, owner, at in rows:
-            if owners.get(str(cid)) != owner:
-                continue
-            count, last = asks.get(str(cid), (0, None))
-            at = _aware(at)
-            asks[str(cid)] = (count + 1, at if last is None or (at is not None and at > last) else last)
-        spent = {cid: last for cid, (count, last) in asks.items() if count >= MAX_ASKS}
+        history = _ask_history(
+            (await db.execute(_ask_history_query([c.id for c in cases if str(c.id) in owners]))).all()
+        )
+        # Only the asks made since the case's last reopen count (#4231).
+        spent = {
+            cid: asked.last
+            for (cid, owner), asked in history.owners.items()
+            if owners.get(cid) == owner and asked.count >= MAX_ASKS
+        }
         if not spent:
             return set()
         answered = await _answered_case_ids(db, spent)
@@ -616,12 +667,28 @@ async def queue_headroom(db: AsyncSession) -> dict[str, int]:
     return room
 
 
-async def catch_up(*, only: set[str] | None = None, now: datetime | None = None) -> int:
+async def catch_up(
+    *,
+    only: set[str] | None = None,
+    now: datetime | None = None,
+    outcome: dict[str, int] | None = None,
+    deadline: float | None = None,
+) -> int:
     """Hand every open case its owner never ran to that owner: one ``ctem_case.opened`` each. Never raises.
 
     Runs in its own session after the caller's commit (the enabled
     automation must be visible to the dispatcher). Answers how many were raised.
+    *outcome*, when given, receives ``planned`` (the cases the pass found to ask)
+    and ``left`` (those left to a later pass for their owner's queue headroom,
+    no ask spent): the short catch-up of #4021 re-arms on it.
+
+    *deadline* (a ``time.monotonic()`` value, #4084): already past, nothing is read or asked; past it
+    after the plan's reads, nothing is asked: the next pass plans again.
     """
+    if outcome is not None:
+        outcome.update(planned=0, left=0)
+    if deadline is not None and time.monotonic() >= deadline:
+        return 0
     from app.core.database import async_session
     from app.services import ctem_case_loop as loop
     from app.services.platform_events import publish
@@ -630,7 +697,9 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
     try:
         async with async_session() as db:
             planned = await plan_catch_up_asks(db, only=only, now=now)
-            if not planned:
+            if outcome is not None:
+                outcome["planned"] = len(planned)
+            if not planned or (deadline is not None and time.monotonic() >= deadline):
                 return 0
             try:
                 room = await queue_headroom(db)
@@ -644,6 +713,8 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
                         continue
                     room[owner] -= 1
                 kept.append((case, owner, attempt))
+            if outcome is not None:
+                outcome["left"] = len(planned) - len(kept)
             if len(kept) < len(planned):
                 logger.info(
                     "CTEM case catch-up: %d case(s) left to the next pass, their owner's queue is near its limit",
@@ -678,14 +749,83 @@ async def catch_up(*, only: set[str] | None = None, now: datetime | None = None)
         return 0
 
 
-async def catch_up_after_change(fleet: Any) -> int:
+async def owners_before(db: AsyncSession, fleet: Any | None = None) -> list[CaseFleet] | None:
+    """The routing before a fleet change, for :func:`raise_fleet_switches` (#4053); None when nothing can switch.
+
+    Read before the change is written. *fleet* declaring no case ownership cannot move a case
+    (its enable, pause or reset changes no routing): None, no read. Never raises.
+    """
+    if fleet is not None and parse_declaration(getattr(fleet, "case_ownership", None)) is None:
+        return None
+    try:
+        return await case_fleets(db)
+    except Exception:
+        logger.warning("CTEM case owners before the fleet change unreadable; no owner_changed event", exc_info=True)
+        return None
+
+
+async def raise_fleet_switches(before: list[CaseFleet] | None, *, now: datetime | None = None) -> int:
+    """Raise ``ctem_case.owner_changed`` (``owner_kind`` fleet) for each open case whose fleet changed (#4053).
+
+    *before* is :func:`owners_before`, read before the change; the routing after it is read
+    now, after the caller's commit. A case whose owning fleet is the same raises nothing.
+    The event is stamped with the new owner, so the fleet taking the case hears it. Bounded
+    by :data:`SCAN_MAX` open cases; how many were raised. Never raises.
+    """
+    if before is None:
+        return 0
+    from app.core.database import async_session
+    from app.services import ctem_case_loop as loop
+
+    now = now or datetime.now(UTC)
+    try:
+        async with async_session() as db:
+            after = await case_fleets(db)
+            # A path no declaration names routes like any unlisted path (None stands for it).
+            named = {p for f in (*before, *after) if f.paths for p in f.paths}
+            if all(owner_of(p, before) == owner_of(p, after) for p in (None, *named)):
+                return 0
+            cases = (
+                (
+                    await db.execute(
+                        select(CtemCase)
+                        .where(CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
+                        .order_by(CtemCase.severity.asc().nulls_last(), CtemCase.sla_due_at.asc().nulls_last())
+                        .limit(SCAN_MAX)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            events = loop.PendingEvents()
+            for case in cases:
+                old, new = owner_of(case.trigger_path, before), owner_of(case.trigger_path, after)
+                loop.queue_owner_changed(
+                    events,
+                    case,
+                    from_owner=old,
+                    to_owner=new,
+                    owner_kind=loop.OWNER_KIND_FLEET,
+                    at=now,
+                    owner_fleet=new,
+                )
+        return await loop.publish_pending(events)
+    except Exception:
+        logger.warning("CTEM case owner_changed events of a fleet change not raised", exc_info=True)
+        return 0
+
+
+async def catch_up_after_change(fleet: Any, *, before: list[CaseFleet] | None = None) -> int:
     """The catch-up after *fleet*'s case automations or declaration changed; 0 for a fleet declaring none.
 
     Every owner is caught up, not only *fleet*: the paths a paused fleet gives
     back are taken by the next owner at once, and an enabled fleet takes its own.
+    *before* (:func:`owners_before`, read before the change) first raises
+    ``ctem_case.owner_changed`` for each open case whose fleet switched (#4053).
     """
     if parse_declaration(getattr(fleet, "case_ownership", None)) is None:
         return 0
+    await raise_fleet_switches(before)
     return await catch_up()
 
 

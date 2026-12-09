@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** LLM provider, general assistant, SSO, Langfuse, OAuth defaults, and tags hooks. */
+/** LLM provider, general assistant, Langfuse, OAuth defaults, and tags hooks. */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invalidateMyMemory } from "@/hooks/api/useMemoryConsolidationsApi";
@@ -26,9 +26,6 @@ import type {
   AvailableDecisionModels,
   GeneralAssistantConfig,
   SpeechVoicesResponse,
-  SSOConfig,
-  SSOOIDCTestResult,
-  UpdateSSOConfigRequest,
   LangfuseConfig,
   SecurityOptionsResponse,
   ScannableToolsResponse,
@@ -428,8 +425,12 @@ export function useUpdateGeneralAssistantConfig() {
       api.put<GeneralAssistantConfig>("/settings/general-assistant", data),
     onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ["general-assistant-config"] });
-      // An image, speech or fallback change drops it, so a model just cleared never shows the cached answer that named it.
-      if (Object.entries(variables).some(([key, value]) => value !== undefined && /^(image|speech|fallback)_/.test(key))) {
+      // A change to any model it reports drops it, so a model just cleared never shows the cached answer that named it.
+      if (
+        Object.entries(variables).some(
+          ([key, value]) => value !== undefined && /^(image|speech|fallback|agent_default|embedding|llm)_/.test(key),
+        )
+      ) {
         qc.removeQueries({ queryKey: ["media-models-in-use"] });
       }
       if (variables.agent_default_model !== undefined) {
@@ -557,33 +558,6 @@ export function useSaveEnterpriseLicense() {
   });
 }
 
-// --- SSO Configuration (admin) ---
-export function useSSOConfig() {
-  return useQuery<SSOConfig>({
-    queryKey: ["sso-config"],
-    queryFn: () => api.get("/settings/sso"),
-  });
-}
-
-export function useUpdateSSOConfig() {
-  const qc = useQueryClient();
-  return useMutation<SSOConfig, Error, UpdateSSOConfigRequest>({
-    mutationFn: (body) => api.put("/settings/sso", body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["sso-config"] });
-      qc.invalidateQueries({ queryKey: ["auth-config"] });
-    },
-  });
-}
-
-// Tries the URL typed in the form, saved or not.
-export function useTestOidcDiscovery() {
-  return useMutation<SSOOIDCTestResult, Error, string>({
-    mutationFn: (oidc_discovery_url) =>
-      api.post("/settings/sso/test-oidc", { oidc_discovery_url }),
-  });
-}
-
 // --- Langfuse Configuration (admin) ---
 // `GET /settings/langfuse` is gated by `require_admin` on the backend, so this
 // query 403s for non-admin users. Callers that render on non-admin surfaces
@@ -706,6 +680,20 @@ export function useSyncModelPricingFromSeed() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
       qc.invalidateQueries({ queryKey: ["observability-config"] });
+    },
+  });
+}
+
+/** Read LiteLLM's model map from its GitHub file (a new URL is saved once read) and sync its prices. */
+export function useSyncModelCatalogSource() {
+  const qc = useQueryClient();
+  return useMutation<ModelPricingSyncResult, Error, { source_url?: string | null } | undefined>({
+    mutationFn: (body) => api.post("/settings/model-pricing/catalog-source/sync", body ?? {}),
+    // A failed read is recorded too (the status says why): refresh either way.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["model-pricing-status"] });
+      qc.invalidateQueries({ queryKey: ["observability-config"] });
+      qc.invalidateQueries({ queryKey: ["model-pricing-rows"] });
     },
   });
 }

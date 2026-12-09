@@ -134,7 +134,8 @@ def judge(run: list[tuple[int, int]], pictures: dict[int, Any]) -> list[tuple[in
         if not order or order[-1][1] != take_frame:
             order.append((frame, take_frame))
     # A synthesised span may blend content drawn on one side only (a panel's text over its spinner, #10100): judged too.
-    watch = DoubleWatch(appearing=True)
+    # The dim excuse is the render watch's alone: a take frame blended under a dim layer stays a double (#3533).
+    watch = DoubleWatch(appearing=True, dimming=False)
     scene = {"type": "recording", "id": "take"}
     for count, (_frame, take_frame) in enumerate(order):
         picture = pictures.get(take_frame)

@@ -59,6 +59,7 @@ from app.models.prompt import Prompt
 from app.models.relay import RelayGroup
 from app.models.runner import Runner
 from app.models.template_container import TemplateContainer
+from app.models.training import TrainingJob
 from app.models.user import User
 from app.models.variable import Variable
 from app.models.video_studio import VideoProject
@@ -96,6 +97,7 @@ type CompanyManagedEntity = (
     | BrowserProfile
     | CustomDashboard
     | DashboardWidgetPack
+    | TrainingJob
 )
 type VisibilityQueryable = CompanyManagedEntity | _EvaluationModel
 
@@ -833,6 +835,22 @@ SHARE_PERMISSIONS_ALL = (
 )
 
 
+async def _refuse_new_share_without_capability(db: AsyncSession) -> None:
+    """403 when the person this request or run acts for lacks ``sharing.groups`` (#4093).
+
+    Only a NEWLY added grant is checked: a stored grant survives any edit, so
+    narrowing a role never breaks the next rename of an already shared object.
+    """
+    from app.services.capabilities import share_refusal
+
+    refusal = await share_refusal(db)
+    if refusal is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "capability_missing", "capability": "sharing.groups", "message": refusal},
+        )
+
+
 async def normalize_user_grants(
     db: AsyncSession,
     shared_user_ids: list[str] | None,
@@ -939,6 +957,8 @@ async def normalize_user_grants(
     canonical = [cid for cid in canonical if cid in known]
     if not canonical:
         return None, None
+    if any(cid not in grandfathered for cid in canonical):
+        await _refuse_new_share_without_capability(db)
 
     permissions: dict[str, str] = {}
     for raw_key, level in (shared_user_permissions or {}).items():
@@ -1025,6 +1045,8 @@ async def normalize_group_grants(
     canonical = [cid for cid in canonical if cid in known]
     if not canonical:
         return None, None
+    if any(cid not in stored for cid in canonical):
+        await _refuse_new_share_without_capability(db)
 
     permissions: dict[str, str] = {}
     for raw_key, level in (shared_group_permissions or {}).items():
@@ -2329,6 +2351,9 @@ def writable_agent_error(
     an A2A integration IS the opt-in. Callers must pass this only after
     confirming the change is confined to those fields — see
     ``agents._is_integration_binding_change``, which is that confirmation.
+
+    The one other caller is the one-off run of ``run_agent_once`` (#3884): a
+    run changes no field of the agent at all, so gate 1 has nothing to protect.
     """
     from app.core.config import settings
     from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent
@@ -3844,6 +3869,11 @@ def no_account_provenance() -> str | None:
 def in_company_managed_run() -> bool:
     """Whether the current work is a company-managed assignment run with no user."""
     return _NO_ACCOUNT_PROVENANCE.get() == COMPANY_MANAGED_RUN
+
+
+def in_ownerless_evaluation() -> bool:
+    """Whether the current work is an evaluation with no owning user, Platform Health's."""
+    return _NO_ACCOUNT_PROVENANCE.get() == OWNERLESS_EVALUATION
 
 
 def caller_visible_filter[T: VisibilityQueryable](

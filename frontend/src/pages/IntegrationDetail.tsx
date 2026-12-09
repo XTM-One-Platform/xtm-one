@@ -30,6 +30,7 @@ import { ReadOnlyBadge } from "@/components/ui/read-only-badge";
 import { canAuthorizeIntegration, canManageEntity, cn, isEntityShared, lendsConnectedAccount } from "@/lib/utils";
 import { Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
+import { oauthErrorDescription } from "@/lib/oauth-redirect";
 import { DetailTabs } from "@/components/ui/detail-tabs";
 import { EntityHeaderMoreActions, EntityHeaderWideOnly, EntityPageHeader } from "@/components/ui/entity-page-header";
 import { INTEGRATION_STATUS, INTEGRATION_PROVIDER_NAMES, displayedIntegrationStatus } from "@/lib/constants";
@@ -92,7 +93,7 @@ export default function IntegrationDetail() {
         }
         : {
           title: t_i18n("OAuth failed"),
-          description: t_i18n("The authorization could not be completed. Check the OAuth configuration, then try again."),
+          description: oauthErrorDescription(searchParams.get("error"), t_i18n),
           variant: "error",
         },
     );
@@ -122,7 +123,9 @@ export default function IntegrationDetail() {
   // already scoped to XTM One mode.
   const isRegistrationOnly = !!integration?.is_registration_only;
   const hasManageRights = canManageEntity(integration, user?.id, isAdmin);
-  const canManage = !isRegistrationOnly && !integration?.is_builtin && hasManageRights;
+  // Declared by the deployment configuration: changed there, never here.
+  const isDeclared = integration?.declared_source === "declared";
+  const canManage = !isRegistrationOnly && !integration?.is_builtin && !isDeclared && hasManageRights;
   const isShared = isEntityShared(integration, user?.id);
   const canAuthorize = !!integration && canAuthorizeIntegration(integration, user?.id, isAdmin);
 
@@ -257,6 +260,11 @@ export default function IntegrationDetail() {
             </Badge>
             {integration.is_company_managed && <CompanyManagedBadge size="default" />}
             {integration.is_builtin && <Badge variant="outline" className="content-caption border-accent/30 text-accent">{t_i18n("Built-in")}</Badge>}
+            {isDeclared && (
+              <Badge variant="outline" className="content-caption border-accent/30 text-accent" title={t_i18n("Managed by the deployment configuration: change it there.")}>
+                {t_i18n("Managed by the deployment")}
+              </Badge>
+            )}
             {integration.is_custom && <Badge variant="outline" className="content-caption border-feedback-alert-primary/40 text-feedback-warning-primary">{t_i18n("Custom")}</Badge>}
             {isShared && <SharedBadge size="default" ownerName={integration.owner_name} />}
             {((integration.is_company_managed && !isAdmin) || (isShared && !hasManageRights)) && <ReadOnlyBadge />}

@@ -44,16 +44,15 @@ from app.llm.base import (
     ChatMessage,
     ContextOverflowError,
     StreamUsageSink,
+    add_usage,
     count_llm_retries,
 )
 from app.llm.cut_answers import (
     AnswerStillCutError,
     StreamStopReason,
     answer_was_cut,
-    chat_retrying_a_cut,
-    cut_retry_budget,
-    still_cut,
 )
+from app.llm.model_limits import resolve_provider_answer_budget
 from app.models.agent import Agent
 from app.models.agent_config_version import AgentConfigVersion
 from app.models.dataset import Dataset, DatasetEntry, EvaluationDataset
@@ -82,6 +81,7 @@ from app.services.evaluation.aggregation import (
 from app.services.evaluation.constants import (
     BARE_MODEL_DEFAULT_TEMPERATURE,
     BARE_MODEL_EXECUTION_MODE,
+    BARE_MODEL_OUTPUT_FORMAT_JSON,
     IMPORTED_ANSWERS_NOT_RUN,
 )
 from app.services.evaluation.extraction import record_extracted_prediction
@@ -93,6 +93,7 @@ from app.services.evaluation.extraction.pipeline import (
 )
 from app.services.evaluation.extractor_repository import load_extractor_for_agent
 from app.services.evaluation.fingerprint import (
+    DEGRADED_KEY,
     compute_input_fingerprint,
     is_result_reusable,
     load_agent_kb_state,
@@ -165,11 +166,6 @@ from app.services.run_ledger import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Output budget of an LLM-only or bare-model evaluation answer; an answer cut at
-# it is retried once with the model's whole output room and otherwise fails the
-# case (``answer_cut``, the agent's failure).
-_LLM_ONLY_MAX_TOKENS = 4096
 
 # A crash-path log line must stay bounded: an evaluation matrix can carry
 # hundreds of runs, and the count above it is the number that matters.
@@ -847,6 +843,7 @@ def _execution_record(
     chain: ChainLedger | None,
     available_tools: list[str] | None,
     held_tools: list[str],
+    degraded: list[dict],
     judge_duration_ms: int | None = None,
     judge_trace: dict | None = None,
 ) -> dict:
@@ -869,6 +866,8 @@ def _execution_record(
         details[AVAILABLE_TOOLS_KEY] = available_tools
     if held_tools:
         details["approval_required_tools"] = held_tools
+    if degraded:
+        details[DEGRADED_KEY] = degraded
     return details
 
 
@@ -1044,25 +1043,6 @@ async def _get_evaluator_llm(
 def _ms(start: float, end: float) -> int:
     """Convert perf_counter delta to milliseconds."""
     return round((end - start) * 1000)
-
-
-def _is_count(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _add_usage(total: dict, usage: dict | None) -> None:
-    """Fold one request's usage into *total*: counts added, a breakdown map
-    (``prompt_tokens_details``, ...) added key by key, anything else the latest."""
-    for key, value in (usage or {}).items():
-        before = total.get(key)
-        if isinstance(value, dict) and isinstance(before, dict):
-            merged = dict(before)
-            _add_usage(merged, value)
-            total[key] = merged
-        elif _is_count(value) and _is_count(before):
-            total[key] = before + value
-        else:
-            total[key] = value
 
 
 def _build_judge_trace(
@@ -2055,6 +2035,16 @@ async def _find_reusable_prediction(
                 .is_distinct_from(FALLBACK_MODE),
                 otherwise=True,
             ),
+            # Nor an answer produced in a degraded state (#689), for the same
+            # reason; is_result_reusable() reads the same keys.
+            when_json_parseable(
+                EvaluationResult.execution_details,
+                and_(
+                    EvaluationResult.execution_details[DEGRADED_KEY].as_string().is_(None),
+                    EvaluationResult.execution_details["approval_required_tools"].as_string().is_(None),
+                ),
+                otherwise=True,
+            ),
         )
         .order_by(EvaluationResult.created_at.desc())
         .limit(5)
@@ -2340,7 +2330,16 @@ async def _execute_bare_model(
     subject's, else the vendors' default. Returns what
     :func:`_execute_agent_llm_only` returns; the answer is the model's text, as
     a chat application shows it.
+
+    A subject declared JSON (``output_format``) asks the provider for a JSON
+    answer, through its JSON mode where it has one (``build_native_json_mode``),
+    and its answer is delivered as an LLM Only agent declared as a JSON producer
+    delivers it (``deliver_json_answer``): a bare model is then compared with the
+    others on the bundle or object it wrote, not on a fence around it. The trace
+    keeps the text as the model wrote it.
     """
+    from app.services.structured_output import build_native_json_mode, deliver_json_answer
+
     llm, _ = await _get_llm_provider_and_model(db, model_id, user_id=user_id)
     messages: list[ChatMessage] = []
     if subject.system_prompt and subject.system_prompt.strip():
@@ -2351,7 +2350,9 @@ async def _execute_bare_model(
         if subject.temperature is not None
         else BARE_MODEL_DEFAULT_TEMPERATURE
     )
-    return await _single_model_call(
+    answers_json = subject.output_format == BARE_MODEL_OUTPUT_FORMAT_JSON
+    json_mode = build_native_json_mode(llm) if answers_json else None
+    output, trace_ids, ttft_ms, local_traces = await _single_model_call(
         db,
         llm,
         model_id,
@@ -2360,12 +2361,25 @@ async def _execute_bare_model(
         trace_name="evaluation-bare-model",
         trace_user_id=str(subject.id),
         trace_input={"subject": subject.name, "message": input_prompt},
-        trace_metadata={"execution_mode": BARE_MODEL_EXECUTION_MODE},
+        trace_metadata={
+            "execution_mode": BARE_MODEL_EXECUTION_MODE,
+            **(
+                {"output_format": BARE_MODEL_OUTPUT_FORMAT_JSON, "provider_json_mode": json_mode is not None}
+                if answers_json
+                else {}
+            ),
+        },
         agent_id=None,
         agent_name=subject.name,
         agent_slug=None,
         label="Bare-model evaluation",
+        structured_output=json_mode,
     )
+    if answers_json:
+        output = deliver_json_answer(
+            output, BARE_MODEL_OUTPUT_FORMAT_JSON, None, log_context=f"bare model {subject.id}"
+        )
+    return output, trace_ids, ttft_ms, local_traces
 
 
 async def _single_model_call(
@@ -2383,16 +2397,22 @@ async def _single_model_call(
     agent_name: str | None,
     agent_slug: str | None,
     label: str,
+    structured_output: dict | None = None,
 ) -> tuple[str, list[str], int | None, list[dict]]:
     """One streamed call to *model_id*, as LLM Only and a bare model make it.
 
     Returns ``(text, trace_ids, ttft_ms, local_traces)``: the model's raw text,
     ``local_traces`` the in-process timeline (the trace rows behind
-    ``trace_ids`` are flushed asynchronously and may not be queryable yet). An
-    answer cut at the budget is asked once more, streamed, with the model's
-    whole output room (``resolve_provider_answer_budget``); one still cut
-    raises :class:`AnswerStillCutError`, which the entry's classification
-    reads as the agent's failure (``answer_cut``).
+    ``trace_ids`` are flushed asynchronously and may not be queryable yet). The
+    answer is the deliverable: it is asked for with the model's whole output
+    room (``resolve_provider_answer_budget``, the agentic loop's ``max_tokens``),
+    so a long one is generated once. One cut there raises
+    :class:`AnswerStillCutError`, which the entry's classification reads as the
+    agent's failure (``answer_cut``).
+
+    ``structured_output`` is the provider-native output request (a bare model
+    declared JSON, ``build_native_json_mode``), sent with the streamed call and
+    its non-streaming fallback alike; ``None`` sends none.
     """
     from app.services.langfuse_tracing import (
         end_trace as _lf_end,
@@ -2423,58 +2443,55 @@ async def _single_model_call(
         },
     )
 
-    # What each request reported: every one is billed, a cut one too. The
-    # streamed call's comes from its own sink: the provider instance is
-    # cached and shared, so its ``last_usage`` could be another entry's.
+    answer_budget = resolve_provider_answer_budget(llm, model_id)
+
+    # What each request reported: a stream that failed and its fallback are
+    # both billed. The streamed call's comes from its own sink: the provider
+    # instance is cached and shared, so its ``last_usage`` could be another
+    # entry's.
     usages: list[dict] = []
     stream_usage = StreamUsageSink()
-    answered = 0
-
-    async def _chat(max_tokens: int):
-        nonlocal answered
-        response = await llm.chat(
-            messages=messages,
-            model=model_id,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        answered += 1
-        if response.usage:
-            usages.append(response.usage)
-        return response
 
     def _usage() -> dict | None:
-        # One request's usage goes to the trace as it came; a retry's is
+        # One request's usage goes to the trace as it came; a second one's is
         # added to it.
         if len(usages) < 2:
             return usages[0] if usages else None
         total: dict = {}
         for usage in usages:
-            _add_usage(total, usage)
+            total = add_usage(total, usage)
         return total
 
     def _still_cut() -> AnswerStillCutError:
         # A cut answer is not scored as the agent's answer: the case fails,
         # classified ``answer_cut`` - the agent's failure, scored 0, never a
         # platform error. The trace carries the cause the entry is read with.
-        error = still_cut(label)
+        error = AnswerStillCutError(
+            f"{label} answer cut at max_tokens={answer_budget}, the model's whole output room"
+        )
+        logger.warning("%s", error)
         _lf_end(trace_ctx, error=str(error), usage=_usage(), failure=classify_run_failure(error))
         return error
 
-    # Streamed to measure the real time to first token.
+    # Streamed to measure the real time to first token, and because an answer
+    # that long can outlive a request silent until its end.
     t0 = time.perf_counter()
     ttft_ms: int | None = None
     chunks: list[str] = []
     # Current while the model answers, like the judge trace.
     _trace_token = set_current_trace_ctx(trace_ctx) if trace_ctx else None
     stream_stop = StreamStopReason(llm)
+    # Only a provider that takes it on a streamed call is handed it
+    # (``build_native_json_mode`` already checks).
+    output_request: dict[str, Any] = {"structured_output": structured_output} if structured_output else {}
     try:
         async for chunk in llm.chat_stream(
             messages=messages,
             model=model_id,
             temperature=temperature,
-            max_tokens=_LLM_ONLY_MAX_TOKENS,
+            max_tokens=answer_budget,
             usage_sink=stream_usage,
+            **output_request,
         ):
             if ttft_ms is None:
                 ttft_ms = _ms(t0, time.perf_counter())
@@ -2484,25 +2501,26 @@ async def _single_model_call(
     except Exception:
         # Non-streaming fallback. A stream that failed after reporting usage
         # was billed for it (Anthropic reports the input at
-        # ``message_start``), so it counts before the fallback's requests.
+        # ``message_start``), so it counts before the fallback's request.
         if partial := stream_usage.take():
             usages.append(partial)
         try:
-            response, cut = await chat_retrying_a_cut(
-                llm,
-                model_id,
-                _LLM_ONLY_MAX_TOKENS,
-                _chat,
-                label=f"Evaluation ({label})",
-                full_room=True,
+            response = await llm.chat(
+                messages=messages,
+                model=model_id,
+                temperature=temperature,
+                max_tokens=answer_budget,
+                **output_request,
             )
         except BaseException as exc:
-            if answered or usages:
-                # The fallback failed or was cancelled after a billed
-                # request: the failed stream's, or the first of a cut answer.
+            if usages:
+                # The fallback failed or was cancelled after the failed
+                # stream was billed.
                 _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
             raise
-        if cut:
+        if response.usage:
+            usages.append(response.usage)
+        if answer_was_cut(response):
             raise _still_cut() from None
         duration_ms = _ms(t0, time.perf_counter())
         _lf_end(trace_ctx, output=response.content, usage=_usage(), model=response.model)
@@ -2521,43 +2539,10 @@ async def _single_model_call(
         return response.content or "", trace_ids, None, local_traces
     else:
         output = "".join(chunks)
-        streamed = stream_usage.take()
-        if streamed:
-            usages.insert(0, streamed)
+        if streamed := stream_usage.take():
+            usages.append(streamed)
         if stream_stop.was_cut():
-            # Still answering: the retry runs while the trace is current too.
-            # The answer is the deliverable: it is asked again with the model's
-            # whole output room, streamed as the first request was, since an
-            # answer that long can outlive a request silent until its end.
-            budget = cut_retry_budget(
-                llm, model_id, _LLM_ONLY_MAX_TOKENS, label=f"Evaluation ({label})", full_room=True
-            )
-            if budget is None:
-                raise _still_cut()
-            retry_usage = StreamUsageSink()
-            retry_stop = StreamStopReason(llm)
-            retry_chunks: list[str] = []
-            try:
-                async for chunk in llm.chat_stream(
-                    messages=messages,
-                    model=model_id,
-                    temperature=temperature,
-                    max_tokens=budget,
-                    usage_sink=retry_usage,
-                ):
-                    retry_chunks.append(chunk)
-            except BaseException as exc:
-                # The cut stream was still billed, and what the retry reported:
-                # its failure is recorded with both.
-                if partial := retry_usage.take():
-                    usages.append(partial)
-                _lf_end(trace_ctx, error=format_exception_message(exc), usage=_usage())
-                raise
-            if reported := retry_usage.take():
-                usages.append(reported)
-            if retry_stop.was_cut():
-                raise _still_cut()
-            output = "".join(retry_chunks)
+            raise _still_cut()
     finally:
         if _trace_token is not None:
             with contextlib.suppress(Exception):
@@ -2619,6 +2604,7 @@ async def _execute_agent_full_loop(
     apply_prompt_guards: bool = False,
     require_tool_approval: bool = False,
     approvals_out: list | None = None,
+    degraded_out: list | None = None,
 ) -> tuple[str, list[str], int | None, list[str] | None, list[dict]]:
     """Execute agent with full agentic loop via run_agent_chat in evaluation mode.
 
@@ -2628,6 +2614,8 @@ async def _execute_agent_full_loop(
     ``local_traces`` is the in-memory timeline ``run_agent_chat`` collects in
     evaluation mode: the trace rows behind ``trace_ids`` are flushed in a
     background task and may not be queryable yet when the entry is scored.
+    ``degraded_out`` receives the transient states the turn answered in
+    (``DEGRADED_KEY``).
 
     Raises ``PipelineToolFailedError`` when the agent's pipeline tool refused or
     failed: the turn's text is then the tool's error, which a chat shows as the
@@ -2701,6 +2689,9 @@ async def _execute_agent_full_loop(
 
     if (pipeline_failure := pipeline_tool_failure(turn_error)) is not None:
         raise pipeline_failure
+
+    if degraded_out is not None:
+        degraded_out.extend(eval_result.get(DEGRADED_KEY) or [])
 
     trace_id = eval_result.get("llm_trace_id")
     tool_names = eval_result.get("tool_names")
@@ -3781,9 +3772,12 @@ async def execute_evaluation_run(
         # not reused.
         from app.services.output_format import effective_output_contract
 
+        # A bare model declared JSON delivers its answer by the same rule, with no schema.
         run_output_format, run_output_schema = (
             effective_output_contract(agent.output_format, agent.output_schema, None)
             if agent is not None
+            else (BARE_MODEL_OUTPUT_FORMAT_JSON, None)
+            if external is not None and external.output_format == BARE_MODEL_OUTPUT_FORMAT_JSON
             else (None, None)
         )
         # Deterministic quality comes from the metric_package seam. The
@@ -4008,6 +4002,7 @@ async def execute_evaluation_run(
                     prompt_versions=run.prompt_versions,
                     agent_config_versions=run.agent_config_versions,
                     kb_state=kb_state,
+                    skill_versions=run.skill_versions,
                     floored_max_iterations=run_floored_max_iterations,
                     apply_prompt_guards=run_apply_prompt_guards,
                     require_tool_approval=run_require_tool_approval,
@@ -4048,6 +4043,9 @@ async def execute_evaluation_run(
                 agent_outcome: dict[str, object] = {}
                 # The proposals of the calls this entry's chain held.
                 entry_approvals: list = []
+                # The transient states the agent answered in (#689): recorded,
+                # and the answer never reused.
+                entry_degraded: list[dict] = []
                 # A flow subject's run on this entry, and a sandbox copy's case
                 # report (#8257).
                 flow_outcome: FlowEntryOutcome | None = None
@@ -4146,6 +4144,7 @@ async def execute_evaluation_run(
                                 apply_prompt_guards=run_apply_prompt_guards,
                                 require_tool_approval=run_require_tool_approval,
                                 approvals_out=entry_approvals,
+                                degraded_out=entry_degraded,
                             )
                         if sandbox_session is not None:
                             sandbox_report = sandbox_session.report.to_dict()
@@ -4251,8 +4250,9 @@ async def execute_evaluation_run(
                 # with the ``json.*``/``stix.*`` quality keys.
                 try:
                     # In-memory timeline first, for the same flush race.
+                    # A reused entry's source spans answer for a timeline without usage.
                     perf_token_usage = await _resolve_agent_token_usage(
-                        db, agent_local_traces, agent_trace_ids
+                        db, agent_local_traces, agent_trace_ids or reused_trace_ids
                     )
                     perf_chain = (
                         await _chain_inputs(
@@ -4291,8 +4291,9 @@ async def execute_evaluation_run(
                     )
 
                 # The tools whose calls were held, from the proposals
-                # the turn reported, never its text. A reused answer keeps its
-                # source's, recorded under the same setting.
+                # the turn reported, never its text. An answer with held calls
+                # is never a reuse source, so a reused answer has none: its
+                # source's list is read only as the belt.
                 if reused_details is not None:
                     held_tools = list(reused_details.get("approval_required_tools") or [])
                 else:
@@ -4354,6 +4355,7 @@ async def execute_evaluation_run(
                             chain=entry_chain,
                             available_tools=available_tools,
                             held_tools=held_tools,
+                            degraded=entry_degraded,
                         ),
                     }
                     await ConversationContinuationService.pause_for_callback(
@@ -4605,6 +4607,7 @@ async def execute_evaluation_run(
                     chain=entry_chain,
                     available_tools=available_tools,
                     held_tools=held_tools,
+                    degraded=entry_degraded,
                     judge_duration_ms=judge_duration_ms,
                     judge_trace=judge_trace,
                 )

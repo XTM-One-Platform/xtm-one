@@ -576,7 +576,7 @@ def _run_once(monkeypatch, statuses: list[str]):
     started: list[dict] = []
     task_id = uuid.uuid4()
 
-    async def _writable(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _writable(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return agent, None
 
     async def _create(_db, **task):
@@ -647,7 +647,7 @@ async def test_run_agent_once_from_a_run_makes_the_run_its_parent(monkeypatch):
     started: list[dict] = []
     caller_run = uuid.uuid4()
 
-    async def _writable(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False):
+    async def _writable(_db, _uid, _agent_uuid, *, action="modify", assignment_write=False, allow_builtin=False):
         return agent, None
 
     async def _create(_db, **task):
@@ -687,6 +687,147 @@ async def test_a_long_run_is_collected_with_its_task_id(monkeypatch):
     second = await _call(executor, "run_agent_once", task_id=str(task_id))
     assert "Here is your brief." in second.content
     assert len(started) == 1, "collecting never starts a second run"
+
+
+class _OneAgentSession:
+    """A session whose every SELECT answers *agent* (the visibility filter passed)."""
+
+    def __init__(self, agent):
+        self.agent = agent
+
+    async def execute(self, _statement):
+        return SimpleNamespace(scalar_one_or_none=lambda: self.agent)
+
+
+def _built_in(**fields):
+    base = {
+        "id": uuid.uuid4(),
+        "name": "Threat Hunt Creator",
+        "is_builtin": True,
+        "is_company_managed": True,
+        "user_id": None,
+        "shared_group_ids": None,
+        "shared_group_permissions": None,
+        "shared_user_ids": None,
+        "enabled": True,
+        "health_role": None,
+    }
+    base.update(fields)
+    return SimpleNamespace(**base)
+
+
+def _run_once_through_the_gate(monkeypatch, target, *, is_admin: bool):
+    """run_agent_once with the real loader and gate: only the user, groups and session are faked."""
+    from app.api.v1 import helpers as api_helpers
+    from app.core.config import settings as core_settings
+
+    monkeypatch.setattr(core_settings, "platform_mode", "xtm_one")
+    started: list[dict] = []
+    caller = SimpleNamespace(id=uuid.uuid4(), role="admin" if is_admin else "user", is_admin=is_admin)
+
+    async def _caller(_db, _uid):
+        return caller
+
+    async def _no_groups(*_args, **_kwargs):
+        return []
+
+    async def _create(_db, **task):
+        started.append(task)
+        return SimpleNamespace(id=uuid.uuid4(), status="pending")
+
+    async def _wait(_ids, _user, **_kwargs):
+        return {}
+
+    async def _result(_db, _task_id, _user):
+        return {"status": "completed", "result": "Hunt drafted.", "error": None}
+
+    @asynccontextmanager
+    async def _session():
+        yield _OneAgentSession(target)
+
+    monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _caller)
+    monkeypatch.setattr(api_helpers, "get_user_group_ids", _no_groups)
+    monkeypatch.setattr("app.core.database.async_session", _session)
+    monkeypatch.setattr(sub_agent, "create_sub_agent_task", _create)
+    monkeypatch.setattr(sub_agent, "wait_for_tasks", _wait)
+    monkeypatch.setattr(sub_agent, "get_task_result", _result)
+    _definitions, executor = build_agent_builder_tool(None, str(caller.id))
+    return executor, started
+
+
+@pytest.mark.asyncio
+async def test_an_admin_runs_a_built_in_agent_once(monkeypatch):
+    # #3884: a run changes no field of the agent, so the built-in write gate does not apply.
+    target = _built_in()
+    executor, started = _run_once_through_the_gate(monkeypatch, target, is_admin=True)
+
+    result = await _call(executor, "run_agent_once", agent_id=str(target.id), prompt="Draft the hunt.")
+
+    assert "Cannot run built-in agents." not in result.content
+    assert "Hunt drafted." in result.content
+    assert len(started) == 1
+    assert started[0]["target_agent_id"] == str(target.id)
+    assert started[0]["own_run_trigger"] == "run_once"
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_of_a_built_in_agent_is_marked_dry(monkeypatch):
+    target = _built_in()
+    executor, started = _run_once_through_the_gate(monkeypatch, target, is_admin=True)
+
+    await _call(executor, "run_agent_once", agent_id=str(target.id), prompt="Draft the hunt.", dry_run=True)
+
+    assert started[0]["extra_metadata"][sub_agent.RUN_DRY_RUN_KEY] is True
+
+
+@pytest.mark.asyncio
+async def test_a_non_admin_cannot_run_a_built_in_agent(monkeypatch):
+    target = _built_in()
+    executor, started = _run_once_through_the_gate(monkeypatch, target, is_admin=False)
+
+    result = await _call(executor, "run_agent_once", agent_id=str(target.id), prompt="Draft the hunt.")
+
+    assert result.content == "Only admins can run company-managed agents."
+    assert started == []
+
+
+@pytest.mark.asyncio
+async def test_the_platform_health_agents_stay_unrunnable(monkeypatch):
+    from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL
+
+    target = _built_in(health_role="monitor")
+    executor, started = _run_once_through_the_gate(monkeypatch, target, is_admin=True)
+
+    result = await _call(executor, "run_agent_once", agent_id=str(target.id), prompt="Check.")
+
+    assert result.content == HEALTH_READ_ONLY_REFUSAL
+    assert started == []
+
+
+@pytest.mark.asyncio
+async def test_editing_a_built_in_agent_keeps_the_write_gate(monkeypatch):
+    # Only the one-off run path changed: the loader's default still refuses built-ins.
+    from app.api.v1 import helpers as api_helpers
+    from app.core.config import settings as core_settings
+
+    monkeypatch.setattr(core_settings, "platform_mode", "xtm_one")
+    target = _built_in()
+
+    async def _admin(_db, _uid):
+        return SimpleNamespace(id=uuid.uuid4(), role="admin", is_admin=True)
+
+    async def _no_groups(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(builtin_tools_module, "_load_caller_user_for_builder", _admin)
+    monkeypatch.setattr(api_helpers, "get_user_group_ids", _no_groups)
+
+    for action in ("edit", "delete"):
+        row, err = await builtin_tools_module._load_writable_agent_for_builder(
+            _OneAgentSession(target), uuid.uuid4(), target.id, action=action
+        )
+        assert row is None
+        assert err == f"Cannot {action} built-in agents."
 
 
 def _attachable(monkeypatch, refs: list, refused: list[str]):

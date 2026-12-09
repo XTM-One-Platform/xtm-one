@@ -9,7 +9,7 @@ import { screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
-import { gateReason, latestGate, parseRemediationOption, remediationOptionLines } from "./case-gates";
+import { freeTextAnswer, gateReason, latestGate, parseRemediationOption, remediationOptionLines } from "./case-gates";
 
 const state = vi.hoisted(() => ({ items: [] as unknown[], calls: [] as unknown[] }));
 
@@ -52,13 +52,21 @@ describe("CaseRemediationDecision", () => {
     const history = [NOTE, ev({ kind: "gate", from: "ctem.remediation.decision", to: "passed_automatically", reason: "decided by policy: pre-approved runbook RB-FW-12 (pin run)", evidence: "A" })];
     renderWithProviders(<CaseRemediationDecision caseId="c1" history={history} />);
     expect(screen.getByText("Decided by policy")).toBeTruthy();
-    expect(screen.getByText("Option A")).toBeTruthy();
+    // The option by its label, never its key (#4126).
+    expect(screen.getByTestId("ctem-case-remediation-outcome").textContent).toContain("Upgrade nginx to 1.27.4");
+    expect(screen.queryByText("Option A")).toBeNull();
     // The reason in translated words, never the backend text.
     expect(screen.getByTestId("ctem-case-remediation-why").textContent).toBe("Pre-approved runbook RB-FW-12");
     expect(screen.queryByText(/pin run/)).toBeNull();
-    expect(screen.getByText("B. Add a WAF rule")).toBeTruthy();
-    expect(screen.getByText("Residual risk: low")).toBeTruthy();
-    expect(screen.getByText("Time to apply: 2 days")).toBeTruthy();
+    // Each option a card: the label as its title, never the key; the facts as labelled fields (#4126).
+    const cards = screen.getAllByTestId("ctem-case-remediation-options-card");
+    expect(cards).toHaveLength(2);
+    expect(screen.getByText("Add a WAF rule")).toBeTruthy();
+    expect(screen.queryByText(/^B\. /)).toBeNull();
+    expect(cards[0].getAttribute("data-chosen")).toBe("true");
+    expect(cards[1].getAttribute("data-dimmed")).toBe("true");
+    expect(cards[0].querySelector('[data-fact="residual_risk"]')?.textContent).toBe("Residual risklow");
+    expect(cards[0].querySelector('[data-fact="time_to_apply"]')?.textContent).toBe("Time to apply2 days");
     expect(screen.queryByText(/residual risk low/)).toBeNull();
     expect(screen.queryByTestId("unified-decision-card")).toBeNull();
     // Nothing waits: the decision item is not read.
@@ -160,7 +168,7 @@ describe("CaseRemediationDecision", () => {
     expect(screen.getByTestId("ctem-case-remediation-record")).toBeTruthy();
     unmount();
     renderWithProviders(<CaseRemediationDecision caseId="c1" history={[NOTE]} />);
-    expect(screen.getByText("B. Add a WAF rule")).toBeTruthy();
+    expect(screen.getByText("Add a WAF rule")).toBeTruthy();
   });
 });
 
@@ -178,6 +186,15 @@ describe("case gates", () => {
   it("reads the option lines of the newest remediation note only", () => {
     expect(remediationOptionLines([ev({ kind: "note", reason: "Something else\nA. x" }), NOTE])).toHaveLength(2);
     expect(remediationOptionLines([])).toEqual([]);
+    // The markdown note (#4361): the bullets after the headline, reason and preconditions.
+    const md = ev({
+      kind: "note",
+      reason: "**Remediation decision waits for a person**\nThe expected loss is unknown.\n\n- **Upgrade nginx to 1.27.4:** residual risk low\n- **Accept the risk:** no figures given",
+    });
+    const lines = remediationOptionLines([md]);
+    expect(lines).toHaveLength(2);
+    expect(parseRemediationOption(lines[0])).toEqual({ key: "", label: "Upgrade nginx to 1.27.4", facts: [{ kind: "residual_risk", value: "low" }] });
+    expect(parseRemediationOption(lines[1])).toEqual({ key: "", label: "Accept the risk", facts: [] });
   });
 
   it("reads an option line as its key, label and facts", () => {
@@ -196,6 +213,43 @@ describe("case gates", () => {
     });
     expect(parseRemediationOption("C. Isolate the host: no figures given")).toEqual({ key: "C", label: "Isolate the host", facts: [] });
     expect(parseRemediationOption("free text")).toEqual({ key: "", label: "free text", facts: [] });
+  });
+
+  it("reads every fact head option_effect writes, a value holding '; ' kept whole (#4126)", () => {
+    expect(
+      parseRemediationOption(
+        "reinstall_agent. Reinstall the OpenAEV agent on the laptop: residual risk Laptop untested by OpenAEV until the agent reports again; closes when OpenAEV reads the device active.; time to apply 1-2 days",
+      ),
+    ).toEqual({
+      key: "reinstall_agent",
+      label: "Reinstall the OpenAEV agent on the laptop",
+      facts: [
+        { kind: "residual_risk", value: "Laptop untested by OpenAEV until the agent reports again; closes when OpenAEV reads the device active." },
+        { kind: "time_to_apply", value: "1-2 days" },
+      ],
+    });
+    expect(
+      parseRemediationOption(
+        "B. Keep the repository and assign an owner: not priced: No OpenCRQ quantification links this repo; primary asset link is inferred only; residual risk Repository stays writable; time to apply 1 day; applies beyond this case; not undone by reopening the case; before applying: confirm no live workflow",
+      ),
+    ).toEqual({
+      key: "B",
+      label: "Keep the repository and assign an owner",
+      facts: [
+        { kind: "not_priced", value: "No OpenCRQ quantification links this repo; primary asset link is inferred only" },
+        { kind: "residual_risk", value: "Repository stays writable" },
+        { kind: "time_to_apply", value: "1 day" },
+        { kind: "tenant_wide", value: null },
+        { kind: "irreversible", value: null },
+        { kind: "preconditions", value: "confirm no live workflow" },
+      ],
+    });
+  });
+
+  it("reads a free-text answer's words, never as an option (#4126)", () => {
+    expect(freeTextAnswer("free text: Defender executor runs the injects")).toBe("Defender executor runs the injects");
+    expect(freeTextAnswer("A")).toBeNull();
+    expect(freeTextAnswer(null)).toBeNull();
   });
 
   it("classes every reason the backend writes", () => {

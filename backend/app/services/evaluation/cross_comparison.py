@@ -59,8 +59,9 @@ from app.models.evaluation import (
 )
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
-from app.services.evaluation.aggregation import counts_in_headlines
+from app.services.evaluation.aggregation import LLM_COST_KEY, counts_in_headlines
 from app.services.evaluation.answer_facts import is_unreadable, judge_score, metric_counts, setup_of
+from app.services.evaluation.cost_visibility import served_value
 from app.services.evaluation.framing import REFUSED_CALLS_KEY, refused_main_cause
 from app.services.evaluation.metric_package import (
     is_pooled_key,
@@ -75,7 +76,7 @@ from app.services.evaluation.subjects import subject_id
 MAX_COMPARED_EVALUATIONS = 4
 #: The completed runs offered per evaluation for the run picker, newest first.
 RUN_CHOICES_PER_EVALUATION = 50
-COST_KEY = "performance.cost.llm"
+COST_KEY = LLM_COST_KEY
 _ENTRY_LABEL_CHARS = 120
 
 
@@ -349,7 +350,7 @@ async def compare_evaluations(
         for rid, key, value, numerator, denominator in rows.all():
             cell = by_result[str(rid)]
             if key == COST_KEY:
-                cell["cost"] = value
+                cell["cost"] = served_value(key, value)
             elif numerator is None or denominator is None:
                 continue
             elif cell["counted"]:
@@ -369,6 +370,8 @@ async def compare_evaluations(
             "model_id": run.model_id, "is_default_model": bool(run.is_default_model),
             "created_at": run.created_at.isoformat() if run.created_at else None,
             "trigger_reason": run.trigger_reason,
+            "launch_id": str(run.launch_id) if run.launch_id else None,
+            "placebo_comparison_id": str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
             "metric_suite_version": run.metric_suite_version, "execution_mode": run.execution_mode,
             "quality_score": run.quality_score, "completed_entries": run.completed_entries,
             "total_entries": run.total_entries,

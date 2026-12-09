@@ -167,6 +167,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "signal_sources",
     # Validation sample groups (#3023): read by the CTEM orchestrators by category, never dumped into the always-on block.
     "validation_sample_groups",
+    # Reachability controls (#4305): read by the CTEM orchestrators by category, never dumped into the always-on block.
+    "validation_reachability_controls",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -663,6 +665,14 @@ class PrioritizationPolicy(BaseModel):
     analyst_review_label: str = Field(default="", max_length=100)
     #: CTEM-29: the scope criticality of an identity of an owned domain (a leaked credential, path 10).
     identity_criticality: Literal["low", "medium", "high", "critical"] = "high"
+    #: #4125: the vulnerability severity a code flaw or a new vulnerability needs to open a case (the
+    #: source's severity, else the one its CVSS gives), whatever the asset's criticality: below it the
+    #: signal goes to the watchlist, unless it is in CISA KEV (``kev_always_in``) or its EPSS reaches
+    #: ``epss_min``. Empty: no floor.
+    vulnerability_severity_min: Literal["", "low", "medium", "high", "critical"] = "high"
+    #: #4125: a flaw in a development or test dependency goes to the watchlist (``watchlist``) unless it is
+    #: in CISA KEV or critical; ``case`` weighs it as any other dependency.
+    dev_dependency: Literal["watchlist", "case"] = "watchlist"
 
     @model_validator(mode="before")
     @classmethod
@@ -688,6 +698,8 @@ RECOMMENDED_POLICY: dict[str, Any] = {
     "kev_always_in": True,
     "internet_exposure_required": False,
     "min_primary_asset_criticality": "",
+    "vulnerability_severity_min": "high",
+    "dev_dependency": "watchlist",
 }
 
 
@@ -801,6 +813,11 @@ class TicketingSync(BaseModel):
     labels: list[str] = Field(default_factory=list, max_length=20)
     #: Case severity to the system's priority value (Jira priority name, ServiceNow urgency 1-3).
     priority_map: dict[str, str] = Field(default_factory=dict)
+    #: Jira only (#4483): a project field id (``customfield_NNNNN``) to its value per case severity,
+    #: e.g. the project's own Severity field, so a P1 ticket never keeps the field's default.
+    field_map: dict[str, dict[str, str]] = Field(default_factory=dict, max_length=10)
+    #: Jira only (#4483): the accountId every new ticket is assigned to, checked assignable at save.
+    assignee: str = Field(default="", max_length=128)
     #: The ticket's own status name to a case ticket status (open, in_progress, done, cancelled),
     #: read before the system's default categories.
     status_map: dict[str, str] = Field(default_factory=dict)
@@ -813,14 +830,31 @@ class TicketingSync(BaseModel):
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
 
+    @field_validator("field_map")
+    @classmethod
+    def _field_map_shape(cls, value: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+        """Each key a Jira custom field id, each value a map of case severities to a non-empty value."""
+        cleaned: dict[str, dict[str, str]] = {}
+        for field_id, by_severity in value.items():
+            key = str(field_id).strip()
+            if not re.fullmatch(r"customfield_\d{1,9}", key):
+                raise ValueError(f"field_map key {key!r} is not a Jira custom field id (customfield_NNNNN)")
+            unknown = sorted(set(by_severity) - {"P1", "P2", "P3"})
+            if unknown:
+                raise ValueError(f"field_map.{key} keys are P1, P2, P3, not {', '.join(unknown)}")
+            kept = {s: str(v).strip()[:255] for s, v in by_severity.items() if str(v or "").strip()}
+            if kept:
+                cleaned[key] = kept
+        return cleaned
+
 
 class AttackSurfacePass(BaseModel):
     """The opt-in outside lens of CTEM-26 (``dev-docs/ctem-attack-surface.md``).
 
     Off by default. When on, a scheduled pass reads the outside view of
     ``owned_domains`` and ``address_ranges`` from ``integration`` and
-    ``integrations`` (connected attack-surface providers: Shodan, Google Threat
-    Intelligence ASM), merges them per host and records the differences as
+    ``integrations`` (connected attack-surface providers: Shodan, Censys, Google
+    Threat Intelligence ASM), merges them per host and records the differences as
     signals on paths 5, 6 and 7.
     """
 
@@ -835,6 +869,9 @@ class AttackSurfacePass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
     #: A host unseen for this many days is a stale asset (path 6).
     stale_after_days: int = Field(default=14, ge=1, le=365)
+    #: A passive sighting older than this many days neither keeps a declared host's drift case open nor
+    #: reopens it (#4300): its exposure is judged on newer evidence, else it is no longer current.
+    drift_exposure_max_age_days: int = Field(default=14, ge=1, le=365)
     #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
     #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
     excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
@@ -874,8 +911,10 @@ class EvidenceHealthPass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
 
 
-#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``).
-_SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:(listener|pass|pir_playbook)(:[a-z0-9_]{1,40})?$")
+#: One source of a trigger path as ``provider:kind`` (``ctem_signal_sources.source_key``); the kind is
+#: checked against ``ctem_signal_sources.SOURCE_KINDS`` in the validator, so a new kind (``sync``,
+#: ``webhook``, ``cases_reader``) is never refused here (#3929: ``okta:sync`` and ``runzero:sync``).
+_SOURCE_KEY = re.compile(r"^[a-z0-9_-]{1,40}:([a-z_]{1,20})(:[a-z0-9_]{1,40})?$")
 
 
 class SignalSourcesSettings(BaseModel):
@@ -952,7 +991,7 @@ class SignalSourcesSettings(BaseModel):
     @field_validator("excluded", "included")
     @classmethod
     def _clean_excluded(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        from app.services.ctem_signal_sources import PATH_SOURCES
+        from app.services.ctem_signal_sources import PATH_SOURCES, SOURCE_KINDS
 
         out: dict[str, list[str]] = {}
         for path, keys in value.items():
@@ -962,7 +1001,8 @@ class SignalSourcesSettings(BaseModel):
             cleaned: list[str] = []
             for key in keys:
                 key = str(key).strip()
-                if not _SOURCE_KEY.match(key) or key not in known:
+                match = _SOURCE_KEY.match(key)
+                if not match or match.group(1) not in SOURCE_KINDS or key not in known:
                     raise ValueError(f"{key!r} is not a source of the trigger path {path!r}")
                 if key not in cleaned:
                     cleaned.append(key)
@@ -1033,6 +1073,25 @@ class ValidationSampleGroup(BaseModel):
     asset_group_id: str = Field(min_length=1, max_length=100)
     #: Its name when it was set, shown when OpenAEV cannot be read.
     name: str = Field(default="", max_length=200)
+
+
+class ReachabilityControl(BaseModel):
+    """A known-reachable endpoint a port or service exposure check scans with its target (#4305).
+
+    The control answers: an all closed or filtered target is a conclusive not exposed. It does not:
+    the scanner's egress is broken, the result proves nothing (``services/ctem_reachability_control.py``).
+    """
+
+    model_config = _Strict
+
+    #: The host name or address, e.g. the organization's public web host.
+    host: str = Field(min_length=1, max_length=200)
+    #: The ports it answers on.
+    ports: list[Annotated[int, Field(ge=1, le=65535)]] = Field(
+        default_factory=lambda: [443], min_length=1, max_length=10
+    )
+    #: What it is, shown in the case note.
+    label: str = Field(default="", max_length=200)
 
 
 class AssetIdentity(BaseModel):
@@ -1160,6 +1219,9 @@ class OrganizationProfile(BaseModel):
     case_attention: CaseAttentionWeights = Field(default_factory=CaseAttentionWeights)
     #: The OpenAEV asset group each platform's validation sample launches on (#3023), one per platform.
     validation_sample_groups: list[ValidationSampleGroup] = Field(default_factory=list, max_length=4)
+    #: The known-reachable endpoints a port exposure check scans with its target (#4305); empty: none declared,
+    #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
+    validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.
@@ -1434,6 +1496,8 @@ POLICY_SETTABLE_PATHS: tuple[str, ...] = (
     "prioritization_policy.pir_min_score_threat",
     "prioritization_policy.relevance_min_score_threat",
     "prioritization_policy.identity_criticality",
+    "prioritization_policy.vulnerability_severity_min",
+    "prioritization_policy.dev_dependency",
 )
 
 #: The settable paths beyond the contract fields whose provenance a save keeps too (#1773): what an
@@ -1568,22 +1632,46 @@ async def agent_list_counts(db: AsyncSession, organization_id: uuid.UUID | None)
     return counts or None
 
 
-async def hydrated_profile(db: AsyncSession, row: OrganizationContextVersion | None) -> OrganizationProfile:
+async def hydrated_profile(
+    db: AsyncSession, row: OrganizationContextVersion | None, *, whole: bool = False
+) -> OrganizationProfile:
     """The profile of *row* with ``assets_exposure`` and ``asset_groups`` read from the asset records (#1543).
 
     The records are the source of truth once imported: a row API, agent or
     import write lands there and never in a profile version. Before the import
     the stored lists are the truth and are answered as they are. The lists are
-    capped at 5,000 assets (``profile_lists``), the bound the readers had.
+    capped at 5,000 assets (``profile_lists``), the bound the readers had, unless
+    *whole* asks for every record (an outbound sync pushes any estate size, #3923).
     """
     from app.services import organization_asset_records as records
     from app.services.organization_pirs import overlay_profile
 
-    profile = parse_profile(row.profile if row else {})
-    if row is None or row.organization_id is None or not await records.is_imported(db, row.organization_id):
+    if row is None:
+        return parse_profile({})
+    if row.organization_id is None or not await records.is_imported(db, row.organization_id):
         # The PIR fields come from the Intelligence policy once PIRs are stored (#2435).
-        return await overlay_profile(db, profile) if row is not None else profile
-    asset_rows, group_rows, _truncated = await records.profile_lists(db, row.organization_id, cap=PROFILE_ASSET_CAP)
+        bare: OrganizationProfile = await overlay_profile(db, parse_profile(row.profile))
+        return bare
+    # Built once per saved version, list cap and state of the records on this worker (#4191 S3):
+    # a background pass or a chat turn no longer validates every asset record on each read.
+    # The pir_names backfill writes a version row in place (cached_profile): its value is in the key.
+    fingerprint = await _records_fingerprint(db, row.organization_id)
+    key: tuple[Any, ...] | None = None
+    if (
+        fingerprint is not None
+        and getattr(row, "id", None) is not None
+        and isinstance(getattr(row, "version", None), int)
+    ):
+        pir_names = repr(sorted(((row.profile or {}).get("pir_names") or {}).items()))
+        key = (str(row.id), row.version, whole, pir_names, fingerprint)
+    held = _HYDRATED.get(key) if key is not None else None
+    if held is not None:
+        shared: OrganizationProfile = await overlay_profile(db, held.model_copy())
+        return shared
+    profile = parse_profile(row.profile)
+    asset_rows, group_rows, _truncated = await records.profile_lists(
+        db, row.organization_id, cap=None if whole else PROFILE_ASSET_CAP
+    )
     assets: list[AssetEntry] = []
     for value in asset_rows:
         try:
@@ -1596,7 +1684,43 @@ async def hydrated_profile(db: AsyncSession, row: OrganizationContextVersion | N
             groups.append(AssetGroupEntry.model_validate(value))
         except ValueError:
             continue
-    return await overlay_profile(db, profile.model_copy(update={"assets_exposure": assets, "asset_groups": groups}))
+    built = profile.model_copy(update={"assets_exposure": assets, "asset_groups": groups})
+    if key is not None:
+        _HYDRATED[key] = built
+        while len(_HYDRATED) > _HYDRATED_MAX:
+            _HYDRATED.pop(next(iter(_HYDRATED)))
+    hydrated: OrganizationProfile = await overlay_profile(db, built.model_copy())
+    return hydrated
+
+
+#: Hydrated profiles before the PIR overlay, by (version id, version, whole, records fingerprint), newest last (#4191 S3).
+_HYDRATED: dict[tuple[Any, ...], OrganizationProfile] = {}
+_HYDRATED_MAX = 4
+
+
+async def _records_fingerprint(db: AsyncSession, organization_id: uuid.UUID) -> tuple[Any, ...] | None:
+    """What changes whenever an asset record or group of *organization_id* is written, removed or added.
+
+    Count, sum of ``row_version`` (raised by every row write) and newest ``updated_at`` of the
+    records and of the groups: one aggregate read each, never the rows. ``None`` when it cannot
+    be read (a test double session): the profile is then built every time, as before.
+    """
+    from app.models.organization_asset_record import OrganizationAssetGroup, OrganizationAssetRecord
+
+    try:
+        out: list[Any] = []
+        for model in (OrganizationAssetRecord, OrganizationAssetGroup):
+            found = (
+                await db.execute(
+                    select(func.count(model.id), func.sum(model.row_version), func.max(model.updated_at)).where(
+                        model.organization_id == organization_id
+                    )
+                )
+            ).one()
+            out.extend(str(value) for value in found)
+        return tuple(out)
+    except Exception:  # never a reason to fail a read: no cache for this one
+        return None
 
 
 async def current_profile(

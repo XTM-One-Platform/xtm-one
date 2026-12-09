@@ -25,6 +25,7 @@ const FLAGS: NavFlags = {
   deepInvestigation: true,
   health: true,
   videoStudio: true,
+  filigranExperience: true,
   dashboardStudio: true,
   evaluation: true,
   intents: true,
@@ -238,6 +239,25 @@ test("Dashboards is listed, in the nav and the palette, only while the Dashboard
   assert.ok(!routes({ ...FLAGS, dashboardStudio: false }).includes("/dashboards"));
 });
 
+test("Filigran Experience is an Administration row, listed only while FILIGRAN_EXPERIENCE is on, for administrators only (#3594)", () => {
+  const sidebar = (flags: NavFlags, isAdmin: boolean) =>
+    resolveNav(flags, isAdmin).find((section) => section.id === "admin")?.entries.map((entry) => (entry.kind === "leaf" ? entry.to : entry.id)) ?? [];
+  const palette = (flags: NavFlags, isAdmin: boolean) => navDestinations(resolveNav(flags, isAdmin)).map((dest) => dest.to);
+  const off: NavFlags = { ...FLAGS, filigranExperience: false };
+  // Off: neither in the sidebar nor in the palette.
+  assert.ok(!sidebar(off, true).includes("/filigran-experience"));
+  assert.ok(!palette(off, true).includes("/filigran-experience"));
+  // On: under Administration, next to Audit logs and Settings, and found by the palette.
+  const entries = sidebar(FLAGS, true);
+  assert.ok(entries.includes("/filigran-experience"));
+  assert.ok(entries.indexOf("/filigran-experience") > entries.indexOf("/logs"));
+  assert.ok(palette(FLAGS, true).includes("/filigran-experience"));
+  // Administrators only: neither a member nor a group manager sees it.
+  assert.ok(!sidebar(FLAGS, false).includes("/filigran-experience"));
+  assert.ok(!palette(FLAGS, false).includes("/filigran-experience"));
+  assert.ok(!navDestinations(resolveNav(FLAGS, false, true)).some((dest) => dest.to === "/filigran-experience"));
+});
+
 const OBSERVABILITY = ["/observability", "/observability/outcomes", "/observability/traces", "/observability/sessions"];
 
 const adminLeaf = (isAdmin: boolean, isGroupManager: boolean, to: string) =>
@@ -324,9 +344,9 @@ test("Users and groups is one family row for administrators only (#9301 N3b)", (
   const row = adminLeaf(true, false, "/users-and-groups");
   assert.ok(row && row.kind === "leaf");
   assert.equal(row.label, "Users and groups");
-  assert.deepEqual(row.family?.map((member) => [member.to, member.label]), [["/users-and-groups", "Users"], ["/users-and-groups/groups", "Groups"]]);
+  assert.deepEqual(row.family?.map((member) => [member.to, member.label]), [["/users-and-groups", "Users"], ["/users-and-groups/groups", "Groups"], ["/users-and-groups/roles", "Roles"]]);
   const sections = resolveNav(FLAGS, true);
-  for (const path of ["/users-and-groups", "/users-and-groups/users/u-1", "/users-and-groups/groups", "/users-and-groups/groups/g-1", "/users-and-groups/groups/new"]) {
+  for (const path of ["/users-and-groups", "/users-and-groups/users/u-1", "/users-and-groups/groups", "/users-and-groups/groups/g-1", "/users-and-groups/groups/new", "/users-and-groups/roles"]) {
     assert.equal(activeNavPath(sections, path), "/users-and-groups", path);
   }
   assert.equal(adminLeaf(false, true, "/users-and-groups"), undefined, "a group manager gets no Users and groups row");

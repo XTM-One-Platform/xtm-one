@@ -1381,6 +1381,10 @@ class RecordingScene(_SceneBase):
     #: Milliseconds of the recording kept after its last step ends: unset, all the recorder held there
     #: (``TakeScript.end_hold_ms``); a dynamic video (``VideoSpec.pace``) keeps 300.
     end_hold_ms: int | None = Field(None, ge=0, le=10000)
+    #: Seconds at the end of what the scene keeps of its take played in real time: never cut nor compressed by
+    #: ``idle``, nor sped up by ``speed``, so a state that appears late and animates is seen whole. Set, the scene
+    #: keeps its take to ``trim_end`` (``end_hold_ms`` is not applied). Unset: none.
+    keep_tail_seconds: float | None = Field(None, gt=0.0, le=10.0)
     #: How that time plays: ``zoom`` gives back the compressed pauses, then drifts in; ``hold``
     #: keeps the pauses as asked and freezes the frame. A recording does not loop: its cursor and address bar
     #: would jump back with it.
@@ -2839,6 +2843,8 @@ class TemplateCard(_Strict):
     kicker: str | None = Field(None, max_length=80)
     #: Where the opening card sets its title, in place of the template's; the closing card is always centred.
     align: Literal["center", "left"] | None = None
+    #: ``false``: the template does not add this card at all (a cold open for ``intro``); unset or ``true``: it does.
+    enabled: bool | None = None
 
     @model_serializer(mode="wrap")
     def _keep_no_kicker(self, handler: Any) -> Any:
@@ -2854,6 +2860,14 @@ class TemplateScenes(_Strict):
 
     intro: TemplateCard | None = None
     outro: TemplateCard | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_switch(cls, data: Any) -> Any:
+        # ``intro: false`` is the short form of ``intro: {enabled: false}`` (``true``: the card as the template adds it).
+        if not isinstance(data, dict):
+            return data
+        return {key: {"enabled": value} if isinstance(value, bool) else value for key, value in data.items()}
 
     @model_validator(mode="after")
     def _outro_centred(self) -> TemplateScenes:

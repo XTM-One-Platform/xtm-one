@@ -28,6 +28,7 @@ Gemini ``response_schema``) bypass steps 2–3 but still run validation.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import math
@@ -82,6 +83,12 @@ def strip_platform_keywords(node: Any, _depth: int = 0) -> Any:
 # ---------------------------------------------------------------------------
 
 
+#: How an answer treats an optional field it cannot determine (#3541): the
+#: validator rejects a null the field's schema does not admit, so the prompt
+#: and the corrective re-prompt both say to omit the key.
+OMIT_OPTIONAL_RULE = "Omit optional fields you cannot determine (use null only where the schema allows it)."
+
+
 def build_schema_prompt(schema: dict, name: str = "") -> str:
     """Convert a JSON Schema dict into human-readable output instructions.
 
@@ -102,7 +109,7 @@ def build_schema_prompt(schema: dict, name: str = "") -> str:
         "Rules:",
         "- Output ONLY the JSON object — no markdown fences, no explanation, no extra text.",
         "- Every required field must be present with the correct type.",
-        "- Use null for optional fields you cannot determine.",
+        f"- {OMIT_OPTIONAL_RULE}",
         "- Do NOT add fields that are not in the schema.",
     ]
 
@@ -423,6 +430,10 @@ def _coerce_value(value: Any, prop_schema: dict) -> Any:
     if value is None:
         return value
     target = prop_schema.get("type")
+    if isinstance(target, list):
+        # A nullable type such as ["number", "null"] (#3763) coerces as its one non-null type.
+        concrete = [t for t in target if t != "null"]
+        target = concrete[0] if len(concrete) == 1 else None
     if target is None:
         return value
 
@@ -481,21 +492,54 @@ def _coerce_value(value: Any, prop_schema: dict) -> Any:
     return value
 
 
+def _admits_null(prop_schema: Any) -> bool:
+    """Whether *prop_schema* accepts a JSON ``null`` (#3541).
+
+    A schema with no type constraint accepts anything; a ``type`` naming
+    ``"null"``, a null ``enum`` or ``const`` value, or an ``anyOf`` / ``oneOf``
+    branch that admits null accepts it too.
+    """
+    if not isinstance(prop_schema, dict):
+        return True
+    if prop_schema.get("nullable") is True:
+        return True
+    if "const" in prop_schema and prop_schema["const"] is None:
+        return True
+    enum = prop_schema.get("enum")
+    if isinstance(enum, list) and None in enum:
+        return True
+    branches = [b for key in ("anyOf", "oneOf") for b in (prop_schema.get(key) or [])]
+    if branches:
+        return any(_admits_null(branch) for branch in branches)
+    declared = prop_schema.get("type")
+    if declared is None:
+        return not isinstance(enum, list) and "const" not in prop_schema
+    if isinstance(declared, list):
+        return "null" in declared
+    return bool(declared == "null")
+
+
 def coerce_types(data: dict, schema: dict) -> dict:
     """Recursively coerce values in *data* to match *schema* types.
 
     Handles: ``"123"`` → ``123``, ``"true"`` → ``true``, nested objects,
     and strips fields not declared in the schema when
-    ``additionalProperties`` is ``false``.
+    ``additionalProperties`` is ``false``. An optional key answered ``null``
+    whose schema does not admit null is dropped: an optional field with no
+    value validates as absent (#3541). A required key keeps its ``null``, so
+    validation still reports it.
     """
     if not isinstance(data, dict):
         return data
 
     props = schema.get("properties", {})
     additional = schema.get("additionalProperties", True)
+    required = set(schema.get("required") or [])
     result = {}
     for key, value in data.items():
         if key in props:
+            if value is None and key not in required and not _admits_null(props[key]):
+                continue
             result[key] = _coerce_value(value, props[key])
         elif additional is not False:
             # Keep unknown keys only when additionalProperties allows them
@@ -857,6 +901,57 @@ def lossy_repair_error(raw_output: str, delivered: str) -> str | None:
     )
 
 
+def _undeclared_key(value: Any, schema: Any, depth: int = 0) -> str | None:
+    """The path of the first key of *value* an object of *schema* with
+    ``additionalProperties: false`` does not declare, following ``properties``
+    and ``items`` only; ``None`` when there is none."""
+    if depth > 32 or not isinstance(schema, dict):
+        return None
+    if isinstance(value, dict):
+        props = schema.get("properties")
+        props = props if isinstance(props, dict) else {}
+        for key, child in value.items():
+            if key not in props:
+                if schema.get("additionalProperties") is False:
+                    return str(key)
+                continue
+            found = _undeclared_key(child, props[key], depth + 1)
+            if found is not None:
+                return f"{key}.{found}"
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            found = _undeclared_key(child, schema.get("items"), depth + 1)
+            if found is not None:
+                return f"{index}.{found}"
+    return None
+
+
+def repaired_undeclared_key_error(raw_output: str, schema: dict[str, Any]) -> str | None:
+    """The error of an answer whose repair produced a key its schema refuses (#3811).
+
+    ``None`` when the answer parses as written: a key the model wrote is its
+    own, and coercion drops it. When only a repair makes it parse, a key the
+    schema closes out (``additionalProperties: false``) is text the repair cut
+    off a string at an unescaped quote (``"detail": "... "SLA": "n- ..."``):
+    the string it belongs to is cut short, and coercion would drop the rest
+    with no trace.
+    """
+    source = _outer_fence_body(raw_output.strip()) or _outermost_block(raw_output) or raw_output
+    if _parses_as_payload(source.strip()):
+        return None
+    try:
+        repaired = json.loads(repair_json_text(extract_json_text(raw_output)))
+    except (ValueError, TypeError, RecursionError):
+        return None
+    path = _undeclared_key(repaired, schema)
+    if path is None:
+        return None
+    return (
+        f"{path[:80]}: the JSON answer only parsed after a repair that made a key the schema does not "
+        "declare out of a string cut at an unescaped quote; the answer is delivered as written"
+    )
+
+
 #: How many schema errors a corrective re-prompt and a caller's result name.
 SCHEMA_ERRORS_SHOWN = 10
 
@@ -901,6 +996,8 @@ def deliver_json_answer_checked(
     if repaired is None:
         return JsonDelivery(content, errors, SCHEMA_VIOLATION_STOP_REASON if errors else None)
     lossy = lossy_repair_error(content, repaired)
+    if lossy is None and output_schema:
+        lossy = repaired_undeclared_key_error(content, output_schema)
     if lossy is not None:
         logger.warning("JSON answer of %s only parsed after a lossy repair: delivered as written", log_context)
         return JsonDelivery(content, [lossy, *errors], OUTPUT_INVALID_STOP_REASON)
@@ -980,6 +1077,59 @@ async def deliver_json_answer_with_contract(
     return SchemaContractDelivery(best.content, best.schema_errors, reprompted=True, stop_reason=best.stop_reason)
 
 
+@dataclass(frozen=True)
+class RunJsonOutcome:
+    """What an assignment run with an output schema keeps of its JSON answer (#3811).
+
+    ``payload`` is the JSON text the run publishes, ``None`` when nothing it may
+    publish parses (no payload, or one only a lossy repair produced): the run then
+    keeps the answer as the model wrote it. ``stop_reason`` and ``error`` mark the
+    run partial when the answer is still off its schema after the re-prompt.
+    """
+
+    payload: str | None
+    stop_reason: str | None = None
+    error: str | None = None
+    reprompted: bool = False
+
+
+async def deliver_run_json_answer(
+    content: str,
+    output_schema: dict[str, Any],
+    *,
+    log_context: str,
+    reprompt: SchemaReprompt | None,
+) -> RunJsonOutcome:
+    """The JSON answer of an assignment run, held to its output schema (#3811).
+
+    The same contract as a chat turn (``deliver_json_answer_with_contract``): a
+    payload off its schema, or one a repair rebuilt (#3376), gets one corrective
+    re-prompt; an answer still off it is published with stop reason
+    SCHEMA_VIOLATION_STOP_REASON and its errors, and a payload only a lossy
+    repair produced is never published (OUTPUT_INVALID_STOP_REASON).
+
+    A caller holding an answer the per-run budget cut short must not call this.
+    """
+    delivery = await deliver_json_answer_with_contract(
+        content, "json", output_schema, log_context=log_context, reprompt=reprompt
+    )
+    payload: str | None = None
+    if delivery.stop_reason != OUTPUT_INVALID_STOP_REASON:
+        try:
+            json.loads(delivery.content)
+            payload = delivery.content
+        except (ValueError, TypeError, RecursionError):
+            payload = None
+    if not delivery.schema_errors:
+        return RunJsonOutcome(payload, reprompted=delivery.reprompted)
+    return RunJsonOutcome(
+        payload,
+        stop_reason=delivery.stop_reason or SCHEMA_VIOLATION_STOP_REASON,
+        error=schema_errors_block(delivery.schema_errors),
+        reprompted=delivery.reprompted,
+    )
+
+
 def schema_violation_note(errors: list[str], stop_reason: str | None = None) -> str:
     """The line a caller reads with an answer still off its output schema, or
     whose JSON a repair would have cut (OUTPUT_INVALID_STOP_REASON)."""
@@ -996,15 +1146,28 @@ def schema_violation_note(errors: list[str], stop_reason: str | None = None) -> 
 
 def schema_corrective_message(errors: list[str]) -> str:
     """The one corrective re-prompt of an answer off its output schema."""
+    return (
+        "Your answer does not match the required output schema:\n"
+        f"{_shown_errors(errors)}\n"
+        "Answer again with the full JSON object only, every required key present "
+        "and every array at its required size, using what you already found. "
+        f"{OMIT_OPTIONAL_RULE}"
+    )
+
+
+def schema_errors_block(errors: list[str]) -> str:
+    """The schema errors of a partial delegated answer, for its run record (#3541)."""
+    if not errors:
+        return ""
+    return f"Off the output schema (partial answer):\n{_shown_errors(errors)}"
+
+
+def _shown_errors(errors: list[str]) -> str:
+    """The first SCHEMA_ERRORS_SHOWN errors as a list, the rest counted."""
     shown = "\n".join(f"- {error}" for error in errors[:SCHEMA_ERRORS_SHOWN])
     more = len(errors) - SCHEMA_ERRORS_SHOWN
     tail = f"\n- ... and {more} more" if more > 0 else ""
-    return (
-        "Your answer does not match the required output schema:\n"
-        f"{shown}{tail}\n"
-        "Answer again with the full JSON object only, every required key present "
-        "and every array at its required size, using what you already found."
-    )
+    return f"{shown}{tail}"
 
 
 async def emit_repaired_json_in_thread(
@@ -1327,3 +1490,21 @@ def build_native_structured_output(
     if provider == "bedrock":
         return build_bedrock_structured_output(schema)
     return None
+
+
+def build_native_json_mode(llm: object) -> dict | None:
+    """The provider-native request for a JSON answer of any shape, if the provider has one.
+
+    The schema-less counterpart of :func:`build_native_structured_output`: the
+    provider's own JSON mode (``BaseLLMProvider.native_json_mode``), passed as
+    the ``structured_output`` kwarg. ``None`` when the provider has none, or
+    does not take ``structured_output`` on a streamed call
+    (``supports_streaming_structured_output``): the answer is then the model's
+    unconstrained text. A failover wrapper is read through its primary, the
+    provider the request goes to first; its fallbacks never receive the kwarg.
+    """
+    target = unwrap_failover_llm(llm)
+    if not getattr(llm, "supports_streaming_structured_output", False):
+        return None
+    mode = getattr(target, "native_json_mode", None)
+    return copy.deepcopy(mode) if isinstance(mode, dict) else None

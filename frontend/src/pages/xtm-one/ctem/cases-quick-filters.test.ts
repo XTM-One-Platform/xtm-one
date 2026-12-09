@@ -9,6 +9,7 @@ import { readTableState, writeTableState } from "@/lib/data-table-state";
 import {
   CASE_QUICK_FILTER_LABEL,
   CASE_TOGGLES_PARAM,
+  CASES_DEFAULT_SORT,
   CASES_TABLE_URL_KEY,
   applyCaseQuickFilters,
   caseQuickFilterCount,
@@ -85,6 +86,18 @@ describe("cases quick filters (#1503)", () => {
     expect(caseWaitFacet({ state: "remediating", stalled_since: null, waiting_on: null })).toEqual([]);
   });
 
+  it("reads an open case with an armed loop reminder as waiting on time, never on nobody (#4309)", () => {
+    const at = new Date(NOW - DAY).toISOString();
+    const check = { kind: "time" as const, due_at: new Date(NOW + DAY).toISOString(), action: "read the scan", after_sla: false };
+    expect(caseWaitFacet({ state: "analyzing", stalled_since: null, waiting_on: null, next_check: check })).toEqual(["time"]);
+    expect(caseWaitFacet({ state: "analyzing", stalled_since: at, waiting_on: null, next_check: check })).toEqual(["time"]);
+    expect(
+      caseWaitFacet({ state: "waiting_decision", stalled_since: null, waiting_on: { gate: "g", by: null, since: at }, next_check: check }),
+    ).toEqual(["person", "time"]);
+    expect(caseWaitFacet({ state: "resolved", stalled_since: null, waiting_on: null, next_check: check })).toEqual([]);
+    expect(caseWaitFacet({ state: "analyzing", stalled_since: null, waiting_on: null, next_check: null })).toEqual([]);
+  });
+
   it("counts on each chip what one click on it shows", () => {
     expect(caseQuickFilterCount("waiting_decision", CASES, "open", [], NOW, "me")).toBe(1);
     expect(caseQuickFilterCount("closed", CASES, "open", ["critical_high"], NOW, "me")).toBe(1);
@@ -133,6 +146,41 @@ describe("cases quick filters (#1503)", () => {
     expect(writeCaseToggles(["overdue", "mine"])).toBe("mine,overdue");
     expect(readCaseToggles("overdue,nope,mine")).toEqual(["mine", "overdue"]);
     expect(readCaseToggles(null)).toEqual([]);
+  });
+});
+
+describe("the list's default sort (#4192)", () => {
+  const DEFAULTS = { sort: CASES_DEFAULT_SORT, pageSize: 25 };
+
+  it("is Last change, newest first, with no sort in the URL", () => {
+    expect(CASES_DEFAULT_SORT).toEqual({ key: "last_change", direction: "desc" });
+    expect(readTableState(new URLSearchParams("state=open"), CASES_TABLE_URL_KEY, DEFAULTS).sort).toEqual({
+      key: "last_change",
+      direction: "desc",
+    });
+  });
+
+  it("writes no c_sort for the default, so a saved view never pins it", () => {
+    const written = writeTableState(
+      new URLSearchParams(),
+      CASES_TABLE_URL_KEY,
+      { search: "", sort: { key: "last_change", direction: "desc" }, page: 0, pageSize: 25, filters: {} },
+      DEFAULTS,
+    );
+    expect(written.get(`${CASES_TABLE_URL_KEY}sort`)).toBeNull();
+  });
+
+  it("keeps a sort the user picked: Priority critical first, Last change ascending", () => {
+    const priority = writeTableState(
+      new URLSearchParams(),
+      CASES_TABLE_URL_KEY,
+      { search: "", sort: { key: "priority", direction: "desc" }, page: 0, pageSize: 25, filters: {} },
+      DEFAULTS,
+    );
+    expect(priority.get(`${CASES_TABLE_URL_KEY}sort`)).toBe("priority:desc");
+    expect(readTableState(priority, CASES_TABLE_URL_KEY, DEFAULTS).sort).toEqual({ key: "priority", direction: "desc" });
+    const ascending = readTableState(new URLSearchParams(`${CASES_TABLE_URL_KEY}sort=last_change:asc`), CASES_TABLE_URL_KEY, DEFAULTS);
+    expect(ascending.sort).toEqual({ key: "last_change", direction: "asc" });
   });
 });
 

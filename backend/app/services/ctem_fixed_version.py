@@ -129,6 +129,53 @@ def smallest_fix_above(versions: Iterable[str | None], installed: str | None) ->
     return min(known, key=lambda v: parse_version(v) or ())
 
 
+_RANGE_TERM = re.compile(r"(>=|<=|==|!=|>|<|=)?\s*(v?\d[^\s,|]*)")
+_RANGE_OPS = {
+    ">=": lambda c: c >= 0,
+    "<=": lambda c: c <= 0,
+    ">": lambda c: c > 0,
+    "<": lambda c: c < 0,
+    "=": lambda c: c == 0,
+    "==": lambda c: c == 0,
+    "!=": lambda c: c != 0,
+}
+
+
+def parse_range(text: str | None) -> list[list[tuple[str, str]]] | None:
+    """An advisory's vulnerable range as alternatives of ``(operator, version)`` terms, ``None`` when unreadable (#4360).
+
+    Reads the forms Dependabot, the GitHub advisory database and GitLab write: terms joined by a
+    comma or a space (``>= 10.0.0, < 10.2.7``, ``>=1.0 <1.2``), alternatives joined by ``||``. A
+    bare version is an exact match. Any other form (a Maven ``[1.0,1.2)`` interval) is ``None``,
+    so the caller keeps its comparison with the fixed version instead of guessing.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    out: list[list[tuple[str, str]]] = []
+    for part in raw.split("||"):
+        terms: list[tuple[str, str]] = []
+        for op, version in _RANGE_TERM.findall(part):
+            if parse_version(version) is None:
+                return None
+            terms.append((op or "=", version))
+        if not terms or _RANGE_TERM.sub("", part).replace(",", "").strip():
+            return None
+        out.append(terms)
+    return out
+
+
+def in_range(version: str | None, text: str | None) -> bool | None:
+    """Whether *version* falls in the vulnerable range *text*; ``None`` when either cannot be read (pure, #4360)."""
+    alternatives = parse_range(text)
+    if alternatives is None or parse_version(version) is None:
+        return None
+    for terms in alternatives:
+        if all(_RANGE_OPS[op](compare_versions(version or "", bound) or 0) for op, bound in terms):
+            return True
+    return False
+
+
 def version_from_course_of_action(name: str | None) -> str | None:
     """The version a course of action names when it is a plain upgrade, else ``None``."""
     match = _UPGRADE_COA.match(name or "")
@@ -144,6 +191,70 @@ def smallest_fixing_every(versions: Iterable[str]) -> str | None:
     if not known:
         return None
     return max(known, key=lambda v: parse_version(v) or ())
+
+
+def _line_head(key: tuple[Any, ...]) -> tuple[int, int, int | None]:
+    """``(epoch, major, minor)`` of a parsed version key; minor ``None`` when its second part is a word."""
+    epoch, parts = key
+    minor = parts[1][1] if parts[1][0] == 1 else None
+    return (epoch, parts[0][1], minor)
+
+
+def release_lines(versions: Iterable[str]) -> dict[str, tuple[Any, ...]]:
+    """The release line of each fixed version of one product (pure, #3954).
+
+    A line is the major version (``22.23.4`` is on line 22); when two fixes share a major
+    and differ in their minor (OpenSSL ``3.0.15`` and ``3.1.7``), the line of every fix of
+    that major is major.minor. A version that does not parse is a line of its own.
+    """
+    heads: dict[str, tuple[int, int, int | None]] = {}
+    for version in versions:
+        key = parse_version(version)
+        if key is not None:
+            heads[version] = _line_head(key)
+    minors: dict[tuple[int, int], set[int | None]] = {}
+    for epoch, major, minor in heads.values():
+        minors.setdefault((epoch, major), set()).add(minor)
+    out: dict[str, tuple[Any, ...]] = {}
+    for version in versions:
+        head = heads.get(version)
+        if head is None:
+            out[version] = ("text", version.strip().lower())
+        elif len(minors[head[:2]]) > 1:
+            out[version] = head
+        else:
+            out[version] = head[:2]
+    return out
+
+
+def fix_for_line(version: str | None, fixes: Iterable[str]) -> str | None:
+    """The fix of *fixes* (several release lines of one product) that applies to *version* (pure, #3954).
+
+    The fix of the version's own release line. ``None`` when *version* does not parse or sits on
+    a line no fix names: an unknown applicability is never read as fixed nor as not affected, it
+    stays to validate (rule (b) of the CTEM loop). A single fix applies to every version.
+    """
+    known = [f.strip() for f in fixes if f and parse_version(f) is not None]
+    key = parse_version(version)
+    if key is None or not known:
+        return None
+    if len(known) == 1:
+        return known[0]
+    head = _line_head(key)
+    lines = release_lines(known)
+    own = [f for f in known if lines[f] == head[: len(lines[f])]]
+    return max(own, key=lambda f: parse_version(f) or ()) if own else None
+
+
+def fixes_of_product(value: Any) -> list[str]:
+    """The fixed versions one product's entry of a case's ``fixed_versions`` holds (pure, #3954).
+
+    A string is one fix (every case stored before #3954); a list holds one fix per release line.
+    Blank and non-text values are dropped.
+    """
+    values = value if isinstance(value, (list, tuple)) else [value]
+    out = [str(v).strip()[:100] for v in values if isinstance(v, (str, int, float)) and str(v).strip()]
+    return list(dict.fromkeys(out))
 
 
 def _platforms_named(text: str, *, cpe_field: bool = False) -> set[str]:

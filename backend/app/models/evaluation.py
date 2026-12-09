@@ -311,14 +311,14 @@ class EvaluationExternalSubject(Base):
     A ``bare_model`` is the way people work without an agent: the entry's
     prompt and files handed to a model, with no persona, tool, knowledge base
     or memory. It runs once per model of the evaluation, so an agent on a model
-    reads beside that model bare. Its ``system_prompt`` and ``temperature`` are
-    fixed at creation: they shape every answer, and a run records no snapshot
+    reads beside that model bare. Its ``system_prompt``, ``temperature`` and
+    ``output_format`` are fixed at creation: they shape every answer, and a run records no snapshot
     of them, so a different setup is a new subject.
 
     An ``imported_answers`` subject is never run: each import of answers
     collected elsewhere (a vendor's chat application, used as people use it)
-    becomes one run, scored like any other. It has no system prompt or
-    temperature.
+    becomes one run, scored like any other. It has no system prompt,
+    temperature or output format.
     """
 
     __tablename__ = "evaluation_external_subjects"
@@ -339,6 +339,10 @@ class EvaluationExternalSubject(Base):
     system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     # NULL: the vendors' default, 1.0.
     temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # NULL: text, the model's answer as written. ``json``
+    # (``BARE_MODEL_OUTPUT_FORMAT_JSON``): JSON asked of the provider and the
+    # answer delivered as an agent declared as a JSON producer delivers it.
+    output_format: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
@@ -614,6 +618,16 @@ class EvaluationRun(_Subject, Base):
     # comparisons' (scratch schemas built from a table list stay valid), and
     # both go with their evaluation (CASCADE).
     placebo_comparison_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    # The launch that created this run: every run one launch creates
+    # (a Run, a schedule, a placebo comparison, a bulk re-run, an import...)
+    # shares it, written once at creation; a rescore, a resume or a takeover
+    # never changes it, unlike ``owner_execution_id``. Runs are listed by
+    # launch on it. NULL on a run stored before the column, grouped by the
+    # minute it was created and its trigger instead. No foreign key: a launch
+    # is no row of its own.
+    launch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
 

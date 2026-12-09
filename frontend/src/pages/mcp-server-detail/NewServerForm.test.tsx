@@ -10,6 +10,8 @@ import { renderWithProviders } from "@/testing/providers";
 import { NewServerForm } from "./NewServerForm";
 import { MCP_PRESETS, presetNeedsDockerCli } from "./presets";
 
+const createMutate = vi.hoisted(() => vi.fn());
+
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: false }) }));
 vi.mock("@/hooks/useAiDisabled", () => ({ useAiActionDisabled: () => false }));
 vi.mock("@/components/ui/ai-disabled", () => ({
@@ -19,7 +21,7 @@ vi.mock("@/hooks/useCredentialSharingConfirm", () => ({
   useCredentialSharingConfirm: () => [null, async () => true],
 }));
 vi.mock("@/hooks/api/useMCPServerApi", () => ({
-  useCreateMCPServer: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateMCPServer: () => ({ mutate: createMutate, isPending: false }),
   useDiscoverMCPOAuth: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("@/components/ui/relay-route-field", () => ({ RelayRouteField: () => null }));
@@ -83,5 +85,27 @@ describe("NewServerForm preset notes", () => {
     expect(
       screen.getByText("Create a token at github.com/settings/tokens with repo, read:org, read:user scopes."),
     ).toBeTruthy();
+  });
+});
+
+describe("NewServerForm refused header", () => {
+  const REASON = 'Invalid HTTP header name "X...": it contains a space.';
+
+  it("says why under the header editor", async () => {
+    createMutate.mockImplementation((_payload, options) =>
+      options.onError(Object.assign(new Error(REASON), { detail: { code: "invalid_http_header", message: REASON } })),
+    );
+    renderWithProviders(
+      <MemoryRouter>
+        <NewServerForm />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText("Custom Server"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Server Name" }), { target: { value: "remote" } });
+    fireEvent.click(screen.getByText("Streamable HTTP"));
+    fireEvent.change(screen.getByLabelText("Header Name"), { target: { value: "X Key" } });
+    fireEvent.change(screen.getByLabelText("Header Value"), { target: { value: "v" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Create/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe(`This header cannot be sent. ${REASON}`);
   });
 });

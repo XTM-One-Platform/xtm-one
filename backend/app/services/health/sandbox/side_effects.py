@@ -17,9 +17,10 @@ One answer for an agent's tool call and for a flow's node, read from what the
 platform already declares:
 
 - a tool is read through the platform's one read/write classifier
-  (``services/tool_classification.py``), on its base name when the composite
-  registered it under a prefixed one; a name the classifier cannot read is a
-  write, and so is any name its source does not vouch for
+  (``services/tool_classification.py``): its ``read_only`` declaration, else
+  its base name when the composite registered it under a prefixed one; a name
+  the classifier cannot read is a write, and so is any tool its source does
+  not vouch for
   (:func:`vouched_source`): a custom tool's, a personal MCP server's or an
   imported API spec's name is whatever its author typed;
 - a flow node through the ``side_effect`` its catalog entry declares
@@ -79,16 +80,23 @@ async def company_mcp_server_ids() -> frozenset[str]:
         return frozenset(str(server_id) for (server_id,) in rows.all())
 
 
-def tool_call_effect(name: str, *, base_name: str | None = None, vouched: bool) -> CallEffect:
+def tool_call_effect(
+    name: str, *, base_name: str | None = None, vouched: bool, read_only: bool = False
+) -> CallEffect:
     """``read`` or ``write`` for a tool call, as the shared classifier reads it.
 
     *base_name* is the definition's ``base_name`` (the name the tool was built
     with, before a composite prefixed it); it decides when given, since a
-    prefix is a label, not a verb. A tool whose source is not *vouched*
-    (:func:`vouched_source`) is a write whatever its name.
+    prefix is a label, not a verb. *read_only* is the definition's own
+    declaration (``ToolDefinition.read_only``), a read whatever its verb, as
+    ``tool_classification.definition_tool_type`` reads it. A tool whose source
+    is not *vouched* (:func:`vouched_source`) is a write whatever its name or
+    its declaration.
     """
     if not vouched:
         return "write"
+    if read_only:
+        return "read"
     return "read" if infer_tool_type(base_name or name) == "read" else "write"
 
 

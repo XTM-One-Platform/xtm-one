@@ -58,7 +58,7 @@ When the XTM Hub no longer knows the registration (it was removed on the XTM Hub
 
 An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see [XTM Hub registration](../deployment/configuration.md#xtm-hub-registration)). With a trial licence, like OpenCTI, the registration cannot be removed from here: `Unregister` and `Forget locally` are not offered, and the XTM Hub URL is the default one, shown read-only.
 
-`Default Presentation Template` is the brand template applied to every deck an agent generates when the request names no template. Only company-managed presentation templates qualify — the default is applied for every user, so a private template would leave everyone else's decks unstyled. When none is chosen, the platform's seeded brand deck is used — the `XTM One Brand Deck` on an XTM One platform, the `Filigran Brand Deck` on Filigran Copilot; clearing the field returns to it, and so does a default template that has been removed. See [Templates](../usage/resources/templates.md).
+`Default Presentation Template` is the brand template applied to every deck an agent generates when the request names no template. Only company-managed presentation templates qualify — the default is applied for every user, so a private template would leave everyone else's decks unstyled. When none is chosen, the platform's seeded brand deck is used — the `XTM One Brand Deck` on an XTM One platform, the `Filigran Brand Deck` on Filigran XTM One; clearing the field returns to it, and so does a default template that has been removed. See [Templates](../usage/resources/templates.md).
 
 ### Brand asset source
 
@@ -104,7 +104,7 @@ A deployment can set these choices from its environment, the way it sets the def
 
 ### Fallback models
 
-`Image Generation`, `Video Generation`, `Speech Generation` and `Music Generation` each take a `Fallback Model` below the default, under `Configure`. It serves a generation once when the model it ran on (the default, or the one a video or the assistant named) fails after its retries: a provider error, a rate limit or quota, a model the provider no longer serves, the provider unavailable. `None`, the default, keeps today's behaviour: the generation fails with its error. The list holds the configured models of that capability, the default itself left out; a model of another capability, or not listed by its provider, is refused at save, and a fallback that stops being served is skipped at run time with a log line.
+`Image Generation`, `Video Generation`, `Speech Generation` and `Music Generation` each take a `Fallback Model` below the default, under `Configure`. It serves a generation once when the model it ran on (the default, or the one a video or the assistant named) fails after its retries: a provider error, a rate limit or quota, a model the provider no longer serves, the provider unavailable. On `Video Generation` and `Music Generation`, `None`, the default, keeps today's behaviour: the generation fails with its error. On `Image Generation` and `Speech Generation`, `None` uses the fallback an AI Gateway marks, if one does, and the summary names it; a speech fallback speaks with its model's default voice. Only the gateway's administrator can remove that mark; here, pick another fallback to use instead. The list holds the configured models of that capability, the default itself left out; a model of another capability, or not listed by its provider, is refused at save, and a fallback that stops being served is skipped at run time with a log line.
 
 - `Video Generation` edits the first model of the video fallbacks; a longer list set through the API is kept and shown below the picker.
 - `Speech Generation` also takes a `Fallback Voice`. A video's voice-over never mixes two voices: when the narration model fails, the whole narration is made again on the fallback, with the fallback voice, else the counterpart of the video's voice on the fallback's provider, else its first voice.
@@ -222,6 +222,8 @@ Claude models can decline a request their safety classifiers flag, for example o
 - **Claude Sonnet 5.5**: Claude Sonnet 5, then Claude Opus 4.8.
 - **Claude Sonnet 5, Claude Opus 5, Claude Opus 5.5 and Claude Fable 5.x**: Claude Opus 4.8.
 
+When the provider is the Filigran AI Gateway and its policy ranks its own models for cyber declines, a cyber decline goes to those models first, in the policy's order, then to the models above. Nothing needs to be set in XTM One: the policy decides.
+
 The provider's API key must give access to these models. The provider can bill a declined request, so each model that declines can add to its cost. A decline in another category (biology, for example) is never handed to another model. When every model declines, the agent says that the model declined the request.
 
 An answer blocked by a provider's content filter (OpenAI, Azure OpenAI, Mistral and others) is a decline too, and so is a refusal served through the Filigran AI Gateway. A request that Azure's prompt filter rejects is not: it fails as a provider error. Only a category the provider names can be handed to another model: a filter that names none fails the request. Text a streamed answer had already shown is not kept.
@@ -328,7 +330,7 @@ Two of these deserve a word, because they bound different things:
 
 `Built-in Tools` lists every built-in suite the General Assistant can run. Work items, shared state and trace inspection are keyed to an agent, so they are only offered on agents.
 
-A new General Assistant starts with file generation, report generation, presentation generation, template search, the Video Studio, web fetch and the platform builder, the suite named after the platform (`XTM One` or `Filigran Copilot`). The platform builder is what lets a person who has just signed in ask the assistant to create an agent, an assignment or a knowledge base. It acts as that person, with the same permissions as the rest of the platform: a user creates their own agents, and only an admin changes company-managed ones. Upgrading adds a tool a release makes a default (web fetch and the platform builder, the Video Studio, report generation) once to a General Assistant that existed before. If you remove it afterwards, it stays removed. A user who picked their own General Assistant tools in `My Profile` keeps that list. On XTM One, the General Assistant is linked to the `CTEM Assistant`, which carries these tools itself, the platform builder included. Once you save `Link to Agent`, whether with another agent or with no agent, your choice is kept across restarts, upgrades and turning AI back on. If the linked agent is deleted, the link is cleared and the next restart links the `CTEM Assistant` again.
+A new General Assistant starts with file generation, report generation, presentation generation, template search, the Video Studio, web fetch and the platform builder, the suite named after the platform (`XTM One` or `Filigran XTM One`). The platform builder is what lets a person who has just signed in ask the assistant to create an agent, an assignment or a knowledge base. It acts as that person, with the same permissions as the rest of the platform: a user creates their own agents, and only an admin changes company-managed ones. Upgrading adds a tool a release makes a default (web fetch and the platform builder, the Video Studio, report generation) once to a General Assistant that existed before. If you remove it afterwards, it stays removed. A user who picked their own General Assistant tools in `My Profile` keeps that list. On XTM One, the General Assistant is linked to the `CTEM Assistant`, which carries these tools itself, the platform builder included. Once you save `Link to Agent`, whether with another agent or with no agent, your choice is kept across restarts, upgrades and turning AI back on. If the linked agent is deleted, the link is cleared and the next restart links the `CTEM Assistant` again.
 
 `Link to Agent` makes an agent answer in the General Assistant's place, with its own model, persona, tools and configuration. Only an enabled company-managed agent that every user can chat with can be linked: not one restricted to the people granted access, and not one with chat disabled. Once linked:
 
@@ -700,6 +702,9 @@ Each change asks for confirmation and is recorded in the audit log. Each agent's
 - SAML 2.0
 - SAML group mapping
 - allowed email domains
+- login history (Enterprise Edition): how many of their own sign-ins people see on their profile, 5 by default, up to 50, 0 hiding the history
+
+OpenID Connect and SAML 2.0 are Enterprise Edition (see [SSO without a license](../deployment/authentication.md#sso-without-a-license)).
 
 See [Authentication](../deployment/authentication.md) for every setting.
 
@@ -759,7 +764,7 @@ The observability setup, edited with `Configure`:
 - `Enable local trace storage`: whether LLM traces are stored at all. Traces are kept in PostgreSQL, or in ClickHouse when the deployment configures one (see [Configuration](../deployment/configuration.md#observability)); the card says which, and whether the store answers.
 - `Store full payloads`: whether a trace keeps what was said (prompts, answers, tool arguments and tool results) or only its timings, token counts, cost, model, tool names and status
 - `Trace retention (days)`: how long stored traces are kept
-- `Audit log retention (days)`: how long audit log entries are kept, 90 days by default, from 30 to 3650 days. An hourly job deletes the older entries in batches, and keeps each user's most recent sign-in so their last login stays known. See [Logs](introduction.md#logs).
+- `Audit log retention (days)`: how long audit log entries are kept, 90 days by default, from 30 to 3650 days. An hourly job deletes the older entries in batches, and keeps each user's most recent sign-in so their last login stays known, and the sign-ins their [login history](../deployment/authentication.md#login-history) shows. See [Logs](introduction.md#logs).
 - `Coordination retention`: how long the coordination records are kept, each from 0 to 3650 days, 0 keeping them forever:
     - `Closed work items (days)`: done and cancelled work items are deleted this many days after their last update, 90 by default (`WORK_ITEM_RESOLVED_RETENTION_DAYS`).
     - `Resolved shared state (days)`: resolved shared state entries are deleted this many days after their last update, 90 by default (`SHARED_STATE_RESOLVED_RETENTION_DAYS`).
@@ -781,6 +786,8 @@ A change to the two switches applies within a few seconds on every server, to th
 `Model Pricing` holds the price of each model, which gives traces their cost:
 
 - `Sync detected seed` loads the prices from the seed file the platform ships with; `Import JSON file` loads them from a file of yours. A price you edited by hand is kept: the result counts it as `Custom skipped`.
+- `LiteLLM model catalog` names the GitHub file the platform reads LiteLLM's model map from, `model_prices_and_context_window.json` in [LiteLLM's repository](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) by default, or a fork of it. Paste the file as GitHub shows it (`https://github.com/OWNER/REPO/blob/BRANCH/PATH.json`) or its `raw.githubusercontent.com` URL; only GitHub files are read. The platform does not ship a copy: it reads the file a minute after it starts and then every 6 hours (`MODEL_PRICES_GIT_SYNC_INTERVAL_MINUTES`), and keeps what it read in its database. Besides prices, the file tells the platform which models can chat, embed, draw, speak or make videos, and each model's context window and output limit. `Sync now` reads the file at once and also updates the prices that are not custom; a new URL is saved only once its file was read. Scheduled reads update the prices too only when `MODEL_PRICES_GIT_SYNC_ENABLED=true`. A read that fails is shown under the URL, and the platform keeps the last catalog it read.
+- A platform that cannot reach GitHub has no model catalog: models are then told apart by their names, and context windows and output limits come from per-family defaults, until a read succeeds.
 - `Manage model prices` opens the price table, where you search, add and edit rows by provider and model (a model can be matched by a pattern).
 - `Reprice $0 traces` gives a cost to the traces recorded at $0 because their model had no price at the time, and recomputes the daily totals. With `Only from the price's effective date`, only traces recorded after the price took effect are repriced.
 

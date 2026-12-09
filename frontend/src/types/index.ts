@@ -79,6 +79,9 @@ export interface User {
    *  every signal and case and answers their gates, `view` reads them only; null = own
    *  signals only. Read it through `ctemMayDecide()`. */
   ctem_access?: "admin" | "decide" | "view" | null;
+  /** What the person may create (#4093): their groups' roles, else the platform default role.
+   *  Read it through `hasCapability()` / `useCapability()`; the server enforces it. */
+  capabilities?: string[];
   // CTEM command center (XTM One home) per-user preferences.
   ctem_vertical: CtemVertical;
   ctem_splash_seen: boolean;
@@ -620,7 +623,19 @@ export interface MediaModelsInUse {
   speech: AvailableModel | null;
   /** The chat model failover tries first: the saved one, else the AI Gateway's marked one. */
   fallback: AvailableModel | null;
+  /** The AI Gateway's marked image and speech fallbacks, while none is saved. */
+  image_fallback?: AvailableModel | null;
+  speech_fallback?: AvailableModel | null;
+  /** The chat (agent default) and embedding models an empty default resolves to. */
+  chat?: AvailableModel | null;
+  embedding?: AvailableModel | null;
+  /** Per slot with an empty default; absent for a saved one or with no AI Gateway to ask. */
+  states?: Partial<Record<EmptyDefaultSlot, EmptyDefaultState>>;
 }
+
+type EmptyDefaultSlot = "chat" | "embedding" | "image" | "speech" | "fallback" | "image_fallback" | "speech_fallback";
+/** An empty default: a model resolves, the AI Gateway marks none, or the model in use could not be read. */
+export type EmptyDefaultState = "automatic" | "not_configured" | "unknown";
 
 /** Why a provider that lists its decision models offered what it did. */
 export type DecisionListingStatus = "listed" | "empty" | "incomplete" | "failed" | "unavailable";
@@ -1081,6 +1096,9 @@ export interface Integration {
   description: string | null;
   is_company_managed: boolean;
   is_builtin: boolean;
+  /** "declared" when the deployment configuration declares it (read-only here),
+   *  "removed" once it no longer does; null when a person created it. */
+  declared_source?: "declared" | "removed" | null;
   is_custom: boolean;
   shared_group_ids: string[] | null;
   shared_group_permissions: Record<string, string> | null;
@@ -1657,6 +1675,15 @@ export interface ProviderCatalogItem {
   registration_editable_extra_fields?: string[] | null;
 }
 
+/** The license that keeps SSO and SCIM on ends soon (`GET /settings/sso/license-notice`, admin only). */
+export interface SSOLicenseNotice {
+  ends_at: string;
+  /** A provider is on, or password sign-in is off: sign-in changes on that date. */
+  sso: boolean;
+  /** A SCIM token is not revoked: provisioning keeps only deprovisioning. */
+  scim: boolean;
+}
+
 // SSO Configuration (admin-managed)
 export interface SSOConfig {
   oidc_enabled: boolean;
@@ -1690,6 +1717,8 @@ export interface SSOConfig {
   /** `allowed_domains` as self-registration and SSO account creation read it: lower-cased, blanks dropped.
    *  Optional for backward-compatibility with older backend payloads; read a missing value as empty. */
   allowed_domain_list?: string[];
+  /** What sign-in applies, which without a license differs from what is stored. Unset before a first save. */
+  in_force?: { oidc_enabled: boolean; saml_enabled: boolean; local_auth_enabled: boolean; registration_enabled: boolean } | null;
 }
 
 export interface SSOOIDCTestResult {
@@ -3302,6 +3331,8 @@ export interface KnowledgeBase {
   next_auto_retry_at: string | null;
   /** How many error docs have an auto-retry scheduled (vs. structural failures). */
   retryable_error_count: number;
+  /** Error documents whose content can never embed: delete them, a re-embed fails again (#4387). */
+  permanent_error_count?: number;
   has_stale_embeddings?: boolean;
   stale_tuple_count?: number;
   stale_chunk_count?: number;
@@ -3665,7 +3696,7 @@ export interface CreatePromptRequest {
   access_restricted?: boolean;
 }
 
-interface VersionListItem {
+export interface VersionListItem {
   id: string;
   version_number: number;
   author_id: string | null;
@@ -3674,6 +3705,10 @@ interface VersionListItem {
   is_active: boolean;
   is_locked: boolean;
   created_at: string;
+}
+
+export interface VersionDetailResponse extends VersionListItem {
+  content: string;
 }
 
 export interface VersionListResponse {
@@ -5521,6 +5556,23 @@ interface ModelPricingExampleSource {
   exists: boolean;
 }
 
+/** LiteLLM's model map, read from a GitHub file (``app.llm.model_catalog``). */
+interface ModelCatalogSourceStatus {
+  /** The file an administrator chose; null: `default_source_url`. */
+  source_url: string | null;
+  default_source_url: string;
+  /** The raw URL the stored catalog was read from. */
+  fetched_from: string | null;
+  fetched_at: string | null;
+  model_count: number;
+  last_attempt_at: string | null;
+  /** Why the last scheduled read failed; cleared by the next read that succeeds. */
+  last_error: string | null;
+  /** Whether the scheduler also syncs the file's prices. */
+  periodic_price_sync: boolean;
+  interval_minutes: number;
+}
+
 export interface ModelPricingStatus {
   source_path: string;
   source_exists: boolean;
@@ -5529,6 +5581,7 @@ export interface ModelPricingStatus {
   detected_updated_at: string | null;
   detected_model_count: number;
   examples: ModelPricingExampleSource[];
+  catalog: ModelCatalogSourceStatus | null;
 }
 
 export interface ModelPricingSyncResult {
@@ -6627,6 +6680,8 @@ export interface WorkItemCtemCase {
   severity?: string | null;
   /** The SLA due date, ISO 8601, when the case has one (#2876). */
   sla_due_at?: string | null;
+  /** True while the case is unproven: its SLA is indicative, never a countdown (#4312). */
+  sla_provisional?: boolean;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }
@@ -7324,6 +7379,70 @@ export interface AgentFeedbackCommentListResponse {
   offset: number;
 }
 
+/** A window of the agent Adoption view: the trace analytics windows, no custom range. */
+export type AgentAdoptionPeriod = "24h" | "7d" | "30d" | "90d" | "180d" | "1y";
+
+/** One person's activity with an agent in the window (`GET /agents/{id}/adoption`). */
+export interface AgentAdoptionUser {
+  user_id: string;
+  name: string;
+  email: string | null;
+  is_active: boolean;
+  messages: number;
+  conversations: number;
+  feedback_positive: number;
+  feedback_negative: number;
+  last_active_at: string | null;
+  first_seen_at: string | null;
+}
+
+/** Someone who may use the agent and did not in the window. */
+interface AgentAdoptionInactiveUser {
+  user_id: string;
+  name: string;
+  email: string | null;
+  /** Their last message to the agent before the window, if any. */
+  last_active_at: string | null;
+}
+
+/** Who uses an agent and how much: mirrors `AgentAdoptionResponse` in backend/app/api/v1/agent_adoption.py. */
+export interface AgentAdoption {
+  period_start: string;
+  period_end: string;
+  audience_scope: "company" | "shared" | "private";
+  users_with_access: number;
+  active_users: number;
+  prev_active_users: number;
+  active_users_change: number | null;
+  new_users: number;
+  lapsed_users: number;
+  lifetime_users: number;
+  adoption_rate: number | null;
+  inactive_users_count: number;
+  inactive_users: AgentAdoptionInactiveUser[];
+  messages: number;
+  prev_messages: number;
+  messages_change: number | null;
+  anonymous_messages: number;
+  conversations: number;
+  prev_conversations: number;
+  avg_messages_per_user: number | null;
+  feedback_positive: number;
+  feedback_negative: number;
+  feedback_comments: number;
+  satisfaction_rate: number | null;
+  feedback_rate: number | null;
+  /** Agentic executions of the quota periods overlapping the window, counted from `agentic_executions_since`. */
+  agentic_executions: number;
+  agentic_executions_since: string;
+  top_users: AgentAdoptionUser[];
+  least_active_users: AgentAdoptionUser[];
+  users: AgentAdoptionUser[];
+  users_total: number;
+  channels: { channel: string; messages: number; conversations: number; users: number }[];
+  daily: { date: string; active_users: number; messages: number }[];
+}
+
 // Annotations — one user's rating of a piece of agent work.
 // Mirrors `AnnotationTargetType` in backend/app/services/annotations.py.
 export type AnnotationTargetType =
@@ -7798,6 +7917,24 @@ export type GroupCtemAccess = "view" | "decide";
 
 export type GroupDetail = Group;
 
+/** A role (#4093): capabilities the members of its groups get. `GET /roles`, administrators only. */
+export interface Role {
+  id: string;
+  name: string;
+  description: string | null;
+  capabilities: string[];
+  /** `administrator` or `default` for the built-in roles, else null. */
+  builtin_key: string | null;
+  /** The role of every person in no group with a role. */
+  platform_default: boolean;
+  group_ids: string[];
+}
+
+export interface RolesList {
+  roles: Role[];
+  capabilities: { name: string; description: string }[];
+}
+
 // Departments: the org units LLM analytics roll usage up to
 export type DepartmentSource = "directory" | "groups";
 
@@ -8223,8 +8360,12 @@ export interface Dataset {
   shared_user_ids?: string[] | null;
   shared_user_permissions?: Record<string, string> | null;
   access_restricted?: boolean;
+  /** Whether `POST /datasets/{id}/transfer` accepts it: never a built-in nor one Platform Health built. */
+  can_transfer?: boolean;
   evaluation_count: number;
   entry_count: number;
+  /** Built from agent runs: for training only, never linked to an evaluation. */
+  for_training?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -8287,6 +8428,8 @@ export interface LinkedDataset {
   /** The dataset's output family; `null` while it has none, which blocks a launch (`needs_family`). */
   family: EvaluationFamily | null;
   needs_family: boolean;
+  /** Built from agent runs and linked before linking refused it: the evaluation does not launch until it is unlinked. */
+  for_training?: boolean;
   /** Set when the dataset's family and the evaluation's are both declared and differ:
    *  left by a later family change, reported, never fixed. */
   family_conflict: string | null;
@@ -8414,6 +8557,8 @@ export interface Evaluation {
   /** The requesting user's right to edit it, share tiers included, computed
    *  server-side. Read it through `canManageEntity()`. */
   can_manage?: boolean;
+  /** Whether `POST /evaluations/{id}/transfer` accepts the reader. */
+  can_transfer?: boolean;
   agent_ids: string[];
   /** Flow subjects (#8257), linked by the Platform Health; never in `agent_ids`. */
   flows?: { id: string; name: string; tags?: Record<string, string> | null; is_baseline?: boolean }[];
@@ -8542,8 +8687,8 @@ export interface AnswerSheetEntry {
 /**
  * A subject an evaluation defines itself (#2508). A `bare_model` runs once per
  * model of the evaluation: each entry's prompt and files, its own system prompt
- * when set, no persona, tool, knowledge base or memory. Its system prompt and
- * temperature are fixed at creation.
+ * when set, no persona, tool, knowledge base or memory. Its system prompt,
+ * temperature and output format are fixed at creation.
  */
 export interface EvaluationExternalSubject {
   id: string;
@@ -8553,6 +8698,12 @@ export interface EvaluationExternalSubject {
   system_prompt: string | null;
   /** `null`: the vendors' default, 1.0. */
   temperature: number | null;
+  /**
+   * `json`: JSON asked of the provider (its JSON mode, where it has one) and the
+   * answer delivered as an agent declared as a JSON producer delivers it.
+   * `null`: text, the answer as the model wrote it.
+   */
+  output_format?: "json" | null;
   tags?: Record<string, string> | null;
   is_baseline?: boolean;
 }
@@ -8599,6 +8750,10 @@ export interface EvaluationRun {
   // and a pooled one's summed `[numerator, denominator]`. Absent means none, never 0.
   metric_values?: Record<string, number>;
   metric_counts?: Record<string, [number, number]>;
+  // The runs list only, with `includeCost`, on a finished run: the estimated LLM cost
+  // (USD) of its entries that count in headlines, judge left out. `total` is `null`
+  // when none has a recorded cost, never 0.
+  llm_cost?: { total: number | null; priced_entries: number; entries: number } | null;
   // The entries Overall Quality considers, those it covers, and per reason how many it
   // leaves out. `null` on a run scored before it was recorded.
   quality_coverage?: QualityCoverage | null;
@@ -8670,6 +8825,9 @@ export interface EvaluationRun {
   trial_index?: number;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
+  // The launch that created the run; null on a run stored before
+  // launches were recorded, listed by the minute it was created instead.
+  launch_id?: string | null;
 }
 
 /** One step of the legacy per-result execution timeline (`execution_details.traces`). */
@@ -8971,6 +9129,32 @@ export interface MetricCatalogEntry {
   default_contributor: boolean;
 }
 
+/** An evaluation run's estimated LLM cost (USD), judge left out. `total` is `null` when no
+ *  entry has a recorded cost, never 0; `priced_entries` below `entries` says it adds up part. */
+export interface EvaluationLlmCost {
+  total: number | null;
+  priced_entries: number;
+  entries: number;
+}
+
+/** A batch of runs as the Activity tab groups them (same minute, same trigger), all finished. */
+export interface EvaluationCostBatch {
+  started_at: string;
+  trigger_reason: string;
+  runs: number;
+  cost: EvaluationLlmCost;
+}
+
+/** `GET /evaluations/{id}/cost-summary`: every figure `null` when `masked`. */
+export interface EvaluationCostSummary {
+  masked: boolean;
+  total: EvaluationLlmCost | null;
+  /** The finished runs `total` adds up. */
+  runs: number;
+  last_batch: EvaluationCostBatch | null;
+  previous_batch: EvaluationCostBatch | null;
+}
+
 export interface EvaluationChartResponse {
   /** Echoed back so the UI can state the window it shows. */
   range: string;
@@ -9267,8 +9451,12 @@ export interface ComparedRun {
   model_id: string;
   is_default_model: boolean;
   created_at: string | null;
-  /** Why it ran (`manual`, `schedule`...): runs of one minute and one trigger are one launch. */
+  /** Why it ran (`manual`, `schedule`...). */
   trigger_reason?: string | null;
+  /** The launch that created the run; null on a run stored before launches were recorded. */
+  launch_id?: string | null;
+  /** The placebo comparison that ran it: groups such a run, stored before launches were recorded. */
+  placebo_comparison_id?: string | null;
   metric_suite_version: string | null;
   execution_mode: string | null;
   quality_score: number | null;
@@ -9507,6 +9695,8 @@ interface RunSearchResultItem {
   arm?: EvaluationArm;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
+  // The launch that created the run; null on a run stored before launches were recorded.
+  launch_id?: string | null;
 }
 
 export interface RunSearchResponse {
@@ -13219,9 +13409,22 @@ export interface FlowNodeKind {
   searchable_terms: string[];
 }
 
+/** Why an operator switch keeps a node kind out of the platform
+ *  (`services/flow_access.py`). */
+export type FlowNodeUnavailableReason =
+  | "code_interpreter_disabled"
+  | "custom_tools_disabled"
+  | "runners_disabled";
+
+interface FlowUnavailableNodeKind extends FlowNodeKind {
+  unavailable_reason: FlowNodeUnavailableReason;
+}
+
 export interface FlowNodeCatalog {
   categories: { id: string; label: string }[];
   node_kinds: FlowNodeKind[];
+  /** Listed disabled in the library, never placeable. Absent on older backends. */
+  unavailable_node_kinds?: FlowUnavailableNodeKind[];
   edge_kinds: FlowEdgeKind[];
   sources: Record<string, FlowFieldOption[]>;
   limits: { max_nodes: number; max_edges: number };
@@ -13709,6 +13912,39 @@ export interface OpenRouterOverview {
   link_refusal: string | null;
   llm_providers: LLMProvider[];
   adoptable_providers: { id: string; display_name: string | null; default_model: string | null }[];
+}
+
+// ── OVHcloud AI Endpoints console (`/integrations/:id/ovhcloud-ai-endpoints/...`) ─
+
+export interface OVHcloudAIEndpointsConsoleError {
+  code: string;
+  message: string;
+}
+
+export interface OVHcloudAIEndpointsOverview extends IntegrationFeedStatus {
+  has_api_key: boolean;
+  /** `null` when there is no key, or the check failed (`key_error` says why). */
+  key_valid: boolean | null;
+  key_error: OVHcloudAIEndpointsConsoleError | null;
+}
+
+/**
+ * Read from the shape of the model's `/v1/models` entry (the listing names no
+ * type): `chat` writes text, `embedding` reads text only, `other` serves
+ * speech, images or text-to-speech.
+ */
+export type OVHcloudAIEndpointsModelKind = "chat" | "embedding" | "other";
+
+export interface OVHcloudAIEndpointsModel {
+  id: string;
+  owned_by: string | null;
+  kind: OVHcloudAIEndpointsModelKind;
+  context_window: number | null;
+  max_output_tokens: number | null;
+  input_per_million: number | null;
+  output_per_million: number | null;
+  /** When OVHcloud added the model (`YYYY-MM-DD`). */
+  created: string | null;
 }
 
 // ── MeraGPT console (`/integrations/:id/meragpt/...`) ─────────────────────────
@@ -16522,8 +16758,35 @@ export interface VideoPreviewMusic {
   volume: number;
   /** The ducking envelope, `[seconds, gain]` points, linear between them; `null` without ducking. */
   duck: [number, number][] | null;
-  source: "track" | "music" | "file" | null;
+  /** `score`: the video plays a score of cues (`music.cues`), joined as the render joins them. */
+  source: "track" | "music" | "file" | "score" | null;
   state: { state: "music" | "failed" | "none"; music_id?: string; progress?: number; error?: string } | null;
+  /** A score's cues, where each plays in the video (seconds); absent for a single source. */
+  cues?: { at: number; until: number }[];
+}
+
+/** The preview's one sound track (`preview._soundtrack`): every spoken narration and the bed, mixed as the render mixes them. */
+export interface VideoPreviewSoundtrack {
+  /** Answers 404 until the track is made. */
+  url: string;
+  /** What the track is mixed from, whatever its token: the player keeps its source while it is the same. */
+  key: string;
+  state: "ready" | "making" | "failed";
+  error: string | null;
+}
+
+/** One piece of the preview's one picture stream (`preview_picture.Range`): a scene's span of the film. */
+export interface VideoPreviewPicturePiece {
+  scene_id: string;
+  /** Output seconds where the piece plays in the film. */
+  from: number;
+  to: number;
+  state: "ready" | "cutting" | "previewing" | "failed";
+  /** What the piece is cut from: the player keeps it while it is the same. */
+  key: string | null;
+  /** Set once the piece is cut; answers byte ranges. */
+  url: string | null;
+  error: string | null;
 }
 
 /** One thing the audience would see go wrong: text covering text, past the frame, shrunk, read too fast. */
@@ -16708,6 +16971,12 @@ export interface VideoPreview {
   /** The voice-over: on, off, or no speech model for the reader (and why); its level against the music. */
   voice?: { state: "on" | "off" | "unavailable"; volume: number; error: string | null } | null;
   music: VideoPreviewMusic | null;
+  /** The narrations and the bed mixed as one track (#3507): the editor plays it alone once `ready`. */
+  soundtrack?: VideoPreviewSoundtrack | null;
+  /** The same mix with every clip's own sound in it, fragmented (#3507): the one-stream player's sound. */
+  sound_stream?: VideoPreviewSoundtrack | null;
+  /** The film's picture, one silent fragmented MP4 piece per scene (#3507): the one-stream player's picture. */
+  picture?: VideoPreviewPicturePiece[];
   /** Ids of the scenes the template adds (its intro / outro). */
   template_scenes: string[];
   notes: string[];
@@ -17200,6 +17469,8 @@ export interface HealthAnalysisOverview {
   modules: HealthModuleAnalysis[];
   /** The Module Analyst row of Spend limits (#101 S14d): its own ceilings and ledger. */
   module_analyst: HealthModuleAnalystSpendRow;
+  /** The model an analysis would run on (routing, else the default model), null when none resolves (#4376). */
+  model: string | null;
 }
 
 interface HealthModuleAnalystSpendRow {
@@ -17353,6 +17624,8 @@ interface HealthTriggerSettings {
 export type TrainingMethod = "sft" | "dpo";
 export type TrainingAdapter = "lora" | "qlora";
 export type TrainingJobStatus = "draft" | "queued" | "running" | "completed" | "failed" | "cancelled";
+/** What a job's rows are: one answer each, or whole agent runs with their tool calls. */
+export type TrainingRowsKind = "single_turn" | "trajectory";
 
 /** One GPU as the trainer (NVML) or the runner (nvidia-smi) reported it. */
 export interface TrainingGpu {
@@ -17382,16 +17655,140 @@ interface TrainingProgress {
   eval_loss?: number;
 }
 
+/** How the trained model moved against its base, entry by entry (`held_out.verdict`). */
+export type HeldOutVerdict = "much_better" | "better" | "similar" | "worse" | "chaotic";
+
+interface HeldOutComparison {
+  verdict: HeldOutVerdict;
+  /** Mean of fine-tuned minus base score, in points (0-100). */
+  mean_delta: number;
+  entries: number;
+  improved: number;
+  regressed: number;
+  swings_up: number;
+  swings_down: number;
+}
+
+interface HeldOutRun {
+  id: string;
+  status: string;
+  score: number | null;
+}
+
+/** The scoring of the held-out entries in an evaluation, after training (#3873). */
+export interface HeldOutScoring {
+  status: "waiting" | "unanswered" | "scoring" | "scored" | "failed";
+  error: string | null;
+  evaluation_id: string;
+  evaluation_name: string | null;
+  entries: number;
+  answered: { fine_tuned: number; base: number };
+  cut: { fine_tuned: number; base: number };
+  runs?: { fine_tuned: HeldOutRun; base: HeldOutRun };
+  comparison?: HeldOutComparison | null;
+}
+
+/** An evaluation that scores a dataset, offered to score a job's held-out entries. */
+export interface TrainingEvaluationOption {
+  id: string;
+  name: string;
+  family: string | null;
+}
+
+/** Which evaluation results become trajectories (`POST /evaluation-training/trajectories/preview`). */
+export interface TrajectorySelectionRequest {
+  run_ids: string[];
+  /** 0-100, on `metric_key`. */
+  min_score: number;
+  /** The quality metric the minimum is set on; null: the judge's score. */
+  metric_key: string | null;
+  /** Never train on an entry one of these evaluations scores on. */
+  excluded_evaluation_ids: string[];
+}
+
+export interface CreateTrajectoryDatasetRequest extends TrajectorySelectionRequest {
+  name: string;
+  description?: string | null;
+}
+
+/** One evaluation result of the chosen runs: the trajectory it gives, or why it gives none. */
+export interface TrajectoryCandidate {
+  result_id: string;
+  run_id: string;
+  evaluation_id: string;
+  agent_name: string | null;
+  model: string | null;
+  entry_description: string | null;
+  prompt_excerpt: string;
+  score: number | null;
+  /** Null: kept. Else the reason, a key of `TRAJECTORY_SKIP_LABEL` (`lib/evaluation-training.ts`). */
+  skipped: string | null;
+  /** The four below only when the result's trace gave a trajectory. */
+  assistant_turns?: number;
+  tool_calls?: number;
+  tool_names?: string[];
+  characters?: number;
+}
+
+export interface TrajectoryPreview {
+  family: string | null;
+  /** The quality metrics the runs logged, a minimum may be set on. */
+  metric_keys: string[];
+  /** Whether a run carries the judge's score. */
+  judge_scored: boolean;
+  results: number;
+  kept: number;
+  /** Results left out, counted by reason. */
+  skipped: Record<string, number>;
+  tool_names: string[];
+  longest_characters: number;
+  /** Kept first, then the rest, best scored first; cut at 500 (`truncated`). */
+  trajectories: TrajectoryCandidate[];
+  truncated: boolean;
+}
+
+export interface TrajectoryDatasetCreated {
+  dataset_id: string;
+  name: string;
+  trajectories: number;
+  skipped: Record<string, number>;
+}
+
+/** How many of a dataset's entries hold an agent run (`GET /evaluation-training/datasets/{id}/trajectories`). */
+export interface DatasetTrajectorySummary {
+  entries: number;
+  trajectories: number;
+  assistant_turns: number;
+  tool_calls: number;
+  tool_names: string[];
+  longest_characters: number;
+}
+
 export interface TrainingJob {
   id: string;
+  user_id: string | null;
+  owner_name: string | null;
   name: string;
   description: string | null;
   status: TrainingJobStatus;
+  /** Three-tier visibility (dev-docs/training.md > Access). */
+  is_company_managed: boolean;
+  shared_group_ids: string[];
+  shared_group_permissions: Record<string, string> | null;
+  shared_user_ids: string[];
+  shared_user_permissions: Record<string, string> | null;
+  access_restricted: boolean;
+  can_manage: boolean;
+  /** Whether `POST /evaluation-training/jobs/{id}/transfer` accepts the reader. */
+  can_transfer: boolean;
   method: TrainingMethod;
   base_model: string;
   adapter: TrainingAdapter;
   lr_scheduler_type: string;
   lora_target_modules: string[] | "all-linear";
+  /** Fused MoE expert weights the LoRA trains, by name; null: none. */
+  lora_target_parameters: string[] | null;
+  trust_remote_code: boolean;
   hyperparameters: Record<string, number>;
   system_prompt: string | null;
   dataset_id: string | null;
@@ -17405,6 +17802,12 @@ export interface TrainingJob {
   train_rows: number;
   eval_rows: number;
   eval_entry_ids: string[];
+  /** `trajectory` as soon as one row is a whole agent run (frozen with the split). */
+  rows_kind: TrainingRowsKind;
+  /** How many of the job's rows are agent runs. */
+  trajectory_rows: number;
+  /** Null: the held-out entries are not scored after training. */
+  held_out_scoring: HeldOutScoring | null;
   runner_id: string | null;
   runner_name: string | null;
   runner_online: boolean;
@@ -17413,9 +17816,25 @@ export interface TrainingJob {
   progress: TrainingProgress;
   latest_gpus: TrainingGpu[];
   log_tail: string[];
-  artifact: { kind?: string; path?: string; size_bytes?: number; base_model?: string } | null;
+  artifact: {
+    kind?: string;
+    path?: string;
+    size_bytes?: number;
+    base_model?: string;
+    lora_target_modules?: string[] | "all-linear";
+    lora_target_parameters?: string[] | null;
+    /** LoRA on fused MoE expert weights: served in vLLM's mixed 3D MoE LoRA format. */
+    moe_lora_3d?: boolean;
+  } | null;
   error: string | null;
   exit_code: number | null;
+  /** The plan (dev-docs/training.md > Planning board). */
+  objective: string | null;
+  priority: TrainingPriority;
+  planned_start_at: string | null;
+  acceptance_verdict: TrainingAcceptanceVerdict | null;
+  delivered_at: string | null;
+  delivery_note: string | null;
   cancel_requested_at: string | null;
   started_at: string | null;
   finished_at: string | null;
@@ -17432,6 +17851,8 @@ export interface CreateTrainingJobRequest {
   adapter?: TrainingAdapter;
   lr_scheduler_type?: string;
   lora_target_modules?: string[] | "all-linear" | null;
+  lora_target_parameters?: string[] | null;
+  trust_remote_code?: boolean;
   hyperparameters?: Record<string, number>;
   system_prompt?: string | null;
   dataset_id: string;
@@ -17440,6 +17861,80 @@ export interface CreateTrainingJobRequest {
   source_run_id?: string | null;
   dpo_max_score?: number | null;
   runner_id?: string | null;
+  /** An evaluation of the dataset that scores the held-out entries after training. */
+  evaluation_id?: string | null;
+  objective?: string | null;
+  priority?: TrainingPriority;
+  /** ISO 8601 with its offset; null: as soon as the runner is free. */
+  planned_start_at?: string | null;
+  acceptance_verdict?: TrainingAcceptanceVerdict | null;
+}
+
+/** The Training planning board (dev-docs/training.md > Planning board). */
+export type TrainingPriority = "low" | "normal" | "high" | "urgent";
+export type TrainingAcceptanceVerdict = "much_better" | "better" | "similar";
+export type TrainingPlanStage = "planned" | "queued" | "training" | "scoring" | "review" | "delivered" | "failed";
+export type TrainingNextActionKind =
+  | "choose_runner"
+  | "wait_planned_start"
+  | "wait_runner"
+  | "start"
+  | "monitor"
+  | "wait_scoring"
+  | "deliver"
+  | "review"
+  | "diagnose"
+  | "none";
+
+/** One job of the board: self-contained, as `get_training_job` serves it to an agent. */
+export interface TrainingPlanItem {
+  id: string;
+  name: string;
+  description: string | null;
+  stage: TrainingPlanStage;
+  status: TrainingJobStatus;
+  objective: string | null;
+  priority: TrainingPriority;
+  planned_start_at: string | null;
+  acceptance_verdict: TrainingAcceptanceVerdict | null;
+  training: { method: TrainingMethod; base_model: string; adapter: TrainingAdapter; hyperparameters: Record<string, number> };
+  data: {
+    dataset_id: string | null;
+    dataset_name: string | null;
+    dataset_version: number | null;
+    family: string | null;
+    train_rows: number;
+    eval_rows: number;
+  };
+  runner: {
+    id: string;
+    name: string | null;
+    online: boolean;
+    gpus: { index?: number; name?: string; memory_total_mb?: number }[];
+    trainer_version: string | null;
+    trainer_state: string | null;
+    busy_with: { job_id: string; name: string; status: TrainingJobStatus } | null;
+  } | null;
+  evaluation: { id: string; name: string | null } | null;
+  progress: { percentage?: number; step?: number; total_steps?: number; loss?: number; eval_loss?: number; remaining_s?: number };
+  phase: string | null;
+  scoring: { status: string; verdict?: string | null; mean_delta?: number | null; error?: string | null } | null;
+  accepted: boolean | null;
+  error: string | null;
+  delivered_at: string | null;
+  delivery_note: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string | null;
+  next_action: { kind: TrainingNextActionKind; reason: string; tool?: string };
+  path: string;
+}
+
+export interface TrainingPlan {
+  stages: TrainingPlanStage[];
+  priorities: TrainingPriority[];
+  acceptance_verdicts: TrainingAcceptanceVerdict[];
+  items: TrainingPlanItem[];
 }
 
 /** One trainer log (train / eval / summary) or GPU sample of a job. */
@@ -17497,4 +17992,31 @@ export interface TrainerComponent {
   running_job_id: string | null;
   auto_update: boolean;
   reported_at: string | null;
+}
+
+/** `POST .../transfer` of an evaluation, a dataset or a training job (`OwnerTransferRequest`). */
+export interface OwnerTransferRequest {
+  user_id: string;
+  /** Keep an edit grant for the former owner. */
+  keep_access: boolean;
+}
+
+/** Its answer (`OwnerTransferResponse`): `transferred` false when that person already owned it. */
+export interface OwnerTransferResult {
+  id: string;
+  owner_id: string | null;
+  owner_name: string | null;
+  transferred: boolean;
+  keep_access: boolean;
+}
+
+/** `GET /login-history`: the signed-in person's own last successful sign-ins. */
+export interface LoginHistory {
+  /** Number shown platform-wide; 0 = the history is hidden. */
+  limit: number;
+  entries: { id: string; signed_in_at: string; method: "local" | "oidc" | "saml" | "desktop" | "mcp_oauth" }[];
+}
+
+export interface LoginHistorySettings {
+  count: number;
 }

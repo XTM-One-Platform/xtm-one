@@ -17,7 +17,10 @@ call; the store of later slices persists what it answers.
    IP address) never merges by itself: it is answered as a possible match.
    Two records are never merged when they come from the same source with
    different ids, when both sides already hold a higher-ranked key and those
-   keys differ, or when an administrator split them. An administrator's merge
+   keys differ (a MAC address excepted: each source sees its own adapters, so
+   MACs merge on a shared value and never veto, #4229), or when an
+   administrator split them. A strong-key match a higher-ranked key refused is
+   answered as a possible match of that kind, so the pair can be merged by hand. An administrator's merge
    wins over the keys. Every canonical thing says why it was merged
    ("merged on serial") and the order of the records never changes the answer.
 2. **Fields** (:func:`resolve_fields`): each field keeps its value per
@@ -60,6 +63,10 @@ DEFAULT_KEY_ORDER: tuple[str, ...] = (
 )
 #: Identifier kinds that never merge by themselves (shared, recycled, translated).
 WEAK_KINDS: frozenset[str] = frozenset({"ip"})
+#: Strong kinds that merge on a shared value but never veto a lower-ranked match (#4229): each source
+#: sees its own subset of a machine's adapters (the wireless one, a sibling, a dock), so two MAC lists
+#: with no value in common are no proof of two machines, the way two different serials are.
+MERGE_ONLY_KINDS: frozenset[str] = frozenset({"mac"})
 IDENTIFIER_KINDS: tuple[str, ...] = (*DEFAULT_KEY_ORDER, *sorted(WEAK_KINDS))
 #: Plain-language name of each kind, for the merge explanation.
 KIND_LABELS: dict[str, str] = {
@@ -404,17 +411,23 @@ def match_records(
         right = [records[i].ref for i in groups.members[rb]]
         return any(frozenset((x, y)) in decisions.splits for x in left for y in right)
 
-    def conflict(a: int, b: int, rank: int) -> bool:
+    def conflict(a: int, b: int, rank: int) -> str:
+        """Why *a* and *b* are not one thing: ``source``, ``key`` or ``split``; empty when nothing says so."""
         ra, rb = groups.find(a), groups.find(b)
         for source, ids in groups.ids[ra].items():
             other = groups.ids[rb].get(source)
             if other and source not in HAND_SOURCES and not (ids & other):
-                return True  # one source, two different ids: two things
+                return "source"  # one source, two different ids: two things
         for kind in key_order[:rank]:
+            if kind in MERGE_ONLY_KINDS:
+                continue  # a partial list: merges on a shared value, never vetoes (#4229)
             mine, theirs = groups.keys[ra][kind], groups.keys[rb][kind]
             if mine and theirs and not (mine & theirs):
-                return True  # a more reliable key says they differ
-        return split(a, b)
+                return "key"  # a more reliable key says they differ
+        return "split" if split(a, b) else ""
+
+    #: Strong-key matches a more reliable key refused (#4229): answered as possible matches.
+    refused: list[tuple[int, int, str, str]] = []
 
     for group in decisions.merges:
         present = sorted(index_of[ref] for ref in group if ref in index_of)
@@ -427,7 +440,12 @@ def match_records(
         for i in ordered:
             for value in sorted(records[i].keys(kind)):
                 j = owner.setdefault(value, i)
-                if j == i or groups.find(i) == groups.find(j) or conflict(i, j, rank):
+                if j == i or groups.find(i) == groups.find(j):
+                    continue
+                why = conflict(i, j, rank)
+                if why == "key":
+                    refused.append((i, j, kind, value))
+                if why:
                     continue
                 join(i, j, kind, value)
 
@@ -441,6 +459,15 @@ def match_records(
             records=[records[m] for m in members],
             merged_on=[event for joined, event in events if joined in mine],
         )
+
+    for i, j, kind, value in refused:
+        ra, rb = groups.find(i), groups.find(j)
+        if ra == rb:
+            continue
+        for here, there in ((ra, rb), (rb, ra)):
+            hint = {"kind": kind, "value": value, "with": canon[there].id}
+            if hint not in canon[here].possible_matches:
+                canon[here].possible_matches.append(hint)
 
     for kind in weak:
         seen: dict[str, int] = {}
@@ -485,6 +512,27 @@ BUILTIN_SOURCE_CLASSES: dict[str, str] = {
     "servicenow": "cmdb",
     "github": "scm",
     "gitlab": "scm",
+    "wiz": "cspm",
+    "aws": "cspm",
+    "azure": "cspm",
+    #: Asset discovery (#3929): an agentless inventory of the network, ranked as a CMDB.
+    "runzero": "cmdb",
+    "gcp": "cspm",
+    "tenable": "vm",
+    "qualys": "vm",
+    "rapid7": "vm",
+    #: The cluster's own view of its nodes and workloads (#3928 S3), ranked with the cloud inventories.
+    "kubernetes": "cspm",
+    #: The identity provider's directory (#3928 S4): users, service principals, apps and groups.
+    "entra": "idp",
+    #: The Okta org's directory (#3929), ranked with the other identity provider.
+    "okta": "idp",
+    #: The cloud resources a CSPM scans (#3929), ranked as the other cloud posture sources.
+    "prisma_cloud": "cspm",
+    #: The third EDR of the trio with Defender and CrowdStrike (#3928 S5).
+    "sentinelone": "edr",
+    #: The repositories and images Snyk monitors (#3929), ranked with the code hosts.
+    "snyk": "scm",
 }
 #: Precedence of a field not listed above: a person first, then the suite, then anything.
 FALLBACK_PRECEDENCE: tuple[str, ...] = (HAND_CLASS, "openaev", "opencrq", "opencti", "*")
@@ -498,7 +546,8 @@ SUBCATEGORY_PRECEDENCE: dict[str, dict[str, tuple[str, ...]]] = {
 }
 #: Fields a person sets on a synced thing (local enrichment, #1134): a hand record's value wins; without one, the
 #: value kept on the synced record is shown (#1367: the person's edit of a synced asset lives there).
-DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset({"environment", "group", "description", "business_service"})
+#: ``owner`` is one (#4129): a person names the owner of a synced asset, and no source's precedence hides it.
+DEFAULT_LOCAL_FIELDS: frozenset[str] = frozenset({"environment", "group", "description", "business_service", "owner"})
 #: Values that say nothing: never shown over a value another source knows.
 _EMPTY: tuple[Any, ...] = (None, "", "unknown", [], {})
 
@@ -630,10 +679,29 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
     are filled from the first source that knows them; ``depends_on`` (``product
     version`` labels, an SBOM's dependencies) is the union of the sources; ``first_seen``
     is the earliest and ``last_seen`` the latest any source reported.
+
+    A Store package reported with its signing certificate as publisher and its package identity as
+    name (#4148) is read as the readable pair (``software_names.normalize_software``); the strings
+    the source reported are kept as ``raw_vendor`` and ``raw_product``.
     """
+    from app.services.software_names import normalize_software
+
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     for record in sorted(records, key=lambda r: (r.source, r.external_id)):
-        for raw in record.software:
+        for reported in record.software:
+            # The certificate pair as reported when kept (#4244), so a rebuild applies a newer readable name.
+            kept_raw = bool(reported.get("raw_vendor") and reported.get("raw_product"))
+            named = normalize_software(
+                reported.get("raw_vendor") if kept_raw else reported.get("vendor"),
+                reported.get("raw_product") if kept_raw else reported.get("product"),
+            )
+            raw = {
+                **reported,
+                "vendor": named["vendor"],
+                "product": named["product"],
+                "raw_vendor": str(reported.get("raw_vendor") or named["raw_vendor"]).strip(),
+                "raw_product": str(reported.get("raw_product") or named["raw_product"]).strip(),
+            }
             key = _software_key(raw)
             if key is None:
                 continue
@@ -645,6 +713,8 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                     "version": str(raw.get("version") or "").strip() or UNKNOWN_VERSION,
                     "cpe": "",
                     "purl": "",
+                    "raw_vendor": "",
+                    "raw_product": "",
                     "install_date": None,
                     "bundled_in": "",
                     "type": "",
@@ -655,7 +725,7 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                 }
             for attr in ("vendor", "product"):
                 entry[attr] = _spelling(entry[attr], str(raw.get(attr) or "").strip())
-            for attr in ("cpe", "purl"):
+            for attr in ("cpe", "purl", "raw_vendor", "raw_product"):
                 if not entry[attr] and raw.get(attr):
                     entry[attr] = str(raw[attr]).strip()
             if entry["install_date"] is None and raw.get("install_date"):

@@ -26,6 +26,16 @@ _ALL_TOOL_NAMES = {
     "read_github_file",
     "preview_github_dataset_conversion",
     "import_github_dataset",
+    # The Training planning board (dev-docs/training.md > Planning board).
+    "list_training_plan",
+    "get_training_job",
+    "next_training_job",
+    "plan_training_job",
+    "update_training_plan",
+    "start_training_job",
+    "cancel_training_job",
+    "rerun_training_job",
+    "deliver_training_job",
 }
 
 

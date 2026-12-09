@@ -17,7 +17,11 @@ with AI off, like the posture they come from.
 from __future__ import annotations
 
 import asyncio
+import copy
+import logging
+import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -39,6 +43,7 @@ from app.services import ctem_case_audit_view as case_audit_view
 from app.services import ctem_case_gate_records_view as case_gates_view
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_case_routing as case_routing
+from app.services import ctem_case_stall as case_stall
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_cases as rules
@@ -51,6 +56,8 @@ from app.services import ctem_ticketing as ticketing
 from app.services import ctem_version_match as version_match
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -85,6 +92,10 @@ class CaseValidation(BaseModel):
     #: #1500: remediation (a version inventory) or validation (a test); a patch or upgrade case resolves
     #: only on remediation evidence. #2118: exposure, a passive read confirming the case affected (failed only).
     evidence_type: Literal["remediation", "validation", "exposure"] | None = None
+    #: #4303: how the evidence was read (an active scan or a passive third-party lookup) and when the
+    #: source itself observed it; a stale or undated passive exposure read is stored not conclusive.
+    source_mode: Literal["active", "passive"] | None = None
+    observed_at: datetime | None = None
 
 
 class CaseUpdate(BaseModel):
@@ -98,6 +109,9 @@ class CaseUpdate(BaseModel):
     evidence: str | None = Field(default=None, max_length=1000)
     accepted_until: datetime | None = None
     note: str | None = Field(default=None, max_length=2000)
+    #: How a move to resolved closes the case (#4200): checked by the state rules per case, so an
+    #: unknown kind fails that case alone in bulk; none keeps the kind a resolve derives (#2675).
+    resolution_kind: str | None = Field(default=None, max_length=40)
 
 
 class CaseSplit(BaseModel):
@@ -204,6 +218,8 @@ async def visible_case(
         return None
     # The list's asset-count rule on the single read (#1704): list and case read agree.
     version_history.with_asset_count(rendered, events)
+    # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+    await ticketing.person_ticket_links(db, [rendered])
     return found, rendered
 
 
@@ -285,32 +301,23 @@ async def list_ctem_cases(
 
     # Off the read (#3164): the check never changes this answer, the list re-reads on the frame.
     refresh.start_refresh_on_open(primary.id, str(user.id), vertical)
-    async with view_of.timed("cases"):
-        cases = await store.list_cases(db, organization_id=primary.id, vertical=vertical, include_demo=include_demo)
-    view = await list_view(db, str(user.id), vertical)
-    # A case deleted between the case read and the view read is gone, never hidden (#2113).
-    async with view_of.timed("gone"):
-        cases = await view_of.drop_gone(db, cases, view)
-    # The owner filter also keeps the cases a team the person belongs to owns (#2577).
-    owner_groups: list[str] = []
-    if owner_user_id:
-        from app.api.v1.helpers import get_user_group_ids
-
-        owner_groups = await get_user_group_ids(db, owner_user_id)
-    with view_of.timed_sync("rows"):
-        rows, counts = view_of.list_for_viewer(
-            cases,
-            view,
+    read = await _shared_list_read(
+        _ListFilters(
+            organization_id=primary.id,
+            user_id=str(user.id),
+            vertical=vertical,
+            include_demo=include_demo,
             state=state,
             owner_user_id=str(owner_user_id) if owner_user_id else None,
             priority=priority,
             asset=asset,
             primary_asset=primary_asset,
-            signal_type=signal_types,
-            limit=limit,
-            offset=offset,
-            owner_group_ids=owner_groups,
+            signal_types=tuple(signal_types),
         )
+    )
+    view, counts = read.view, read.counts
+    # Each page owns its rows: the phases below write on them, the shared read stays as built.
+    rows = copy.deepcopy(read.rows[max(0, offset) : max(0, offset) + max(1, limit)])
     # The CTEM phase of each case on the page and what it waits on (#1503): the list groups by
     # phase, the Kanban lays its columns out by it, a case waiting for decision says on whom.
     from app.services import ctem_case_delete as case_delete
@@ -328,11 +335,15 @@ async def list_ctem_cases(
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
-    with view_of.timed_sync("visibility"):
-        visibility = view_of.list_visibility(cases, view)
+    # When the loop looks again at a deferred case, and for what (#4309): its armed loop reminder.
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, rows)
+    visibility = read.visibility
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
         fresh = await refresh.freshness(vertical)
+        # Jira ticket links stored on the API gateway are served on the Jira site (#3924).
+        await ticketing.person_ticket_links(db, rows)
     body = {
         "vertical": vertical,
         "counts": {s: counts.get(s, 0) for s in CASE_STATES},
@@ -353,7 +364,128 @@ async def list_ctem_cases(
         "signal_types": SIGNAL_TYPE_LABELS,
     }
     response.headers["Server-Timing"] = view_of.server_timing(phases)
+    # The same phases in the logs (#4152): the list p90 is read from them, never from a browser.
+    logger.info("CTEM cases: list page of %s: %s", user.id, view_of.server_timing(phases))
     return body
+
+
+@dataclass(frozen=True)
+class _ListFilters:
+    """What one list read depends on, its page aside (#4166): equal filters, equal answer."""
+
+    organization_id: uuid.UUID
+    user_id: str
+    vertical: str
+    include_demo: bool
+    state: str | None
+    owner_user_id: str | None
+    priority: str | None
+    asset: str | None
+    primary_asset: str | None
+    signal_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _ListRead:
+    """Every row of one list read, sorted, with its counts, its view and its visibility (#4166)."""
+
+    view: view_of.ViewerView
+    rows: list[dict[str, Any]]
+    counts: dict[str, int]
+    visibility: dict[str, Any]
+
+
+#: The list reads in flight on this worker, by filters (#4166). The Cases list reads every page of a
+#: read at once (``readAllCtemCases``: pages 2..N in parallel); each page re-read every case, the
+#: viewer's view and every summary before keeping its 200 rows (ctem.one: 3 to 5 reads of 0.9 to
+#: 2.7 s at the same second per page load). Pages started while one read runs now share it; a read
+#: started after it ended reads again, so a change committed before a read is never missed.
+_list_reads: dict[_ListFilters, asyncio.Task[_ListRead]] = {}
+
+
+async def _shared_list_read(filters: _ListFilters) -> _ListRead:
+    """The list read of *filters*, shared with the pages of the same read in flight on this worker.
+
+    The read holds its own session: a page whose client goes away closes its request's session,
+    never the one the other pages wait on.
+    """
+    task = _list_reads.get(filters)
+    if task is None:
+        task = asyncio.create_task(_list_read_own_session(filters), name=f"ctem-cases-list:{filters.user_id}")
+        _list_reads[filters] = task
+        task.add_done_callback(
+            lambda done: _list_reads.pop(filters, None) if _list_reads.get(filters) is done else None
+        )
+    else:
+        view_of.mark("list", "shared")
+    # Shielded: a page whose client went away never cancels the read the other pages wait on.
+    return await asyncio.shield(task)
+
+
+async def _list_read_own_session(filters: _ListFilters) -> _ListRead:
+    # The session the case page's detail reads open (#1986), defined below; tests swap it.
+    async with detail_session() as db:
+        return await _list_read(db, filters)
+
+
+async def _list_read(db: AsyncSession, filters: _ListFilters) -> _ListRead:
+    """Every case of the read the viewer sees, in list order.
+
+    The time of each phase is logged (#4152), so a slow list read names its slow phase: the
+    ``Server-Timing`` header reaches the browser only, never the logs the p90 is read from.
+    """
+    laps: dict[str, float] = {}
+    started = time.perf_counter()
+
+    def lap(name: str) -> None:
+        nonlocal started
+        now = time.perf_counter()
+        laps[name] = (now - started) * 1000
+        started = now
+
+    async with view_of.timed("cases"):
+        cases = await store.list_cases(
+            db, organization_id=filters.organization_id, vertical=filters.vertical, include_demo=filters.include_demo
+        )
+    lap("cases")
+    view = await list_view(db, filters.user_id, filters.vertical)
+    lap("view")
+    # A case deleted between the case read and the view read is gone, never hidden (#2113).
+    async with view_of.timed("gone"):
+        cases = await view_of.drop_gone(db, cases, view)
+    lap("gone")
+    # The owner filter also keeps the cases a team the person belongs to owns (#2577).
+    owner_groups: list[str] = []
+    if filters.owner_user_id:
+        from app.api.v1.helpers import get_user_group_ids
+
+        owner_groups = await get_user_group_ids(db, uuid.UUID(filters.owner_user_id))
+    with view_of.timed_sync("rows"):
+        rows, counts = view_of.list_for_viewer(
+            cases,
+            view,
+            state=filters.state,
+            owner_user_id=filters.owner_user_id,
+            priority=filters.priority,
+            asset=filters.asset,
+            primary_asset=filters.primary_asset,
+            signal_type=list(filters.signal_types),
+            limit=len(cases) + 1,
+            offset=0,
+            owner_group_ids=owner_groups,
+        )
+    lap("rows")
+    with view_of.timed_sync("visibility"):
+        visibility = view_of.list_visibility(cases, view)
+    lap("visibility")
+    logger.info(
+        "CTEM cases: list read of %s: %s (%d cases, %d rows)",
+        filters.user_id,
+        ", ".join(f"{name} {ms:.0f} ms" for name, ms in laps.items()),
+        len(cases),
+        len(rows),
+    )
+    return _ListRead(view=view, rows=rows, counts=counts, visibility=visibility)
 
 
 #: The label of each trigger path, in the order of the CTEM trigger model (#2556).
@@ -373,7 +505,13 @@ def _signal_type_filter(values: list[str] | None) -> list[str]:
 
 
 async def _apply_update(
-    db: AsyncSession, case: Any, rows: list[Any], body: CaseUpdate, user: User, vertical: str
+    db: AsyncSession,
+    case: Any,
+    rows: list[Any],
+    body: CaseUpdate,
+    user: User,
+    vertical: str,
+    events: case_loop.PendingEvents | None = None,
 ) -> None:
     """One case change as the caller (the owner check, then the state rules); raises CaseRuleError."""
     if body.owner_user_id and body.owner_user_id != case.owner_user_id:
@@ -384,6 +522,7 @@ async def _apply_update(
         actor=str(user.id),
         actor_kind="user",
         state=body.state,
+        resolution_kind=body.resolution_kind,
         owner_user_id=body.owner_user_id,
         clear_owner=body.clear_owner,
         due_at=body.due_at,
@@ -391,6 +530,7 @@ async def _apply_update(
         evidence=body.evidence,
         accepted_until=body.accepted_until,
         note=body.note,
+        events=events,
     )
 
 
@@ -412,6 +552,8 @@ async def bulk_update_ctem_cases(
     change = CaseUpdate(**body.model_dump(exclude={"case_ids"}))
     updated: list[str] = []
     failed: list[dict[str, str]] = []
+    # ctem_case.owner_changed of each case given an owner, raised after the one commit (#4053).
+    pending = case_loop.PendingEvents()
     for case_id in dict.fromkeys(body.case_ids):
         shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
         if shown is None or demo_hidden_from(shown[0][0], user):
@@ -422,7 +564,7 @@ async def bulk_update_ctem_cases(
             failed.append({"id": str(case_id), "reason": ctem_access.VIEW_ONLY_MESSAGE})
             continue
         try:
-            await _apply_update(db, case, rows, change, user, vertical)
+            await _apply_update(db, case, rows, change, user, vertical, pending)
         except rules.CaseRuleError as exc:
             failed.append({"id": str(case_id), "reason": str(exc)})
             continue
@@ -430,6 +572,7 @@ async def bulk_update_ctem_cases(
     # A refused change wrote nothing (the rules run before any write), so one
     # commit carries exactly the cases in ``updated``.
     await db.commit()
+    await case_loop.publish_pending(pending)
     return {"updated": updated, "failed": failed}
 
 
@@ -501,6 +644,8 @@ async def merge_ctem_cases(
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
             audit_user=user,
+            # #4379: a person's merge ends the merged-away case's work, held items included.
+            actor_kind="user",
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -572,6 +717,89 @@ async def bulk_delete_ctem_cases(
     )
     result = await _delete(db, admin, cases, body.reason, body.dry_run)
     return {**result, "unknown": unknown}
+
+
+class CaseRescope(BaseModel):
+    """The open cases to re-scope (#4181): a filter, named ids, or both."""
+
+    trigger_path: list[str] = Field(default_factory=list, max_length=10)
+    states: list[CaseState] = Field(default_factory=list)
+    case_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    reason: str | None = Field(default=None, max_length=500)
+    cursor: str | None = Field(default=None, max_length=64)
+    #: ``true`` (default) answers what would close and writes nothing.
+    dry_run: bool = True
+    #: #4283: also decide the ``stale_asset`` signals that opened no case (``to_validate``, ``watchlist``)
+    #: when the filter takes ``stale_asset`` and names no case; ``signal_cursor`` continues that walk.
+    include_caseless_signals: bool = True
+    signal_cursor: str | None = Field(default=None, max_length=64)
+    #: #4308: also relabel the signals an earlier re-scope withdrew or released with the old day count
+    #: and threshold (one-shot, follows ``dry_run``).
+    relabel_withdrawn: bool = False
+
+
+@router.post("/rescope")
+async def rescope_ctem_cases(
+    body: CaseRescope,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Decide again the members of open cases against today's profile and inventory (#4181).
+
+    Administrators, ``dry_run`` by default. A case whose every member no longer holds (a
+    ``stale_asset`` record or host seen within ``stale_after_days``) resolves ``not_relevant``,
+    its gates and timers cancelled. Answers ``matched``, ``would_close`` / ``closed``,
+    ``kept_open`` with reasons and paths, and ``next_cursor`` within a 60-second budget.
+    #4283: with ``stale_asset`` in the filter and no case named, ``caseless_signals`` answers the
+    ``to_validate`` / ``watchlist`` signals withdrawn (``threshold_rescoped``) or kept, with its own
+    ``next_cursor`` (sent back as ``signal_cursor``).
+    """
+    _require_xtm_one()
+    from app.services import ctem_case_rescope as rescope
+    from app.services import ctem_stale_signal_rescope as caseless
+
+    organization_id = await _organization_id(db)
+    try:
+        signals = (
+            await caseless.rescope_signals(
+                db,
+                organization_id=organization_id,
+                dry_run=body.dry_run,
+                cursor=body.signal_cursor,
+                seconds=rescope.DEADLINE_SECONDS / 2,
+            )
+            if body.include_caseless_signals and caseless.wanted(body.trigger_path, body.case_ids)
+            else None
+        )
+        relabelled = (
+            await caseless.relabel_withdrawn(db, organization_id=organization_id, dry_run=body.dry_run)
+            if body.relabel_withdrawn
+            else None
+        )
+        result = await rescope.rescope(
+            db,
+            organization_id=organization_id,
+            trigger_paths=body.trigger_path,
+            states=list(body.states),
+            case_ids=body.case_ids,
+            dry_run=body.dry_run,
+            cursor=body.cursor,
+            reason=body.reason,
+            actor=str(admin.id),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # A dry run rolled back inside the service, so the commit is a no-op there; committing on
+    # every path keeps the writes of a real run committed before the response is built.
+    await db.commit()
+    pending = result.pop("pending", None)
+    if pending is not None and not body.dry_run:
+        await case_loop.publish_pending(pending)
+    if signals is not None:
+        result["caseless_signals"] = signals
+    if relabelled is not None:
+        result["relabelled_withdrawn"] = relabelled
+    return result
 
 
 class ThreatPackageRepair(BaseModel):
@@ -840,6 +1068,50 @@ async def put_ctem_case_opening(
     return {**current, "changed": changed, "draining": draining}
 
 
+@router.get("/pqc-compliance")
+async def ctem_pqc_compliance(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Post-quantum compliance (#3975): each dated requirement (CNSA 2.0, NIST IR 8547, NIST SP
+    800-52, Chrome's P-256 authorities) with its status, the open endpoints it covers and the
+    readiness groups and cases behind them, read from the readiness signals and the measured
+    ``tls-pqc`` verdicts. A read: no model call, no write.
+    """
+    _require_xtm_one()
+    from app.services import ctem_pqc_compliance as compliance
+
+    organization_id = await _organization_id(db)
+    reader = await ctem_access.signal_reader(db, user)
+    return compliance.public(await compliance.read(db, organization_id, recorded_by=reader))
+
+
+@router.get("/pqc-compliance/evidence")
+async def ctem_pqc_compliance_evidence(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """The audit export of the post-quantum compliance view (#3975), as a JSON download: the view,
+    the listed endpoint verdicts of every readiness group, the measured ``tls-pqc`` verdicts and
+    the history of every covering case.
+    """
+    _require_xtm_one()
+    import json
+
+    from app.core.utils import build_content_disposition
+    from app.services import ctem_pqc_compliance as compliance
+
+    organization_id = await _organization_id(db)
+    reader = await ctem_access.signal_reader(db, user)
+    body = await compliance.evidence_export(db, organization_id, recorded_by=reader)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    return Response(
+        content=json.dumps(body, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": build_content_disposition(f"pqc-compliance-evidence-{stamp}.json")},
+    )
+
+
 @router.get("/{case_id}")
 async def get_ctem_case(
     case_id: uuid.UUID,
@@ -874,6 +1146,9 @@ async def get_ctem_case(
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
+    # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, [body])
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 
@@ -929,13 +1204,48 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         await case_assets.resolve_named_rows(
             db, getattr(case, "organization_id", None), [*assets, *(affected.get("assets") or [])]
         )
+        # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
+        case_assets.mark_inventory_rows(affected.get("assets"))
+        # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
+        not_held = await case_assets.drop_ambiguous_names(
+            db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")
+        )
+        if getattr(case, "remediation_kind", None) == "patch":
+            # #4331: a member no affected product runs on is set apart, out of the exposed count;
+            # a row with no product reading says when each source last saw the asset.
+            case_versions.set_apart_unaffected(affected)
+            await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
+        crypto = await _crypto_of(db, case, assets, rendered)
         return {
+            # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
+            "crypto": crypto,
             "assets": assets,
+            "assets_not_in_inventory": not_held,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
             # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
             "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),
             "affected_assets": affected,
         }
+
+
+#: The remediation kind of a post-quantum readiness case (ctem_pqc_readiness.ReadinessGroup.evidence).
+CRYPTO_CASE_KIND = "migrate_cryptography"
+
+
+async def _crypto_of(
+    db: AsyncSession, case: Any, assets: list[dict[str, Any]], rendered: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The stored crypto components of a post-quantum case's visible assets, else ``None`` (#3976 slice 5b).
+
+    Read on the assets the viewer's visible issues name and the hosts their evidence named,
+    never on a restricted row; an unreadable store answers ``None`` and the case still reads.
+    """
+    if getattr(case, "remediation_kind", None) != CRYPTO_CASE_KIND:
+        return None
+    from app.services import ctem_crypto_store as crypto_store
+
+    names = [a.get("name") for a in assets] + list(rendered.get("assets_not_in_inventory") or [])
+    return await crypto_store.components_for_case(db, getattr(case, "organization_id", None), names)
 
 
 async def _settings_of(case: Any) -> dict[str, Any]:
@@ -1047,11 +1357,14 @@ async def update_ctem_case(
         raise HTTPException(status_code=404, detail="Case not found")
     (case, rows, _), _ = shown
     await require_acts_on(db, user, rows, vertical)
+    # Start or a reassignment raises ctem_case.owner_changed after the commit (#4053).
+    pending = case_loop.PendingEvents()
     try:
-        await _apply_update(db, case, rows, body, user, vertical)
+        await _apply_update(db, case, rows, body, user, vertical, pending)
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await db.commit()
+    await case_loop.publish_pending(pending)
     refreshed = await visible_case(db, case_id, str(user.id), vertical)
     if refreshed is None:  # deleted by a concurrent writer between the commit and the read
         raise HTTPException(status_code=404, detail="Case not found")
@@ -1090,6 +1403,8 @@ async def record_ctem_case_validation(
             note=body.note,
             run_order=body.run_order,
             evidence_type=body.evidence_type,
+            source_mode=body.source_mode,
+            observed_at=body.observed_at,
             actor=str(user.id),
             actor_kind="user",
             events=pending,
@@ -1102,6 +1417,82 @@ async def record_ctem_case_validation(
     if refreshed is None:
         raise HTTPException(status_code=404, detail="Case not found")
     return refreshed[1]
+
+
+class CaseDataContextGroup(BaseModel):
+    """The owner's values for one asset group (#3879): the suggestion, or what the owner typed."""
+
+    group_id: str = Field(min_length=1, max_length=64)
+    sensitivity_lifetime_years: float = Field(ge=0, le=100)
+    decryption_horizon_years: float = Field(default=8, ge=0, le=100)
+    classification: str | None = Field(default=None, max_length=200)
+
+
+class CaseDataContextConfirm(BaseModel):
+    """Confirm the data context of a post-quantum case: written to OpenCRQ only on this call (#3879)."""
+
+    groups: list[CaseDataContextGroup] = Field(min_length=1, max_length=50)
+    scenario_id: str = Field(default="", max_length=200)
+
+
+async def _acted_case(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, str]:
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    return case, vertical
+
+
+@router.post("/{case_id}/data-context/suggest")
+async def suggest_ctem_case_data_context(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Read the data-security platforms the caller sees and record the suggestion per asset group (#3879).
+
+    Read-only on the platform (Microsoft Purview); nothing is written to OpenCRQ. Without a
+    connected platform the answer is ``no_provider`` and the case is unchanged.
+    """
+    from app.services import ctem_data_context_loop as data_loop
+
+    _require_xtm_one()
+    case, _ = await _acted_case(db, case_id, user)
+    result = await data_loop.suggest(db, case, user_id=str(user.id), actor=str(user.id))
+    await db.commit()
+    return result
+
+
+@router.post("/{case_id}/data-context/confirm")
+async def confirm_ctem_case_data_context(
+    case_id: uuid.UUID,
+    body: CaseDataContextConfirm,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The owner confirms the data context; only then is it written to the OpenCRQ scenario (#3879)."""
+    from app.services import ctem_data_context_loop as data_loop
+
+    _require_xtm_one()
+    case, _ = await _acted_case(db, case_id, user)
+    try:
+        result = await data_loop.confirm(
+            db,
+            case,
+            [g.model_dump() for g in body.groups],
+            user_id=str(user.id),
+            actor=str(user.id),
+            scenario_id=body.scenario_id,
+        )
+    except rules.CaseRuleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if result.get("status") == "error":
+        await db.rollback()
+        raise HTTPException(status_code=502, detail=f"OpenCRQ refused the write: {result.get('reason')}")
+    await db.commit()
+    return result
 
 
 @router.post("/{case_id}/ticket/relink")

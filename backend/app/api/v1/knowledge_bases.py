@@ -136,11 +136,13 @@ from app.models.knowledge_base import (
 from app.models.user import User
 from app.services import kb_documents
 from app.services.audit import log_audit
+from app.services.capabilities import require_capability
 from app.services.chunking import chunk_params_problem, normalize_chunk_params
 from app.services.file_storage import file_storage
 from app.services.integration_credentials import canonical_integration_ids
 from app.services.integration_user_credentials import holder_connected, usable_credential_holder
 from app.services.kb_document_errors import (
+    CONTENT_FAILURE_SENTENCES,
     EMBEDDING_FAILED_EVENT,
     EMBEDDING_FAILED_PREFIX,
     EMBEDDING_FAILED_SEPARATOR,
@@ -600,7 +602,10 @@ async def _assert_kb_manageable(
 
 
 @router.post(
-    "", response_model=KnowledgeBaseResponse, status_code=status.HTTP_201_CREATED
+    "",
+    dependencies=[Depends(require_capability("knowledge.create"))],
+    response_model=KnowledgeBaseResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 async def create_knowledge_base(
     body: CreateKnowledgeBaseRequest,
@@ -1319,6 +1324,7 @@ async def export_knowledge_base(
 
 @router.post(
     "/import",
+    dependencies=[Depends(require_capability("knowledge.create"))],
     response_model=KnowledgeBaseResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -3909,16 +3915,19 @@ async def _kb_to_response(
                 sa_func.count()
                 .filter(KnowledgeDocument.status == "error")
                 .label("error"),
+                _permanent_error_count_column(sa_func),
             ).where(KnowledgeDocument.knowledge_base_id == kb.id)
         )
         row = result.one()
         ready_count = row.ready or 0
         pending_count = row.pending or 0
         error_count = row.error or 0
+        permanent_count = row.permanent or 0
     else:
         ready_count = status_counts.get("ready", 0)
         pending_count = status_counts.get("pending", 0)
         error_count = status_counts.get("error", 0)
+        permanent_count = status_counts.get("permanent", 0)
 
     if latest_error is _UNSET:
         latest_error_result = await db.execute(
@@ -4003,11 +4012,29 @@ async def _kb_to_response(
         latest_error_code=public_error_code(latest_error_message),
         next_auto_retry_at=next_auto_retry_at,
         retryable_error_count=retryable_count,
+        permanent_error_count=permanent_count,
         has_stale_embeddings=bool(stale_info and stale_info.get("stale_chunk_count", 0) > 0),
         stale_tuple_count=(stale_info or {}).get("stale_tuple_count", 0),
         stale_chunk_count=(stale_info or {}).get("stale_chunk_count", 0),
         created_at=kb.created_at.isoformat(),
         updated_at=kb.updated_at.isoformat(),
+    )
+
+
+def _permanent_error_count_column(sql_func):
+    """Count the ``error`` documents whose stored source can never embed (#4387).
+
+    A content failure (no content, no extractable text) fails the same way
+    on every re-embed: the dashboard names it permanent and offers a delete
+    instead of the re-embed advice it gives a provider failure.
+    """
+    return (
+        sql_func.count()
+        .filter(
+            KnowledgeDocument.status == "error",
+            KnowledgeDocument.error_message.in_(sorted(CONTENT_FAILURE_SENTENCES)),
+        )
+        .label("permanent")
     )
 
 
@@ -4037,6 +4064,7 @@ async def _load_kb_status_counts(
             .filter(KnowledgeDocument.status.in_(["pending", "processing"]))
             .label("pending"),
             func.count().filter(KnowledgeDocument.status == "error").label("error"),
+            _permanent_error_count_column(func),
         )
         .where(KnowledgeDocument.knowledge_base_id.in_(kb_ids))
         .group_by(KnowledgeDocument.knowledge_base_id)
@@ -4046,6 +4074,7 @@ async def _load_kb_status_counts(
             "ready": row.ready or 0,
             "pending": row.pending or 0,
             "error": row.error or 0,
+            "permanent": row.permanent or 0,
         }
         for row in result.all()
     }

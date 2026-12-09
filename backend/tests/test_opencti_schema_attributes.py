@@ -682,7 +682,7 @@ async def test_an_identical_value_is_answered_no_change(
     result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
     assert result.content.startswith("No change: 'name' already holds this value on "), result.content
     assert "do not repeat it" in result.content
-    assert f"{root}(id: $id) {{ updated_at }}" in rec.calls[0][0]
+    assert f"{root}(id: $id) {{ updated_at entity_type }}" in rec.calls[0][0]
     assert "updated_at" in _mutations(rec)[0]
 
 
@@ -742,6 +742,65 @@ async def test_a_patch_error_is_returned_as_is(
     )
     result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
     assert result.content == error
+
+
+# ── An indicator is patched through its own mutation, which restarts its decay ──
+
+
+async def test_an_indicator_field_goes_through_the_indicator_patch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The generic SDO patch skips ``indicatorEditField``: a raised score kept the
+    old decay base and the decay manager revoked the indicator again."""
+    executor, rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": "2026-12-09T10:00:00.000Z", "entity_type": "Indicator"}}, None),
+            (
+                {
+                    "indicatorFieldPatch": {
+                        "id": "i1",
+                        "entity_type": "Indicator",
+                        "updated_at": "2026-12-09T11:00:00.000Z",
+                    }
+                },
+                None,
+            ),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="60")
+    assert result.content == "Updated 'x_opencti_score' on [Indicator] i1.", result.content
+    (mutation,) = _mutations(rec)
+    assert "indicatorFieldPatch(id: $id, input: $input)" in mutation
+    assert "stixDomainObjectEdit" not in mutation
+    assert rec.calls[-1][1] == {"id": "i1", "input": [{"key": "x_opencti_score", "value": ["60"]}]}
+
+
+async def test_an_indicator_patch_that_changed_nothing_is_answered_no_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    stamp = "2026-12-09T10:00:00.000Z"
+    executor, _rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": stamp, "entity_type": "Indicator"}}, None),
+            ({"indicatorFieldPatch": {"id": "i1", "entity_type": "Indicator", "updated_at": stamp}}, None),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="60")
+    assert result.content.startswith("No change: 'x_opencti_score' already holds this value"), result.content
+
+
+async def test_a_type_without_its_own_patch_keeps_the_generic_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": "2026-12-09T10:00:00.000Z", "entity_type": "Malware"}}, None),
+            (
+                {"stixDomainObjectEdit": {"fieldPatch": {"id": "m1", "entity_type": "Malware", "updated_at": "x"}}},
+                None,
+            ),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="m1", key="name", value="X")
+    assert result.content == "Updated 'name' on [Malware] m1.", result.content
+    assert "stixDomainObjectEdit" in _mutations(rec)[0]
 
 
 # ── The NLQ filter agent gets the custom-field filter keys ──

@@ -6,7 +6,7 @@ signed by the private key corresponding to this CA and verified against
 it at runtime.
 
 Filigran licenses carry sub-licensing information (OpenCTI / OpenAEV / OpenCRQ
-platform IDs), agentic execution quotas, and the Filigran Copilot flag.
+platform IDs), agentic execution quotas, and the Filigran XTM One flag.
 """
 
 XTM_CA_PEM = """\

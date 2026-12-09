@@ -75,7 +75,9 @@ def test_github_repository_row_is_a_code_repository_keyed_on_host_and_id() -> No
     assert row["internet_facing"] == "no"
     assert "owner:acme" in row["tags"] and "language:python" in row["tags"] and "topic:payments" in row["tags"]
     assert "default-branch:main" in row["tags"]
-    assert row["status"] == "active" and row["last_seen"] == "2026-11-20T10:00:00Z"
+    # #4210: last_seen is the sync's observation (none given here), the push is a tag.
+    assert row["status"] == "active" and row["last_seen"] == ""
+    assert "last-activity:2026-11-20" in row["tags"]
     AssetEntry.model_validate(row)  # the profile accepts it
 
 

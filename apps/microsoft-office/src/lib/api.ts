@@ -170,7 +170,7 @@ async function request<T>(
 /**
  * Fetch the public platform configuration (no auth required).
  *
- * The Office add-in renders product branding ("Filigran Copilot" vs
+ * The Office add-in renders product branding ("Filigran XTM One" vs
  * "XTM One" vs admin-customised `platform_name`) before the user has
  * signed in, so this matches the unauthenticated `/api/v1/platform/config`
  * endpoint the main frontend uses for the same purpose.  If
