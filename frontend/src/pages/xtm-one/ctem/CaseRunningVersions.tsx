@@ -45,8 +45,9 @@ const SOURCE_GLYPHS: Record<string, { icon: IconName; label: string }> = {
 };
 
 // Short labels, key word first, so the Status column shows each one whole in every language at 1080
-// with the Platform and Manifest columns, never cut to a common prefix (UX r3 B1 on #4372).
-const STATUS_LABEL: Record<NonNullable<CtemCaseRunningVersion["status"]>, string> = {
+// with the Platform and Manifest columns, never cut to a common prefix (UX r3 B1 on #4372). Shared with
+// the Affected assets card, so one status reads the same on both cards (UX r4 B1 on #4372).
+export const VERSION_STATUS_LABEL: Record<NonNullable<CtemCaseRunningVersion["status"]>, string> = {
   below_fixed: "Below fix",
   fixed: "Fixed or later",
   not_comparable: "Not comparable",
@@ -54,7 +55,7 @@ const STATUS_LABEL: Record<NonNullable<CtemCaseRunningVersion["status"]>, string
   not_affected: "Not affected",
 };
 
-const STATUS_RANK: Record<NonNullable<CtemCaseRunningVersion["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2, not_affected: 3 };
+export const VERSION_STATUS_RANK: Record<NonNullable<CtemCaseRunningVersion["status"]>, number> = { below_fixed: 0, not_comparable: 1, fixed: 2, not_affected: 3 };
 
 /** "path (scope)" per manifest whose advisories name the row's version vulnerable (#4360). */
 function manifestsOf(row: CtemCaseRunningVersion): string[] {
@@ -215,10 +216,10 @@ export function CaseRunningVersions({
             cell: (r: CtemCaseRunningVersion) =>
               !r.status ? null : (
                 <span className="whitespace-nowrap" data-testid="ctem-case-version-status">
-                  {r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM ? t_i18n("Fix not known") : t_i18n(STATUS_LABEL[r.status])}
+                  {r.status_reason === FIX_NOT_KNOWN_FOR_PLATFORM ? t_i18n("Fix not known") : t_i18n(VERSION_STATUS_LABEL[r.status])}
                 </span>
               ),
-            sortValue: (r: CtemCaseRunningVersion) => (r.status ? STATUS_RANK[r.status] : 9),
+            sortValue: (r: CtemCaseRunningVersion) => (r.status ? VERSION_STATUS_RANK[r.status] : 9),
             csv: (r: CtemCaseRunningVersion) => r.status ?? "",
             hideable: true,
           } satisfies DataTableColumn<CtemCaseRunningVersion>,
@@ -255,9 +256,9 @@ export function CaseRunningVersions({
             label: "Status",
             values: (r: CtemCaseRunningVersion) => [r.status],
             // "Not affected" exists only against vulnerable ranges (#4360, UX r1 A1 on #4372).
-            options: (Object.keys(STATUS_LABEL) as (keyof typeof STATUS_LABEL)[])
+            options: (Object.keys(VERSION_STATUS_LABEL) as (keyof typeof VERSION_STATUS_LABEL)[])
               .filter((s) => s !== "not_affected" || withRanges)
-              .map((s) => ({ value: s, label: t_i18n(STATUS_LABEL[s]) })),
+              .map((s) => ({ value: s, label: t_i18n(VERSION_STATUS_LABEL[s]) })),
           } satisfies DataTableFilter<CtemCaseRunningVersion>,
         ]
       : []),

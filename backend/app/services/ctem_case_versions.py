@@ -1573,10 +1573,14 @@ def versions_on_assets(
     platform_neutral: bool = False,
     fixed_lines: Iterable[str] = (),
     one_reading: Iterable[str] = (),
+    fixed_ranges: Iterable[Mapping[str, str]] = (),
 ) -> dict[str, dict[str, Any]]:
     """Per asset name key, the versions of the case's product it runs (pure).
 
     *fixed_lines* (#3954): one fix per release line, each version compared with its own line's.
+    *fixed_ranges* (#4360): the vulnerable ranges of a package case (:func:`signal_fix_ranges`), so an
+    asset gets the same status as its row of :func:`running_versions`: ``below_fixed`` only inside a
+    range, :data:`NOT_AFFECTED` outside every range.
     *one_reading* (#4183): the asset ids whose rows are one reading; such an asset takes the status
     of its highest version and lists the others in ``also_reported``, as :func:`running_versions`.
 
@@ -1596,6 +1600,7 @@ def versions_on_assets(
         (_platform(r.get("platform")) for r in kept),
         platform_neutral=platform_neutral,
         lines=fixed_lines,
+        ranges=fixed_ranges,
     )
     single = {str(a) for a in one_reading}
     out: dict[str, dict[str, Any]] = {}
@@ -1706,11 +1711,14 @@ async def assets_for_case(db: AsyncSession, case: Any, issues: Iterable[Mapping[
         str(r["asset_id"]) for r in found if matches_case(label, r.get("vendor"), r.get("product"))
     }
     found = [*found, *os_rows(os_assets, product_label=label, skip=counted_assets)]
+    # #4360: the same vulnerable ranges as the Running versions card, read at view time.
+    ranges = signal_fix_ranges(await _signal_evidences(db, case) or [])
     by_asset = versions_on_assets(
         found,
         product_label=label,
         fixed_version=case.fixed_version,
         fixed_versions_by_platform=_case_platform_fixes(case),
+        fixed_ranges=tuple(ranges),
     )
     answer["platform_unverified"] = any(s.get("status_reason") == FIX_NOT_KNOWN_FOR_PLATFORM for s in by_asset.values())
     answer["version_source"] = "inventory"

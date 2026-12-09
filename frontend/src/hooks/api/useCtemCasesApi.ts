@@ -587,7 +587,7 @@ export interface CtemCaseAffectedAsset {
   asset_id?: string;
   versions?: string[];
   sources?: string[];
-  status?: "below_fixed" | "fixed" | "not_comparable";
+  status?: "below_fixed" | "fixed" | "not_comparable" | "not_affected";
   /** Patch cases (#3885): the newest inventory reading the versions come from, its sources and sync date. */
   version_reading?: { sources: string[]; synced_at: string } | null;
   /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */

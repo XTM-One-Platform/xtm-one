@@ -166,3 +166,23 @@ def test_versions_on_assets_reads_not_affected_as_its_best_status() -> None:
         [("3.1.5", versions.NOT_AFFECTED, None), ("10.2.6", "below_fixed", None)], highest=False
     )
     assert verdict == "below_fixed"
+
+
+def test_affected_assets_card_reads_the_same_ranges_as_running_versions() -> None:
+    """UX r4 B1 on #4372: the Affected assets card says what Running versions says for each asset."""
+    rows = [
+        {"name": name, "asset_id": name, "vendor": "", "product": "next", "version": v, "sources": ["github"]}
+        for name, v in (("vpn-gw-01", "10.2.8"), ("fs-paris-01", "3.1.5"), ("web-01", "10.2.6"), ("docs-01", "11.0.10"))
+    ]
+    by_asset = versions.versions_on_assets(
+        rows, product_label="next", fixed_version="11.0.10", fixed_ranges=versions.signal_fix_ranges(EVIDENCES)
+    )
+    assert {name: entry["status"] for name, entry in by_asset.items()} == {
+        "vpn-gw-01": "fixed",
+        "fs-paris-01": versions.NOT_AFFECTED,
+        "web-01": "below_fixed",
+        "docs-01": "fixed",
+    }
+    # No range: the single-fix comparison is unchanged.
+    plain = versions.versions_on_assets(rows, product_label="next", fixed_version="11.0.10")
+    assert plain["fs-paris-01"]["status"] == "below_fixed"
