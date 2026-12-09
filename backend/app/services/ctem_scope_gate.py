@@ -41,6 +41,7 @@ from app.services.ctem_primary_assets import (
     contains_word,
     is_family_word,
     is_generic_word,
+    is_placeholder_software,
     is_url_like,
     link_basis,
     match_kind,
@@ -966,7 +967,8 @@ def resolve(
     software += [s for s in facts.cve_software if str(s or "").strip()]
     # #2523: the software OpenCTI says the threat targets or uses.
     software += [s for s in facts.threat_software if str(s or "").strip()]
-    software = list(dict.fromkeys(software))
+    # #4514: a placeholder reference (``n/a n/a (n/a)``) names no product: never matched to the inventory.
+    software = [s for s in dict.fromkeys(software) if not is_placeholder_software(s)]
     out.software_refs = software
     # #2780: on a threat path a profile product is resolved by more than one shared word.
     matches = threat_profile_match if facts.trigger_path in THREAT_PATHS else _product_matches
