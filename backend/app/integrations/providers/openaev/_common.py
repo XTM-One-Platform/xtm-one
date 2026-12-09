@@ -2261,6 +2261,60 @@ def _degrade_after_transient_retry(err: str) -> str:
     )
 
 
+#: A write error that leaves open whether OpenAEV applied the write: the client
+#: timed out, the transfer broke, or a gateway answered 5xx while the server
+#: kept working (a delete cascade longer than the 30 s client timeout).
+_OUTCOME_UNKNOWN = re.compile(r"request timed out|request failed while trying to|server error \(5\d\d\)")
+
+
+def write_outcome_unknown(err: str | None) -> bool:
+    """Whether a write's error leaves open that OpenAEV applied it (xtm-one #4451)."""
+    return bool(err and _OUTCOME_UNKNOWN.search(err))
+
+
+async def delete_with_read_back(
+    base_url: str,
+    headers: dict[str, str],
+    path: str,
+    action: str,
+    *,
+    what: str,
+    read_path: str | None = None,
+    api: Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]] | None = None,
+    **kwargs: Any,
+) -> tuple[str | None, str]:
+    """DELETE *path*; on an ambiguous failure, re-read the object once before answering.
+
+    A delete whose cascade outlives the client timeout is applied server-side
+    while the call reports a timeout (xtm-one #4451). On such an error
+    (:func:`write_outcome_unknown`) the object is read again (*read_path*,
+    default *path*): a 404 means the delete landed, so the answer is a success;
+    a 200 means it did not, so the error says it is still present and safe to
+    retry once, alone; a read that fails too says the outcome is unknown.
+
+    Returns ``(error, note)``: ``error`` is None on success, and ``note`` is
+    the text to append to the success line when the success was confirmed by
+    the re-read. *api* is the caller module's ``_api`` (so a test patching it
+    there drives both calls); *kwargs* go to both calls (``tenant_id``...).
+    """
+    call = api or _api
+    _, err = await call(base_url, headers, "delete", path, action, **kwargs)
+    if not err or not write_outcome_unknown(err):
+        return err, ""
+    _, read_err = await call(base_url, headers, "get", read_path or path, f"re-read {what} after its delete", **kwargs)
+    if read_err is None:
+        return (
+            f"{err} Read-back: {what} is still present, the delete did not apply. "
+            "Retry it once, alone (not in a parallel batch)."
+        ), ""
+    if is_not_found_error(read_err):
+        return None, " (confirmed by a re-read: the delete call timed out but was applied)"
+    return (
+        f"{err} Outcome unknown: the re-read failed too ({read_err}). Check whether "
+        f"{what} still exists before any retry."
+    ), ""
+
+
 def _annotate_not_found(err: str) -> str:
     """Explain OpenAEV's overloaded 404 so the agent stops guessing.
 
@@ -3768,6 +3822,7 @@ __all__ = [
     "_validate_filter_group",
     "_with_scope_hint",
     "asset_group_member_ids_lines",
+    "delete_with_read_back",
     "describe_filter_group",
     "expectation_label",
     "expectation_result_type",
@@ -3780,4 +3835,5 @@ __all__ = [
     "mirror_content_targets",
     "scoped_safe_request",
     "stored_targets_line",
+    "write_outcome_unknown",
 ]
