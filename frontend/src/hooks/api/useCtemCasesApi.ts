@@ -535,10 +535,8 @@ export interface CtemCaseRunningVersion {
   sources?: string[];
   /** Against the fixed version, when one is known; not_affected: outside every vulnerable range of the case's advisories (#4360). */
   status?: "below_fixed" | "fixed" | "not_comparable" | "not_affected";
-  /** The manifests (path and dependency scope) the version is declared in: its advisories' for a vulnerable version (#4360), else those of the case (#4441). */
+  /** The manifests (path and dependency scope) whose advisories name this version vulnerable (#4360). */
   manifests?: { manifest_path?: string; scope?: string }[];
-  /** The advisories (CVE id, else GHSA id) whose vulnerable range holds this version (#4441). */
-  advisories?: string[];
   /** The asset's os_family (#1572); null when the inventory does not know it. */
   platform?: string | null;
   /** The first asset ids of the row; more_asset_ids counts the rest (#1572). */
@@ -567,9 +565,7 @@ export interface CtemCaseRunningVersions {
   /** Package cases with advisory ranges (#4360): assets outside every vulnerable range. */
   assets_not_affected?: number;
   /** Package cases (#4360): one entry per advisory, its vulnerable range and fix, its manifest and scope. */
-  fixed_ranges?: { range: string; fixed_version?: string; manifest_path?: string; scope?: string; advisory?: string }[];
-  /** Package cases (#4441): the highest fix of the ranges, the version a row must reach to read "Fixed or later". */
-  upgrade_target?: string;
+  fixed_ranges?: { range: string; fixed_version?: string; manifest_path?: string; scope?: string }[];
   /** With no fixed version: the sources the fixed version was looked for in. */
   fixed_version_checked?: string[];
   /** {platform: version} when the remediation names platforms (#1572). */
@@ -591,6 +587,10 @@ export interface CtemCaseAffectedAsset {
   max_cvss: number | null;
   /** Whether the inventory holds an asset of that name (#4039: resolved by name, exactly one match, whatever it runs). */
   in_inventory?: boolean;
+  /** #4417: set when several inventory assets carry this name; none is guessed, so the row opens nothing. */
+  ambiguous?: boolean;
+  /** #4417: how many inventory assets carry this name, with `ambiguous`. */
+  inventory_matches?: number;
   /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
   product_read?: boolean;
   /** The other names the issues give this inventory asset (hostname, FQDN, IP), folded to this one row (#4295). */

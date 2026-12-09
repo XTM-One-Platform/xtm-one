@@ -279,16 +279,6 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
-A package case whose signals carry Dependabot vulnerable ranges reads each
-version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
-inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
-ranges), `not_affected` outside every range below it. A below-fix row names
-the advisories it falls in (`advisories`, CVE id else GHSA id) and the smallest
-fix no range still holds (`fixed_version`); a row outside every range names no
-fix of its own and still carries the case's `manifests` (the ranges it left,
-else all of them), so the card states the target once and every row names its
-lockfile.
-
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
 `product_label` with its single `fixed_version`, is read against its own fix
@@ -408,6 +398,17 @@ and falls back to the grouped read, so it never answers a case fixed.
   `max_cvss` and `max_epss` are `null` with `members_facts_unread` and
   `facts_reason` (`ctem_cases_view.FACTS_UNREAD_REASON`), never "0 KEV" or
   "no CVSS"; `aggregates_restricted` keeps its scope meaning.
+- CVSS version and source (#4442): a member's `cvss` is OpenCTI's v3
+  (`x_opencti_cvss_base_score`) when above 0, else its v4
+  (`x_opencti_cvss_v4_base_score`, `ctem_cases_source.opencti_cvss`); OpenCTI
+  wins over the signal's own advisory score (`signal_own_facts`, v4 first,
+  0 read as none). The member keeps `cvss_version` (`"3"` / `"4"`, `null` when
+  the legacy advisory score names no vector) and `cvss_source` (`opencti` /
+  `advisory`); the summary returns `max_cvss_version` and `max_cvss_source` of
+  the member giving `max_cvss`. The daily Dependabot pass
+  (`ctem_dependabot_gone.refresh_scores`) writes the advisory scores of the
+  open alerts it lists into the signal evidence, so a signal stored before
+  #4370 / #4442 gets its CVSS, version and EPSS with no re-ingest.
 - primary assets of a member (#2563): a signal member carries the primary
   assets its gate decision recorded; an OpenCTI or OpenAEV member reaches them
   at each view build (`ctem_cases_source.with_primary_assets`, one
@@ -472,7 +473,10 @@ failed case read. Versions compare with `ctem_fixed_version.compare_versions`.
 
 The case read also carries `affected_assets` (`ctem_case_versions.assets_for_case`; #4039: each row's
 `in_inventory` says the inventory holds an asset of that name, resolved by name to exactly one asset with its
-`asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it):
+`asset_id`, whatever it runs, and `product_read` says the inventory reads the case's product on it; #4417: a
+name several inventory assets carry gets `ambiguous: true` and `inventory_matches` (the count), no `asset_id`
+and no guess, reads "Several matches" (the count in its tooltip), never "Not in the inventory", and is left off the
+case-level `assets_not_in_inventory`, computed at read time):
 one row per asset the caller's visible issues name (restricted rows and signal
 rows add none), names folded on case and spaces, with `issue_count`,
 `open_issue_count`, `kev` and `max_cvss`, the most exposed first, at most 500
