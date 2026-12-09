@@ -373,13 +373,14 @@ def add_aliases(row: dict[str, Any], aliases: Iterable[str]) -> None:
 
 
 async def inventory_names(
-    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str]
+    db: AsyncSession, organization_id: uuid.UUID | None, names: Iterable[str], *, index: Any = None
 ) -> dict[str, tuple[str, str]]:
     """Per name as given, ``(inventory id, inventory name)`` of the one asset the inventory matcher answers (#4295).
 
     The matcher of ``lookup_assets`` (exact FQDN, name, hostname, IP, MAC): a name it answers ambiguous
     or not at all is left out, never guessed. Up to ``MAX_LOOKUP_KEYS`` names are looked up as asked;
-    more read the inventory's identifier index once. ``{}`` when the store cannot be read.
+    more read the inventory's identifier index once, or use *index* when the caller already read it
+    (#4152: a view build reads it beside its product reads). ``{}`` when the store cannot be read.
     """
     from app.services import organization_asset_store as store
 
@@ -394,7 +395,8 @@ async def inventory_names(
                     if hit.get("id") and not hit.get("ambiguous"):
                         out[value] = (str(hit["id"]), str(hit.get("name") or value))
             else:
-                index = await store.identifier_index(db, organization_id)
+                if index is None:
+                    index = await store.identifier_index(db, organization_id)
                 for value in wanted:
                     _kind, assets = index.match(value)
                     if len(assets) == 1:
@@ -470,9 +472,12 @@ def fold_issue(issue: Any, resolved: Mapping[str, tuple[str, str]]) -> Any:
     return replace(issue, **changes)
 
 
-async def fold_issues(db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any]) -> int:
+async def fold_issues(
+    db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any], *, index: Any = None
+) -> int:
     """Fold the assets of every issue of *issues* (member id to ``SourceIssue``) in place, one lookup (#4295).
 
+    *index* is the inventory's identifier index when the caller already read it (#4152).
     Answers how many issues changed. Never fails a view build: an unreadable inventory folds nothing.
     """
     names = {
@@ -480,7 +485,8 @@ async def fold_issues(db: AsyncSession, organization_id: uuid.UUID | None, issue
         for issue in issues.values()
         for a in (*issue.assets, *(getattr(issue, "assets_not_in_inventory", ()) or ()))
     }
-    resolved = await inventory_names(db, organization_id, names) if names else {}
+    extra = {} if index is None else {"index": index}
+    resolved = await inventory_names(db, organization_id, names, **extra) if names else {}
     changed = 0
     for member_id, issue in list(issues.items()):
         folded = fold_issue(issue, resolved) if resolved else issue

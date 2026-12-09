@@ -2088,13 +2088,19 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
     # The signal members need no product answer either (#4152): read beside them in a session of their
     # own, they were 0.6 to 2.9 s after them on ctem.one (1,934 members), their OpenCTI lookup included.
     signals = asyncio.create_task(_signal_members_apart(primary.id, user_id)) if primary is not None else None
+    # The inventory's identifier index needs no product answer either (#4152): the asset identity fold
+    # read it after the signals, 1.9 to 3.0 s on ctem.one (1,935 members). Only a case whose members
+    # pass the lookup cap reads it: the fold of a smaller one looks its names up as asked (it reads the
+    # index itself in the rare case its names still pass the cap).
+    identities = (
+        asyncio.create_task(_identifier_index_apart(primary.id))
+        if primary is not None and len(members) > _asset_lookup_cap()
+        else None
+    )
     try:
         read = await read_open_issues(db, user_id, vertical, members=members)
     except BaseException:
-        for task in (reach, signals):
-            if task is not None:
-                task.cancel()
-        await asyncio.gather(*(t for t in (reach, signals) if t is not None), return_exceptions=True)
+        await _cancel_side_reads(reach, signals, identities)
         raise
     lap("products")
     view = ViewerView(missing=list(read.missing), reasons=dict(read.reasons), complete=read.complete)
@@ -2110,9 +2116,7 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
         try:
             reached = await _reach_primary_assets(db, primary.id, [*closed, *opened], reach=reach)
         except BaseException:
-            if signals is not None:
-                signals.cancel()
-                await asyncio.gather(signals, return_exceptions=True)
+            await _cancel_side_reads(signals, identities)
             raise
         closed, opened = reached[: len(closed)], reached[len(closed) :]
     lap("primary assets")
@@ -2122,13 +2126,19 @@ async def read_view(db: AsyncSession, user_id: str, vertical: str) -> Any:
         view.issues[issue.member_id] = issue
         view.open_ids.add(issue.member_id)
     if signals is not None:
-        for issue in await signals:
+        try:
+            found = await signals
+        except BaseException:
+            await _cancel_side_reads(identities)
+            raise
+        for issue in found:
             view.issues[issue.member_id] = issue
             view.open_ids.add(issue.member_id)
     lap("signals")
     if primary is not None:
         # #4295: one row per inventory asset, the record name and the hostname of one host folded together.
-        await fold_asset_identities(db, primary.id, view.issues)
+        index = await identities if identities is not None else None
+        await fold_asset_identities(db, primary.id, view.issues, **({} if index is None else {"index": index}))
     lap("asset identities")
     # Where a slow view build spends its time (#2232): the product reads alone were 5-7 s of 60-616 s.
     logger.info(
@@ -2186,11 +2196,14 @@ async def read_case_view(db: AsyncSession, user_id: str, vertical: str, members:
     return view
 
 
-async def fold_asset_identities(db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any]) -> None:
+async def fold_asset_identities(
+    db: AsyncSession, organization_id: uuid.UUID | None, issues: dict[str, Any], *, index: Any = None
+) -> None:
     """Fold each issue's asset names by inventory identity, in place (#4295); never fails a view build.
 
     No *organization_id*: the primary organization is read here, inside the guard, so a view build
-    without one (or whose read fails) keeps its names unfolded. No issue: nothing is read.
+    without one (or whose read fails) keeps its names unfolded. No issue: nothing is read. *index*:
+    the inventory's identifier index already read (:func:`_identifier_index_apart`, #4152).
     """
     from app.services import ctem_case_assets
     from app.services.organizations import get_primary
@@ -2203,7 +2216,7 @@ async def fold_asset_identities(db: AsyncSession, organization_id: uuid.UUID | N
             if primary is None:
                 return
             organization_id = primary.id
-        await ctem_case_assets.fold_issues(db, organization_id, issues)
+        await ctem_case_assets.fold_issues(db, organization_id, issues, **({} if index is None else {"index": index}))
     except Exception:
         logger.info("CTEM cases: asset identities not folded", exc_info=True)
 
@@ -2298,6 +2311,34 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
     except Exception as exc:  # the case list never fails on the inventory links
         logger.info("CTEM cases: primary asset links unread: %s", format_exception_message(exc))
         return pa.PrimaryAssetIndex(), {}
+
+
+def _asset_lookup_cap() -> int:
+    """The name count above which the asset identity fold reads the whole identifier index (#4152)."""
+    from app.services import organization_asset_store as asset_store
+
+    return int(asset_store.MAX_LOOKUP_KEYS)
+
+
+async def _identifier_index_apart(organization_id: uuid.UUID) -> Any:
+    """The inventory's identifier index in a database session of its own, read beside the product reads
+    of a view build (#4152). ``None`` when it cannot be read: the fold then reads it itself, or not."""
+    from app.services import organization_asset_store as asset_store
+
+    try:
+        async with _open_session() as own:
+            return await asset_store.identifier_index(own, organization_id)
+    except Exception as exc:  # the fold never fails a view build
+        logger.info("CTEM cases: inventory identifier index unread: %s", format_exception_message(exc))
+        return None
+
+
+async def _cancel_side_reads(*tasks: asyncio.Task[Any] | None) -> None:
+    """Cancel the side reads of a view build that failed, and wait for them to end (#4152)."""
+    live = [t for t in tasks if t is not None]
+    for task in live:
+        task.cancel()
+    await asyncio.gather(*live, return_exceptions=True)
 
 
 async def _signal_members_apart(organization_id: uuid.UUID, user_id: str) -> list[rules.SourceIssue]:
