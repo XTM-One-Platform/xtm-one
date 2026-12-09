@@ -175,6 +175,10 @@ class SourceIssue:
     course_of_action_id: str | None = None
     course_of_action_name: str | None = None
     cvss: float | None = None
+    #: #4442: the CVSS major version ``cvss`` was read in (``"3"``, ``"4"``), else ``None`` (unknown).
+    cvss_version: str | None = None
+    #: #4442: where ``cvss`` comes from: ``opencti`` or ``advisory`` (the signal's own), else ``None``.
+    cvss_source: str | None = None
     epss: float | None = None
     #: ``None`` on a signal member whose CVEs were not read from OpenCTI (#2225): unknown, never "not KEV".
     kev: bool | None = False
@@ -869,6 +873,8 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
                     proven.add(key)
     inferred = reached - proven
     cvss = [m.cvss for m in members if m.cvss is not None]
+    # #4442: the member giving the highest CVSS names its version and source (the first such member).
+    top = max((m for m in members if m.cvss is not None), key=lambda m: m.cvss or 0.0, default=None)
     epss = [m.epss for m in members if m.epss is not None]
     # #4362: the highest advisory severity, the case's word when no member carries a numeric score.
     severities = [s for m in members if (s := (m.advisory_severity or "").lower()) in ADVISORY_SEVERITIES]
@@ -884,6 +890,8 @@ def aggregates(members: Iterable[SourceIssue]) -> dict[str, object]:
         "opened_on": opened_on,
         "kev_count": sum(1 for m in members if m.kev),
         "max_cvss": max(cvss) if cvss else None,
+        "max_cvss_version": top.cvss_version if top else None,
+        "max_cvss_source": top.cvss_source if top else None,
         "max_epss": max(epss) if epss else None,
         "max_severity": max(severities, key=ADVISORY_SEVERITIES.index) if severities else None,
         # #4362: every member is a development dependency (none runtime or unknown).

@@ -81,7 +81,14 @@ async def test_a_name_matching_two_assets_or_none_stays_name_only() -> None:
     twin: dict[str, Any] = {"name": "twin.example", "provenance": "issue"}
     ghost: dict[str, Any] = {"name": "ghost.example", "provenance": "inventory"}
     await case_assets.resolve_named_rows(cast(Any, _db()), ORG, [twin, ghost])
-    assert twin == {"name": "twin.example", "provenance": "issue", "resolved": False}
+    # #4417: the name two assets carry says so, still with no asset id and no guess.
+    assert twin == {
+        "name": "twin.example",
+        "provenance": "issue",
+        "resolved": False,
+        "ambiguous": True,
+        "inventory_matches": 2,
+    }
     assert ghost == {"name": "ghost.example", "provenance": "inventory", "resolved": False}
 
 

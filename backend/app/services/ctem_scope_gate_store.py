@@ -859,6 +859,9 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     facts' text; a task of another event loop, cancelled or failed, is started again. No profile (a
     caller without one) is never kept.
     """
+    # #4409 third reopen: keyed (and run) on the facts the resolve reads, never on the scores and lookup notes
+    # the decision step adds after the prefetch: those made every decision's resolve a cold one (~10 s a row).
+    facts = resolve_facts(facts)
     run = partial(gate.resolve, profile, facts, primary_assets)
     if profile is None:
         return asyncio.ensure_future(asyncio.to_thread(run))
@@ -879,6 +882,36 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     while len(_RESOLVE_MEMO) > RESOLVE_MEMO_SIZE:
         _RESOLVE_MEMO.popitem(last=False)
     return task
+
+
+#: #4409 third reopen: the :class:`gate.SignalFacts` fields :func:`gate.resolve` never reads, reset by
+#: :func:`resolve_facts`. The prefetch resolves before the CVE scores are read and the decision after,
+#: so with them in the key the resolve of every decision missed the one its prefetch had run.
+_RESOLVE_IGNORED_FACTS: dict[str, Any] = {
+    "cve_lookup": "",
+    "threat_lookup": "",
+    "cve_cvss": None,
+    "cve_epss": None,
+    "cve_kev": False,
+    "cve_cvss_source": "",
+    "cve_epss_source": "",
+    "score_lookup": "",
+    "opencrq_score_lookup": "",
+    "fix_lookup": "",
+    "repositories_left_out": (),
+}
+
+
+def resolve_facts(facts: gate.SignalFacts) -> gate.SignalFacts:
+    """#4409 third reopen: *facts* with the fields the resolve never reads reset (pure), its memo key."""
+    if all(getattr(facts, name) == value for name, value in _RESOLVE_IGNORED_FACTS.items()):
+        return facts
+    return replace(facts, **_RESOLVE_IGNORED_FACTS)
+
+
+#: #4409 third reopen: where :func:`evaluate` adds its step seconds when its caller passes no *timings*
+#: (the decision step of a bulk pass sets it per row, so a test double of ``evaluate`` keeps its signature).
+_EVALUATE_TIMINGS: ContextVar[dict[str, float] | None] = ContextVar("ctem_gate_evaluate_timings", default=None)
 
 
 class ReadDeadlinePassedError(Exception):
@@ -1270,7 +1303,13 @@ async def _prepare_rows(
                 primary_assets = await _session_cached(db, ("links", org), partial(_primary_assets, db, org))
             # Release the connection during the OpenCTI I/O (#2518 review), never under an open savepoint:
             # the release commits the session and would close the transaction a caller's savepoint runs in (#2781).
-            await _with_remote_software(db, row, facts, profile, primary_assets, release=release, reuse_failure=True)
+            read = await _with_remote_software(
+                db, row, facts, profile, primary_assets, release=release, reuse_failure=True
+            )
+            # #4409 third reopen: the resolve the decision runs on the facts read (a fixed version included)
+            # is started here, inside the prefetch bound, so the decision step finds it done.
+            if isinstance(read, gate.SignalFacts) and read is not facts and not _read_deadline_passed():
+                await resolve_off_loop(profile, read, primary_assets)
         except ReadDeadlinePassedError:
             # #4409 reopen: a resolve met the read deadline: the row is not prepared (the check below).
             pass
@@ -1299,9 +1338,13 @@ async def evaluate(
     events: Any = None,
     restore: bool = False,
     remote_reads: bool = True,
+    timings: dict[str, float] | None = None,
 ) -> gate.Decision | None:
     """Decide *row* and write its state and decision; ``None`` when it opened a case or a person
     dismissed it (*restore* decides a dismissed one again). The caller commits.
+
+    *timings* (#4409 third reopen, when given) gets the seconds each step of this decision took
+    (``reads``, ``related``, ``resolve``, ``decide``, ``inventory``), so a bulk pass names its slowest row.
 
     *remote_reads* False (a pass that holds signal row locks, #1953) skips the
     OpenCTI read of the software of the signal's CVEs (#2171) and uses only what
@@ -1327,13 +1370,27 @@ async def evaluate(
     if scenarios is None:
         # #1591 S3: the same OpenCRQ read on every path; a system signal reads with the OpenCRQ sync owner's.
         scenarios = await _scenarios_for(db, row)
+    if timings is None:
+        timings = _EVALUATE_TIMINGS.get()
+    mark = time.monotonic()
+
+    def _step(name: str) -> None:
+        nonlocal mark
+        moment = time.monotonic()
+        if timings is not None:
+            timings[name] = round(timings.get(name, 0.0) + max(0.0, moment - mark), 3)
+        mark = moment
+
     facts = facts_of(row)
     if isinstance(facts, gate.SignalFacts):
         facts = await _with_remote_software(db, row, facts, profile, primary_assets, remote=remote_reads)
         facts = await _with_repository_scope(db, facts)
+    _step("reads")
     related = await related_signals(db, row)
+    _step("related")
     # #4409 second reopen: the resolve the reads above already ran for these facts is reused, never run again.
     resolution = await resolve_off_loop(profile, facts, primary_assets) if isinstance(facts, gate.SignalFacts) else None
+    _step("resolve")
     # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
     decision = await asyncio.to_thread(
         partial(
@@ -1347,8 +1404,10 @@ async def evaluate(
             resolution=resolution,
         )
     )
+    _step("decide")
     decision.record["decided_at"] = at.isoformat()
     await _drop_inventory_held(db, row.organization_id, decision.record)
+    _step("inventory")
     _count_lookup_attempts(decision.record, row.decision)
     row.state = decision.state
     row.decision = decision.record
@@ -1896,9 +1955,11 @@ async def _decide_again(
     decide_by = deadline
     if deadline is not None and rows:
         decide_by = min(max(deadline, mark + DECIDE_FLOOR_SECONDS), deadline + 2 * DECIDE_FLOOR_SECONDS)
+    # #4409 third reopen: the rows the decision step got and the slowest row's seconds by step, in the outcome.
+    slowest: dict[str, float] = {}
     try:
         await _decide_rows(
-            db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap, checkpoint
+            db, rows, counts, by_reader, profiles, links, fallback, at, isolate, decide_by, _lap, checkpoint, slowest
         )
         if rotate:
             for row in rows:
@@ -1909,6 +1970,14 @@ async def _decide_again(
         if phases is not None:
             for step, seconds in spent.items():
                 phases[step] = round(phases.get(step, 0.0) + seconds, 3)
+            phases["rows_prepared"] = phases.get("rows_prepared", 0) + len(rows)
+            if slowest and slowest.get("total", 0.0) > phases.get("slowest_row", 0.0):
+                for step in [key for key in phases if key.startswith("slowest_row_")]:
+                    del phases[step]
+                phases["slowest_row"] = slowest["total"]
+                for step, seconds in slowest.items():
+                    if step != "total":
+                        phases[f"slowest_row_{step}"] = seconds
     return counts
 
 
@@ -1925,6 +1994,7 @@ async def _decide_rows(
     deadline: float | None,
     lap: Callable[[str], None],
     checkpoint: Callable[[dict[str, int]], Awaitable[None]] | None = None,
+    slowest: dict[str, float] | None = None,
 ) -> None:
     """The decision step of :func:`_decide_again`: each row decided, *counts* kept by state (#4349 split).
 
@@ -1934,6 +2004,7 @@ async def _decide_rows(
     #4409 second reopen: and after any row decided once :data:`DECIDE_CHECKPOINT_SECONDS` passed since the
     last commit: one row's decision took seconds on a production profile, the pass was stopped before its
     tenth row and rolled every decision back (0 committed, ``deferred 500``).
+    #4409 third reopen: *slowest* gets the slowest row's seconds by step of :func:`evaluate` and its ``total``.
     """
     since = 0
     last_commit = time.monotonic()
@@ -1961,6 +2032,7 @@ async def _decide_rows(
             # pass, never decided without its risk scenarios.
             counts["deferred"] = counts.get("deferred", 0) + 1
             continue
+        timings: dict[str, float] = {}
         decide = partial(
             evaluate,
             db,
@@ -1972,20 +2044,30 @@ async def _decide_rows(
             remote_reads=False,
         )
         since += 1
-        if not isolate:
-            await decide()
-            counts[row.state] = counts.get(row.state, 0) + 1
-            continue
-        row_id = getattr(row, "id", "?")
+        started = time.monotonic()
+        token = _EVALUATE_TIMINGS.set(timings)
         try:
-            async with db.begin_nested():
+            if not isolate:
                 await decide()
-        except Exception:
-            logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
-            row.updated_at = at
-            counts["failed"] = counts.get("failed", 0) + 1
-            continue
-        counts[row.state] = counts.get(row.state, 0) + 1
+                counts[row.state] = counts.get(row.state, 0) + 1
+                continue
+            row_id = getattr(row, "id", "?")
+            try:
+                async with db.begin_nested():
+                    await decide()
+            except Exception:
+                logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
+                row.updated_at = at
+                counts["failed"] = counts.get("failed", 0) + 1
+                continue
+            counts[row.state] = counts.get(row.state, 0) + 1
+        finally:
+            _EVALUATE_TIMINGS.reset(token)
+            took = round(time.monotonic() - started, 3)
+            if slowest is not None and took >= slowest.get("total", -1.0):
+                slowest.clear()
+                slowest.update(timings)
+                slowest["total"] = took
 
 
 #: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.
