@@ -1364,12 +1364,13 @@ export function GeneralSection({
                 </div>
               )}
               {(() => {
-                // A stored handover the grid above does not offer (a target the
-                // editor may not open, a disabled one, another person's agent
-                // under a company-managed holder): kept by a save, removed here.
+                // A stored handover the grid above cannot select (a target the
+                // editor may not open, a disabled one, a personal agent under a
+                // company-managed holder, the editor's own shown promote-only):
+                // kept by a save, removed here.
                 const offered = new Set(
                   (allAgents ?? [])
-                    .filter((a) => a.id !== agent.id && a.enabled && (!companyManaged || a.is_company_managed || a.user_id === currentUserId))
+                    .filter((a) => a.id !== agent.id && a.enabled && (!companyManaged || a.is_company_managed))
                     .map((a) => a.id),
                 );
                 const unlisted = handoverIds.filter((id) => !offered.has(id));
