@@ -694,7 +694,7 @@ def register(
                     got, gerr = await _api(base_url, headers, "get", f"/api/injects/{new_id}", "read atomic test copy")
                     return json_of(got), gerr
 
-                async def write_test(stored: dict, name: str) -> str | None:
+                async def write_test(stored: dict[str, Any], name: str) -> str | None:
                     body, refusal = stored_atomic_input(stored, {"inject_title": name})
                     if refusal:
                         return refusal
@@ -705,7 +705,11 @@ def register(
 
                 async def test_siblings(text: str) -> set[str]:
                     got, gerr = await _api(
-                        base_url, headers, "post", "/api/atomic-testings/search", "search sibling atomic tests",
+                        base_url,
+                        headers,
+                        "post",
+                        "/api/atomic-testings/search",
+                        "search sibling atomic tests",
                         json=_search_body(size=100, text_search=text),
                     )
                     return set() if gerr else names_of(json_of(got), "inject_title")
@@ -942,7 +946,7 @@ def register(
                 got, gerr = await _api(base_url, headers, "get", f"/api/payloads/{new_id}", "read payload copy")
                 return json_of(got), gerr
 
-            async def write_payload(stored: dict, name: str) -> str | None:
+            async def write_payload(stored: dict[str, Any], name: str) -> str | None:
                 body, refusal = payload_update_body(stored, {"payload_name": name})
                 if refusal:
                     return refusal
@@ -953,13 +957,21 @@ def register(
 
             async def payload_siblings(text: str) -> set[str]:
                 got, gerr = await _api(
-                    base_url, headers, "post", "/api/payloads/search", "search sibling payloads",
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/payloads/search",
+                    "search sibling payloads",
                     json=_search_body(size=100, text_search=text),
                 )
                 return set() if gerr else names_of(json_of(got), "payload_name")
 
             label, name_err = await rename_copy(
-                read_payload, write_payload, "payload_name", purpose=copy_purpose, ref=new_id,
+                read_payload,
+                write_payload,
+                "payload_name",
+                purpose=copy_purpose,
+                ref=new_id,
                 siblings=payload_siblings,
             )
             return copy_answer("payload", new_id, label, name_err)

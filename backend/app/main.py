@@ -2342,6 +2342,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_openaev_link_task)
     _openaev_link_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4584: the "(duplicate)" OpenAEV scenario copies case validations ran, named and linked to
+    # their case once per repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.ctem_openaev_copy_repair import run_upgrade_repair as run_openaev_copy_repair
+
+    _openaev_copy_task = asyncio.create_task(run_openaev_copy_repair(), name="ctem-openaev-copy-repair")
+    _BACKGROUND_ONE_OFFS.add(_openaev_copy_task)
+    _openaev_copy_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4444: the open code_flaw / new_vulnerability cases opened before #4125 re-decided under the
     # vulnerability policy of today, once per repair version (a Redis marker, one replica).
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as run_vulnerability_backfill

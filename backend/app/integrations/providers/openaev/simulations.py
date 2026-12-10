@@ -130,6 +130,18 @@ def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[
     return change
 
 
+def inject_decides(stored: dict[str, Any]) -> bool:
+    """Whether an inject can decide a case (#4584): it carries at least one expectation.
+
+    An inject with no expectation ends INCONCLUSIVE by construction: on a case
+    scenario it is disabled before the launch, never run on the case assets.
+    """
+    if stored.get("inject_expectations"):
+        return True
+    content = stored.get("inject_content")
+    return isinstance(content, dict) and bool(content.get("expectations"))
+
+
 def _contract_ref(raw: Any) -> str:
     """The injector contract id of an inject's ``inject_injector_contract``."""
     if isinstance(raw, dict):
@@ -504,6 +516,94 @@ def register(
             lines += [f"- {line}" for line in excluded]
         return copy_id, "\n".join(lines)
 
+    async def _complete_in_place(
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str
+    ) -> tuple[bool, str]:
+        """#4584: complete a case's own scenario in place before it is launched; ``(ok, note)``.
+
+        The case owns its scenario: no copy. Every enabled inject that is not run
+        (outside *inject_ids*, or off the case assets' platforms) or that cannot
+        decide the case (:func:`inject_decides`) is disabled; disabled injects
+        (placeholders) stay disabled; with *asset_ids* each kept inject targets
+        exactly those assets, no asset group. Everything is read before the first
+        write, so a refusal changes nothing.
+        """
+        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
+        if refusal:
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched."
+        kept_ids = {str(k["row"]["inject_id"]) for k in kept}
+        stored_of: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            iid = str(row["inject_id"])
+            if row.get("inject_enabled") is False:
+                continue
+            stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject")
+            if err or not isinstance(stored, dict):
+                return False, (
+                    f"Case validation refused: inject {iid} could not be read ({err or 'no body'}). "
+                    "Nothing was changed or launched."
+                )
+            stored_of[iid] = stored
+        runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
+        if not runs:
+            return False, (
+                "Case validation refused: no enabled inject of the case scenario can decide the case "
+                "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+            )
+        off: list[str] = []
+        for iid, stored in stored_of.items():
+            if iid in runs:
+                continue
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+                "disable non-deciding case inject",
+                json={"inject_enabled": False},
+            )
+            if err:
+                return (
+                    False,
+                    f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
+                )
+            why = (
+                "no expectation, cannot decide the case" if not inject_decides(stored) else "not run on the case assets"
+            )
+            off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
+        for iid in runs if asset_ids else []:
+            body, bad = stored_inject_input(stored_of[iid], sample_targets_change(stored_of[iid], asset_ids))
+            if bad:
+                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched."
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}",
+                "target case inject at the case assets",
+                json=body,
+            )
+            if err:
+                return (
+                    False,
+                    f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
+                )
+        target = (
+            f"exactly {len(asset_ids)} case asset(s) [{', '.join(asset_ids)}], no asset group"
+            if asset_ids
+            else "the scenario's own targets"
+        )
+        lines = [
+            f"Case {case_id}: scenario {scenario_id} completed in place and launched itself (no copy); "
+            f"{len(runs)} inject(s) run on {target}.",
+            *[f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): runs" for i in runs],
+            *off,
+        ]
+        if excluded:
+            lines.append("Left out, never retargeted across platforms:")
+            lines += [f"- {line}" for line in excluded]
+        return True, "\n".join(lines)
+
     async def manage_openaev_simulation(
         action: str = "",
         exercise_id: str = "",
@@ -734,6 +834,7 @@ def register(
         asset_ids: list[str] | None = None,
         inject_ids: list[str] | None = None,
         copy_purpose: str = "",
+        case_id: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         if not scenario_id:
@@ -754,7 +855,16 @@ def register(
                 )
             prefix = ""
             requested_id = scenario_id
-            if sample or chosen:
+            case_ref = (case_id or "").strip()
+            if case_ref:
+                ok, case_note = await _complete_in_place(
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref
+                )
+                if not ok:
+                    return case_note
+                prefix = case_note + "\n"
+                launched_id = scenario_id
+            elif sample or chosen:
                 copy_id, sample_note = await _sample_copy(
                     scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen))
                 )
@@ -1138,6 +1248,13 @@ def register(
                         "description": "launch: the only injects the copy runs.",
                     },
                     "copy_purpose": PURPOSE_PARAM,
+                    "case_id": {
+                        "type": "string",
+                        "description": (
+                            "launch: the CTEM case this scenario validates: completed and launched in place "
+                            "(no copy; non-deciding injects disabled, the rest on asset_ids)."
+                        ),
+                    },
                 },
                 "required": ["action", "scenario_id"],
             },

@@ -28,6 +28,7 @@ or subject/body it did not touch.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
@@ -290,17 +291,19 @@ def register(
                 got, gerr = await _api(base_url, headers, "get", f"{path}/{new_id}", f"read {label} copy")
                 return json_of(got), gerr
 
-            async def write_copy(stored: dict, new_name: str) -> str | None:
+            async def write_copy(stored: dict[str, Any], new_name: str) -> str | None:
                 body = {k: stored.get(k) for k in spec["writable"].values() if stored.get(k) is not None}
                 body[name_key] = new_name
-                _, werr = await _api(
-                    base_url, headers, "put", f"{path}/{new_id}", f"name {label} copy", json=body
-                )
+                _, werr = await _api(base_url, headers, "put", f"{path}/{new_id}", f"name {label} copy", json=body)
                 return werr
 
             async def siblings(text: str) -> set[str]:
                 got, gerr = await _api(
-                    base_url, headers, "post", f"{path}/search", f"search sibling {label}s",
+                    base_url,
+                    headers,
+                    "post",
+                    f"{path}/search",
+                    f"search sibling {label}s",
                     json=_search_body(size=100, text_search=text),
                 )
                 return set() if gerr else names_of(json_of(got), name_key)

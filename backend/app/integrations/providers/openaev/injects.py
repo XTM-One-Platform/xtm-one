@@ -1121,7 +1121,7 @@ def register(
                 got, gerr = await _api(base_url, headers, "get", f"{base}/injects/{new_id}", "read inject copy")
                 return json_of(got), gerr
 
-            async def write_copy(stored: dict, name: str) -> str | None:
+            async def write_copy(stored: dict[str, Any], name: str) -> str | None:
                 body, refusal = stored_inject_input(stored, {"inject_title": name})
                 if refusal:
                     return refusal

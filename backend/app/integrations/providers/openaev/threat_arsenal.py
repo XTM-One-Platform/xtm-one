@@ -1862,7 +1862,8 @@ def register(
                 # (best-effort). A bare duplicate otherwise inherits only the
                 # source's tags and name. Never blocks: a failure still returns the copy.
                 ai_tag_id = await _ensure_ai_tag_id()
-                copy_label, name_err = "", "OpenAEV returned no id for the copy"
+                copy_label = ""
+                name_err: str | None = "OpenAEV returned no id for the copy"
                 if new_id:
                     new_ref = str(new_id)
 
@@ -1876,7 +1877,7 @@ def register(
                             stored = {**stored, "action_name": _derive_action_name(stored)}
                         return stored, gerr
 
-                    async def write_dup(current: dict, new_name: str) -> str | None:
+                    async def write_dup(current: dict[str, Any], new_name: str) -> str | None:
                         nonlocal dup
                         tags = [str(t) for t in (current.get("action_tags") or [])]
                         if ai_tag_id and ai_tag_id not in tags:
@@ -1885,8 +1886,12 @@ def register(
                         if merr:
                             return merr
                         put_resp, perr = await _api(
-                            base_url, headers, "put", f"{_ARSENAL}/{new_ref}",
-                            "name and tag duplicated action", json=merged,
+                            base_url,
+                            headers,
+                            "put",
+                            f"{_ARSENAL}/{new_ref}",
+                            "name and tag duplicated action",
+                            json=merged,
                         )
                         if not perr:
                             dup = json_of(put_resp) or dup
@@ -1896,7 +1901,11 @@ def register(
                         return {_derive_action_name(i) for i in await _search_arsenal_by_name(text)}
 
                     copy_label, name_err = await rename_copy(
-                        read_dup, write_dup, "action_name", purpose=copy_purpose, ref=new_ref,
+                        read_dup,
+                        write_dup,
+                        "action_name",
+                        purpose=copy_purpose,
+                        ref=new_ref,
                         siblings=dup_siblings,
                     )
                 head = copy_answer("threat arsenal action", new_id, copy_label, name_err)
