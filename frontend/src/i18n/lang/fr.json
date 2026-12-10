@@ -24073,6 +24073,7 @@
   "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}": "{count, plural, =0 {Aucune source reprise} one {Source reprise} other {# sources reprises}}",
   "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {Aucune source retirée} one {Source retirée} other {# sources retirées}}",
   "Back to Paths": "Retour aux chemins",
+  "Built in": "Intégré",
   "Add integrations": "Ajouter des intégrations",
   "Add a new source": "Ajouter une nouvelle source",
   "Path settings": "Paramètres du chemin",
