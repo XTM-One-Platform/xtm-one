@@ -480,6 +480,17 @@ def _unapplied_share_choice_note(integration: Any, share_choice: bool) -> str:
     return ""
 
 
+def _canonical_owner_is(entity: Any, uid: uuid.UUID | str | None) -> bool:
+    """Whether *uid* owns *entity* (ids compared in canonical form)."""
+    owner = getattr(entity, "user_id", None)
+    if owner is None or uid is None:
+        return False
+    try:
+        return uuid.UUID(str(owner)) == uuid.UUID(str(uid))
+    except ValueError:
+        return False
+
+
 async def _load_caller_user_for_builder(_db: AsyncSession, uid: uuid.UUID):
     """Load the caller's ``User`` row.
 
@@ -5922,7 +5933,12 @@ def build_agent_builder_tool(
             # The caller is read before any edit: a read after them would
             # autoflush the agent UPDATE and wait on another writer of the row
             # with no lock_timeout, past the bounded versioning lock.
-            _share_caller = await _load_caller_user_for_builder(_db, uid)
+            # The owner may change the grants whatever its role: no read.
+            _share_caller = (
+                None
+                if _canonical_owner_is(agent, uid)
+                else await _load_caller_user_for_builder(_db, uid)
+            )
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
