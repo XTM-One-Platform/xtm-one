@@ -304,11 +304,13 @@ def signal_inbox_loop_sleep(drained: dict[str, Any]) -> float:
     """#4671 slice 4b: what the drain loop sleeps after a pass that answered *drained*.
 
     :data:`DRAIN_LOOP_BUSY_SECONDS` when the pass settled deliveries (recorded, settled as no-op, folded or
-    dead-lettered) and left none deferred, so a backlog drains pass after pass; otherwise
-    :data:`DRAIN_LOOP_IDLE_SECONDS`.
+    dead-lettered), so a backlog drains pass after pass; otherwise :data:`DRAIN_LOOP_IDLE_SECONDS`.
+    Deliveries ``deferred`` by a pass that settled some are backlog the pass budget left, never idleness:
+    on ctem.one (build 794c71c, 10 Dec 2026) every pass under a 99k backlog deferred by
+    ``pass_budget_reached`` and the loop slept the idle 10 s after each one.
     """
     settled = sum(int(drained.get(key, 0) or 0) for key in ("recorded", "recorded_noop", "coalesced", "dead_lettered"))
-    if settled and not drained.get("deferred"):
+    if settled:
         return DRAIN_LOOP_BUSY_SECONDS
     return DRAIN_LOOP_IDLE_SECONDS
 
