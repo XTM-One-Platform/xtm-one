@@ -89,7 +89,14 @@ open starvation episode as `worker_starvation` (#4347). Every
 `run.completed`, `run.failed` and cancelled run event carries `resumes`,
 `resumed` and `completed_calls` read off the run's resume history
 (`assignment_run_resume.prior_work`, #4266); a completed run that resumed is
-never `partial` nor `lost_to_restarts` for the resume alone. A
+never `partial` nor `lost_to_restarts` for the resume alone. `completed_calls`
+is the tool calls the run's earlier attempts completed (replayed on resume),
+or a cancelled run's calls: a run that never resumed says 0 whatever it did.
+The run's own work is `actions` (every tool call it made, its replayed calls
+included: `AssignmentRun.actions_taken`, or the calls of a delegated child
+run's stored log, `platform_events.actions_in_log`) and `acted` (`actions` >
+0), both filter keys of `run.completed` and `run.failed`, so a supervisor
+filters idle runs out without `get_run` (#4547). A
 background task whose parent run has ended is cancelled, not run again after
 a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
 `cancelled` with it (`_cancel_child_run`). A task cancelled once its turn had
