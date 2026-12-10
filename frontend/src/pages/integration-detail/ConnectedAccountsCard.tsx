@@ -41,6 +41,8 @@ export function ConnectedAccountsCard({ integration }: { integration: Integratio
   };
 
   const count = people?.length ?? integration.connected_user_count ?? 0;
+  // On an API key integration nobody connects an account: each person enters their own key.
+  const ownKey = integration.auth_type === "api_key";
 
   return (
     <Card>
@@ -54,10 +56,12 @@ export function ConnectedAccountsCard({ integration }: { integration: Integratio
       </CardHeader>
       <CardContent className="space-y-2">
         <p className="content-compact text-default-secondary">
-          {t_i18n("Each person this integration is shared with connects their own account. You see who did, never their credentials.")}
+          {ownKey
+            ? t_i18n("Each person this integration is shared with enters their own API key. You see who did, never their keys.")
+            : t_i18n("Each person this integration is shared with connects their own account. You see who did, never their credentials.")}
         </p>
         {!isLoading && count === 0 && (
-          <p className="content-compact text-default-secondary">{t_i18n("Nobody has connected their own account yet.")}</p>
+          <p className="content-compact text-default-secondary">{ownKey ? t_i18n("Nobody has entered their own API key yet.") : t_i18n("Nobody has connected their own account yet.")}</p>
         )}
         {people?.map((person) => {
           const statusCfg = INTEGRATION_STATUS[person.status] ?? INTEGRATION_STATUS.disconnected;
