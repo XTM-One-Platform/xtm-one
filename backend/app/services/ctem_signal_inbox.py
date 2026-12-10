@@ -17,6 +17,7 @@ error, replayable by an administrator, never deleted unrecorded.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from collections.abc import Mapping
@@ -293,6 +294,41 @@ def coalesce(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[
     return kept, folded
 
 
+#: #4671: the phases of a drain pass, in the order a batch runs them (the pass log names them so).
+PASS_PHASES = ("gate", "claim", "fold", "noop", "record", "settle")
+
+
+#: #4671: the phases of the pass under way: set by :func:`drain_within`, shared by its workers (the tasks
+#: copy the context, the dict is the same), read by :func:`drain`; unset outside a pass.
+_PASS_PHASES: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar(
+    "ctem_signal_inbox_pass_phases", default=None
+)
+
+
+def _phases() -> dict[str, float]:
+    return dict.fromkeys(PASS_PHASES, 0.0)
+
+
+def _lap(phases: dict[str, float] | None, phase: str, started: float) -> float:
+    """#4671: add the seconds since *started* to *phase* of *phases* (when given); now, for the next lap."""
+    now = time.monotonic()
+    if phases is not None:
+        phases[phase] = phases.get(phase, 0.0) + (now - started)
+    return now
+
+
+def phase_line(phases: Mapping[str, float], counts: Mapping[str, int], *, workers: int, wall: float) -> str:
+    """#4671: one pass's phases as the log reads them: seconds summed over its workers, and per recording.
+
+    What a pass spends where, so the recordings a pass settles are read against what it spent on
+    claiming, folding, recording and deleting (the per-delivery cost of #4671 item 4). Pure.
+    """
+    parts = ", ".join(f"{name} {phases.get(name, 0.0):.2f}s" for name in PASS_PHASES)
+    recorded = int(counts.get("recorded", 0) or 0) + int(counts.get("retried", 0) or 0)
+    per = phases.get("record", 0.0) / recorded if recorded else 0.0
+    return f"{parts}; {workers} worker(s), {wall:.1f}s wall, {per:.2f}s per recording"
+
+
 async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> dict[str, int]:
     """Record up to *limit* waiting deliveries; the counts recorded, retried, dead-lettered, coalesced, deferred.
 
@@ -313,10 +349,14 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     *deadline* (a ``time.monotonic()`` value, #2774) sizes the claim to the rows the time left can
     record (#4280) and is read before every row: past it the batch stops and the rows left get their
     lease back (counted ``deferred``).
+
+    #4671: inside a pass of :func:`drain_within`, the seconds the batch spends claiming, folding,
+    settling no-ops, recording and deleting are added to the pass's phases (:data:`PASS_PHASES`).
     """
     from app.core.database import async_session
 
     counts = _counts()
+    phases = _PASS_PHASES.get()
     if deadline is not None:
         left = deadline - time.monotonic()
         if left < RECORD_TIMEOUT_SECONDS:
@@ -324,9 +364,11 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             return counts
         # #4280: never claim more rows than the time left can record at the measured pace.
         limit = max(1, min(limit, int(left / max(_record_seconds, 0.001))))
+    lap = time.monotonic()
     async with async_session() as db:
         rows = await claim(db, limit)
         await db.commit()
+    lap = _lap(phases, "claim", lap)
     if not rows:
         return counts
     batch = [
@@ -357,6 +399,7 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             settled.append(row_id)
             unsettled.remove(row_id)
         counts["coalesced"] = len(folded)
+        lap = _lap(phases, "fold", lap)
         # #4280: a delivery no recorder can use is settled before the scope gate, with no recording.
         noop = await _settle_noops(batch)
         if noop:
@@ -366,6 +409,7 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 unsettled.remove(row_id)
             batch = [row for row in batch if row[0] not in settled_noop]
             counts["recorded_noop"] = len(noop)
+        lap = _lap(phases, "noop", lap)
         for row in batch:
             # #4172: a recording is started only with RECORD_TIMEOUT_SECONDS left before the deadline, so
             # the pass ends inside its budget instead of running into the grace and its cancellation.
@@ -377,6 +421,7 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             if await _record_row(row, counts):
                 settled.append(row[0])
             unsettled.remove(row[0])
+        lap = _lap(phases, "record", lap)
     except asyncio.CancelledError:
         # #4172: a cancelled pass never counts as an attempt: the claimed rows it did not settle, the one
         # being recorded included, get their lease back (shielded, the cancellation is already under way).
@@ -385,6 +430,7 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             await asyncio.shield(_settle_cut_batch(list(settled), list(unsettled)))
         raise
     await _delete_many(settled)
+    _lap(phases, "settle", lap)
     return counts
 
 
@@ -562,13 +608,28 @@ async def drain_within(
     every row (#2774), so a slow recorder never holds the pass past it by more than one row.
     #4280: :func:`drain_workers` workers drain side by side, each its own claimed batch, over the
     same kept gate reads; one worker that finds the inbox empty stops, the others go on.
+    #4671: a pass that settled or deferred anything logs where its time went (``pass phases``).
     """
-    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
-
     totals = _counts()
-    stop = deadline if deadline is not None else time.monotonic() + budget_seconds
+    started = time.monotonic()
+    stop = deadline if deadline is not None else started + budget_seconds
     if len(_SHARED_GATE_READS) > SHARED_GATE_READS_MAX:
         _SHARED_GATE_READS.clear()
+    # #4671: where the pass spends its time, logged once per pass that settled or deferred anything.
+    phases = _phases()
+    token = _PASS_PHASES.set(phases)
+    try:
+        return await _drain_pass(limit, stop, started, totals, phases)
+    finally:
+        _PASS_PHASES.reset(token)
+
+
+async def _drain_pass(
+    limit: int, stop: float, started: float, totals: dict[str, int], phases: dict[str, float]
+) -> dict[str, int]:
+    """The body of :func:`drain_within`, its phases bound to the context."""
+    from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
+
     # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
     # software profile and link index for every one (seconds each on a large inventory: every
     # delivery ran past RECORD_TIMEOUT_SECONDS). One pass shares them, as the purge resync does (#3139).
@@ -576,17 +637,24 @@ async def drain_within(
     # #4280: and no delivery waits on an OpenCTI read at record time: a signal that needs one is
     # recorded ``new`` and decided by the scope gate's bulk pass (``drain_new``), reads taken up front.
     with shared_reads(_SHARED_GATE_READS), local_record_time_gate():
-        if not await _gate_reads_ready(stop):
+        ready = await _gate_reads_ready(stop)
+        _lap(phases, "gate", started)
+        if not ready:
             return totals
         workers = drain_workers()
         if workers == 1:
             await _drain_worker(limit, stop, totals)
-            return totals
-        # #4280: the tasks copy this context, so every worker records under the same kept reads and gate.
-        async with asyncio.TaskGroup() as group:
-            for _ in range(workers):
-                group.create_task(_drain_worker(limit, stop, totals))
-        return totals
+        else:
+            # #4280: the tasks copy this context, so every worker records under the same kept reads and gate.
+            async with asyncio.TaskGroup() as group:
+                for _ in range(workers):
+                    group.create_task(_drain_worker(limit, stop, totals))
+    if any(totals.values()):
+        logger.info(
+            "CTEM signal inbox: pass phases: %s",
+            phase_line(phases, totals, workers=workers, wall=time.monotonic() - started),
+        )
+    return totals
 
 
 async def _drain_worker(limit: int, stop: float, totals: dict[str, int]) -> None:
