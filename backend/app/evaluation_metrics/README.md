@@ -204,7 +204,10 @@ The canonicalizer identifies an object from what it says:
 
 The aligned scores pair objects within their ontology class (compatible classes for the soft
 score), so their compute bound (`MAX_ENTRY_PRODUCT`) applies to each class's block, not to the
-whole entry. Past it, as for `structured_json`, the answer is credited nothing
+whole entry. A block past it settles its pairs of one class and one folded name first (the
+most credit a pair earns) and pairs the rest optimally, so a long list of indicators named alike
+on both sides is scored. When the rest is still past it, as for `structured_json`, the answer is
+credited nothing
 (`prediction_too_many_objects`: every reference item missed, every predicted one extra) when
 the reference aligns with itself within the bound, else the entry is `skipped`
 (`too_many_objects`); both report `largest_block_product`. Their relationship reading also

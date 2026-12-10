@@ -56,7 +56,7 @@ import logging
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from pathlib import Path
@@ -399,6 +399,18 @@ class ExtractionOptions:
     #: Chosen on DEV-T, DEV-C and DEV-X (§8.8): both corroborated modes beat the stage and the
     #: whole-report reading alone on every curated gold; "recall" suits a complete gold.
     technique_mode: str = "recall"
+    #: Every ATT&CK technique of the answer, however found (named, linked by name, from
+    #: behaviour), checked last against the whole-report reading ``technique_mode`` also reads
+    #: (one call for both): "exact" keeps one that reading lists by the same id, or that the
+    #: report writes by id; "off" keeps them all. A technique and its parent or sibling are
+    #: two claims, so the id must agree, not only its family.
+    technique_corroboration: str = "off"
+    #: How many times the report is read, concurrently, before one answer is kept (a
+    #: self-consistency vote): the first reading's objects that more than half of the readings
+    #: hold (by kind and one folded name) are kept, with the relationships between them. An
+    #: object one reading invents and the next does not is the least reliable. 1: one reading.
+    #: Every reading costs as much as one: 2 doubles the model calls, not the time.
+    vote_samples: int = 1
     max_chars: int = 400_000
 
 
@@ -487,6 +499,10 @@ class _Pipeline:
         self._other_readings: dict[str, set[str]] = {}
         #: Every technique candidate with its verdict score (thresholds swept offline).
         self.technique_scores: list[dict] = []
+        #: The whole-report reading's techniques (exact ATT&CK ids, each on a verbatim quote),
+        #: read once: ``None`` until read, an empty set when the call failed.
+        self._report_reading: set[str] | None = None
+        self._report_reading_failed = False
         #: The relationship chunks that name an entity, and the pairs the pair pass decided.
         self.relation_chunks: list[Chunk] = []
         #: ATT&CK id -> the names a report writes it by (its name, "Parent: Sub"), for
@@ -1209,30 +1225,58 @@ class _Pipeline:
         self.stats["techniques_not_selected"] = len(quotes) - self.stats["techniques_selected"]
         return result
 
+    async def report_reading(self, by_id: Mapping[str, object]) -> set[str] | None:
+        """The ATT&CK ids one whole-report call lists, each on a verbatim quote of the report
+        (a technique listed without one is not read in the text: "" is in any text); read once
+        for every step that corroborates with it. ``None`` when the call failed."""
+        if self._report_reading is not None or self._report_reading_failed:
+            return self._report_reading
+        from app.services.content_safety import wrap_untrusted
+
+        answer = await self.call(step="technique_report", system=TECHNIQUE_REPORT_SYSTEM,
+                                 user=wrap_untrusted(self.text, "report text", stable=True), schema=TECHNIQUE_REPORT_SCHEMA)
+        if answer is None:
+            self.stats["failed_technique_report"] += 1
+            self._report_reading_failed = True
+            return None
+        flat = " ".join(self.text.split()).lower()
+
+        def quoted(evidence: object) -> bool:
+            quote = " ".join(str(evidence or "").split()).lower()
+            return bool(quote) and quote in flat
+
+        self._report_reading = {
+            attack_id for t in answer.get("techniques", [])
+            if (attack_id := str(t.get("id", "")).strip().upper()) in by_id and quoted(t.get("evidence"))
+        }
+        return self._report_reading
+
+    async def corroborate_techniques(
+        self, objects: list[_Candidate], written: set[str], catalogue: list
+    ) -> set[str]:
+        """The refs of the ATT&CK techniques of *objects* the whole-report reading does not
+        list by the same id (``technique_corroboration`` "exact"), the ids the report writes
+        (*written*) excepted; none when the reading failed (the answer stands)."""
+        reading = await self.report_reading({t.attack_id.upper(): t for t in catalogue})
+        if reading is None:
+            return set()
+        dropped = {
+            obj.ref for obj in objects
+            if obj.kind == "attack-pattern-id" and obj.ref not in written and (obj.value or "").upper() not in reading
+        }
+        self.stats["techniques_not_corroborated"] = len(dropped)
+        return dropped
+
     async def _corroborated(self, kept: list[int], proposals: list, scores: dict[int, float], by_id: dict) -> list[int]:
         """The kept candidates a second reading supports (``technique_mode``): one whole-report
         call lists the techniques the report shows, each on a verbatim quote; "precision" keeps
         a candidate whose parent technique that reading lists, "balanced" also one with an
         explicit verdict or two or more checked quotes."""
-        from app.services.content_safety import wrap_untrusted
-
         parent = lambda attack_id: attack_id.split(".")[0]  # noqa: E731
-        answer = await self.call(step="technique_report", system=TECHNIQUE_REPORT_SYSTEM,
-                                 user=wrap_untrusted(self.text, "report text", stable=True), schema=TECHNIQUE_REPORT_SCHEMA)
-        if answer is None:  # no second reading: the stage's decision stands
-            self.stats["failed_technique_report"] += 1
+        reading = await self.report_reading(by_id)
+        if reading is None:  # no second reading: the stage's decision stands
             return kept
-        flat = " ".join(self.text.split()).lower()
-
-        def quoted(evidence: object) -> bool:
-            # A technique listed without a quote is not read in the text: "" is in any text.
-            quote = " ".join(str(evidence or "").split()).lower()
-            return bool(quote) and quote in flat
-
-        read = {
-            parent(str(t.get("id", "")).strip().upper()) for t in answer.get("techniques", [])
-            if str(t.get("id", "")).strip().upper() in by_id and quoted(t.get("evidence"))
-        }
+        read = {parent(attack_id) for attack_id in reading}
         quotes: dict[str, int] = defaultdict(int)
         best: dict[str, float] = defaultdict(float)
         for i in kept:
@@ -2869,7 +2913,7 @@ async def _catalogue(techniques: TechniqueCatalogue) -> list | None:
         return None
 
 
-async def extract_stix(
+async def _draft(
     text: str,
     call: StructuredCall,
     *,
@@ -2882,20 +2926,8 @@ async def extract_stix(
     read_publisher: bool = False,
     platform_names: PlatformNames | None = None,
     embed: Embed | None = None,
-) -> ExtractionResult:
-    """Extract the STIX objects and relationships of *text* (see the module docstring).
-
-    *knowledge* links names to a knowledge base (``mitre_attack.lookup_attack_names``);
-    without it, names stay as the text writes them. *techniques* is the technique
-    catalogue the ``behaviour_techniques`` option classifies behaviours against.
-    *platform_names* names the objects as the platform the bundle goes to names those it
-    holds (:func:`_platform_names`); without it, names stay the text's and ATT&CK's.
-    *read_title*: the report is named by the title its opening writes, read by one call
-    and kept only when the text holds it; *document_name* (else
-    :func:`.bundle.default_report_name`) names it otherwise. The same call reads the
-    organization that published the report, its ``created_by_ref``: with *read_title*, or
-    with *read_publisher* alone when the caller names the report (a name the caller gives
-    says nothing of who published it)."""
+) -> _Draft:
+    """One reading of *text*, everything but the bundle (:func:`extract_stix`)."""
     options = options or ExtractionOptions()
     usage = usage or Usage()
     truncated = len(text) > options.max_chars
@@ -2983,6 +3015,11 @@ async def extract_stix(
         objects = [obj for obj in objects if obj.ref not in unlinked]
         relations = [r for r in relations if r.source not in unlinked and r.target not in unlinked]
         pipeline.stats["attack_patterns_without_attack_id"] = len(unlinked)
+    if options.technique_corroboration == "exact" and catalogue:
+        written = {c.ref for c in patterns if c.kind == "attack-pattern-id"}
+        uncorroborated = await pipeline.corroborate_techniques(objects, written, catalogue)
+        objects = [obj for obj in objects if obj.ref not in uncorroborated]
+        relations = [r for r in relations if r.source not in uncorroborated and r.target not in uncorroborated]
     if options.product_names:
         objects, relations = _product_names(pipeline, objects, relations)
     if options.ransomware_twins:
@@ -3022,6 +3059,89 @@ async def extract_stix(
     stages["relations_final"] = relations
     stages["relations_off_ontology"] = pipeline.off_ontology
     stages["technique_scores"] = pipeline.technique_scores
+    return _Draft(pipeline, extracted, relations, stages, document_name, publisher, text)
+
+
+@dataclass
+class _Draft:
+    """A reading's objects and relationships before the bundle: what a vote compares."""
+
+    pipeline: _Pipeline
+    extracted: list[ExtractedObject]
+    relations: list[ExtractedRelation]
+    stages: dict[str, list]
+    document_name: str
+    publisher: str
+    text: str
+
+
+def _vote_keys(obj: ExtractedObject) -> set[tuple[str, str]]:
+    names = [obj.name, obj.value, *obj.aliases]
+    return {(obj.kind, key) for key in (surface_key(n) for n in names if n) if key}
+
+
+def _voted(drafts: list[_Draft]) -> _Draft:
+    """The first draft, keeping its objects more than half of the drafts hold (by kind and
+    one folded name, counting itself) and the relationships between kept objects."""
+    first, others = drafts[0], drafts[1:]
+    held = [set().union(*(_vote_keys(obj) for obj in d.extracted)) for d in others]
+    kept = [
+        obj for obj in first.extracted
+        if not _vote_keys(obj) or 1 + sum(bool(_vote_keys(obj) & h) for h in held) > len(drafts) / 2
+    ]
+    refs = {obj.ref for obj in kept}
+    relations = [r for r in first.relations if r.source in refs and r.target in refs]
+    first.pipeline.stats["vote_dropped"] = len(first.extracted) - len(kept)
+    first.pipeline.stats["vote_samples"] = len(drafts)
+    first.stages["final"] = kept
+    first.stages["relations_final"] = relations
+    return _Draft(first.pipeline, kept, relations, first.stages, first.document_name, first.publisher, first.text)
+
+
+async def extract_stix(
+    text: str,
+    call: StructuredCall,
+    *,
+    usage: Usage | None = None,
+    document_name: str = "",
+    options: ExtractionOptions | None = None,
+    knowledge: KnowledgeLookup | None = None,
+    techniques: TechniqueCatalogue | None = None,
+    read_title: bool = False,
+    read_publisher: bool = False,
+    platform_names: PlatformNames | None = None,
+    embed: Embed | None = None,
+) -> ExtractionResult:
+    """Extract the STIX objects and relationships of *text* (see the module docstring).
+
+    *knowledge* links names to a knowledge base (``mitre_attack.lookup_attack_names``);
+    without it, names stay as the text writes them. *techniques* is the technique
+    catalogue the ``behaviour_techniques`` option classifies behaviours against.
+    *platform_names* names the objects as the platform the bundle goes to names those it
+    holds (:func:`_platform_names`); without it, names stay the text's and ATT&CK's.
+    *read_title*: the report is named by the title its opening writes, read by one call
+    and kept only when the text holds it; *document_name* (else
+    :func:`.bundle.default_report_name`) names it otherwise. The same call reads the
+    organization that published the report, its ``created_by_ref``: with *read_title*, or
+    with *read_publisher* alone when the caller names the report (a name the caller gives
+    says nothing of who published it)."""
+    options = options or ExtractionOptions()
+    usage = usage or Usage()
+    if options.vote_samples > 1:
+        single = replace(options, vote_samples=1)
+        drafts = await asyncio.gather(*(
+            _draft(text, call, usage=usage, document_name=document_name, options=single, knowledge=knowledge,
+                   techniques=techniques, read_title=read_title, read_publisher=read_publisher,
+                   platform_names=platform_names, embed=embed)
+            for _ in range(options.vote_samples)
+        ))
+        draft = _voted(list(drafts))
+    else:
+        draft = await _draft(text, call, usage=usage, document_name=document_name, options=options,
+                             knowledge=knowledge, techniques=techniques, read_title=read_title,
+                             read_publisher=read_publisher, platform_names=platform_names, embed=embed)
+    pipeline, extracted, relations, stages = draft.pipeline, draft.extracted, draft.relations, draft.stages
+    document_name, publisher, text = draft.document_name, draft.publisher, draft.text
     bundle = build_bundle(
         extracted,
         relations,

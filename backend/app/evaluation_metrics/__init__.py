@@ -212,6 +212,11 @@ the pairing reads them: a type of an annotated one's class, an indicator's obser
 the relationship one is ``skipped`` (``not_annotated_by_dataset``) for a dataset none of whose
 references holds a relationship. Each aligned score's detail breaks its counts down per object
 class and per relationship type (``by_type``).
+16.1.0: an aligned STIX block past ``MAX_ENTRY_PRODUCT`` settles its pairs of one class and one
+folded name first (the most credit a pair earns) and pairs the rest optimally, so a long list of
+indicators named alike on both sides is scored instead of credited nothing
+(``prediction_too_many_objects``); only a block whose remainder is still past the bound is. A
+block within the bound pairs exactly as before, so only such entries' scores move.
 """
 
-__version__ = "16.0.0"
+__version__ = "16.1.0"

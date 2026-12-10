@@ -417,8 +417,9 @@ aliases attribute (`aliases`, `x_opencti_aliases`), at most 25 names a query, 3 
 once, 300 names and 30 s a lookup; a page that does not hold every match answers nothing.
 A run collects the lookups in its integration build context
 (`integration_tools.PLATFORM_NAMES_CONTEXT_KEY`) and the tool reads that list at call time.
-An evaluation, which builds its integration tools once for all its runs, extracts with
-the text's names.
+An evaluation builds its integration tools once for all its runs and keeps the lookups in
+that build's context (`evaluation_engine.IntegrationToolsBundle.context`), which each
+evaluated run reads as a chat run does: the extraction an evaluation runs is the one a chat runs.
 
 ## 6.12 Relationship verification (v2) and relationship gleaning (options)
 
@@ -560,6 +561,43 @@ not annotate (browser data discovery, native API, reflective loading), and many 
 annotation conventions (".NET" as Command and Scripting Interpreter, every mention of
 ransomware as Data Encrypted for Impact). These were left alone, because matching them would
 fit AnnoCTR's guideline, not ATT&CK.
+
+**Exact corroboration (option `technique_corroboration`, off).** "exact" checks every
+technique of the answer, however found, last against the whole-report reading
+`technique_mode` already makes (one call for both). It keeps a technique the reading lists by
+the same id, or one the report writes by id. Measured 2026-12-09 (Claude Sonnet 5.5), with one
+generation per document scored with and without the filter, so the difference is the filter
+alone. Entity / relationship ΔF1, paired document bootstrap:
+
+| Set | Docs | "exact" | Parent level (family the reading lists) |
+| --- | --- | --- | --- |
+| Golden, adjudicated | 16 | +4.0 [+0.5, +9.2] / +2.1 [−1.4, +7.3] | +2.5 / +1.5 |
+| MAR | 10 | +1.2 [+0.3, +2.1] / +2.4 [+0.7, +3.2] | +0.5 / +1.0 |
+| STIXnet | 52 | +0.9 [+0.4, +1.5] / +0.9 [+0.4, +1.5] | +0.1 / −0.0 |
+| AZERG (annotates no technique) | 120 | +1.4 / +1.3 | +0.3 / +0.3 |
+| ATT&CK-cited, first 96 | 96 | **−2.2 [−2.7, −1.6] / −1.4 [−2.0, −0.8]** | −1.3 [−1.7, −0.9] / −1.0 |
+
+On the golden set it lifts technique precision from 54.9 to 77.6 (recall 79.8 to 74.2); on
+ATT&CK-cited it lifts precision by 5.7 and loses 10.4 recall. The golden sets annotate the
+techniques a report states, while ATT&CK maps techniques from behaviour, and no level of
+corroboration helps both, so the shipped default stays off (§13). It suits a consumer that wants
+the stated techniques only.
+
+**Self-consistency vote (option `vote_samples`, 1).** With 2 or more, the report is read that
+many times concurrently, and the first reading keeps the objects more than half of the readings
+hold (by kind and one folded name), with the relationships between them. Run-to-run spread of
+the shipped options first (two generations, four human golds, 198 documents): entity ΔF1 −0.2
+[−1.2, +0.6], relationship +0.3 [−2.2, +2.7], so one run reads the pooled score to about a point.
+A third generation on golden and MAR: golden entity F1 72.7 / 72.4 / 72.1, MAR 46.3 / 44.7 / 44.5
+(relationships 44.6 / 39.6 / 40.4), so a difference under about 3 points on MAR's 10 documents is
+noise; both options' gains held on it (exact corroboration +4.5 golden, +2.6 MAR entities).
+A 2-of-2 vote over those two generations, simulated, gave entities +0.9 [+0.4, +1.3] and
+relationships +1.1 [+0.6, +1.4] pooled, and on ATT&CK-cited (81 documents) +0.1 [−0.4, +0.6]
+and +1.0 [+0.3, +1.8]. The option itself, run end to end (`vote_samples` 2) against both
+generations: entities +0.1 [−0.8, +0.9] and +0.3 [−0.3, +0.9], relationships +1.7 [−0.5, +4.2]
+and +1.4 [+0.1, +3.0]; golden +1.4 to +1.7 entities and +3.9 to +5.7 relationships, MAR −2.1
+[−5.3, +0.4] and −0.5 entities. Twice the model calls for a relationship gain of about a point
+and a half: off by default, for a consumer that prefers fewer, steadier objects.
 
 ## 7. Evaluation
 

@@ -457,7 +457,9 @@ def align(
     as a full match. A pair earning nothing is no pair.
     """
     found: list[tuple[int, int, float]] = []
-    for refs, preds in class_blocks(reference, prediction, soft=soft):
+    for block_refs, block_preds in class_blocks(reference, prediction, soft=soft):
+        exact, refs, preds = _settle_exact(reference, prediction, block_refs, block_preds, soft=soft)
+        found += exact
         credit = [
             [_pair_credit(reference[i], prediction[j], soft=soft) for j in preds] for i in refs
         ]
@@ -466,6 +468,40 @@ def align(
             (refs[a], preds[b], credit[a][b]) for a, b in pairing.pairs if credit[a][b] > 0.0
         ]
     return Alignment(tuple(reference), tuple(prediction), tuple(sorted(found)))
+
+
+def _settle_exact(
+    reference: Sequence[AlignedObject],
+    prediction: Sequence[AlignedObject],
+    refs: list[int],
+    preds: list[int],
+    *,
+    soft: bool,
+) -> tuple[list[tuple[int, int, float]], list[int], list[int]]:
+    """A block past the pairing's compute bound, with its pairs of one class and one folded
+    name settled first: those earn the most credit a pair can, so the optimal pairing of
+    what remains is searched alone. A block within the bound is returned whole, untouched,
+    so its pairing is exactly the optimal one; past it, a list of indicators (hundreds of
+    hashes, addresses and domains named alike on both sides) is scored instead of
+    exceeding the bound."""
+    if len(refs) * len(preds) <= MAX_ENTRY_PRODUCT:
+        return [], refs, preds
+    by_key: dict[tuple[str, str], list[int]] = {}
+    for i in refs:
+        for key in sorted(reference[i].keys):
+            by_key.setdefault((reference[i].type_class, key), []).append(i)
+    taken: set[int] = set()
+    settled: list[tuple[int, int, float]] = []
+    for j in preds:
+        pred = prediction[j]
+        for key in sorted(pred.keys):
+            i = next((i for i in by_key.get((pred.type_class, key), ()) if i not in taken), None)
+            if i is not None:
+                taken.add(i)
+                settled.append((i, j, _pair_credit(reference[i], pred, soft=soft)))
+                break
+    paired = {j for _, j, _ in settled}
+    return settled, [i for i in refs if i not in taken], [j for j in preds if j not in paired]
 
 
 def class_blocks(
@@ -499,12 +535,14 @@ def class_blocks(
 
 
 def _largest_block(reference: Sequence[AlignedObject], prediction: Sequence[AlignedObject]) -> int:
-    """The largest reference x predicted product among the blocks either score pairs."""
-    return max(
-        (len(refs) * len(preds) for soft in (False, True)
-         for refs, preds in class_blocks(reference, prediction, soft=soft)),
-        default=0,
-    )
+    """The largest reference x predicted product among the blocks either score pairs, once
+    a block past the bound has its exact pairs settled (:func:`_settle_exact`)."""
+    products = []
+    for soft in (False, True):
+        for block_refs, block_preds in class_blocks(reference, prediction, soft=soft):
+            _, refs, preds = _settle_exact(reference, prediction, block_refs, block_preds, soft=soft)
+            products.append(len(refs) * len(preds))
+    return max(products, default=0)
 
 
 def _pair_credit(reference: AlignedObject, prediction: AlignedObject, *, soft: bool) -> float:
