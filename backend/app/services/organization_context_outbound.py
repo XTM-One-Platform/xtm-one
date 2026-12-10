@@ -154,6 +154,8 @@ class OutboundPlan:
     linked: list[tuple[str, str]] = field(default_factory=list)
     #: Display name of a ``delete`` entry whose key is an id rather than a name (OpenCRQ assets, #4230).
     delete_names: dict[str, str] = field(default_factory=dict)
+    #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
+    evidence: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         ref = f"{self.platform}_asset_id"
@@ -181,6 +183,7 @@ class OutboundPlan:
                 if self.platform == "opencti"
                 else {}
             ),
+            **({"evidence": dict(self.evidence)} if self.evidence is not None else {}),
             "error": self.error,
         }
 

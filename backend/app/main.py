@@ -2335,6 +2335,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
     _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4655: the waited gate events of open cases whose decision was answered get their answered
+    # event, once per repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.ctem_gate_answer import run_upgrade_repair as run_gate_answer_repair
+
+    _gate_answer_task = asyncio.create_task(run_gate_answer_repair(), name="ctem-gate-answer-repair")
+    _BACKGROUND_ONE_OFFS.add(_gate_answer_task)
+    _gate_answer_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4566: the OpenAEV signals whose source link was the OpenAEV home, linked to their object
     # once per repair version (a Redis marker, one replica under an advisory lock).
     from app.services.ctem_openaev_link_repair import run_upgrade_repair as run_openaev_link_repair

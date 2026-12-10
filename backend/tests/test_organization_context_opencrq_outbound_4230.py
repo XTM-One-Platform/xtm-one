@@ -151,11 +151,11 @@ async def test_run_refuses_until_opencrq_serves_the_push_procedure(monkeypatch: 
     async def connection(_db: Any, _user: str) -> tuple[str, dict[str, str]]:
         return "https://crq.example", {}
 
-    async def no_push(_base: str, _headers: Any) -> bool:
-        return False
+    async def no_push(_base: str, _headers: Any) -> tuple[bool, bool]:
+        return False, False
 
     monkeypatch.setattr(ocrq, "_opencrq_connection", connection)
-    monkeypatch.setattr(crq, "_serves_push", no_push)
+    monkeypatch.setattr(crq, "_served", no_push)
 
     class Sync:
         section, source, filters, outbound_ids = "assets", "opencrq", {}, {"a1": "sa-1"}

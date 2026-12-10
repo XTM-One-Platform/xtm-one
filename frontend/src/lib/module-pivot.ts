@@ -9,7 +9,8 @@
  * Routes, read from each module's own router:
  * - OpenCTI: `/dashboard/id/{id}`, the resolver that opens any STIX entity's page.
  * - OpenAEV: `/admin/findings/{id}`, `/admin/assets/{id}` (elements/ListNavigationHandler), `/admin/asset_groups/{id}` (admin/Index.tsx).
- * - OpenCRQ: no entity route is known yet, so no pivot is drawn.
+ * - OpenCRQ: `/{tenantId}/assets/{id}`, a supporting asset's page (front/src/routes/_auth/$tenantId/{-$organizationId}/assets/$supportingAssetId.tsx, #4659).
+ *   The tenant is part of the route: no tenant, no pivot.
  */
 import { safeHttpUrl } from "./safe-url.ts";
 
@@ -18,10 +19,11 @@ export type PivotModule = "opencti" | "openaev" | "opencrq";
 /** The kind of entity the pivot opens: an OpenCTI entity of any type, an OpenAEV finding or asset. */
 export type PivotKind = "entity" | "finding" | "asset" | "asset_group";
 
-const ROUTES: Record<PivotModule, Partial<Record<PivotKind, (id: string) => string>>> = {
+/** A route builds the path from the quoted id and the quoted tenant (empty when none is known); null when it needs one it lacks. */
+const ROUTES: Record<PivotModule, Partial<Record<PivotKind, (id: string, tenant: string) => string | null>>> = {
   opencti: { entity: (id) => `/dashboard/id/${id}` },
   openaev: { finding: (id) => `/admin/findings/${id}`, asset: (id) => `/admin/assets/${id}`, asset_group: (id) => `/admin/asset_groups/${id}` },
-  opencrq: {},
+  opencrq: { asset: (id, tenant) => (tenant ? `/${tenant}/assets/${id}` : null) },
 };
 
 /** The module a source key names (the pre-rename identifiers included), or null for a non-module source. */
@@ -40,18 +42,20 @@ export function pivotModuleOf(source: string | null | undefined): PivotModule | 
   }
 }
 
-/** The pivot URL, or null when the base URL, the id or the route is missing. */
+/** The pivot URL, or null when the base URL, the id, the route or the tenant an OpenCRQ route needs is missing. */
 export function modulePivotUrl(
   module: PivotModule | null | undefined,
   baseUrl: string | null | undefined,
   id: string | null | undefined,
   kind: PivotKind = "entity",
+  tenant?: string | null,
 ): string | null {
   if (!module || !id || !id.trim()) return null;
   const route = ROUTES[module]?.[kind];
   const base = safeHttpUrl(baseUrl?.trim());
   if (!route || !base) return null;
-  return `${base.replace(/\/+$/, "")}${route(encodeURIComponent(id.trim()))}`;
+  const path = route(encodeURIComponent(id.trim()), encodeURIComponent((tenant ?? "").trim()));
+  return path ? `${base.replace(/\/+$/, "")}${path}` : null;
 }
 
 /** The base URL of each connected module, as its platform registration reports it. */

@@ -250,6 +250,9 @@ def test_memory_pressure_thaws_before_the_interval() -> None:
     wall.now = 600.0
     assert policy.thaw_reason() is None, "80 % of the limit is not pressure"
     used["bytes"] = 850
+    # #4671: the memory files are read at most every MEMORY_READ_EVERY_SECONDS.
+    assert policy.thaw_reason() is None, "the reading of 600 s still holds"
+    wall.now = 600.0 + gc_policy.MEMORY_READ_EVERY_SECONDS
     assert policy.thaw_reason() == "memory"
     wall.now = 119.0
     assert policy.thaw_reason() is None, "never twice within two minutes"
@@ -262,7 +265,39 @@ def test_an_interval_of_zero_thaws_under_memory_pressure_only() -> None:
     wall.now = 10 * 86_400.0
     assert policy.thaw_reason() is None
     used["bytes"] = 990
+    wall.now += gc_policy.MEMORY_READ_EVERY_SECONDS
     assert policy.thaw_reason() == "memory"
+
+
+def test_the_memory_files_are_read_at_most_every_30_seconds() -> None:
+    """#4671: each read is an open on the loop thread; a busy pod read them every 5 s tick."""
+    reads = {"count": 0}
+
+    def memory() -> tuple[int, int]:
+        reads["count"] += 1
+        return (100, 1000)
+
+    policy, _, wall, cpu = _policy(thaw_interval_seconds=0, memory=memory)
+    _collection(policy, cpu, 1.0)
+    wall.now = 1000.0
+    for _ in range(12):  # one minute of 5 s ticks
+        assert policy.thaw_reason() is None
+        wall.now += gc_policy.TICK_SECONDS
+    assert gc_policy.MEMORY_READ_EVERY_SECONDS == 30.0
+    assert reads["count"] == 2
+
+
+def test_the_thaw_line_names_both_spacings(caplog: pytest.LogCaptureFixture) -> None:
+    """#4671: "the next one waits Ns" named the interval while memory pressure allows a shorter one."""
+    policy, collector, wall, cpu = _policy(thaw_interval_seconds=1800)
+    _collection(policy, cpu, 1.0)
+    collector.cost, collector.found = 1.0, 500_000
+    wall.now = 1800.0
+    with caplog.at_level("INFO", logger="app.gc_policy"):
+        policy.thaw("interval")
+    line = caplog.records[-1].getMessage()
+    assert "waits" not in line
+    assert "the next one runs after 1800s, or after 120s under memory pressure" in line
 
 
 def test_a_thaw_another_threads_collection_preempted_changes_nothing_and_is_tried_again() -> None:

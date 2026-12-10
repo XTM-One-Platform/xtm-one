@@ -284,12 +284,16 @@ def push_answers(result: Any) -> dict[str, tuple[str, str]]:
     return out
 
 
-async def _serves_push(base_url: str, headers: Any) -> bool:
-    """Whether the connected OpenCRQ serves :data:`PUSH_PROCEDURE`; an unreadable manifest is a no (fail closed)."""
+async def _served(base_url: str, headers: Any) -> tuple[bool, bool]:
+    """``(asset push served, evidence push served)`` of the connected OpenCRQ, one manifest read (fail closed)."""
     from app.integrations.providers.opencrq.procedure_manifest import read_manifest
+    from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
 
     manifest = await read_manifest(base_url, headers)
-    return manifest is not None and manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE)
+    if manifest is None:
+        return False, False
+    assets = manifest.serves(PUSH_PROCEDURE) and manifest.serves(WITHDRAW_PROCEDURE)
+    return assets, assets and manifest.serves(EVIDENCE_PROCEDURE) and manifest.serves(EVIDENCE_WITHDRAW_PROCEDURE)
 
 
 async def _read_supporting_assets(base_url: str, headers: Any, tenant: str) -> tuple[list[dict[str, Any]], str | None]:
@@ -347,8 +351,13 @@ async def _xtm_one_assets(db: AsyncSession, organization_id: uuid.UUID) -> dict[
 async def run_opencrq_assets_outbound(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
-    """Plan and, with *apply*, push; refused with :data:`NEEDS_OPENCRQ` until the instance serves opencrq#669."""
+    """Plan and, with *apply*, push; refused with :data:`NEEDS_OPENCRQ` until the instance serves opencrq#669.
+
+    With ``filters.findings`` on, the findings on the pushed assets follow them as OpenCRQ evidence
+    (#4646, :mod:`app.services.exposure_distribution_opencrq`), written with *user_id*'s token (run as).
+    """
     from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
+    from app.services import exposure_distribution_opencrq as evidence
     from app.services import organization_context as org_context
     from app.services.organization_context_opencrq import _opencrq_connection
 
@@ -356,23 +365,45 @@ async def run_opencrq_assets_outbound(
     if isinstance(connection, str):
         return OutboundPlan(error=f"OpenCRQ: {connection}"), ids
     base_url, headers = connection
-    if not await _serves_push(base_url, headers):
+    serves_assets, serves_evidence = await _served(base_url, headers)
+    if not serves_assets:
         return OutboundPlan(error=NEEDS_OPENCRQ), ids
+    all_ids = ids
+    ids, evidence_ids = evidence.split_ids(all_ids)
     filters = dict(getattr(sync, "filters", None) or {})
     tenant, err = await _resolve_tenant(base_url, headers, str(filters.get("tenant_id") or ""))
     if err:
-        return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), ids
+        return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), all_ids
     existing, err = await _read_supporting_assets(base_url, headers, tenant or "")
     if err:
-        return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), ids
+        return OutboundPlan(error=f"OpenCRQ: {err}"[:500]), all_ids
     row = await org_context.current_version(db)
     organization_id = getattr(row, "organization_id", None) if row is not None else None
     assets = await _xtm_one_assets(db, organization_id) if organization_id else {}
     plan = plan_opencrq_assets_outbound(
         assets, ids, opencrq_identity_index(existing), filters, opencrq_asset_names(existing)
     )
+
+    async def call(procedure: str, label: str, body: dict[str, Any]) -> tuple[Any, Any]:
+        return await _trpc(base_url, headers, procedure, label, input=body, mutation=True, tenant_id=tenant or "")
+
+    findings_on = evidence.enabled(filters)
     if not apply:
-        return plan, ids
+        if findings_on:
+            planned = {a: str(b.get("supportingAssetId") or "") for a, b in plan.bodies.items()}
+            ev_plan, _ = await evidence.run_evidence(
+                db,
+                organization_id=organization_id,
+                filters=filters,
+                assets=assets,
+                pushed_assets=planned,
+                previous=evidence_ids,
+                trpc=call,
+                serves=serves_evidence,
+                apply=False,
+            )
+            plan.evidence = ev_plan.summary()
+        return plan, all_ids
 
     out = dict(ids)
     errors: list[str] = []
@@ -410,4 +441,34 @@ async def run_opencrq_assets_outbound(
                 out.pop(asset_id, None)
     if errors:
         plan.error = "; ".join(errors)[:500]
-    return plan, out
+    if findings_on and not errors:
+        pushed = {a: out.get(a, "") for a in plan.bodies if a in out}
+        ev_plan, evidence_ids = await evidence.run_evidence(
+            db,
+            organization_id=organization_id,
+            filters=filters,
+            assets=assets,
+            pushed_assets=pushed,
+            previous=evidence_ids,
+            trpc=call,
+            serves=serves_evidence,
+            apply=True,
+        )
+        plan.evidence = ev_plan.summary()
+    elif evidence_ids and not findings_on and not errors and serves_evidence:
+        # Findings switched off: XTM One withdraws what it pushed, never another source's report.
+        ev_plan = evidence.EvidencePlan(withdraw=list(evidence_ids))
+        for start in range(0, len(ev_plan.withdraw), evidence.PUSH_BATCH):
+            keys = ev_plan.withdraw[start : start + evidence.PUSH_BATCH]
+            _, err = await call(
+                evidence.EVIDENCE_WITHDRAW_PROCEDURE,
+                "withdraw evidence",
+                {"origin": "xtm_one", "findings": [evidence.withdraw_item(k) for k in keys]},
+            )
+            if err:
+                ev_plan.error = str(err)[:500]
+                break
+            for key in keys:
+                evidence_ids.pop(key, None)
+        plan.evidence = ev_plan.summary()
+    return plan, {**out, **evidence_ids}
