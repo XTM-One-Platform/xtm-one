@@ -6119,6 +6119,7 @@
   "View, use, and edit configuration": "Voir, utiliser et modifier la configuration",
   "Visible to everyone on the platform. Toggle on to limit it to specific people and groups.": "Visible par tous les utilisateurs de la plateforme. Activez pour le limiter à des personnes et groupes précis.",
   "Visible to the people and groups below.": "Visible par les personnes et groupes ci-dessous.",
+  "Only the owner or an admin can change who this agent is shared with and their access level.": "Seuls le propriétaire ou un administrateur peuvent modifier les personnes avec qui cet agent est partagé et leur niveau d'accès.",
   "Visitors can chat with your agent: no login required.": "Les visiteurs peuvent discuter avec votre agent : aucune connexion requise.",
   "Visual flow of delegations between agents: {delegations} involving {agents}.": "Flux visuel des délégations entre agents : {delegations} impliquant {agents}.",
   "Voice": "Voix",
