@@ -18,6 +18,7 @@ from app.services.agent_accounts.rules import (
     AccountSettings,
     EventState,
     RuleError,
+    carries_marker,
     evaluate,
     follows_channel_threads,
     hears_channel_in_full,
@@ -53,9 +54,8 @@ def _instruction(**overrides) -> AccountEvent:
         "message_id": "m2",
         "sender_id": "owner-id",
         "sender_name": "Olivia",
-        "text": "Olivia draft a reply to this and put the figures in a table",
+        "text": "@me draft a reply to this and put the figures in a table",
         "from_account": True,
-        "mentions_account": True,
     }
     values.update(overrides)
     return _event(**values)
@@ -82,6 +82,42 @@ def _settings(*rules: dict, **overrides) -> AccountSettings:
 # -- the rule ----------------------------------------------------------------
 
 
+def test_the_rule_stores_its_marker_at_me_by_default():
+    assert normalize_rule(_rule())["owner_instruction_marker"] == "@me"
+    assert normalize_rule(_rule(owner_instruction_marker=" !agent "))["owner_instruction_marker"] == "!agent"
+    for bad in ("@ me", "x" * 41, 3):
+        with pytest.raises(RuleError):
+            normalize_rule(_rule(owner_instruction_marker=bad))
+
+
+@pytest.mark.parametrize(
+    ("text", "carries"),
+    [
+        ("@me draft a reply", True),
+        ("sum it up @ME.", True),
+        ("ok\u00a0@me, answer here", True),
+        ("olivia@me.com", False),
+        ("@meeting tomorrow", False),
+        ("see @me.com", False),
+        ("no marker", False),
+    ],
+)
+def test_the_marker_is_a_word_of_its_own(text, carries):
+    assert carries_marker(text, "@me") is carries
+
+
+def test_a_rules_own_marker_replaces_at_me():
+    settings = _settings(_rule(owner_instruction_marker="!agent"))
+    assert evaluate(settings, _instruction(text="!agent sum it up"), EventState(now=NOW)).owner_instruction
+    assert evaluate(settings, _instruction(), EventState(now=NOW)).reason == "own_message"
+
+
+def test_a_mention_alone_is_no_instruction():
+    """Microsoft Teams refuses a mention of oneself: only the marker counts."""
+    event = _instruction(text="Olivia draft a reply", mentions_account=True)
+    assert evaluate(_settings(), event, EventState(now=NOW)).reason == "own_message"
+
+
 def test_the_rule_stores_where_the_result_goes_the_agent_by_default():
     assert normalize_rule(_rule())["owner_instruction_destination"] == "agent"
     assert normalize_rule(_rule(owner_instruction_destination="owner"))["owner_instruction_destination"] == "owner"
@@ -103,7 +139,7 @@ def test_the_new_reason_is_a_reason():
 # -- the decision ------------------------------------------------------------
 
 
-def test_the_owners_mention_of_their_own_account_is_an_instruction():
+def test_the_owners_marker_is_an_instruction():
     decision = evaluate(_settings(), _instruction(), EventState(now=NOW))
     assert decision.respond and decision.reason == "respond"
     assert decision.owner_instruction and decision.destination == "agent"
@@ -121,7 +157,8 @@ def test_the_rule_can_force_the_destination():
 @pytest.mark.parametrize(
     "event",
     [
-        pytest.param(_instruction(mentions_account=False), id="no-mention"),
+        pytest.param(_instruction(text="draft a reply to this"), id="no-marker"),
+        pytest.param(_instruction(text="write to olivia@me.com"), id="marker-inside-an-address"),
         pytest.param(_instruction(from_agent_account=True), id="another-agent-account"),
         pytest.param(_instruction(text="  "), id="empty"),
     ],
@@ -179,13 +216,22 @@ def test_a_rule_after_it_still_answers_the_people_it_names():
 # -- listening ---------------------------------------------------------------
 
 
-def test_a_channel_is_heard_for_its_mentions_only():
-    settings = _settings(_rule(conversation_types=["channel"]))
-    plan = listening_plan(settings)
-    assert plan.all_channels and plan.all_channels_mentions_only
-    assert not hears_channel_in_full(plan, "channel-1")
+def test_an_instruction_rule_subscribes_to_no_channel():
+    """Its plain-text marker is never a mention: a channel's mentions never bring it."""
+    plan = listening_plan(_settings(_rule(conversation_types=["channel"])))
+    assert plan.empty
     named = _settings(_rule(conversations=[{"id": "c1", "type": "channel", "team_id": "t1"}]))
-    assert [c.mentions_only for c in listening_plan(named).channels] == [True]
+    assert listening_plan(named).channels == ()
+    assert listening_plan(_settings(_rule())).chats
+
+
+def test_a_channel_another_rule_hears_in_full_brings_the_instruction():
+    named = [{"id": "c1", "type": "channel", "team_id": "t1"}]
+    settings = _settings(_rule(), {"id": "all", "trigger": "any", "conversations": named})
+    plan = listening_plan(settings)
+    assert hears_channel_in_full(plan, "c1")
+    event = _instruction(conversation_type="channel", conversation_id="c1", thread_id="root")
+    assert evaluate(settings, event, EventState(now=NOW)).owner_instruction
 
 
 def test_an_instruction_rule_follows_no_thread():
@@ -222,7 +268,7 @@ def test_the_brief_says_whose_instruction_it_is_and_where_its_result_goes():
     common = {"mode": "on_behalf", "platform_label": "Microsoft Teams", "account_name": "Olivia",
               "conversation_name": None, "instructions": ""}
     private = account_brief(**common, owner_instruction="owner")
-    assert "mentioned their own account" in private and "Olivia alone, never" in private
+    assert "wrote you an instruction" in private and "Olivia alone, never" in private
     assert "answer the last one" not in private
     decided = account_brief(**common, owner_instruction="agent", label="Sent by an AI agent")
     assert "`destination`" in decided and "Sent by an AI agent" in decided
@@ -305,7 +351,7 @@ def quiet_state(monkeypatch) -> dict[str, list]:
 
 
 def _account(*rules: dict) -> SimpleNamespace:
-    return SimpleNamespace(id=uuid.uuid4(), provider="microsoft_teams", owner_takeover_minutes=60, rules=rules)
+    return SimpleNamespace(id=uuid.uuid4(), provider="microsoft_teams", owner_takeover_minutes=60, rules=rules or (_rule(),))
 
 
 async def test_an_instruction_starts_a_turn_and_is_no_takeover(quiet_state, monkeypatch):
@@ -323,7 +369,7 @@ async def test_the_owner_writing_otherwise_still_takes_over(quiet_state, monkeyp
         return evaluate(_settings(), event, EventState(now=NOW))
 
     monkeypatch.setattr(pipeline, "decide", decide)
-    assert await pipeline._owner_instruction(_account(), _instruction(mentions_account=False), db=None) is None
+    assert await pipeline._owner_instruction(_account(), _instruction(text="thanks all"), db=None) is None
     assert len(quiet_state["owner_active"]) == 1 and quiet_state["first"] == []
 
 

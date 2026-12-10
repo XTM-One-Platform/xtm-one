@@ -47,12 +47,16 @@ MODES = ("on_behalf", "ai_user")
 KINDS = ("chat", "mailbox")
 RESPONSE_MODES = ("auto", "approval", "shadow")
 #: ``owner_instruction``: the rule only listens; a turn starts when the account's
-#: owner, writing from the account, mentions the account itself with an instruction.
+#: owner, writing from the account, puts the rule's marker in a message (``@me``).
 TRIGGERS = ("mention", "any", "owner_instruction")
 #: Where the result of an owner's instruction goes: ``agent`` - the agent reads it
 #: from the instruction's wording (``instructions.output_schema``); ``owner`` - to
 #: the owner alone, never posted; ``conversation`` - posted in the conversation.
 OWNER_INSTRUCTION_DESTINATIONS = ("agent", "owner", "conversation")
+#: The text an owner types to instruct the agent, when the rule names none.
+#: Plain text: Microsoft Teams refuses a mention of oneself.
+DEFAULT_OWNER_INSTRUCTION_MARKER = "@me"
+MAX_OWNER_INSTRUCTION_MARKER_CHARS = 40
 REPLY_POLICIES = ("always", "decide")
 ACTIONS = ("respond", "ignore")
 LABEL_POSITIONS = ("prefix", "suffix")
@@ -137,6 +141,27 @@ def _text(value: Any, what: str, limit: int) -> str:
     if len(value) > limit:
         raise RuleError(f"{what} is longer than {limit} characters.")
     return value
+
+
+def _marker(value: Any, where: str) -> str:
+    """The text that makes an owner's message an instruction: one word, ``@me`` when empty."""
+    marker = _text(value, f"{where}: the instruction marker", MAX_OWNER_INSTRUCTION_MARKER_CHARS)
+    if not marker:
+        return DEFAULT_OWNER_INSTRUCTION_MARKER
+    if any(char.isspace() for char in marker):
+        raise RuleError(f"{where}: the instruction marker must be a single word, without spaces.")
+    return marker
+
+
+def carries_marker(text: str, marker: str) -> bool:
+    """Whether *text* holds *marker* as a word of its own, in any case.
+
+    ``@me`` counts in ``@me draft a reply`` or ``sum it up @me.``, never inside
+    another word or address (``x@me.com``, ``@meeting``).
+    """
+    marker = marker.strip() or DEFAULT_OWNER_INSTRUCTION_MARKER
+    pattern = rf"(?<!\S){re.escape(marker)}(?![\w@])(?![.\-/][\w])"
+    return re.search(pattern, text, flags=re.IGNORECASE) is not None
 
 
 def _targets(value: Any, what: str, *, keys: tuple[str, ...]) -> list[dict[str, str]]:
@@ -280,6 +305,7 @@ def normalize_rule(
             f"{where}: where the result of an instruction goes",
             "agent",
         ),
+        "owner_instruction_marker": _marker(raw.get("owner_instruction_marker"), where),
         "reply": _choice(raw.get("reply"), REPLY_POLICIES, f"{where}: the reply policy", "always"),
         "continue_threads": raw.get("continue_threads", True) is not False,
         # Opt-in: the rule also hears what an application wrote (a newsletter,
@@ -787,22 +813,24 @@ def evaluate(settings: AccountSettings, event: AccountEvent, state: EventState |
 def _own_message(settings: AccountSettings, event: AccountEvent, state: EventState) -> Decision:
     """A message the account wrote: the owner's instruction, or nothing to answer.
 
-    It is an instruction when the owner mentions the account itself (``@me``)
-    in a conversation an enabled ``owner_instruction`` rule reaches: the first
-    such rule decides. Who wrote it is what the platform authenticated (the
+    It is an instruction when the owner's text carries the marker (``@me``) of
+    an enabled ``owner_instruction`` rule reaching the conversation: the first
+    such rule decides. The marker is plain text, since Microsoft Teams refuses a
+    mention of oneself. Who wrote it is what the platform authenticated (the
     account's own sign-in), never what the text says; a post of the agent
     (``agent_post``, ``from_agent_account``) is never one. The owner asks, so
     neither the active hours, the owner takeover nor the grace period hold it;
     the account's turns per hour do. Every other rule is about the other
     people of the conversation, and none of them reads the account's own message.
     """
-    if not event.mentions_account or event.from_agent_account or state.agent_post or not event.text.strip():
+    if event.from_agent_account or state.agent_post or not event.text.strip():
         return Decision(False, "own_message")
     for rule in settings.rules:
         if (
             not rule.get("enabled", True)
             or rule.get("trigger") != "owner_instruction"
             or not _conversation_in_scope(rule, event)
+            or not carries_marker(event.text, rule.get("owner_instruction_marker") or "")
         ):
             continue
         if rule.get("action", "respond") == "ignore":
@@ -820,6 +848,20 @@ def _own_message(settings: AccountSettings, event: AccountEvent, state: EventSta
             return _refused(decision, "account_rate_limited")
         return decision
     return Decision(False, "own_message")
+
+
+def may_instruct(settings: AccountSettings, event: AccountEvent) -> bool:
+    """Whether the account's own *event* carries the marker of an enabled ``owner_instruction`` rule.
+
+    The cheap test before deciding: an owner's message without one is the
+    owner writing, and takes nothing more than the takeover.
+    """
+    return any(
+        rule.get("enabled", True)
+        and rule.get("trigger") == "owner_instruction"
+        and carries_marker(event.text, rule.get("owner_instruction_marker") or "")
+        for rule in settings.rules
+    )
 
 
 def _respond(settings: AccountSettings, rule: dict[str, Any], *, addressed: bool, continuation: bool) -> Decision:
@@ -905,6 +947,10 @@ def listening_plan(settings: AccountSettings) -> ListeningPlan:
     message of it - alerts and bots included - to the account. The threads the
     account answered in are followed by reading them instead
     (``listening.follow_threads``).
+
+    An ``owner_instruction`` rule adds the chats only: its marker is plain
+    text, which a channel's mentions never carry, so it is heard in the
+    channels another rule hears in full, and subscribes to none.
     """
     if not settings.enabled or not settings.has_agent:
         return ListeningPlan()
@@ -916,11 +962,10 @@ def listening_plan(settings: AccountSettings) -> ListeningPlan:
         if not rule.get("enabled", True) or rule.get("action", "respond") != "respond":
             continue
         types = rule.get("conversation_types") or CONVERSATION_TYPES
-        # An owner's instruction mentions the account: a channel's mentions bring it.
-        mentions_only = rule.get("trigger", "mention") in ("mention", "owner_instruction")
+        mentions_only = rule.get("trigger", "mention") == "mention"
         if "direct" in types or "group" in types:
             chats = True
-        if "channel" not in types:
+        if "channel" not in types or rule.get("trigger") == "owner_instruction":
             continue
         channels = [c for c in rule.get("conversations") or [] if c.get("type") in (None, "channel")]
         if not channels and rule.get("conversations"):

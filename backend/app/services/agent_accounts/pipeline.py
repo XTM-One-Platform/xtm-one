@@ -82,6 +82,7 @@ from app.services.agent_accounts.rules import (
     hears_channel_in_full,
     label_text,
     listening_plan,
+    may_instruct,
     reply_color,
     rule_group_names,
 )
@@ -307,7 +308,7 @@ async def _owner_instruction(
     account_id = str(account.id)
     if await _is_agent_echo(account_id, event):
         return None
-    decision = await decide(account, event, db) if event.mentions_account else None
+    decision = await decide(account, event, db) if may_instruct(AccountSettings.of(account), event) else None
     if decision is None or not decision.owner_instruction:
         await _note_owner_wrote(account, event)
         return None

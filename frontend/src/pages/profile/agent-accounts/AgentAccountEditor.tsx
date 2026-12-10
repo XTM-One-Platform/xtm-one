@@ -888,7 +888,7 @@ function TestSection({ draft }: { draft: Draft }) {
           sender_email: sender.includes("@") ? sender : null,
           text,
           mentions_account: mentioned,
-          // The owner's own message: with a mention, an @me instruction.
+          // The owner's own message: with the rule's marker, an @me instruction.
           ...(ownerInstructions ? { from_account: ownerWrote } : {}),
         },
         state: { thread_active: threadActive, owner_active: ownerActive, replies_last_hour: 0 },
@@ -904,7 +904,7 @@ function TestSection({ draft }: { draft: Draft }) {
     { label: t_i18n("The agent already answered in this thread"), value: threadActive, onChange: setThreadActive },
     { label: t_i18n("The owner just wrote here"), value: ownerActive, onChange: setOwnerActive },
     ...(ownerInstructions
-      ? [{ label: t_i18n("You wrote it, from the account (mentioned: an @me instruction)"), value: ownerWrote, onChange: setOwnerWrote }]
+      ? [{ label: t_i18n("You wrote it, from the account (with the marker: an @me instruction)"), value: ownerWrote, onChange: setOwnerWrote }]
       : []),
   ];
 

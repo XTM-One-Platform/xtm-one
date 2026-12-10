@@ -10509,7 +10509,7 @@
   "Sent to you only": "Enviado solo a usted",
   "Only when I instruct it with @me": "Solo cuando le doy una instrucción con @me",
   "on my @me instruction": "con mi instrucción @me",
-  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, mention yourself (@me) with an instruction.": "El agente lee estas conversaciones sin responder nunca a nadie. Solo actúa cuando usted, desde su propia cuenta, se menciona a sí mismo (@me) con una instrucción.",
+  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.": "El agente lee estas conversaciones sin responder nunca a nadie. Solo actúa cuando usted, desde su propia cuenta, escribe el marcador (@me por defecto) en un mensaje con una instrucción.",
   "Where my instruction asks (the agent judges)": "Donde lo pida mi instrucción (el agente decide)",
   "To me only, never posted": "Solo para mí, nunca publicado",
   "Always in the conversation": "Siempre en la conversación",
@@ -10526,7 +10526,7 @@
   "Posted in the conversation": "Publicado en la conversación",
   "Post edited in the conversation": "Publicar la versión editada en la conversación",
   "Post in the conversation": "Publicar en la conversación",
-  "You wrote it, from the account (mentioned: an @me instruction)": "Lo escribió usted, desde la cuenta (con mención: una instrucción @me)",
+  "You wrote it, from the account (with the marker: an @me instruction)": "Lo escribió usted, desde la cuenta (con el marcador: una instrucción @me)",
   "Sent": "Enviado",
   "Recorded (shadow)": "Registrado (modo sombra)",
   "The agent stayed silent": "El agente no respondió",
@@ -23949,5 +23949,7 @@
   "Ask an administrator to authorize it.": "Pide a un administrador que la autorice.",
   "Ask its owner to authorize it.": "Pide a su propietario que la autorice.",
   "Exposure funnel stage: {stage}": "Etapa del embudo de exposición: {stage}",
-  "Recorded since {time}": "Registradas desde {time}"
+  "Recorded since {time}": "Registradas desde {time}",
+  "Instruction marker": "Marcador de instrucción",
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Escríbalo en su propio mensaje, con su instrucción. En un canal, el agente solo lo oye si otra regla responde a cada mensaje."
 }

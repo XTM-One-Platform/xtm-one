@@ -412,6 +412,18 @@ function RuleCard({
           </div>
 
           {!ignores && instructed && (
+            <Field label={t_i18n("Instruction marker")} hint={t_i18n("Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.")}>
+              <Input
+                aria-label={t_i18n("Instruction marker")}
+                value={rule.owner_instruction_marker ?? "@me"}
+                maxLength={40}
+                placeholder="@me"
+                onChange={(e) => set("owner_instruction_marker", e.target.value.replace(/\s/g, ""))}
+              />
+            </Field>
+          )}
+
+          {!ignores && instructed && (
             <p className="content-compact text-default-secondary">
               {t_i18n("The other participants still see your own @me message and its instruction: {provider} cannot hide them.", { provider: providerLabel })}
             </p>
