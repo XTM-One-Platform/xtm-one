@@ -502,6 +502,28 @@ async def _scanner_sync(deadline: float) -> None:
         logger.info("CTEM SecurityScorecard sync started")
 
 
+#: #4642: the monotonic time the exposure findings retention last ran in this process (once an hour at most).
+_exposure_retention_at: float | None = None
+
+
+async def _exposure_findings_retention(_deadline: float) -> None:
+    """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly)."""
+    import time
+
+    from app.core.database import async_session
+    from app.services import exposure_findings
+
+    global _exposure_retention_at
+    if _exposure_retention_at is not None and time.monotonic() - _exposure_retention_at < 3600:
+        return
+    _exposure_retention_at = time.monotonic()
+    async with async_session() as db:
+        gone = await exposure_findings.expire_unused(db)
+        await db.commit()
+    if gone:
+        logger.info("Exposure findings expired: %s", gone)
+
+
 async def _okta_risk(deadline: float) -> None:
     """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
     from app.services import ctem_okta_risk_events
@@ -560,6 +582,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("dependabot deleted alerts", _dependabot_gone),
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
+    ("exposure findings retention", _exposure_findings_retention),
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
     ("prisma cloud alerts", _prisma_alerts),

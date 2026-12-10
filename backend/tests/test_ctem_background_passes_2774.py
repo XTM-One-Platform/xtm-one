@@ -66,6 +66,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "dependabot deleted alerts",
         "ticketing sync",
         "scanner sync",
+        "exposure findings retention",
         "okta risk events",
         "snyk issues",
         "prisma cloud alerts",

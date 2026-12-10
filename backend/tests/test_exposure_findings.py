@@ -1,0 +1,321 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Exposure findings layer (#4642): intake apart from the CTEM routing.
+
+Pure tests of the row building and the filter, and the three switches through
+the recording points with the writes faked: intake off drops, routing off keeps
+the finding and creates no signal, a cut read writes and closes nothing.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.services import ctem_case_loop, ctem_code_findings, ctem_scanner_findings, ctem_signals
+from app.services import ctem_signal_sources as sources
+from app.services import exposure_findings as ef
+
+ORG = uuid.uuid4()
+ASSET = "asset-1"
+
+
+def _tenable(cve: str = "CVE-2023-0286", **extra: Any) -> dict[str, Any]:
+    return {
+        "provider": "tenable",
+        "external_id": f"{ASSET}:{cve}:plugin-9",
+        "cve": cve,
+        "state": "open",
+        "asset_name": "web-01",
+        "identity_keys": ["aa:bb:cc:dd:ee:ff"],
+        "check_id": "plugin-9",
+        "severity": "high",
+        "installed_version": "1.0",
+        "fixed_version": "1.1",
+        **extra,
+    }
+
+
+# ── pure ──────────────────────────────────────────────────────────────────
+
+
+def test_the_finding_key_is_the_cve_then_the_check_then_the_rule_and_location() -> None:
+    assert ef.finding_key({"cve_id": "cve-2024-1234", "check_id": "x"}) == "CVE-2024-1234"
+    assert ef.finding_key({"check_id": "plugin-9"}) == "check:plugin-9"
+    assert ef.finding_key({"rule": "sql-injection", "location": "app.py:12"}) == "code:sql-injection@app.py:12"
+    assert ef.finding_key({}, ref="CVE-2022-0001") == "CVE-2022-0001"
+
+
+def test_a_scanner_finding_becomes_a_vulnerability_row_with_a_stable_asset() -> None:
+    fields = ctem_scanner_findings.scanner_signal_fields(_tenable())
+    assert fields is not None
+    row = ef.from_signal_fields(fields, asset_key=ASSET, trigger_path="new_vulnerability")
+    assert row is not None
+    values = row.values()
+    assert (values["finding_key"], values["kind"], values["severity"]) == ("CVE-2023-0286", "vulnerability", "high")
+    assert (values["installed_version"], values["fixed_version"], values["fix_available"]) == ("1.0", "1.1", True)
+    assert values["asset_quality"] == "stable" and "web-01" in values["identity_keys"]
+
+
+def test_a_secret_keeps_a_fingerprint_never_a_value() -> None:
+    fields = {"external_id": "alert-7", "ref": "repo", "label": "secret", "evidence": {"secret": "hunter2"}}
+    row = ef.from_signal_fields(fields, asset_key="repo", trigger_path="credential_leak")
+    assert row is not None
+    values = row.values()
+    assert values["kind"] == "secret" and values["secret_fingerprint"] == ef.fingerprint("alert-7")
+    assert "hunter2" not in repr(values)
+
+
+def test_a_threat_or_a_rating_is_not_an_exposure_finding() -> None:
+    fields = {"external_id": "x", "ref": "CVE-2023-0286", "label": "", "evidence": {}}
+    assert ef.from_signal_fields(fields, asset_key="a", trigger_path="relevant_threat") is None
+    assert ef.from_signal_fields(fields, asset_key="a", trigger_path="third_party_event") is None
+
+
+def test_a_name_only_asset_is_weak() -> None:
+    assert ef.asset_quality(["web-01"]) == "weak"
+    assert ef.asset_quality(["web-01", "gitlab.example:repository:42"]) == "stable"
+
+
+def test_the_list_and_the_preview_share_one_filter() -> None:
+    flt = ef.FindingFilter(providers=("tenable",), kinds=("vulnerability",), kev=True, min_cvss=7.0, query="web")
+    clauses = ef.filter_clauses(ORG, flt)
+    text = " ".join(str(c) for c in clauses)
+    for column in ("organization_id", "source_provider", "kind", "state", "kev", "cvss", "asset_key"):
+        assert column in text
+
+
+def test_a_source_off_every_path_is_read_only_on_demand() -> None:
+    ef.clear_demand()
+    assert ef.source_in_demand("tenable:sync", routed=True)
+    assert not ef.source_in_demand("tenable:sync", routed=False)
+    ef.register_demand(["tenable:sync"])
+    assert ef.source_in_demand("tenable:sync", routed=False)
+    ef.clear_demand()
+
+
+def test_a_cursor_reads_back() -> None:
+    last = uuid.uuid4()
+    at, back = ef.parse_cursor(f"2026-12-10T11:00:00+00:00|{last}") or (None, None)
+    assert back == last and at is not None
+    with pytest.raises(ValueError):
+        ef.parse_cursor("not-a-cursor")
+
+
+# ── write ─────────────────────────────────────────────────────────────────
+
+
+class _Db:
+    def __init__(self) -> None:
+        self.statements: list[Any] = []
+        self.sync_session = object()
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        yield
+
+    async def execute(self, stmt: Any) -> Any:
+        self.statements.append(stmt)
+        return SimpleNamespace(rowcount=0)
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+def _rows() -> dict[str, list[ef.FindingRow]]:
+    fields = ctem_scanner_findings.scanner_signal_fields(_tenable())
+    assert fields is not None
+    row = ef.from_signal_fields(fields, asset_key=ASSET, trigger_path="new_vulnerability")
+    assert row is not None
+    return {ASSET: [row]}
+
+
+async def test_a_cut_read_writes_and_closes_nothing() -> None:
+    db = _Db()
+    done = await ef.record(
+        cast(AsyncSession, db),
+        organization_id=ORG,
+        provider="tenable",
+        source_kind="sync",
+        integration_id="i-1",
+        rows=_rows(),
+        complete=False,
+    )
+    assert done.as_dict() == {"written": 0, "fixed": 0, "skipped": 0} and db.statements == []
+
+
+async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -> None:
+    db = _Db()
+    done = await ef.record(
+        cast(AsyncSession, db),
+        organization_id=ORG,
+        provider="tenable",
+        source_kind="sync",
+        integration_id="I-1",
+        rows=_rows(),
+    )
+    assert done.written == 1 and len(db.statements) == 2  # one upsert, one close of the asset's gone findings
+    upsert, close = (str(s) for s in db.statements)
+    assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding" in upsert
+    assert close.startswith("UPDATE exposure_findings") and "finding_key NOT IN" in close
+
+
+async def test_a_delivery_closes_nothing() -> None:
+    db = _Db()
+    await ef.record(
+        cast(AsyncSession, db),
+        organization_id=ORG,
+        provider="github",
+        source_kind="listener",
+        integration_id=None,
+        rows=_rows(),
+        close_gone=False,
+    )
+    assert len(db.statements) == 1 and str(db.statements[0]).startswith("INSERT INTO exposure_findings")
+
+
+async def test_retention_zero_keeps_every_finding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "exposure_findings_unused_retention_days", 0)
+    db = _Db()
+    assert await ef.expire_unused(cast(AsyncSession, db)) == 0 and db.statements == []
+    assert await ef.expire_unused(cast(AsyncSession, db), days=30) == 0
+    assert str(db.statements[0]).startswith("DELETE FROM exposure_findings")
+
+
+async def test_intake_without_a_row_is_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _states(_db: Any) -> dict[str, bool]:
+        return {"off-id": False}
+
+    monkeypatch.setattr(ef, "intake_states", _states)
+    db = cast(AsyncSession, _Db())
+    assert await ef.intake_enabled(db, None) is True
+    assert await ef.intake_enabled(db, "on-id") is True
+    assert await ef.intake_enabled(db, "OFF-ID") is False
+
+
+# ── through the recording points ──────────────────────────────────────────
+
+
+@pytest.fixture
+def xtm_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, excluded: dict[str, Any]) -> tuple[list[Any], list[Any]]:
+    recorded: list[Any] = []
+    kept: list[Any] = []
+
+    async def _record_signal(_db: Any, **kw: Any) -> tuple[Any, bool]:
+        recorded.append(kw)
+        return SimpleNamespace(id=uuid.uuid4()), True
+
+    async def _gate(_db: Any, _signal: Any, *, created: bool) -> ctem_case_loop.PendingEvents:
+        return ctem_case_loop.PendingEvents()
+
+    async def _excluded(_db: Any, _org: Any) -> dict[str, Any]:
+        return excluded
+
+    async def _stored(*_a: Any, **_k: Any) -> set[str]:
+        return set()
+
+    async def _record(_db: Any, **kw: Any) -> ef.RecordResult:
+        kept.append(kw)
+        return ef.RecordResult(written=sum(len(v) for v in kw["rows"].values()))
+
+    async def _used(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    from app.services import ctem_scope_gate_store
+
+    monkeypatch.setattr(ctem_signals, "record_signal", _record_signal)
+    monkeypatch.setattr(ctem_scope_gate_store, "evaluate_after_record", _gate)
+    monkeypatch.setattr(sources, "excluded_sources", _excluded)
+    monkeypatch.setattr(ctem_code_findings, "_stored_ids", _stored)
+    monkeypatch.setattr(ef, "record", _record)
+    monkeypatch.setattr(ef, "mark_used", _used)
+    return recorded, kept
+
+
+def _read() -> dict[str, list[dict[str, Any]]]:
+    return {ASSET: [_tenable()]}
+
+
+@pytest.mark.usefixtures("xtm_one")
+async def test_a_routed_source_keeps_the_finding_and_records_the_signal(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded, kept = _wire(monkeypatch, {})
+    counts = await ctem_code_findings.record_findings(
+        cast(AsyncSession, _Db()),
+        _read(),
+        organization_id=ORG,
+        spec=ctem_scanner_findings.scanner_spec("tenable"),
+        integration_id="i-1",
+    )
+    assert counts["recorded"] == 1 and len(recorded) == 1
+    assert len(kept) == 1 and kept[0]["integration_id"] == "i-1" and list(kept[0]["rows"]) == [ASSET]
+
+
+@pytest.mark.usefixtures("xtm_one")
+async def test_routing_off_keeps_the_finding_and_creates_no_signal(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded, kept = _wire(monkeypatch, {"new_vulnerability": {("tenable", "sync")}})
+    counts = await ctem_code_findings.record_findings(
+        cast(AsyncSession, _Db()), _read(), organization_id=ORG, spec=ctem_scanner_findings.scanner_spec("tenable")
+    )
+    assert counts == {"recorded": 0, "closed": 0} and recorded == []
+    assert len(kept) == 1 and kept[0]["rows"][ASSET][0].finding_key == "CVE-2023-0286"
+
+
+async def test_intake_off_never_reads_the_integration(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[str] = []
+
+    async def _connected(_db: Any, _providers: Any) -> dict[str, set[str]]:
+        return {"tenable": {"i-off"}}
+
+    async def _none(_db: Any, _org: Any) -> dict[str, set[str]]:
+        return {}
+
+    async def _states(_db: Any) -> dict[str, bool]:
+        return {"i-off": False}
+
+    async def _reader(token: str) -> Any:
+        read.append(token)
+        raise AssertionError("an integration whose intake is off is never read")
+
+    monkeypatch.setattr(sources, "platform_connected_ids", _connected)
+    monkeypatch.setattr(sources, "excluded_integrations", _none)
+    monkeypatch.setattr(ef, "intake_states", _states)
+    monkeypatch.setitem(ctem_scanner_findings.READERS, "tenable", _reader)
+    counts = await ctem_scanner_findings.sync_provider(cast(AsyncSession, _Db()), "tenable", ORG)
+    assert counts == {"recorded": 0, "closed": 0, "failed": 0} and read == []
+
+
+async def test_a_source_off_path_1_is_read_when_a_destination_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
+    taken: list[str] = []
+
+    async def _slot(provider: str, _s: int) -> bool:
+        taken.append(provider)
+        return False  # no task started: the slot answer is what is asserted
+
+    async def _off(_p: str) -> bool:
+        return True
+
+    monkeypatch.setattr(ctem_scanner_findings, "_take_slot", _slot)
+    monkeypatch.setattr(ctem_scanner_findings, "source_off", _off)
+    ef.clear_demand()
+    assert await ctem_scanner_findings.scheduled_pass() == [] and taken == []
+    ef.register_demand(["tenable:sync"])
+    try:
+        await ctem_scanner_findings.scheduled_pass()
+        assert taken == ["tenable"]
+    finally:
+        ef.clear_demand()

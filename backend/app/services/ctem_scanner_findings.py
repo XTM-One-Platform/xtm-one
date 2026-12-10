@@ -1018,7 +1018,7 @@ async def _keep_slot(provider: str, seconds: int) -> None:
 async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.UUID) -> dict[str, int]:
     """Read every connected integration of *provider* and record its findings; the counts. Commits."""
     from app.models.integration import Integration
-    from app.services import ctem_code_findings
+    from app.services import ctem_code_findings, exposure_findings
     from app.services.ctem_signal_sources import excluded_integrations, integration_excluded, platform_connected_ids
     from app.services.integration_tools import _get_token
 
@@ -1028,8 +1028,12 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
     connected = await platform_connected_ids(db, (provider,))
     # #2736: an integration taken off ``<provider>:sync`` in the drawer is never exported nor recorded.
     taken_off = await excluded_integrations(db, organization_id)
+    # #4642: an integration whose intake is off is never read and keeps nothing.
+    intake = await exposure_findings.intake_states(db)
     for integration_id in sorted(connected.get(provider) or set()):
         if integration_excluded(taken_off, provider, SOURCE_KIND, "", integration_id):
+            continue
+        if not intake.get(str(integration_id).lower(), True):
             continue
         integration = await db.get(Integration, uuid.UUID(integration_id))
         if integration is None:
@@ -1046,7 +1050,7 @@ async def sync_provider(db: AsyncSession, provider: str, organization_id: uuid.U
             continue
         findings = {asset: [f.as_record() for f in items] for asset, items in read.findings.items()}
         done = await ctem_code_findings.record_findings(
-            db, findings, organization_id=organization_id, spec=scanner_spec(provider)
+            db, findings, organization_id=organization_id, spec=scanner_spec(provider), integration_id=integration_id
         )
         await db.commit()
         counts["recorded"] += done["recorded"]
@@ -1129,7 +1133,11 @@ async def scheduled_pass(_deadline: float = 0.0) -> list[str]:
         if any(t.get_name() == f"ctem-scanner-sync:{provider}" and not t.done() for t in _RUNNING):
             continue
         if await source_off(provider):
-            continue
+            from app.services.exposure_findings import source_in_demand
+
+            # #4642: demand-driven: a source off path 1 is still read when a destination asks for it.
+            if not source_in_demand(f"{provider}:{SOURCE_KIND}", routed=False):
+                continue
         if not await _take_slot(provider, CADENCE_HOURS * 3600):
             continue
         task = asyncio.create_task(_run(provider), name=f"ctem-scanner-sync:{provider}")

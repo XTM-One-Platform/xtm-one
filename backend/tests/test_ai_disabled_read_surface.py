@@ -1660,6 +1660,9 @@ _NON_AI_MODULES: dict[str, str] = {
     # CTEM signals (#826): a person records a change in exposure; an idempotent
     # row write, no model call, like the cases it feeds.
     "ctem_signals.py": "CTEM signals: deterministic idempotent record; no model call",
+    # Exposure findings (#4642): the findings each source read and the intake
+    # switch of an integration; reads and a switch write, no model call.
+    "exposure_findings.py": "exposure findings: read and intake switch; no model call",
 }
 
 # Helpers that enforce the gate themselves, so a route delegating to one is

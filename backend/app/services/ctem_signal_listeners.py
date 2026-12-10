@@ -1468,6 +1468,50 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
     return None
 
 
+async def _keep_finding(
+    db: Any,
+    organization_id: Any,
+    provider: str,
+    kind: str,
+    trigger_path: str,
+    fields: Mapping[str, Any],
+    integration_id: str | None,
+    *,
+    used: bool,
+    replay: bool,
+) -> bool:
+    """Write the finding one delivery carries to the exposure findings layer (#4642); never raises.
+
+    A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay
+    (#3193) writes nothing: the finding was kept when it was first delivered. ``False`` when nothing
+    was written (no asset, a replay). The caller checked the integration's intake.
+    """
+    from app.services import exposure_findings
+
+    if replay:
+        return False
+    evidence = fields.get("evidence") or {}
+    assets = [str(a) for a in (evidence.get("assets") or []) if a]
+    asset = assets[0] if assets else str(evidence.get("repository") or evidence.get("host") or fields.get("ref") or "")
+    finding = exposure_findings.from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path)
+    if finding is None:
+        return False
+    done = await exposure_findings.record(
+        db,
+        organization_id=organization_id,
+        provider=provider,
+        source_kind=kind,
+        integration_id=integration_id,
+        rows={finding.asset_key: [finding]},
+        close_gone=False,
+    )
+    if done.written and used:
+        await exposure_findings.mark_used(
+            db, organization_id=organization_id, provider=provider, finding_keys=[finding.finding_key]
+        )
+    return done.written > 0
+
+
 async def note_event(
     provider: str,
     event_key: str,
@@ -1553,31 +1597,43 @@ async def note_event(
 
     # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
     kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
-    # #2583 point 7: a delivery of a source excluded from its path is dropped from the cached map,
-    # before any database session, so an excluded catch-up never takes a connection.
+    # #2583 point 7: a delivery of a source excluded from its path records no signal (cached map). #4642: the
+    # routing no longer drops the finding itself: it is kept in the exposure findings layer below.
     cached = cached_exclusions()
-    if cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source):
-        return False
+    routed = not (cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source))
     cached_ids = cached_integration_exclusions() if integration_id else None
     if cached_ids is not None and integration_excluded(cached_ids[1], provider, kind, row.source, integration_id):
-        return False
+        routed = False
 
     try:
         async with open_session() as db:
             primary = await get_primary(db)
             if primary is None:
                 return False
-            if cached is None or cached[0] != primary.id:
+            from app.services.exposure_findings import intake_enabled
+
+            # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
+            if not await intake_enabled(db, integration_id):
+                return False
+            if routed and (cached is None or cached[0] != primary.id):
                 excluded = await excluded_sources(db, primary.id)
                 remember_exclusions(primary.id, excluded)
                 if is_excluded(excluded, row.trigger_path, provider, kind, row.source):
-                    return False
-            if integration_id and (cached_ids is None or cached_ids[0] != primary.id):
+                    routed = False
+            if routed and integration_id and (cached_ids is None or cached_ids[0] != primary.id):
                 # #2736: a delivery of an integration taken off this source records nothing for it.
                 by_integration = await excluded_integrations(db, primary.id)
                 remember_integration_exclusions(primary.id, by_integration)
                 if integration_excluded(by_integration, provider, kind, row.source, integration_id):
-                    return False
+                    routed = False
+            # #4642: the finding first, whatever the routing.
+            kept = await _keep_finding(
+                db, primary.id, provider, kind, row.trigger_path, fields, integration_id, used=routed, replay=replay
+            )
+            if not routed:
+                if kept:
+                    await db.commit()
+                return False
             if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
                 from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
 
