@@ -80,6 +80,31 @@ _SHARED_READS: ContextVar[dict[tuple[Any, ...], tuple[float, Any]] | None] = Con
 )
 
 
+#: #4671: the CPU-bound gate steps (:func:`gate.resolve`, :func:`gate.decide`) run in threads at most
+#: this many at a time per event loop. Gathered all at once they started about 40 pure-Python threads
+#: that competed for the interpreter lock: the loop got it back once in N switches of 5 ms and stalled
+#: up to 34 s (ctem.one, 10 Dec 2026). Two keep a pass busy and hand the loop the lock in milliseconds.
+CPU_LANE_SIZE = 2
+_CPU_LANES: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+
+
+def _cpu_lane() -> asyncio.Semaphore:
+    """#4671: the CPU lane of the running event loop (one per loop: a semaphore belongs to its loop)."""
+    loop = asyncio.get_running_loop()
+    lane = _CPU_LANES.get(loop)
+    if lane is None:
+        for gone in [held for held in _CPU_LANES if held.is_closed()]:
+            del _CPU_LANES[gone]
+        lane = _CPU_LANES[loop] = asyncio.Semaphore(CPU_LANE_SIZE)
+    return lane
+
+
+async def run_in_cpu_lane[T](work: Callable[[], T]) -> T:
+    """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free."""
+    async with _cpu_lane():
+        return await asyncio.to_thread(work)
+
+
 #: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
 _RECORD_TIME_LOCAL: ContextVar[bool] = ContextVar("ctem_scope_gate_record_time_local", default=False)
 
@@ -864,7 +889,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
     facts = resolve_facts(facts)
     run = partial(gate.resolve, profile, facts, primary_assets)
     if profile is None:
-        return asyncio.ensure_future(asyncio.to_thread(run))
+        return asyncio.ensure_future(run_in_cpu_lane(run))
     key = (id(profile), id(primary_assets), repr(facts))
     loop = asyncio.get_running_loop()
     held = _RESOLVE_MEMO.get(key)
@@ -874,7 +899,7 @@ def _resolve_task(profile: Any, facts: gate.SignalFacts, primary_assets: Any) ->
         if task.get_loop() is loop and not failed:
             _RESOLVE_MEMO.move_to_end(key)
             return task
-    task = asyncio.ensure_future(asyncio.to_thread(run))
+    task = asyncio.ensure_future(run_in_cpu_lane(run))
     # A resolve no caller waits for any more (cut by a deadline) still has its failure read, never logged as lost.
     task.add_done_callback(lambda done: done.cancelled() or done.exception())
     _RESOLVE_MEMO[key] = (profile, primary_assets, task)
@@ -1501,7 +1526,8 @@ async def _prefetch_rows_bulk(
             return not (await resolve_off_loop(profile, read, primary_assets)).resolved
 
         with_threat = [entry for entry in prepared if threat_opencti_id(entry[1])]
-        # The resolves run in threads, all at once (memoized: the per-row step below reuses them).
+        # The resolves run in threads through the CPU lane, CPU_LANE_SIZE at a time (#4671; memoized: the
+        # per-row step below reuses them).
         open_rows = await asyncio.gather(*(_unresolved(r, f, p, a) for r, f, p, a, _ in with_threat))
         for (_row, facts, _profile, _assets, reader), unresolved in zip(with_threat, open_rows, strict=True):
             threat_id = threat_opencti_id(facts)
@@ -1636,8 +1662,9 @@ async def evaluate(
     # #4409 second reopen: the resolve the reads above already ran for these facts is reused, never run again.
     resolution = await resolve_off_loop(profile, facts, primary_assets) if isinstance(facts, gate.SignalFacts) else None
     _step("resolve")
-    # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop.
-    decision = await asyncio.to_thread(
+    # Pure and CPU-bound like the resolve it runs (#3164): decided in a worker thread, never on the web loop,
+    # in the CPU lane (#4671): never more than CPU_LANE_SIZE gate threads competing for the interpreter lock.
+    decision = await run_in_cpu_lane(
         partial(
             gate.decide,
             profile,

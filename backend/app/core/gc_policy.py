@@ -79,6 +79,9 @@ MAX_THAW_BACKOFF = 8
 MEMORY_PRESSURE_RATIO = 0.85
 #: Under memory pressure, the least time between two thaws (times the backoff).
 MEMORY_THAW_SPACING_SECONDS = 120.0
+#: #4671: the container's memory files are read at most this often. Each read is an ``open`` on
+#: the loop thread, one more point where it gives the interpreter lock back to a busy thread.
+MEMORY_READ_EVERY_SECONDS = 30.0
 
 #: Per cgroup version: the limit file, the statistics file and the line of it that
 #: counts anonymous memory (the heap, never the page cache the kernel reclaims itself).
@@ -156,6 +159,9 @@ class GcPolicy:
         self._longest = 0.0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._timer: asyncio.TimerHandle | None = None
+        #: #4671: the last memory reading and when it was taken (see :data:`MEMORY_READ_EVERY_SECONDS`).
+        self._memory_read_at: float | None = None
+        self._memory_seen: tuple[int, int] | None = None
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -301,10 +307,17 @@ class GcPolicy:
         if self.thaw_interval and since >= self.thaw_interval * self.thaw_backoff:
             return "interval"
         if since >= MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:
-            memory = self._memory()
+            memory = self._memory_reading(self._clock() if now is None else now)
             if memory is not None and memory[0] >= MEMORY_PRESSURE_RATIO * memory[1]:
                 return "memory"
         return None
+
+    def _memory_reading(self, now: float) -> tuple[int, int] | None:
+        """#4671: the container's memory, read at most every :data:`MEMORY_READ_EVERY_SECONDS`."""
+        if self._memory_read_at is None or now - self._memory_read_at >= MEMORY_READ_EVERY_SECONDS:
+            self._memory_seen = self._memory()
+            self._memory_read_at = now
+        return self._memory_seen
 
     def thaw(self, reason: str = "interval") -> int:
         """Collect the whole heap, frozen objects included, and freeze it again.
@@ -344,17 +357,30 @@ class GcPolicy:
         self.frozen_seconds = 0.0
         self._freezes_at_thaw = self.freezes
         self._last_thaw_at = self._clock()
+        # A fresh reading for the next memory check: this collection changed what the heap holds.
+        self._memory_read_at = None
         worth_it = found >= THAW_WORTH_OBJECTS_PER_SECOND * seconds
         self.thaw_backoff = 1 if worth_it else min(self.thaw_backoff * 2, MAX_THAW_BACKOFF)
+        # #4671: the spacing is two numbers: the interval, and the shorter one memory pressure allows.
+        if self.thaw_interval:
+            spacing = (
+                f"the next one runs after {self.thaw_interval * self.thaw_backoff:.0f}s, or after "
+                f"{MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:.0f}s under memory pressure"
+            )
+        else:
+            spacing = (
+                f"the next one runs under memory pressure only, "
+                f"{MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:.0f}s after this one at the earliest"
+            )
         logger.info(
             "Garbage collection policy '%s': whole heap collected in %.1fs (%s), %d unreachable "
-            "object(s) found after %d freeze(s); the next one waits %.0fs at least",
+            "object(s) found after %d freeze(s); %s",
             self.name,
             seconds,
             reason,
             found,
             freezes,
-            (self.thaw_interval or MEMORY_THAW_SPACING_SECONDS) * self.thaw_backoff,
+            spacing,
         )
         return found
 
