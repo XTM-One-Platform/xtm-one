@@ -10510,7 +10510,7 @@
   "Sent to you only": "Sent to you only",
   "Only when I instruct it with @me": "Only when I instruct it with @me",
   "on my @me instruction": "on my @me instruction",
-  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, mention yourself (@me) with an instruction.": "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, mention yourself (@me) with an instruction.",
+  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.": "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.",
   "Where my instruction asks (the agent judges)": "Where my instruction asks (the agent judges)",
   "To me only, never posted": "To me only, never posted",
   "Always in the conversation": "Always in the conversation",
@@ -10527,7 +10527,7 @@
   "Posted in the conversation": "Posted in the conversation",
   "Post edited in the conversation": "Post edited in the conversation",
   "Post in the conversation": "Post in the conversation",
-  "You wrote it, from the account (mentioned: an @me instruction)": "You wrote it, from the account (mentioned: an @me instruction)",
+  "You wrote it, from the account (with the marker: an @me instruction)": "You wrote it, from the account (with the marker: an @me instruction)",
   "Sent": "Sent",
   "Recorded (shadow)": "Recorded (shadow)",
   "The agent stayed silent": "The agent stayed silent",
@@ -23949,5 +23949,7 @@
   "Ask an administrator to authorize it.": "Ask an administrator to authorize it.",
   "Ask its owner to authorize it.": "Ask its owner to authorize it.",
   "Exposure funnel stage: {stage}": "Exposure funnel stage: {stage}",
-  "Recorded since {time}": "Recorded since {time}"
+  "Recorded since {time}": "Recorded since {time}",
+  "Instruction marker": "Instruction marker",
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message."
 }

@@ -15243,12 +15243,15 @@ export interface AgentAccountRule {
   exclude_senders: AgentAccountTarget[];
   /**
    * `owner_instruction`: the agent only listens to the conversations the rule
-   * scopes, and acts when the account's owner @mentions their own account
-   * with an instruction (providers with the `owner_instructions` capability).
+   * scopes, and acts when the account's owner writes the rule's marker
+   * (`@me` by default) with an instruction (providers with the
+   * `owner_instructions` capability).
    */
   trigger: AgentAccountRuleTrigger;
   /** Where the result of an owner instruction goes; read with `trigger: "owner_instruction"` only. */
   owner_instruction_destination: AgentAccountOwnerInstructionDestination;
+  /** The plain-text word that makes the owner's message an instruction (`@me`): Teams refuses a mention of oneself. */
+  owner_instruction_marker: string;
   reply: "always" | "decide";
   continue_threads: boolean;
   response_mode: AgentAccountResponseMode | null;

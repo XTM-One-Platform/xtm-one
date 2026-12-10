@@ -176,8 +176,8 @@ def account_brief(
 def _instruction_lines(destination: str, name: str, platform_label: str, labelled: str) -> list[str]:
     """What the agent is told of an instruction of the account's owner, and where its result goes."""
     lines = [
-        f"{name}, the owner of this {platform_label} account, mentioned their own account to give you an "
-        "instruction: it is the last line replayed. Do what it asks, reading the conversation before it as "
+        f"{name}, the owner of this {platform_label} account, wrote you an instruction "
+        "from it: it is the last line replayed. Do what it asks, reading the conversation before it as "
         "context. The other participants asked you nothing: answer them only if the instruction says so.",
     ]
     posted = (

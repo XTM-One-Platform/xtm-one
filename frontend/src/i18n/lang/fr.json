@@ -10509,7 +10509,7 @@
   "Sent to you only": "Envoyé à vous seul",
   "Only when I instruct it with @me": "Seulement quand je lui donne une instruction avec @me",
   "on my @me instruction": "sur mon instruction @me",
-  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, mention yourself (@me) with an instruction.": "L'agent lit ces conversations sans jamais répondre à personne. Il n'agit que lorsque vous, depuis votre propre compte, vous mentionnez vous-même (@me) avec une instruction.",
+  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.": "L'agent lit ces conversations sans jamais répondre à personne. Il n'agit que lorsque vous, depuis votre propre compte, écrivez le marqueur (@me par défaut) dans un message avec une instruction.",
   "Where my instruction asks (the agent judges)": "Là où mon instruction le demande (l'agent juge)",
   "To me only, never posted": "À moi seul, jamais publié",
   "Always in the conversation": "Toujours dans la conversation",
@@ -10526,7 +10526,7 @@
   "Posted in the conversation": "Publié dans la conversation",
   "Post edited in the conversation": "Publier la version modifiée dans la conversation",
   "Post in the conversation": "Publier dans la conversation",
-  "You wrote it, from the account (mentioned: an @me instruction)": "Vous l'avez écrit, depuis le compte (avec mention : une instruction @me)",
+  "You wrote it, from the account (with the marker: an @me instruction)": "Vous l'avez écrit, depuis le compte (avec le marqueur : une instruction @me)",
   "Sent": "Envoyé",
   "Recorded (shadow)": "Enregistré (mode fantôme)",
   "The agent stayed silent": "L'agent n'a pas répondu",
@@ -23949,5 +23949,7 @@
   "Ask an administrator to authorize it.": "Demandez à un administrateur de l’autoriser.",
   "Ask its owner to authorize it.": "Demandez à son propriétaire de l’autoriser.",
   "Exposure funnel stage: {stage}": "Étape de l’entonnoir d’exposition : {stage}",
-  "Recorded since {time}": "Enregistrés depuis {time}"
+  "Recorded since {time}": "Enregistrés depuis {time}",
+  "Instruction marker": "Marqueur d'instruction",
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Tapez-le dans votre propre message, avec votre instruction. Dans un canal, l'agent ne l'entend que si une autre règle répond à chaque message."
 }

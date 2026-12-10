@@ -84,7 +84,7 @@ The **Test** tab shows which rule applies and whether it limits access; type an 
 
 ### Instruct the agent with @me
 
-With the trigger `Only when I instruct it with @me` (Microsoft Teams: one-to-one chats, group chats and channels), the agent follows the conversations the rule covers but never answers anyone on its own: other people's messages are only read, as context, and show `Heard only: the rule waits for your @me instruction` in the decisions. It acts when **you**, from your own Teams account, mention yourself with an instruction in the conversation - for instance `@Sam draft a reply to this and put the figures in a table`. The platform knows the message is yours from your own sign-in, never from its text, and a message the agent posted is never taken for one.
+With the trigger `Only when I instruct it with @me` (Microsoft Teams: one-to-one chats, group chats and channels), the agent follows the conversations the rule covers but never answers anyone on its own: other people's messages are only read, as context, and show `Heard only: the rule waits for your @me instruction` in the decisions. It acts when **you**, from your own Teams account, write the rule's `Instruction marker` (`@me` by default) with an instruction in the conversation - for instance `@me draft a reply to this and put the figures in a table`. The marker is plain text you type, not a mention (Teams does not let you mention yourself); it counts as a word of its own, in any case, anywhere in the message, never inside an address (`someone@me.com`) or another word. The platform knows the message is yours from your own sign-in, never from its text, and a message the agent posted is never taken for one.
 
 **Where the result goes** (the rule's `Where the result goes` setting):
 
@@ -99,7 +99,7 @@ What to know:
 - The other participants see your own @me message and its instruction: Teams cannot hide them.
 - An instruction is not you taking over: the agent is not paused for the next messages of the conversation. The other messages you write there still are, as before.
 - Neither the grace period nor the active hours hold an instruction - you are asking now; the account's agent turns per hour do.
-- In a channel, the account hears its mentions only (your @me is one), so listening to every channel costs no more than waiting for mentions. Your account needs `ChannelMessage.Read.All`, already part of the Microsoft integration for mentions.
+- In a channel, your @me is heard only where another rule of the account answers every message of that channel (trigger `Every message (full monitoring)`): Microsoft only notifies a channel's mentions otherwise, and plain text is not one. An @me rule subscribes to no channel by itself.
 - A rule after it in the list still answers the people it names: an @me rule first, then **Focus on some people** with your manager, listens to everyone and answers only your manager.
 
 ### Examples

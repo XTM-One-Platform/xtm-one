@@ -202,7 +202,7 @@ export const ADDRESSING_LABELS = {
   // Chat providers with the owner_instructions capability only: no mailbox wording.
   trigger_owner_instruction: "Only when I instruct it with @me",
   short_owner_instruction: "on my @me instruction",
-  hint_owner_instruction: "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, mention yourself (@me) with an instruction.",
+  hint_owner_instruction: "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.",
   hint: "A direct message always counts as addressed to the account.",
   hint_mailbox: "An email to the account alone always counts as addressed to it; Cc alone does not.",
   test_mention: "The account is mentioned",
@@ -648,6 +648,7 @@ export function newRule(overrides: Partial<AgentAccountRule> = {}): AgentAccount
     exclude_senders: [],
     trigger: "mention",
     owner_instruction_destination: "agent",
+    owner_instruction_marker: "@me",
     reply: "always",
     continue_threads: true,
     response_mode: null,

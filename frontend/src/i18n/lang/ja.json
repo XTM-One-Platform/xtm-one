@@ -10509,7 +10509,7 @@
   "Sent to you only": "あなたにのみ送信",
   "Only when I instruct it with @me": "@me で指示したときのみ",
   "on my @me instruction": "@me 指示時",
-  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, mention yourself (@me) with an instruction.": "エージェントはこれらの会話を読みますが、誰にも返信しません。あなたが自分のアカウントから自分自身をメンション (@me) して指示したときにのみ動作します。",
+  "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.": "エージェントはこれらの会話を読みますが、誰にも返信しません。あなたが自分のアカウントから、指示とともにマーカー (既定は @me) をメッセージに書いたときにのみ動作します。",
   "Where my instruction asks (the agent judges)": "指示で求めた場所 (エージェントが判断)",
   "To me only, never posted": "自分にのみ (投稿しない)",
   "Always in the conversation": "常に会話内に投稿",
@@ -10526,7 +10526,7 @@
   "Posted in the conversation": "会話に投稿しました",
   "Post edited in the conversation": "編集版を会話に投稿",
   "Post in the conversation": "会話に投稿",
-  "You wrote it, from the account (mentioned: an @me instruction)": "自分がアカウントから書いた (メンションあり: @me 指示)",
+  "You wrote it, from the account (with the marker: an @me instruction)": "自分がアカウントから書いた (マーカーあり: @me 指示)",
   "Sent": "送信済み",
   "Recorded (shadow)": "記録のみ（シャドー）",
   "The agent stayed silent": "エージェントは返信しませんでした",
@@ -23949,5 +23949,7 @@
   "Ask an administrator to authorize it.": "管理者に認可を依頼してください。",
   "Ask its owner to authorize it.": "所有者に認可を依頼してください。",
   "Exposure funnel stage: {stage}": "露出ファネルの段階: {stage}",
-  "Recorded since {time}": "{time} 以降に記録"
+  "Recorded since {time}": "{time} 以降に記録",
+  "Instruction marker": "指示マーカー",
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "指示と一緒に自分のメッセージに入力します。チャネルでは、別のルールがすべてのメッセージに応答する場合にのみ、エージェントはそれを受け取ります。"
 }
