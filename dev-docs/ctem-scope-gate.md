@@ -505,7 +505,8 @@ members are only notes, passive, orphan or unlinked findings closes
 waiting for a person gets the close proposed instead); the per-host weakness
 cases of one family take the family key, fold into the oldest
 (`merge_open_duplicates`) and are re-titled with their host count. The run is
-recorded only when no finding was left unread.
+recorded only when no finding was left unread and no case failed to repair
+(`repair_complete`), so the next boot retries both.
 
 ## 5. Policy fields (prioritization policy of the profile)
 

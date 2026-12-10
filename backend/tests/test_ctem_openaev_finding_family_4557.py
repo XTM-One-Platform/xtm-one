@@ -100,6 +100,18 @@ def test_the_close_reason_names_each_class() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("totals", "complete"),
+    [
+        ({"unread": 0, "errors": 0}, True),
+        ({"unread": 3, "errors": 0}, False),
+        ({"unread": 0, "errors": 1}, False),
+    ],
+)
+def test_the_marker_waits_for_unread_findings_and_failed_cases(totals: dict[str, int], complete: bool) -> None:
+    assert repair.repair_complete(totals) is complete
+
+
 def test_a_signal_lacking_its_type_or_observation_is_read_again() -> None:
     assert repair.needs_read({"resource_type": "finding"})
     assert repair.needs_read({"finding_type": "text"})

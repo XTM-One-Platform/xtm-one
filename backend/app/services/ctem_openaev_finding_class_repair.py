@@ -373,13 +373,18 @@ async def _mark_upgrade_done() -> None:
         logger.warning("CTEM #4557 finding class repair: marker not written (%s)", format_exception_message(exc))
 
 
+def repair_complete(totals: dict[str, int]) -> bool:
+    """#4557: whether a repair pass may record its marker: nothing left unread and no case in error."""
+    return not totals.get("unread") and not totals.get("errors")
+
+
 async def run_upgrade_repair() -> dict[str, int]:
     """#4557: classify, close and fold the open OpenAEV finding cases of every organization, once per version.
 
     One replica at a time (a session advisory lock); a run already recorded for
     :data:`UPGRADE_REPAIR_VERSION` is skipped. Each organization commits on its own and publishes its
-    case events. Recorded only when no finding was left unread, so the next boot continues. Never
-    raises; answers the summed counts.
+    case events. Recorded only when no finding was left unread and no case failed to repair, so the
+    next boot continues. Never raises; answers the summed counts.
     """
     from app.core.database import async_session
     from app.models.organization import Organization
@@ -407,7 +412,7 @@ async def run_upgrade_repair() -> dict[str, int]:
                     totals["organizations"] += 1
                     for name in names:
                         totals[name] += int(out.get(name) or 0)
-                if not totals["unread"]:
+                if repair_complete(totals):
                     await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
@@ -423,6 +428,7 @@ __all__ = [
     "close_reason",
     "family_key_of",
     "needs_read",
+    "repair_complete",
     "repair_organization",
     "run_upgrade_repair",
 ]
