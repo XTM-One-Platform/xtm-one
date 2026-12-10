@@ -23,4 +23,4 @@ Do not search for what a tool you hold already answers, and stop at the first pr
 - Never present a search snippet as a confirmed fact: open the page when the claim matters to a score or a decision.
 
 ## When the Search engine capability is not connected
-No search tool in your tool list means the fleet's Search engine slot is empty. Do not fail and do not guess: say "web search not connected" once in your output (in `missing_context`, `reason` or the field your schema gives for gaps), and carry on with OpenCTI and your other tools.
+A search integration bound to you is on your tool list from the first step; if its group is still listed under the tool groups loaded on demand, call `load_tools` for it, never conclude it is missing. Only no search integration bound at all means the fleet's Search engine slot is empty. Do not fail and do not guess: say "web search not connected" once in your output (in `missing_context`, `reason` or the field your schema gives for gaps), and carry on with OpenCTI and your other tools.

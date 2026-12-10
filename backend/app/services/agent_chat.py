@@ -8396,6 +8396,13 @@ async def run_agent_chat(
 
             if input_reference_for_run(_agent_config, user_message):
                 loop_kwargs["input_reference"] = True
+            # A filled Search engine slot of the member's role is on the wire
+            # from the first request, a delegated run included (#4699).
+            from app.services.fleet_runs import member_slot_preload_groups
+
+            _slot_preload = await member_slot_preload_groups(db, agent)
+            if _slot_preload:
+                loop_kwargs["preload_tool_groups"] = _slot_preload
             _has_temperature_override = (
                 evaluation_mode
                 and isinstance(evaluation_overrides, dict)
