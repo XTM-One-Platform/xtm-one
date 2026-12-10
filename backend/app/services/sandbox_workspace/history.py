@@ -66,6 +66,19 @@ def holds_bundle(paths: Iterable[str]) -> bool:
     return any(is_bundle_name(str(p)) for p in paths)
 
 
+def bundle_path(root: str) -> str:
+    """Where the history bundle of the checkout at *root* sits."""
+    return f"{root}/{BUNDLE_NAME}" if root else BUNDLE_NAME
+
+
+def stale_bundle_paths(root: str, *, writes_bundle: bool) -> list[str]:
+    """The workspace paths a rewrite of the checkout at *root* removes: the bundle an earlier ``history=true``
+    checkout left, when the new tree writes none. A narrow checkout replaces only its sub_paths, so without this
+    the prelude would build ``.git`` from the old bundle, at the old commit, against the new tree.
+    """
+    return [] if writes_bundle else [bundle_path(root)]
+
+
 #: Run before a command (``sh -c HISTORY_PRELUDE xtm-history <workspace root> <argv...>``): builds the ``.git``
 #: of the nearest checkout that carries a bundle, then runs the command. A build that fails leaves no ``.git``
 #: and the command runs as it would have (its git calls answer as before). The identity and ``safe.directory``

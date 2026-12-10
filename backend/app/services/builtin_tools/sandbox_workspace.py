@@ -86,7 +86,7 @@ from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, i
 from app.services.sandbox_workspace.checks import MAX_ARGS, WHOLE_ARG, ChecksError
 from app.services.sandbox_workspace.detect import WORKFLOWS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
-from app.services.sandbox_workspace.history import BUNDLE_NAME
+from app.services.sandbox_workspace.history import BUNDLE_NAME, stale_bundle_paths
 from app.services.sandbox_workspace.ingest import WorkspaceIngestor, read_ref_bytes
 from app.services.sandbox_workspace.kube import KubeError
 from app.services.sandbox_workspace.manifest import QuotaExceededError, format_diff, format_size
@@ -1860,6 +1860,9 @@ def build_sandbox_workspace_tools(
             # The history bundle (#4622): never a change of the checkout (checkout.CHECKOUT_FILES); a command's
             # prelude builds the checkout's .git from it in the container (history.HISTORY_PRELUDE).
             files_out.append((BUNDLE_NAME, tree.history))
+        # A rewrite without history drops the bundle an earlier history checkout at this path left: the replace
+        # scopes of a narrow checkout never reach the root, and a stale bundle would rebuild .git at the old commit.
+        stale = stale_bundle_paths(destination, writes_bundle=tree.history is not None)
         # A narrow checkout replaces its companions too: the
         # workflows directory whole, each manifest by its path.
         replace_scopes = [*subs, *tree.companions, *([WORKFLOWS_DIR] if subs else [])] or [""]
@@ -1869,7 +1872,7 @@ def build_sandbox_workspace_tools(
                 files_out,
                 under=destination,
                 replace=replace_scopes,
-                remove=[record.legacy_record_path],
+                remove=[record.legacy_record_path, *stale],
                 operation="materialize_repository",
             )
         except WorkspaceUnavailableError as exc:
@@ -1884,7 +1887,7 @@ def build_sandbox_workspace_tools(
                     files_out,
                     under=destination,
                     replace=replace_scopes,
-                    remove=remove,
+                    remove=[*remove, *stale],
                     operation="materialize_repository",
                 )
 

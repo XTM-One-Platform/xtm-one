@@ -15,9 +15,11 @@ from app.services.sandbox_workspace.history import (
     BUNDLE_NAME,
     HISTORY_PRELUDE,
     HistoryError,
+    bundle_path,
     holds_bundle,
     is_bundle_name,
     make_bundle,
+    stale_bundle_paths,
     with_history,
 )
 
@@ -179,3 +181,12 @@ def test_the_bundle_is_a_checkout_file_never_a_change() -> None:
         "xtm-history",
         "/tmp/workspace",  # noqa: S108
     )
+
+
+def test_a_rewrite_without_history_removes_the_bundle_an_earlier_checkout_left() -> None:
+    # A narrow checkout replaces only its sub_paths: the root bundle of an earlier history=true checkout at the
+    # same path is removed by name, or the prelude would build .git at the old commit against the new tree.
+    assert bundle_path("repo") == f"repo/{BUNDLE_NAME}" and bundle_path("") == BUNDLE_NAME
+    assert stale_bundle_paths("repo", writes_bundle=False) == [f"repo/{BUNDLE_NAME}"]
+    assert stale_bundle_paths("repo", writes_bundle=True) == []
+    assert is_bundle_name(stale_bundle_paths("a/b", writes_bundle=False)[0])
