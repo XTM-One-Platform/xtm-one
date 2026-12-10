@@ -1559,6 +1559,73 @@ def can_manage(
     return can_manage_as(user.id, user.role == "admin", entity, user_group_ids)
 
 
+#: The four columns that hold an entity's share grants and their tiers.
+SHARE_GRANT_FIELDS = (
+    "shared_user_ids",
+    "shared_user_permissions",
+    "shared_group_ids",
+    "shared_group_permissions",
+)
+
+SHARE_GRANTS_OWNER_ONLY = (
+    "Only the owner or an admin can change who this agent is shared with and their access level. Nothing was changed."
+)
+
+
+def can_change_share_grants(
+    user_id: uuid.UUID | str | None,
+    is_admin: bool,
+    entity: CompanyManagedEntity,
+) -> bool:
+    """Whether the caller may create, change or remove the share grants of *entity* (#4681).
+
+    Narrower than :func:`can_manage_as`: a ``config`` grantee edits the
+    configuration but never the grants, or it could raise its own tier (or
+    anyone's) to ``config_with_chats`` and read every chat held with the
+    agent. The owner and an admin only.
+    """
+    if is_admin:
+        return True
+    owner = _canonical_uuid(getattr(entity, "user_id", None))
+    return owner is not None and owner == _canonical_uuid(user_id)
+
+
+def share_grants_snapshot(entity: Any) -> tuple[Any, ...]:
+    """The grants of *entity* in a comparable form: ids as sets, tiers as dicts.
+
+    Order and id spelling are not a change, so a whole form re-sent unchanged
+    by a ``config`` grantee is not refused.
+    """
+
+    def _ids(value: Any) -> frozenset[str]:
+        return frozenset(c for c in (_canonical_uuid(v) for v in (value or [])) if c)
+
+    def _tiers(value: Any) -> tuple[tuple[str, str], ...]:
+        pairs = ((_canonical_uuid(k), v) for k, v in (value or {}).items())
+        return tuple(sorted((k, str(v)) for k, v in pairs if k))
+
+    return (
+        _ids(getattr(entity, "shared_user_ids", None)),
+        _tiers(getattr(entity, "shared_user_permissions", None)),
+        _ids(getattr(entity, "shared_group_ids", None)),
+        _tiers(getattr(entity, "shared_group_permissions", None)),
+    )
+
+
+def share_grants_change_refusal(
+    user_id: uuid.UUID | str | None,
+    is_admin: bool,
+    entity: Any,
+    before: tuple[Any, ...],
+) -> str | None:
+    """The refusal when the grants of *entity* moved from *before* and the caller may not change them."""
+    if share_grants_snapshot(entity) == before:
+        return None
+    if can_change_share_grants(user_id, is_admin, entity):
+        return None
+    return SHARE_GRANTS_OWNER_ONLY
+
+
 def can_authorize_integration(user: User, integration: Integration) -> bool:
     """Return True if an OAuth authorization by *user* can land on *integration*.
 

@@ -31,8 +31,12 @@ describe("agent General tab: sharing gated on canManage (#2203)", () => {
     const start = source.indexOf("<PrincipalSharingCard");
     expect(start).toBeGreaterThan(-1);
     const card = source.slice(start, source.indexOf("/>", start));
-    expect(card).toContain("disabled={isPending || !canManage}");
+    expect(card).toContain("disabled={isPending || !canManage || !canChangeSharing}");
     expect(card).toContain("restrictionCopy={canManage ? undefined : READ_ONLY_RESTRICTION_COPY}");
+  });
+
+  it("keeps the sharing card read-only for a config grantee: the owner or an admin only (#4681)", () => {
+    expect(source).toContain("const canChangeSharing = isAdmin || (Boolean(currentUserId) && agent.user_id === currentUserId);");
   });
 
   it("states the read-only reason instead of the toggle hint when the viewer cannot manage", async () => {

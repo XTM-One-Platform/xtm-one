@@ -5914,6 +5914,11 @@ def build_agent_builder_tool(
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
             audience_before = agent_audience(agent)
+            # Share grants and tiers are the owner's and an admin's alone,
+            # as on the REST update (#4681).
+            from app.api.v1.helpers import share_grants_snapshot
+
+            share_grants_before = share_grants_snapshot(agent)
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -7581,6 +7586,21 @@ def build_agent_builder_tool(
                 _skill_pkg_changes = await reconcile_agent_skill_package_bindings(
                     _db, agent
                 )
+
+            # A config grantee edits the configuration, never who reaches the
+            # agent or with which tier (#4681): refused whole, nothing written.
+            from app.api.v1.helpers import share_grants_change_refusal
+
+            _share_caller = await _load_caller_user_for_builder(_db, uid)
+            _share_refusal = share_grants_change_refusal(
+                uid,
+                bool(_share_caller and _share_caller.is_admin),
+                agent,
+                share_grants_before,
+            )
+            if _share_refusal is not None:
+                await _db.rollback()
+                return f"Cannot update agent **{agent.name}**: {_share_refusal}"
 
             # Every value that changed is versioned, whatever label ``updated``
             # shows it under: the before/after comparison decides.
