@@ -21502,6 +21502,7 @@
   "Unmatched": "未照合",
   "Parked": "保留",
   "Not in your inventory": "インベントリにありません",
+  "OpenAEV note ({type}): context, not a weakness": "OpenAEV のメモ ({type}): 背景情報であり、弱点ではありません",
   "Dismissed by {by}": "{by} が除外",
   "It stays here until your inventory holds it": "インベントリに登録されるまでここに留まります",
   "Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting": "{count, plural, other {# 日}}間検出されない場合は削除され、次回の検出時に再評価されます",
@@ -23951,5 +23952,14 @@
   "Exposure funnel stage: {stage}": "露出ファネルの段階: {stage}",
   "Recorded since {time}": "{time} 以降に記録",
   "Instruction marker": "指示マーカー",
-  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "指示と一緒に自分のメッセージに入力します。チャネルでは、別のルールがすべてのメッセージに応答する場合にのみ、エージェントはそれを受け取ります。"
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "指示と一緒に自分のメッセージに入力します。チャネルでは、別のルールがすべてのメッセージに応答する場合にのみ、エージェントはそれを受け取ります。",
+  "Passive OpenAEV observation: seen by third-party lookups only": "OpenAEV のパッシブ観測: サードパーティの照会でのみ確認",
+  "OpenAEV finding linked to no asset, host or inject": "資産、ホスト、インジェクトのいずれにも紐付かない OpenAEV の検出結果",
+  "Host to review: OpenAEV found it on no asset of your inventory": "要確認ホスト: OpenAEV はインベントリのどの資産にも紐付けていません",
+  "OpenAEV finding not read yet": "OpenAEV の検出結果は未読込です",
+  "Becomes a case if OpenAEV reports a weakness on this host": "OpenAEV がこのホストで弱点を報告するとケースになります",
+  "Becomes a case if an active test confirms it": "アクティブテストで確認されるとケースになります",
+  "Becomes a case if OpenAEV links it to an asset": "OpenAEV が資産に紐付けるとケースになります",
+  "Becomes a case once your inventory holds this exact host": "インベントリにこのホストが完全一致で登録されるとケースになります",
+  "Decided again once OpenAEV answers the read": "OpenAEV が読込に応答すると再判定されます"
 }
