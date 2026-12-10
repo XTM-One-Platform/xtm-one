@@ -397,7 +397,7 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         ),
         (
             get_flow_team_months,
-            "Read each report's Flow month for the review: direct reports (levels 1) or deeper.",
+            "Read each report's Flow month for the review: direct reports (level 1) or deeper.",
             {
                 "type": "object",
                 "properties": {

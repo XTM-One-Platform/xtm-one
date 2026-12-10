@@ -181,12 +181,19 @@ async def start_app_device_authorization(
     )
 
 
+class EndpointUnreachableError(TokenGrantError):
+    """The endpoint was not reached at all (a URL refused or not resolved, a network error)."""
+
+
 async def _post_json(url: str, body: dict[str, str], endpoint: str) -> httpx.Response:
-    """A JSON POST through the destination guard, no redirect followed; raises :class:`TokenGrantError`."""
+    """A JSON POST through the destination guard, no redirect followed.
+
+    Raises :class:`EndpointUnreachableError` when nothing answered.
+    """
     try:
         await validate_outbound_url_async(url, allow_private=True)
     except ValueError as exc:
-        raise TokenGrantError(f"the {endpoint} URL is not allowed ({exc})") from None
+        raise EndpointUnreachableError(f"the {endpoint} URL is not allowed ({exc})") from None
     try:
         async with egress_client(
             timeout=_REQUEST_TIMEOUT_SECONDS,
@@ -195,7 +202,7 @@ async def _post_json(url: str, body: dict[str, str], endpoint: str) -> httpx.Res
         ) as client:
             return await client.post(url, json=body, headers={"Accept": "application/json"})
     except httpx.HTTPError as exc:
-        raise TokenGrantError(f"the {endpoint} is unreachable ({type(exc).__name__})") from None
+        raise EndpointUnreachableError(f"the {endpoint} is unreachable ({type(exc).__name__})") from None
 
 
 def _expires_in_of(tokens: dict[str, Any]) -> dict[str, Any]:

@@ -12,10 +12,12 @@ import { DeviceAuthorizationDialog } from "./DeviceAuthorizationDialog";
  * Start an integration's OAuth sign-in from any page: the provider's consent
  * screen (this window leaves for it; the callback returns to the integration's
  * page) or, for an API that signs in with a code, the dialog showing it.
- * Render `dialog` once in the page; call `start(integrationId)` from the button.
+ * Render `dialog` once in the page; call `start(integrationId)` from the button
+ * (`{ withCode: true }` for a provider whose own app signs people in with a code:
+ * its failures are titled as a sign-in, not as OAuth).
  */
 export function useIntegrationOAuth(): {
-  start: (integrationId: string) => void;
+  start: (integrationId: string, options?: { withCode?: boolean }) => void;
   /** The integration whose sign-in is being started, if any. */
   pendingId: string | null;
   dialog: ReactNode;
@@ -25,7 +27,8 @@ export function useIntegrationOAuth(): {
   const authorize = useAuthorizeIntegration();
   const [device, setDevice] = useState<{ integrationId: string; flow: DeviceAuthorization | null }>({ integrationId: "", flow: null });
 
-  const start = (integrationId: string) => {
+  const start = (integrationId: string, options?: { withCode?: boolean }) => {
+    const failedTitle = options?.withCode ? t_i18n("Sign-in failed") : t_i18n("OAuth failed");
     authorize.mutate(integrationId, {
       onSuccess: (data) => {
         if (data.device_authorization) {
@@ -35,11 +38,11 @@ export function useIntegrationOAuth(): {
           // or `data:` value, whatever the response carries.
           const url = safeHttpUrl(data.authorize_url);
           if (url) window.location.assign(url);
-          else toast({ title: t_i18n("OAuth failed"), description: t_i18n("Could not start authorization flow."), variant: "error" });
+          else toast({ title: failedTitle, description: t_i18n("Could not start authorization flow."), variant: "error" });
         }
       },
       onError: (err) => {
-        toast({ title: t_i18n("OAuth failed"), description: err.message || t_i18n("Could not start authorization flow."), variant: "error" });
+        toast({ title: failedTitle, description: err.message || t_i18n("Could not start authorization flow."), variant: "error" });
       },
     });
   };

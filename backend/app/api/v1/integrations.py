@@ -1056,6 +1056,7 @@ async def list_provider_catalog(
                 is_certified=not val.get("is_custom") and is_certified_provider(key),
                 settings_schema=val.get("settings_schema"),
                 spec_import=val.get("spec_import"),
+                device_sign_in=isinstance(val.get("device_sign_in"), dict),
                 is_disabled=provider_disabled,
                 is_registration_only=is_registration_only_provider(key),
                 registration_editable_extra_fields=sorted(

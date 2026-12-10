@@ -38,6 +38,15 @@ def device_sign_in_of(provider: str | None) -> dict[str, str] | None:
     return {key: value for key, value in declared.items() if isinstance(value, str)}
 
 
+def app_name_of(provider: str | None) -> str:
+    """The name the catalog gives *provider*, for the messages a person reads."""
+    from app.api.v1.integration_catalog import PROVIDER_CATALOG
+
+    entry = PROVIDER_CATALOG.get(provider or "")
+    name = entry.get("name") if isinstance(entry, dict) else None
+    return name if isinstance(name, str) and name else (provider or "The app")
+
+
 def device_sign_in_urls(provider: str | None, extra: dict[str, Any] | None) -> tuple[str, str] | None:
     """The code and token URLs of *provider* for an integration whose extra config is *extra*."""
     declared = device_sign_in_of(provider)

@@ -71,7 +71,7 @@ from app.api.v1.schemas.integration_openapi import (
 from app.core.database import get_db
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import decrypt_value, encrypt_value
-from app.integrations.app_device_sign_in import device_sign_in_of, device_sign_in_urls
+from app.integrations.app_device_sign_in import app_name_of, device_sign_in_of, device_sign_in_urls
 from app.integrations.client_certificate import (
     CERTIFICATE_KEY,
     CERTIFICATE_KEYS,
@@ -86,6 +86,7 @@ from app.integrations.granted_scopes import record_granted_scopes
 from app.integrations.oauth import apply_oauth_token_expiry, get_state_data
 from app.integrations.oauth_device import (
     STATUS_CONNECTED,
+    EndpointUnreachableError,
     cancel_device_authorization,
     poll_device_authorization,
     start_app_device_authorization,
@@ -1014,6 +1015,20 @@ def _grant_error(exc: TokenGrantError) -> HTTPException:
     )
 
 
+def _app_sign_in_error(exc: TokenGrantError, provider: str | None, code_url: str, code_path: str) -> HTTPException:
+    """An app's own sign-in that could not start, as a 400 whose detail the person reads.
+
+    Never a 502: the frontend reads a 502 as XTM One being down, when it is the
+    app that did not answer or refused. Unreachable names the URL to check.
+    """
+    if isinstance(exc, EndpointUnreachableError):
+        base = code_url[: -len(code_path)] if code_url.endswith(code_path) else code_url
+        detail = f"{app_name_of(provider)} did not answer on {base}: check the Base URL."
+    else:
+        detail = f"{app_name_of(provider)} refused the sign-in: {exc}."
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
 async def start_device_sign_in(integration: Integration, user: User) -> DeviceAuthorizationInfo:
     """Ask the API's device authorization endpoint for a sign-in code.
 
@@ -1038,7 +1053,7 @@ async def start_device_sign_in(integration: Integration, user: User) -> DeviceAu
                 client_name=declared.get("client_name") or "XTM One",
             )
         except TokenGrantError as exc:
-            raise _grant_error(exc) from None
+            raise _app_sign_in_error(exc, integration.provider, urls[0], declared["code_path"]) from None
         return DeviceAuthorizationInfo(**flow.to_dict())
     client_id, client_secret = await _client(integration)
     if not integration.authorize_url or not integration.token_url:

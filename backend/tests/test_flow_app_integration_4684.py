@@ -209,3 +209,45 @@ async def test_tools_read_and_write_as_the_signed_in_person(monkeypatch):
 
     bad_month = await executor._handlers["get_flow_month"](month="2026-13")
     assert bad_month.startswith("Error: month")
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_flow_app_is_a_400_naming_the_url_never_a_502(monkeypatch, redis):
+    """UX round 1 B2 on #4693: a 502 reads as XTM One down in the frontend."""
+    from fastapi import status
+
+    from app.api.v1.integration_openapi import _app_sign_in_error
+
+    async def refuse(url, allow_private=False):
+        raise ValueError("Cannot resolve hostname: flow.test")
+
+    monkeypatch.setattr(oauth_device, "validate_outbound_url_async", refuse)
+    with pytest.raises(oauth_device.EndpointUnreachableError) as caught:
+        await oauth_device.start_app_device_authorization(
+            user_id="u1",
+            integration_id="i1",
+            code_url="https://flow.test/api/v1/device/code",
+            token_url="https://flow.test/api/v1/device/token",
+            client_name="XTM One",
+        )
+    error = _app_sign_in_error(caught.value, "flow", "https://flow.test/api/v1/device/code", "/api/v1/device/code")
+    assert error.status_code == status.HTTP_400_BAD_REQUEST
+    assert error.detail == "Filigran Flow did not answer on https://flow.test: check the Base URL."
+
+    refused = _app_sign_in_error(
+        oauth_device.TokenGrantError("the device sign-in endpoint answered HTTP 403"),
+        "flow",
+        "https://flow.test/api/v1/device/code",
+        "/api/v1/device/code",
+    )
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST
+    assert refused.detail == "Filigran Flow refused the sign-in: the device sign-in endpoint answered HTTP 403."
+
+
+def test_the_catalog_item_says_flow_signs_in_with_a_code():
+    """UX round 1 B1 on #4693: the screens hide the client ID and secret on it."""
+    from app.api.v1.schemas.integration import ProviderCatalogItem
+
+    assert ProviderCatalogItem.model_fields["device_sign_in"].default is False
+    assert isinstance(PROVIDER_CATALOG["flow"].get("device_sign_in"), dict)
+    assert not isinstance(PROVIDER_CATALOG["github"].get("device_sign_in"), dict)
