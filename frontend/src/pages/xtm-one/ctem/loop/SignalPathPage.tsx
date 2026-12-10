@@ -230,8 +230,6 @@ export default function SignalPathPage() {
       fill: true,
       sortValue: (r) => addedSourceName(r).toLowerCase(),
       csv: (r) => addedSourceName(r),
-      // The primary column takes the free width (#4686 "Column widths").
-      fill: true,
       cell: (r) => (
         <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />

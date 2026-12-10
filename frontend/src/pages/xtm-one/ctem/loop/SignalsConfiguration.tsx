@@ -222,7 +222,6 @@ function SourcesTab() {
       ),
       sortValue: (r) => nameOf(r).toLowerCase(),
       csv: (r) => nameOf(r),
-      fill: true,
     },
     {
       key: "kinds",
