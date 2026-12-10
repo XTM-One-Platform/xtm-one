@@ -229,4 +229,22 @@ describe("CaseValidation", () => {
     expect(screen.queryByTestId("ctem-case-scenario-link")).toBeNull();
     expect(screen.getByText(reason)).toBeTruthy();
   });
+
+  it("names each provider as the Integrations catalog does, with its logo, the key only when unknown (#4603)", () => {
+    const runs = [
+      { ...SAFE, provider: "microsoft_defender_xdr", ref: "d1", kind: "retest", result: "pending" as const },
+      { ...SAFE, provider: "intune", ref: "i1", kind: "validation", result: "failed" as const },
+      { ...SAFE, provider: "acme_scanner", ref: "a1", kind: "retest", result: "pending" as const },
+    ];
+    renderWithProviders(<CaseValidation caseId="c1" validations={runs} history={[]} />);
+    const providers = screen.getAllByTestId("ctem-case-validation-provider");
+    const names = providers.map((p) => p.textContent);
+    expect(names).toEqual(expect.arrayContaining(["Microsoft Defender XDR", "Microsoft Intune", "acme_scanner"]));
+    expect(names).not.toContain("microsoft_defender_xdr");
+    const logoOf = (name: string) => providers.find((p) => p.textContent === name)?.querySelector("img")?.getAttribute("src") ?? "";
+    expect(logoOf("Microsoft Defender XDR")).toMatch(/\/logos\/defender\.svg$/);
+    expect(logoOf("Microsoft Intune")).toMatch(/\/logos\/intune\.svg$/);
+    // An unknown provider keeps a mark: the conventional logo path or the generic glyph, never nothing.
+    expect(providers.find((p) => p.textContent === "acme_scanner")?.querySelector("img, svg")).toBeTruthy();
+  });
 });
