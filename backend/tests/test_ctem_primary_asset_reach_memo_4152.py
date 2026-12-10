@@ -89,6 +89,53 @@ async def test_an_unread_index_is_never_held(monkeypatch: pytest.MonkeyPatch) ->
     assert str(ORG) not in source._reach_memo
 
 
+class _Session:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+
+async def test_the_index_is_warmed_at_boot_so_the_first_view_finds_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4671: the first case view of each pod read the index cold, 2.7 to 4.0 s on ctem.one."""
+    reads: list[int] = []
+    clock = _wire(monkeypatch, reads)
+
+    async def primary(_db: Any) -> Any:
+        return SimpleNamespace(id=ORG)
+
+    from app.services import organizations
+
+    monkeypatch.setattr(organizations, "get_primary", primary)
+    monkeypatch.setattr(source, "_open_session", _Session)
+
+    assert await source.warm_primary_asset_reach() is True
+    clock[0] += 5
+    await source._primary_asset_reach_apart(ORG)
+    assert reads == [1], "the view answers from the index the boot read"
+
+
+async def test_without_a_primary_organization_nothing_is_warmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads: list[int] = []
+    _wire(monkeypatch, reads)
+
+    async def no_primary(_db: Any) -> Any:
+        return None
+
+    from app.services import organizations
+
+    monkeypatch.setattr(organizations, "get_primary", no_primary)
+    monkeypatch.setattr(source, "_open_session", _Session)
+    assert await source.warm_primary_asset_reach() is False
+    assert reads == []
+
+
+def test_the_keep_warm_spacing_is_inside_the_window_an_index_is_served() -> None:
+    """#4671: a held index is read again before it expires, so a quiet pod never serves it cold."""
+    assert source.REACH_KEEP_WARM_SECONDS < source._REACH_MEMO_SECONDS + source._REACH_STALE_SECONDS
+
+
 def test_the_held_index_skips_the_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(source, "_settled_indexes", {})
     calls: list[int] = []
