@@ -17,6 +17,7 @@ import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
 import { CasePriorityChip } from "./cases-shared";
+import { validationProviderKey, validationProviderName } from "./validation-provider";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
 
@@ -105,13 +106,11 @@ export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" |
     escalated: open && !c.sla_provisional && Boolean(c.sla_breached_at),
     closedOnRetest,
     closedAt: closed && last ? last.at : null,
-    closedProvider: closed && last ? (PROVIDER_NAMES[last.provider] ?? null) : null,
+    // The integration's catalog name (#4603); a provider the catalog does not know is left unnamed.
+    closedProvider: closed && last && validationProviderKey(last.provider) ? validationProviderName(last.provider) : null,
     closedAtSource,
   };
 }
-
-/** Product names of the validation providers a case can carry (one map: the loop marks and the Validation card, #1782). */
-export const PROVIDER_NAMES: Readonly<Record<string, string>> = { openaev: "OpenAEV", opencti: "OpenCTI", aikido: "Aikido Security" };
 
 /** The re-test words of an OpenAEV member of a case (CTEM-14-UI). @i18n-keys */
 const RETEST_LABELS = {

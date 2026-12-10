@@ -36,6 +36,12 @@ opened twice while the collision note sat on both items).
   (``unseen_notes``), so a "do not close" written a second before the
   completion is never finalised over (#2266).
 
+- **answer**: the answer to a decision is relayed the same way to the run
+  a person's Re-check started on the item (``kind`` ``answer``, #4626): that
+  run read the item while it still waited, holds no claim, and would
+  otherwise write a "still pending" verdict over the answer. While the
+  answer is unseen, its note, park or terminal write on the item is refused.
+
 A note offered when the holder's session is closed (or the store is
 unreachable) is not relayed: it stays on the item, as before, for the next
 run to read. Nothing is lost and nothing changes for an unheld item.
@@ -74,6 +80,8 @@ POLL_SECONDS = 1.0
 MAX_STEERED_NOTES = 20
 
 _KEY_PREFIX = "work_item_note_steering"
+#: The kind of a relayed entry that carries the answer to a decision (#4626).
+ANSWER_KIND = "answer"
 
 
 def pending_key(run_id: str) -> str:
@@ -94,6 +102,13 @@ def steer_text(entry: dict) -> str:
     item = str(entry.get("item") or "").strip()
     note = str(entry.get("note") or "").strip()
     named = f"{title} ({item})" if title else item
+    if entry.get("kind") == ANSWER_KIND:
+        return (
+            f"[The decision on work item {named} was answered after you read it]\n"
+            f"{note}\n\n"
+            "Read the item again with get_work_item before any write on it. It is no longer pending: "
+            "write no 'still pending' note, do not block it, and report this answer as received."
+        )
     return (
         f"[New note on the work item you hold, {named}, written by another writer while you work on it]\n"
         f"{note}\n\n"
@@ -119,13 +134,16 @@ async def offer(
     title: str | None = None,
     writer_run_ids: Sequence[object] | None = None,
     any_item: bool = False,
+    kind: str | None = None,
 ) -> bool:
     """Push *note* to the live run holding *item_id*; ``True`` when it was pushed.
 
     ``False`` when there is nothing to relay (no note, no holder, the holder
     wrote it, its session is closed, the store is unreachable): the note stays
-    on the item only, as before. With *any_item* (a stop), a live session of
-    the holder opened on another item, or on none, takes it too. Never raises.
+    on the item only, as before. With *any_item* (a stop, an answer), a live
+    session of the holder opened on another item, or on none, takes it too.
+    *kind* tags the entry (``ANSWER_KIND``: an answer, see
+    :func:`unseen_notes`). Never raises.
     """
     if not note or not str(note).strip() or not holder_run_id or not item_id:
         return False
@@ -137,10 +155,10 @@ async def offer(
         live = _decode(await redis.get(live_key(holder)))
         if not live or (not any_item and str(live.get("item") or "") != str(item_id)):
             return False
-        entry = json.dumps(
-            {"id": uuid.uuid4().hex, "item": str(item_id), "title": title or "", "note": str(note)},
-            default=str,
-        )
+        fields = {"id": uuid.uuid4().hex, "item": str(item_id), "title": title or "", "note": str(note)}
+        if kind:
+            fields["kind"] = kind
+        entry = json.dumps(fields, default=str)
         inbox = inbox_key(holder)
         await redis.rpush(inbox, entry)
         await redis.expire(inbox, INBOX_TTL_SECONDS)
@@ -158,6 +176,43 @@ async def offer(
             format_exception_message(exc),
         )
         return False
+
+
+async def relay_answer(
+    item_id: object, run_ids: Sequence[object], note: str | None, *, title: str | None = None
+) -> int:
+    """Relay the answer *note* on *item_id* to the runs a person's ask started on it (#4626).
+
+    Each run gets it as an ``answer`` entry: injected at its next iteration
+    when its session is live, and in every case left pending until the run
+    reads the item again, so a run whose session is not open yet (a task still
+    queued) cannot write over the answer either. Returns how many runs were
+    told; never raises.
+    """
+    if not note or not str(note).strip() or not item_id:
+        return 0
+    told = 0
+    for run in dict.fromkeys(str(r) for r in run_ids or () if r):
+        if await offer(item_id, run, note, title=title, any_item=True, kind=ANSWER_KIND):
+            told += 1
+            continue
+        try:
+            redis = await redis_client()
+            entry = json.dumps(
+                {
+                    "id": uuid.uuid4().hex,
+                    "item": str(item_id),
+                    "title": title or "",
+                    "note": str(note),
+                    "kind": ANSWER_KIND,
+                },
+                default=str,
+            )
+            await _mark_pending(redis, run, entry)
+            told += 1
+        except Exception as exc:
+            logger.debug("Work item note steering: could not relay an answer: %s", format_exception_message(exc))
+    return told
 
 
 async def _mark_pending(redis: Any, holder: str, entry: str) -> None:
@@ -202,8 +257,10 @@ async def mark_seen(
         logger.debug("Work item note steering: could not mark notes seen: %s", format_exception_message(exc))
 
 
-async def unseen_notes(run_ids: Sequence[object], item_id: object) -> list[str]:
+async def unseen_notes(run_ids: Sequence[object], item_id: object, *, kind: str | None = None) -> list[str]:
     """The notes on *item_id* relayed to *run_ids* that they have not seen yet.
+
+    With *kind*, only the entries tagged with it (``ANSWER_KIND``).
 
     Empty when there are none or the store is unreachable (the write is not
     held up by the relay being down). Never raises.
@@ -217,6 +274,8 @@ async def unseen_notes(run_ids: Sequence[object], item_id: object) -> list[str]:
         for run in runs:
             for raw in (await redis.hgetall(pending_key(run)) or {}).values():
                 entry = _decode(raw)
+                if kind is not None and entry.get("kind") != kind:
+                    continue
                 if str(entry.get("item") or "") == str(item_id) and str(entry.get("note") or "").strip():
                     notes.append(str(entry["note"]).strip())
     except Exception as exc:

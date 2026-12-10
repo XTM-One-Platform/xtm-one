@@ -86,6 +86,7 @@ from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, i
 from app.services.sandbox_workspace.checks import MAX_ARGS, WHOLE_ARG, ChecksError
 from app.services.sandbox_workspace.detect import WORKFLOWS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
+from app.services.sandbox_workspace.history import BUNDLE_NAME, stale_bundle_paths
 from app.services.sandbox_workspace.ingest import WorkspaceIngestor, read_ref_bytes
 from app.services.sandbox_workspace.kube import KubeError
 from app.services.sandbox_workspace.manifest import QuotaExceededError, format_diff, format_size
@@ -1698,6 +1699,7 @@ def build_sandbox_workspace_tools(
         operation: str,
         extra_files: list[str] | None = None,
         exact_files: bool = False,
+        history: bool = False,
     ) -> tuple[Any, str] | ToolResult:
         """The tree at *ref* through the provider's archive tool, filtered to *subs* (and *extra_files*, kept as they
         are; with *exact_files* a sub naming a file stays that file): ``(tree, tool name)``, or the error."""
@@ -1724,8 +1726,12 @@ def build_sandbox_workspace_tools(
             # An archive tool that narrows to paths (GitHub: a repository whose whole archive is over its
             # in-memory limit) gets the sub_paths and the extra files, so a narrow checkout of a heavy
             # repository is never refused for the media it leaves out.
-            if subs and "paths" in ((definition.input_schema or {}).get("properties") or {}):
+            properties = (definition.input_schema or {}).get("properties") or {}
+            if subs and "paths" in properties:
                 arguments["paths"] = [*subs, *(extra_files or [])]
+            # The git history (#4622): an archive tool that can add it returns the bundle as its second file.
+            if history and "history" in properties:
+                arguments["history"] = True
             call = ToolCall(
                 id=f"materialize-{uuid.uuid4().hex[:12]}",
                 name=definition.name,
@@ -1755,9 +1761,18 @@ def build_sandbox_workspace_tools(
                     extra_files=extra_files,
                     exact_files=exact_files,
                 )
-                left_out = (result.structured or {}).get("left_out") if isinstance(result.structured, dict) else None
+                structured = result.structured if isinstance(result.structured, dict) else {}
+                left_out = structured.get("left_out")
                 if left_out:
                     tree.skipped.extend(f"{p} (outside the sub_paths of an archive over its limit)" for p in left_out)
+                tree.history = (
+                    await read_ref_bytes(archives[1], composite.file_context)
+                    if structured.get("history") and len(archives) > 1
+                    else None
+                )
+                tree.history_note = str(structured.get("history_note") or "") if history else ""
+                if history and not structured.get("history") and not tree.history_note:
+                    tree.history_note = f"No history: {definition.name} cannot add it."
             except (ArchiveTooLargeError, WorkspacePathError) as exc:
                 metrics.operation(operation, "refused")
                 return _error(f"{repository} was not written: {exc}.")
@@ -1777,6 +1792,7 @@ def build_sandbox_workspace_tools(
         add_paths: list[str] | None = None,
         prune_clean_checkouts: bool = False,
         exact_files: bool = False,
+        history: bool = False,
     ) -> str | ToolResult:
         try:
             destination = normalize(path or _default_destination(repository))
@@ -1794,7 +1810,13 @@ def build_sandbox_workspace_tools(
         # exact_files (#2056): a sub_path naming a file is that file alone, as add_paths keeps it (#1919), so a
         # read or a two-file edit never pays the whole directory a declared check runs from.
         fetched = await _archive_tree(
-            provider, repository, ref, subs, operation="materialize_repository", exact_files=bool(exact_files)
+            provider,
+            repository,
+            ref,
+            subs,
+            operation="materialize_repository",
+            exact_files=bool(exact_files),
+            history=bool(history),
         )
         if isinstance(fetched, ToolResult):
             return fetched
@@ -1834,6 +1856,13 @@ def build_sandbox_workspace_tools(
             files=tree.files,
         )
         files_out = [*tree.files, (RECORD_NAME, record.to_json())]
+        if tree.history is not None:
+            # The history bundle (#4622): never a change of the checkout (checkout.CHECKOUT_FILES); a command's
+            # prelude builds the checkout's .git from it in the container (history.HISTORY_PRELUDE).
+            files_out.append((BUNDLE_NAME, tree.history))
+        # A rewrite without history drops the bundle an earlier history checkout at this path left: the replace
+        # scopes of a narrow checkout never reach the root, and a stale bundle would rebuild .git at the old commit.
+        stale = stale_bundle_paths(destination, writes_bundle=tree.history is not None)
         # A narrow checkout replaces its companions too: the
         # workflows directory whole, each manifest by its path.
         replace_scopes = [*subs, *tree.companions, *([WORKFLOWS_DIR] if subs else [])] or [""]
@@ -1843,7 +1872,7 @@ def build_sandbox_workspace_tools(
                 files_out,
                 under=destination,
                 replace=replace_scopes,
-                remove=[record.legacy_record_path],
+                remove=[record.legacy_record_path, *stale],
                 operation="materialize_repository",
             )
         except WorkspaceUnavailableError as exc:
@@ -1858,7 +1887,7 @@ def build_sandbox_workspace_tools(
                     files_out,
                     under=destination,
                     replace=replace_scopes,
-                    remove=remove,
+                    remove=[*remove, *stale],
                     operation="materialize_repository",
                 )
 
@@ -1888,6 +1917,7 @@ def build_sandbox_workspace_tools(
                 "companions": len(tree.companions),
                 "size": size,
                 "tool": tool_name,
+                "history": tree.history is not None,
             },
         )
         skipped = (
@@ -1928,7 +1958,15 @@ def build_sandbox_workspace_tools(
                 if tree.companions
                 else ""
             )
-            + f". The tree only: no .git directory and no credential is written. {format_diff(plan.diff)}"
+            + (
+                f". With its git history in {BUNDLE_NAME} ({format_size(len(tree.history))}): every command run "
+                "under it sees a git repository (origin/* branches, tags, HEAD on the checked-out ref); no "
+                "credential is written."
+                if tree.history is not None
+                else ". The tree only: no .git directory and no credential is written."
+            )
+            + (f" {tree.history_note}" if tree.history_note else "")
+            + f" {format_diff(plan.diff)}"
             + (" " + eviction.evicted_line(evicted, pruned=bool(prune_clean_checkouts)) if evicted else "")
             + f" Workspace now {format_size(plan.size_bytes)} of {format_size(session.limits.quota_bytes)}.{skipped}"
             f" Checkout record: {display(destination)}/{RECORD_NAME}"
@@ -4262,7 +4300,7 @@ def build_sandbox_workspace_tools(
                 "Check a repository out into the sandbox workspace, on the server, with the connected "
                 "integration's credential (the sandbox stays offline): the tree at ref, optionally only "
                 "sub_paths, under path (default: the repository name). Re-running it replaces that tree. "
-                "No .git directory and no credential is written. A checkout record (.xtm-checkout under path: "
+                "No credential is written; no .git unless history. A checkout record (.xtm-checkout under path: "
                 "repository, ref, commit, the hash of every file) is written with it, so "
                 "create_github_commit(from_checkout=path) commits exactly what the sandbox changed."
             ),
@@ -4295,6 +4333,13 @@ def build_sandbox_workspace_tools(
                             "Grow the existing checkout at path instead of replacing it: these repository paths are "
                             "written at the commit its record names, nothing is removed, an edit is kept (a stale "
                             "file an earlier checkout left is rewritten), and the record covers them. Not with sub_paths or ref."
+                        ),
+                    },
+                    "history": {
+                        "type": "boolean",
+                        "description": (
+                            "Also write the git history (every branch as origin/*, tags; one bundle file): "
+                            "sandbox_run_command then runs git log, merge-base, show, switch -c on it. Default false."
                         ),
                     },
                     "exact_files": {

@@ -212,10 +212,37 @@ def test_quick_collection_is_not_logged(caplog, monkeypatch, _no_real_collection
 
 def test_stall_dump_says_whether_a_collection_is_running(monkeypatch):
     monkeypatch.setattr(loop_watchdog, "_collection", {"started": None, "generation": None})
+    monkeypatch.setattr(
+        loop_watchdog, "_last_collection", {"ended": None, "seconds": 0.0, "generation": None, "thread": None}
+    )
     assert loop_watchdog._collection_note() == "No garbage collection running."
     monkeypatch.setattr(loop_watchdog, "_collection", {"started": 50.0, "generation": 2})
     monkeypatch.setattr(loop_watchdog, "_clock", lambda: 52.5)
     assert loop_watchdog._collection_note() == "A garbage collection of generation 2 has been running for 2.5s."
+
+
+def test_stall_dump_names_the_collection_that_just_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sampler cannot run while a collection holds the GIL: its dump is written just after (#4152)."""
+    now = [100.0]
+    monkeypatch.setattr(loop_watchdog, "_clock", lambda: now[0])
+    monkeypatch.setattr(loop_watchdog, "_collection", {"started": None, "generation": None})
+    monkeypatch.setattr(
+        loop_watchdog, "_last_collection", {"ended": None, "seconds": 0.0, "generation": None, "thread": None}
+    )
+    loop_watchdog._time_collection("start", {"generation": 2})
+    now[0] = 102.6
+    loop_watchdog._time_collection("stop", {"generation": 2, "collected": 0, "uncollectable": 0})
+    now[0] = 102.9
+    note = loop_watchdog._collection_note()
+    assert note.startswith("A garbage collection of generation 2 ended 0.3s ago after 2.6s on thread '")
+    # A fast collection since then does not replace the one that explains the stall.
+    loop_watchdog._time_collection("start", {"generation": 0})
+    now[0] = 102.95
+    loop_watchdog._time_collection("stop", {"generation": 0, "collected": 0, "uncollectable": 0})
+    assert "generation 2 ended" in loop_watchdog._collection_note()
+    # Long after it, the collection no longer explains a stall.
+    now[0] = 110.0
+    assert loop_watchdog._collection_note() == "No garbage collection running."
 
 
 def test_collection_timer_is_installed_once():

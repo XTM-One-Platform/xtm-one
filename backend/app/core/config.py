@@ -434,6 +434,16 @@ class Settings(BaseSettings):
     # names no URL of its own. An absolute http(s) URL, without a trailing slash.
     xtm_hub_default_url: str = "https://hub.filigran.io"
 
+    # The address the backend reaches the XTM Hub on, when it differs from the
+    # Hub URL (an internal address), like ``OPENCTI_API_URL`` for a platform.
+    # Empty (default) means the Hub URL. It replaces the Hub URL for the
+    # server-side calls only (the reachability probe, the registration check,
+    # the platform token verification and the automatic registration), goes
+    # through the same guard as the Hub URL (``xtm_hub_server_url``) and is
+    # never stored, served or logged. A value the guard refuses is never
+    # called: the Hub then reads unreachable.
+    xtm_hub_api_url: str = ""
+
     # --- Telemetry tags ---
     # Optional comma-separated freeform tags (e.g. "saas,eu-west") attached to
     # the anonymous usage telemetry as the ``filigran.telemetry.tags`` OTLP
@@ -919,6 +929,21 @@ class Settings(BaseSettings):
     # before the kubelet kills it. Threshold clamped to [0.5, 60] seconds.
     event_loop_watchdog_enabled: bool = True
     event_loop_stall_threshold_seconds: float = 2.0
+
+    # --- Garbage collection policy (core/gc_policy.py, #4152) ---
+    # A full collection walks every tracked object with the GIL held: on a
+    # heap of tens of millions of objects it stops the event loop for seconds.
+    # The policy freezes the heap at startup and after any collection that took
+    # GC_FREEZE_AFTER_SECONDS or more, so collections walk what is new; the
+    # whole heap is collected (the one long pause left) every
+    # GC_THAW_INTERVAL_SECONDS at most, sooner when the container nears its
+    # memory limit; 0 = under memory pressure only. GC_YOUNG_THRESHOLD is the
+    # collector's first threshold (Python's is 2,000; 0 keeps it). Clamped at
+    # load time.
+    gc_policy_enabled: bool = True
+    gc_young_threshold: int = 10_000
+    gc_freeze_after_seconds: float = 0.1
+    gc_thaw_interval_seconds: int = 1800
 
     # --- Embedding auto-retry (self-healing for failed documents) ---
     # When a document fails to embed for a *retryable* reason (provider
@@ -4495,6 +4520,9 @@ class Settings(BaseSettings):
         # Parse-offload executor + loop-watchdog bounds.
         self.parse_thread_pool_max_workers = max(1, min(int(self.parse_thread_pool_max_workers), 8))
         self.event_loop_stall_threshold_seconds = max(0.5, min(float(self.event_loop_stall_threshold_seconds), 60.0))
+        self.gc_young_threshold = max(0, min(int(self.gc_young_threshold), 1_000_000))
+        self.gc_freeze_after_seconds = max(0.01, min(float(self.gc_freeze_after_seconds), 10.0))
+        self.gc_thaw_interval_seconds = max(0, min(int(self.gc_thaw_interval_seconds), 86_400))
 
         # Model-prices git sync bounds (defence in depth for env typos).
         self.model_prices_git_sync_interval_minutes = max(

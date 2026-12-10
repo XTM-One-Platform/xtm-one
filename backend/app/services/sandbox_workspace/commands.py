@@ -86,6 +86,7 @@ from app.services.sandbox_workspace.checks import (
     parse_report,
     shown_argv,
 )
+from app.services.sandbox_workspace.history import holds_bundle, with_history
 from app.services.sandbox_workspace.manifest import QuotaExceededError as WorkspaceQuotaError
 from app.services.sandbox_workspace.paths import WorkspacePathError, display, is_under, normalize
 from app.services.sandbox_workspace.run import SESSION, WorkspaceCall, commit_scan
@@ -140,7 +141,8 @@ IGNORED_PATTERNS = (
     "*/.pytest_cache/",
     ".yarn/",
     "*/.yarn/",
-    # The throwaway repository of a git_repo check, should a run end before its trap removes it.
+    # The throwaway repository of a git_repo check, should a run end before its trap removes it, and the .git a
+    # history checkout's prelude builds from its bundle (history.HISTORY_PRELUDE): the container's alone.
     ".git/",
     "*/.git/",
 )
@@ -2701,7 +2703,11 @@ async def _start(sandbox: Any, command: ResolvedCommand, run_id: str, entries: d
         parent = command.report_path.rsplit("/", 1)[0]
         with contextlib.suppress(Exception):
             await sandbox.files.create_directories([WriteEntry(path=f"{REMOTE_WORKSPACE}/{parent}", mode=755)])
-    await sandbox.files.write_file(f"{rdir}/argv.json", json.dumps(list(command.argv)).encode("utf-8"))
+    argv = command.argv
+    if holds_bundle(entries):
+        # A history checkout (#4622): the command starts by building the nearest checkout's .git from its bundle.
+        argv = with_history(argv, REMOTE_WORKSPACE)
+    await sandbox.files.write_file(f"{rdir}/argv.json", json.dumps(list(argv)).encode("utf-8"))
     if command.env:
         # The check's declared variables, over the container's own (the helper reads env.json when present).
         await sandbox.files.write_file(f"{rdir}/env.json", json.dumps(dict(command.env)).encode("utf-8"))

@@ -3346,7 +3346,7 @@ Lane = Annotated[int, Field(ge=1, le=MAX_ARCHITECTURE_LANE)]
 
 
 class ArchitectureEdge(_Strict):
-    """A connection between two nodes, or between a node and a zone's border: a data flow, an exchange, a plain tie."""
+    """A connection between two nodes, a node and a zone's border, or two zones' borders: a flow, an exchange, a tie."""
 
     source: EdgeEnd = Field(
         description="node id the edge leaves, or zone:ID (ID = a zone's id, label or index) for that zone's border"
@@ -3522,12 +3522,9 @@ class ArchitectureBlock(_Strict):
                         f"a zone is named {ZONE_REF_PREFIX}ID, ID being its id, label or index)."
                     )
             source, target = ends["source"], ends["target"]
-            if source[0] == "zone" and target[0] == "zone":
-                raise ValueError(
-                    f"edges.{index}: {edge.source} -> {edge.target} joins two zones: an edge has a node at one end at least."
-                )
             if source == target:
-                raise ValueError(f"edges.{index}: a node cannot connect to itself ({edge.source!r}).")
+                what = "a zone" if source[0] == "zone" else "a node"
+                raise ValueError(f"edges.{index}: {what} cannot connect to itself ({edge.source!r}).")
             pair = (source, target)
             if pair in seen_pairs:
                 raise ValueError(
@@ -3535,12 +3532,22 @@ class ArchitectureBlock(_Strict):
                     'labels into one edge, or use arrows="both" for an exchange.'
                 )
             seen_pairs[pair] = index
-            if "zone" in (source[0], target[0]):
+            # Two zones: the arrow runs border to border, laned like a pair of nodes.
+            if source[0] == "zone" and target[0] == "zone":
+                if edge.lane is not None:
+                    key = (frozenset((f"{ZONE_REF_PREFIX}{source[1]}", f"{ZONE_REF_PREFIX}{target[1]}")), edge.lane)
+                    if key in lanes:
+                        raise ValueError(
+                            f"edges.{index}: lane {edge.lane} between {edge.source} and {edge.target} is already "
+                            f"edges.{lanes[key]}'s - give each edge of the pair its own lane."
+                        )
+                    lanes[key] = index
+            elif "zone" in (source[0], target[0]):
                 node, zone = (target, source) if source[0] == "zone" else (source, target)
                 if edge.lane is not None:
                     raise ValueError(
-                        f"edges.{index}: lane orders the edges between two nodes, and this one has a zone "
-                        "at one end - leave lane out."
+                        f"edges.{index}: lane orders the edges between two nodes or two zones, and this one "
+                        "has a zone at one end only - leave lane out."
                     )
                 zone_ends.append((index, str(node[1]), int(zone[1])))
             elif edge.lane is not None:

@@ -28,6 +28,7 @@ backend/
 │   │   ├── email_domains.py ← Allowed email domains: which addresses may get a new account
 │   │   ├── executor.py      ← Process-wide default ThreadPoolExecutor of the event loop
 │   │   ├── feature_flags.py ← Env-var-driven platform feature flags (ENABLED_FEATURES), fail-closed default, no admin UI
+│   │   ├── gc_policy.py     ← Garbage collection pauses bounded by what is new: the heap frozen at startup and after a slow collection, the whole heap collected on a long interval or under memory pressure
 │   │   ├── hot_imports.py   ← ensure_hot_path_imports(): thread-offloaded preload of heavy first-use imports
 │   │   ├── http_body.py     ← Reading a request body under a size bound
 │   │   ├── index_maintenance.py ← Idempotent, column-set-guarded reconciliation: creates any model-declared index missing from the live DB

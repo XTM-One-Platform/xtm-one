@@ -263,6 +263,10 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     named = source_fix_of(evidence)
     if named is not None:
         return named
+    family = finding_family_fix(signal)
+    if family is not None:
+        # #4557: an OpenAEV weakness is one remediation across its hosts, every host a member.
+        return family
     if quantum_vulnerable(evidence) and (signal.subject_ref or "").strip():
         # #3824: quantum-vulnerable cryptography is one migration per subject, whatever path reported it,
         # so the OpenCTI certificate and the OpenAEV TLS result on one host meet on one case.
@@ -545,6 +549,115 @@ def nothing_to_upgrade(signal: CtemSignal, fix: CaseFix) -> bool:
     evidence = getattr(signal, "evidence", None)
     evidence = evidence if isinstance(evidence, dict) else {}
     return not any(evidence.get(k) for k in _UPGRADE_FACTS)
+
+
+#: #4557: the OpenAEV finding types one remediation groups across hosts (a named weakness): one case per family.
+FAMILY_FINDING_TYPES: frozenset[str] = frozenset({"vulnerability", "weakness"})
+#: #4557: the TLS post-quantum readiness ids the ``tls-pqc`` injector reports as a weakness value.
+_PQC_FINDING = re.compile(r"^TLS-PQC-[A-Z0-9-]+$", re.IGNORECASE)
+#: #4557: the words a known TLS-PQC id is titled with; any other id is titled from its own words.
+_PQC_FINDING_TITLES: dict[str, str] = {"TLS-PQC-CLASSICAL-KEY-EXCHANGE": "Classical-only TLS key exchange"}
+#: #4557: the axis of the family key (``<kind>:finding/<family>``, ``migrate_cryptography:tls/<id>``).
+FINDING_FAMILY_AXES: tuple[str, ...] = (":finding/", f"{MIGRATE_CRYPTOGRAPHY}:tls/")
+_FAMILY_LABEL_MAX = 120
+
+
+def finding_family(evidence: Any) -> str:
+    """#4557: the weakness an OpenAEV finding names (its value), ``""`` for any other signal (pure).
+
+    Only a ``vulnerability`` / ``weakness`` finding has a family: a CVE keeps its patch case, a note,
+    a passive or an orphan finding never reaches a case (``ctem_scope_gate.finding_class``).
+    """
+    if not isinstance(evidence, dict) or str(evidence.get("resource_type") or "").strip().lower() != "finding":
+        return ""
+    if str(evidence.get("finding_type") or "").strip().lower() not in FAMILY_FINDING_TYPES:
+        return ""
+    return str(evidence.get("finding_value") or "").strip()[:200]
+
+
+def finding_family_label(family: str) -> str:
+    """#4557: the words a case title names a weakness family with (pure).
+
+    A known TLS-PQC id by its words (``Classical-only TLS key exchange``), another TLS-PQC id from
+    its own words, any other value without its brackets and with a capital first letter.
+    """
+    text = family.strip()
+    if _PQC_FINDING.match(text):
+        known = _PQC_FINDING_TITLES.get(text.upper())
+        if known:
+            return known
+        return "TLS " + text[len("TLS-PQC-") :].replace("-", " ").lower()
+    text = text.strip("[]() ").strip() or family.strip()
+    return (text[:1].upper() + text[1:])[:_FAMILY_LABEL_MAX]
+
+
+def finding_family_title(label: str, hosts: int, host: str = "") -> str:
+    """#4557: ``<weakness> on <host>`` for one host, ``<weakness> on <N> hosts`` for more (pure)."""
+    if hosts <= 1 and host:
+        return f"{label} on {host}"[:COLUMN_MAX]
+    count = max(int(hosts), 1)
+    return f"{label} on {count} {'host' if count == 1 else 'hosts'}"[:COLUMN_MAX]
+
+
+def finding_family_fix(signal: Any) -> CaseFix | None:
+    """#4557: the remediation of an OpenAEV weakness finding, keyed on its family, never on its host (pure).
+
+    ``<kind>:finding/<family>`` (``migrate_cryptography:tls/<id>`` for a TLS-PQC id): every host the
+    weakness is found on joins one case, under the key's lock, so a burst of one family opens one case.
+    ``None`` for any other signal.
+    """
+    if str(getattr(signal, "source_provider", "") or "") != "openaev":
+        return None
+    evidence = getattr(signal, "evidence", None)
+    family = finding_family(evidence)
+    if not family:
+        return None
+    host = (getattr(signal, "subject_label", None) or getattr(signal, "subject_ref", None) or "").strip()
+    label = finding_family_label(family)
+    if _PQC_FINDING.match(family):
+        key = f"{MIGRATE_CRYPTOGRAPHY}:tls/{_norm(family)}"
+        kind = MIGRATE_CRYPTOGRAPHY
+    else:
+        kind = PATH_REMEDIATION.get(getattr(signal, "trigger_path", ""), "manual")
+        key = f"{kind}:finding/{_norm(family)}"
+    return CaseFix(key=_bounded_key(key), kind=kind, title=finding_family_title(label, 1, host))
+
+
+def is_finding_family_key(key: str) -> bool:
+    """#4557: whether a case key is the key of an OpenAEV weakness family (pure)."""
+    return any(axis in key for axis in FINDING_FAMILY_AXES) and not key.startswith(
+        "migrate_cryptography:pqc_readiness/"
+    )
+
+
+async def retitle_finding_family(db: AsyncSession, case: CtemCase) -> None:
+    """#4557: count the hosts a weakness family case holds in its title (``<weakness> on <N> hosts``).
+
+    The weakness words are the title's own (the part before its last `` on ``); the count is the
+    case's open members. A changed title is carried onto the case's open decisions (#4227).
+    """
+    title = case.title or ""
+    if " on " not in title:
+        return
+    from sqlalchemy import func
+
+    await db.flush()
+    count = (
+        await db.execute(
+            select(func.count())
+            .select_from(CtemCaseIssue)
+            .where(CtemCaseIssue.case_id == case.id, CtemCaseIssue.open.is_(True))
+        )
+    ).scalar_one()
+    count = int(count or 0)
+    if count <= 1:
+        return
+    new = finding_family_title(title.rsplit(" on ", 1)[0], count)
+    if new != title:
+        case.title = new
+        from app.services.ctem_decision_retitle import refresh_open_decisions
+
+        await refresh_open_decisions(db, case.id, title, new)
 
 
 def source_fix_of(evidence: dict[str, Any]) -> CaseFix | None:
@@ -1201,6 +1314,9 @@ async def open_from_signal(
     if not created and fix.key.startswith(FIRST_MEASUREMENT_PREFIX):
         # #3202: the roll-up title counts the assets the joining signal adds.
         await retitle_first_measurement(db, case)
+    elif not created and is_finding_family_key(fix.key):
+        # #4557: a weakness family case counts the hosts the joining signal adds.
+        await retitle_finding_family(db, case)
     if created and await _resolved_on_inventory(db, case, events=events, now=now):
         return case
     if created and events is not None:
