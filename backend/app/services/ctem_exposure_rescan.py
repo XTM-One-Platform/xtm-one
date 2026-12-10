@@ -20,12 +20,17 @@ manual recheck.
   each time) raises ``ctem_case.validation_finished`` on the case; the loop fleet reads the
   result and writes it with ``record_ctem_case_validation`` (not exposed resolves, still
   open keeps or reopens, host unreachable is inconclusive).
+- #4623: the protocol of the exposed port (``111/udp`` vs ``443/tcp``, read from the case's
+  signal evidence by :func:`case_ports`) is carried: a recurring scan covers a case only when
+  it reads every protocol the case's ports carry (:func:`scan_protocols`, a TCP-only scan never
+  covers a UDP port), and :func:`protocol_mismatch` names a check that cannot prove the case.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime
@@ -53,6 +58,16 @@ INJECT_PAGE = 100
 MAX_PARENTS = 20
 #: What names a port or service scan in an inject's title or contract (OpenAEV's Nmap and port-scan injectors).
 SCAN_MARKERS: tuple[str, ...] = ("nmap", "port scan", "portscan", "port-scan", "service scan", "masscan", "syn scan")
+#: The transport protocols a port carries (#4623).
+TCP = "tcp"
+UDP = "udp"
+#: A ``<number>/<protocol>`` port in a signal's evidence or a check's list (#4623).
+_PORT = re.compile(r"\b(\d{1,5})\s*/\s*(tcp|udp)\b", re.IGNORECASE)
+#: What names a UDP scan in an inject (Nmap ``-sU``, a UDP probe) and a TCP one (#4623).
+_UDP_SCAN = re.compile(r"(?<![a-z0-9])-su(?![a-z])|\budp\b")
+_TCP_SCAN = re.compile(r"(?<![a-z0-9])-s[st](?![a-z])|\btcp\b|\bsyn\b|\bconnect\b")
+#: The evidence keys of a surface signal that name its ports (``ctem_attack_surface``).
+_PORT_KEYS: tuple[str, ...] = ("new_port", "port", "ports")
 #: The history reason of the plan's note event.
 PLAN_REASON = "validation plan: covering OpenAEV scan (#4301)"
 #: Seconds a case found with no covering scan is skipped before it is read again, so the
@@ -101,16 +116,109 @@ def _text(value: Any) -> str:
     return str(value) if isinstance(value, str | int) else ""
 
 
-def is_exposure_scan(row: Mapping[str, Any]) -> bool:
-    """Whether an OpenAEV inject row is a port or service scan (pure): its title or contract names one."""
+def _row_text(row: Mapping[str, Any]) -> str:
     parts = [
         row.get("inject_title"),
         row.get("inject_description"),
         row.get("inject_injector_contract"),
         row.get("inject_type"),
     ]
-    text = " ".join(_text(p) for p in parts).lower()
+    return " ".join(_text(p) for p in parts).lower()
+
+
+def is_exposure_scan(row: Mapping[str, Any]) -> bool:
+    """Whether an OpenAEV inject row is a port or service scan (pure): its title or contract names one."""
+    text = _row_text(row)
     return any(marker in text for marker in SCAN_MARKERS)
+
+
+def scan_protocols(row: Mapping[str, Any]) -> set[str]:
+    """The protocols an OpenAEV scan inject reads (pure, #4623).
+
+    UDP when it names a UDP scan (``-sU``, ``udp``); TCP when it names a TCP one (``-sS``,
+    ``-sT``, ``tcp``, SYN, connect) or names no UDP scan at all (Nmap scans TCP by default).
+    """
+    text = _row_text(row)
+    udp = bool(_UDP_SCAN.search(text))
+    tcp = bool(_TCP_SCAN.search(text)) or not udp
+    return {p for p, on in ((TCP, tcp), (UDP, udp)) if on}
+
+
+def parse_ports(values: Iterable[Any] | None, *, default: str | None = None) -> set[str]:
+    """The ``number/protocol`` ports written in *values* (pure, #4623).
+
+    A bare number takes *default* as its protocol, or is dropped when *default* is ``None``
+    (a signal port with no protocol says nothing about it).
+    """
+    found: set[str] = set()
+    for value in values or []:
+        if not isinstance(value, str | int) or isinstance(value, bool):
+            continue
+        text = str(value).strip()
+        matches = _PORT.findall(text)
+        if matches:
+            found.update(f"{int(number)}/{proto.lower()}" for number, proto in matches)
+        elif default and text.isdigit():
+            found.add(f"{int(text)}/{default}")
+    return found
+
+
+def evidence_ports(evidence: Any) -> set[str]:
+    """The ports with their protocol a signal's evidence names (``new_port``, ``port``, ``ports``)."""
+    if not isinstance(evidence, Mapping):
+        return set()
+    values: list[Any] = []
+    for key in _PORT_KEYS:
+        value = evidence.get(key)
+        values.extend(value if isinstance(value, list | tuple) else [value])
+    return parse_ports(values)
+
+
+def protocols_of(ports: Iterable[str]) -> set[str]:
+    """The protocols of ``number/protocol`` ports."""
+    return {p.rsplit("/", 1)[1] for p in ports if "/" in p}
+
+
+async def case_ports(db: AsyncSession, case: CtemCase) -> set[str]:
+    """The exposed ports, with their protocol, of a case's signals (#4623); empty when unread. Never raises."""
+    from app.models.ctem_signal import CtemSignal
+
+    try:
+        rows = await db.execute(select(CtemSignal.evidence).where(CtemSignal.case_id == case.id))
+        found: set[str] = set()
+        for evidence in rows.scalars():
+            found |= evidence_ports(evidence)
+        return found
+    except Exception:
+        logger.warning("The exposed ports of case %s were not read", getattr(case, "id", None), exc_info=True)
+        return set()
+
+
+def protocol_mismatch(exposed: set[str], checked: set[str] | None) -> str:
+    """Why a check cannot prove an exposure case's ports (pure, #4623), ``""`` when it can.
+
+    *exposed*: the case's ``number/protocol`` ports; *checked*: the ports the check read, or
+    ``None`` when the writer did not name them. A check that read none of a port's protocol
+    proves nothing about that port; a UDP port needs a check that names its protocol.
+    """
+    if not protocols_of(exposed):
+        return ""
+    if not checked:
+        udp = sorted(p for p in exposed if p.endswith(f"/{UDP}"))
+        if not udp:
+            return ""
+        return (
+            f"protocol not stated: the case's exposed port(s) {', '.join(udp)} are UDP and only a check "
+            "that read them over UDP (checked_ports) proves them"
+        )
+    read = protocols_of(checked)
+    unread = sorted(p for p in exposed if p.rsplit("/", 1)[1] not in read)
+    if not unread:
+        return ""
+    return (
+        f"protocol mismatch: the check read {', '.join(sorted(checked))}, "
+        f"never the case's exposed port(s) {', '.join(unread)} over their protocol"
+    )
 
 
 def _scenario_of(exercise: Any) -> str | None:
@@ -149,8 +257,14 @@ def plan_case(case: CtemCase, scenario_ids: Iterable[str], now: datetime) -> lis
     return added
 
 
-async def covering_scenarios(reader: Reader, integration_id: str, host: str) -> list[str]:
-    """The recurring OpenAEV scenarios whose port or service scan plays on *host*. Never raises."""
+async def covering_scenarios(
+    reader: Reader, integration_id: str, host: str, protocols: set[str] | None = None
+) -> list[str]:
+    """The recurring OpenAEV scenarios whose port or service scan plays on *host*. Never raises.
+
+    *protocols* (#4623): the protocols the case's ports carry; a scan counts only when it reads
+    every one of them (a TCP-only scan never covers a UDP port). ``None``: any port scan.
+    """
     from app.integrations.providers.openaev._common import _multi_contains_filter, _search_body
 
     try:
@@ -185,7 +299,12 @@ async def covering_scenarios(reader: Reader, integration_id: str, host: str) -> 
             )
             rows = page.get("content", []) if isinstance(page, Mapping) else page
             for row in rows if isinstance(rows, list) else []:
-                if isinstance(row, Mapping) and row.get("inject_exercise") and is_exposure_scan(row):
+                if (
+                    isinstance(row, Mapping)
+                    and row.get("inject_exercise")
+                    and is_exposure_scan(row)
+                    and (not protocols or protocols <= scan_protocols(row))
+                ):
                     exercise_ids.append(str(row["inject_exercise"]))
         exercise_ids = list(dict.fromkeys(exercise_ids))[:MAX_PARENTS]
         exercises = await asyncio.gather(
@@ -309,9 +428,10 @@ async def _plan_one(
     host = case_host(case)
     if not host:
         return None
+    protocols = protocols_of(await case_ports(db, case)) or None
     found: list[str] = []
     for integration_id in integrations:
-        found += await covering_scenarios(reader, integration_id, host)
+        found += await covering_scenarios(reader, integration_id, host, protocols)
     added = plan_case(case, found, now)
     if not added:
         _checked_without_scan[case_id] = time.monotonic()

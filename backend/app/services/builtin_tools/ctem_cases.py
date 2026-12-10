@@ -1341,9 +1341,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
         from app.services import ctem_cases as rules
+        from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
 
         try:
+            # #4623: control.ports names the ports the check read, number/protocol (161/udp).
+            checked_ports = control.get("ports") if isinstance(control, dict) else None
+            if isinstance(control, dict):
+                control = {k: v for k, v in control.items() if k != "ports"}
             checked = reach.parse_control(control)
         except reach.ControlError as exc:
             return f"Refused: {exc}. Nothing was changed."
@@ -1391,6 +1396,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 from app.services import ctem_cases_store as store
 
                 case = shown[0]
+                mismatch = ""
+                if result in rules.PASSING_RESULTS and case.remediation_kind == rescan.CLOSE_EXPOSURE:
+                    # #4623: a check that never read the exposed port's protocol proves nothing about it.
+                    mismatch = rescan.protocol_mismatch(
+                        await rescan.case_ports(db, case),
+                        rescan.parse_ports(checked_ports if isinstance(checked_ports, list) else [checked_ports])
+                        or None,
+                    )
+                    if mismatch:
+                        conclusive = False
+                        note = f"{mismatch}. {note or ''}".strip()
                 state_before = case.state
                 known = {e.id for e in (await store.events_of(db, [case.id])).get(case.id, [])}
                 await case_loop.record_validation(
@@ -1426,6 +1442,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                if mismatch:
+                    answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
                     # A stale or undated passive exposure read (#4303): why it proves nothing.
                     answer["not_conclusive"] = newest["not_conclusive_reason"]
@@ -1439,6 +1457,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "recorded as inconclusive: the case stays open with its remediation; only a check "
                         "proving the fixed version resolves it"
                     )
+                    if mismatch:
+                        answer["inconclusive"] = (
+                            "recorded as inconclusive: the case stays open; only a check that read the exposed "
+                            "port(s) over their own protocol (an Nmap -sU or service UDP probe for a UDP port) "
+                            "resolves it"
+                        )
                     if newest.get("evidence_type") == "validation":
                         answer["inconclusive"] = (
                             "recorded as inconclusive validation evidence: a patch or upgrade case resolves only on "
