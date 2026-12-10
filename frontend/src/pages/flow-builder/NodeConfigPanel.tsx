@@ -62,7 +62,6 @@ import { useJsonFieldDraft } from "./json-field";
 import { ScriptNodeExtras } from "./ScriptNodeExtras";
 import { ToolNodeExtras } from "./ToolNodeExtras";
 import { MultiSelectListField } from "./MultiSelectListField";
-import { DeprecatedHandoversUseNotice } from "@/components/agents/DeprecatedHandoversNotice";
 
 interface NodeConfigPanelProps {
   node: CanvasNode | null;
@@ -737,8 +736,6 @@ export function NodeConfigPanel({
           <>
             {/* Step 1 — pick an existing agent, or create one. */}
             {agentIdField && renderField(agentIdField)}
-            {/* The picked agent's inactive handovers, when the node may hand over at all. */}
-            {agentPicked && node.data.config?.allow_handover !== false && <DeprecatedHandoversUseNotice agentId={String(node.data.config?.agent_id)} />}
             <AgentNodeExtras
               // Keyed by node so the auto-map / deploy-prompt refs reset when
               // the drawer moves to another agent node.

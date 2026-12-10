@@ -109,6 +109,14 @@ describe("ConversationBanner, an agent with a deprecated handover", () => {
     expect(notice.textContent).not.toContain("a-3");
   });
 
+  it("says a handover the exposure rule refuses in its own words", () => {
+    picked.agent = { id: "a-1", deprecated_handovers: [{ id: "a-3", name: null, reason: "not_exposed" }] };
+    banner("a-1");
+    const notice = screen.getByTestId("deprecated-handovers-use-notice");
+    expect(notice.textContent).toContain("is refused: the target belongs to another fleet that does not expose it");
+    expect(notice.textContent).not.toContain("no longer reaches");
+  });
+
   it("says nothing when the user may open every deprecated target", () => {
     picked.agent = { id: "a-1", deprecated_handovers: [{ id: "a-2", name: "Triage" }] };
     banner("a-1");

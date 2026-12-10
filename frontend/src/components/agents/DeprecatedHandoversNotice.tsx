@@ -54,8 +54,13 @@ export function DeprecatedHandoversNotice({
   const { toast } = useToast();
   const updateAgent = useUpdateAgent();
   const aiOff = useAiActionDisabled();
-  // Removed here, before the agent's refetch lands: never sent back by the next Remove.
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  // Removed here, before the agent's refetch lands: never sent back by the next
+  // Remove. Held against the list it was removed from: a refetched list (one
+  // that may have the handover re-added) drops it.
+  const [removedFrom, setRemoved] = useState<{ list: Agent["handover_agent_ids"]; ids: ReadonlySet<string> }>(
+    () => ({ list: agent.handover_agent_ids, ids: new Set() }),
+  );
+  const removed = removedFrom.list === agent.handover_agent_ids ? removedFrom.ids : new Set<string>();
   const lapsed = (agent.deprecated_handovers ?? []).filter((target) => !removed.has(target.id));
   if (!canManage || lapsed.length === 0) return null;
   const refused = lapsed.filter((target) => target.reason === "not_exposed");
@@ -67,7 +72,7 @@ export function DeprecatedHandoversNotice({
       { id: agent.id, handover_agent_ids: (agent.handover_agent_ids ?? []).filter((id) => !gone.has(id)) },
       {
         onSuccess: () => {
-          setRemoved(gone);
+          setRemoved({ list: agent.handover_agent_ids, ids: gone });
           toast({ title: t_i18n("Handover removed"), variant: "success" });
         },
       },
@@ -125,8 +130,10 @@ export function DeprecatedHandoversNotice({
 }
 
 /**
- * Where the agent is used: the handovers the reader's own turns do not reach
- * (a target they may open is still reached). A 404 reads as no notice.
+ * In chat, where the reader is the person the turn acts as: the handovers
+ * their turns do not reach (a target they may open is still reached), each
+ * reason in its own words. A 404 reads as no notice. Assignments and flows
+ * act as the run's person: their run notice says it.
  */
 export function DeprecatedHandoversUseNotice({ agentId, className }: { agentId: string | null | undefined; className?: string }) {
   const { t_i18n } = useFormatter();
@@ -134,9 +141,15 @@ export function DeprecatedHandoversUseNotice({ agentId, className }: { agentId: 
   const { data: agent } = useAgent(agentId ?? "", { notFoundIsOrdinary: true });
   const unreached = agentId ? unreachedByReader(agent?.deprecated_handovers ?? []) : [];
   if (unreached.length === 0) return null;
+  const refused = unreached.filter((target) => target.reason === "not_exposed");
+  const deprecated = unreached.filter((target) => target.reason !== "not_exposed");
   return (
     <div className={className} data-testid="deprecated-handovers-use-notice">
-      <Alert severity="warning" title={deprecatedHandoversSentence(unreached, t_i18n, formatList)} />
+      <Alert
+        severity="warning"
+        title={deprecated.length > 0 ? deprecatedHandoversSentence(deprecated, t_i18n, formatList) : refusedHandoversSentence(refused, t_i18n, formatList)}
+        description={deprecated.length > 0 && refused.length > 0 ? refusedHandoversSentence(refused, t_i18n, formatList) : undefined}
+      />
     </div>
   );
 }

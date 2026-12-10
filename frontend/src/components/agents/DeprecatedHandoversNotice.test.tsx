@@ -117,4 +117,28 @@ describe("DeprecatedHandoversNotice, removing", () => {
       { id: "a-1", handover_agent_ids: ["a-4"] },
     ]);
   });
+
+  it("drops its removals once the agent refetches, so a handover re-added later is kept", () => {
+    saved.calls = [];
+    const listed = (ids: string[]) => ({
+      id: "a-1",
+      handover_agent_ids: ids,
+      deprecated_handovers: ids
+        .filter((id) => id !== "a-4")
+        .map((id) => ({ id, name: id === "a-2" ? "Triage" : "Intel", reason: "deprecated" as const })),
+    });
+    const view = (agent: ReturnType<typeof listed>) => (
+      <MemoryRouter>
+        <DeprecatedHandoversNotice agent={agent} canManage />
+      </MemoryRouter>
+    );
+    const { rerender } = renderWithProviders(view(listed(["a-2", "a-3", "a-4"])));
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
+    // The refetch, then Triage re-added on the Config tab: a new list.
+    rerender(view(listed(["a-3", "a-4", "a-2"])));
+    expect(screen.getAllByRole("button", { name: "Remove handover" })).toHaveLength(2);
+    // Remove Intel (listed first): the re-added Triage stays in the save.
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
+    expect(saved.calls[1]).toEqual({ id: "a-1", handover_agent_ids: ["a-4", "a-2"] });
+  });
 });

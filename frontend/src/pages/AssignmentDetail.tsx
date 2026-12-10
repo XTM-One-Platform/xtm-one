@@ -57,7 +57,6 @@ import {
 } from "@/lib/constants";
 import { OverviewTab } from "./assignment-detail/OverviewTab";
 import { assignmentEditRights } from "./assignment-detail/edit-rights";
-import { DeprecatedHandoversUseNotice } from "@/components/agents/DeprecatedHandoversNotice";
 import { PausedBanner } from "./assignment-detail/PausedBanner";
 import { AssignmentStatusBadge } from "./assignment-detail/AssignmentStatus";
 import { assignmentDisplayStatus, assignmentStatusTint } from "./assignment-detail/assignment-status";
@@ -282,8 +281,6 @@ export default function AssignmentDetail() {
         <CompanyManagedBanner entityLabel="assignment" />
       )}
       {isShared && <SharedBanner entityLabel="assignment" ownerName={agent?.owner_name} readOnly={!hasManageRights} />}
-      {/* Its agent's inactive handovers: the runs go on without them. */}
-      <DeprecatedHandoversUseNotice agentId={assignment.agent_id} />
 
       {/* ── Tabs ── */}
       <DetailTabs tabs={TABS} active={tab} />
