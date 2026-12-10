@@ -5,6 +5,10 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## CTEM signal sources and routes written at upgrade
+
+**No action needed.** After this upgrade the worker writes once, for the primary organization, the signal sources and routes that say what records today (upgrade repair `ctem-signal-routes-upgrade`): the routes of the current profile's `signal_sources.excluded`, `included` and `excluded_integrations` over the connected integrations, one route per custom webhook source to its path, and as added sources exactly the integrations those routes name (an integration whose intake is off, or a webhook source switched off, added paused). An organization that already holds an added source or a route is skipped, so a rerun writes nothing. No recording point reads these rows yet: no CTEM signal changes with this release. The log line `CTEM #4686 signal sources and routes at upgrade` gives the counts.
+
 ## CTEM added signal sources table
 
 **No action needed.** The migration `s4686addsrc1` adds one empty table, `ctem_added_sources`, and changes no existing table and no CTEM signal: every connected integration keeps feeding as before until a later release writes the integrations that feed a path or a destination today as added sources.
