@@ -89,7 +89,7 @@ export default function CtemSignals() {
   const { search } = useLocation();
   // The configuration is a page of its own (#4640, the signal sources page of #1519 before it): any other
   // segment under /ctem/signals reads as the list. The former /ctem/signals/sources opens its Paths tab.
-  if (tab === "configuration") return <Navigate to={configurationHref("sources", search)} replace />;
+  if (tab === "configuration") return <Navigate to={configurationHref("overview", search)} replace />;
   if (tab === "sources") return <Navigate to={configurationHref("paths", search)} replace />;
   return <SignalsListPage />;
 }

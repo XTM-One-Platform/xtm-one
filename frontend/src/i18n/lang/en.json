@@ -24072,5 +24072,22 @@
   "No signal source added. Add the integrations you want signals from, then route them to trigger paths.": "No signal source added. Add the integrations you want signals from, then route them to trigger paths.",
   "{count, plural, =0 {No source paused} one {Source paused} other {# sources paused}}": "{count, plural, =0 {No source paused} one {Source paused} other {# sources paused}}",
   "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}": "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}",
-  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}"
+  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}",
+  "Needs action": "Needs action",
+  "Routing matrix": "Routing matrix",
+  "Sources view": "Sources view",
+  "Add your first source": "Add your first source",
+  "Open the sources": "Open the sources",
+  "No trigger path": "No trigger path",
+  "No source recorded a finding": "No source recorded a finding",
+  "Nothing needs your action: every source reads and every trigger path is fed.": "Nothing needs your action: every source reads and every trigger path is fed.",
+  "Nothing is pushed until a destination ships and is turned on.": "Nothing is pushed until a destination ships and is turned on.",
+  "The routes were not changed": "The routes were not changed",
+  "Route {source} to {path}": "Route {source} to {path}",
+  "{source} cannot feed {path}": "{source} cannot feed {path}",
+  "{count, plural, one {# webhook waits for its secret} other {# webhooks wait for their secret}}": "{count, plural, one {# webhook waits for its secret} other {# webhooks wait for their secret}}",
+  "{count, plural, one {# trigger path has no source} other {# trigger paths have no source}}": "{count, plural, one {# trigger path has no source} other {# trigger paths have no source}}",
+  "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, one {# destination failing} other {# destinations failing}}",
+  "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}",
+  "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# source added} other {# sources added}}"
 }

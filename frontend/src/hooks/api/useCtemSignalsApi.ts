@@ -822,6 +822,41 @@ export function useChangeCtemSources() {
   });
 }
 
+/** One stored signal route (`GET /ctem-signals/routes`, #4686): `integration_id` "" covers every integration. */
+export interface CtemSignalRoute extends CtemRouteRef {
+  origin: string;
+  created_by: string | null;
+  created_at: string | null;
+}
+
+/** The explicit signal routes of the organization (#4686). Administrators only. */
+export function useCtemSignalRoutes(enabled = true) {
+  return useQuery<{ routes: CtemSignalRoute[] }>({
+    queryKey: ["ctem-signals", "routes"],
+    queryFn: () => api.get("/ctem-signals/routes"),
+    enabled,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+/**
+ * Change the routes of a path (#4686): the removals first, then the additions, so replacing a route that covers every
+ * integration by one route per remaining integration never leaves the path with both.
+ */
+export function useChangeCtemRoutes() {
+  const qc = useQueryClient();
+  return useMutation<{ removed: number; added: number }, Error, { remove: CtemRouteRef[]; add: CtemRouteRef[] }>({
+    mutationFn: async ({ remove, add }) => {
+      const removed = remove.length ? (await api.post<{ removed: number }>("/ctem-signals/routes/remove", { routes: remove })).removed : 0;
+      const added = add.length ? (await api.post<{ added: number }>("/ctem-signals/routes", { routes: add })).added : 0;
+      return { removed, added };
+    },
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
 /** One step of a purge job (#2528): pause, purge, resync, resume. */
 export type CtemSignalPurgeStepState = "pending" | "running" | "done" | "failed" | "skipped";
 
