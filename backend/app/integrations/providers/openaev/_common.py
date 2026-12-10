@@ -183,6 +183,8 @@ def inject_targets_line(
     inject: Any,
     asked_asset_ids: list[str] | None = None,
     asked_asset_group_ids: list[str] | None = None,
+    *,
+    exact: bool = False,
 ) -> str:
     """One line naming the targets an inject answer stores on its relations.
 
@@ -197,6 +199,8 @@ def inject_targets_line(
     tenant without an error. Ids stored BEYOND a non-empty asked list are named
     too: OpenAEV adds the asset groups of the tag rules matching a scenario's
     tags on inject creation, which widens the scope the caller asked for.
+    *exact* (a create) names every stored id the caller did not ask, an empty
+    relation included, as soon as one target was asked (xtm-one #4583).
     """
     if not inject_carries_relations(inject):
         return ""
@@ -213,7 +217,7 @@ def inject_targets_line(
     missing += [g for g in asked_asset_group_ids or [] if g not in groups]
     if missing:
         line += f" Not stored: {', '.join(missing)}; unknown id or another tenant."
-    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids)
+    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids, exact=exact)
     if added:
         line += f" Added by OpenAEV beyond those asked (tag rules of the scenario's tags): {', '.join(added)}."
     content = inject.get("inject_content")
@@ -239,22 +243,28 @@ def extra_target_ids(
     inject: Any,
     asked_asset_ids: list[str] | None = None,
     asked_asset_group_ids: list[str] | None = None,
+    *,
+    exact: bool = False,
 ) -> list[str]:
-    """The ids an inject stores beyond a non-empty asked list, assets then groups.
+    """The ids an inject stores beyond the asked lists, assets then groups.
 
     An asked list that is None or empty asks for nothing in particular: no id
-    of that relation is extra.
+    of that relation is extra. With *exact* (an inject create whose caller
+    named at least one target, xtm-one #4583) both relations are exact: an
+    empty asked list makes every stored id of that relation extra. *exact*
+    with no target asked at all asks nothing.
     """
     if not inject_carries_relations(inject):
         return []
+    exact = exact and bool(asked_asset_ids or asked_asset_group_ids)
     out: list[str] = []
-    if asked_asset_ids:
-        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in asked_asset_ids]
-    if asked_asset_group_ids:
+    if asked_asset_ids or exact:
+        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in (asked_asset_ids or [])]
+    if asked_asset_group_ids or exact:
         out += [
             g
             for g in _relation_ids(inject.get("inject_asset_groups"), "asset_group_id")
-            if g not in asked_asset_group_ids
+            if g not in (asked_asset_group_ids or [])
         ]
     return out
 
