@@ -57,11 +57,12 @@ shows the real license state from data XTM One already serves (`edition`,
 and `has_env_license` of `GET /settings/platform`): the edition, a status tag
 (Community Edition, Activated, Expiring soon, Grace period, Not active), and
 for a license its source, organization, scope (global or this instance), start date,
-expiration and type, each value a badge (the dates green while the license is in force,
+expiration and type, each value a badge (the dates in the language of the app, with the
+time, green while the license is in force,
 amber when it needs renewing, red once it is not active), and the platforms connected
 to XTM One (`Connected platforms`: OpenCTI, OpenAEV and OpenCRQ registrations by name,
-XTM Hub never among them, green when the heartbeat is recent, with an EE mark for an
-Enterprise Edition platform; the row is absent while none is registered, and it reads
+XTM Hub never among them, green when the heartbeat is recent, amber when it is stale;
+the row is absent while none is registered, and it reads
 `GET /platform/registrations`). An expiring license,
 a license in its grace period and a stored license that is not active each carry
 their next step. With no license it explains what Enterprise Edition unlocks and

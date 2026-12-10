@@ -42,7 +42,6 @@ interface RegistrationFacts {
   id: string;
   platform_identifier: string;
   platform_title: string;
-  contract: string;
   healthy: boolean;
 }
 
@@ -51,15 +50,13 @@ export interface ConnectedPlatform {
   title: string;
   /** Its heartbeat is recent. */
   healthy: boolean;
-  /** It is an Enterprise Edition platform. */
-  enterprise: boolean;
 }
 
 /** The platforms connected to XTM One, XTM Hub left out, in the order the registrations come. */
 export function connectedPlatforms(registrations: readonly RegistrationFacts[] | undefined): ConnectedPlatform[] {
   return (registrations ?? [])
     .filter((r) => CONNECTED_PRODUCT_IDENTIFIERS.has(r.platform_identifier))
-    .map((r) => ({ id: r.id, title: r.platform_title, healthy: r.healthy, enterprise: r.contract === "EE" }));
+    .map((r) => ({ id: r.id, title: r.platform_title, healthy: r.healthy }));
 }
 
 type EnterpriseEditionKind =

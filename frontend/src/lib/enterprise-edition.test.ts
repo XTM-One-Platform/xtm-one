@@ -131,7 +131,6 @@ const registration = (overrides: Record<string, unknown> = {}) => ({
   id: "r1",
   platform_identifier: "opencti",
   platform_title: "OpenCTI",
-  contract: "CE",
   healthy: true,
   ...overrides,
 });
@@ -139,16 +138,16 @@ const registration = (overrides: Record<string, unknown> = {}) => ({
 test("the connected platforms are the registered products, XTM Hub never among them", () => {
   const platforms = connectedPlatforms([
     registration(),
-    registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV", contract: "EE", healthy: false }),
+    registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV", healthy: false }),
     registration({ id: "r3", platform_identifier: "opengrc", platform_title: "OpenCRQ (legacy)" }),
     registration({ id: "r4", platform_identifier: "xtm_hub", platform_title: "XTM Hub" }),
   ]);
   assert.deepEqual(
-    platforms.map((p) => [p.title, p.healthy, p.enterprise]),
+    platforms.map((p) => [p.title, p.healthy]),
     [
-      ["OpenCTI", true, false],
-      ["OpenAEV", false, true],
-      ["OpenCRQ (legacy)", true, false],
+      ["OpenCTI", true],
+      ["OpenAEV", false],
+      ["OpenCRQ (legacy)", true],
     ],
   );
 });

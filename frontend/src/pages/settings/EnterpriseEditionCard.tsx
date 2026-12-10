@@ -34,7 +34,6 @@ import {
   type EnterpriseEditionSource,
   type EnterpriseEditionState,
 } from "@/lib/enterprise-edition";
-import { formatDate } from "@/lib/utils";
 import { useLicenseFlow } from "./license-flow";
 
 /** What Enterprise Edition unlocks, as the Community Edition body lists it (dev-docs/reference/editions.md). @i18n-keys */
@@ -75,17 +74,14 @@ function ConnectedPlatformsRow({ platforms }: { platforms: ConnectedPlatform[] }
   return (
     <DetailRow label={t_i18n("Connected platforms")}>
       {platforms.map((platform) => (
-        <span key={platform.id} className="inline-flex items-center gap-1">
-          <Badge variant={platform.healthy ? "success" : "warning"}>{platform.title}</Badge>
-          {platform.enterprise && <Chip severity="ee" size="sm" label="EE" aria-label={t_i18n("Enterprise Edition")} />}
-        </span>
+        <Badge key={platform.id} variant={platform.healthy ? "success" : "warning"}>{platform.title}</Badge>
       ))}
     </DetailRow>
   );
 }
 
 export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"?: string }) {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const titleId = useId();
   const edition = useEdition();
   const license = useXTMLicense();
@@ -114,6 +110,8 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
   const envCode = <code className="text-feedback-warning-primary">ENTERPRISE_LICENSE</code>;
   // The dates read like the status: green while the license is in force, amber when it needs renewing, red once it is not active.
   const dateTone = state.health === "active" ? "success" : state.health === "not_active" ? "destructive" : "warning";
+  /** A date in the language of the app, with the time: "1 janvier 2025 à 01:00:00" in French. */
+  const dateTime = (value: string) => intl.formatDate(value, { dateStyle: "long", timeStyle: "medium" });
   const notActive = state.health === "not_active" && (state.storedButInactive || state.kind === "enterprise_license");
 
   return (
@@ -206,12 +204,12 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
               </DetailRow>
               {license.start && (
                 <DetailRow label={t_i18n("Start date")}>
-                  <Badge variant={dateTone}>{formatDate(license.start)}</Badge>
+                  <Badge variant={dateTone}>{dateTime(license.start)}</Badge>
                 </DetailRow>
               )}
               {license.expiration && (
                 <DetailRow label={t_i18n("Expires")}>
-                  <Badge variant={dateTone}>{formatDate(license.expiration)}</Badge>
+                  <Badge variant={dateTone}>{dateTime(license.expiration)}</Badge>
                 </DetailRow>
               )}
               {license.license_type && (

@@ -165,6 +165,13 @@ describe("EnterpriseEditionCard, Enterprise Edition", () => {
     expect(screen.queryByText("Expires")).not.toBeInTheDocument();
   });
 
+  it("writes the dates in the language of the app, with the time", async () => {
+    setEnterprise({ start: "2026-06-15T00:00:00Z", expiration: "2027-06-15T13:45:30Z" });
+    await renderCard({ locale: "fr" });
+    expect(screen.getByText(/^15 juin 2026 à \d{2}:\d{2}:\d{2}$/)).toBeInTheDocument();
+    expect(screen.getByText(/^15 juin 2027 à \d{2}:\d{2}:\d{2}$/)).toBeInTheDocument();
+  });
+
   it("says a license bound to this instance is for the current instance", async () => {
     setEnterprise({ license_global: false });
     await renderCard();
@@ -176,7 +183,7 @@ describe("EnterpriseEditionCard, Enterprise Edition", () => {
     setEnterprise();
     mockSettings({}, [
       registration(),
-      registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV Lab", platform_version: "2.9.0", healthy: false, contract: "EE" }),
+      registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV Lab", platform_version: "2.9.0", healthy: false }),
       registration({ id: "r3", platform_identifier: "xtm_hub", platform_title: "XTM Hub" }),
     ]);
     await renderCard();
@@ -185,9 +192,9 @@ describe("EnterpriseEditionCard, Enterprise Edition", () => {
     expect(screen.getByText("OpenAEV Lab")).toBeInTheDocument();
     expect(screen.queryByText("XTM Hub")).not.toBeInTheDocument();
     expect(screen.queryByText(/7\.4\.2|2\.9\.0/)).not.toBeInTheDocument();
-    // Only the Enterprise Edition platform carries the EE mark.
+    // No edition mark on a platform: the row says what is connected, nothing else.
     const row = screen.getByText("Connected platforms").parentElement as HTMLElement;
-    expect(within(row).getAllByText("EE")).toHaveLength(1);
+    expect(within(row).queryByText("EE")).not.toBeInTheDocument();
   });
 
   it("shows no connected platforms row while none is registered", async () => {
