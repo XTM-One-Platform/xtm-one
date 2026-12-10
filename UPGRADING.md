@@ -11,6 +11,7 @@ releases that need special attention.
 
 - **Changed**: a stdio MCP server (one the platform starts as a local process, such as `npx` or `uvx` packages) no longer starts by default, the saved ones included. Testing, refreshing or using one fails with a message saying stdio MCP servers are disabled on this platform. Streamable HTTP and SSE servers are not affected.
 - **To keep stdio servers**: set `DISABLE_STDIO_MCP_SERVERS=false` on the platform and the worker. It is read from the environment only, not from **Settings > Access and security**.
+- **New stdio servers**: while the setting is on, creating a stdio MCP server, or switching a server to stdio, is refused with the same message, from the form, the imports, the catalog and the agent builder. The agent builder creates Streamable HTTP servers by default.
 - **Logs**: each refused start is logged at WARNING with the server's name and id.
 
 ## CTEM added signal sources table
