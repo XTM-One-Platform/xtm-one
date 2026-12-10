@@ -5962,6 +5962,92 @@ def register_knowledge(
             files=[file_ref],
         )
 
+    # ── 25c. Delete a file attached to an entity (#4570) ─────────────
+    #
+    # Deliberately NOT in _DRAFT_REQUIRED_TOOLS, like upload_opencti_file:
+    # OpenCTI cannot stage a file deletion in a draft (``deleteImport`` removes
+    # the stored file and its x_opencti_files entry at once), so routing it
+    # through the draft gate would report "staged for review" over a deletion
+    # already done. The tool description says so; the approval of a write
+    # (the name classifies it as one) is the review.
+
+    async def delete_opencti_file(file_id: str) -> str:
+        """Delete one file attached to an entity, by its ``import/`` file id.
+
+        The id is checked before any call: only an entity file
+        ``import/ENTITY_TYPE/ENTITY_ID/FILE_NAME`` is accepted (never an
+        ``export/`` file, a global import or a path with ``..``). The entity's
+        files are read first, so an unknown file is named and nothing is
+        sent; after ``deleteImport`` they are read again and the remaining
+        count reported.
+        """
+        fid = str(file_id or "").strip()
+        parts = fid.split("/")
+        if len(parts) != 4 or parts[0] != "import" or any(not p or p in {".", ".."} for p in parts) or "\\" in fid:
+            return (
+                f"Error: `{fid}` is not the id of a file attached to an entity. "
+                "delete_opencti_file takes the id get_opencti_container_full lists "
+                "under Attached Files, of the form import/ENTITY_TYPE/ENTITY_ID/FILE_NAME "
+                "(export and global files are refused). Nothing was deleted."
+            )
+        entity_id = parts[2]
+        files_query = """
+        query EntityImportFiles($id: String!) {
+            stixCoreObject(id: $id) {
+                id
+                importFiles(first: 500) { edges { node { id name } } }
+            }
+        }
+        """
+
+        def _file_ids(data: dict) -> list[str] | None:
+            obj = data.get("stixCoreObject")
+            if not isinstance(obj, dict):
+                return None
+            edges = (obj.get("importFiles") or {}).get("edges") or []
+            return [str((e.get("node") or {}).get("id") or "") for e in edges if isinstance(e, dict)]
+
+        async with _client(headers, timeout=30) as client:
+            data, err = await _graphql(client, base_url, headers, files_query, {"id": entity_id})
+            if err:
+                return f"{err}\nNothing was deleted."
+            before = _file_ids(data)
+            if before is None:
+                return (
+                    f"Error: the entity {entity_id} named in `{fid}` cannot be found "
+                    "(or this account cannot read it). Nothing was deleted."
+                )
+            if fid not in before:
+                return (
+                    f"Error: file `{fid}` is not attached to entity {entity_id} "
+                    f"({len(before)} attached file(s)). Nothing was deleted."
+                )
+            _, err = await _graphql(
+                client,
+                base_url,
+                headers,
+                "mutation DeleteImport($fileName: String) { deleteImport(fileName: $fileName) }",
+                {"fileName": fid},
+            )
+            if err:
+                return (
+                    f"{err}\nDeleting a file needs the KNOWLEDGE_KNASKIMPORT capability "
+                    f"and edit access to entity {entity_id}. Nothing was deleted."
+                )
+            data, read_err = await _graphql(client, base_url, headers, files_query, {"id": entity_id})
+        after = None if read_err else _file_ids(data)
+        if after is None:
+            return (
+                f"File `{fid}` deleted from entity {entity_id}; the files could not "
+                f"be read back ({read_err or 'entity not returned'})."
+            )
+        if fid in after:
+            return (
+                f"Error: OpenCTI accepted the deletion of `{fid}` but the entity "
+                f"{entity_id} still lists it ({len(after)} attached file(s))."
+            )
+        return f"File `{fid}` deleted from entity {entity_id}. Attached files remaining: {len(after)}."
+
     # ── 26. Import dashboard ─────────────────────────────────────────
 
     async def _verify_dashboard_stix_ids(
@@ -6533,6 +6619,7 @@ def register_knowledge(
     )
     executor.register("upload_opencti_file", upload_opencti_file)
     executor.register("download_opencti_file", download_opencti_file)
+    executor.register("delete_opencti_file", delete_opencti_file)
     executor.register("import_opencti_dashboard", import_opencti_dashboard)
     executor.register("get_opencti_entity_stats", get_opencti_entity_stats)
     executor.register("get_opencti_top_related", get_opencti_top_related)
@@ -9061,6 +9148,29 @@ def register_knowledge(
                             "The file ID from OpenCTI (from the importFiles "
                             "field returned by get_opencti_container_full)"
                         ),
+                    },
+                },
+                "required": ["file_id"],
+            },
+            source="integration:opencti",
+            priority=1,
+        ),
+        # 25c. Delete a file attached to an entity
+        ToolDefinition(
+            name="delete_opencti_file",
+            description=(
+                "Delete one file attached to an OpenCTI entity, by the file ID "
+                "get_opencti_container_full lists under Attached Files "
+                "(import/ENTITY_TYPE/ENTITY_ID/FILE_NAME). Permanent, and never "
+                "staged in a draft: OpenCTI deletes the file at once. Answers the "
+                "number of files left on the entity."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "file_id": {
+                        "type": "string",
+                        "description": "The attached file's ID, starting with import/",
                     },
                 },
                 "required": ["file_id"],
