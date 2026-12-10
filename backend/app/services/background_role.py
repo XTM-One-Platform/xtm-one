@@ -132,19 +132,21 @@ async def _upgrade_repairs_once() -> None:
 
 
 async def run_worker_loops() -> None:
-    """The worker's background work: the heartbeat, the CTEM passes' loop, the due syncs' loop and,
-    once, the CTEM upgrade repairs (#4671).
+    """The worker's background work: the heartbeat, the CTEM passes' loop, the signal inbox's own drain
+    loop (#4671 slice 4b), the due syncs' loop and, once, the CTEM upgrade repairs (#4671).
 
     The heartbeat is written before either loop starts, so a web process stops taking the work at
     its next cycle. Cancelled at the worker's stop, which clears the heartbeat.
     """
     from app.services.ctem_background_passes import run_loop as run_ctem_passes
+    from app.services.ctem_background_passes import run_signal_inbox_loop
 
     await say_worker_holds_it()
     logger.info("Background work (CTEM passes, scheduled organization syncs) runs in this worker")
     tasks = [
         asyncio.create_task(_heartbeat_loop(), name="background-work-heartbeat"),
         asyncio.create_task(run_ctem_passes(role="worker"), name="ctem-background-passes"),
+        asyncio.create_task(run_signal_inbox_loop(), name="ctem-signal-inbox-drain"),
         asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
         asyncio.create_task(_upgrade_repairs_once(), name="ctem-upgrade-repairs"),
     ]
