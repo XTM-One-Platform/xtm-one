@@ -242,22 +242,13 @@ def chat_loop_max_iterations(value: int) -> int:
     return max(CHAT_MIN_LOOP_ITERATIONS, clamp_max_iterations(int(value)))
 
 
-def configured_max_iterations(
-    agent_max_iterations: int | None,
-    platform_max_iterations: int,
-    evaluation_overrides: dict | None = None,
-) -> int:
-    """A turn's iteration cap before the chat floor: the replayed evaluation
-    snapshot's when it holds the key (the platform's if that value is not an
-    ``int``, ``True`` included), else the agent's, else the platform's.
+def configured_max_iterations(agent_max_iterations: int | None, platform_max_iterations: int) -> int:
+    """A turn's iteration cap before the chat floor: the agent's, else the platform's.
 
-    The one reading ``run_agent_chat`` and the reuse fingerprint share.
+    An evaluated turn reads it through ``configured_turn_max_iterations``
+    (``services/evaluation/overrides.py``), which puts a replayed cap and the
+    home fleet's in the agent's place.
     """
-    if isinstance(evaluation_overrides, dict) and "max_iterations" in evaluation_overrides:
-        replayed = evaluation_overrides["max_iterations"]
-        if isinstance(replayed, int) and not isinstance(replayed, bool):
-            return replayed
-        return platform_max_iterations
     if agent_max_iterations is not None:
         return agent_max_iterations
     return platform_max_iterations

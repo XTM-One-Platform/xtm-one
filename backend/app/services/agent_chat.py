@@ -3491,22 +3491,21 @@ async def run_agent_chat(
         )
         resume_proposals = restore_known_secrets(resume_proposals)
 
+        # What the run changes in the agent, read only in evaluation mode.
+        from app.services.evaluation.overrides import EvaluationOverrides
+
+        _overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=evaluation_mode)
+
         # Two override paths: evaluations replace the persona wholesale via
         # `evaluation_overrides`; a flow's agent node passes `persona_override`
         # directly (per-node, no evaluation semantics attached).
-        _has_persona_override = (
-            evaluation_mode
-            and isinstance(evaluation_overrides, dict)
-            and "persona" in evaluation_overrides
-        ) or (persona_override is not None and persona_override.strip() != "")
+        _has_persona_override = _overrides.has("persona") or (
+            persona_override is not None and persona_override.strip() != ""
+        )
         _override_persona = (
             persona_override
             if persona_override is not None and persona_override.strip() != ""
-            else (
-                evaluation_overrides.get("persona")
-                if isinstance(evaluation_overrides, dict)
-                else None
-            )
+            else _overrides.get("persona")
         )
         if _has_persona_override:
             _persona_source = (
@@ -3574,16 +3573,8 @@ async def run_agent_chat(
             system_parts.append(f"\n\n{_autonomous_suffix}")
             _prompt_sections.append(("autonomous_eval", _autonomous_suffix))
 
-        _override_guardrails = (
-            evaluation_overrides.get("guardrails")
-            if evaluation_mode and isinstance(evaluation_overrides, dict)
-            else None
-        )
-        _has_guardrails_override = (
-            evaluation_mode
-            and isinstance(evaluation_overrides, dict)
-            and "guardrails" in evaluation_overrides
-        )
+        _override_guardrails = _overrides.get("guardrails")
+        _has_guardrails_override = _overrides.has("guardrails")
         if _has_guardrails_override:
             _guardrails_source = (
                 _override_guardrails if isinstance(_override_guardrails, str) else None
@@ -3638,14 +3629,8 @@ async def run_agent_chat(
 
         # Present at all, the fragment REPLACES the attached prompts: an
         # evaluation's no-target arm sends it empty to run without them.
-        _has_prompt_fragment_override = (
-            evaluation_mode
-            and isinstance(evaluation_overrides, dict)
-            and "prompt_fragment" in evaluation_overrides
-        )
-        _override_prompt_fragment = (
-            evaluation_overrides.get("prompt_fragment") if _has_prompt_fragment_override else None
-        )
+        _has_prompt_fragment_override = _overrides.has("prompt_fragment")
+        _override_prompt_fragment = _overrides.get("prompt_fragment")
 
         if not (isinstance(_override_prompt_fragment, str) and _override_prompt_fragment.strip()):
             _override_prompt_fragment = None
@@ -3683,17 +3668,12 @@ async def run_agent_chat(
         # An evaluation's control arms: a no-target arm removes skills,
         # a placebo arm stands neutral ones in for them (``SkillSubstitute``),
         # through the same resolution as every real skill.
-        _eval_overrides = (
-            evaluation_overrides
-            if evaluation_mode and isinstance(evaluation_overrides, dict)
-            else {}
-        )
-        _removed_skill_ids = {str(sid) for sid in _eval_overrides.get("skill_ids_removed") or ()}
+        _removed_skill_ids = {str(sid) for sid in _overrides.get("skill_ids_removed") or ()}
         if _removed_skill_ids and _effective_skill_ids:
             _effective_skill_ids = [
                 sid for sid in _effective_skill_ids if str(sid) not in _removed_skill_ids
             ]
-        _skill_substitutes = _eval_overrides.get("skill_substitutes") or None
+        _skill_substitutes = _overrides.get("skill_substitutes") or None
         _resolved_skills: list = []
         _skill_access = None
         _skill_version_pins: dict | None = None
@@ -3731,11 +3711,7 @@ async def run_agent_chat(
 
             # Catalog in the prompt, bodies through ``load_skill``. Only skills
             # explicitly pinned via ``skill_load_modes`` keep their body inline.
-            _skill_version_pins = (
-                evaluation_overrides.get("skill_versions")
-                if evaluation_mode and isinstance(evaluation_overrides, dict)
-                else None
-            )
+            _skill_version_pins = _overrides.get("skill_versions")
 
             async def _resolve_skills() -> tuple[object, list, str, str, tuple]:
                 from app.services.builtin_tools import (
@@ -7937,9 +7913,9 @@ async def run_agent_chat(
                 GeneralAssistantConfig,
                 chat_loop_max_iterations,
                 clamp_max_iterations,
-                configured_max_iterations,
                 iteration_reach,
             )
+            from app.services.evaluation.overrides import configured_turn_max_iterations
 
             _ga_result = await db.execute(select(GeneralAssistantConfig).limit(1))
             _ga_cfg = _ga_result.scalar_one_or_none()
@@ -7957,13 +7933,11 @@ async def run_agent_chat(
                 home_fleet_defaults,
                 is_pre_existing_fleet_member,
                 member_budget_overrides,
-                member_max_iterations,
                 run_fleet_trace_metadata,
             )
 
             _home_fleet = await home_fleet_defaults(db, agent.id)
             _run_fleet = NO_FLEET if is_pre_existing_fleet_member(agent) else _home_fleet
-            _member_max_iterations = member_max_iterations(agent.max_iterations, _run_fleet)
             enrich_trace_metadata(
                 trace_ctx,
                 await run_fleet_trace_metadata(
@@ -7984,20 +7958,7 @@ async def run_agent_chat(
             _wait_condition = make_task_condition(
                 user_id, conversation_id=conversation_id, agent_id=str(agent.id)
             )
-            _has_max_iterations_override = (
-                evaluation_mode
-                and isinstance(evaluation_overrides, dict)
-                and "max_iterations" in evaluation_overrides
-            )
-            if _has_max_iterations_override:
-                # A replayed snapshot supplies the value under test, and the
-                # turn gets the floor a chat turn with that value would.
-                effective_max_iterations = chat_loop_max_iterations(
-                    configured_max_iterations(
-                        agent.max_iterations, platform_max_iterations, evaluation_overrides
-                    )
-                )
-            elif max_iterations_override is not None:
+            if max_iterations_override is not None and not _overrides.has("max_iterations"):
                 # Explicit caller pin (background sub-agent tasks spawned from
                 # an assignment run inherit the parent run's effective cap —
                 # the assignment scope wins over the target agent's override).
@@ -8008,16 +7969,16 @@ async def run_agent_chat(
                     int(max_iterations_override)
                 )
             else:
-                _configured = configured_max_iterations(
-                    _member_max_iterations, platform_max_iterations
-                )
                 # Chat turns, chat-spawned specialists (override is None) and
                 # evaluated agents get the iteration floor so a 5-iteration
                 # agent is not stripped of tools after 3 rounds: an
-                # evaluation scores the agent as chat runs it.
-                # Assignment pins stay on the ``elif max_iterations_override``
-                # branch.
-                effective_max_iterations = chat_loop_max_iterations(_configured)
+                # evaluation scores the agent as chat runs it. A replayed
+                # snapshot's cap stands in for the agent's own.
+                effective_max_iterations = chat_loop_max_iterations(
+                    configured_turn_max_iterations(
+                        agent.max_iterations, _run_fleet, platform_max_iterations, _overrides
+                    )
+                )
             # A run of its own: a turn or a delegated task an identified
             # user started on the configured cap keeps going in blocks while it
             # makes progress. Never a pin (an evaluation snapshot, a flow node,
@@ -8040,16 +8001,8 @@ async def run_agent_chat(
             # run honours the snapshotted ``reasoning_effort`` from
             # ``agent_config_versions`` instead of silently drifting back
             # to the agent's current value.
-            _has_reasoning_effort_override = (
-                evaluation_mode
-                and isinstance(evaluation_overrides, dict)
-                and "reasoning_effort" in evaluation_overrides
-            )
-            _override_reasoning_effort = (
-                evaluation_overrides.get("reasoning_effort")
-                if _has_reasoning_effort_override
-                else None
-            )
+            _has_reasoning_effort_override = _overrides.has("reasoning_effort")
+            _override_reasoning_effort = _overrides.get("reasoning_effort")
             if _has_reasoning_effort_override:
                 if (
                     isinstance(_override_reasoning_effort, str)
@@ -8428,16 +8381,8 @@ async def run_agent_chat(
 
             if input_reference_for_run(_agent_config, user_message):
                 loop_kwargs["input_reference"] = True
-            _has_temperature_override = (
-                evaluation_mode
-                and isinstance(evaluation_overrides, dict)
-                and "temperature" in evaluation_overrides
-            )
-            _override_temperature = (
-                evaluation_overrides.get("temperature")
-                if _has_temperature_override
-                else None
-            )
+            _has_temperature_override = _overrides.has("temperature")
+            _override_temperature = _overrides.get("temperature")
             if _has_temperature_override:
                 _effective_temperature = (
                     float(_override_temperature)

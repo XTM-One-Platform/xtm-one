@@ -1822,24 +1822,28 @@ async def floored_max_iterations(
 ) -> int | None:
     """The iteration cap the chat floor raises this run's agent to, else ``None``.
 
-    The configured cap is read by ``configured_max_iterations``, as
-    ``run_agent_chat`` reads it, so the fingerprint records the cap the loop
-    gets. ``None`` when the floor leaves the cap as configured: the fingerprint
-    then gains no key, and stored answers that predate the floor stay
-    reusable.
+    The configured cap is read by ``configured_turn_max_iterations``, home fleet
+    included, as ``run_agent_chat`` reads it, so the fingerprint records the cap
+    the loop gets. ``None`` when the floor leaves the cap as configured: the
+    fingerprint then gains no key, and stored answers that predate the floor
+    stay reusable.
     """
     from app.models.general_assistant_config import (
         DEFAULT_MAX_ITERATIONS,
         GeneralAssistantConfig,
         chat_loop_max_iterations,
         clamp_max_iterations,
-        configured_max_iterations,
     )
+    from app.services.evaluation.overrides import EvaluationOverrides, configured_turn_max_iterations
+    from app.services.fleet_runs import fleet_run_defaults
 
     stored = await db.scalar(select(GeneralAssistantConfig.max_iterations).limit(1))
     platform_max_iterations = stored if stored is not None else DEFAULT_MAX_ITERATIONS
-    configured = configured_max_iterations(
-        agent.max_iterations, platform_max_iterations, evaluation_overrides
+    configured = configured_turn_max_iterations(
+        agent.max_iterations,
+        await fleet_run_defaults(db, agent),
+        platform_max_iterations,
+        EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True),
     )
     floored = chat_loop_max_iterations(configured)
     return floored if floored != clamp_max_iterations(int(configured)) else None
@@ -2273,10 +2277,11 @@ async def _execute_agent_llm_only(
     """
     llm, _ = await _get_llm_provider_and_model(db, model_id, user_id=user_id)
 
-    overrides = evaluation_overrides if isinstance(evaluation_overrides, dict) else {}
-    has_persona_override = "persona" in overrides
-    override_persona = overrides.get("persona") if has_persona_override else None
-    if has_persona_override:
+    from app.services.evaluation.overrides import EvaluationOverrides
+
+    overrides = EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True)
+    override_persona = overrides.get("persona")
+    if overrides.has("persona"):
         system_message = (
             override_persona
             if isinstance(override_persona, str) and override_persona.strip()
