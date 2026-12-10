@@ -2546,8 +2546,58 @@ function gridFor(block: DeckArchitectureBlock, assets: ArchitectureAssets | unde
     const size = nodeLogoSize(node, assets, boost)!;
     need = Math.max(need, Math.ceil(size.h * size.ratio + 2 * SIZED_LOGO_INSET));
   }
-  if (need <= ARCH.COL_W) return DEFAULT_GRID;
-  return { colW: Math.max(ARCH.COL_W, Math.min(cap, need)), colGap: SIZED_COL_GAP };
+  const grid = need <= ARCH.COL_W ? DEFAULT_GRID : { colW: Math.max(ARCH.COL_W, Math.min(cap, need)), colGap: SIZED_COL_GAP };
+  const gap = zoneEdgeLabelGap(block);
+  return gap > grid.colGap ? { ...grid, colGap: gap } : grid;
+}
+
+/** The room a zone-to-zone label keeps from its line's ends beyond `LABEL_END_MARGIN`, so its pill is clear of both borders. */
+const ZONE_EDGE_LABEL_SLACK = 4;
+
+/**
+ * The column gap the labelled zone-to-zone edges of `block` need: an edge
+ * between two zones side by side runs in the one gutter between their borders
+ * (`colGap - 2 * ARCH.ZONE_INSET`), so that gutter must hold its pill on the
+ * line with its end margins and arrowheads, as the wider gap beside a node
+ * does for a node edge. 0 when no such edge has a label.
+ */
+function zoneEdgeLabelGap(block: DeckArchitectureBlock): number {
+  const zones = block.zones ?? [];
+  let gap = 0;
+  for (const edge of block.edges ?? []) {
+    if (!edge.label) continue;
+    if ([edge.source_side, edge.target_side].some((side) => side === "top" || side === "bottom")) continue;
+    const a = resolveZoneRef(edge.source, zones);
+    const b = resolveZoneRef(edge.target, zones);
+    if (a === null || b === null || a === b) continue;
+    const range = (zone: DeckArchitectureZone) => ({
+      col: zone.col,
+      lastCol: zone.col + Math.max(1, zone.col_span ?? 1) - 1,
+      row: zone.row,
+      lastRow: zone.row + Math.max(1, zone.row_span ?? 1) - 1,
+    });
+    const s = range(zones[a]);
+    const t = range(zones[b]);
+    const sideBySide = t.col === s.lastCol + 1 || s.col === t.lastCol + 1;
+    const rowsMeet = s.row <= t.lastRow && t.row <= s.lastRow;
+    if (!sideBySide || !rowsMeet) continue;
+    const text = layoutText(edge.label, {
+      fontSize: ARCH.EDGE_FS,
+      lineHeight: ARCH.EDGE_LABEL_H,
+      weight: 500,
+      maxWidth: ARCH.COL_W + ARCH.COL_GAP,
+      maxLines: 1,
+    });
+    const heads = headsOf(edge);
+    const run =
+      text.width +
+      2 * ARCH.EDGE_LABEL_PAD +
+      2 * (LABEL_END_MARGIN + ZONE_EDGE_LABEL_SLACK) +
+      (heads.start ? ARCH.ARROW_HEAD : 0) +
+      (heads.end ? ARCH.ARROW_HEAD : 0);
+    gap = Math.max(gap, Math.ceil(run + 2 * ARCH.ZONE_INSET));
+  }
+  return gap;
 }
 
 /** The layout at vertical density `v` (1 = the natural metrics), on `grid`, sized logos raised by `logoBoost`. */

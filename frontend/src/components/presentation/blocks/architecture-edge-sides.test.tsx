@@ -415,6 +415,33 @@ describe("an edge between two zones", () => {
     expect(drawn.label).not.toBeNull();
   });
 
+  test("keeps every label of a labelled chain on its own arrow, in the gutter", () => {
+    const names = ["Facts", "Signals", "Scores", "Decisions"];
+    const labelled = layoutArchitecture({
+      ...STAGES,
+      edges: names.map((label, i) => edge(`zone:s${i + 1}`, `zone:s${i + 2}`, { label })),
+    });
+    const pills = labelled.edges.map((drawn) => drawn.label!);
+    labelled.edges.forEach((drawn, i) => {
+      const pill = pills[i];
+      expect(pill, drawn.key).not.toBeNull();
+      const [start, end] = [drawn.points[0], drawn.points[drawn.points.length - 1]];
+      // On its segment: the line runs through the pill, the pill between the two borders with the arrowhead clear.
+      expect(start.y).toBe(end.y);
+      expect(pill.y < start.y && pill.y + pill.h > start.y, drawn.key).toBe(true);
+      expect(pill.x, drawn.key).toBeGreaterThan(labelled.zones[i].x + labelled.zones[i].w);
+      expect(pill.x + pill.w + ARCH.ARROW_HEAD, drawn.key).toBeLessThan(labelled.zones[i + 1].x);
+      for (const zone of labelled.zones) expect(overlaps(pill, zone), `${drawn.key} on ${zone.zone.id}`).toBe(false);
+      pills.forEach((other, j) => {
+        if (j !== i) expect(overlaps(pill, other), `${drawn.key} on ${j}`).toBe(false);
+      });
+    });
+  });
+
+  test("keeps the default gutter when the chain has no label", () => {
+    expect(layoutArchitecture(STAGES).width).toBe(2 * ARCH.PAD + 5 * ARCH.COL_W + 4 * ARCH.COL_GAP);
+  });
+
   test("parts the two lanes of an exchange, level at both borders", () => {
     const laned = layoutArchitecture({
       ...STAGES,
