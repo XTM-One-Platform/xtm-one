@@ -4587,8 +4587,13 @@ def register_knowledge(
         indicator gets a ``derived-from`` relationship to every id of its item's
         ``source_indicator_ids`` and an ``indicates`` relationship to every id
         of ``indicates_ids`` (the package's malware, attack patterns, intrusion
-        set), with the indicator's markings. Update mode adds only the missing
-        ones, so a second call creates none. Each item reports its link counts.
+        set) plus every id of its item's own ``indicates_ids`` (#4748: the
+        deduplicated union, ``field_map`` key ``indicates_ids``), with the
+        indicator's markings. Update mode adds only the missing ones, so a
+        second call creates none. Each item reports its link counts and, when
+        it carries its own ``indicates_ids``, how many targets came from the
+        call and from the item; with ``link_sources`` false, the item's
+        ``indicates_ids`` left unlinked are named, never dropped silently.
         The links take the rule's confidence (#3520): in create mode the one
         the indicator was written with; in update mode the given one, else the
         target indicator's stored confidence, and an existing link stored above
@@ -4597,8 +4602,8 @@ def register_knowledge(
         Marking floor (#3816): a rule is never marked lower than what it
         derives from or indicates. Per marking type (TLP, PAP, statement), the
         strictest marking of the item's ``source_indicator_ids``, of
-        ``indicates_ids`` and, in update mode, of the sources the rule is
-        already linked to, is added when the given markings hold none as
+        ``indicates_ids`` (call level and the item's own) and, in update mode,
+        of the sources the rule is already linked to, is added when the given markings hold none as
         strict (``x_opencti_order``); a marking is never lowered and the item's
         line names each raise. With ``container_id``, a rule ending stricter
         than its container is reported on a warning line.
@@ -4624,6 +4629,7 @@ def register_knowledge(
             "pattern_type": "pattern_type",
             "confidence": "confidence",
             "x_opencti_main_observable_type": "main_observable_type",
+            "indicates_ids": "indicates_ids",
         }
         fmap.update({k: v for k, v in (field_map or {}).items() if isinstance(k, str) and isinstance(v, str)})
         obs_key = fmap["x_opencti_main_observable_type"]
@@ -4648,7 +4654,7 @@ def register_knowledge(
         object_markings: dict[str, list[dict[str, Any]] | None] = {}
         unread_reasons: dict[str, str] = {}
 
-        async def item_markings(index: int, sources: list[str]) -> tuple[list[str], str]:
+        async def item_markings(index: int, sources: list[str], indicated: list[str]) -> tuple[list[str], str]:
             """The markings an item's rule is written with, and the receipt note (#3816).
 
             The rule takes, per marking type, at least the strictest marking of
@@ -4656,7 +4662,7 @@ def register_knowledge(
             than a source's is raised, never lowered. With ``container_id``, a
             rule ending stricter than its container is reported.
             """
-            cited = list(dict.fromkeys([*sources, *indicated_ids]))
+            cited = list(dict.fromkeys([*sources, *indicated]))
             await _object_markings(cited, object_markings, reasons=unread_reasons)
             read = {s: object_markings[s] or [] for s in cited if object_markings.get(s) is not None}
             raises = marking_floor(base_nodes, read)
@@ -4684,13 +4690,28 @@ def register_knowledge(
         counts = {"created": 0, "updated": 0, "unchanged": 0, "failed": 0}
         link_counts = {"created": 0, "failed": 0}
         relationship_ids: list[str] = []
-        indicated = [("indicates", t) for t in indicated_ids] if link_sources else []
         source_confidence: dict[str, int | None] = {}
+
+        def item_indicated(item: dict[str, Any]) -> tuple[list[str], str]:
+            """The entities an item's rule indicates and the receipt note (#4748).
+
+            The call-level ``indicates_ids`` plus the item's own, deduplicated;
+            the note says how many came from each, or that the item's own were
+            left unlinked with ``link_sources`` false.
+            """
+            own = match_targets(item.get(fmap["indicates_ids"]))
+            union = list(dict.fromkeys([*indicated_ids, *own]))
+            if not own:
+                return union, ""
+            if not link_sources:
+                return union, f"; item indicates_ids not linked (link_sources false): {len(dict.fromkeys(own))}"
+            return union, f"; indicates: {len(indicated_ids)} call + {len(union) - len(indicated_ids)} item"
 
         async def link_note(
             index: int,
             rule_id: str,
             sources: list[str],
+            indicated_targets: list[str],
             read_existing: bool,
             confidence: int | None,
             rule_markings: list[str],
@@ -4702,7 +4723,9 @@ def register_knowledge(
             """
             if not link_sources:
                 return ""
-            links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + indicated
+            links = [(_RULE_SOURCE_LINK, s) for s in dict.fromkeys(sources)] + [
+                ("indicates", t) for t in indicated_targets
+            ]
             if not links:
                 return "; links: none (no source_indicator_ids, no indicates_ids)"
             if confidence is None and read_existing:
@@ -4757,6 +4780,7 @@ def register_knowledge(
             obs_cleared = obs_key in item and isinstance(item[obs_key], str) and not item[obs_key].strip()
             if obs_cleared:
                 obs_type, obs_note = "", "main observable type cleared (item)"
+            indicated, indicates_note = item_indicated(item)
             if mode == "create":
                 if not pattern or not ptype:
                     counts["failed"] += 1
@@ -4774,7 +4798,7 @@ def register_knowledge(
                     else:
                         confidence_note = "confidence unset (OpenCTI default)"
                 rule_markings, marking_note = await item_markings(
-                    index, match_targets(item.get("source_indicator_ids"))
+                    index, match_targets(item.get("source_indicator_ids")), indicated
                 )
                 answer = await create_opencti_indicator(
                     name=name,
@@ -4797,13 +4821,14 @@ def register_knowledge(
                     index,
                     created_id,
                     match_targets(item.get("source_indicator_ids")),
+                    indicated,
                     False,
                     item_confidence,
                     rule_markings,
                 )
                 lines.append(
                     f"[{index}] created {created_id}; {confidence_note}; {obs_note}; "
-                    f"pattern sha256 {digest}{marking_note}{note}"
+                    f"pattern sha256 {digest}{marking_note}{note}{indicates_note}"
                 )
                 continue
             targets = match_targets(item.get(match_field))
@@ -4818,7 +4843,7 @@ def register_knowledge(
                 # The rule's floor also counts the sources it is already linked to (#3816).
                 linked, _stored, links_err = await _existing_link_targets(target)
                 derived = [] if links_err else [t for kind, t in linked if kind in (_RULE_SOURCE_LINK, "related-to")]
-                rule_markings, marking_note = await item_markings(index, [*sources, *sorted(derived)])
+                rule_markings, marking_note = await item_markings(index, [*sources, *sorted(derived)], indicated)
                 patches = [("name", name), ("description", description), ("pattern", pattern)]
                 if item_confidence is not None:
                     patches.append(("confidence", str(item_confidence)))
@@ -4850,8 +4875,10 @@ def register_knowledge(
                 note = f"; {confidence_note}" if confidence_note else ""
                 if obs_type or obs_cleared:
                     note += f"; {obs_note}"
-                links = await link_note(index, target, sources, True, item_confidence, rule_markings)
-                lines.append(f"[{index}] {state} {target}{note}; pattern sha256 {digest}{marking_note}{links}")
+                links = await link_note(index, target, sources, indicated, True, item_confidence, rule_markings)
+                lines.append(
+                    f"[{index}] {state} {target}{note}; pattern sha256 {digest}{marking_note}{links}{indicates_note}"
+                )
         summary = ", ".join(f"{k} {v}" for k, v in counts.items())
         if link_sources:
             summary += f"; relationships created {link_counts['created']}, failed {link_counts['failed']}"
@@ -8585,7 +8612,8 @@ def register_knowledge(
                 "the markings of container_id, raised per type to the strictest marking of the item's sources "
                 "and indicates_ids (never lowered; the raise and a rule stricter than container_id are reported). "
                 "Each written indicator is linked derived-from its "
-                "item's source_indicator_ids and indicates every indicates_ids entity (update mode "
+                "item's source_indicator_ids and indicates every indicates_ids entity plus its item's own "
+                "indicates_ids (update mode "
                 "adds only missing links). Answers per item: index, id, created / "
                 "updated / unchanged / failed with the reason, the pattern's sha256 prefix and the "
                 "links created / failed, then the relationship ids to add to the container."
@@ -8639,7 +8667,7 @@ def register_knowledge(
                     "indicates_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Threat entity ids (malware, attack patterns, intrusion set) every rule indicates.",
+                        "description": "Threat entity ids every rule indicates, plus its item's own indicates_ids.",
                     },
                     "link_sources": {
                         "type": "boolean",
