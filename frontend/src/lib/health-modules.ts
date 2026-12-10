@@ -274,6 +274,37 @@ export function findingTenant(finding: { evidence?: Record<string, unknown> | nu
   const name = values && typeof values === "object" ? (values as Record<string, unknown>).tenant : undefined;
   return typeof name === "string" && name ? name : null;
 }
+/**
+ * The state of a findings destination (#4645), as `xtm_one.distribution_destination` records it: the cause
+ * of a failing row, never a bare "ok" (UX round 1 B2 on #4740).
+ * @i18n-keys
+ */
+const DESTINATION_STATE_LABELS = {
+  error: "Error",
+  lagging: "No good push in time",
+  never_run: "Never pushed",
+  not_supported: "Module does not support this push yet",
+  ok: "OK",
+  paused: "Paused",
+  rejected: "Findings rejected",
+} as const;
+
+/**
+ * An evidence value of a findings destination in words (UX round 1 B1 and B2 on #4740): the destination by its
+ * product name, the state by its cause; any other value, or an unknown one, as it is (null: not a destination value).
+ */
+export function destinationEvidenceValue(key: string, value: unknown, t: (key: string) => string): string | null {
+  if (typeof value !== "string") return null;
+  if (key === "destination") {
+    return Object.prototype.hasOwnProperty.call(HEALTH_MODULE_LABELS, value) ? t(HEALTH_MODULE_LABELS[value as HealthModule]) : value;
+  }
+  if (key === "state") {
+    return Object.prototype.hasOwnProperty.call(DESTINATION_STATE_LABELS, value)
+      ? t(DESTINATION_STATE_LABELS[value as keyof typeof DESTINATION_STATE_LABELS])
+      : value;
+  }
+  return null;
+}
 /** The translated label of a quota period; an unknown period as it is. */
 export const periodLabel = (period: string, t: (key: string) => string) =>
   Object.prototype.hasOwnProperty.call(HEALTH_PERIOD_LABELS, period) ? t(HEALTH_PERIOD_LABELS[period as keyof typeof HEALTH_PERIOD_LABELS]) : period;

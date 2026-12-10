@@ -341,6 +341,22 @@ async def mcp_server_broken(db: AsyncSession, now: datetime) -> list[CheckResult
 DISTRIBUTION_LAG = {"hourly": timedelta(hours=3), "daily": timedelta(days=2), "weekly": timedelta(days=8)}
 
 
+def distribution_cause(view: dict[str, Any], lagging: bool) -> str:
+    """Why a destination fails, as its evidence states it (UX round 1 B2 on #4740: never a bare "ok" on a failing row).
+
+    One of error, paused, rejected, lagging, then the view's own state (ok, never_run, not_supported).
+    """
+    if view["state"] == "error":
+        return "error"
+    if view["paused_reason"]:
+        return "paused"
+    if view["rejected"] > 0:
+        return "rejected"
+    if lagging and view["state"] != "not_supported":
+        return "lagging"
+    return str(view["state"])
+
+
 async def distribution_destination(db: AsyncSession, now: datetime) -> list[CheckResult]:
     """An exposure findings destination (#4645) failed its last push, had findings rejected or lags.
 
@@ -374,6 +390,17 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
         failing = view["state"] != "not_supported" and (
             view["state"] == "error" or view["rejected"] > 0 or bool(view["paused_reason"]) or lagging
         )
+        values: dict[str, Any] = {
+            "destination": view["destination"],
+            "state": distribution_cause(view, lagging),
+            "pushed": view["pushed"],
+            "withdrawn": view["withdrawn"],
+            "rejected": view["rejected"],
+            "last_success_at": last_success or "",
+        }
+        last_error = (view["error"] or view["paused_reason"])[:300]
+        if last_error:
+            values["last_error"] = last_error
         results.append(
             _result(
                 "xtm_one.distribution_destination",
@@ -381,17 +408,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
                 "availability",
                 failing,
                 subject={"sync_id": view["sync_id"]},
-                evidence={
-                    "values": {
-                        "destination": view["destination"],
-                        "state": view["state"],
-                        "pushed": view["pushed"],
-                        "withdrawn": view["withdrawn"],
-                        "rejected": view["rejected"],
-                        "last_success_at": last_success or "",
-                        "last_error": (view["error"] or view["paused_reason"])[:300],
-                    }
-                },
+                evidence={"values": values},
                 recommendation=(
                     "Open the destination in the CTEM signals configuration, read its last error, fix the module "
                     "connection or the run-as user's rights, then run the sync again."

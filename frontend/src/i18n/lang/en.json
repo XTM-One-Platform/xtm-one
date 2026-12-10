@@ -24022,5 +24022,8 @@
   "Last good push": "Last good push",
   "Findings pushed": "Findings pushed",
   "Findings rejected": "Findings rejected",
-  "Findings withdrawn": "Findings withdrawn"
+  "Findings withdrawn": "Findings withdrawn",
+  "Never pushed": "Never pushed",
+  "No good push in time": "No good push in time",
+  "Module does not support this push yet": "Module does not support this push yet"
 }

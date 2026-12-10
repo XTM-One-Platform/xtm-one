@@ -24022,5 +24022,8 @@
   "Last good push": "Último envío correcto",
   "Findings pushed": "Hallazgos enviados",
   "Findings rejected": "Hallazgos rechazados",
-  "Findings withdrawn": "Hallazgos retirados"
+  "Findings withdrawn": "Hallazgos retirados",
+  "Never pushed": "Nunca enviado",
+  "No good push in time": "Ningún envío correcto a tiempo",
+  "Module does not support this push yet": "El módulo aún no admite este envío"
 }

@@ -106,3 +106,20 @@ def test_observe_writes_the_series_per_destination() -> None:
     before = dist.FINDINGS_PUSHED.labels(destination="opencti")._value.get()
     dist.observe(dist.RunStats("opencti", pushed=4, withdrawn=1), 1.5)
     assert dist.FINDINGS_PUSHED.labels(destination="opencti")._value.get() == before + 4
+
+
+def test_the_health_evidence_names_the_cause_of_a_failing_destination() -> None:
+    """UX round 1 B2 on #4740: a failing row says why (error, paused, rejected, lagging), never a bare "ok"."""
+    from app.services.health.platform_checks import distribution_cause
+
+    base = {"state": "ok", "paused_reason": "", "rejected": 0}
+    assert distribution_cause({**base, "state": "error"}, lagging=True) == "error"
+    assert (
+        distribution_cause({**base, "paused_reason": "Paused after 5 failed runs", "rejected": 2}, lagging=False)
+        == "paused"
+    )
+    assert distribution_cause({**base, "rejected": 3}, lagging=False) == "rejected"
+    assert distribution_cause(base, lagging=True) == "lagging"
+    assert distribution_cause(base, lagging=False) == "ok"
+    assert distribution_cause({**base, "state": "never_run"}, lagging=False) == "never_run"
+    assert distribution_cause({**base, "state": "not_supported"}, lagging=True) == "not_supported"
