@@ -6120,6 +6120,7 @@
   "View, use, and edit configuration": "表示、使用、設定の編集が可能です",
   "Visible to everyone on the platform. Toggle on to limit it to specific people and groups.": "プラットフォームの全員に表示されます。特定のユーザーとグループに限定するにはオンにしてください。",
   "Visible to the people and groups below.": "以下のユーザーとグループに表示されます。",
+  "Only the owner or an admin can change who this agent is shared with and their access level.": "このエージェントの共有先とそのアクセスレベルを変更できるのは、所有者または管理者のみです。",
   "Visitors can chat with your agent: no login required.": "訪問者はログインなしでエージェントとチャットできます。",
   "Visual flow of delegations between agents: {delegations} involving {agents}.": "エージェント間の委任の視覚的なフロー：{agents}が関わる{delegations}。",
   "Voice": "音声",

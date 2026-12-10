@@ -6125,6 +6125,7 @@
   "View, use, and edit configuration": "View, use, and edit configuration",
   "Visible to everyone on the platform. Toggle on to limit it to specific people and groups.": "Visible to everyone on the platform. Toggle on to limit it to specific people and groups.",
   "Visible to the people and groups below.": "Visible to the people and groups below.",
+  "Only the owner or an admin can change who this agent is shared with and their access level.": "Only the owner or an admin can change who this agent is shared with and their access level.",
   "Visitors can chat with your agent: no login required.": "Visitors can chat with your agent: no login required.",
   "Visual flow of delegations between agents: {delegations} involving {agents}.": "Visual flow of delegations between agents: {delegations} involving {agents}.",
   "Voice": "Voice",
