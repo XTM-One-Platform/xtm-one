@@ -407,7 +407,7 @@ const TRANSLUCENT_AMBER_BOXES: Record<string, number> = {
   "pages/chat/SessionToolsActions.tsx": 1,
   "pages/desktop/RunnersSection.tsx": 3,
   "pages/integration-detail/A2AProtocolCards.tsx": 1,
-  "pages/integration-detail/ConfigurationCard.tsx": 5,
+  "pages/integration-detail/ConfigurationCard.tsx": 6,
   "pages/integration-detail/OpenAPISpecTab.tsx": 1,
   "pages/integration-detail/StatusCard.tsx": 1,
   "pages/integration-detail/ToolsCard.tsx": 1,

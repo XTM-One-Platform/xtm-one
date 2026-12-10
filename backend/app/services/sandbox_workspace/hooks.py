@@ -33,6 +33,7 @@ import fnmatch
 import json
 import posixpath
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from typing import Any
@@ -64,6 +65,31 @@ MAX_MESSAGE_CHARS = 4000
 #: Claude Code's exit code for a blocking hook.
 BLOCKING_EXIT = 2
 _ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+#: The program a hook's command starts with and the stack whose image carries it; any other program
+#: (``bash``, ``sh``, a script path) is :data:`SHELL_STACK`: it needs a full shell image, not the minimal one.
+PROGRAM_STACKS = {
+    "python": "python",
+    "python3": "python",
+    "uv": "python",
+    "uvx": "python",
+    "pip": "python",
+    "pytest": "python",
+    "node": "node",
+    "npx": "node",
+    "npm": "node",
+    "yarn": "node",
+    "pnpm": "node",
+    "java": "jvm",
+    "mvn": "jvm",
+    "gradle": "jvm",
+    "cargo": "rust",
+    "dbt": "dbt",
+}
+SHELL_STACK = "shell"
+_PYTHON_VERSIONED = re.compile(r"^python3\.\d+$")
+#: Words a command may start with before its program (``env``, ``exec``, ``VAR=value``).
+_WRAPPERS = frozenset({"env", "exec", "command", "nice", "time"})
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 class HookError(ValueError):
@@ -294,6 +320,38 @@ def claude_hooks(settings_text: str | None, plugin_hooks: dict[str, str], *, con
             project_dir=container_root,
         )
     return specs[:MAX_HOOKS]
+
+
+def hook_program(spec: HookSpec) -> str:
+    """The program *spec* runs: the first word of a Claude Code command (``sh -c CMD``), else ``argv[0]``.
+
+    Leading ``env`` / ``exec`` wrappers and ``VAR=value`` assignments are skipped; the base name is kept
+    (``/usr/bin/env bash x.sh`` is ``bash``). ``""`` when the command has no word.
+    """
+    words: list[str]
+    if len(spec.argv) == 3 and spec.argv[:2] == ("sh", "-c"):
+        try:
+            words = shlex.split(spec.argv[2])
+        except ValueError:
+            words = spec.argv[2].split()
+    else:
+        words = list(spec.argv)
+    for word in words:
+        if _ASSIGNMENT.match(word):
+            continue
+        name = posixpath.basename(word)
+        if name in _WRAPPERS or name.startswith("-"):
+            continue
+        return name
+    return ""
+
+
+def hook_stack(spec: HookSpec) -> str:
+    """The stack whose image carries the program *spec* runs (:data:`PROGRAM_STACKS`), else :data:`SHELL_STACK`."""
+    program = hook_program(spec)
+    if _PYTHON_VERSIONED.match(program):
+        return "python"
+    return PROGRAM_STACKS.get(program, SHELL_STACK)
 
 
 def matching(specs: list[HookSpec], *, event: str, tool: str, path: str) -> list[HookSpec]:

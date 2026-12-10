@@ -47,8 +47,35 @@ def _fmt_search(s: dict[str, Any]) -> str:
     return (
         f"- {s.get('displayName', 'Untitled')} | id: {s.get('id', '?')}\n"
         f"  query: {trunc(s.get('contentQuery'), 160) or '-'} | "
-        f"created: {dt(s.get('createdDateTime'))}"
+        f"created: {dt(s.get('createdDateTime'))}\n"
+        f"  data source scopes: {s.get('dataSourceScopes') or 'none'}"
     )
+
+
+# The ediscoverySearch dataSourceScopes flags a search can be scoped to.
+DATA_SOURCE_SCOPES = (
+    "allTenantMailboxes",
+    "allTenantSites",
+    "allCaseCustodians",
+    "allCaseNoncustodialDataSources",
+)
+
+
+def _data_source_scopes(values: list[str] | None) -> tuple[str, str | None]:
+    """The Graph flags string of *values*, or an error naming the valid scopes."""
+    picked = [v.strip() for v in values or [] if v and v.strip()]
+    unknown = [v for v in picked if v not in DATA_SOURCE_SCOPES]
+    if unknown:
+        return "", (f"Error: unknown data_source_scopes {', '.join(unknown)}. Valid: {', '.join(DATA_SOURCE_SCOPES)}.")
+    return ",".join(dict.fromkeys(picked)), None
+
+
+def _fmt_source(s: dict[str, Any]) -> str:
+    """One additional source of a search: a user (mailbox) or a site."""
+    kind = str(s.get("@odata.type") or "").rsplit(".", 1)[-1] or "source"
+    site = s.get("site") or {}
+    where = s.get("email") or site.get("webUrl") or s.get("displayName") or "?"
+    return f"- {kind}: {where} | id: {s.get('id', '?')}"
 
 
 def _fmt_hold(h: dict[str, Any]) -> str:
@@ -134,6 +161,13 @@ def _purge_refusal(
             f"mailbox(es), not the expected {expected_items} in "
             f"{expected_mailboxes}. Nothing was purged: read 'last_estimate' "
             "again and confirm the counts."
+        )
+    if not mailboxes:
+        return (
+            "Error: the last estimate searched 0 mailboxes, so the search has "
+            "no mailbox in scope. Set data_source_scopes allTenantMailboxes "
+            "(action 'update') or add a user source (action 'add_source'), "
+            "then estimate again. Nothing was purged."
         )
     if not items:
         return "Error: the last estimate matched no item; nothing to purge."
@@ -332,9 +366,15 @@ def register(
         expected_mailboxes: int | None = None,
         purge_type: str = "recoverable",
         include_teams: bool = False,
+        data_source_scopes: list[str] | None = None,
+        source_email: str = "",
+        site_url: str = "",
     ) -> str:
         cid = _case_id(case_id)
         base = f"{_CASES}/{cid}/searches"
+        scopes, scope_err = _data_source_scopes(data_source_scopes)
+        if scope_err:
+            return scope_err
         if action == "create":
             if not display_name:
                 return "Error: display_name is required to create a search."
@@ -343,6 +383,8 @@ def register(
                 body["contentQuery"] = content_query
             if description:
                 body["description"] = description
+            if scopes:
+                body["dataSourceScopes"] = scopes
             resp, err = await client.graph_request(
                 "post", base, "create search", json=body
             )
@@ -355,7 +397,60 @@ def register(
         sid = _case_id(search_id)
         if action == "get":
             data, err = await client.graph_get_json(f"{base}/{sid}", "get search")
-            return err or _fmt_search(data or {})
+            if err:
+                return err
+            sources, src_err, _ = await client.graph_paged(
+                f"{base}/{sid}/additionalSources",
+                "list search additional sources",
+                top=100,
+            )
+            listed = (
+                f"could not be read: {src_err}" if src_err else "\n".join(_fmt_source(s) for s in sources) or "none"
+            )
+            return f"{_fmt_search(data or {})}\n  additional sources:\n{listed}"
+        if action == "list_sources":
+            sources, err, next_tok = await client.graph_paged(
+                f"{base}/{sid}/additionalSources",
+                "list search additional sources",
+                top=100,
+            )
+            if err:
+                return err
+            return fmt_list(
+                sources,
+                _fmt_source,
+                noun="source",
+                skiptoken=next_tok,
+                empty_msg="No additional sources on this search.",
+            )
+        if action == "add_source":
+            if bool(source_email) == bool(site_url):
+                return "Error: add_source needs exactly one of source_email or site_url."
+            if source_email:
+                source: dict[str, Any] = {
+                    "@odata.type": "microsoft.graph.security.userSource",
+                    "email": source_email.strip(),
+                    "includedSources": "mailbox",
+                }
+            else:
+                source = {
+                    "@odata.type": "microsoft.graph.security.siteSource",
+                    "site": {"webUrl": site_url.strip()},
+                }
+            resp, err = await client.graph_request(
+                "post",
+                f"{base}/{sid}/additionalSources",
+                "add search additional source",
+                json=source,
+            )
+            if err:
+                return err
+            added = safe_json(resp)
+            return (
+                f"Added {source_email.strip() or site_url.strip()} to search "
+                f"{search_id} (source id: {added.get('id', '?')}). Estimate again "
+                "before a purge."
+            )
         if action == "update":
             patch: dict[str, Any] = {}
             if display_name:
@@ -364,11 +459,11 @@ def register(
                 patch["contentQuery"] = content_query
             if description:
                 patch["description"] = description
+            if scopes:
+                patch["dataSourceScopes"] = scopes
             if not patch:
-                return "Error: provide display_name, content_query, or description."
-            _, err = await client.graph_request(
-                "patch", f"{base}/{sid}", "update search", json=patch
-            )
+                return "Error: provide display_name, content_query, description, or data_source_scopes."
+            _, err = await client.graph_request("patch", f"{base}/{sid}", "update search", json=patch)
             return err or f"Updated search {search_id}."
         if action == "estimate_statistics":
             _, err = await client.graph_request(
@@ -430,7 +525,7 @@ def register(
             )
         return (
             "Error: unknown action. Valid actions: create, get, update, "
-            "estimate_statistics, last_estimate, purge."
+            "add_source, list_sources, estimate_statistics, last_estimate, purge."
         )
 
     async def list_purview_ediscovery_holds(
@@ -676,8 +771,11 @@ def register(
             name="manage_purview_ediscovery_search",
             description=(
                 "Manage searches on an eDiscovery case. action is one of: 'create' "
-                "(new search with display_name + optional content_query KQL), 'get' "
-                "(one search by search_id), 'update' (change the query/name), "
+                "(new search with display_name + optional content_query KQL and "
+                "data_source_scopes), 'get' (one search by search_id, with its "
+                "scopes and additional sources), 'update' (change the query, name "
+                "or scopes), 'add_source' (a user mailbox by source_email or a site "
+                "by site_url), 'list_sources' (the additional sources), "
                 "'estimate_statistics' (start an async estimate), 'last_estimate' "
                 "(the last estimate's status and item, mailbox and site counts), or "
                 "'purge' (recoverable soft delete of the results from mailboxes; "
@@ -693,6 +791,8 @@ def register(
                             "create",
                             "get",
                             "update",
+                            "add_source",
+                            "list_sources",
                             "estimate_statistics",
                             "last_estimate",
                             "purge",
@@ -722,6 +822,19 @@ def register(
                     "include_teams": {
                         "type": "boolean",
                         "description": "purge: also purge Teams messages (default mailboxes only).",
+                    },
+                    "data_source_scopes": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(DATA_SOURCE_SCOPES)},
+                        "description": "create/update: where the search looks, e.g. allTenantMailboxes for every mailbox.",
+                    },
+                    "source_email": {
+                        "type": "string",
+                        "description": "add_source: the user whose mailbox is added.",
+                    },
+                    "site_url": {
+                        "type": "string",
+                        "description": "add_source: the SharePoint or OneDrive site URL added.",
                     },
                 },
                 "required": ["action", "case_id"],

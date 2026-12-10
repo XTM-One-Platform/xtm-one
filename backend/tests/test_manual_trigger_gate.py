@@ -424,7 +424,9 @@ _ROLE_GATES = {
     ("services/builtin_tools/agent_builder.py", "_trigger_assignment_tool"): 1,
     # The seventh: turning a binding to Live writes needs the authority to edit
     # the integration unless the caller is an admin, the REST rule (#11962).
-    ("services/builtin_tools/agent_builder.py", "_update_agent"): 7,
+    # The eighth: only the owner or an admin changes who the agent is shared
+    # with and their tier, the REST update's rule (#4681).
+    ("services/builtin_tools/agent_builder.py", "_update_agent"): 8,
     # The second: only an admin changes the company-managed status of an
     # integration, the REST update's rule (#12380).
     ("services/builtin_tools/agent_builder.py", "_update_integration"): 2,

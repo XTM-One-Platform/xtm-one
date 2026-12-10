@@ -251,11 +251,47 @@ def test_the_drain_estimate_is_the_depth_over_the_net_rate() -> None:
         ({"state": "completed", "outcome": {"recorded": 0, "retried": 0, "deferred": 0}}, "nothing_recorded"),
         ({"state": "completed", "outcome": {"recorded": 0, "retried": 4, "deferred": 0}}, "only_retries"),
         ({"state": "completed", "outcome": {"recorded": 200, "deferred": 0}}, "batch_limit"),
+        ({"state": "running", "started_at": NOW.isoformat()}, "pass_running"),
     ],
 )
 def test_the_deferral_reason_reads_the_last_pass(run: Any, reason: str) -> None:
     assert metrics.deferral_reason(run, 1_161_341) == reason
     assert metrics.deferral_reason(run, 0) is None
+
+
+async def test_a_pass_in_flight_reads_the_reason_of_the_last_finished_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4727: while a pass runs, the reason is read on the newest finished run, never ``nothing_recorded``."""
+    finished = {"state": "partial", "outcome": {"recorded": 45, "deferred": 20}}
+    asked: list[tuple[Any, ...]] = []
+
+    async def _history(*args: Any) -> tuple[list[dict[str, Any]], bool]:
+        asked.append(args)
+        return ([finished], True) if args[0] == "signal_inbox" else ([], False)
+
+    async def _rate(*_a: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ctem_pass_runs, "history", _history)
+    monkeypatch.setattr(metrics, "accepted_per_minute", _rate)
+    monkeypatch.setattr(metrics, "settled_per_minute", _rate)
+    running = {"state": "running", "started_at": NOW.isoformat()}
+    assert await metrics.settled_run(running) == finished
+    assert (await metrics.rates(1_000, running))["deferral_reason"] == "pass_budget_reached"
+    assert asked[0] == ("signal_inbox", None, None, 1)
+    # A finished record is read as it is, without a history read.
+    asked.clear()
+    assert await metrics.settled_run(finished) is finished
+    assert asked == []
+
+
+async def test_a_pass_in_flight_with_no_finished_run_kept_reads_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _history(*_a: Any) -> tuple[list[Any], bool]:
+        return [], False
+
+    monkeypatch.setattr(ctem_pass_runs, "history", _history)
+    running = {"state": "running", "started_at": NOW.isoformat()}
+    assert await metrics.settled_run(running) is running
+    assert metrics.deferral_reason(await metrics.settled_run(running), 1_000) == "pass_running"
 
 
 def _seed_hours(redis: _Redis, source: str, last: int, current: int, steady: int) -> None:
