@@ -24071,5 +24071,21 @@
   "No signal source added. Add the integrations you want signals from, then route them to trigger paths.": "シグナルソースは追加されていません。シグナルを受け取る統合を追加し、トリガーパスに送ってください。",
   "{count, plural, =0 {No source paused} one {Source paused} other {# sources paused}}": "{count, plural, =0 {一時停止したソースはありません} other {# 件のソースを一時停止しました}}",
   "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}": "{count, plural, =0 {再開したソースはありません} other {# 件のソースを再開しました}}",
-  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {削除したソースはありません} other {# 件のソースを削除しました}}"
+  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {削除したソースはありません} other {# 件のソースを削除しました}}",
+  "Back to Paths": "パスに戻る",
+  "Add integrations": "インテグレーションを追加",
+  "Add a new source": "新しいソースを追加",
+  "Path settings": "パスの設定",
+  "Add integrations to {path}": "{path} にインテグレーションを追加",
+  "Pick the added sources to route to this path. The suggested ones feed it by default.": "このパスにルーティングする追加済みソースを選択してください。おすすめのソースは既定でこのパスに送られます。",
+  "No compatible source is added yet. Add a new source to route it here.": "対応するソースはまだ追加されていません。新しいソースを追加してここにルーティングしてください。",
+  "{count, plural, =0 {No integration added} one {Integration added} other {# integrations added}}": "{count, plural, =0 {インテグレーションは追加されていません} other {# 件のインテグレーションを追加しました}}",
+  "{count, plural, =0 {No integration} one {# integration} other {# integrations}}": "{count, plural, =0 {インテグレーションなし} other {# 件のインテグレーション}}",
+  "The routes were not changed": "ルートは変更されませんでした",
+  "This trigger path does not exist.": "このトリガーパスは存在しません。",
+  "Remove {name} from this path?": "{name} をこのパスから削除しますか？",
+  "Its signals to this path stop. The signals already recorded stay.": "このパスへのシグナルは停止します。記録済みのシグナルは残ります。",
+  "Integration removed": "インテグレーションを削除しました",
+  "Integrations routed to this path": "このパスにルーティングされたインテグレーション",
+  "No source routes signals to this path yet.": "このパスにシグナルを送るソースはまだありません。"
 }
