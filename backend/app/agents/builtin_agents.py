@@ -3054,6 +3054,18 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
     "whose payload names excluded_injectors re-runs without the injects of those injectors."
 )
+#: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
+#: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
+#: whose validation ref is the inject id (services/ctem_openaev_events.py).
+CTEM_ONE_OFF_ATOMIC_RULE = (
+    "A validation of exactly one inject with no recurrence, on an injector contract that reads "
+    "'Atomic testing: Yes' (get_openaev_injector_contract), runs as an atomic test, never as a new "
+    "scenario and simulation: create it with manage_openaev_atomic_testing (action create, the "
+    "contract, the approved targets and content), launch it (action launch), then record it on the "
+    "case with record_ctem_case_validation provider openaev, ref the atomic test's inject id, result "
+    "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
+    "injects, a recurrence or a contract without atomic testing keep the scenario path."
+)
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
@@ -3199,7 +3211,9 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. When the gate runs, launch it now on the "
-            "default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result arrives as ctem_case.validation_finished on "
+            "default scope (the case's assets on a bounded case) and write the gate on the case. "
+            + CTEM_ONE_OFF_ATOMIC_RULE
+            + " Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
             "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
@@ -3503,7 +3517,7 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "update_ctem_case, `Verdict PHASE: proven affected | proven not affected | unproven`, "
             "then its evidence in one line; the newest verdict of a phase is the one that holds. "
             "On ctem_case.validation_finished: an OpenAEV result the case waits on arrived "
-            "(the openaev block names the simulation or finding); read it in OpenAEV, write it "
+            "(the openaev block names the simulation, atomic test or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
             "false when what ran does not prove the exposure gone, as you read it) and "
             "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
@@ -3576,7 +3590,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
             "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
             "injectors, and says so on the case; "
-            "an inject refused for its platform is reported on the case, never retargeted. Write the "
+            "an inject refused for its platform is reported on the case, never retargeted. "
+            + CTEM_ONE_OFF_ATOMIC_RULE
+            + " Write the "
             "scope, the assets, the injects the copy runs and "
             "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
             "record_ctem_case_validation. Reject and close "
@@ -3629,6 +3645,8 @@ BUILTIN_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
 # drops every delivery: it never starts a run of its own.
 CTEM_OPENAEV_LOOP_EVENTS: tuple[str, ...] = (
     "simulation_finished",
+    # #4628: a one-off validation of one inject runs as an atomic test.
+    "atomic_test_finished",
     "finding_updated",
     "finding_deleted",
     "scenario_score_degraded",
@@ -3898,7 +3916,9 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. When the gate runs, "
-            "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result "
+            "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. "
+            + CTEM_ONE_OFF_ATOMIC_RULE
+            + " Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
             "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
