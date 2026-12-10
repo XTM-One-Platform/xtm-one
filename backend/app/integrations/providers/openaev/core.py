@@ -1013,7 +1013,7 @@ def register_core(
             return err
         resp = _require_response(resp)
         data = resp.json()
-        return _fmt_payload(data, base_url) if data else f"Payload '{payload_id}' not found."
+        return _fmt_payload(data, base_url, detailed=True) if data else f"Payload '{payload_id}' not found."
 
     # ── 17. Search payloads ───────────────────────────────────────────
 
