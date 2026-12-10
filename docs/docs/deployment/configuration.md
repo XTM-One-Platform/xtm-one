@@ -264,8 +264,6 @@ An agent's `Max iterations` (300 by default, from `Settings > General Assistant`
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `AGENT_LOOP_AUTO_EXTEND_ITERATIONS` | No | `true` | Lets a run still making progress at its `Max iterations` continue in stretches of the same size, up to 1000 rounds. `false` makes `Max iterations` a hard cap again, and a chat message's time limit follows it as before. |
-| `CHAT_TURN_HANDOFF_TOOL_CALLS` | No | `40` | A web chat turn of an agent that has its own work-item inbox moves the rest of its task to that inbox after this many tool calls: the turn ends with a "Moved to background" reply naming the work item, and the item's result is posted back into the conversation. `0` turns this bound off. An agent's `config.chat_handoff.tool_calls` overrides it. |
-| `CHAT_TURN_HANDOFF_MINUTES` | No | `15` | The same hand-off after this many minutes of the turn, whichever bound comes first. `0` turns this bound off. An agent's `config.chat_handoff.minutes` overrides it. An agent without a work-item inbox keeps the turn in the chat, resumed from its checkpoint after a server stop. |
 
 ## Agent waits
 
