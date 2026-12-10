@@ -6022,6 +6022,7 @@ async def run_agent_chat(
                 else format_mcp_unavailable_prompt(
                     mcp_manager.failed_servers,
                     server_durations=mcp_manager.failed_server_durations,
+                    disabled_servers=mcp_manager.disabled_servers,
                 )
             )
             if _mcp_note:

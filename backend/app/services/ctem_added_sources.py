@@ -195,6 +195,8 @@ async def add_sources(
         ).first()
         if inserted is not None:
             added.append(r)
+    if added:
+        _forget_maps()
     return added
 
 
@@ -212,7 +214,15 @@ async def set_paused(db: AsyncSession, organization_id: uuid.UUID, refs: Iterabl
         )
         .values(paused=paused)
     )
+    _forget_maps()
     return int(result.rowcount or 0)
+
+
+def _forget_maps() -> None:
+    """A source written: the recorders' cached exclusion maps of this pod are read again (#4686 slice 2b-ii)."""
+    from app.services.ctem_signal_sources import forget_exclusions
+
+    forget_exclusions()
 
 
 def _route_keys(provider: str) -> set[str]:
@@ -260,6 +270,7 @@ async def remove_sources(db: AsyncSession, organization_id: uuid.UUID, refs: Ite
             delete(CtemSignalRoute).where(CtemSignalRoute.organization_id == organization_id, clause)
         )
         routes += int(gone.rowcount or 0)
+    _forget_maps()
     return {"sources": removed, "routes": routes}
 
 

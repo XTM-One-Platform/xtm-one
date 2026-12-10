@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from app.api.v1 import public_catalog
 from app.core.config import settings
+from app.core.config import settings as _stdio_settings
 from app.core.utils import slugify
 from app.models.agent import Agent
 from app.models.agent_copy import REDACTED_MCP_SERVER_ID
@@ -470,6 +471,8 @@ async def test_a_private_mcp_server_copy_never_carries_the_publishers_credential
     """The installer's copy is theirs to read back (its export is raw), so a
     credential in the arguments or the URL is masked; the rest of the
     definition is copied as is."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(_stdio_settings, "disable_stdio_mcp_servers", False)
     token = "xoxb-" + "1" * 40
     server = MCPServer(
         id=uuid.uuid4(), name="Slack MCP", transport="stdio", command="npx",
