@@ -9,9 +9,12 @@ thread) and a post-stall lag report (from the heartbeat task).
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import threading
 import time
+
+import pytest
 
 from app.core import loop_watchdog
 from app.core.config import settings
@@ -164,6 +167,61 @@ async def test_start_loop_watchdog_registry_roundtrip(monkeypatch):
         assert start_loop_watchdog("registry-test") is watchdog
     finally:
         stop_loop_watchdog("registry-test")
+
+
+# ── garbage collection timer (#4152) ───────────────────────────────────────
+
+
+@pytest.fixture
+def _no_real_collection():
+    """No collection of the test process itself calls the timer while a test drives it."""
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def test_slow_collection_is_logged_with_its_generation(caplog, monkeypatch, _no_real_collection):
+    """A collection past the threshold is logged; the stall dump then names it, not the last allocation."""
+    clock = iter([100.0, 103.2])
+    monkeypatch.setattr(loop_watchdog, "_clock", lambda: next(clock))
+    monkeypatch.setattr(loop_watchdog, "_collection", {"started": None, "generation": None})
+    with caplog.at_level(logging.WARNING, logger=WATCHDOG_LOGGER):
+        loop_watchdog._time_collection("start", {"generation": 2})
+        loop_watchdog._time_collection("stop", {"generation": 2, "collected": 10, "uncollectable": 0})
+    slow = [r.getMessage() for r in caplog.records if "Garbage collection" in r.getMessage()]
+    assert slow == [
+        f"Garbage collection of generation 2 took 3.2s on thread '{threading.current_thread().name}' "
+        "(10 collected, 0 uncollectable)"
+    ]
+    assert loop_watchdog._collection["started"] is None
+
+
+def test_quick_collection_is_not_logged(caplog, monkeypatch, _no_real_collection):
+    clock = iter([100.0, 100.01])
+    monkeypatch.setattr(loop_watchdog, "_clock", lambda: next(clock))
+    monkeypatch.setattr(loop_watchdog, "_collection", {"started": None, "generation": None})
+    with caplog.at_level(logging.WARNING, logger=WATCHDOG_LOGGER):
+        loop_watchdog._time_collection("start", {"generation": 0})
+        loop_watchdog._time_collection("stop", {"generation": 0, "collected": 0, "uncollectable": 0})
+    assert not [r for r in caplog.records if "Garbage collection" in r.getMessage()]
+
+
+def test_stall_dump_says_whether_a_collection_is_running(monkeypatch):
+    monkeypatch.setattr(loop_watchdog, "_collection", {"started": None, "generation": None})
+    assert loop_watchdog._collection_note() == "No garbage collection running."
+    monkeypatch.setattr(loop_watchdog, "_collection", {"started": 50.0, "generation": 2})
+    monkeypatch.setattr(loop_watchdog, "_clock", lambda: 52.5)
+    assert loop_watchdog._collection_note() == "A garbage collection of generation 2 has been running for 2.5s."
+
+
+def test_collection_timer_is_installed_once():
+    loop_watchdog._register_collection_timer()
+    loop_watchdog._register_collection_timer()
+    assert gc.callbacks.count(loop_watchdog._time_collection) == 1
 
 
 # ── test-isolation guarantee ────────────────────────────────────────────────
