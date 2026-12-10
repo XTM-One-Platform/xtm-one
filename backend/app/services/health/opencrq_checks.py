@@ -52,7 +52,7 @@ from app.services.health.snapshots import tenant_evidence, tenant_subject
 
 MODULE = "opencrq"
 PLATFORM_IDENTIFIER = "opencrq"
-DOC_LINK = docs_url("administration/health", "opencrq-checks")
+DOC_LINK = docs_url("xtm-one/administer/platform-health")
 SOURCE = "OpenCRQ health snapshot"
 
 Read = Callable[[Any, dict[str, Any] | None, datetime], list[CheckResult]]

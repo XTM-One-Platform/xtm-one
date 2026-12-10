@@ -47,7 +47,7 @@ matter accept that:
 - **No `repository`**: the repository is not public, and the field exists so
   people can inspect the source.
 - **`websiteUrl`** and the icon point at the public docs
-  (`https://docs.xtmone.io/latest/`).
+  (`https://filigran.io/docs/xtm-one/`).
 
 `backend/tests/test_mcp_registry_entries.py` holds the entries to the vendored
 schema (`mcp-registry/schema/`, pinned by checksum), to the registry's semantic

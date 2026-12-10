@@ -159,7 +159,7 @@ async def test_drain_records_deletes_retries_and_dead_letters(monkeypatch: pytes
     monkeypatch.setattr(inbox, "record", record)
     # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
-    monkeypatch.setattr(inbox, "_delete", delete)
+    monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_dead_letter", dead_letter)
     monkeypatch.setattr(inbox, "_retry", retry)
 

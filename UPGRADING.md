@@ -13,6 +13,10 @@ releases that need special attention.
 - **To keep stdio servers**: set `DISABLE_STDIO_MCP_SERVERS=false` on the platform and the worker. It is read from the environment only, not from **Settings > Access and security**.
 - **Logs**: each refused start is logged at WARNING with the server's name and id.
 
+## CTEM added signal sources table
+
+**No action needed.** The migration `s4686addsrc1` adds one empty table, `ctem_added_sources`, and changes no existing table and no CTEM signal: every connected integration keeps feeding as before until a later release writes the integrations that feed a path or a destination today as added sources.
+
 ## CTEM signal routes table
 
 **No action needed.** The migration `r4686sigroute1` adds one empty table, `ctem_signal_routes`, and changes no existing table and no CTEM signal: sources keep feeding the trigger paths through `signal_sources.excluded`, `included` and `excluded_integrations` until a later release moves the routing onto explicit routes.

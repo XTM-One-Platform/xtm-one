@@ -132,7 +132,7 @@ CERTIFICATE_EXPIRY_WARNING = timedelta(days=21)
 #: The dependencies probed, in the order findings are recorded.
 PROBED_DEPENDENCIES = ("redis", "object_storage")
 #: Where a finding of these checks is explained.
-DOC_LINK = docs_url("administration/health", "platform-checks")
+DOC_LINK = docs_url("xtm-one/administer/platform-health")
 
 PlatformRead = Callable[[AsyncSession, datetime], Awaitable[list[CheckResult]]]
 

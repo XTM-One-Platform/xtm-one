@@ -1595,6 +1595,26 @@ async def current_version(
     ).scalar_one_or_none()
 
 
+async def current_version_key(
+    db: AsyncSession, organization_id: uuid.UUID | None = None
+) -> tuple[uuid.UUID, int] | None:
+    """``(organization_id, version)`` of :func:`current_version`, without its profile (#4671).
+
+    A key of what the profile names (the matcher stack's cache key) needs the number alone:
+    :func:`current_version` loads and decodes the whole profile JSONB on the event loop, 62 to
+    414 ms of every case view's stack step on ctem.one (10 Dec 2026).
+    """
+    found = (
+        await db.execute(
+            select(OrganizationContextVersion.organization_id, OrganizationContextVersion.version)
+            .where(_of_organization(organization_id))
+            .order_by(OrganizationContextVersion.version.desc())
+            .limit(1)
+        )
+    ).first()
+    return (found[0], int(found[1])) if found is not None else None
+
+
 async def asset_list_counts(db: AsyncSession, organization_id: uuid.UUID | None) -> dict[str, int] | None:
     """``{assets_exposure, asset_groups}`` counted on the asset records (#1543), ``None`` before their import.
 

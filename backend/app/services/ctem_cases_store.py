@@ -844,6 +844,8 @@ async def cancel_on_close(
     itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
     *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and
     evidence requests filed at or before it end; what came after is new work.
+    Every gate still waiting gets its closing answer, option ``closed_with_case``
+    (``ctem_gate_answer.pair_waits_on_close``, #4677), whoever closed it.
     Answers how many items were cancelled.
     """
     from app.services.ctem_case_delete import cancel_case_work
@@ -869,6 +871,10 @@ async def cancel_on_close(
     if actor_kind == "system":
         # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
         await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
+    from app.services.ctem_gate_answer import pair_waits_on_close
+
+    # A closed case waits on nobody (#4677): every gate still waiting is answered closed_with_case.
+    await pair_waits_on_close(db, case, now=now)
     return len(items)
 
 

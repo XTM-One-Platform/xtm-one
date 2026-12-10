@@ -420,7 +420,7 @@
             },
             {
               "label": "Read the docs",
-              "url": "https://docs.openaev.io/",
+              "url": "https://filigran.io/docs/openaev/",
               "icon": "book-open",
               "primary": false
             }
