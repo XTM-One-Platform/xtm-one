@@ -66,6 +66,14 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "rescope_ctem_cases",
 )
 _SOURCE = "builtin:ctem_cases"
+#: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
+#: each case commits on its own, so the ids not reached are answered ``pending`` instead of the
+#: whole answer being lost with the cut. A close costs about a second (its items, timers, plan).
+_BULK_TIME_BUDGET_SECONDS = 150.0
+#: The clock the budget reads (monotonic; a test replaces it).
+_bulk_clock = time.monotonic
+#: ``ctem_cases.check_transition``'s refusal of a move to the state the case is in (#4579).
+_ALREADY_IN_STATE = "the case is already {state}"
 #: The built-in agents that carry the tools (design section 8): the two loop
 #: orchestrators run a case from ``ctem_case.opened`` to its proof (#891).
 CTEM_CASE_AGENT_SLUGS: frozenset[str] = frozenset(
@@ -1892,19 +1900,33 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         ``resolution_kind`` (#4200) goes to each case's update: an unknown kind fails per case
         with update_ctem_case's reason, none keeps the kind a resolve derives.
+
+        Each case commits on its own, so the answer must come back before the tool limit cuts the
+        call (#4579): past :data:`_BULK_TIME_BUDGET_SECONDS` the cases not reached are answered in
+        ``pending``, never started. A case already in the requested state is ``unchanged``: its
+        update is refused before any write (no second close), and a retry after a cut reads clean.
         """
         ids = list(dict.fromkeys(case_ids or []))
         if not 1 <= len(ids) <= 200:
             return "case_ids must hold 1 to 200 case ids."
+        already = f"Refused: {_ALREADY_IN_STATE.format(state=change['state'])}." if change.get("state") else None
         updated: list[str] = []
         failed: list[dict[str, str]] = []
-        for one in ids:
+        unchanged: list[str] = []
+        pending: list[str] = []
+        started = _bulk_clock()
+        for index, one in enumerate(ids):
+            if _bulk_clock() - started >= _BULK_TIME_BUDGET_SECONDS:
+                pending = ids[index:]
+                break
             answer = await _update(case_id=one, **change)
             if answer.startswith("{"):
                 updated.append(one)
+            elif already and answer.startswith(already):
+                unchanged.append(one)
             else:
                 failed.append({"id": one, "reason": answer})
-        return _dump({"updated": updated, "failed": failed})
+        return _dump({"updated": updated, "failed": failed, "unchanged": unchanged, "pending": pending})
 
     async def _merge(target_id: str = "", case_ids: list[str] | None = None, reason: str = "") -> str:
         """Fold duplicate cases into *target_id* on the rules of POST /ctem-cases/merge (#2037).
@@ -3084,8 +3106,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="bulk_update_ctem_cases",
             description=(
-                "Apply one change (state with reason, owner, due date, note) to 1-200 CTEM cases; each is "
-                "checked as update_ctem_case. Answers updated ids and failed {id, reason}."
+                "Apply one change (state with reason, owner, due date, note) to 1-200 CTEM cases as "
+                "update_ctem_case. Answers updated, failed {id, reason}, unchanged (already in that state), "
+                "pending (not reached in its 150 s budget: resend); close <=100 per call."
             ),
             input_schema={
                 "type": "object",
