@@ -1384,6 +1384,81 @@ def records_no_exposure(facts: SignalFacts) -> bool:
     return not _cve_ids(facts)
 
 
+#: #4557: the OpenAEV finding types that describe a weakness (``ContractOutputType``): the only ones
+#: that may open a case on their own. Every other type (``text``, ``number``, ``port``, ``ipv4``, an
+#: action output...) is an observation the injector records as a note: context, never a trigger.
+WEAKNESS_FINDING_TYPES: frozenset[str] = frozenset(
+    {
+        "cve",
+        "vulnerability",
+        "weakness",
+        "credentials",
+        "account_with_password_not_required",
+        "asreproastable_account",
+        "kerberoastable_account",
+    }
+)
+#: #4557: the reason code of each finding class that never opens a case on its own.
+FINDING_CLASS_CODES: dict[str, str] = {
+    "unread": "finding_unread",
+    "orphan": "finding_orphan",
+    "unlinked": "finding_unlinked",
+    "passive": "finding_passive",
+    "note": "finding_note",
+}
+#: #4557: the reason line of each of them (for agents; the UI draws the code).
+FINDING_CLASS_REASONS: dict[str, str] = {
+    "unread": "OpenAEV finding not read yet: held until it is read and decided on its type",
+    "orphan": "OpenAEV finding linked to nothing (no asset, no host, no inject): context only",
+    "unlinked": "OpenAEV finding on no asset: a host to review, never a case until an exact host match",
+    "passive": "passive OpenAEV observation: context only, never a case on its own",
+    "note": "OpenAEV {type} note: context only, never a case on its own",
+}
+#: #4557: the severity a weakness finding's own severity allows when its primary asset link is inferred.
+FINDING_SEVERITY_CAP: dict[str, str] = {"critical": "P1", "high": "P2", "medium": "P3", "low": "P3"}
+#: #4557: the name of that cap on the decision record.
+INFERRED_LINK_CAP = "finding_severity_inferred_link"
+
+
+def is_openaev_finding(facts: SignalFacts) -> bool:
+    """#4557: whether the signal was recorded from an OpenAEV ``finding_created`` (pure)."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return facts.source_provider == "openaev" and str(evidence.get("resource_type") or "").strip().lower() == "finding"
+
+
+def finding_class(facts: SignalFacts, *, host_matched: bool = False) -> str:
+    """#4557: the class of an OpenAEV finding signal, ``""`` for any other signal (pure).
+
+    ``unread`` (no ``finding_type``: the read failed, nothing is known of it), ``orphan`` (linked to no
+    asset, host or inject), ``unlinked`` (a live inject, no asset: a host to review unless
+    *host_matched*, its host matched exactly in the inventory), ``passive`` (``finding_observation``
+    ``PASSIVE``: third-party lookups only), ``note`` (a type that is no weakness:
+    :data:`WEAKNESS_FINDING_TYPES`), else ``weakness``. The first five never open a case on their own;
+    an older OpenAEV answering no observation reads as active.
+    """
+    if not is_openaev_finding(facts):
+        return ""
+    evidence = facts.evidence
+    kind = str(evidence.get("finding_type") or "").strip().lower()
+    if not kind:
+        return "unread"
+    if evidence.get("finding_orphan") is True:
+        return "orphan"
+    if evidence.get("finding_unlinked") is True and not host_matched:
+        return "unlinked"
+    if str(evidence.get("finding_observation") or "").strip().upper() == "PASSIVE":
+        return "passive"
+    if kind not in WEAKNESS_FINDING_TYPES:
+        return "note"
+    return "weakness"
+
+
+def finding_severity(facts: SignalFacts) -> str:
+    """#4557: an OpenAEV finding's own severity on the scope scale, ``""`` when it states none (pure)."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return SEVERITY_WORDS.get(str(evidence.get("finding_severity") or "").strip().lower(), "")
+
+
 def decide(
     profile: OrganizationProfile,
     facts: SignalFacts,
@@ -1652,6 +1727,42 @@ def decide(
             params={"owner": str(accepted["owner"]), "until": str(accepted["expires_on"])},
         )
 
+    # #4557: an OpenAEV finding opens a case only when it is a weakness, read, active and linked to
+    # something; a note, a passive observation, an orphan or an unread finding is context only.
+    # An unlinked finding is reconciled only by an exact match of its host in the inventory.
+    found_class = finding_class(facts, host_matched=bool(resolution.assets))
+    if found_class:
+        record["finding_class"] = found_class
+    if found_class in FINDING_CLASS_CODES:
+        kind = str(facts.evidence.get("finding_type") or "").strip().lower()
+        checks.append({"rule": "finding_class", "value": found_class, "threshold": "weakness", "passed": False})
+        return done(
+            "watchlist",
+            FINDING_CLASS_REASONS[found_class].format(type=kind or "finding"),
+            code=FINDING_CLASS_CODES[found_class],
+            params={"type": kind} if kind else {},
+        )
+    own_severity = finding_severity(facts) if found_class == "weakness" else ""
+    floor = policy.vulnerability_severity_min
+    if own_severity and floor:
+        passed = _rank(own_severity) >= _rank(floor)
+        checks.append(
+            {
+                "rule": "vulnerability_severity_min",
+                "value": own_severity,
+                "threshold": floor,
+                "passed": passed,
+                "source": "finding",
+            }
+        )
+        if not passed:
+            return done(
+                "watchlist",
+                f"severity {own_severity} below the policy floor {floor}",
+                code="below_severity_floor",
+                params={"severity": own_severity, "minimum": floor},
+            )
+
     # CVE-bearing signals: the score thresholds of the policy, read from the evidence first, then
     # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966); a score read nowhere
     # follows ``missing_score``.
@@ -1786,6 +1897,14 @@ def decide(
         record["severity_uncapped"] = severity
         record["severity_capped_by"] = NO_EXPOSURE_CAP
         severity = NO_EXPOSURE_SEVERITY
+    if found_class == "weakness" and record["scope"].get("primary_asset_basis") == "inferred":
+        # #4557: an inferred primary asset link never lifts a finding above its own severity (none
+        # stated: P3); the record names the cap and the severity it would have had.
+        cap = FINDING_SEVERITY_CAP.get(own_severity, NO_EXPOSURE_SEVERITY)
+        if severity < cap:
+            record.setdefault("severity_uncapped", severity)
+            record["severity_capped_by"] = INFERRED_LINK_CAP
+            severity = cap
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(
