@@ -5566,12 +5566,10 @@ async def get_platform_chat_turn(turn_id: str, user: User = Depends(get_current_
     process stopped before it answered is a retryable 503
     ``platform_restarting``. A turn is readable for an hour after its start.
     """
+    from app.api.v1.helpers import parse_path_id
     from app.services import chat_detached_turns
 
-    try:
-        turn_key = str(uuid.UUID(turn_id))
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Turn not found") from None
+    turn_key = str(parse_path_id(turn_id, not_found_detail="Turn not found"))
     turn = await chat_detached_turns.read(turn_key)
     if turn is None or turn.user_id != str(user.id):
         raise HTTPException(status_code=404, detail="Turn not found")
