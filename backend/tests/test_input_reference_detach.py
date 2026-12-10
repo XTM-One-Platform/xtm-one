@@ -74,7 +74,20 @@ def _quiet_langfuse(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _request_chars(request: list[Any]) -> int:
-    return sum(len(getattr(m, "content", "") or "") for m in request)
+    """Characters of a request: every message's content and its tool calls' arguments."""
+    total = 0
+    for m in request:
+        total += len(getattr(m, "content", "") or "")
+        for tc in getattr(m, "tool_calls", None) or ():
+            total += len(json.dumps(tc.arguments, default=str))
+    return total
+
+
+def _history_arguments(request: list[Any]) -> dict[str, Any]:
+    """The arguments of the one tool call the assistant message of *request* carries."""
+    calls = [tc for m in request if getattr(m, "role", None) == "assistant" for tc in (m.tool_calls or ())]
+    assert len(calls) == 1
+    return calls[0].arguments
 
 
 # ── detach_input_document ─────────────────────────────────────────────────────
@@ -207,6 +220,69 @@ async def test_a_3m_bundle_stays_out_of_the_first_request(_quiet_langfuse: None,
     assert json.loads(calls[0]["input_bundle"]) == bundle
     assert calls[0]["patch"] == patch
     assert json.loads(ctx.sandbox_inputs[INPUT_MOUNT_NAME]) == bundle
+    # The request after the call never replays the resolved document (#4565):
+    # the history keeps the model's literal arguments.
+    assert len(llm.requests) == 2
+    assert _request_chars(llm.requests[1]) < 100_000
+    assert _history_arguments(llm.requests[1])["input_bundle"] == placeholder
+
+
+@pytest.mark.asyncio
+async def test_a_collected_reference_stays_literal_in_the_history(_quiet_langfuse: None) -> None:
+    """A ``$collected`` whole-object reference is resolved for the tool alone (#4565)."""
+    bundle = _large_bundle(3_100_000)
+    tools, _ = build_stix_bundle_validator_tool()
+    calls: list[dict[str, Any]] = []
+
+    async def _spy(**kwargs: Any) -> str:
+        calls.append(kwargs)
+        return json.dumps({"valid": True})
+
+    callable_exec = CallableToolExecutor()
+    callable_exec.register("stix_bundle_validator", _spy)
+    composite = CompositeToolExecutor()
+    composite.add_tools(tools, callable_exec)
+    patch = [{"op": "add", "path": "/objects/0/labels/-", "value": "phishing"}]
+    call = ChatResponse(
+        content="",
+        model="stub",
+        stop_reason="tool_calls",
+        tool_calls=[
+            ToolCall(
+                id="c1",
+                name="stix_bundle_validator",
+                arguments={"input_bundle": "$collected.bundle", "patch": patch},
+            )
+        ],
+    )
+    llm = _RecordingLLM([call, ChatResponse(content="done", model="stub")])
+    await al.run_agent_loop(
+        llm=llm,
+        messages=[ChatMessage(role="user", content="Label the collected bundle.")],
+        tools=composite.all_tools,
+        executor=composite,
+        max_iterations=4,
+        progressive_tools=False,
+        session_vars={"$collected": {"bundle": bundle}},
+        file_context=FileContext(),
+    )
+    assert len(calls) == 1
+    assert json.loads(calls[0]["input_bundle"]) == bundle
+    assert len(llm.requests) == 2
+    assert _request_chars(llm.requests[1]) < 100_000
+    assert _history_arguments(llm.requests[1])["input_bundle"] == "$collected.bundle"
+
+
+def test_the_dispatch_copy_owns_its_arguments() -> None:
+    """A key rewritten or added on the dispatched call never reaches the model's call (#4565)."""
+    model_call = ToolCall(id="c1", name="t", arguments={"doc": "$input"})
+    dispatched = al._dispatch_copy(model_call)
+    dispatched.arguments["doc"] = "{...}"
+    dispatched.arguments["items"] = "[...]"
+    assert model_call.arguments == {"doc": "$input"}
+    shown = al._arguments_for_trace(dispatched.arguments, model_call.arguments, {"doc", "items"})
+    assert shown == {"doc": "$input"}
+    assert al._arguments_for_trace(dispatched.arguments, model_call.arguments, None) is dispatched.arguments
 
 
 @pytest.mark.asyncio
