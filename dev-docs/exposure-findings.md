@@ -60,3 +60,26 @@ filter. `GET /intake` lists each finding-source integration with its switch;
 `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The filter
 (`FindingFilter`, `filter_clauses`) is the one the distributors' preview and
 push use.
+
+## OpenCRQ distributor (S2)
+
+`exposure_distribution_opencrq` rides the OpenCRQ `assets` outbound sync:
+`filters.findings` on (off by default) pushes the findings on the assets
+that run pushes, as OpenCRQ evidence (`upsertPushedEvidence`, opencrq
+evidence route), assets first, batches of 200, run as the sync's owner (its
+OpenCRQ token writes). Selection: open findings on a stable asset key with a
+CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
+otherwise (never `secret`), plus `finding_providers`, `finding_severities`,
+`finding_kev`, `finding_min_cvss`, `finding_min_epss`. A finding resolves to
+the one pushed asset whose identity value equals its `asset_key` or one of
+its `identity_keys`; none or two is skipped and counted. OpenCRQ keys the
+evidence on `(source, externalId)` = (provider, XTM One finding id) and
+merges it with its own connectors' report of the same asset and CVE.
+
+The pushed keys live in the sync's `outbound_ids` as `ev:<source>:<id>`.
+A finding fixed, purged or out of the filters is withdrawn
+(`withdrawPushedEvidence`, XTM One's report only) after a whole read and a
+clean push only; switching `findings` off withdraws them all. The preview
+(`apply=false`) runs the same plan and answers `evidence` in the plan
+summary. An OpenCRQ without the route answers "OpenCRQ too old for
+findings" and the assets still sync.
