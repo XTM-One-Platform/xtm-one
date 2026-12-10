@@ -5,7 +5,7 @@
  * unit-tested: which routes adding a source writes, which paths the dialog ticks, how the catalog is searched, the
  * state a row reads and the words a path count reads (a plain count, never N/N).
  */
-import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSourceRef } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath, CtemSourceRef } from "@/hooks/api/useCtemSignalsApi";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 
 /** The name a provider reads by: its product name, its integration name, else its key. */
@@ -125,20 +125,71 @@ export function sourcesOfPath<T extends Pick<CtemAddedSource, "paths">>(sources:
   return sources.filter((s) => s.paths.includes(pathId));
 }
 
+/** One row of what feeds a path: an added source, or an integration the path's status reads as feeding it. */
+export type PathFeed = CtemAddedSource & {
+  /** XTM One's own pass (a source with no integration): built in, never counted as an integration nor removed. */
+  builtIn: boolean;
+};
+
 /**
- * The added sources the path page's picker offers for *pathId*: not routed there yet, and of a provider the catalog
- * says can feed it; the ones whose provider feeds it by default first, then by name.
+ * What really feeds *path*, from the data its status reads (B2 of UX round 1 on #4753): every integration a bound,
+ * not excluded source of `path.sources` uses, merged with the added sources routed to the path (their row wins, it
+ * carries the findings and the state). A source with no integration is the built-in pass. The count, the list and the
+ * status of a path read this one model, so they never disagree on one row.
  */
-export function pickableForPath<T extends Pick<CtemAddedSource, "provider" | "paths" | "name">>(
+export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added: readonly CtemAddedSource[]): PathFeed[] {
+  const out = new Map<string, PathFeed>();
+  for (const row of sourcesOfPath(added, path.id)) out.set(addedSourceKey(row), { ...row, builtIn: !row.integration_id });
+  for (const src of path.sources ?? []) {
+    if (!src.bound || src.excluded) continue;
+    const integrations = (src.integrations ?? []).filter((i) => i.used);
+    const refs = integrations.length > 0 ? integrations.map((i) => ({ id: i.id, name: i.name, status: i.status, last: i.last_delivery_at })) : [{ id: "", name: "", status: "", last: null }];
+    for (const ref of refs) {
+      const key = addedSourceKey({ provider: src.provider, integration_id: ref.id });
+      if (out.has(key)) continue;
+      out.set(key, {
+        provider: src.provider,
+        integration_id: ref.id,
+        name: ref.name || src.provider,
+        status: ref.status,
+        paused: false,
+        state: ref.status === "error" ? "error" : ref.status && ref.status !== "connected" && ref.status !== "active" ? "not_connected" : "reading",
+        kinds: [],
+        // The path's own count of the source, when the source reads one integration (else not split per integration).
+        findings_30d: refs.length === 1 ? (src.count_30d ?? 0) : 0,
+        last_seen_at: (refs.length === 1 ? src.last_signal_at : null) ?? ref.last ?? null,
+        origin: "path",
+        created_by: null,
+        created_at: null,
+        paths: [path.id],
+        builtIn: !ref.id,
+      });
+    }
+  }
+  return [...out.values()];
+}
+
+/** The integrations of a path's feeds: the built-in pass is not one. */
+export function integrationFeeds<T extends { builtIn: boolean }>(feeds: readonly T[]): T[] {
+  return feeds.filter((f) => !f.builtIn);
+}
+
+/**
+ * The added sources the path page's picker offers for *pathId*: not feeding it yet (*fed*: the keys of its feeds, or
+ * the source's own routes when absent), and of a provider the catalog says can feed it; the ones whose provider feeds
+ * it by default first, then by name.
+ */
+export function pickableForPath<T extends Pick<CtemAddedSource, "provider" | "integration_id" | "paths" | "name">>(
   sources: readonly T[],
   catalog: readonly CtemCatalogProvider[],
   pathId: string,
+  fed?: ReadonlySet<string>,
 ): { source: T; suggested: boolean }[] {
   const byProvider = new Map(catalog.map((p) => [p.provider, p]));
   const out: { source: T; suggested: boolean }[] = [];
   for (const source of sources) {
     const provider = byProvider.get(source.provider);
-    if (!provider || !provider.paths.includes(pathId) || source.paths.includes(pathId)) continue;
+    if (!provider || !provider.paths.includes(pathId) || source.paths.includes(pathId) || fed?.has(addedSourceKey(source))) continue;
     out.push({ source, suggested: suggestedPaths(provider).includes(pathId) });
   }
   return out.sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.source.name.localeCompare(b.source.name));
