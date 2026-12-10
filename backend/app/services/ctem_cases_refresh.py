@@ -229,6 +229,22 @@ async def recompute_lock(organization_id: uuid.UUID | str, vertical: str) -> Asy
             logger.debug("CTEM cases refresh: recompute lock not released, Redis unavailable")
 
 
+async def recompute_running() -> bool:
+    """Whether a source recompute of the cases holds its lock now, in any organization or vertical (#4592).
+
+    Read by a case write that waited on a row lock: the Busy answer then names the recompute.
+    Without Redis the holder is unknown: False, and the answer stays generic.
+    """
+    try:
+        client = await _redis()
+        pattern = _RECOMPUTE_LOCK.format(organization_id="*", vertical="*")
+        async for _key in client.scan_iter(match=pattern, count=100):
+            return True
+    except Exception:
+        logger.debug("CTEM cases refresh: recompute lock unreadable, Redis unavailable")
+    return False
+
+
 def busy_answer(vertical: str) -> dict[str, Any]:
     """The answer of a recompute that found another one running: nothing written."""
     return {"vertical": vertical, "applied": False, "busy": True, "missing": [], "reasons": {}}
