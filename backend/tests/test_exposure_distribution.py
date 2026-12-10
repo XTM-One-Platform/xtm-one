@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The shared distribution layer (#4645, S5 of #4639): run stats, health record, purge by source."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+from app.services import exposure_distribution as dist
+from app.services.organization_context_opencti_outbound import NOT_SUPPORTED as OPENCTI_NOT_SUPPORTED
+from app.services.organization_context_outbound import OutboundPlan
+
+
+def _stats(sync: Any, plan: Any) -> dist.RunStats:
+    stats = dist.run_stats(sync, plan)
+    assert stats is not None
+    return stats
+
+
+NOW = datetime(2026, 12, 10, 18, 0, tzinfo=UTC)
+
+
+def _sync(source: str = "opencti", filters: dict[str, Any] | None = None, **kw: Any) -> Any:
+    return SimpleNamespace(
+        id="s1",
+        source=source,
+        section="assets",
+        direction="outbound",
+        filters=filters or {},
+        enabled=True,
+        paused_reason="",
+        last_result=None,
+        last_run_at=None,
+        frequency="daily",
+        **kw,
+    )
+
+
+def test_a_sync_is_a_destination_only_when_its_distributor_is_switched_on() -> None:
+    assert dist.is_destination(_sync("opencti", {"push_findings": True}))
+    assert not dist.is_destination(_sync("opencti", {}))
+    assert dist.is_destination(_sync("opencrq", {"findings": "true"}))
+    assert not dist.is_destination(_sync("openaev", {"findings": True}))  # no distributor wired yet
+    inbound = _sync("opencti", {"push_findings": True})
+    inbound.direction = "inbound"
+    assert not dist.is_destination(inbound)
+
+
+def test_opencti_run_counts_pushed_and_withdrawn() -> None:
+    plan = OutboundPlan(platform="opencti")
+    plan.findings = [("k1", "s", {}), ("k2", "s", {})]
+    plan.findings_delete = [("k3", "id3")]
+    stats = _stats(_sync("opencti", {"push_findings": True}), plan)
+    assert (stats.pushed, stats.withdrawn, stats.rejected, stats.outcome) == (2, 1, 0, "ok")
+
+
+def test_a_failed_run_rejects_what_it_planned() -> None:
+    plan = OutboundPlan(platform="opencti", error="OpenCTI: boom")
+    plan.findings = [("k1", "s", {})]
+    stats = _stats(_sync("opencti", {"push_findings": True}), plan)
+    assert (stats.pushed, stats.rejected, stats.outcome) == (0, 1, "error")
+
+
+def test_a_module_without_the_push_is_not_supported_never_an_error() -> None:
+    plan = OutboundPlan(platform="opencti", error=f"OpenCTI: {OPENCTI_NOT_SUPPORTED}")
+    stats = _stats(_sync("opencti", {"push_findings": True}), plan)
+    assert stats.outcome == "not_supported"
+    block = dist.distribution_block(stats, None, NOW)
+    assert block["state"] == "not_supported" and block["error"] == ""
+    sync = _sync("opencti", {"push_findings": True})
+    sync.last_result = {"distribution": block}
+    sync.last_run_at = NOW
+    assert dist.destination_view(sync)["status_text"] == dist.NOT_SUPPORTED
+
+
+def test_an_opencrq_without_evidence_is_not_supported_and_counts_its_evidence_otherwise() -> None:
+    from app.services.exposure_distribution_opencrq import NEEDS_OPENCRQ_EVIDENCE
+
+    old = OutboundPlan(evidence={"push": 0, "withdraw": 0, "error": NEEDS_OPENCRQ_EVIDENCE})
+    assert _stats(_sync("opencrq", {"findings": True}), old).outcome == "not_supported"
+    good = OutboundPlan(evidence={"push": 5, "withdraw": 2, "error": ""})
+    stats = _stats(_sync("opencrq", {"findings": True}), good)
+    assert (stats.pushed, stats.withdrawn, stats.outcome) == (5, 2, "ok")
+
+
+def test_the_last_good_push_survives_a_failed_run() -> None:
+    ok = dist.distribution_block(dist.RunStats("opencti", pushed=3), None, NOW)
+    assert ok["last_success_at"] == NOW.isoformat()
+    later = datetime(2026, 12, 11, tzinfo=UTC)
+    failed = dist.distribution_block(dist.RunStats("opencti", error="x"), ok, later)
+    assert failed["last_success_at"] == NOW.isoformat() and failed["state"] == "error"
+
+
+def test_purge_by_source_keeps_the_other_sources_and_restores() -> None:
+    filters = dist.with_purged({"push_findings": True}, "Tenable")
+    assert filters["finding_excluded_providers"] == ["tenable"]
+    assert not dist.keep_finding({"source_provider": "tenable"}, filters)
+    assert dist.keep_finding({"source_provider": "defender"}, filters)
+    restored = dist.with_restored(filters, "tenable")
+    assert "finding_excluded_providers" not in restored and restored["push_findings"] is True
+
+
+def test_observe_writes_the_series_per_destination() -> None:
+    before = dist.FINDINGS_PUSHED.labels(destination="opencti")._value.get()
+    dist.observe(dist.RunStats("opencti", pushed=4, withdrawn=1), 1.5)
+    assert dist.FINDINGS_PUSHED.labels(destination="opencti")._value.get() == before + 4

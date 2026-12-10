@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -157,3 +157,97 @@ async def set_exposure_intake(
     )
     await db.commit()
     return out
+
+
+# ── destinations (#4645, distribution S5) ─────────────────────────────────
+
+
+@router.get("/destinations")
+async def list_exposure_destinations(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Each outbound sync that pushes findings: its state (ok, error, never run, or not supported by its module),
+    the counts of its last run, its last good push and the sources purged from it."""
+    _require_xtm_one()
+    from app.models.organization_context import OrganizationContextSync
+    from app.services import exposure_distribution as distribution
+
+    rows = (
+        (await db.execute(select(OrganizationContextSync).where(OrganizationContextSync.direction == "outbound")))
+        .scalars()
+        .all()
+    )
+    return {
+        "destinations": [distribution.destination_view(r) for r in rows if distribution.is_destination(r)],
+        "not_supported_text": distribution.NOT_SUPPORTED,
+    }
+
+
+class PurgeSource(BaseModel):
+    provider: str = Field(min_length=1, max_length=40)
+
+
+async def _destination_or_404(db: AsyncSession, sync_id: uuid.UUID) -> Any:
+    from app.models.organization_context import OrganizationContextSync
+    from app.services import exposure_distribution as distribution
+
+    row = await db.get(OrganizationContextSync, sync_id)
+    if row is None or not distribution.is_destination(row):
+        raise HTTPException(status_code=404, detail="Destination not found")
+    return row
+
+
+@router.post("/destinations/{sync_id}/purge")
+async def purge_exposure_source(
+    sync_id: uuid.UUID,
+    body: PurgeSource,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Withdraw from one destination everything one source pushed: the source leaves the destination's filters,
+    so its next run withdraws what it pushed for that source. The purge stays until the source is restored."""
+    _require_xtm_one()
+    from app.services import exposure_distribution as distribution
+    from app.services.audit import log_audit
+
+    row = await _destination_or_404(db, sync_id)
+    row.filters = distribution.with_purged(row.filters, body.provider)
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="organization_context_sync",
+        entity_id=row.id,
+        entity_name=f"{row.section} to {row.source}",
+        summary=f"Purged the findings of {body.provider.strip().lower()} from {row.source}"[:500],
+    )
+    await db.commit()
+    return distribution.destination_view(row)
+
+
+@router.post("/destinations/{sync_id}/restore")
+async def restore_exposure_source(
+    sync_id: uuid.UUID,
+    body: PurgeSource,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Let a purged source's findings reach the destination again from its next run."""
+    _require_xtm_one()
+    from app.services import exposure_distribution as distribution
+    from app.services.audit import log_audit
+
+    row = await _destination_or_404(db, sync_id)
+    row.filters = distribution.with_restored(row.filters, body.provider)
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="organization_context_sync",
+        entity_id=row.id,
+        entity_name=f"{row.section} to {row.source}",
+        summary=f"Restored the findings of {body.provider.strip().lower()} to {row.source}"[:500],
+    )
+    await db.commit()
+    return distribution.destination_view(row)

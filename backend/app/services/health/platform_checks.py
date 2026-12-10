@@ -337,6 +337,70 @@ async def mcp_server_broken(db: AsyncSession, now: datetime) -> list[CheckResult
     return results + await close_out(db, "xtm_one.mcp_server_broken", results)
 
 
+#: How long a distribution destination may go without a good push, by its sync's frequency, before it lags.
+DISTRIBUTION_LAG = {"hourly": timedelta(hours=3), "daily": timedelta(days=2), "weekly": timedelta(days=8)}
+
+
+async def distribution_destination(db: AsyncSession, now: datetime) -> list[CheckResult]:
+    """An exposure findings destination (#4645) failed its last push, had findings rejected or lags.
+
+    One result per outbound sync that carries findings (:func:`exposure_distribution.is_destination`). A
+    module that lacks the push is never failing: the admin view says "Module does not support this push yet".
+    """
+    from app.models.organization_context import OrganizationContextSync
+    from app.services import exposure_distribution as distribution
+
+    syncs = (
+        (
+            await db.execute(
+                select(OrganizationContextSync).where(
+                    OrganizationContextSync.direction == "outbound",
+                    OrganizationContextSync.enabled.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    results: list[CheckResult] = []
+    for sync in syncs:
+        if not distribution.is_destination(sync):
+            continue
+        view = distribution.destination_view(sync)
+        last_success = view["last_success_at"]
+        since = datetime.fromisoformat(last_success) if last_success else None
+        limit = DISTRIBUTION_LAG.get(str(sync.frequency), DISTRIBUTION_LAG["daily"])
+        lagging = view["state"] != "never_run" and (since is None or now - since > limit)
+        failing = view["state"] != "not_supported" and (
+            view["state"] == "error" or view["rejected"] > 0 or bool(view["paused_reason"]) or lagging
+        )
+        results.append(
+            _result(
+                "xtm_one.distribution_destination",
+                "warning",
+                "availability",
+                failing,
+                subject={"sync_id": view["sync_id"]},
+                evidence={
+                    "values": {
+                        "destination": view["destination"],
+                        "state": view["state"],
+                        "pushed": view["pushed"],
+                        "withdrawn": view["withdrawn"],
+                        "rejected": view["rejected"],
+                        "last_success_at": last_success or "",
+                        "last_error": (view["error"] or view["paused_reason"])[:300],
+                    }
+                },
+                recommendation=(
+                    "Open the destination in the CTEM signals configuration, read its last error, fix the module "
+                    "connection or the run-as user's rights, then run the sync again."
+                ),
+            )
+        )
+    return results + await close_out(db, "xtm_one.distribution_destination", results)
+
+
 async def kb_indexing_stalled(db: AsyncSession, now: datetime) -> list[CheckResult]:
     """A knowledge base has documents in ``processing`` untouched for over :data:`KB_STALLED_AFTER`."""
     from app.models.knowledge_base import KnowledgeDocument
@@ -823,6 +887,7 @@ for _check_id, _run in (
     ("xtm_one.worker_absent", worker_absent),
     ("xtm_one.provider_error_rate", provider_error_rate),
     ("xtm_one.maintenance_stalled", maintenance_stalled),
+    ("xtm_one.distribution_destination", distribution_destination),
 ):
     register_check(
         Check(check_id=_check_id, module=MODULE, interval=PLATFORM_CHECK_INTERVAL, run=_platform_check(_run))
