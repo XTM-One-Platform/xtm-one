@@ -367,6 +367,78 @@ describe("an edge ending on a zone's border", () => {
   });
 });
 
+// ── Zone to zone: a row of stages chained border to border ────────────────────
+
+const STAGES: DeckArchitectureBlock = {
+  type: "architecture",
+  nodes: [1, 2, 3, 4, 5].map((i) => ({ id: `n${i}`, label: `Step ${i}`, row: 1, col: i })),
+  zones: [1, 2, 3, 4, 5].map((i) => ({ id: `s${i}`, label: `Stage ${i}`, row: 1, col: i })),
+  edges: [1, 2, 3, 4].map((i) => edge(`zone:s${i}`, `zone:s${i + 1}`, { source_side: "right", target_side: "left" })),
+};
+
+describe("an edge between two zones", () => {
+  const layout = layoutArchitecture(STAGES);
+
+  test("draws four short horizontal arrows in the gutters, all at one height", () => {
+    expect(layout.edges).toHaveLength(4);
+    const heights = new Set<number>();
+    layout.edges.forEach((drawn, i) => {
+      const source = layout.zones[i];
+      const target = layout.zones[i + 1];
+      expect(drawn.points, drawn.key).toHaveLength(2);
+      const [start, end] = drawn.points;
+      expect(start.y).toBe(end.y);
+      expect(onSide(start, source, "right"), drawn.key).toBe(true);
+      expect(onSide(end, target, "left"), drawn.key).toBe(true);
+      // At the centre of the span the two zones share.
+      const lo = Math.max(source.y, target.y);
+      const hi = Math.min(source.y + source.h, target.y + target.h);
+      expect(Math.abs(start.y - (lo + hi) / 2)).toBeLessThan(0.5);
+      heights.add(round(start.y));
+    });
+    expect(heights.size).toBe(1);
+  });
+
+  test("crosses no node and no zone body", () => {
+    for (const drawn of layout.edges) {
+      const [a, b] = drawn.points;
+      for (const node of layout.nodes) expect(segmentIntersectsRect(a, b, node), drawn.key).toBe(false);
+      for (const zone of layout.zones) expect(segmentIntersectsRect(a, b, deflate(zone, 2)), drawn.key).toBe(false);
+    }
+  });
+
+  test("meets the facing borders when no side is pinned", () => {
+    const free = layoutArchitecture({ ...STAGES, edges: [edge("zone:s1", "zone:s2", { label: "Next" })] });
+    const [drawn] = free.edges;
+    expect(onSide(drawn.points[0], free.zones[0], "right")).toBe(true);
+    expect(onSide(drawn.points[drawn.points.length - 1], free.zones[1], "left")).toBe(true);
+    expect(drawn.label).not.toBeNull();
+  });
+
+  test("parts the two lanes of an exchange, level at both borders", () => {
+    const laned = layoutArchitecture({
+      ...STAGES,
+      edges: [edge("zone:s1", "zone:s2", { lane: 1 }), edge("zone:s2", "zone:s1", { lane: 2 })],
+    });
+    const [forth, back] = laned.edges;
+    for (const drawn of [forth, back]) expect(drawn.points[0].y).toBe(drawn.points[drawn.points.length - 1].y);
+    expect(Math.abs(back.points[0].y - forth.points[0].y - ARCH.LANE)).toBeLessThan(0.5);
+  });
+
+  test("is drawn the same in both schemes, every arrow with its head", () => {
+    const renders = ["dark", "light"].map((scheme) => {
+      const { container, unmount } = renderBlock(STAGES, scheme);
+      const drawn = drawnEdges(container);
+      unmount();
+      return drawn;
+    });
+    expect(renders[1]).toEqual(renders[0]);
+    expect(renders[0]).toHaveLength(4);
+    expect(renders[0].every((e) => e.marker)).toBe(true);
+    expect(renders[0]).toMatchSnapshot();
+  });
+});
+
 // ── The fixture the backend draws in Chromium ─────────────────────────────────
 
 /**

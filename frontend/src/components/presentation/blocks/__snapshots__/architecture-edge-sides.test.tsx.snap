@@ -1,5 +1,34 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`an edge between two zones > is drawn the same in both schemes, every arrow with its head 1`] = `
+[
+  {
+    "d": "M 330.0 116.0 L 382.0 116.0",
+    "label": null,
+    "marker": true,
+    "text": null,
+  },
+  {
+    "d": "M 706.0 116.0 L 758.0 116.0",
+    "label": null,
+    "marker": true,
+    "text": null,
+  },
+  {
+    "d": "M 1082.0 116.0 L 1134.0 116.0",
+    "label": null,
+    "marker": true,
+    "text": null,
+  },
+  {
+    "d": "M 1458.0 116.0 L 1510.0 116.0",
+    "label": null,
+    "marker": true,
+    "text": null,
+  },
+]
+`;
+
 exports[`the edge-sides fixture > is drawn the same in both schemes, every arrow with its head 1`] = `
 [
   {
