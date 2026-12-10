@@ -597,7 +597,22 @@ async def test_a_build_serving_alone_is_released_while_an_older_build_is_still_s
         assert [build["version"] for build in released_b["still_seen_builds"]] == [a_version]
         assert released_b["still_seen_builds"][0]["git_sha"] == "aaaaaaa1"
         assert released_b["rollout_complete"] is False  # #4664: subscribers can wait for a complete rollout
+        assert released_b["follow_up"] is False
         assert await boot(b_version, "bbbbbbb2", moment + tick) is None  # once per build
+
+        # #4701: A keeps answering a little longer, then stops; B raises one follow-up once A is gone.
+        a_last = moment + 2 * tick
+        assert await boot(a_version, "aaaaaaa1", a_last) is None
+        assert await boot(b_version, "bbbbbbb2", a_last + DRAIN_GRACE - tick) is None, "A still within the grace"
+        complete_at = a_last + DRAIN_GRACE + timedelta(seconds=1)
+        follow_up = await boot(b_version, "bbbbbbb2", complete_at)
+        assert follow_up is not None and follow_up["follow_up"] is True
+        assert follow_up["rollout_complete"] is True and follow_up["still_seen_builds"] == []
+        assert follow_up["git_sha"] == "bbbbbbb2" and follow_up["previous_git_sha"] == "aaaaaaa1"
+        # A second web process at the same moment, and every later refresh, publishes nothing more.
+        assert await boot(b_version, "bbbbbbb2", complete_at) is None
+        assert await boot(b_version, "bbbbbbb2", complete_at + tick) is None
+        moment = complete_at
 
         # D boots and is superseded by C within minutes: C's release lists D as covered.
         t_d = moment + timedelta(hours=1)
@@ -673,6 +688,9 @@ async def test_an_older_worker_refreshing_its_build_holds_the_release_until_it_s
         released = await seen(new_version, "22222222", worker_last + DRAIN_GRACE + timedelta(seconds=1))
         assert released is not None and released["git_sha"] == "22222222"
         assert released["still_seen_builds"] == [] and released["rollout_complete"] is True
+        # #4701: released complete the first time, so no follow-up ever.
+        assert released["follow_up"] is False
+        assert await seen(new_version, "22222222", worker_last + timedelta(minutes=30)) is None
         # A worker's refresh never claims, even for a build whose rollout is complete.
         assert await seen("6.0.0-dev.3333333", "33333333", worker_last + timedelta(hours=1), claim=False) is None
         assert await seen("6.0.0-dev.3333333", "33333333", worker_last + timedelta(hours=2), claim=False) is None
