@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import time
 import uuid
 from types import SimpleNamespace
@@ -1364,7 +1365,19 @@ async def test_a_chat_turn_keeps_its_failover_and_its_downgrade():
 # --- An evaluated turn's iteration cap, budget and reuse fingerprint ---------
 
 
-async def _turn_budget(*, evaluation_mode: bool, configured: int | None, replayed: int | None = None) -> tuple[int, int]:
+def _home_fleet(max_iterations: int | None):
+    """The agent's home fleet, with its iteration cap; ``None``: the agent is in no fleet."""
+    from app.services.fleet_runs import NO_FLEET, FleetRunDefaults
+
+    fleet = (
+        NO_FLEET if max_iterations is None else FleetRunDefaults(fleet_id=uuid.uuid4(), max_iterations=max_iterations)
+    )
+    return patch("app.services.fleet_runs.home_fleet_defaults", new=AsyncMock(return_value=fleet))
+
+
+async def _turn_budget(
+    *, evaluation_mode: bool, configured: int | None, replayed: object = None, fleet: int | None = None
+) -> tuple[int, int]:
     """The iteration cap and wall-clock budget one turn hands the loop, chat or evaluation."""
     from app.llm.base import ChatResponse
 
@@ -1392,6 +1405,7 @@ async def _turn_budget(*, evaluation_mode: bool, configured: int | None, replaye
         patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
         patch.object(agent_chat_mod, "run_agent_loop", new=_loop),
         patch.object(agent_chat_mod, "chat_loop_timeout_within", new=_timeout),
+        _home_fleet(fleet),
     ):
         await agent_chat_mod.run_agent_chat(
             db=_EmptyDB(),  # type: ignore[arg-type]
@@ -1440,15 +1454,21 @@ class _NoPlatformSettingDB:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("configured", "replayed", "floored"),
+    ("configured", "replayed", "fleet", "floored"),
     [
-        (3, None, 15), (None, None, None), (40, None, None), (7, 3, 15), (7, 40, None), (7, "not a number", None),
+        (3, None, None, 15), (None, None, None, None), (40, None, None, None), (7, 3, None, 15), (7, 40, None, None),
+        (7, "not a number", None, None),
         # ``isinstance(True, int)`` holds, but ``true`` is no number: the platform default, not 1 floored to 15.
-        (7, True, None),
+        (7, True, None, None),
+        # An agent with no cap of its own runs on its home fleet's (#4613).
+        (None, None, 5, 15), (None, None, 40, None), (12, None, 5, 15), (7, True, 5, 15),
     ],
-    ids=["own=3", "own=default", "own=40", "replayed=3", "replayed=40", "replayed=no-number", "replayed=true"],
+    ids=[
+        "own=3", "own=default", "own=40", "replayed=3", "replayed=40", "replayed=no-number", "replayed=true",
+        "fleet=5", "fleet=40", "own-over-fleet", "replayed=true-fleet=5",
+    ],
 )
-async def test_the_reuse_fingerprint_names_the_cap_the_turn_really_runs_with(configured, replayed, floored):
+async def test_the_reuse_fingerprint_names_the_cap_the_turn_really_runs_with(configured, replayed, fleet, floored):
     """The fingerprint gets the cap only when the floor raised it, and it is the cap ``run_agent_chat`` runs."""
     from app.services.evaluation_engine import floored_max_iterations
 
@@ -1456,16 +1476,108 @@ async def test_the_reuse_fingerprint_names_the_cap_the_turn_really_runs_with(con
     agent.max_iterations = configured
     overrides = {"max_iterations": replayed} if replayed is not None else None
 
-    resolved = await floored_max_iterations(_NoPlatformSettingDB(), agent, overrides)  # type: ignore[arg-type]
-    cap, _ = await _turn_budget(evaluation_mode=True, configured=configured, replayed=replayed)
+    with _home_fleet(fleet):
+        resolved = await floored_max_iterations(_NoPlatformSettingDB(), agent, overrides)  # type: ignore[arg-type]
+    cap, _ = await _turn_budget(evaluation_mode=True, configured=configured, replayed=replayed, fleet=fleet)
 
     assert resolved == floored
     if resolved is not None:
         assert resolved == cap
-    if replayed is True:
+    if replayed is True and fleet is None:
         from app.models.general_assistant_config import DEFAULT_MAX_ITERATIONS
 
         assert cap == DEFAULT_MAX_ITERATIONS
+
+
+
+async def _loop_inputs(*, evaluation_mode: bool, evaluation_overrides: dict | None) -> dict:
+    """What one turn hands the loop: its system prompt, tools and run settings."""
+    from app.llm.base import ChatResponse
+
+    seen: dict = {}
+
+    async def _loop(**kwargs):
+        seen.update(kwargs)
+        return ChatResponse(content="the answer", model="fake-model", stop_reason="end_turn")
+
+    agent = _loop_agent(
+        persona="You triage SOC alerts by the company's policy.",
+        guardrails="Never share internal hostnames.",
+        temperature=0.3,
+        max_iterations=7,
+    )
+    with (
+        patch("app.services.quota.check_agentic_quota", new=AsyncMock()),
+        patch("app.services.quota.increment_agentic_usage", new=AsyncMock()),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch(
+            "app.services.langfuse_tracing.trace_llm_call",
+            new=AsyncMock(return_value={"trace": None, "local_spans": []}),
+        ),
+        patch("app.services.langfuse_tracing.end_trace", new=MagicMock()),
+        patch.object(agent_chat_mod, "run_agent_loop", new=_loop),
+        _home_fleet(None),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=_EmptyDB(),  # type: ignore[arg-type]
+            user_id="anon-participant",
+            agent=agent,  # type: ignore[arg-type]
+            history=[],
+            user_message="hello",
+            conversation_id="conv-1",
+            prebuilt_llm=(SimpleNamespace(provider_name="fake"), "fake-model"),
+            evaluation_mode=evaluation_mode,
+            eval_result_out={} if evaluation_mode else None,
+            evaluation_overrides=evaluation_overrides,
+        )
+    system = seen["messages"][0]
+    text = system["content"] if isinstance(system, dict) else system.content
+    return {
+        # Two turns may straddle a minute.
+        "system": re.sub(r"Current date and time \(UTC\): [^\n]*", "Current date and time", text),
+        "tools": sorted(tool["name"] for tool in seen.get("tools") or []),
+        "max_iterations": seen["max_iterations"],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overrides", [None, {}], ids=["no-overrides", "empty-overrides"])
+async def test_an_evaluated_reference_turn_sends_what_chat_sends(overrides):
+    """With nothing overridden, an evaluated turn sends the system prompt, tools and cap a chat turn sends.
+
+    The known evaluation differences only: the autonomous directive (no human answers follow-up
+    questions) and the identity block (an evaluation scores the agent whoever owns it, so it
+    names no user). A variant (#3287) changes the agent through overrides alone, so this is the
+    reference every variant is measured against (#4613).
+    """
+    from app.services.builtin_tools import build_identity_context
+    from app.services.evaluation.framing import build_autonomous_system_suffix
+
+    chat = await _loop_inputs(evaluation_mode=False, evaluation_overrides=None)
+    evaluated = await _loop_inputs(evaluation_mode=True, evaluation_overrides=overrides)
+
+    # The directive is one part of the prompt, appended as ``"\n\n" + directive`` and joined by ``"\n"``.
+    directive = f"\n\n\n{build_autonomous_system_suffix()}"
+    assert evaluated["system"].count(directive) == 1
+    evaluated["system"] = evaluated["system"].replace(directive, "", 1)
+    # The anonymous chat user's identity parts, which the evaluated turn leaves out.
+    nobody = build_identity_context(None)
+    for part in build_identity_context(None, is_anonymous=True):
+        if part not in nobody:
+            assert part in chat["system"]
+            chat["system"] = chat["system"].replace(f"\n{part}", "", 1)
+    assert evaluated == chat
+
+
+@pytest.mark.asyncio
+async def test_overrides_outside_evaluation_mode_change_nothing():
+    """A chat turn handed overrides (by mistake) runs the agent as configured."""
+    chat = await _loop_inputs(evaluation_mode=False, evaluation_overrides=None)
+    handed = await _loop_inputs(
+        evaluation_mode=False,
+        evaluation_overrides={"persona": "Something else.", "guardrails": "", "max_iterations": 40, "temperature": 1.0},
+    )
+    assert handed == chat
 
 
 # --- The prompt guard in an evaluated turn ---------------------------
