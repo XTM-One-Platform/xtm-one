@@ -24037,5 +24037,15 @@
   "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.": "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.",
   "Your API key": "Your API key",
   "Paste your API key": "Paste your API key",
-  "Remove my API key": "Remove my API key"
+  "Remove my API key": "Remove my API key",
+  "Findings destination failing": "Findings destination failing",
+  "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.",
+  "Destination": "Destination",
+  "Last good push": "Last good push",
+  "Findings pushed": "Findings pushed",
+  "Findings rejected": "Findings rejected",
+  "Findings withdrawn": "Findings withdrawn",
+  "Never pushed": "Never pushed",
+  "No good push in time": "No good push in time",
+  "Module does not support this push yet": "Module does not support this push yet"
 }
