@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The page of one trigger path (#4686 slice 3a), `/ctem/signals/configuration/paths/<id>`: what the path catches, its
- * status, and the integrations routed to it. By default a path shows only what feeds it: "Add integrations" opens a
- * picker of the added sources that can feed it (the suggested ones first), with "Add a new source" for one not added
- * yet; Remove stops one integration feeding the path, the others kept. "Path settings" keeps the former panel of the
- * path (provisioned sources, webhooks, the pass settings) reachable until slice 3b moves them onto this page.
+ * The page of one trigger path (#4686 slices 3a and 3b), `/ctem/signals/configuration/paths/<id>`: what the path
+ * catches, its status, the case opening switch, and the integrations routed to it. By default a path shows only what
+ * feeds it: "Add integrations" opens a picker of the added sources that can feed it (the suggested ones first), with
+ * "Add a new source" for one not added yet; Remove stops one integration feeding the path, the others kept. Below, its
+ * settings (`SignalPathSettings`): every source the path can be fed by, configured in place (the provisioned sources
+ * with their run-as, the PIR selection, the attack surface pass with its stale-asset threshold, the custom webhooks).
  */
 import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Checkbox, Chip, Icon, type IconName } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,9 +37,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { AddSourceDialog } from "./AddSourceDialog";
-import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
+import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
+import { SignalPathSettings } from "./SignalPathSettings";
 import { connectedProviders, PATH_ICON, PATH_STATUS_TONE, pathStatus, pathStatusLabel } from "./signal-sources";
-import { configurationHref } from "./signals-configuration";
+import { configurationHref, signalPathHref, signalSourceHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
 import {
   ADDED_SOURCE_STATE_LABEL,
@@ -181,7 +183,9 @@ export default function SignalPathPage() {
   const change = useChangeCtemRoutes();
   const [ConfirmEl, confirm] = useConfirm();
   const [adding, setAdding] = useState(false);
-  const [settings, setSettings] = useState(false);
+  // A path chip of an opened source lands on that path's page with the same source opened (#2784).
+  const [searchParams] = useSearchParams();
+  const initialSource = searchParams.get("source");
   // What really feeds the path, from the data its status reads, merged with the added sources routed to it (B2 of UX
   // round 1 on #4753): the list, its count and the status never disagree.
   const routed = useMemo(() => (path ? feedsOfPath(path, sources) : []), [path, sources]);
@@ -226,6 +230,8 @@ export default function SignalPathPage() {
       fill: true,
       sortValue: (r) => addedSourceName(r).toLowerCase(),
       csv: (r) => addedSourceName(r),
+      // The primary column takes the free width (#4686 "Column widths").
+      fill: true,
       cell: (r) => (
         <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
@@ -262,6 +268,8 @@ export default function SignalPathPage() {
       sortValue: (r) => r.last_seen_at ?? "",
       csv: (r) => r.last_seen_at ?? "",
       cell: (r) => <DateTimeCell value={r.last_seen_at ?? null} />,
+      // Low priority: steps aside below 56rem (the card at 1080), still in Columns and the CSV.
+      hideBelow: "4xl",
     },
     {
       key: "state",
@@ -290,11 +298,7 @@ export default function SignalPathPage() {
                 {t_i18n("Open signals")} <span className="tabular-nums">{count(path.total ?? 0)}</span>
               </Button>
             )}
-            {isAdmin && (
-              <Button variant="secondary" onClick={() => setSettings(true)} data-testid="ctem-signal-path-settings">
-                {t_i18n("Path settings")}
-              </Button>
-            )}
+            {isAdmin && <CaseOpeningSwitch testId="ctem-signal-path-case-opening" />}
           </>
         }
       />
@@ -340,18 +344,21 @@ export default function SignalPathPage() {
               onRetry={() => void refetch()}
               emptyLabel={t_i18n("No source routes signals to this path yet.")}
               rowTestId="ctem-signal-path-source"
+              // A row opens the source's page (#4686 slice 3b).
+              onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
             />
           </CardContent>
         </Card>
       )}
       {isAdmin && <AddIntegrationsDialog path={path} open={adding} onOpenChange={setAdding} sources={sources} fed={fed} />}
       {isAdmin && (
-        <SignalPathSourcesSheet
-          path={settings ? path : null}
+        <SignalPathSettings
+          key={path.id}
+          path={path}
           paths={paths}
           connected={connectedProviders(paths)}
-          onClose={() => setSettings(false)}
-          onOpenPath={(id) => navigate(configurationHref("paths", `path=${encodeURIComponent(id)}`))}
+          initialSource={initialSource}
+          onOpenPath={(id) => navigate(signalPathHref(id))}
         />
       )}
     </div>
