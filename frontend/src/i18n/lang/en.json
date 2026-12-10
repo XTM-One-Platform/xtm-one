@@ -21502,6 +21502,7 @@
   "Unmatched": "Unmatched",
   "Parked": "Parked",
   "Not in your inventory": "Not in your inventory",
+  "OpenAEV note ({type}): context, not a weakness": "OpenAEV note ({type}): context, not a weakness",
   "Dismissed by {by}": "Dismissed by {by}",
   "It stays here until your inventory holds it": "It stays here until your inventory holds it",
   "Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting": "Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting",
@@ -23951,5 +23952,14 @@
   "Exposure funnel stage: {stage}": "Exposure funnel stage: {stage}",
   "Recorded since {time}": "Recorded since {time}",
   "Instruction marker": "Instruction marker",
-  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message."
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.",
+  "Passive OpenAEV observation: seen by third-party lookups only": "Passive OpenAEV observation: seen by third-party lookups only",
+  "OpenAEV finding linked to no asset, host or inject": "OpenAEV finding linked to no asset, host or inject",
+  "Host to review: OpenAEV found it on no asset of your inventory": "Host to review: OpenAEV found it on no asset of your inventory",
+  "OpenAEV finding not read yet": "OpenAEV finding not read yet",
+  "Becomes a case if OpenAEV reports a weakness on this host": "Becomes a case if OpenAEV reports a weakness on this host",
+  "Becomes a case if an active test confirms it": "Becomes a case if an active test confirms it",
+  "Becomes a case if OpenAEV links it to an asset": "Becomes a case if OpenAEV links it to an asset",
+  "Becomes a case once your inventory holds this exact host": "Becomes a case once your inventory holds this exact host",
+  "Decided again once OpenAEV answers the read": "Decided again once OpenAEV answers the read"
 }

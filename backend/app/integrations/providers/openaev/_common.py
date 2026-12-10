@@ -2110,6 +2110,30 @@ class Finding:
     seen_reported: bool = False
     #: ``finding_name``: what a ``text`` finding is about (``discovered_hosts``); ``""`` when none (#4292).
     name: str = ""
+    #: #4557: ``ACTIVE`` | ``PASSIVE`` (``finding_observation``); ``ACTIVE`` when OpenAEV answers none.
+    observation: str = "ACTIVE"
+    #: #4557: the ids (or names) of ``finding_tags``.
+    tags: tuple[str, ...] = ()
+    #: #4557: the finding's own severity word when OpenAEV answers one (a weakness), else ``""``.
+    severity: str = ""
+    #: #4557: the host the location names (``finding_location.target_name``), else ``""``.
+    location_name: str = ""
+    #: #4557: True when the answer says which inject the finding came from (its inject field is present).
+    inject_known: bool = False
+
+    @property
+    def orphan(self) -> bool:
+        """#4557: linked to nothing: no asset, no location host and no live inject (OpenAEV #10455).
+
+        Only when the answer carries the inject field: an answer that says nothing of it is never orphan.
+        """
+        return self.inject_known and not self.inject_id and not self.assets and not self.location_name
+
+    @property
+    def unlinked(self) -> bool:
+        """#4557: a live inject found it, but on no asset and no location host (a discovered host that
+        is no asset, OpenAEV Auto-Create off): a host to review, never a case on its own."""
+        return bool(self.inject_id) and not self.assets and not self.location_name
 
     @property
     def closed(self) -> bool:
@@ -2122,7 +2146,9 @@ class Finding:
 
     @property
     def asset_labels(self) -> tuple[str, ...]:
-        """Each asset's name, else its id."""
+        """Each asset's name, else its id; #4557: the location's host when no asset is named."""
+        if self.location_name and not any(n for _i, n in self.assets):
+            return (self.location_name,)
         return tuple(dict.fromkeys(n or i for i, n in self.assets if n or i))
 
 
@@ -2150,6 +2176,9 @@ def parse_finding(raw: Any) -> Finding | None:
         return None
     inject = raw.get("finding_inject")
     inject_id = (inject.get("inject_id") if isinstance(inject, dict) else None) or raw.get("finding_inject_id")
+    if isinstance(inject_id, list):
+        # ``GET /api/findings/{id}`` answers the injects of every occurrence as a list of ids.
+        inject_id = next((str(i) for i in inject_id if i), None)
     status = str(raw.get("finding_status") or "").strip().upper() or None
 
     def _text(key: str) -> str | None:
@@ -2175,7 +2204,29 @@ def parse_finding(raw: Any) -> Finding | None:
         last_seen=last_seen or updated_at,
         seen_reported=last_seen is not None,
         name=str(raw.get("finding_name") or "").strip(),
+        observation=str(raw.get("finding_observation") or "").strip().upper() or "ACTIVE",
+        tags=_finding_tags(raw.get("finding_tags")),
+        severity=str(raw.get("finding_severity") or "").strip().lower(),
+        location_name=_location_name(raw.get("finding_location")),
+        inject_known="finding_inject" in raw or "finding_inject_id" in raw,
     )
+
+
+def _finding_tags(raw: Any) -> tuple[str, ...]:
+    """#4557: ``finding_tags`` as id strings or tag objects, each once."""
+    out: list[str] = []
+    for t in raw if isinstance(raw, list) else []:
+        value = (t.get("tag_name") or t.get("tag_id")) if isinstance(t, dict) else t
+        if value and str(value) not in out:
+            out.append(str(value))
+    return tuple(out)
+
+
+def _location_name(raw: Any) -> str:
+    """#4557: the host ``finding_location`` names (an object answer); ``""`` for an id or none."""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("target_name") or raw.get("location_target_name") or "").strip()
 
 
 @asynccontextmanager
