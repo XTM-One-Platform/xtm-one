@@ -21502,6 +21502,7 @@
   "Unmatched": "Non rattaché",
   "Parked": "En réserve",
   "Not in your inventory": "Absent de votre inventaire",
+  "OpenAEV note ({type}): context, not a weakness": "Note OpenAEV ({type}) : contexte, pas une faiblesse",
   "Dismissed by {by}": "Écarté par {by}",
   "It stays here until your inventory holds it": "Il reste ici tant que votre inventaire ne le contient pas",
   "Deleted if not seen for {count, plural, one {# day} other {# days}}, decided again at its next sighting": "Supprimé s'il n'est pas revu pendant {count, plural, one {# jour} other {# jours}}, réévalué à sa prochaine observation",
@@ -23951,5 +23952,14 @@
   "Exposure funnel stage: {stage}": "Étape de l’entonnoir d’exposition : {stage}",
   "Recorded since {time}": "Enregistrés depuis {time}",
   "Instruction marker": "Marqueur d'instruction",
-  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Tapez-le dans votre propre message, avec votre instruction. Dans un canal, l'agent ne l'entend que si une autre règle répond à chaque message."
+  "Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.": "Tapez-le dans votre propre message, avec votre instruction. Dans un canal, l'agent ne l'entend que si une autre règle répond à chaque message.",
+  "Passive OpenAEV observation: seen by third-party lookups only": "Observation OpenAEV passive : vue par des recherches tierces uniquement",
+  "OpenAEV finding linked to no asset, host or inject": "Résultat OpenAEV lié à aucun actif, hôte ou inject",
+  "Host to review: OpenAEV found it on no asset of your inventory": "Hôte à examiner : OpenAEV l'a trouvé sur aucun actif de votre inventaire",
+  "OpenAEV finding not read yet": "Résultat OpenAEV pas encore lu",
+  "Becomes a case if OpenAEV reports a weakness on this host": "Devient un dossier si OpenAEV signale une faiblesse sur cet hôte",
+  "Becomes a case if an active test confirms it": "Devient un dossier si un test actif le confirme",
+  "Becomes a case if OpenAEV links it to an asset": "Devient un dossier si OpenAEV le relie à un actif",
+  "Becomes a case once your inventory holds this exact host": "Devient un dossier une fois cet hôte exact présent dans votre inventaire",
+  "Decided again once OpenAEV answers the read": "Décidé à nouveau dès qu'OpenAEV répond à la lecture"
 }
