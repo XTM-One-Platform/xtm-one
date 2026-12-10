@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
+
+Each repair (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
+#4435) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
+2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
+at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
+
+Now:
+
+* the worker runs them at its start, one after the other (:func:`run_in_worker`, from
+  ``background_role.run_worker_loops``), so one repair holds at most its own two connections;
+* a web process runs them only when no worker holds the background work once
+  :data:`WEB_GRACE_SECONDS` have passed after its boot (:func:`run_in_web`): a deployment without a
+  worker keeps them, a rollout leaves them to the new worker.
+
+Never raises: each repair already logs and swallows its own failure; a repair that raises anyway
+is logged and the next one runs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from app.core.utils import format_exception_message
+
+logger = logging.getLogger(__name__)
+
+#: Seconds a web process waits after its boot before it asks whether a worker holds the work.
+#: A worker starting in the same rollout writes its heartbeat within this time.
+WEB_GRACE_SECONDS = 90.0
+
+
+def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
+    """The repairs, in the order they run: (task name, coroutine function)."""
+    from app.services import ctem_family_key_repair, ctem_finding_subject_repair
+    from app.services.ctem_cases_store import run_merged_work_cleanup
+    from app.services.ctem_copy_simulation import run_upgrade_sweep
+    from app.services.ctem_decision_executor import run_upgrade_repair as executor_refile
+    from app.services.ctem_detection_gap_merge import run_upgrade_merge
+    from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
+    from app.services.ctem_openaev_copy_repair import run_upgrade_repair as openaev_copy
+    from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as finding_class
+    from app.services.ctem_openaev_link_repair import run_upgrade_repair as openaev_link
+    from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
+    from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
+    from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
+
+    return [
+        ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),
+        ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
+        ("ctem-detection-gap-merge", run_upgrade_merge),
+        ("ctem-past-due-repair", past_due),
+        ("ctem-gate-answer-repair", gate_answer),
+        ("ctem-openaev-link-repair", openaev_link),
+        ("ctem-openaev-copy-repair", openaev_copy),
+        ("ctem-openaev-finding-class-repair", finding_class),
+        ("ctem-copy-simulation-gap-sweep", run_upgrade_sweep),
+        ("ctem-merged-work-cleanup", run_merged_work_cleanup),
+        ("ctem-case-decision-fold", case_decision),
+        ("ctem-executor-refile-repair", executor_refile),
+        # The longest (16 minutes on ctem.one, 10 Dec 2026) last, so it never delays the others.
+        ("ctem-vulnerability-backfill", vulnerability_backfill),
+    ]
+
+
+async def run_all(role: str) -> int:
+    """Run every repair once, one after the other, with a per-repair timing line; how many ran."""
+    ran = 0
+    for name, repair in _repairs():
+        started = time.monotonic()
+        try:
+            await repair()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error("CTEM upgrade repair %s failed in the %s: %s", name, role, format_exception_message(exc))
+        else:
+            ran += 1
+        logger.info("CTEM upgrade repair %s ended in the %s in %.1fs", name, role, time.monotonic() - started)
+    return ran
+
+
+async def run_in_worker() -> int:
+    """The worker's start: every repair, one after the other."""
+    return await run_all("worker")
+
+
+async def run_in_web(grace_seconds: float | None = None) -> int:
+    """A web process's boot: the repairs only when no worker holds the background work after the grace."""
+    from app.services.background_role import web_runs_background_work
+
+    await asyncio.sleep(WEB_GRACE_SECONDS if grace_seconds is None else grace_seconds)
+    if not await web_runs_background_work():
+        logger.info("CTEM upgrade repairs left to the worker that holds the background work")
+        return 0
+    return await run_all("web process")

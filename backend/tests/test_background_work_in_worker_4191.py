@@ -140,6 +140,7 @@ async def test_the_worker_loops_say_they_hold_the_work_and_hand_it_back(redis: _
 
     monkeypatch.setattr(passes, "run_loop", ctem_loop)
     monkeypatch.setattr(background_role, "run_due_syncs_once", no_syncs)
+    monkeypatch.setattr(background_role, "_upgrade_repairs_once", no_syncs)
     task = asyncio.create_task(background_role.run_worker_loops())
     await asyncio.wait_for(started.wait(), timeout=1.0)
     assert background_role.HEARTBEAT_KEY in redis.keys
