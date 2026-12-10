@@ -562,6 +562,8 @@ MATCHER_STACK_STALE_SECONDS = 3600
 #: Seconds a build waits for the stack another pod is computing before it computes its own.
 MATCHER_STACK_WAIT_SECONDS = 180.0
 _MATCHER_STACK_POLL_SECONDS = 0.5
+#: A cached stack read at least this long logs its split (#4152).
+_STACK_SPLIT_LOG_MS = 300.0
 #: One computation of a stack key at a time on this worker.
 _MATCHER_STACK_LOCKS: dict[str, asyncio.Lock] = {}
 #: The background refresh of each stale stack key on this worker (#4152), one at a time.
@@ -589,6 +591,8 @@ async def _stack_redis() -> Any | None:
 _DECODED: dict[str, tuple[str, Any]] = {}
 #: Keys :data:`_DECODED` holds at most (one stack, one read per viewer and product).
 _DECODED_MAX = 64
+#: The background decode of each key whose held value answers meanwhile (#4152), one at a time.
+_DECODING: dict[str, asyncio.Task[None]] = {}
 
 
 def _payload_generation(payload: str) -> str:
@@ -608,10 +612,49 @@ async def _store_with_generation(client: Any, key: str, payload: str, ex: int) -
     await client.set(f"{key}:gen", generation, ex=ex)
 
 
-async def _decoded(client: Any, key: str, decode: Callable[[str], Any], what: str) -> Any | None:
+def _keep_decoded(key: str, generation: str, value: Any) -> None:
+    _DECODED.pop(key, None)
+    while len(_DECODED) >= _DECODED_MAX:
+        _DECODED.pop(next(iter(_DECODED)))
+    _DECODED[key] = (generation, value)
+
+
+def _decode_later(client: Any, key: str, decode: Callable[[str], Any], what: str) -> asyncio.Task[None]:
+    """Decode the current value of *key* in the background, once per key on this worker (#4152)."""
+    running = _DECODING.get(key)
+    if running is not None:
+        return running
+
+    async def run() -> None:
+        started = time.perf_counter()
+        try:
+            generation = await client.get(f"{key}:gen")
+            raw = await client.get(key)
+        except Exception:
+            logger.info("CTEM cases: %s cache unreadable", what, exc_info=True)
+            return
+        if generation is None or raw is None:
+            return
+        value = await asyncio.to_thread(decode, raw)
+        if value is not None:
+            _keep_decoded(key, generation, value)
+        logger.info("CTEM cases: %s decoded in the background in %.0f ms", what, (time.perf_counter() - started) * 1000)
+
+    task = asyncio.create_task(run(), name=f"ctem-decode:{key}")
+    _DECODING[key] = task
+    task.add_done_callback(lambda _t: _DECODING.pop(key, None))
+    return task
+
+
+async def _decoded(
+    client: Any, key: str, decode: Callable[[str], Any], what: str, *, serve_held: bool = False
+) -> Any | None:
     """The value of *key* decoded by *decode* (``None``: absent, unreadable or invalid), kept on this
     worker for as long as the ``:gen`` marker *key*'s writer sets is unchanged (#4152).
 
+    With *serve_held*, a new marker is decoded in the background while the value this worker holds
+    answers (#4152): on ctem.one 74215c3 each matcher stack rebuild (every 5.5 min, a new marker)
+    made the next view of every pod decode the 7,686-entry stack, 1.0 to 3.3 s of its stack step.
     A value without a marker (written before it existed) is decoded at each read, off the loop.
     """
     try:
@@ -622,6 +665,9 @@ async def _decoded(client: Any, key: str, decode: Callable[[str], Any], what: st
         held = _DECODED.get(key)
         if held is not None and held[0] == generation:
             return held[1]
+        if held is not None and serve_held:
+            _decode_later(client, key, decode, what)
+            return held[1]
     try:
         raw = await client.get(key)
     except Exception:
@@ -631,10 +677,7 @@ async def _decoded(client: Any, key: str, decode: Callable[[str], Any], what: st
         return None
     value = await asyncio.to_thread(decode, raw)
     if value is not None and generation is not None:
-        _DECODED.pop(key, None)
-        while len(_DECODED) >= _DECODED_MAX:
-            _DECODED.pop(next(iter(_DECODED)))
-        _DECODED[key] = (generation, value)
+        _keep_decoded(key, generation, value)
     return value
 
 
@@ -647,7 +690,8 @@ def _decode_stack(raw: str) -> list[dict[str, Any]] | None:
 
 
 async def _cached_stack(client: Any, key: str) -> list[dict[str, Any]] | None:
-    value = await _decoded(client, key, _decode_stack, "matcher stack")
+    # The stack is already served stale for an hour: the held one answers while a new one decodes.
+    value = await _decoded(client, key, _decode_stack, "matcher stack", serve_held=True)
     # A copy of the list: a caller never changes the one this worker keeps.
     return list(value) if value is not None else None
 
@@ -758,18 +802,31 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
     """
     from app.services import organization_context as org_context
 
+    started = time.perf_counter()
     try:
         row = await org_context.current_version(db)
     except Exception:
         row = None
+    profile_ms = (time.perf_counter() - started) * 1000
     client = await _stack_redis() if row is not None else None
     if row is None or client is None:
         return await _compute_matcher_stack(db)
     key = _matcher_stack_key(row.organization_id, int(row.version))
+    lap = time.perf_counter()
     cached = await _cached_stack(client, key)
+    cached_ms = (time.perf_counter() - lap) * 1000
     if cached is not None:
         if not await _stack_is_fresh(client, key):
             _refresh_stack_later(client, key)
+        total_ms = (time.perf_counter() - started) * 1000
+        if total_ms >= _STACK_SPLIT_LOG_MS:
+            # Where a cached stack read spends its time (#4152): 1.0 to 3.3 s on ctem.one 74215c3.
+            logger.info(
+                "CTEM cases: cached matcher stack read in %.0f ms: profile %.0f ms, cache %.0f ms",
+                total_ms,
+                profile_ms,
+                cached_ms,
+            )
         return cached
     local = _MATCHER_STACK_LOCKS.setdefault(key, asyncio.Lock())
     async with local:
