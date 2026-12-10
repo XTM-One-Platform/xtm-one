@@ -7594,7 +7594,7 @@ def build_agent_builder_tool(
             _share_caller = await _load_caller_user_for_builder(_db, uid)
             _share_refusal = share_grants_change_refusal(
                 uid,
-                bool(_share_caller and _share_caller.is_admin),
+                bool(getattr(_share_caller, "is_admin", False)),
                 agent,
                 share_grants_before,
             )
