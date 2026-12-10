@@ -6087,6 +6087,22 @@ def _dispatch_copy(tc: ToolCall) -> ToolCall:
     return ToolCall(id=tc.id, name=tc.name, arguments=arguments)
 
 
+def _coerced_for_history(
+    literal: dict[str, Any] | None,
+    schema: dict[str, Any] | None,
+    reference_keys: Collection[str] | None,
+) -> dict[str, Any] | None:
+    """The model's *literal* arguments with its own values coerced, for the history (#4565).
+
+    The assistant message replayed to the model shows a call that validates
+    (``"1"`` coerced to ``1``, a refused ``null`` dropped), as before #4565.
+    A key resolved from a ``$input`` / ``$collected`` reference is skipped, so
+    it keeps its literal; a key the resolution added was never in *literal*:
+    the history never carries an expanded document.
+    """
+    return coerce_tool_arguments(literal, schema, skip_keys=reference_keys)
+
+
 def _arguments_for_trace(
     arguments: dict[str, Any] | None,
     literal: dict[str, Any] | None,
@@ -16059,6 +16075,9 @@ async def run_agent_loop(
             # carries an expanded document.
             tool_calls = [_dispatch_copy(tc) for tc in response.tool_calls]
             _literal_arguments = {tc.id: tc.arguments for tc in response.tool_calls}
+            # The model's calls, held by the assistant message above: only the
+            # coercion of their own values is written back (#4565).
+            _model_calls = {tc.id: tc for tc in response.tool_calls}
 
             # ── Progressive tool disclosure: intercept ``load_tools`` ─────
             # ``load_tools`` is a meta-tool handled entirely inside the loop:
@@ -16762,6 +16781,13 @@ async def run_agent_loop(
                     )
                     if _coerced_args is not tc.arguments:
                         tc.arguments = _coerced_args
+                        _model_call = _model_calls.get(tc.id)
+                        if _model_call is not None:
+                            _model_call.arguments = _coerced_for_history(
+                                _literal_arguments.get(tc.id),
+                                _tc_schema,
+                                _session_resolved_keys.get(tc.id),
+                            )
                 if tc.id in _session_ref_errors:
                     # An argument referenced a $session variable / path that
                     # could not be resolved.  Never execute with the literal
