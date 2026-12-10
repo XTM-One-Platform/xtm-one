@@ -1,0 +1,56 @@
+// The rules of the Sources tab and the Add source dialog (#4686).
+import { describe, expect, it } from "vitest";
+import type { CtemCatalogProvider } from "@/hooks/api/useCtemSignalsApi";
+import { addedSourceKey, addedSourceState, addSourceRoutes, catalogMatches, sourceRefOfKey, suggestedPaths } from "./signals-sources-model";
+
+const GITHUB: CtemCatalogProvider = {
+  provider: "github",
+  needs_integration: true,
+  kinds: ["code_flaw", "secret"],
+  paths: ["code_flaw", "leaked_secret"],
+  sources: [
+    { source_key: "github:code_scanning", kind: "code_flaw", paths: ["code_flaw"], suggested_paths: ["code_flaw"] },
+    { source_key: "github:secret_scanning", kind: "secret", paths: ["leaked_secret"], suggested_paths: [] },
+  ],
+};
+
+describe("signals sources model", () => {
+  it("ticks only the paths a source feeds by default", () => {
+    expect(suggestedPaths(GITHUB)).toEqual(["code_flaw"]);
+  });
+
+  it("writes one route per path, compatible catalog source and integration", () => {
+    const sources = [
+      { provider: "github", integration_id: "a" },
+      { provider: "github", integration_id: "b" },
+    ];
+    expect(addSourceRoutes(GITHUB, sources, ["code_flaw", "leaked_secret"])).toEqual([
+      { trigger_path: "code_flaw", source_key: "github:code_scanning", integration_id: "a" },
+      { trigger_path: "code_flaw", source_key: "github:code_scanning", integration_id: "b" },
+      { trigger_path: "leaked_secret", source_key: "github:secret_scanning", integration_id: "a" },
+      { trigger_path: "leaked_secret", source_key: "github:secret_scanning", integration_id: "b" },
+    ]);
+    expect(addSourceRoutes(GITHUB, sources, [])).toEqual([]);
+  });
+
+  it("searches the catalog on the name and a path, its label included", () => {
+    expect(catalogMatches(GITHUB, "", "GitHub")).toBe(true);
+    expect(catalogMatches(GITHUB, "hub", "GitHub")).toBe(true);
+    expect(catalogMatches(GITHUB, "secret", "GitHub")).toBe(true);
+    expect(catalogMatches(GITHUB, "fuite", "GitHub", ["Fuite de secret"])).toBe(true);
+    expect(catalogMatches(GITHUB, "shodan", "GitHub")).toBe(false);
+  });
+
+  it("reads a paused source as paused whatever its integration says", () => {
+    expect(addedSourceState({ paused: true, status: "error" })).toBe("paused");
+    expect(addedSourceState({ paused: false, status: "error" })).toBe("error");
+    expect(addedSourceState({ paused: false, status: "" })).toBe("reading");
+    expect(addedSourceState({ paused: false, status: "connected" })).toBe("reading");
+    expect(addedSourceState({ paused: false, status: "pending" })).toBe("not_connected");
+  });
+
+  it("round-trips a row key, an integration id holding a colon included", () => {
+    expect(sourceRefOfKey(addedSourceKey({ provider: "github", integration_id: "x:y" }))).toEqual({ provider: "github", integration_id: "x:y" });
+    expect(sourceRefOfKey(addedSourceKey({ provider: "shodan", integration_id: "" }))).toEqual({ provider: "shodan", integration_id: "" });
+  });
+});

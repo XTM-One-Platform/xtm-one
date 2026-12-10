@@ -689,16 +689,120 @@ export function useExposureIntake(enabled = true) {
   });
 }
 
-/** Switch one integration's intake (`PUT /exposure-findings/intake/{id}`): off, it is never read (#4642). */
-export function useSetExposureIntake() {
+/** One source of a provider in the signal catalog (#4686): its key, the kind it produces and the paths it can feed. */
+interface CtemCatalogSource {
+  source_key: string;
+  kind: string;
+  paths: string[];
+  /** The paths it feeds by default: the Add source dialog ticks them. */
+  suggested_paths: string[];
+}
+
+/** A provider that produces signals (`GET /ctem-signals/added-sources/catalog`, #4686). */
+export interface CtemCatalogProvider {
+  provider: string;
+  /** false: the provider is added without an integration (a platform pass). */
+  needs_integration: boolean;
+  kinds: string[];
+  paths: string[];
+  sources: CtemCatalogSource[];
+}
+
+/** One signal source a person added (`GET /ctem-signals/added-sources`, #4686). */
+export interface CtemAddedSource {
+  provider: string;
+  /** The integration, `oauth_default`, a webhook source id, or "" for a provider that takes none. */
+  integration_id: string;
+  name: string;
+  /** The integration's own status (`connected`, `error`...), "" when it has none. */
+  status: string;
+  /** Paused: intake off, its routes and destinations kept. */
+  paused: boolean;
+  /** `person` or `migration` (written at upgrade from the routes effective then). */
+  origin: string;
+  created_by: string | null;
+  created_at: string | null;
+  /** The trigger paths a route of this source feeds. */
+  paths: string[];
+}
+
+export interface CtemAddedSourcesQuery {
+  q?: string;
+  provider?: string;
+  paused?: boolean;
+  offset: number;
+  limit: number;
+}
+
+export interface CtemSourceRef {
+  provider: string;
+  integration_id: string;
+}
+
+export interface CtemRouteRef {
+  trigger_path: string;
+  source_key: string;
+  integration_id: string;
+}
+
+/** The providers that produce signals, for the Add source dialog (#4686). Administrators only. */
+export function useCtemSourceCatalog(enabled = true) {
+  return useQuery<{ providers: CtemCatalogProvider[] }>({
+    queryKey: ["ctem-signals", "added-sources", "catalog"],
+    queryFn: () => api.get("/ctem-signals/added-sources/catalog"),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+/** One page of the added signal sources, searched, filtered and paged on the server (#4686). Administrators only. */
+export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true) {
+  const params = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  if (query.provider) params.set("provider", query.provider);
+  if (query.paused !== undefined) params.set("paused", String(query.paused));
+  return useQuery<{ total: number; offset: number; limit: number; sources: CtemAddedSource[] }>({
+    queryKey: ["ctem-signals", "added-sources", "list", params.toString()],
+    queryFn: () => api.get(`/ctem-signals/added-sources?${params.toString()}`),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+function invalidateSources(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+  void qc.invalidateQueries({ queryKey: ["exposure-findings"] });
+}
+
+/**
+ * Add signal sources, then the routes the person picked (#4686): one call per write, the routes only once the
+ * sources are added, so a refused source writes no route.
+ */
+export function useAddCtemSources() {
   const qc = useQueryClient();
-  return useMutation<{ integration_id: string; enabled: boolean }, Error, { integrationId: string; enabled: boolean }>({
-    mutationFn: ({ integrationId, enabled }) =>
-      api.put(`/exposure-findings/intake/${encodeURIComponent(integrationId)}`, { enabled }),
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: ["exposure-findings"] });
-      qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+  return useMutation<{ added: number; routes: number }, Error, { sources: CtemSourceRef[]; routes: CtemRouteRef[] }>({
+    mutationFn: async ({ sources, routes }) => {
+      const out = await api.post<{ added: number }>("/ctem-signals/added-sources", { sources });
+      if (routes.length === 0) return { added: out.added, routes: 0 };
+      const written = await api.post<{ added: number }>("/ctem-signals/routes", { routes });
+      return { added: out.added, routes: written.added };
     },
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
+/** Pause (intake off, routes kept), resume or remove (routes removed with them) added sources (#4686). */
+export function useChangeCtemSources() {
+  const qc = useQueryClient();
+  return useMutation<Record<string, number>, Error, { action: "pause" | "resume" | "remove"; sources: CtemSourceRef[] }>({
+    mutationFn: ({ action, sources }) => api.post(`/ctem-signals/added-sources/${action}`, { sources }),
+    onSettled: () => invalidateSources(qc),
+    meta: { suppressGlobalErrorToast: true },
   });
 }
 
