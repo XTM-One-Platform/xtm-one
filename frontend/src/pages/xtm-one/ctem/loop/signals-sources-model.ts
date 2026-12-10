@@ -107,6 +107,67 @@ export function addedSourceKey(row: Pick<CtemAddedSource, "provider" | "integrat
   return `${row.provider}:${row.integration_id}`;
 }
 
+/** The provider a route's source key names (`provider:kind`, `provider:kind:name`, `webhook:webhook:<id>`). */
+export function routeProvider(sourceKey: string): string {
+  const at = sourceKey.indexOf(":");
+  return at < 0 ? sourceKey : sourceKey.slice(0, at);
+}
+
+/** Whether *route* carries signals of the added *source*: its provider, and its integration or every integration. */
+export function routeCarries(route: CtemRouteRef, source: Pick<CtemAddedSource, "provider" | "integration_id">): boolean {
+  if (routeProvider(route.source_key) !== source.provider) return false;
+  if (source.provider === "webhook") return route.source_key === `webhook:webhook:${source.integration_id}`;
+  return route.integration_id === "" || route.integration_id === source.integration_id;
+}
+
+/** The added sources routed to *pathId* (the path page's list): the API names the paths each one feeds. */
+export function sourcesOfPath<T extends Pick<CtemAddedSource, "paths">>(sources: readonly T[], pathId: string): T[] {
+  return sources.filter((s) => s.paths.includes(pathId));
+}
+
+/**
+ * The added sources the path page's picker offers for *pathId*: not routed there yet, and of a provider the catalog
+ * says can feed it; the ones whose provider feeds it by default first, then by name.
+ */
+export function pickableForPath<T extends Pick<CtemAddedSource, "provider" | "paths" | "name">>(
+  sources: readonly T[],
+  catalog: readonly CtemCatalogProvider[],
+  pathId: string,
+): { source: T; suggested: boolean }[] {
+  const byProvider = new Map(catalog.map((p) => [p.provider, p]));
+  const out: { source: T; suggested: boolean }[] = [];
+  for (const source of sources) {
+    const provider = byProvider.get(source.provider);
+    if (!provider || !provider.paths.includes(pathId) || source.paths.includes(pathId)) continue;
+    out.push({ source, suggested: suggestedPaths(provider).includes(pathId) });
+  }
+  return out.sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.source.name.localeCompare(b.source.name));
+}
+
+/**
+ * The route writes that stop *source* feeding *pathId*: its own routes there are removed; a route there that covers
+ * every integration of its provider is removed too and rewritten for each *sibling* (another added source of that
+ * provider still routed to the path), so removing one integration never stops the others.
+ */
+export function removeFromPathChanges(
+  pathId: string,
+  source: Pick<CtemAddedSource, "provider" | "integration_id">,
+  routes: readonly CtemRouteRef[],
+  siblings: readonly Pick<CtemAddedSource, "provider" | "integration_id">[],
+): { remove: CtemRouteRef[]; add: CtemRouteRef[] } {
+  const remove: CtemRouteRef[] = [];
+  const add: CtemRouteRef[] = [];
+  const others = siblings.filter((s) => s.provider === source.provider && s.integration_id !== source.integration_id);
+  for (const r of routes) {
+    if (r.trigger_path !== pathId || !routeCarries(r, source)) continue;
+    remove.push({ trigger_path: r.trigger_path, source_key: r.source_key, integration_id: r.integration_id });
+    if (r.integration_id === "" && source.integration_id !== "") {
+      for (const s of others) add.push({ trigger_path: pathId, source_key: r.source_key, integration_id: s.integration_id });
+    }
+  }
+  return { remove, add };
+}
+
 /** Parse an added source row key back into its reference. */
 export function sourceRefOfKey(key: string): CtemSourceRef {
   const at = key.indexOf(":");

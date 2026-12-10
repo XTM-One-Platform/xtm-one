@@ -46,7 +46,7 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
-import { SignalSourcesPanel } from "./SignalSourcesPanel";
+import { SignalPathsTab } from "./SignalPathsTab";
 import {
   CONFIGURATION_TABS,
   configurationHref,
@@ -102,7 +102,7 @@ export default function SignalsConfiguration() {
       {tab === "sources" && <SourcesTab />}
       {tab === "paths" && (
         <div data-testid="ctem-signal-sources-page">
-          <SignalSourcesPanel />
+          <SignalPathsTab />
         </div>
       )}
       {tab === "destinations" && <DestinationsTab />}
