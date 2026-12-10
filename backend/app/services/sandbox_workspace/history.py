@@ -48,7 +48,7 @@ import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-#: The file a history checkout carries at its root.
+#: The file a history checkout carries at its root (one of ``checkout.CHECKOUT_FILES``).
 BUNDLE_NAME = ".xtm-history.bundle"
 #: Bytes a bundle may take at most: over it the checkout is written without history, and the answer says so.
 MAX_BUNDLE_BYTES = 512 * 1024 * 1024
@@ -99,6 +99,9 @@ while :; do
         else
           g update-ref --no-deref HEAD "$head"
         fi
+        g config --unset core.worktree >/dev/null 2>&1 || true
+        mkdir -p "$t/info"
+        printf '%s\n' .xtm-checkout .xtm-checkout.json .xtm-history.bundle .xtm/ >>"$t/info/exclude"
         g read-tree HEAD
         g ls-files -z --deleted | xargs -0 -r git update-index --skip-worktree --
         g update-index -q --refresh >/dev/null 2>&1 || true
@@ -128,15 +131,17 @@ class Bundle:
     data: bytes
     branches: int
     tags: int
+    #: The commit the checkout is pinned at.
+    commit: str = ""
+    #: The branch checked out, "" for a tag or a commit.
+    branch: str = ""
 
 
 def _branch_ref(name: str) -> bool:
     return bool(name) and not name.startswith("-") and ".." not in name and " " not in name
 
 
-async def _git(
-    args: list[str], *, env: Mapping[str, str], cwd: str, timeout: float, secret: str = ""
-) -> str:
+async def _git(args: list[str], *, env: Mapping[str, str], cwd: str, timeout: float, secret: str = "") -> str:
     proc = await asyncio.create_subprocess_exec(
         "git",
         *args,
@@ -163,14 +168,16 @@ async def _git(
 async def make_bundle(
     clone_url: str,
     *,
-    commit: str,
-    branch: str = "",
+    ref: str,
     default_branch: str = "",
     auth_header: str = "",
     max_bytes: int = MAX_BUNDLE_BYTES,
     timeout: float = FETCH_TIMEOUT_SECONDS,
 ) -> Bundle:
-    """A git bundle of every branch and tag of *clone_url*, *commit* pinned, the branch names recorded.
+    """A git bundle of every branch and tag of *clone_url*, *ref* (a branch, a tag or a commit) pinned.
+
+    *ref* names a branch when ``origin/<ref>`` exists: that branch is recorded as the one checked out. An
+    empty *ref* pins *default_branch*.
 
     *auth_header* (``Authorization: ...``) reaches ``git`` through ``GIT_CONFIG_*`` in its environment: never in
     its argv, a file or an error message. The work directory is removed whatever happens.
@@ -205,27 +212,47 @@ async def make_bundle(
             timeout=timeout,
             secret=secret,
         )
-        target = commit or (f"refs/remotes/origin/{default_branch}" if default_branch else "")
-        if not target:
-            raise HistoryError("no commit to pin the checkout at")
-        resolved = (await _git(["rev-parse", "-q", "--verify", f"{target}^{{commit}}"], env=env, cwd=work, timeout=30)).strip()
+        refs = (await _git(["for-each-ref", "--format=%(refname)"], env=env, cwd=work, timeout=30)).split()
+        wanted = ref.strip() or default_branch
+        if not wanted or wanted.startswith("-"):
+            raise HistoryError(f"{wanted!r} is no ref to pin the checkout at")
+        branch = wanted if f"refs/remotes/origin/{wanted}" in refs else ""
+        target = (
+            f"refs/remotes/origin/{wanted}"
+            if branch
+            else (f"refs/tags/{wanted}" if f"refs/tags/{wanted}" in refs else wanted)
+        )
+        try:
+            resolved = (
+                await _git(["rev-parse", "-q", "--verify", f"{target}^{{commit}}"], env=env, cwd=work, timeout=30)
+            ).strip()
+        except HistoryError as exc:
+            raise HistoryError(f"{wanted} is no branch, tag or commit of the fetched history") from exc
         await _git(["update-ref", "refs/xtm/checkout", resolved], env=env, cwd=work, timeout=30)
-        if _branch_ref(default_branch):
-            await _git(["update-ref", f"refs/xtm/default/{default_branch}", resolved], env=env, cwd=work, timeout=30)
+        if _branch_ref(default_branch) and f"refs/remotes/origin/{default_branch}" in refs:
+            await _git(
+                ["update-ref", f"refs/xtm/default/{default_branch}", f"refs/remotes/origin/{default_branch}"],
+                env=env,
+                cwd=work,
+                timeout=30,
+            )
         if _branch_ref(branch):
             await _git(["update-ref", f"refs/xtm/branch/{branch}", resolved], env=env, cwd=work, timeout=30)
-        refs = (await _git(["for-each-ref", "--format=%(refname)"], env=env, cwd=work, timeout=30)).split()
         out = os.path.join(work, "history.bundle")
         await _git(["bundle", "create", "-q", out, "--all"], env=env, cwd=work, timeout=timeout)
         size = os.path.getsize(out)
         if size > max_bytes:
-            raise HistoryError(f"the history is {size // 1024 // 1024} MB, over the {max_bytes // 1024 // 1024} MB bound")
+            raise HistoryError(
+                f"the history is {size // 1024 // 1024} MB, over the {max_bytes // 1024 // 1024} MB bound"
+            )
         with open(out, "rb") as handle:
             data = handle.read()
         return Bundle(
             data=data,
             branches=sum(1 for r in refs if r.startswith("refs/remotes/origin/")),
             tags=sum(1 for r in refs if r.startswith("refs/tags/")),
+            commit=resolved,
+            branch=branch,
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)
