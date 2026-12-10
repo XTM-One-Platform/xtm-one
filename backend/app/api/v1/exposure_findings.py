@@ -96,29 +96,46 @@ async def list_exposure_intake(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """Each connected integration of a finding source with its intake switch (on without a stored row)."""
+    """Each integration of a finding source: its intake switch (on without a stored row), its status, the kinds of
+    finding and the trigger paths its provider feeds, its open findings seen in 30 days and its last sighting (#4640)."""
     _require_xtm_one()
     from app.models.integration import Integration
     from app.services.ctem_signal_sources import PATH_SOURCES
 
-    providers = sorted({s.provider for sources in PATH_SOURCES.values() for s in sources})
+    kinds: dict[str, set[str]] = {}
+    paths: dict[str, set[str]] = {}
+    for path, sources in PATH_SOURCES.items():
+        for s in sources:
+            paths.setdefault(s.provider, set()).add(path)
+            if path in findings.PATH_KINDS:
+                kinds.setdefault(s.provider, set()).add(findings.PATH_KINDS[path])
     rows = (
         await db.execute(
-            select(Integration.id, Integration.provider, Integration.name).where(Integration.provider.in_(providers))
+            select(Integration.id, Integration.provider, Integration.name, Integration.status).where(
+                Integration.provider.in_(sorted(paths))
+            )
         )
     ).all()
     states = await findings.intake_states(db)
-    return {
-        "integrations": [
+    primary = await get_primary(db)
+    counts = await findings.intake_counts(db, primary.id) if primary is not None else {}
+    out = []
+    for iid, prov, name, status in rows:
+        seen = counts.get(str(iid).lower(), {})
+        out.append(
             {
                 "integration_id": str(iid),
                 "provider": prov,
                 "name": name,
+                "status": str(status or ""),
                 "enabled": states.get(str(iid).lower(), True),
+                "kinds": sorted(kinds.get(prov, ())),
+                "paths": sorted(paths.get(prov, ())),
+                "findings_30d": seen.get("findings_30d", 0),
+                "last_seen_at": seen.get("last_seen_at"),
             }
-            for iid, prov, name in rows
-        ]
-    }
+        )
+    return {"integrations": out}
 
 
 @router.put("/intake/{integration_id}")

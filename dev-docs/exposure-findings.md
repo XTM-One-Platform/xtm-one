@@ -56,7 +56,19 @@ destination took it). The `exposure findings retention` background pass
 
 `GET /api/v1/exposure-findings` (administrators, XTM One mode): one page,
 newest sighting first, keyset cursor `<last_seen_at>|<id>`, the total of the
-filter. `GET /intake` lists each finding-source integration with its switch;
-`PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The filter
-(`FindingFilter`, `filter_clauses`) is the one the distributors' preview and
-push use.
+filter. `GET /intake` lists each finding-source integration with its switch,
+its status, the finding kinds and trigger paths its provider feeds, its open
+findings seen in 30 days and its last sighting (`intake_counts`, one grouped
+query); `PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The
+filter (`FindingFilter`, `filter_clauses`) is the one the distributors'
+preview and push use.
+
+## Configuration page
+
+`/ctem/signals/configuration/<tab>` (frontend `SignalsConfiguration`), opened
+by the Signals header button "Configuration" (a red dot on a path or an
+intake integration in error, amber when a webhook waits for its secret):
+Sources (the `GET /intake` rows and their switch, administrators), Paths (the
+trigger paths and their routing, the former `/ctem/signals/sources`, which
+redirects there with its query) and Destinations (OpenCRQ, OpenCTI, OpenAEV,
+off by default until each distributor ships).
