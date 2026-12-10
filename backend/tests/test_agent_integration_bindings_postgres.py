@@ -155,7 +155,9 @@ async def test_the_owner_s_own_evaluation_keeps_every_binding(session, built):
     assert built["bindings"] == {"github": str(_PERSONAL), "jira": str(_LENT)}
 
 
-async def test_the_colleague_s_own_integration_of_the_provider_replaces_it(session, built):
+async def test_the_colleague_s_own_integration_of_the_provider_never_replaces_it(session, built):
+    """Two paths only (#4672): the withheld direct binding is dropped and said,
+    never swapped for the colleague's own integration of the provider."""
     own = Integration(
         id=uuid.uuid4(),
         provider="github",
@@ -171,7 +173,7 @@ async def test_the_colleague_s_own_integration_of_the_provider_replaces_it(sessi
 
     await evaluation_engine._build_evaluation_integration_tools(session, _shared_agent(), evaluation)
 
-    assert built["bindings"] == {"jira": str(_LENT), "github": str(own.id)}
+    assert built["bindings"] == {"jira": str(_LENT)}
 
 
 async def test_a_turn_refuses_a_bundle_holding_what_its_resolution_withheld(session):
@@ -211,7 +213,7 @@ async def test_an_admin_the_agent_is_not_shared_with_never_runs_the_owner_s_pinn
         session, _ref("github", _PERSONAL), str(_COLLEAGUE), _unshared_agent()
     )
 
-    # Withheld (#683), and the colleague has no GitHub of their own to fall back on.
+    # Withheld (#683): dropped, nothing of the colleague's replaces it.
     assert loaded is None
     assert "bindings" not in built
 
@@ -338,38 +340,39 @@ async def test_the_chat_picker_is_told_only_what_the_agent_lends_the_viewer(sess
     assert await lent_integrations_for(session, _shared_agent(), _COLLEAGUE) == []
 
 
-async def test_an_admin_the_agent_is_not_shared_with_is_lent_nothing(session):
-    """Sharing is the grant: an administrator who reaches the agent without
-    it (an evaluation, a handover) uses none of the owner's integrations."""
+async def test_an_admin_the_agent_is_not_shared_with_runs_its_direct_bindings_as_bound(session):
+    """An administrator who reaches the agent without its share (an
+    evaluation, a handover) runs it as configured: its direct bindings are
+    used as bound (two paths only, #4672); the chat picker still lists
+    nothing as lent to them."""
     from app.services.integration_credentials import lent_integrations_for
 
     agent = _unshared_agent()
     agent.integration_withholding = None
     resolved = await integration_tools.resolve_agent_integration_bindings(session, agent, str(_COLLEAGUE))
 
-    assert resolved.bindings == {}
+    assert resolved.bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
     assert await lent_integrations_for(session, agent, _COLLEAGUE) == []
 
 
-async def test_a_turn_handed_down_by_a_run_with_no_person_is_lent_nothing(session):
+async def test_a_turn_handed_down_by_a_run_with_no_person_drops_only_what_is_withheld(session):
     """A Platform Health run consulting someone's agent: not that owner's own
-    run, so nothing the owner withholds, or lends to the people the agent is
-    shared with, reaches it."""
+    run, so what the owner withholds does not reach it; every other direct
+    binding is used as bound."""
     agent = _shared_agent()
 
     as_owner = await integration_tools.resolve_agent_integration_bindings(session, agent, None)
     for_no_one = await integration_tools.resolve_agent_integration_bindings(session, agent, None, for_no_one=True)
 
     assert as_owner.bindings == {"github": str(_PERSONAL), "jira": str(_LENT)}
-    assert for_no_one.bindings == {}
-    assert sorted(entry["provider"] for entry in for_no_one.withheld) == ["github", "jira"]
+    assert for_no_one.bindings == {"jira": str(_LENT)}
+    assert [entry["provider"] for entry in for_no_one.withheld] == ["github"]
 
 
 
 async def test_a_turn_handed_down_by_a_run_with_no_person_resolves_company_wide_integrations(session):
-    """What anyone may use still reaches it: a template binding, and a
-    provider whose personal binding it is not lent, resolve to the
-    company-managed integration of their provider."""
+    """A template binding resolves to the company-managed integration of its
+    provider; a withheld direct binding is dropped and never replaced by one."""
     company_github, company_opencti = uuid.uuid4(), uuid.uuid4()
     for integration_id, provider in ((company_github, "github"), (company_opencti, "opencti")):
         session.add(
@@ -390,8 +393,8 @@ async def test_a_turn_handed_down_by_a_run_with_no_person_resolves_company_wide_
 
     resolved = await integration_tools.resolve_agent_integration_bindings(session, agent, None, for_no_one=True)
 
-    assert resolved.bindings == {"github": str(company_github), "opencti": str(company_opencti)}
-    assert [entry["provider"] for entry in resolved.withheld] == ["jira"]
+    assert resolved.bindings == {"jira": str(_LENT), "opencti": str(company_opencti)}
+    assert [entry["provider"] for entry in resolved.withheld] == ["github"]
 
 
 # --- Assignment runs and their activation check ---------------------------------

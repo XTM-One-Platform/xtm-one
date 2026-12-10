@@ -121,8 +121,19 @@ async def _sync_loop() -> None:
         await asyncio.sleep(SYNC_LOOP_SECONDS)
 
 
+async def _upgrade_repairs_once() -> None:
+    """#4671: the CTEM one-off repairs of an upgrade, once at the worker's start, one after the other."""
+    try:
+        from app.services.ctem_upgrade_repairs import run_in_worker
+
+        await run_in_worker()
+    except Exception as exc:  # never stops the heartbeat or the loops beside it
+        logger.error("CTEM upgrade repairs not run in the worker: %s", format_exception_message(exc))
+
+
 async def run_worker_loops() -> None:
-    """The worker's background work: the heartbeat, the CTEM passes' loop and the due syncs' loop.
+    """The worker's background work: the heartbeat, the CTEM passes' loop, the due syncs' loop and,
+    once, the CTEM upgrade repairs (#4671).
 
     The heartbeat is written before either loop starts, so a web process stops taking the work at
     its next cycle. Cancelled at the worker's stop, which clears the heartbeat.
@@ -135,6 +146,7 @@ async def run_worker_loops() -> None:
         asyncio.create_task(_heartbeat_loop(), name="background-work-heartbeat"),
         asyncio.create_task(run_ctem_passes(role="worker"), name="ctem-background-passes"),
         asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
+        asyncio.create_task(_upgrade_repairs_once(), name="ctem-upgrade-repairs"),
     ]
     try:
         await asyncio.gather(*tasks)

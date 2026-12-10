@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Added signal sources (#4686, S1c refinement): the catalog follows the compatibility table, a source
+is added once, paused and resumed with its routes kept, and removed with the routes that name it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+import app.models  # noqa: F401 - registers every mapper on Base.metadata
+from app.models.integration import Integration
+from app.models.organization import Organization
+from app.services import ctem_added_sources as added
+from app.services import ctem_signal_route_store as store
+from app.services import ctem_signal_sources as sources
+from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS, Route
+from tests.scratch_database import ALL_TABLES, scratch_database
+
+
+def test_the_catalog_lists_every_provider_and_path_of_the_compatibility_table() -> None:
+    rows = added.catalog()
+    by_provider = {r["provider"]: r for r in rows}
+    assert [r["provider"] for r in rows] == sorted(by_provider)
+    for path, row in sources.PATH_SOURCES.items():
+        for s in row:
+            entry = by_provider[s.provider]
+            assert path in entry["paths"]
+            src = next(v for v in entry["sources"] if v["source_key"] == s.key)
+            assert path in src["paths"]
+            assert (path in src["suggested_paths"]) == s.default_on
+    for provider in NO_INTEGRATION_PROVIDERS:
+        assert by_provider[provider]["needs_integration"] is False
+
+
+def _routable_provider() -> tuple[str, str, str]:
+    """A provider needing an integration, one path its first source feeds, and that source's key."""
+    for path, row in sources.PATH_SOURCES.items():
+        for s in row:
+            if s.provider not in NO_INTEGRATION_PROVIDERS:
+                return s.provider, path, s.key
+    raise AssertionError("no provider needs an integration")
+
+
+@asynccontextmanager
+async def _database() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    async with scratch_database("ctemaddedsources", tables=ALL_TABLES, extensions=("vector",)) as db:
+        yield db.sessions
+
+
+@pytest.mark.integration
+async def test_a_source_is_added_once_paused_resumed_and_removed_with_its_routes() -> None:
+    provider, path, key = _routable_provider()
+    async with _database() as sessions, sessions() as session:
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        first = Integration(id=uuid.uuid4(), provider=provider, name="Alpha", status="connected")
+        second = Integration(id=uuid.uuid4(), provider=provider, name="Beta", status="connected")
+        session.add_all([org, first, second])
+        await session.flush()
+        a, b = str(first.id), str(second.id)
+
+        new = await added.add_sources(
+            session, org.id, [added.SourceRef(provider, a.upper()), added.SourceRef(provider, b)], created_by="u1"
+        )
+        assert sorted(new) == sorted([added.SourceRef(provider, a), added.SourceRef(provider, b)])
+        assert await added.add_sources(session, org.id, [added.SourceRef(provider, a)]) == []
+        await store.add_routes(session, org.id, [Route(path, key), Route(path, key, a)])
+        await session.commit()
+
+        page = await added.list_sources(session, org.id, q="alp")
+        assert page["total"] == 1
+        row = page["sources"][0]
+        assert (row["name"], row["integration_id"], row["paused"], row["paths"]) == ("Alpha", a, False, [path])
+
+        assert await added.set_paused(session, org.id, [added.SourceRef(provider, a)], True) == 1
+        assert await added.set_paused(session, org.id, [added.SourceRef(provider, a)], True) == 0
+        await session.commit()
+        state = await added.load_sources(session, org.id)
+        assert state[added.SourceRef(provider, a)] is True and state[added.SourceRef(provider, b)] is False
+        assert len(await store.load_routes(session, org.id)) == 2  # pausing keeps the routes
+
+        # Removing one integration takes its own route; the route of every integration stays while
+        # another integration of the provider is still added.
+        out = await added.remove_sources(session, org.id, [added.SourceRef(provider, a)])
+        assert out == {"sources": 1, "routes": 1}
+        assert await store.load_routes(session, org.id) == {Route(path, key)}
+        out = await added.remove_sources(session, org.id, [added.SourceRef(provider, b)])
+        assert out == {"sources": 1, "routes": 1}
+        await session.commit()
+        assert await store.load_routes(session, org.id) == set()
+        assert await added.load_sources(session, org.id) == {}
+
+
+@pytest.mark.integration
+async def test_a_source_outside_the_catalog_or_of_another_provider_writes_nothing() -> None:
+    provider, _, _ = _routable_provider()
+    async with _database() as sessions, sessions() as session:
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        other = Integration(id=uuid.uuid4(), provider="not-a-signal-provider", name="X", status="connected")
+        session.add_all([org, other])
+        await session.flush()
+        with pytest.raises(added.AddedSourceError, match="produces no signal"):
+            await added.add_sources(session, org.id, [added.SourceRef("not-a-signal-provider", str(other.id))])
+        with pytest.raises(added.AddedSourceError, match="is not a"):
+            await added.add_sources(session, org.id, [added.SourceRef(provider, str(other.id))])
+        with pytest.raises(added.AddedSourceError, match="Unknown webhook source"):
+            await added.add_sources(session, org.id, [added.SourceRef("webhook", str(uuid.uuid4()))])
+        assert await added.load_sources(session, org.id) == {}

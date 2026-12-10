@@ -45,6 +45,7 @@ the next read.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -76,6 +77,21 @@ _UNSET = frozenset({"", "unknown"})
 SYSTEM_PREFIX = "system:"
 SOFTWARE_PREFIX = "software:"
 USES_PREFIX = "uses:"
+FINDING_PREFIX = "finding:"
+
+#: The relationship of an open vulnerability on a System (#4648): System ``has`` Vulnerability.
+FINDING_RELATIONSHIP = "has"
+#: The identity XTM One authors its findings as (``created_by_ref``); its name is the one the loop
+#: guard reads (``xtm_one_authorship.XTM_ONE_AUTHOR_NAME``), so a finding pushed never comes back.
+AUTHOR_NAME = "XTM One"
+AUTHOR_CLASS = "organization"
+#: The sync filter keys of the findings push (#4648): off unless ``push_findings`` is true; ``markings``
+#: are the marking definitions (STIX ids) the administrator sets on every object of the push.
+PUSH_FINDINGS_FILTER = "push_findings"
+MARKINGS_FILTER = "markings"
+#: Open findings read per run at most (a bounded read: the rest waits for the next run).
+MAX_FINDINGS = 20000
+_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 
 #: The namespace of STIX 2.1 deterministic ids, the one OpenCTI derives its standard ids with.
 STIX_NAMESPACE = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")
@@ -115,6 +131,20 @@ def relationship_stix_id(relationship_type: str, source_ref: str, target_ref: st
     """The standard id of a relationship without start or stop time."""
     data = {"relationship_type": relationship_type, "source_ref": source_ref, "target_ref": target_ref}
     return f"relationship--{_stix_uuid(data)}"
+
+
+def vulnerability_stix_id(cve: str) -> str:
+    """The standard id OpenCTI gives a Vulnerability (its name lower-cased)."""
+    return f"vulnerability--{_stix_uuid({'name': str(cve).lower().strip()})}"
+
+
+def author_stix_id() -> str:
+    """The standard id of the identity XTM One authors its findings as."""
+    return f"identity--{_stix_uuid({'name': AUTHOR_NAME.lower(), 'identity_class': AUTHOR_CLASS})}"
+
+
+def finding_key(asset_name: str, cve: str) -> str:
+    return f"{FINDING_PREFIX}{_fold(asset_name)}|{cve.strip().upper()}"
 
 
 def connector_id(instance_id: str) -> str:
@@ -250,6 +280,92 @@ def plan_opencti_outbound(
     return plan
 
 
+def finding_markings(filters: Mapping[str, Any] | None) -> list[str]:
+    """The marking definitions (STIX ids) the sync's filters set on the findings it pushes."""
+    raw = (filters or {}).get(MARKINGS_FILTER)
+    items = raw if isinstance(raw, list) else ([raw] if raw else [])
+    return list(dict.fromkeys(str(m).strip() for m in items if str(m).strip().startswith("marking-definition--")))
+
+
+def pushes_findings(filters: Mapping[str, Any] | None) -> bool:
+    """Whether the sync pushes the open vulnerabilities of its Systems (off by default, #4648)."""
+    return (filters or {}).get(PUSH_FINDINGS_FILTER) is True
+
+
+def plan_opencti_findings(
+    plan: OutboundPlan,
+    findings: Iterable[Mapping[str, Any]],
+    selected: Mapping[str, str],
+    current: Mapping[str, Mapping[str, Any]],
+    outbound_ids: Mapping[str, str],
+    filters: Mapping[str, Any] | None = None,
+) -> OutboundPlan:
+    """Add to *plan* the open vulnerabilities of the pushed Systems and the withdrawal of the fixed ones (no I/O).
+
+    *findings* are exposure findings (``asset_key``, ``finding_key``, ``identity_keys``, ``state``,
+    ``kind``, ``title``, ``severity``, ``cvss``, ``source_provider``, ``source_link``); one is pushed
+    when the sync pushes findings, it is an open vulnerability named by a CVE and its asset is one
+    of *selected* (folded name -> name) by its asset key or an identity key. A ``has`` this sync
+    created whose finding is no longer pushed (fixed, gone, out of the filters, push turned off) is
+    withdrawn; the Vulnerability itself is shared and never deleted.
+    """
+    wanted: set[str] = set()
+    if pushes_findings(filters):
+        plan.markings = finding_markings(filters)
+        for finding in findings:
+            cve = str(finding.get("finding_key") or "").strip().upper()
+            if finding.get("state", "open") != "open" or finding.get("kind") != "vulnerability" or not _CVE.match(cve):
+                continue
+            keys = [str(finding.get("asset_key") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
+            name = next((selected[_fold(k)] for k in keys if _fold(k) in selected), "")
+            if not name:
+                continue
+            key = finding_key(name, cve)
+            if key in wanted:
+                continue
+            wanted.add(key)
+            f_id = outbound_ids.get(key, "")
+            if not (f_id and f_id in current):
+                plan.findings.append((key, system_key(name), {**dict(finding), "cve": cve}))
+    # A System deleted takes its relationships with it: only the others are withdrawn one by one.
+    deleted_systems = {key.removeprefix(SYSTEM_PREFIX) for key, _ in plan.delete}
+    for key, object_id in outbound_ids.items():
+        if not key.startswith(FINDING_PREFIX) or key in wanted or object_id not in current:
+            continue
+        if key.removeprefix(FINDING_PREFIX).split("|", 1)[0] not in deleted_systems:
+            plan.findings_delete.append((key, object_id))
+    return plan
+
+
+async def _open_vulnerabilities(db: AsyncSession, organization_id: uuid.UUID | None) -> list[dict[str, Any]]:
+    """The open vulnerability findings of the organisation (bounded by :data:`MAX_FINDINGS`)."""
+    from sqlalchemy import select
+
+    from app.models.exposure_finding import ExposureFinding
+
+    if organization_id is None:
+        return []
+    f = ExposureFinding
+    rows = (
+        await db.execute(
+            select(
+                f.asset_key,
+                f.finding_key,
+                f.identity_keys,
+                f.state,
+                f.kind,
+                f.title,
+                f.source_provider,
+                f.source_link,
+            )
+            .where(f.organization_id == organization_id, f.state == "open", f.kind == "vulnerability")
+            .order_by(f.last_seen_at.desc())
+            .limit(MAX_FINDINGS)
+        )
+    ).all()
+    return [dict(row._mapping) for row in rows]
+
+
 # --------------------------------------------------------------------------- OpenCTI reads and writes
 
 _READ = (
@@ -381,6 +497,10 @@ async def run_opencti_outbound(
     if not installed:
         installed = _profile_installations(profile)
     plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy)
+    findings = (
+        await _open_vulnerabilities(db, getattr(row, "organization_id", None)) if pushes_findings(filters) else []
+    )
+    plan_opencti_findings(plan, findings, selected, current, ids, filters)
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
     _to_stix_ids(ids, current)
@@ -474,6 +594,68 @@ def uses_object(system_ref: str, software_ref: str) -> dict[str, Any]:
     }
 
 
+def author_object() -> dict[str, Any]:
+    """The identity XTM One authors its findings as (``created_by_ref``)."""
+    return {
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": author_stix_id(),
+        "name": AUTHOR_NAME,
+        "identity_class": AUTHOR_CLASS,
+    }
+
+
+def _external_reference(finding: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``xtm-one`` external reference of a finding: its source and its link when it has one."""
+    from app.services.xtm_one_authorship import XTM_ONE_SOURCE
+
+    ref: dict[str, Any] = {"source_name": XTM_ONE_SOURCE, "external_id": str(finding.get("cve") or "")}
+    source = str(finding.get("source_provider") or "").strip()
+    if source:
+        ref["description"] = f"Found by {source}"
+    link = str(finding.get("source_link") or "").strip()
+    if link.startswith(("https://", "http://")):
+        ref["url"] = link
+    return ref
+
+
+def vulnerability_object(finding: Mapping[str, Any], markings: list[str]) -> dict[str, Any]:
+    """The STIX 2.1 Vulnerability of a finding (its CVE), authored by XTM One with the admin's markings."""
+    cve = str(finding.get("cve") or "").upper()
+    obj: dict[str, Any] = {
+        "type": "vulnerability",
+        "spec_version": "2.1",
+        "id": vulnerability_stix_id(cve),
+        "name": cve,
+        "created_by_ref": author_stix_id(),
+        "external_references": [{"source_name": "cve", "external_id": cve}],
+    }
+    if markings:
+        obj["object_marking_refs"] = list(markings)
+    return obj
+
+
+def has_object(system_ref: str, finding: Mapping[str, Any], markings: list[str]) -> dict[str, Any]:
+    """The ``has`` from a System to the Vulnerability of a finding, with the ``xtm-one`` external reference."""
+    target_ref = vulnerability_stix_id(str(finding.get("cve") or ""))
+    obj: dict[str, Any] = {
+        "type": "relationship",
+        "spec_version": "2.1",
+        "id": relationship_stix_id(FINDING_RELATIONSHIP, system_ref, target_ref),
+        "relationship_type": FINDING_RELATIONSHIP,
+        "source_ref": system_ref,
+        "target_ref": target_ref,
+        "created_by_ref": author_stix_id(),
+        "external_references": [_external_reference(finding)],
+    }
+    title = str(finding.get("title") or "").strip()
+    if title:
+        obj["description"] = title[:500]
+    if markings:
+        obj["object_marking_refs"] = list(markings)
+    return obj
+
+
 def delete_object(stix_id: str) -> dict[str, Any]:
     """A deletion: the object id with OpenCTI's ``opencti_operation: delete`` extension."""
     stix_type = stix_id.split("--", 1)[0]
@@ -526,6 +708,16 @@ def build_bundle_objects(
         obj = uses_object(source_ref, target_ref)
         add(obj)
         ids[key] = obj["id"]
+    if plan.findings:
+        add(author_object())
+    for key, from_key, finding in plan.findings:
+        system_ref = ids.get(from_key) or ""
+        if not system_ref.startswith("identity--"):
+            continue  # its System is not in OpenCTI yet: sent with the next run
+        add(vulnerability_object(finding, plan.markings))
+        obj = has_object(system_ref, finding, plan.markings)
+        add(obj)
+        ids[key] = obj["id"]
 
     def stix_id(object_id: str) -> str:
         # A plan made on ids an earlier run stored as internal ids: delete by the standard id.
@@ -540,11 +732,12 @@ def build_bundle_objects(
             deletions.append(obj)
         forget.setdefault(obj["id"], []).extend([key, *extra])
 
-    for key, object_id in plan.relations_delete:
+    for key, object_id in [*plan.relations_delete, *plan.findings_delete]:
         delete(key, object_id)
     for key, object_id in plan.delete:
-        prefix = f"{USES_PREFIX}{key.removeprefix(SYSTEM_PREFIX)}|"
-        delete(key, object_id, *[k for k in ids if k.startswith(prefix)])  # its uses go with it
+        name = key.removeprefix(SYSTEM_PREFIX)
+        prefixes = (f"{USES_PREFIX}{name}|", f"{FINDING_PREFIX}{name}|")
+        delete(key, object_id, *[k for k in ids if k.startswith(prefixes)])  # its uses and has go with it
     for key in plan.released:
         ids.pop(key, None)  # no asset runs it any more: the observable stays, shared by its STIX id
     return upserts, deletions, forget

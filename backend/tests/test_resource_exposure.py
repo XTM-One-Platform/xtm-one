@@ -394,25 +394,16 @@ class _FixedCarrier(ex.AudienceResolver):
     async def carrier_audience(self, kind, entity, parent=None):
         return self._audience
 
-    async def run_starters(self, agent):
-        return ex.Audience().merge(_STARTERS)
-
-
-#: Who :meth:`AudienceResolver.run_starters` answers in these tests: the
-#: agent's owner alone (``test_resource_exposure_postgres.py`` pins the rule).
-_STARTERS = ex.Audience(user_ids={ALICE}, named_user_ids={ALICE})
-
 
 @pytest.mark.parametrize(
     ("mode", "path", "carrier_owner", "public_link", "expected"),
     [
         # Shared with its account: a carrier lends it to its whole audience...
         pytest.param("shared", ex.PATH_FLOW, BOB, False, "all", id="shared_flow"),
-        # ...but an agent's chats use their own for whoever cannot see it:
-        # it lends it to the people who start its runs...
-        pytest.param("shared", ex.PATH_AGENT, BOB, False, "starters", id="shared_agent_chats"),
-        # ...and to the callers no account names, who act as its owner.
-        pytest.param("shared", ex.PATH_AGENT, BOB, True, "starters_and_public_link", id="shared_agent_public_link"),
+        # ...an agent too: its direct binding is used as bound by every run
+        # that reaches it, whoever it acts for.
+        pytest.param("shared", ex.PATH_AGENT, BOB, False, "all", id="shared_agent_chats"),
+        pytest.param("shared", ex.PATH_AGENT, BOB, True, "all", id="shared_agent_public_link"),
         # Shared without it: an agent's chats act with each person's own...
         pytest.param("per_user", ex.PATH_AGENT, ALICE, False, "nobody", id="per_user_agent_chats"),
         # ...its public link acts as its owner, the holder...
@@ -442,10 +433,6 @@ async def test_an_integration_shared_without_its_account_lends_it_only_as_its_ho
 
     if expected == "all":
         assert lent == carrier
-    elif expected.startswith("starters"):
-        assert lent == ex.Audience(
-            user_ids={ALICE}, named_user_ids={ALICE}, public_link=expected == "starters_and_public_link"
-        )
     elif expected == "public_link":
         assert lent.public_link and not lent.user_ids and not lent.group_ids
     else:
@@ -464,9 +451,9 @@ _ANOTHER_OWNER = uuid.uuid4()
         pytest.param(
             ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", "owner", True, "callers", id="bound_withheld"
         ),
-        # Held through someone else's share: a chat turn drops it for whoever cannot see it.
+        # Held through someone else's share: still used as bound on every path.
         pytest.param(
-            ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", "other", False, "starters", id="bound_not_owned"
+            ex.RESOURCE_INTEGRATION, {ex.REASON_BINDING}, "shared", "other", False, "all", id="bound_not_owned"
         ),
         # A pipeline step loads its integration whoever chats.
         pytest.param(ex.RESOURCE_INTEGRATION, {ex.REASON_PIPELINE}, "shared", "other", False, "all", id="pipeline"),
@@ -518,16 +505,12 @@ async def test_an_agent_lends_its_owners_integrations_unless_withheld(
     lent = await ex.lent_audience(_FixedCarrier(carrier), kind, resource, ref, secret)
     notes = ex.path_notes(kind, resource, ref, True)
 
-    if expected == "starters":
-        assert lent == ex.Audience(user_ids={ALICE}, named_user_ids={ALICE}, webhook_callers=True)
-        assert notes == [ex.NOTE_CHAT_USES_OWN]
-    elif expected == "callers":
+    if expected == "callers":
         assert lent == ex.Audience(webhook_callers=True)
-        assert ex.NOTE_CHAT_USES_OWN not in notes
         assert (ex.NOTE_WITHHELD_THROUGH_AGENT in notes) == withheld
     else:
         assert lent == carrier
-        assert ex.NOTE_CHAT_USES_OWN not in notes and ex.NOTE_WITHHELD_THROUGH_AGENT not in notes
+        assert ex.NOTE_WITHHELD_THROUGH_AGENT not in notes
 
 
 # ---------------------------------------------------------------------------

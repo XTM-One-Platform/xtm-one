@@ -274,8 +274,8 @@ def _decrypted(monkeypatch):
 
 
 async def test_worked_on_main_get_token_resolves_a_bound_token_for_anyone(_decrypted):
-    """The funnel resolves the bindings it is handed; a non-owner's chat
-    has its unshared OAuth bindings shadowed before (``shadow_invisible_bindings``)."""
+    """The funnel resolves the bindings it is handed: a direct binding is used
+    as bound, the owner's withholding is applied before (``drop_withheld_bindings``)."""
     integration = make_integration(is_company_managed=True)
 
     token = await integration_tools._get_token(
@@ -546,8 +546,8 @@ def test_template_candidates_stay_owner_or_acknowledged_company_wide():
     assert evaluate(clause, colleague_private_api_key) is not True
 
 
-def test_shadowed_bindings_use_the_shared_rule():
-    """``shadow_invisible_bindings`` reads selected-column rows through the Python form."""
+def test_withheld_bindings_use_the_shared_rule():
+    """``drop_withheld_bindings`` judges a loaded row through the Python form."""
     row = SimpleNamespace(
         id=uuid.uuid4(), auth_type="oauth", user_id=OWNER_ID, oauth_share_acknowledged=False
     )

@@ -6,8 +6,8 @@ the agent with runs the owner's MCP servers, custom tools, knowledge bases and
 channel bots. Sharing the agent also lends them the owner's personal
 integrations it binds (``lent_ids_for``), unless the owner withholds one: a
 withheld integration the chatting user cannot see, or whose personal OAuth
-token they may not use, is not used for them and falls back to their own or a
-company-wide integration of the same provider (``shadow_invisible_bindings``).
+token they may not use, is not used for them, and nothing replaces it - not
+their own integration of the same provider (``drop_withheld_bindings``).
 What that leaves missing is said on the reply
 (``unavailable_integrations_out``) and to the model, never a silent absence.
 
@@ -194,8 +194,8 @@ async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(
     chats with it: the turn runs the owner's private MCP server and channel
     bot and lists that bot's channels. The web chat sends the agent's servers
     back as the session selection; they are loaded the same way. The owner's
-    private integration is lent to them; withheld, it falls back to the
-    member's own."""
+    private integration is lent to them; withheld, it is not used and the
+    member's own of the same provider never replaces it."""
     from app.services.agent_chat import run_agent_chat
 
     spies = _stub_turn(monkeypatch)
@@ -239,12 +239,14 @@ async def test_a_grantee_turn_uses_the_owners_private_server_and_bot(
         assert list(spies.knowledge.call_args.args[2]) == [w["owner_kb"]]
         assert spies.channels.await_args.args[1] == stored_channels
         assert spies.context.call_args.args[0] == stored_channels
-        assert dict(spies.integrations.await_args.args[1]) == {
-            "notion": w["member_notion"] if withheld else w["owner_notion"]
-        }
-        # Lent, or withheld and replaced by the member's own of the same
-        # provider: nothing the turn needs is missing, nothing is reported.
-        assert notice == []
+        if withheld:
+            # Withheld: dropped, never swapped for the member's own Notion,
+            # and the reply says it (the provider only: the row is not theirs).
+            assert spies.integrations.await_count == 0
+            assert notice == [{"provider": "notion", "reason": "integration_not_visible"}]
+        else:
+            assert dict(spies.integrations.await_args.args[1]) == {"notion": w["owner_notion"]}
+            assert notice == []
 
 
 def _agent(w: dict, grantee: str, **bindings) -> Agent:

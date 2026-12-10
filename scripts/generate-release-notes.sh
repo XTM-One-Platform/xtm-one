@@ -28,7 +28,7 @@ set -euo pipefail
 #   -h, --help       Show this help.
 
 REPO="XTM-One-Platform/xtm-one"
-DOCS_URL="https://docs.xtmone.io/"
+DOCS_URL="https://filigran.io/docs/xtm-one/"
 DOCKERHUB_URL="https://hub.docker.com/u/xtmone"
 VERSION=""
 PREV_TAG=""
@@ -240,7 +240,7 @@ render_footer() {
   printf '### Upgrade\n\n'
   printf 'Images for `%s` are published on [Docker Hub](%s). ' "$VERSION" "$DOCKERHUB_URL"
   printf 'Pull the new tag and restart - migrations run automatically on startup. '
-  printf 'Deployment guide: [docs.xtmone.io](%s).\n\n' "$DOCS_URL"
+  printf 'Deployment guide: [filigran.io/docs/xtm-one](%s).\n\n' "$DOCS_URL"
   if [[ -n "$PREV_TAG" ]]; then
     printf '**Full changelog**: [%s...%s](https://github.com/%s/compare/%s...%s)\n\n' \
       "$PREV_TAG" "$VERSION" "$REPO" "$PREV_TAG" "$VERSION"

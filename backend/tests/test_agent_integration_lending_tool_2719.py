@@ -280,7 +280,7 @@ async def test_a_consulted_agent_keeps_its_own_lent_binding_for_the_chatting_per
 
     monkeypatch.setattr("app.services.integration_credentials.drop_orphaned_bindings", _no_orphans)
     monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", _groups)
-    # shadow_invisible_bindings: nothing visible to the person; the lent row is the owner's.
+    # Nothing visible to the person: the direct binding is used as bound all the same.
     db = _SequencedDB([], [uuid.UUID(grafana)])
 
     resolved = await integration_tools.resolve_agent_integration_bindings(db, desk, str(person))
@@ -350,9 +350,11 @@ async def test_false_adds_to_what_is_already_withheld():
 
 
 @pytest.mark.asyncio
-async def test_a_desk_not_shared_with_the_person_lends_them_nothing(monkeypatch):
+async def test_a_desk_reached_without_its_share_uses_its_direct_binding_as_bound(monkeypatch):
     """Reaching an agent without its share (an administrator evaluating it, a
-    handover from someone else's agent) lends nothing: sharing is the grant."""
+    handover from someone else's agent) runs it as configured: a direct binding
+    its owner did not withhold is used as bound, never dropped or replaced by
+    the person's own (two paths only, #4672)."""
     from app.services import integration_tools
 
     owner, person = uuid.uuid4(), uuid.uuid4()
@@ -379,4 +381,5 @@ async def test_a_desk_not_shared_with_the_person_lends_them_nothing(monkeypatch)
 
     resolved = await integration_tools.resolve_agent_integration_bindings(db, desk, str(person))
 
-    assert "grafana" not in resolved.bindings
+    assert resolved.bindings == {"grafana": grafana}
+    assert resolved.withheld == []

@@ -7,7 +7,7 @@ DATA = {
     "name": "OpenAEV",
     "repo": "OpenAEV-Platform/openaev",
     "page": "https://filigran.io/products/openaev",
-    "docs": "https://docs.openaev.io",
+    "docs": "https://filigran.io/docs/openaev/",
     "docs_host": "docs.openaev.io",
     "docker": "openaev/platform",
     "ci": ("core-ci.yml", "main"),
@@ -98,7 +98,7 @@ DATA = {
         "launch your first atomic test. The stack also starts XTM One next to OpenAEV.\n\n"
         "- **Docker**: [`openaev/platform`](https://hub.docker.com/r/openaev/platform), one tag per "
         "[release](https://github.com/OpenAEV-Platform/openaev/releases).\n"
-        "- **Helm**: the [installation guide](https://docs.openaev.io/latest/deployment/platform/installation/).\n"
+        "- **Helm**: the [installation guide](https://filigran.io/docs/deploy/install/docker-compose/).\n"
         "- **The whole XTM Platform**: [FiligranHQ/xtm-docker](https://github.com/FiligranHQ/xtm-docker)."
     ),
     "editions": (
@@ -108,7 +108,7 @@ DATA = {
         "| Generative AI and the autonomous attack path | | Yes |\n"
         "| Multi-tenancy | | Yes |\n\n"
         "Enable the Enterprise Edition in **Settings > Filigran Experience** with a license; the "
-        "[documentation](https://docs.openaev.io/latest/administration/enterprise/) lists what it adds."
+        "[documentation](https://filigran.io/docs/start/editions/) lists what it adds."
     ),
     "integrations": [
         ("XTM Platform:", "OpenCTI threats in and security coverage back, validated exposure to OpenCRQ, "
