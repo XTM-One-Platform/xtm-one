@@ -143,6 +143,43 @@ def test_a_scoping_verdict_still_reads_after_the_guard() -> None:
     assert loop.scoping_verdict(note) == loop.SCOPING_AFFECTED
 
 
+def test_a_note_with_its_own_references_keeps_its_prose_and_one_references_line() -> None:
+    """#4581: a plain snake_case word stays, and the note's own References line is never doubled."""
+    text = (
+        "Not relevant: the Censys tls_findings lines point to a decommissioned host.\n\n"
+        "References: [1] 131993ba; [2] fe8996d3"
+    )
+    note = audit.readable_note(text)
+    assert note == text
+    assert note.count(audit.REFERENCES_HEAD) == 1
+    assert "Censys tls_findings lines" in note
+
+
+def test_a_new_reference_continues_the_numbering_of_the_existing_line() -> None:
+    """#4581: a UUID in the prose becomes the next number on the note's own References line."""
+    run = "1b2c3d4e-0000-4a4a-8b8b-1234567890ab"
+    note = audit.readable_note(f"Checked in run {run}.\n\nReferences: [1] X")
+    assert note.count(audit.REFERENCES_HEAD) == 1
+    assert note.splitlines()[0] == "Checked in run [2]."
+    assert note.endswith(f"References: [1] X; [2] run {run}")
+
+
+def test_an_id_already_listed_is_cited_by_its_number() -> None:
+    """#4581: an id the References line lists is reused, never added again."""
+    note = audit.readable_note("Closed after task c3636c8b retried.\n\nReferences: [1] 131993ba; [2] task c3636c8b")
+    assert note.splitlines()[0] == "Closed after task [2] retried."
+    assert note.count(audit.REFERENCES_HEAD) == 1
+    assert note.endswith("References: [1] 131993ba; [2] task c3636c8b")
+
+
+def test_a_plain_snake_case_word_stays_and_a_tool_still_moves() -> None:
+    """#4581: only a word that reads as a tool or option key moves."""
+    assert audit.readable_note("The tls_findings lines are stale.") == "The tls_findings lines are stale."
+    note = audit.readable_note("The tls_findings lines came from find_assets_running and key act_now.")
+    assert note.splitlines()[0] == "The tls_findings lines came from [1] and key [2]."
+    assert note.endswith("References: [1] find_assets_running; [2] key act_now")
+
+
 def test_the_markdown_headline_is_plain_text() -> None:
     assert audit.headline({"kind": "note", "reason": "**Done**\n- a\n- b"}) == "Done"
     assert audit.headline({"kind": "note", "reason": "See [the ticket](https://x.example/1) now."}) == (
