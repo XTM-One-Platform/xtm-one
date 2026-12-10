@@ -92,6 +92,7 @@ from app.integrations.providers.feedly import build_tools as feedly_tools
 from app.integrations.providers.figma import build_tools as figma_tools
 from app.integrations.providers.filigran_ai import build_tools as filigran_ai_tools
 from app.integrations.providers.flashpoint import build_tools as flashpoint_tools
+from app.integrations.providers.flow import build_tools as flow_tools
 from app.integrations.providers.fortisiem import build_tools as fortisiem_tools
 from app.integrations.providers.gcp_cloud import build_tools as gcp_cloud_tools
 from app.integrations.providers.gemini import build_tools as gemini_tools
@@ -1135,6 +1136,7 @@ PROVIDER_TOOLS = {
     "securityscorecard": securityscorecard_tools,
     "pagerduty": pagerduty_tools,
     "gitlab": gitlab_tools,
+    "flow": flow_tools,
     "zendesk": zendesk_tools,
     "mattermost": mattermost_tools,
     "anyrun": anyrun_tools,
@@ -4475,8 +4477,10 @@ async def _resolve_token(
     # https://gitlab.com; a self-managed instance sets its URL. Snyk defaults
     # to https://api.snyk.io; a regional tenant sets api.eu/au/us.snyk.io.
     # runZero defaults to https://console.runzero.com; a self-hosted console
-    # sets its URL.
+    # sets its URL. The Filigran Flow app defaults to
+    # https://flow.internal.filigran.io.
     if provider in (
+        "flow",
         "gitlab",
         "infoblox",
         "rapid7",

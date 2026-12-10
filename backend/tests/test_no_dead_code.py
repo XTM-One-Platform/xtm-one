@@ -65,6 +65,7 @@ KNOWN_DEAD: dict[tuple[str, str], str] = {
         "the only reader of ToolEventBinding.iteration: removing it reaches the agent loop"
     ),
     ("app/integrations/providers/cloudflare.py", "CloudflareIntegration"): _BASE_INTEGRATION,
+    ("app/integrations/providers/flow.py", "FlowIntegration"): _BASE_INTEGRATION,
     ("app/integrations/providers/cybersixgill.py", "CybersixgillIntegration"): _BASE_INTEGRATION,
     ("app/integrations/providers/domaintools.py", "DomainToolsIntegration"): _BASE_INTEGRATION,
     ("app/integrations/providers/facebook.py", "FacebookIntegration"): _BASE_INTEGRATION,

@@ -3245,6 +3245,15 @@ async def start_oauth(
             ),
         )
 
+    # A provider whose catalog declares its own device sign-in (an app of
+    # ours, no OAuth client: app/integrations/app_device_sign_in.py) answers
+    # the code the person enters on its page; the dialog polls for the token.
+    from app.integrations.app_device_sign_in import device_sign_in_of
+
+    if device_sign_in_of(integration.provider) is not None:
+        device = await _start_device_sign_in(integration, user)
+        return {"device_authorization": device.model_dump()}
+
     # A provider whose clients register themselves (catalog
     # ``oauth_registration``) gets its client now when it has none yet.
     if not integration.client_id_enc:
