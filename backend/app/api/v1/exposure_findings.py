@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Exposure findings API (#4642): read the findings each source read, switch an integration's intake.
+
+XTM One mode only, administrators only, no model call. ``GET /`` pages the
+findings newest sighting first with the filter the distributors' preview uses
+(``services/exposure_findings.FindingFilter``); ``GET /intake`` lists each
+integration's intake switch; ``PUT /intake/{integration_id}`` switches it. The
+CTEM routing (``/ctem-signals/sources``) is unchanged and separate. The design:
+``dev-docs/exposure-findings.md``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import require_admin
+from app.core.config import settings
+from app.core.database import get_db
+from app.models.exposure_finding import FINDING_KINDS, FINDING_STATES
+from app.models.user import User
+from app.services import exposure_findings as findings
+from app.services.organizations import get_primary
+
+router = APIRouter()
+
+FindingKind = Literal[FINDING_KINDS]  # type: ignore[valid-type]
+FindingState = Literal[FINDING_STATES]  # type: ignore[valid-type]
+
+
+def _require_xtm_one() -> None:
+    if settings.is_copilot_like:
+        raise HTTPException(status_code=404, detail="Exposure findings are only available in XTM One mode")
+
+
+async def _organization_id(db: AsyncSession) -> uuid.UUID:
+    primary = await get_primary(db)
+    if primary is None:
+        raise HTTPException(status_code=404, detail="No organization set up yet")
+    return primary.id
+
+
+@router.get("")
+async def list_exposure_findings(
+    provider: list[str] = Query(default=[], description="Source providers (tenable, defender...)"),
+    integration_id: list[str] = Query(default=[], description="Integrations that read them"),
+    kind: list[FindingKind] = Query(default=[]),
+    state: list[FindingState] = Query(default=["open"]),
+    severity: list[str] = Query(default=[]),
+    kev: bool | None = None,
+    min_cvss: float | None = Query(default=None, ge=0, le=10),
+    min_epss: float | None = Query(default=None, ge=0, le=1),
+    stable_assets_only: bool = False,
+    seen_since: datetime | None = None,
+    q: str = Query(default="", max_length=100),
+    limit: int = Query(default=100, ge=1, le=500),
+    cursor: str | None = Query(default=None, max_length=120),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """One page of the organization's exposure findings, newest sighting first, with the total and next cursor."""
+    _require_xtm_one()
+    try:
+        after = findings.parse_cursor(cursor)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Malformed cursor") from None
+    flt = findings.FindingFilter(
+        providers=tuple(provider),
+        integration_ids=tuple(integration_id),
+        kinds=tuple(kind),
+        states=tuple(state),
+        severities=tuple(severity),
+        kev=kev,
+        min_cvss=min_cvss,
+        min_epss=min_epss,
+        stable_assets_only=stable_assets_only,
+        seen_since=seen_since,
+        query=q.strip(),
+    )
+    return await findings.list_findings(db, await _organization_id(db), flt, limit=limit, cursor=after)
+
+
+class IntakeSwitch(BaseModel):
+    enabled: bool
+
+
+@router.get("/intake")
+async def list_exposure_intake(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Each connected integration of a finding source with its intake switch (on without a stored row)."""
+    _require_xtm_one()
+    from app.models.integration import Integration
+    from app.services.ctem_signal_sources import PATH_SOURCES
+
+    providers = sorted({s.provider for sources in PATH_SOURCES.values() for s in sources})
+    rows = (
+        await db.execute(
+            select(Integration.id, Integration.provider, Integration.name).where(Integration.provider.in_(providers))
+        )
+    ).all()
+    states = await findings.intake_states(db)
+    return {
+        "integrations": [
+            {
+                "integration_id": str(iid),
+                "provider": prov,
+                "name": name,
+                "enabled": states.get(str(iid).lower(), True),
+            }
+            for iid, prov, name in rows
+        ]
+    }
+
+
+@router.put("/intake/{integration_id}")
+async def set_exposure_intake(
+    integration_id: uuid.UUID,
+    body: IntakeSwitch,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Switch one integration's intake: off, it is never read and its deliveries keep nothing."""
+    _require_xtm_one()
+    from app.models.integration import Integration
+
+    integration = await db.get(Integration, integration_id)
+    if integration is None:
+        raise HTTPException(status_code=404, detail="Integration not found")
+    out = await findings.set_intake(
+        db, integration_id, provider=str(integration.provider), enabled=body.enabled, actor=str(user.id)
+    )
+    await db.commit()
+    return out
