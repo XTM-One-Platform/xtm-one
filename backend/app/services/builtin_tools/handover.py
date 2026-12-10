@@ -1175,7 +1175,10 @@ def build_sub_agent_tools(
             ', or "self" to run a parallel background copy of yourself (only for '
             "large, independent, parallelizable workloads)"
         )
-    _spawn_desc += "Check results later with get_task_result."
+    _spawn_desc += (
+        "Check results later with get_task_result. After your run ends, only a conversation "
+        "or an open work item you own naming the task id collects it."
+    )
 
     definitions = [
         ToolDefinition(
