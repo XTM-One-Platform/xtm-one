@@ -1541,7 +1541,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
-def case_position(events: Iterable[Any], view: ViewerView, owner: object = None) -> dict[str, Any]:
+def case_position(
+    events: Iterable[Any], view: ViewerView, owner: object = None, *, state: str | None = None
+) -> dict[str, Any]:
     """Where one case stands, from the history this viewer is served (#1503).
 
     ``phase``: its CTEM phase (the list's grouping and the Kanban by phase);
@@ -1550,6 +1552,9 @@ def case_position(events: Iterable[Any], view: ViewerView, owner: object = None)
     ``stalled_since``: when the sweep found it waiting on nobody, while that is still its newest
     event (``None`` once anything happened to the case after it, #1736).
 
+    A case in a closed *state* waits on nobody (#4677): ``waiting_on`` is ``None``, whatever its
+    history holds; its ``phase`` stays the last one it worked in.
+
     Read from the events' columns in one pass (``ctem_case_audit.position``, #4152): *events* are
     event rows or the columns ``ctem_cases_store.position_events_of`` reads. The fields *view* may
     be refused (:func:`_event` hides them on a treatment plan, a risk, a threat package and a
@@ -1557,7 +1562,10 @@ def case_position(events: Iterable[Any], view: ViewerView, owner: object = None)
     answer is the one the served events gave, for every viewer.
     """
     del view  # the position of a case is the same for every viewer who sees the case
-    return audit.position((row for row in events if row.kind != VERSIONS_KIND), owner)
+    position = audit.position((row for row in events if row.kind != VERSIONS_KIND), owner)
+    if state in CLOSED_STATES:
+        position["waiting_on"] = None
+    return position
 
 
 #: A detection gap the detection desk proposed on the case (#2393): from the gap key
@@ -2025,7 +2033,7 @@ def hydrate(
     return {
         **head,
         # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
-        **case_position(events, view, case.owner_user_id),
+        **case_position(events, view, case.owner_user_id, state=case.state),
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),
