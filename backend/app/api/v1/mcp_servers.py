@@ -974,7 +974,7 @@ async def test_mcp_server(
     )
 
     from app.services.mcp_user_credentials import credential_for_runtime
-    from app.tools.mcp_client import MCPManager
+    from app.tools.mcp_client import STDIO_DISABLED, MCPManager
 
     # On a per_user server the test acts as the caller, with their own account.
     runtime = await build_mcp_runtime(srv, await credential_for_runtime(db, srv, user.id))
@@ -1031,6 +1031,10 @@ async def test_mcp_server(
             f"{test_result['redirect_location']}, which the connection does not "
             "follow. If that is the intended server, save it with that URL."
         )
+    elif test_result.get("error_code") == STDIO_DISABLED:
+        # A deployment setting, not the server's configuration: the fixed
+        # sentence of _refuse_disabled_stdio says so.
+        safe_result["message"] = test_result["message"]
     elif status_value != "ok":
         safe_result["message"] = (
             "Connection test failed. Check the server configuration."
@@ -1052,7 +1056,7 @@ async def test_mcp_tool(
 
     from app.services.mcp_user_credentials import credential_for_runtime
     from app.tools.base import ToolCall
-    from app.tools.mcp_client import MCPArtifactScope, MCPManager
+    from app.tools.mcp_client import MCPArtifactScope, MCPManager, MCPStdioDisabledError
 
     runtime = await build_mcp_runtime(srv, await credential_for_runtime(db, srv, user.id))
     # A binary result is the tester's own file (listed in their Files), never
@@ -1075,6 +1079,10 @@ async def test_mcp_tool(
                 "duration_ms": duration_ms,
             }
         return {"status": "ok", "output": result.content, "duration_ms": duration_ms}
+    except MCPStdioDisabledError as exc:
+        # A deployment setting, already logged where the start was refused.
+        await manager.disconnect_all()
+        return {"status": "error", "message": str(exc)}
     except Exception as exc:
         await manager.disconnect_all()
         logger.error("MCP tool test failed: %s", format_exception_message(exc), exc_info=True)

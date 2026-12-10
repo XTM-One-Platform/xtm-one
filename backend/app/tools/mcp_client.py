@@ -991,15 +991,25 @@ class MCPStdioDisabledError(ConnectionError):
     """
 
 
+#: ``error_code`` of a :meth:`MCPManager.test_connection` result refused by
+#: ``DISABLE_STDIO_MCP_SERVERS``: its ``message`` is shown as is.
+STDIO_DISABLED = "stdio_disabled"
+
+
+def stdio_mcp_servers_disabled() -> bool:
+    """Whether the deployment turns stdio MCP servers off (``DISABLE_STDIO_MCP_SERVERS``)."""
+    return bool(_config.settings.disable_stdio_mcp_servers)
+
+
 def _refuse_disabled_stdio(config: MCPServerRuntime) -> None:
     """Refuse to start the stdio server *config* when the deployment turns them off.
 
     :meth:`MCPConnection.connect` calls it before anything starts: the one
-    place a stdio server's process is spawned, whatever path asked for it
+    place an MCP server process is spawned, whatever path asked for it
     (``tests/test_mcp_stdio_launch_switch.py`` keeps it so). A WARNING, so a
     platform logging at that level still records each refused start.
     """
-    if not _config.settings.disable_stdio_mcp_servers:
+    if not stdio_mcp_servers_disabled():
         return
     logger.warning(
         "Refused to start stdio MCP server '%s' (id %s): stdio MCP servers are "
@@ -1772,6 +1782,9 @@ class MCPConnection:
             # context managers require (see the CancelledError note below).
             async with asyncio.timeout(_MCP_CONNECT_TIMEOUT_SECS):
                 route = await runtime_egress_route(self.config)
+                # Same key as the check at the top of connect(), which
+                # refuses this branch when DISABLE_STDIO_MCP_SERVERS is set:
+                # a transport normalised here must be normalised there too.
                 if self.config.transport == "stdio":
                     if route is not None:
                         raise ValueError(
@@ -2481,10 +2494,13 @@ class MCPManager(ToolExecutor):
         self._connections: list[MCPConnection] = []
         self._failed_servers: list[str] = []
         self._failed_server_durations: dict[str, int] = {}
+        self._disabled_servers: list[str] = []
 
     # -- failed-server tracking ----------------------------------------------
 
-    def record_failed_server(self, name: str, *, hours: int | None = None) -> None:
+    def record_failed_server(
+        self, name: str, *, hours: int | None = None, disabled: bool = False
+    ) -> None:
         """Record a server name that failed its eager connect attempt.
 
         Called by ``load_mcp_tools`` when a connect attempt raises so the
@@ -2504,11 +2520,20 @@ class MCPManager(ToolExecutor):
             self._failed_servers.append(name)
         if hours is not None:
             self._failed_server_durations[name] = hours
+        if disabled and name not in self._disabled_servers:
+            # Left out by DISABLE_STDIO_MCP_SERVERS: not a failure of the
+            # server, and the notice says so.
+            self._disabled_servers.append(name)
 
     @property
     def failed_servers(self) -> list[str]:
         """Names of MCP servers that failed to connect during this run."""
         return list(self._failed_servers)
+
+    @property
+    def disabled_servers(self) -> list[str]:
+        """Those of :attr:`failed_servers` left out because stdio MCP servers are disabled."""
+        return list(self._disabled_servers)
 
     @property
     def unreachable_servers(self) -> list[str]:
@@ -2746,6 +2771,9 @@ class MCPManager(ToolExecutor):
                 "message": str(exc),
                 "redirect_location": exc.location,
             }
+        except MCPStdioDisabledError as exc:
+            # Nothing was started: no endpoint to probe either.
+            return {"status": "error", "message": str(exc), "error_code": STDIO_DISABLED}
         except BaseException as exc:
             # Deliberately broad, and deliberately catching BaseException: the
             # MCP SDK can report an unauthorized endpoint as a *CancelledError*

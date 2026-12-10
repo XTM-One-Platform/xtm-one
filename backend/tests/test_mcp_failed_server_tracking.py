@@ -125,7 +125,7 @@ def test_load_mcp_tools_records_failed_server_on_real_manager(monkeypatch):
 
     mcp_id = _uuid.uuid4()
     fake_server = SimpleNamespace(
-        id=mcp_id, name="Screaming Frog", discovered_tools=None
+        id=mcp_id, name="Screaming Frog", transport="streamable_http", discovered_tools=None
     )
     db = _FakeDB([fake_server])
     add_calls: list[list[Any]] = []
@@ -167,7 +167,7 @@ def test_load_mcp_tools_does_not_record_cancelled_connects(monkeypatch):
 
     mcp_id = _uuid.uuid4()
     fake_server = SimpleNamespace(
-        id=mcp_id, name="Screaming Frog", discovered_tools=None
+        id=mcp_id, name="Screaming Frog", transport="streamable_http", discovered_tools=None
     )
     db = _FakeDB([fake_server])
 

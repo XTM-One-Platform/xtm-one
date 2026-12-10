@@ -11743,7 +11743,7 @@ def build_agent_builder_tool(
 
         from app.api.v1.helpers import build_mcp_runtime
         from app.services.mcp_user_credentials import credential_for_runtime
-        from app.tools.mcp_client import MCPManager
+        from app.tools.mcp_client import STDIO_DISABLED, MCPManager
 
         try:
             runtime = await build_mcp_runtime(srv, await credential_for_runtime(_db, srv, uid))
@@ -11752,6 +11752,8 @@ def build_agent_builder_tool(
             logger.warning("Tool rediscovery failed for MCP server %s", srv.id, exc_info=True)
             return " Its tools were not rediscovered: the connection failed."
         tools = result.get("tools") or []
+        if result.get("error_code") == STDIO_DISABLED:
+            return f" Its tools were not rediscovered: {result.get('message')}"
         if result.get("status") not in ("ok", "auth_required") or not tools:
             return " Its tools were not rediscovered: the server did not list any."
         srv.discovered_tools = tools

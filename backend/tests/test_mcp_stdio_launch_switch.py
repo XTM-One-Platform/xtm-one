@@ -9,7 +9,10 @@ tripwire below fails when stdio is reached anywhere else.
 from __future__ import annotations
 
 import ast
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -18,6 +21,7 @@ from app.core.config import Settings, settings
 from app.core.security_options import SECURITY_OPTIONS
 from app.tools.base import ToolCall, ToolDefinition
 from app.tools.mcp_client import (
+    STDIO_DISABLED,
     MCPConnection,
     MCPManager,
     MCPServerRuntime,
@@ -112,6 +116,211 @@ async def test_a_saved_server_used_by_an_agent_returns_an_error_result(monkeypat
     assert result.is_error
     assert "stdio MCP servers are disabled" in result.content
     assert conn.unreachable
+    assert spawned == []
+
+
+async def test_a_connection_test_result_carries_the_refusal_code(monkeypatch):
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    _record_spawns(monkeypatch)
+
+    result = await MCPManager().test_connection(_STDIO)
+
+    assert result["error_code"] == STDIO_DISABLED
+
+
+async def test_connect_server_raises_the_refusal(monkeypatch):
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    spawned = _record_spawns(monkeypatch)
+
+    with pytest.raises(MCPStdioDisabledError):
+        await MCPManager().connect_server(_STDIO)
+    assert spawned == []
+
+
+# --- the callers -----------------------------------------------------------
+
+
+class _Rows:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    def scalars(self) -> Any:
+        return SimpleNamespace(all=lambda: self._rows)
+
+
+class _DB:
+    def __init__(self, rows: list[Any]) -> None:
+        self._rows = rows
+
+    async def execute(self, _query: Any) -> _Rows:
+        return _Rows(self._rows)
+
+    async def commit(self) -> None:
+        return None
+
+    async def refresh(self, _row: Any) -> None:
+        return None
+
+    def in_transaction(self) -> bool:
+        return False
+
+
+class _Composite:
+    def __init__(self) -> None:
+        self.added: list[str] = []
+
+    def add_tools(self, tools: list[Any], _executor: Any) -> None:
+        self.added.extend(t.name for t in tools)
+
+
+def _server(transport: str, **extra: Any) -> SimpleNamespace:
+    fields = {
+        "id": uuid.uuid4(),
+        "name": f"{transport} server",
+        "transport": transport,
+        "enabled": True,
+        "discovered_tools": [{"name": f"{transport}_tool", "description": "", "input_schema": {"type": "object"}}],
+        "oauth_metadata_url": None,
+        "auth_mode": "headers",
+    }
+    fields.update(extra)
+    return SimpleNamespace(**fields)
+
+
+def _runtime_of(srv: Any) -> MCPServerRuntime:
+    if srv.transport == "stdio":
+        return MCPServerRuntime(name=srv.name, transport="stdio", command="node", server_id=str(srv.id))
+    return MCPServerRuntime(
+        name=srv.name, transport=srv.transport, url="https://mcp.example.com/mcp", server_id=str(srv.id)
+    )
+
+
+async def _build_runtime(srv: Any, _credential: Any = None) -> MCPServerRuntime:
+    return _runtime_of(srv)
+
+
+async def test_an_agent_run_leaves_a_stdio_server_out_and_says_it_is_disabled(monkeypatch):
+    from app.services.builtin_tools import load_mcp_tools
+    from app.services.builtin_tools.loaders import format_mcp_unavailable_prompt
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    spawned = _record_spawns(monkeypatch)
+    monkeypatch.setattr("app.api.v1.helpers.build_mcp_runtime", _build_runtime)
+    stdio, http = _server("stdio"), _server("streamable_http")
+    composite = _Composite()
+
+    manager = await load_mcp_tools(_DB([stdio, http]), [stdio.id, http.id], composite)
+
+    # The stdio server's saved tools are not offered; the HTTP server's are.
+    assert composite.added[:1] == ["streamable_http_tool"]
+    assert "stdio_tool" not in composite.added
+    assert manager.failed_servers == ["stdio server"]
+    assert manager.disabled_servers == ["stdio server"]
+    notice = format_mcp_unavailable_prompt(
+        manager.failed_servers,
+        server_durations=manager.failed_server_durations,
+        disabled_servers=manager.disabled_servers,
+    )
+    assert '"stdio server" (disabled on this platform)' in notice
+    assert "unreachable" not in notice
+    assert spawned == []
+
+
+async def test_an_agent_run_still_offers_a_stdio_server_when_the_switch_is_off(monkeypatch):
+    from app.services.builtin_tools import load_mcp_tools
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+    monkeypatch.setattr("app.api.v1.helpers.build_mcp_runtime", _build_runtime)
+    stdio = _server("stdio")
+    composite = _Composite()
+
+    manager = await load_mcp_tools(_DB([stdio]), [stdio.id], composite)
+
+    assert "stdio_tool" in composite.added
+    assert manager.failed_servers == []
+
+
+def test_an_unreachable_server_keeps_its_notice_wording():
+    from app.services.builtin_tools.loaders import format_mcp_unavailable_prompt
+
+    notice = format_mcp_unavailable_prompt(["Remote"], disabled_servers=[])
+
+    assert "currently unreachable" in notice
+    assert "disabled on this platform" not in notice
+
+
+async def test_the_public_widget_keeps_loading_the_servers_after_a_refused_one(monkeypatch):
+    from app.api.v1 import public_chat
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    spawned = _record_spawns(monkeypatch)
+    monkeypatch.setattr("app.api.v1.helpers.build_mcp_runtime", _build_runtime)
+
+    async def _connect_http(self, *, force=False):
+        if self.config.transport != "stdio":
+            self._tools = [ToolDefinition(name="streamable_http_tool", description="", input_schema={"type": "object"})]
+            self._connected = True
+            return None
+        return await _real_connect(self, force=force)
+
+    _real_connect = MCPConnection.connect
+    monkeypatch.setattr(MCPConnection, "connect", _connect_http)
+    composite = _Composite()
+
+    await public_chat._add_widget_mcp_servers(
+        [_server("stdio"), _server("streamable_http")],
+        mcp_manager=MCPManager(),
+        composite=composite,
+        allow_tools=True,
+        allowed_tools=None,
+    )
+
+    assert composite.added == ["streamable_http_tool"]
+    assert spawned == []
+
+
+async def test_the_test_button_shows_the_refusal(monkeypatch):
+    from app.api.v1 import mcp_servers
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    spawned = _record_spawns(monkeypatch)
+    srv = _server("stdio")
+
+    async def _entity(*_args: Any, **_kwargs: Any) -> Any:
+        return srv
+
+    monkeypatch.setattr(mcp_servers, "get_manageable_entity", _entity)
+    monkeypatch.setattr(mcp_servers, "build_mcp_runtime", _build_runtime)
+
+    result = await mcp_servers.test_mcp_server(str(srv.id), user=SimpleNamespace(id=uuid.uuid4()), db=_DB([]))
+
+    assert result["status"] == "error"
+    assert result["message"].startswith("Cannot start MCP server: stdio MCP servers are disabled")
+    assert spawned == []
+
+
+async def test_the_test_tool_button_shows_the_refusal_without_an_error_log(monkeypatch, caplog):
+    from app.api.v1 import mcp_servers
+    from app.api.v1.schemas.mcp_server import MCPToolTestRequest
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    spawned = _record_spawns(monkeypatch)
+    srv = _server("stdio")
+
+    async def _entity(*_args: Any, **_kwargs: Any) -> Any:
+        return srv
+
+    monkeypatch.setattr(mcp_servers, "get_manageable_entity", _entity)
+    monkeypatch.setattr(mcp_servers, "build_mcp_runtime", _build_runtime)
+
+    with caplog.at_level("WARNING"):
+        result = await mcp_servers.test_mcp_tool(
+            str(srv.id), MCPToolTestRequest(tool_name="stdio_tool"), user=SimpleNamespace(id=uuid.uuid4()), db=_DB([])
+        )
+
+    assert result["status"] == "error"
+    assert result["message"].startswith("Cannot start MCP server: stdio MCP servers are disabled")
+    assert [r for r in caplog.records if r.levelname == "ERROR"] == []
     assert spawned == []
 
 
