@@ -195,6 +195,50 @@ async def pass_outcomes(db: Any, organization_id: uuid.UUID) -> dict[str, Any]:
         "signal_inbox_dead_lettered": await ctem_signal_inbox.dead_letter_count(),
         # #4281: what waits (top provider and event key), the oldest age, the rates, the drain estimate.
         "signal_inbox": await ctem_signal_inbox_metrics.summary(depth),
+        # #4703: every pass of the background loop, tracked or not, with its budget and cancellations.
+        "cancellable": await cancellable_passes(),
+    }
+
+
+#: #4703: what a pass of the background loop that keeps no run history answers by name.
+NOT_TRACKED_NOTE = (
+    "not tracked: this pass keeps no run history (start, duration, counts); its budget and the cancellations "
+    "of the rolling hour are answered, its counts are in the platform log"
+)
+
+
+def resolve_pass_name(name: str) -> str | None:
+    """#4703: the pass id *name* designates (an id, or a display name as ``get_fleet_health`` writes it); ``None``."""
+    from app.services import ctem_background_passes, ctem_pass_runs
+
+    wanted = (name or "").strip()
+    if wanted in ctem_pass_runs.PASS_NAMES:
+        return wanted
+    ids = ctem_background_passes.pass_ids()
+    if wanted in ids:
+        return wanted
+    by_display = {display: pass_id for pass_id, display in ids.items()}
+    return by_display.get(wanted) or by_display.get(wanted.lower())
+
+
+async def cancellable_passes(only: str | None = None) -> dict[str, dict[str, Any]]:
+    """#4703: every pass of the background loop (each one ``get_fleet_health`` can report ``ctem_pass_cancelled``
+    for), by id: its display name, whether its runs are tracked, its budget and grace, and its cancellations
+    of the rolling hour (``None`` when none); *only* keeps one id."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_pass_runs
+
+    ids = {k: v for k, v in passes.pass_ids().items() if only is None or k == only}
+    cancelled = await passes.cancelled_passes(tuple(ids.values()))
+    return {
+        pass_id: {
+            "display_name": display,
+            "tracked": pass_id in ctem_pass_runs.PASS_NAMES,
+            "budget_seconds": passes.pass_budget(display),
+            "grace_seconds": passes.PASS_GRACE_SECONDS,
+            "cancelled_last_hour": cancelled.get(display),
+        }
+        for pass_id, display in ids.items()
     }
 
 
@@ -222,6 +266,8 @@ async def named_pass_outcome(db: Any, organization_id: uuid.UUID, name: str) -> 
     )
 
     answer: dict[str, Any] = {"run": await ctem_pass_runs.read(name)}
+    # #4703: its budget and the cancellations of the rolling hour, as get_fleet_health counts them.
+    answer.update((await cancellable_passes(name)).get(name) or {})
     if name == "attack_surface":
         answer["outcome"] = await _surface_outcome(db, organization_id)
     elif name == "inventory_staleness":
@@ -710,8 +756,16 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
         if inbox:
             return await inbox_read(inbox)
         wanted = (name or "").strip()
-        if wanted and wanted not in ctem_pass_runs.PASS_NAMES:
-            return f"name must be one of {', '.join(ctem_pass_runs.PASS_NAMES)}. Nothing was read."
+        if wanted:
+            # #4703: an id or a display name of any pass get_fleet_health can report cancelled.
+            resolved = resolve_pass_name(wanted)
+            if resolved is None:
+                from app.services import ctem_background_passes
+
+                known = sorted(set(ctem_pass_runs.PASS_NAMES) | set(ctem_background_passes.pass_ids()))
+                return f"name must be one of {', '.join(known)}. Nothing was read."
+            wanted = resolved
+        tracked = not wanted or wanted in ctem_pass_runs.PASS_NAMES
         since_at, until_at = _since(since), _since(until)
         if since and since_at is None:
             return "since must be an ISO-8601 date or time, e.g. 2026-11-20 or 2026-11-20T08:00:00Z."
@@ -722,9 +776,14 @@ def build_ctem_admin_tools(*, user_id: str) -> tuple[list[ToolDefinition], Calla
                 _user, org_id, fact = await _admin(db)
                 if fact or org_id is None:
                     return fact
+                if not tracked:
+                    # #4703: a pass without run history: its budget and cancellations, never a refusal.
+                    answer: dict[str, Any] = {"name": wanted, **(await cancellable_passes(wanted))[wanted]}
+                    answer["note"] = NOT_TRACKED_NOTE
+                    return _dump(answer)
                 if wanted:
                     # #4414: the named pass alone, never every pass's outcomes.
-                    answer: dict[str, Any] = {"name": wanted, **await named_pass_outcome(db, org_id, wanted)}
+                    answer = {"name": wanted, **await named_pass_outcome(db, org_id, wanted)}
                 else:
                     answer = {"passes": await pass_outcomes(db, org_id)}
             answer["note"] = OUTCOMES_NOTE
