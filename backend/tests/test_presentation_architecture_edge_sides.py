@@ -150,7 +150,7 @@ def test_a_lone_edge_may_name_a_lane():
 
 
 def test_a_lane_on_an_edge_to_a_zone_is_refused():
-    assert "edges.0: lane orders the edges between two nodes" in _refused(_with_edge(0, lane=1))
+    assert "edges.0: lane orders the edges between two nodes or two zones" in _refused(_with_edge(0, lane=1))
 
 
 def test_zone_ids_are_unique():
@@ -214,13 +214,59 @@ def test_a_label_two_zones_share_is_refused_as_ambiguous():
     assert "give them ids" in message
 
 
-def test_an_edge_between_two_zones_is_refused():
-    zones = [
-        {"id": "west", "label": "West", "row": 2, "col": 1, "row_span": 2, "col_span": 2},
-        {"id": "east", "label": "East", "row": 2, "col": 3, "row_span": 2, "col_span": 3},
+#: Five stages side by side, one node in each, chained border to border.
+STAGES = {
+    "type": "architecture",
+    "nodes": [{"id": f"n{i}", "label": f"Step {i}", "row": 1, "col": i} for i in range(1, 6)],
+    "zones": [{"id": f"s{i}", "label": f"Stage {i}", "row": 1, "col": i} for i in range(1, 6)],
+    "edges": [
+        {"source": f"zone:s{i}", "target": f"zone:s{i + 1}", "source_side": "right", "target_side": "left"}
+        for i in range(1, 5)
+    ],
+}
+
+
+def test_an_edge_between_two_zones_is_stored_as_written():
+    stored = _stored(copy.deepcopy(STAGES))
+    assert [(e["source"], e["target"]) for e in stored["edges"]] == [
+        ("zone:s1", "zone:s2"),
+        ("zone:s2", "zone:s3"),
+        ("zone:s3", "zone:s4"),
+        ("zone:s4", "zone:s5"),
     ]
-    edges = [{"source": "zone:west", "target": "zone:east"}, *BLOCK["edges"][1:]]
-    assert "edges.0: zone:west -> zone:east joins two zones" in _refused(_block(zones=zones, edges=edges))
+    assert stored["edges"][0]["source_side"] == "right" and stored["edges"][0]["target_side"] == "left"
+
+
+def test_a_zone_tied_to_itself_is_refused():
+    block = copy.deepcopy(STAGES)
+    block["edges"][0] = {"source": "zone:s1", "target": "zone:0"}
+    assert "edges.0: a zone cannot connect to itself ('zone:s1')." in _refused(block)
+
+
+def test_two_zones_take_lanes_like_two_nodes():
+    block = copy.deepcopy(STAGES)
+    block["edges"] = [
+        {"source": "zone:s1", "target": "zone:s2", "lane": 1},
+        {"source": "zone:s2", "target": "zone:s1", "lane": 2},
+        *block["edges"][1:],
+    ]
+    assert [e.get("lane") for e in _stored(block)["edges"][:2]] == [1, 2]
+    block["edges"][1] = {**block["edges"][1], "lane": 1}
+    assert "edges.1: lane 1 between zone:s2 and zone:s1 is already edges.0's" in _refused(block)
+
+
+def test_a_zone_edge_declared_twice_is_refused():
+    block = copy.deepcopy(STAGES)
+    block["edges"].append({"source": "zone:Stage 1", "target": "zone:s2"})
+    assert "edges.4: zone:Stage 1 -> zone:s2 is declared twice (edges.0)" in _refused(block)
+
+
+def test_a_node_with_no_edge_still_needs_a_zone():
+    block = copy.deepcopy(STAGES)
+    block["nodes"].append({"id": "loose", "label": "Loose", "row": 2, "col": 1})
+    assert "node 'loose' has no edge and sits in no zone" in _refused(block)
+    block["zones"].append({"id": "base", "label": "Base", "row": 2, "col": 1, "col_span": 5})
+    assert _stored(block)["zones"][-1]["id"] == "base"
 
 
 def test_an_edge_from_a_node_to_the_zone_that_holds_it_is_refused():
@@ -283,7 +329,8 @@ def test_both_deck_tools_teach_the_edge_sides():
         "honoured even facing away",
         "lane 1, 2",
         "zone:ID, ID being the zone's id",
-        "never an invisible anchor node",
+        "zone to zone runs border to border",
+        "never an invisible node",
     ):
         assert words in ARCHITECTURE_EDGE_HINT
 

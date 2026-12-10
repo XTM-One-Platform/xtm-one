@@ -1516,6 +1516,21 @@ function zoneEnd(ref: ZoneRef, side: Side, toward: Point): RouteEnd {
   };
 }
 
+/**
+ * Where a zone end aims when the other end is a zone too: the centre of the
+ * span the two zones share along `side` (their common height for a left or
+ * right border, their common width for a top or bottom one), so a row of
+ * stages chains at one height; the other zone's centre when they share none.
+ */
+function sharedSpanToward(zone: Rect, other: Rect, side: Side): Point {
+  const horizontal = side === "top" || side === "bottom";
+  const lo = horizontal ? Math.max(zone.x, other.x) : Math.max(zone.y, other.y);
+  const hi = horizontal ? Math.min(zone.x + zone.w, other.x + other.w) : Math.min(zone.y + zone.h, other.y + other.h);
+  const centre = { x: other.x + other.w / 2, y: other.y + other.h / 2 };
+  if (hi - lo <= 0) return centre;
+  return horizontal ? { x: (lo + hi) / 2, y: centre.y } : { x: centre.x, y: (lo + hi) / 2 };
+}
+
 /** The sides of `box` that face `rect`, the widest gap first; every side when the two overlap. */
 function sidesToward(box: Rect, rect: Rect): Side[] {
   const gaps: [Side, number][] = [
@@ -1658,7 +1673,14 @@ function endOptions(route: Route, which: "source" | "target"): EndOption[] {
   const zone = which === "source" ? route.sourceZone : route.targetZone;
   const other = which === "source" ? route.target : route.source;
   if (zone) {
-    // The other end is a node: the validator refuses an edge between two zones.
+    const otherZone = which === "source" ? route.targetZone : route.sourceZone;
+    if (otherZone) {
+      // Border to border: each end at the centre of the span the two zones share.
+      return (pinned ? [pinned] : sidesToward(zone.zone, otherZone.zone)).map((side) => ({
+        end: zoneEnd(zone, side, sharedSpanToward(zone.zone, otherZone.zone, side)),
+        side,
+      }));
+    }
     const toward = { x: anchorCx(other), y: anchorCy(other) };
     return (pinned ? [pinned] : sidesToward(zone.zone, other)).map((side) => ({ end: zoneEnd(zone, side, toward), side }));
   }
@@ -1747,6 +1769,22 @@ function scoreCandidate(
   // elbow (one) only when the elbow runs through a node, across an edge or
   // onto a side already taken.
   return conflicts * 1000 + outside * 100 + crossings * 10 + crowded * 4 + bends * 3 + length(points) * 0.01;
+}
+
+/**
+ * The offset of a zone-to-zone edge along both borders: its lane against the
+ * other laned edges of the same two zones, centred on the shared span; 0 unlaned.
+ */
+function zonePairOffset(route: Route, routed: readonly Route[]): number {
+  const lane = route.edge.lane;
+  if (!lane || !route.sourceZone || !route.targetZone) return 0;
+  const pair = [route.sourceZone.index, route.targetZone.index].sort().join(":");
+  const lanes = routed
+    .filter((other) => other.sourceZone && other.targetZone && other.edge.lane)
+    .filter((other) => [other.sourceZone!.index, other.targetZone!.index].sort().join(":") === pair)
+    .map((other) => other.edge.lane!);
+  const mean = (Math.min(...lanes) + Math.max(...lanes)) / 2;
+  return (lane - mean) * ARCH.LANE;
 }
 
 /** The side a routed edge meets a node on at one end; `null` for a circle end of a tie, or no end there. */
@@ -2163,10 +2201,15 @@ function routeEdges(block: DeckArchitectureBlock, nodes: LayoutNode[], bounds: B
     const sourceNode = sourceZone ? undefined : byId.get(edge.source);
     const targetNode = targetZone ? undefined : byId.get(edge.target);
     const node = sourceNode ?? targetNode;
-    if (!node || !(sourceNode || sourceZone) || !(targetNode || targetZone) || sourceNode === targetNode) return;
-    // A zone end starts on the side of its zone facing the node; the router weighs every side it may take.
-    const toward = { x: anchorCx(node), y: anchorCy(node) };
-    const facing = (zone: ZoneRef, pinned: Side | undefined) => zoneEnd(zone, pinned ?? sidesToward(zone.zone, node)[0], toward);
+    if (!(sourceNode || sourceZone) || !(targetNode || targetZone)) return;
+    if (node ? sourceNode === targetNode : sourceZone!.index === targetZone!.index) return;
+    // A zone end starts on the side of its zone facing the other end; the router weighs every side it may take.
+    const facing = (zone: ZoneRef, pinned: Side | undefined) => {
+      if (node) return zoneEnd(zone, pinned ?? sidesToward(zone.zone, node)[0], { x: anchorCx(node), y: anchorCy(node) });
+      const other = (zone === sourceZone ? targetZone : sourceZone)!.zone;
+      const side = pinned ?? sidesToward(zone.zone, other)[0];
+      return zoneEnd(zone, side, sharedSpanToward(zone.zone, other, side));
+    };
     const source: RouteEnd = sourceNode ?? facing(sourceZone!, edge.source_side);
     const target: RouteEnd = targetNode ?? facing(targetZone!, edge.target_side);
     const wanted = edge.route ?? "auto";
@@ -2279,8 +2322,10 @@ function routeEdges(block: DeckArchitectureBlock, nodes: LayoutNode[], bounds: B
     const side = routeSide(route, end);
     if (!side) return 0;
     if (zoneOfEnd(route, end)) {
-      // A zone end follows its node's lane straight across when the two face each other.
       const other = end === "source" ? "target" : "source";
+      // Two zones: the lanes of the pair part their arrows, one offset at both borders.
+      if (zoneOfEnd(route, other)) return zonePairOffset(route, routed);
+      // A zone end follows its node's lane straight across when the two face each other.
       return routeSide(route, other) === OPPOSITE[side] ? offsetOf(route, other) : 0;
     }
     const node = end === "source" ? route.source : route.target;
@@ -2501,8 +2546,58 @@ function gridFor(block: DeckArchitectureBlock, assets: ArchitectureAssets | unde
     const size = nodeLogoSize(node, assets, boost)!;
     need = Math.max(need, Math.ceil(size.h * size.ratio + 2 * SIZED_LOGO_INSET));
   }
-  if (need <= ARCH.COL_W) return DEFAULT_GRID;
-  return { colW: Math.max(ARCH.COL_W, Math.min(cap, need)), colGap: SIZED_COL_GAP };
+  const grid = need <= ARCH.COL_W ? DEFAULT_GRID : { colW: Math.max(ARCH.COL_W, Math.min(cap, need)), colGap: SIZED_COL_GAP };
+  const gap = zoneEdgeLabelGap(block);
+  return gap > grid.colGap ? { ...grid, colGap: gap } : grid;
+}
+
+/** The room a zone-to-zone label keeps from its line's ends beyond `LABEL_END_MARGIN`, so its pill is clear of both borders. */
+const ZONE_EDGE_LABEL_SLACK = 4;
+
+/**
+ * The column gap the labelled zone-to-zone edges of `block` need: an edge
+ * between two zones side by side runs in the one gutter between their borders
+ * (`colGap - 2 * ARCH.ZONE_INSET`), so that gutter must hold its pill on the
+ * line with its end margins and arrowheads, as the wider gap beside a node
+ * does for a node edge. 0 when no such edge has a label.
+ */
+function zoneEdgeLabelGap(block: DeckArchitectureBlock): number {
+  const zones = block.zones ?? [];
+  let gap = 0;
+  for (const edge of block.edges ?? []) {
+    if (!edge.label) continue;
+    if ([edge.source_side, edge.target_side].some((side) => side === "top" || side === "bottom")) continue;
+    const a = resolveZoneRef(edge.source, zones);
+    const b = resolveZoneRef(edge.target, zones);
+    if (a === null || b === null || a === b) continue;
+    const range = (zone: DeckArchitectureZone) => ({
+      col: zone.col,
+      lastCol: zone.col + Math.max(1, zone.col_span ?? 1) - 1,
+      row: zone.row,
+      lastRow: zone.row + Math.max(1, zone.row_span ?? 1) - 1,
+    });
+    const s = range(zones[a]);
+    const t = range(zones[b]);
+    const sideBySide = t.col === s.lastCol + 1 || s.col === t.lastCol + 1;
+    const rowsMeet = s.row <= t.lastRow && t.row <= s.lastRow;
+    if (!sideBySide || !rowsMeet) continue;
+    const text = layoutText(edge.label, {
+      fontSize: ARCH.EDGE_FS,
+      lineHeight: ARCH.EDGE_LABEL_H,
+      weight: 500,
+      maxWidth: ARCH.COL_W + ARCH.COL_GAP,
+      maxLines: 1,
+    });
+    const heads = headsOf(edge);
+    const run =
+      text.width +
+      2 * ARCH.EDGE_LABEL_PAD +
+      2 * (LABEL_END_MARGIN + ZONE_EDGE_LABEL_SLACK) +
+      (heads.start ? ARCH.ARROW_HEAD : 0) +
+      (heads.end ? ARCH.ARROW_HEAD : 0);
+    gap = Math.max(gap, Math.ceil(run + 2 * ARCH.ZONE_INSET));
+  }
+  return gap;
 }
 
 /** The layout at vertical density `v` (1 = the natural metrics), on `grid`, sized logos raised by `logoBoost`. */

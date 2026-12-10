@@ -751,8 +751,8 @@ ARCHITECTURE_EDGE_HINT = (
     "An architecture edge takes source_side / target_side (top, right, bottom, left) to leave and enter "
     "by that side, honoured even facing away, the route bending as needed; the edges of one pair of nodes "
     "take lane 1, 2 to run as parallel arrows at one height on both nodes (an exchange is level without "
-    "lanes too); and an edge ends on a zone's border with target (or source) zone:ID, ID being the zone's "
-    "id (set one on the zone), its label or its index - never an invisible anchor node."
+    "lanes too); an edge ends on a zone's border with target or source zone:ID, ID being the zone's id "
+    "(set one), label or index; zone to zone runs border to border - never an invisible node."
 )
 
 
