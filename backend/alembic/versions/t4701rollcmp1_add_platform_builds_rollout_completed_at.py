@@ -27,7 +27,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "t4701rollcmp1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "s4686addsrc1"
+down_revision: str | Sequence[str] | None = "t4714ucredkey1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
