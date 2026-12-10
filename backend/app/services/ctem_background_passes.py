@@ -159,7 +159,9 @@ async def _decide_within(
                 # #4687: the connection was lost or invalidated mid-pass: the batches committed stay, the
                 # rest waits for the next run, which starts on a clean session.
                 stopped = progress.outcome()
-                logger.warning("CTEM %s stopped on a lost database connection (%s): %s", name, type(exc).__name__, stopped)
+                logger.warning(
+                    "CTEM %s stopped on a lost database connection (%s): %s", name, type(exc).__name__, stopped
+                )
                 return {**stopped, "stopped": 1, "connection_lost": 1, "phases": dict(progress.phases)}
     if progress.phases:
         done["phases"] = dict(progress.phases)

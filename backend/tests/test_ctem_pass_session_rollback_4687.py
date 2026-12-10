@@ -257,8 +257,8 @@ async def _decide(rows: list[Any], evaluate: Any, monkeypatch: pytest.MonkeyPatc
         rows,
         counts,
         {None: gate.ScenarioIndex()},
-        {"org": None},
-        {"org": None},
+        {"org": None},  # type: ignore[dict-item]
+        {"org": None},  # type: ignore[dict-item]
         None,
         NOW,
         True,
