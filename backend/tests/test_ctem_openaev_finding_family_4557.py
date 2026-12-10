@@ -84,7 +84,9 @@ def test_the_family_title_counts_its_hosts() -> None:
         (["note", "note"], "close"),
         (["passive", "orphan", "unlinked"], "close"),
         (["weakness", "weakness"], "fold"),
-        (["note", "weakness"], None),
+        (["note", "weakness"], "set_aside"),
+        (["weakness", "weakness", "passive"], "set_aside"),
+        (["weakness", "unread"], None),
         (["note", "unread"], None),
         (["note", ""], None),
         ([], None),
@@ -126,6 +128,80 @@ def test_the_family_key_of_a_case_is_shared_or_none() -> None:
     mixed = [_signal("a.example.com"), _signal("b.example.com", value="other weakness")]
     assert repair.family_key_of(mixed) is None
     assert repair.family_key_of([_signal(kind="cve", value="CVE-2024-1")]) is None
+
+
+#: Values the ``tls-pqc`` injector writes: host, port, certificate name, then the weakness tag.
+_TLS_PQC_VALUES = (
+    "ctem.example.io:443: certificate 'YR2' key RSA 2048 bits is below the RSA 3072 transition floor"
+    " [key below transition floor]",
+    "ctem.example.io:443: certificate 'E7' key RSA 2048 bits is below the RSA 3072 transition floor"
+    " [key below transition floor]",
+    "vpn.example.org:8443: certificate 'vpn-edge' key RSA 2048 bits is below the RSA 3072 transition floor"
+    " [key below transition floor]",
+    "vpn.example.org:8443: certificate 'R11' key RSA 2048 bits is below the RSA 3072 transition floor"
+    " [key below transition floor]",
+)
+
+
+def test_real_tls_pqc_values_of_two_hosts_and_two_certificates_share_one_family() -> None:
+    hosts = ("ctem.example.io", "ctem.example.io", "vpn.example.org", "vpn.example.org")
+    fixes = [loop.fix_of(_signal(h, value=v)) for h, v in zip(hosts, _TLS_PQC_VALUES, strict=True)]  # type: ignore[arg-type]
+    assert {f.key for f in fixes} == {"close_exposure:finding/[key below transition floor]"}
+    assert fixes[0].title == "Key below transition floor on ctem.example.io"
+    assert loop.finding_family_title(loop.finding_family_label("[key below transition floor]"), 2) == (
+        "Key below transition floor on 2 hosts"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "family"),
+    [
+        ("a.example.com:443: classical key exchange only [TLS-PQC-CLASSICAL-KEY-EXCHANGE]", "TLS-PQC-CLASSICAL-KEY-EXCHANGE"),
+        ("b.example.com:443: tls-pqc-classical-key-exchange on X25519", "TLS-PQC-CLASSICAL-KEY-EXCHANGE"),
+        ("[key below transition floor]", "[key below transition floor]"),
+        ("weak cipher suite offered", "weak cipher suite offered"),
+        ("", ""),
+    ],
+)
+def test_the_family_of_a_value_is_its_tls_pqc_id_then_its_tag_then_itself(value: str, family: str) -> None:
+    assert loop.finding_family_of_value(value) == family
+
+
+def test_a_tls_pqc_id_inside_a_value_keys_on_migrate_cryptography() -> None:
+    one = loop.fix_of(_signal("a.example.com", value="a.example.com:443: x [TLS-PQC-CLASSICAL-KEY-EXCHANGE]"))  # type: ignore[arg-type]
+    two = loop.fix_of(_signal("b.example.com", value="b.example.com:8443: y [TLS-PQC-CLASSICAL-KEY-EXCHANGE]"))  # type: ignore[arg-type]
+    assert one.key == two.key == "migrate_cryptography:tls/tls-pqc-classical-key-exchange"
+
+
+def test_a_case_of_two_weaknesses_and_a_passive_note_sets_the_note_aside_then_folds() -> None:
+    rows = [
+        _signal("ctem.example.io", value=_TLS_PQC_VALUES[0]),
+        _signal("ctem.example.io", value=_TLS_PQC_VALUES[1]),
+        _signal(
+            "ctem.example.io",
+            kind="text",
+            value="ctem.example.io:443: leaf key RSA 2048 below the RSA 3072 transition floor",
+            finding_observation="PASSIVE",
+        ),
+    ]
+    for row in rows:
+        row.lens = "outside"
+        row.source_external_id = "f"
+    classes = [repair.signal_class(r) for r in rows]
+    assert classes == ["weakness", "weakness", "passive"]
+    assert repair.case_verdict(classes) == "set_aside"
+    weak = [r for r, c in zip(rows, classes, strict=True) if c == "weakness"]
+    found = repair.family_key_of(weak)
+    assert found is not None and found[0] == "close_exposure:finding/[key below transition floor]"
+    assert repair.family_key_of(rows) is None
+
+
+def test_a_signal_set_aside_leaves_the_next_pass() -> None:
+    row = _signal(rescoped=repair.REASON_CODE)
+    assert repair.is_set_aside(row)
+    assert not repair.is_set_aside(_signal())
+    assert repair.UPGRADE_REPAIR_VERSION == "4644"
+    assert "set_aside" in repair.COUNTS
 
 
 def test_the_repair_classifies_a_stored_note_as_note() -> None:

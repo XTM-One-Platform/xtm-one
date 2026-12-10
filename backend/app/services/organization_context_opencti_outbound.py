@@ -27,10 +27,24 @@ this sync created its System.
 
 :func:`plan_opencti_outbound` is the pure rule; :func:`run_opencti_outbound`
 reads only the objects this sync created and writes with the owner's token.
+
+The writer never calls a knowledge mutation (#4648, Sam, 10 Dec 2026): XTM One
+registers itself as an ``EXTERNAL_IMPORT`` connector of the OpenCTI (one fixed
+connector id per XTM One instance, :func:`connector_id`) and sends STIX 2.1
+bundles through ``stixBundlePush``; OpenCTI's workers ingest them from the
+connector's queue, with their own back-pressure and retries. Every object
+carries its deterministic STIX id (:func:`system_stix_id`,
+:func:`software_stix_id`, :func:`relationship_stix_id`, the ids OpenCTI derives
+itself), so a re-sent object is an upsert and a Software merges with the one a
+connector reports. A deletion is the object with the ``opencti_operation:
+delete`` extension. ``outbound_ids`` holds the STIX ids from then on; an
+internal id an earlier run stored is replaced by its object's ``standard_id`` at
+the next read.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -62,6 +76,50 @@ _UNSET = frozenset({"", "unknown"})
 SYSTEM_PREFIX = "system:"
 SOFTWARE_PREFIX = "software:"
 USES_PREFIX = "uses:"
+
+#: The namespace of STIX 2.1 deterministic ids, the one OpenCTI derives its standard ids with.
+STIX_NAMESPACE = uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")
+#: The namespace of the connector id XTM One registers on an OpenCTI (stable per XTM One instance).
+CONNECTOR_NAMESPACE = uuid.UUID("3f0b9a52-6c55-4f0e-9d0b-6f6f1c1f4648")
+#: The connector XTM One registers: its name and type in OpenCTI's connector list.
+CONNECTOR_NAME = "XTM One"
+CONNECTOR_TYPE = "EXTERNAL_IMPORT"
+#: OpenCTI's STIX extension: carries ``opencti_operation`` on a deletion.
+OPENCTI_EXTENSION = "extension-definition--ea279b3e-5c71-4632-ac08-831c66a786ba"
+#: Objects per bundle: a run of any size is sent whole, a bundle at a time.
+BUNDLE_SIZE = 5000
+
+
+def _stix_uuid(data: Mapping[str, Any]) -> str:
+    # RFC 8785 for a flat object of strings (or a list of strings): sorted keys, no spaces, UTF-8 as is.
+    canonical = json.dumps(dict(data), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return str(uuid.uuid5(STIX_NAMESPACE, canonical))
+
+
+def system_stix_id(name: str) -> str:
+    """The standard id OpenCTI gives a System named *name* (``identity``: name lower-cased, class)."""
+    return f"identity--{_stix_uuid({'name': str(name).lower().strip(), 'identity_class': 'system'})}"
+
+
+def software_stix_id(body: Mapping[str, Any]) -> str:
+    """The standard id of a Software observable (name lower-cased, cpe, swid, vendor, version)."""
+    data: dict[str, Any] = {}
+    for field_name in ("name", "cpe", "swid", "vendor", "version"):
+        value = str(body.get(field_name) or "").strip()
+        if value:
+            data[field_name] = value.lower() if field_name == "name" else value
+    return f"software--{_stix_uuid(data)}"
+
+
+def relationship_stix_id(relationship_type: str, source_ref: str, target_ref: str) -> str:
+    """The standard id of a relationship without start or stop time."""
+    data = {"relationship_type": relationship_type, "source_ref": source_ref, "target_ref": target_ref}
+    return f"relationship--{_stix_uuid(data)}"
+
+
+def connector_id(instance_id: str) -> str:
+    """The connector id XTM One registers on the OpenCTI: fixed for one XTM One instance."""
+    return str(uuid.uuid5(CONNECTOR_NAMESPACE, f"organization-context:{instance_id}"))
 
 
 def _fold(value: Any) -> str:
@@ -196,17 +254,18 @@ def plan_opencti_outbound(
 
 _READ = (
     "query XtmOutboundRead($filters: FilterGroup) {\n"
-    "  systems(first: 500, filters: $filters) { edges { node { id name %s } } }\n"
-    "  stixCyberObservables(first: 500, filters: $filters) { edges { node { id entity_type } } }\n"
-    "  stixCoreRelationships(first: 500, filters: $filters) { edges { node { id relationship_type } } }\n"
+    "  systems(first: 500, filters: $filters) { edges { node { id standard_id name %s } } }\n"
+    "  stixCyberObservables(first: 500, filters: $filters) { edges { node { id standard_id entity_type } } }\n"
+    "  stixCoreRelationships(first: 500, filters: $filters) { edges { node { id standard_id relationship_type } } }\n"
     "}\n"
 )
 
 
 def _ids_filter(ids: list[str]) -> dict[str, Any]:
+    # ``ids`` matches an internal id, a standard id or an alias STIX id.
     return {
         "mode": "and",
-        "filters": [{"key": ["id"], "values": ids, "operator": "eq", "mode": "or"}],
+        "filters": [{"key": ["ids"], "values": ids, "operator": "eq", "mode": "or"}],
         "filterGroups": [],
     }
 
@@ -221,7 +280,7 @@ async def _taxonomy(gql: Any) -> tuple[bool, str | None]:
 
 
 async def _read_current(gql: Any, ids: list[str], taxonomy: bool) -> tuple[dict[str, dict[str, Any]], str | None]:
-    """The objects of *ids* OpenCTI still holds, by id (500 at a time)."""
+    """The objects of *ids* OpenCTI still holds, by internal id and by standard id (500 at a time)."""
     attributes = " ".join(SYSTEM_FIELDS.values()) if taxonomy else ""
     found: dict[str, dict[str, Any]] = {}
     for start in range(0, len(ids), 500):
@@ -231,9 +290,18 @@ async def _read_current(gql: Any, ids: list[str], taxonomy: bool) -> tuple[dict[
         for root in ("systems", "stixCyberObservables", "stixCoreRelationships"):
             for edge in (data.get(root) or {}).get("edges") or []:
                 node = edge.get("node") or {}
-                if node.get("id"):
-                    found[str(node["id"])] = node
+                for key in ("id", "standard_id"):
+                    if node.get(key):
+                        found[str(node[key])] = node
     return found, None
+
+
+def _to_stix_ids(ids: dict[str, str], current: Mapping[str, Mapping[str, Any]]) -> None:
+    """Replace an internal id an earlier (direct API) run stored by its object's standard id."""
+    for key, object_id in list(ids.items()):
+        standard = str((current.get(object_id) or {}).get("standard_id") or "")
+        if standard and standard != object_id:
+            ids[key] = standard
 
 
 async def _installations(
@@ -315,76 +383,214 @@ async def run_opencti_outbound(
     plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy)
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
+    _to_stix_ids(ids, current)
     if not apply:
         return plan, ids
-    return plan, await _apply(gql, plan, ids)
+    from app.api.v1.platform_settings_helpers import get_platform_settings
+
+    settings_row = await get_platform_settings(db)
+    connector, err = await _register(gql, connector_id(str(settings_row.id)))
+    if err:
+        plan.error = f"OpenCTI: {err}"[:500]
+        return plan, ids
+    return plan, await _apply(gql, plan, ids, connector=connector, current=current)
 
 
-async def _apply(gql: Any, plan: OutboundPlan, ids: dict[str, str]) -> dict[str, str]:
-    errors: list[str] = []
+# --------------------------------------------------------------------------- the connector and the bundles
+
+_REGISTER = (
+    "mutation XtmRegisterConnector($input: RegisterConnectorInput) {\n"
+    "  registerConnector(input: $input) { id connector_state }\n"
+    "}\n"
+)
+_WORK_ADD = (
+    "mutation XtmWorkAdd($connectorId: String!, $friendlyName: String) {\n"
+    "  workAdd(connectorId: $connectorId, friendlyName: $friendlyName) { id }\n"
+    "}\n"
+)
+_BUNDLE_PUSH = (
+    "mutation XtmStixBundlePush($connectorId: String!, $bundle: String!, $work_id: String) {\n"
+    "  stixBundlePush(connectorId: $connectorId, bundle: $bundle, work_id: $work_id)\n"
+    "}\n"
+)
+#: The answer of an OpenCTI without the connector API this writer needs.
+NOT_SUPPORTED = "this OpenCTI does not support connector registration and stixBundlePush: not supported"
+
+
+def _unsupported(error: str) -> bool:
+    lowered = (error or "").lower()
+    return "cannot query field" in lowered and any(
+        f'"{name}"' in lowered for name in ("registerconnector", "stixbundlepush", "workadd")
+    )
+
+
+async def _register(gql: Any, connector: str) -> tuple[str, str | None]:
+    """Register (or refresh) XTM One's connector on the OpenCTI; ``(connector id, error)``."""
+    variables = {
+        "input": {
+            "id": connector,
+            "name": CONNECTOR_NAME,
+            "type": CONNECTOR_TYPE,
+            "scope": [],
+            "auto": False,
+            "only_contextual": False,
+            "playbook_compatible": False,
+        }
+    }
+    data, err = await gql(_REGISTER, variables)
+    if err:
+        return connector, NOT_SUPPORTED if _unsupported(err) else err
+    if not (data.get("registerConnector") or {}).get("id"):
+        return connector, "the connector registration answered no id"
+    return connector, None
+
+
+def system_object(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    """The STIX 2.1 identity of a System (``identity_class`` system, the #19943 attributes as is)."""
+    obj: dict[str, Any] = {
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": system_stix_id(name),
+        "identity_class": "system",
+    }
+    obj.update({k: v for k, v in body.items() if v not in (None, "")})
+    return obj
+
+
+def software_object(body: Mapping[str, Any]) -> dict[str, Any]:
+    """The STIX 2.1 Software observable of one installation."""
+    return {"type": "software", "spec_version": "2.1", "id": software_stix_id(body), **dict(body)}
+
+
+def uses_object(system_ref: str, software_ref: str) -> dict[str, Any]:
+    """The ``uses`` relationship of one installation."""
+    return {
+        "type": "relationship",
+        "spec_version": "2.1",
+        "id": relationship_stix_id(INSTALLATION_RELATIONSHIP, system_ref, software_ref),
+        "relationship_type": INSTALLATION_RELATIONSHIP,
+        "source_ref": system_ref,
+        "target_ref": software_ref,
+    }
+
+
+def delete_object(stix_id: str) -> dict[str, Any]:
+    """A deletion: the object id with OpenCTI's ``opencti_operation: delete`` extension."""
+    stix_type = stix_id.split("--", 1)[0]
+    return {
+        "type": stix_type,
+        "spec_version": "2.1",
+        "id": stix_id,
+        "extensions": {OPENCTI_EXTENSION: {"extension_type": "property-extension", "opencti_operation": "delete"}},
+    }
+
+
+def build_bundle_objects(
+    plan: OutboundPlan, ids: dict[str, str], current: Mapping[str, Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]:
+    """The objects of *plan* (``(upserts, deletions, forget)``), updating *ids* to the STIX ids they carry.
+
+    A System created or patched is sent whole: OpenCTI upserts on its standard id. A ``uses`` is
+    sent with its System and Software, so the worker resolves both ends in the same bundle.
+    The keys of a deleted object stay in *ids*: ``forget`` maps each deletion's STIX id to the keys
+    to drop once the bundle carrying it is accepted (:func:`forget_deleted`), so a failed push is
+    planned again by the next run.
+    """
+    upserts: list[dict[str, Any]] = []
+    sent: set[str] = set()
+
+    def add(obj: dict[str, Any]) -> None:
+        if obj["id"] not in sent:
+            sent.add(obj["id"])
+            upserts.append(obj)
+
     for name, _ in plan.create:
-        data, err = await gql(
-            "mutation XtmSystemAdd($input: SystemAddInput!) { systemAdd(input: $input) { id } }",
-            {"input": plan.bodies[name]},
-        )
-        new_id = str((data.get("systemAdd") or {}).get("id") or "") if not err else ""
-        if not new_id:
-            errors.append(f"{name}: {err or 'no id answered'}")
-            continue
-        ids[system_key(name)] = new_id
-    for system_id, name, _ in plan.update:
-        _, err = await gql(
-            "mutation XtmSystemPatch($id: ID!, $input: [EditInput]!) { stixDomainObjectEdit(id: $id) "
-            "{ fieldPatch(input: $input) { id } } }",
-            {"id": system_id, "input": plan.patches[name]},
-        )
-        if err:
-            errors.append(f"{name}: {err}")
+        add(system_object(name, plan.bodies[name]))
+        ids[system_key(name)] = system_stix_id(name)
+    for _system_id, name, _ in plan.update:
+        node = current.get(_system_id) or {}
+        body: dict[str, Any] = {"name": str(node.get("name") or name), "description": SYSTEM_DESCRIPTION}
+        body.update({edit["key"]: edit["value"][0] for edit in plan.patches.get(name, [])})
+        add(system_object(name, body))
+    software_ids: dict[str, str] = {}
     for key, soft in plan.software:
-        data, err = await gql(
-            "mutation XtmSoftwareAdd($type: String!, $software: SoftwareAddInput) "
-            "{ stixCyberObservableAdd(type: $type, Software: $software) { id } }",
-            {"type": "Software", "software": soft},
-        )
-        new_id = str((data.get("stixCyberObservableAdd") or {}).get("id") or "") if not err else ""
-        if not new_id:
-            errors.append(f"{soft['name']}: {err or 'no id answered'}")
-            continue
-        ids[key] = new_id
+        obj = software_object(soft)
+        add(obj)
+        software_ids[key] = obj["id"]
+        ids[key] = obj["id"]
     for key, from_key, to_key in plan.relations:
-        from_id, to_id = ids.get(from_key), ids.get(to_key)
-        if not (from_id and to_id):
-            continue  # its System or Software failed above: reported there
-        data, err = await gql(
-            "mutation XtmUsesAdd($input: StixCoreRelationshipAddInput!) "
-            "{ stixCoreRelationshipAdd(input: $input) { id } }",
-            {"input": {"fromId": from_id, "toId": to_id, "relationship_type": INSTALLATION_RELATIONSHIP}},
-        )
-        new_id = str((data.get("stixCoreRelationshipAdd") or {}).get("id") or "") if not err else ""
-        if not new_id:
-            errors.append(f"{key}: {err or 'no id answered'}")
-            continue
-        ids[key] = new_id
+        source_ref = ids.get(from_key) or ""
+        target_ref = software_ids.get(to_key) or ids.get(to_key) or ""
+        if not (source_ref.startswith("identity--") and target_ref.startswith("software--")):
+            continue  # an id an earlier run stored that OpenCTI no longer answers: created again next run
+        obj = uses_object(source_ref, target_ref)
+        add(obj)
+        ids[key] = obj["id"]
+
+    def stix_id(object_id: str) -> str:
+        # A plan made on ids an earlier run stored as internal ids: delete by the standard id.
+        return str((current.get(object_id) or {}).get("standard_id") or object_id)
+
+    deletions: list[dict[str, Any]] = []
+    forget: dict[str, list[str]] = {}
+
+    def delete(key: str, object_id: str, *extra: str) -> None:
+        obj = delete_object(stix_id(object_id))
+        if obj["id"] not in forget:
+            deletions.append(obj)
+        forget.setdefault(obj["id"], []).extend([key, *extra])
+
     for key, object_id in plan.relations_delete:
-        _, err = await gql(
-            "mutation XtmUsesDelete($id: ID!) { stixCoreRelationshipEdit(id: $id) { delete } }", {"id": object_id}
-        )
-        if err:
-            errors.append(f"delete {key}: {err}")
-        else:
-            ids.pop(key, None)
+        delete(key, object_id)
     for key, object_id in plan.delete:
-        _, err = await gql(
-            "mutation XtmSystemDelete($id: ID!) { stixDomainObjectEdit(id: $id) { delete } }", {"id": object_id}
-        )
-        if err:
-            errors.append(f"delete {key}: {err}")
-            continue
-        ids.pop(key, None)
         prefix = f"{USES_PREFIX}{key.removeprefix(SYSTEM_PREFIX)}|"
-        for gone in [k for k in ids if k.startswith(prefix)]:
-            ids.pop(gone, None)  # deleted with its System
+        delete(key, object_id, *[k for k in ids if k.startswith(prefix)])  # its uses go with it
     for key in plan.released:
         ids.pop(key, None)  # no asset runs it any more: the observable stays, shared by its STIX id
+    return upserts, deletions, forget
+
+
+def forget_deleted(ids: dict[str, str], bundle: Mapping[str, Any], forget: Mapping[str, list[str]]) -> None:
+    """Drop from *ids* the keys of the deletions *bundle* carried, once OpenCTI accepted it."""
+    for obj in bundle.get("objects") or []:
+        for key in forget.get(str(obj.get("id") or ""), []):
+            ids.pop(key, None)
+
+
+def bundles(objects: list[dict[str, Any]], size: int = BUNDLE_SIZE) -> list[dict[str, Any]]:
+    """*objects* cut into STIX bundles of at most *size* objects, each with a deterministic id."""
+    out: list[dict[str, Any]] = []
+    for start in range(0, len(objects), size):
+        chunk = objects[start : start + size]
+        bundle_id = f"bundle--{_stix_uuid({'objects': [o['id'] for o in chunk]})}"
+        out.append({"type": "bundle", "id": bundle_id, "objects": chunk})
+    return out
+
+
+async def _apply(
+    gql: Any,
+    plan: OutboundPlan,
+    ids: dict[str, str],
+    *,
+    connector: str,
+    current: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, str]:
+    """Send *plan* as STIX bundles to XTM One's connector queue: one work, no knowledge mutation."""
+    upserts, deletions, forget = build_bundle_objects(plan, ids, current or {})
+    if not (upserts or deletions):
+        return ids
+    data, err = await gql(_WORK_ADD, {"connectorId": connector, "friendlyName": "XTM One organization inventory"})
+    if err:
+        plan.error = f"OpenCTI: {NOT_SUPPORTED if _unsupported(err) else err}"[:500]
+        return ids  # the deleted keys stay: the next run plans their deletion again
+    work_id = str((data.get("workAdd") or {}).get("id") or "") or None
+    errors: list[str] = []
+    # Upserts first, deletions after: a System deleted never comes back through a later bundle.
+    for bundle in [*bundles(upserts), *bundles(deletions)]:
+        _, err = await gql(_BUNDLE_PUSH, {"connectorId": connector, "bundle": json.dumps(bundle), "work_id": work_id})
+        if err:
+            errors.append(f"{bundle['id']}: {NOT_SUPPORTED if _unsupported(err) else err}")
+        else:
+            forget_deleted(ids, bundle, forget)
     plan.error = "; ".join(errors)[:500]
     return ids

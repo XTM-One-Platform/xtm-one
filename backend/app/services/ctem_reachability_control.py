@@ -14,6 +14,13 @@ outcome as ``control`` {target, answered}:
 - the control did not answer: a scanner egress fault, never a case result.
   The case is left unchanged and the administrators get ONE alert per
   scanner (provider) per UTC day, however many cases the run checks.
+
+The profile field is an override, not a precondition (#4636): when it is empty,
+the loop derives a control in the same run from its integrations, a host of the
+organization's OpenAEV or attack-surface inventory known to answer on a port
+(``inventory``), or the scanner's own egress self-check (``egress_self_check``),
+and passes its ``source``; the note names it. A derived control that did not
+answer is the same scanner egress fault.
 """
 
 from __future__ import annotations
@@ -39,14 +46,21 @@ EGRESS_FAULT_ANSWER = (
 )
 
 
+#: Where a control comes from (#4636): declared in the profile, or derived in the run when none is declared.
+CONTROL_SOURCES: tuple[str, ...] = ("profile", "inventory", "egress_self_check")
+#: How the note names a derived control's source.
+_SOURCE_LABELS = {"inventory": "derived from the inventory", "egress_self_check": "scanner egress self-check"}
+
+
 class ControlError(ValueError):
     """A ``control`` argument that does not say its target and its outcome."""
 
 
 def parse_control(value: Any) -> dict[str, Any] | None:
-    """``{target, answered}`` from the writer's ``control``, or ``None`` when none was passed.
+    """``{target, answered, source}`` from the writer's ``control``, or ``None`` when none was passed.
 
-    ``answered`` must be a boolean: a control whose outcome is unknown is not a control.
+    ``answered`` must be a boolean: a control whose outcome is unknown is not a control. ``source`` is one
+    of :data:`CONTROL_SOURCES`, ``profile`` when the writer did not say (#4636).
     """
     if value is None or value == {}:
         return None
@@ -56,13 +70,18 @@ def parse_control(value: Any) -> dict[str, Any] | None:
     answered = value.get("answered")
     if not target or not isinstance(answered, bool):
         raise ControlError("control needs its target and answered (true or false)")
-    return {"target": target, "answered": answered}
+    source = str(value.get("source") or "profile").strip()
+    if source not in CONTROL_SOURCES:
+        raise ControlError(f"control source is one of {', '.join(CONTROL_SOURCES)}")
+    return {"target": target, "answered": answered, "source": source}
 
 
 def control_note(control: Mapping[str, Any], note: str | None) -> str:
     """The entry's note with the control named first, so the case page says why it is conclusive or not."""
     outcome = "answered" if control["answered"] else "did not answer"
-    head = f"reachability control {control['target']} {outcome}."
+    label = _SOURCE_LABELS.get(str(control.get("source") or ""))
+    named = f"{control['target']} ({label})" if label else control["target"]
+    head = f"reachability control {named} {outcome}."
     rest = (note or "").strip()
     return f"{head} {rest}" if rest else head
 

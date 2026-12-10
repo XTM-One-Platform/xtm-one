@@ -47,7 +47,13 @@ NO_RUN_AS = "no run-as user: enable the source again and pick the user it provis
 
 
 #: The OpenAEV events provisioned whatever path is on: they move an open case (validation, re-test).
-OPENAEV_CASE_EVENTS: tuple[str, ...] = ("simulation_finished", "finding_updated", "finding_deleted")
+OPENAEV_CASE_EVENTS: tuple[str, ...] = (
+    "simulation_finished",
+    # #4628: a one-off validation of one inject runs as an atomic test.
+    "atomic_test_finished",
+    "finding_updated",
+    "finding_deleted",
+)
 
 
 def _listened(excluded: dict[str, set[tuple[str, ...]]] | None, path: str, provider: str, name: str) -> bool:

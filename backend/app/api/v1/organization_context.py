@@ -2046,10 +2046,11 @@ async def get_canonical_asset(
     ``crypto`` (#3976 slice 5): the cryptographic components the discovery sources stored on it
     (Tenable, Wiz, CrowdStrike, Cloudflare, CBOM), matched on its name and its records' host keys.
 
-    Each record carries ``url`` (#4299): its page in the product it came from, ``null`` when unknown.
+    Each record carries ``url`` (#4299): its page in the product it came from, ``null`` when unknown
+    (an OpenCRQ record needs its tenant too, #4659).
     """
     from app.services.ctem_crypto_store import components_for_asset
-    from app.services.organization_asset_links import module_bases, with_record_urls
+    from app.services.organization_asset_links import has_source, module_bases, opencrq_tenant, with_record_urls
     from app.services.organization_asset_store import get_asset
 
     org = await _built_store(db)
@@ -2068,7 +2069,11 @@ async def get_canonical_asset(
     if found is None or org is None:
         raise HTTPException(status_code=404, detail="Asset not found")
     found["crypto"] = await components_for_asset(db, org, found.get("name"), found.get("records") or [])
-    found["records"] = with_record_urls(found.get("records") or [], await module_bases(db))
+    records = found.get("records") or []
+    bases = await module_bases(db)
+    if "opencrq" in bases and has_source(records, "opencrq"):
+        bases["opencrq_tenant"] = await opencrq_tenant(db, str(_user.id))
+    found["records"] = with_record_urls(records, bases)
     return found
 
 

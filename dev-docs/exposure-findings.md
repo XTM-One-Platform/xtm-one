@@ -1,0 +1,62 @@
+# Exposure findings
+
+The exposure findings layer keeps what each source read, apart from the CTEM
+routing. It is the input of the distribution to OpenCRQ, OpenCTI and OpenAEV
+(slices S2 to S4); this page covers the layer itself (slice S1a).
+
+## Three switches, three meanings
+
+| Switch | Stored in | Off means |
+| --- | --- | --- |
+| Intake | `exposure_intake` (one row per integration, no row = on) | The integration is never read; its deliveries keep nothing: no finding, no signal. |
+| Routing | `signal_sources.excluded`, `excluded_integrations` (unchanged) | The finding is kept; no CTEM signal is created on that path. |
+| Demand | `exposure_findings.source_in_demand` | A polled source is read only when a CTEM path routes it or a distribution destination registered it (`register_demand`). |
+
+The migration writes no intake row, so every connected integration keeps
+feeding on the day the layer ships, and the routing keeps its meaning.
+
+## Where a finding is written
+
+Every reader writes first, then routes:
+
+- Sync readers (scanners, EDRs, GitLab, Defender TVM) through
+  `ctem_code_findings.record_findings(..., integration_id=...)`:
+  `exposure_findings.rows_of_read` builds the rows from the same
+  `FindingSpec.fields` the signal uses, `exposure_findings.record` upserts them
+  before the routing check.
+- Webhook deliveries through `ctem_signal_listeners.note_event`: the intake is
+  checked first, the routing next; the finding the delivery carries is written
+  either way (`_keep_finding`), a resync replay writes nothing.
+
+## Rows
+
+One row per `(organization, source provider, integration, asset key, finding
+key)`. The finding key is the CVE, else the scanner's check id, else the code
+rule and location (`finding_key`). `kind` follows the CTEM path the reader
+routes to (`PATH_KINDS`); a threat, a rating or a stale asset is not a finding.
+A secret is kept by `secret_fingerprint` (sha256 of the name the source gives
+it), never its value. `asset_quality` is `stable` when one identity key is a
+key a scope gate resolves without a name match, else `weak`.
+
+## Close and cut reads
+
+`record(complete=False)` writes and closes nothing: a cut or failed read never
+marks a finding fixed. Only an asset a sync read covered whole has its
+no-longer-listed findings marked `fixed`. A delivery (`close_gone=False`)
+closes nothing.
+
+## Retention
+
+`last_used_at` moves when a path routed the finding (or, from S2, a
+destination took it). The `exposure findings retention` background pass
+(hourly) deletes the findings not seen and not used for
+`EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (30 by default, 0 keeps them).
+
+## Read API
+
+`GET /api/v1/exposure-findings` (administrators, XTM One mode): one page,
+newest sighting first, keyset cursor `<last_seen_at>|<id>`, the total of the
+filter. `GET /intake` lists each finding-source integration with its switch;
+`PUT /intake/{integration_id}` `{"enabled": bool}` switches it. The filter
+(`FindingFilter`, `filter_clauses`) is the one the distributors' preview and
+push use.
