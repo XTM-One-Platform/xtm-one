@@ -175,6 +175,8 @@ function ticketKeyOf(evidence: string | null): string | null {
 /** The OpenAEV event of a `source_event` history row, translated where drawn (#956). */
 const SOURCE_EVENT_LABEL: Record<string, string> = {
   simulation_finished: "Simulation finished",
+  // A one-off validation of one inject runs as an atomic test (#4628).
+  atomic_test_finished: "Atomic test finished",
   finding_updated: "Finding updated",
   finding_deleted: "Finding deleted",
   // The simulation's attack path reached a high or very high criticality asset (CTEM-13-UI, #1142).
