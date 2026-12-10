@@ -1,0 +1,271 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""A checkout's git history, for the commands run on it (#4622).
+
+A checkout is a tree with no ``.git`` (:mod:`checkout`): the sandbox is offline
+and never holds a credential. A command that reads the history (``git log
+--all``, ``git merge-base origin/main HEAD``, ``git show <ref>:<path>``,
+``git switch -c``) found nothing. ``materialize_repository(history=true)``
+writes ONE more file into the checkout, :data:`BUNDLE_NAME`: a git bundle the
+server made from the provider (:func:`make_bundle`, the credential passed to
+``git`` in its environment, never on disk nor in its argv), holding every
+branch as ``refs/remotes/origin/<b>``, every tag, the checked-out commit
+(``refs/xtm/checkout``), the default branch (``refs/xtm/default/<b>``) and
+the checked-out branch (``refs/xtm/branch/<b>``).
+
+Every command run in a workspace holding a bundle starts with
+:data:`HISTORY_PRELUDE` (:func:`with_history`): from its directory up to the
+workspace root, the first checkout with a bundle and no ``.git`` gets one
+built from it, in the container only (``IGNORED_PATTERNS`` keeps ``.git/``
+out of the manifest): ``origin/*``, ``origin/HEAD``, ``HEAD`` on the
+checked-out branch at the checked-out commit, the index read from it and the
+files a narrow checkout does not hold marked skip-worktree, so ``git status``
+is clean on an untouched checkout. The bundle is never a change of the
+checkout (:func:`is_bundle_name`), so ``create_github_commit(from_checkout)``
+and ``sandbox_checkout_status`` are unchanged.
+
+Generic: no provider is known here; :func:`make_bundle` takes a clone URL and
+the HTTP header that authenticates it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import tempfile
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+#: The file a history checkout carries at its root (one of ``checkout.CHECKOUT_FILES``).
+BUNDLE_NAME = ".xtm-history.bundle"
+#: Bytes a bundle may take at most: over it the checkout is written without history, and the answer says so.
+MAX_BUNDLE_BYTES = 512 * 1024 * 1024
+#: Seconds the server's fetch of the history may take.
+FETCH_TIMEOUT_SECONDS = 300
+
+
+def is_bundle_name(name: str) -> bool:
+    """Whether *name* (a file name or a path) names a checkout's history bundle."""
+    return name.rsplit("/", 1)[-1] == BUNDLE_NAME
+
+
+def holds_bundle(paths: Iterable[str]) -> bool:
+    """Whether the workspace *paths* hold a history bundle anywhere."""
+    return any(is_bundle_name(str(p)) for p in paths)
+
+
+def bundle_path(root: str) -> str:
+    """Where the history bundle of the checkout at *root* sits."""
+    return f"{root}/{BUNDLE_NAME}" if root else BUNDLE_NAME
+
+
+def stale_bundle_paths(root: str, *, writes_bundle: bool) -> list[str]:
+    """The workspace paths a rewrite of the checkout at *root* removes: the bundle an earlier ``history=true``
+    checkout left, when the new tree writes none. A narrow checkout replaces only its sub_paths, so without this
+    the prelude would build ``.git`` from the old bundle, at the old commit, against the new tree.
+    """
+    return [] if writes_bundle else [bundle_path(root)]
+
+
+#: Run before a command (``sh -c HISTORY_PRELUDE xtm-history <workspace root> <argv...>``): builds the ``.git``
+#: of the nearest checkout that carries a bundle, then runs the command. A build that fails leaves no ``.git``
+#: and the command runs as it would have (its git calls answer as before). The identity and ``safe.directory``
+#: are given through ``GIT_CONFIG_*`` (the files are owned by another user than the command's).
+HISTORY_PRELUDE = r"""set -u
+ws="$1"; shift
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
+  GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=xtm-one GIT_CONFIG_KEY_2=user.email \
+  GIT_CONFIG_VALUE_2=xtm-one@localhost GIT_TERMINAL_PROMPT=0
+d=$(pwd)
+while :; do
+  if [ -f "$d/.xtm-history.bundle" ]; then
+    if [ ! -e "$d/.git" ] && command -v git >/dev/null 2>&1; then
+      t=$(mktemp -d "${TMPDIR:-/tmp}/xtm-history.XXXXXX") && (
+        set -e
+        export GIT_DIR="$t" GIT_WORK_TREE="$d"
+        g() { git -c init.defaultBranch=xtm-unborn "$@"; }
+        g init -q
+        g fetch -q --no-write-fetch-head "$d/.xtm-history.bundle" '+refs/*:refs/*'
+        head=$(g rev-parse -q --verify 'refs/xtm/checkout^{commit}')
+        default=$(g for-each-ref --format='%(refname:lstrip=3)' refs/xtm/default/ | head -n 1)
+        branch=$(g for-each-ref --format='%(refname:lstrip=3)' refs/xtm/branch/ | head -n 1)
+        g config remote.origin.url "origin"
+        g config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+        if [ -n "$default" ]; then g symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$default"; fi
+        if [ -n "$branch" ]; then
+          g update-ref "refs/heads/$branch" "$head"
+          g symbolic-ref HEAD "refs/heads/$branch"
+          g config "branch.$branch.remote" origin
+          g config "branch.$branch.merge" "refs/heads/$branch"
+        else
+          g update-ref --no-deref HEAD "$head"
+        fi
+        g config --unset core.worktree >/dev/null 2>&1 || true
+        mkdir -p "$t/info"
+        printf '%s\n' .xtm-checkout .xtm-checkout.json .xtm-history.bundle .xtm/ >>"$t/info/exclude"
+        g read-tree HEAD
+        g ls-files -z --deleted | xargs -0 -r git update-index --skip-worktree --
+        g update-index -q --refresh >/dev/null 2>&1 || true
+      ) && mv "$t" "$d/.git" 2>/dev/null
+      rm -rf "$t" 2>/dev/null
+    fi
+    break
+  fi
+  if [ "$d" = "$ws" ] || [ "$d" = / ]; then break; fi
+  d=$(dirname "$d")
+done
+exec "$@"
+"""
+
+
+def with_history(argv: Iterable[str], workspace_root: str) -> tuple[str, ...]:
+    """*argv* run after :data:`HISTORY_PRELUDE`, which stops its walk at *workspace_root* (the container path)."""
+    return ("sh", "-c", HISTORY_PRELUDE, "xtm-history", workspace_root, *argv)
+
+
+class HistoryError(RuntimeError):
+    """The history could not be bundled; ``str()`` says why, never with a credential."""
+
+
+@dataclass(frozen=True)
+class Bundle:
+    data: bytes
+    branches: int
+    tags: int
+    #: The commit the checkout is pinned at.
+    commit: str = ""
+    #: The branch checked out, "" for a tag or a commit.
+    branch: str = ""
+
+
+def _branch_ref(name: str) -> bool:
+    return bool(name) and not name.startswith("-") and ".." not in name and " " not in name
+
+
+async def _git(args: list[str], *, env: Mapping[str, str], cwd: str, timeout: float, secret: str = "") -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        *args,
+        cwd=cwd,
+        env={**env},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except TimeoutError as exc:
+        proc.kill()
+        await proc.wait()
+        raise HistoryError(f"git {args[0]} took over {int(timeout)} s") from exc
+    if proc.returncode != 0:
+        message = err.decode("utf-8", errors="replace").strip().splitlines()[-1:] or ["no output"]
+        text = message[0][:300]
+        if secret:
+            text = text.replace(secret, "***")
+        raise HistoryError(f"git {args[0]} failed: {text}")
+    return out.decode("utf-8", errors="replace")
+
+
+async def make_bundle(
+    clone_url: str,
+    *,
+    ref: str,
+    default_branch: str = "",
+    auth_header: str = "",
+    max_bytes: int = MAX_BUNDLE_BYTES,
+    timeout: float = FETCH_TIMEOUT_SECONDS,
+) -> Bundle:
+    """A git bundle of every branch and tag of *clone_url*, *ref* (a branch, a tag or a commit) pinned.
+
+    *ref* names a branch when ``origin/<ref>`` exists: that branch is recorded as the one checked out. An
+    empty *ref* pins *default_branch*.
+
+    *auth_header* (``Authorization: ...``) reaches ``git`` through ``GIT_CONFIG_*`` in its environment: never in
+    its argv, a file or an error message. The work directory is removed whatever happens.
+    """
+    if shutil.which("git") is None:
+        raise HistoryError("git is not installed on the server")
+    work = tempfile.mkdtemp(prefix="xtm-history-")
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": work,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_DIR": os.path.join(work, "repo.git"),
+    }
+    if auth_header:
+        env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": auth_header}
+    secret = auth_header.split(" ", 2)[-1] if auth_header else ""
+    try:
+        await _git(["init", "-q", "--bare"], env=env, cwd=work, timeout=30)
+        await _git(
+            [
+                "fetch",
+                "-q",
+                "--no-write-fetch-head",
+                clone_url,
+                "+refs/heads/*:refs/remotes/origin/*",
+                "+refs/tags/*:refs/tags/*",
+            ],
+            env=env,
+            cwd=work,
+            timeout=timeout,
+            secret=secret,
+        )
+        refs = (await _git(["for-each-ref", "--format=%(refname)"], env=env, cwd=work, timeout=30)).split()
+        wanted = ref.strip() or default_branch
+        if not wanted or wanted.startswith("-"):
+            raise HistoryError(f"{wanted!r} is no ref to pin the checkout at")
+        branch = wanted if f"refs/remotes/origin/{wanted}" in refs else ""
+        target = (
+            f"refs/remotes/origin/{wanted}"
+            if branch
+            else (f"refs/tags/{wanted}" if f"refs/tags/{wanted}" in refs else wanted)
+        )
+        try:
+            resolved = (
+                await _git(["rev-parse", "-q", "--verify", f"{target}^{{commit}}"], env=env, cwd=work, timeout=30)
+            ).strip()
+        except HistoryError as exc:
+            raise HistoryError(f"{wanted} is no branch, tag or commit of the fetched history") from exc
+        await _git(["update-ref", "refs/xtm/checkout", resolved], env=env, cwd=work, timeout=30)
+        if _branch_ref(default_branch) and f"refs/remotes/origin/{default_branch}" in refs:
+            await _git(
+                ["update-ref", f"refs/xtm/default/{default_branch}", f"refs/remotes/origin/{default_branch}"],
+                env=env,
+                cwd=work,
+                timeout=30,
+            )
+        if _branch_ref(branch):
+            await _git(["update-ref", f"refs/xtm/branch/{branch}", resolved], env=env, cwd=work, timeout=30)
+        out = os.path.join(work, "history.bundle")
+        await _git(["bundle", "create", "-q", out, "--all"], env=env, cwd=work, timeout=timeout)
+        size = os.path.getsize(out)
+        if size > max_bytes:
+            raise HistoryError(
+                f"the history is {size // 1024 // 1024} MB, over the {max_bytes // 1024 // 1024} MB bound"
+            )
+        with open(out, "rb") as handle:
+            data = handle.read()
+        return Bundle(
+            data=data,
+            branches=sum(1 for r in refs if r.startswith("refs/remotes/origin/")),
+            tags=sum(1 for r in refs if r.startswith("refs/tags/")),
+            commit=resolved,
+            branch=branch,
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

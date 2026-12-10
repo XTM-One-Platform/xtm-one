@@ -1,0 +1,192 @@
+"""A checkout's git history (#4622): the server-made bundle and the command prelude that builds its .git."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.services.sandbox_workspace import history
+from app.services.sandbox_workspace.checkout import CHECKOUT_FILES, RECORD_NAME
+from app.services.sandbox_workspace.history import (
+    BUNDLE_NAME,
+    HISTORY_PRELUDE,
+    HistoryError,
+    bundle_path,
+    holds_bundle,
+    is_bundle_name,
+    make_bundle,
+    stale_bundle_paths,
+    with_history,
+)
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+
+_ENV = {
+    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@t",
+}
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 - a fixed git command on the test's own repository
+        ["git", *args],  # noqa: S607
+        cwd=cwd,
+        env=_ENV,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+@pytest.fixture
+def origin(tmp_path: Path) -> Path:
+    """A repository with main (two commits), a feature branch adding a document, and a tag."""
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "PRD-0001.md").write_text("one\n")
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("print(1)\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "first")
+    _git(repo, "tag", "v1")
+    (repo / "src" / "app.py").write_text("print(2)\n")
+    _git(repo, "commit", "-q", "-am", "second")
+    _git(repo, "switch", "-q", "-c", "prd-0002")
+    (repo / "docs" / "PRD-0002.md").write_text("two\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "prd 2")
+    _git(repo, "switch", "-q", "main")
+    return repo
+
+
+def _checkout(origin: Path, dest: Path, ref: str, paths: list[str] | None = None) -> None:
+    """What materialize_repository writes: the tree at *ref* (only *paths* when given), the record, no .git."""
+    dest.mkdir(parents=True)
+    listed = _git(origin, "ls-tree", "-r", "--name-only", ref).split()
+    for path in listed:
+        if paths and not any(path == p or path.startswith(p + "/") for p in paths):
+            continue
+        target = dest / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(_git(origin, "show", f"{ref}:{path}"))
+    (dest / RECORD_NAME).write_text("{}")
+
+
+async def _bundle_into(origin: Path, dest: Path, ref: str) -> history.Bundle:
+    bundle = await make_bundle(f"file://{origin}", ref=ref, default_branch="main")
+    (dest / BUNDLE_NAME).write_bytes(bundle.data)
+    return bundle
+
+
+def _run(workspace: Path, cwd: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in _ENV.items() if not k.startswith("GIT_CONFIG")}
+    return subprocess.run(  # noqa: S603 - the prelude under test
+        list(with_history(argv, str(workspace))), cwd=cwd, env=env, capture_output=True, text=True, check=False
+    )
+
+
+async def test_the_bundle_holds_every_branch_and_tag_pinned_at_the_ref(origin: Path, tmp_path: Path) -> None:
+    dest = tmp_path / "ws" / "repo"
+    _checkout(origin, dest, "main")
+    bundle = await _bundle_into(origin, dest, "main")
+    assert (bundle.branches, bundle.tags, bundle.branch) == (2, 1, "main")
+    assert bundle.commit == _git(origin, "rev-parse", "main").strip()
+
+
+async def test_a_command_sees_the_whole_history_and_a_clean_status(origin: Path, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    dest = workspace / "repo"
+    _checkout(origin, dest, "main")
+    await _bundle_into(origin, dest, "main")
+
+    branches = _run(workspace, dest / "src", "git", "branch", "-r")
+    assert branches.returncode == 0, branches.stderr
+    assert "origin/prd-0002" in branches.stdout and "origin/HEAD -> origin/main" in branches.stdout
+    docs = _run(workspace, dest, "git", "log", "--all", "--name-only", "--format=", "--", "docs").stdout.split()
+    assert "docs/PRD-0002.md" in docs
+    assert _run(workspace, dest, "git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
+    assert _run(workspace, dest, "git", "merge-base", "origin/main", "origin/prd-0002").returncode == 0
+    assert _run(workspace, dest, "git", "show", "origin/prd-0002:docs/PRD-0002.md").stdout == "two\n"
+    assert _run(workspace, dest, "git", "tag").stdout.split() == ["v1"]
+    assert _run(workspace, dest, "git", "status", "--porcelain").stdout == ""
+
+    (dest / "src" / "app.py").write_text("print(3)\n")
+    assert _run(workspace, dest, "git", "status", "--porcelain").stdout.strip() == "M src/app.py"
+    switched = _run(workspace, dest, "git", "switch", "-c", "prd-0003")
+    assert switched.returncode == 0, switched.stderr
+
+
+async def test_a_narrow_checkout_is_clean_and_the_files_it_lacks_stay_absent(origin: Path, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    dest = workspace / "repo"
+    _checkout(origin, dest, "main", paths=["docs"])
+    await _bundle_into(origin, dest, "main")
+    assert _run(workspace, dest, "git", "status", "--porcelain").stdout == ""
+    assert not (dest / "src").exists()
+    assert _run(workspace, dest, "git", "ls-files").stdout.split() == ["docs/PRD-0001.md", "src/app.py"]
+
+
+async def test_a_tag_or_a_commit_is_checked_out_detached(origin: Path, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    dest = workspace / "repo"
+    _checkout(origin, dest, "v1")
+    bundle = await _bundle_into(origin, dest, "v1")
+    assert bundle.branch == ""
+    assert _run(workspace, dest, "git", "rev-parse", "HEAD").stdout.strip() == _git(origin, "rev-parse", "v1").strip()
+    assert _run(workspace, dest, "git", "status", "--porcelain").stdout == ""
+
+
+async def test_an_unknown_ref_or_a_dash_ref_is_refused_without_a_credential_in_the_message(origin: Path) -> None:
+    with pytest.raises(HistoryError) as unknown:
+        await make_bundle(f"file://{origin}", ref="nope", auth_header="Authorization: Basic c2VjcmV0")
+    assert "nope" in str(unknown.value) and "c2VjcmV0" not in str(unknown.value)
+    with pytest.raises(HistoryError):
+        await make_bundle(f"file://{origin}", ref="--upload-pack=x")
+    with pytest.raises(HistoryError) as missing:
+        await make_bundle("file:///nowhere", ref="main", auth_header="Authorization: Basic c2VjcmV0")
+    assert "c2VjcmV0" not in str(missing.value)
+
+
+async def test_an_existing_git_and_a_workspace_without_bundle_are_left_alone(origin: Path, tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    plain = workspace / "plain"
+    _checkout(origin, plain, "main")
+    assert _run(workspace, plain, "sh", "-c", "test -e .git && echo yes || echo no").stdout.strip() == "no"
+    dest = workspace / "repo"
+    _checkout(origin, dest, "main")
+    await _bundle_into(origin, dest, "main")
+    (dest / ".git").mkdir()
+    assert _run(workspace, dest, "sh", "-c", "ls .git | wc -l").stdout.strip() == "0"
+
+
+def test_the_bundle_is_a_checkout_file_never_a_change() -> None:
+    assert BUNDLE_NAME in CHECKOUT_FILES
+    assert is_bundle_name(f"repo/{BUNDLE_NAME}") and not is_bundle_name("repo/x.bundle")
+    assert holds_bundle(["a/b.py", f"a/{BUNDLE_NAME}"]) and not holds_bundle(["a/b.py"])
+    assert with_history(("pytest", "-q"), "/tmp/workspace")[:5] == (  # noqa: S108
+        "sh",
+        "-c",
+        HISTORY_PRELUDE,
+        "xtm-history",
+        "/tmp/workspace",  # noqa: S108
+    )
+
+
+def test_a_rewrite_without_history_removes_the_bundle_an_earlier_checkout_left() -> None:
+    # A narrow checkout replaces only its sub_paths: the root bundle of an earlier history=true checkout at the
+    # same path is removed by name, or the prelude would build .git at the old commit against the new tree.
+    assert bundle_path("repo") == f"repo/{BUNDLE_NAME}" and bundle_path("") == BUNDLE_NAME
+    assert stale_bundle_paths("repo", writes_bundle=False) == [f"repo/{BUNDLE_NAME}"]
+    assert stale_bundle_paths("repo", writes_bundle=True) == []
+    assert is_bundle_name(stale_bundle_paths("a/b", writes_bundle=False)[0])

@@ -29,6 +29,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
 from app.services.ctem_scoring import (
     STAGE_DISCOVERY,
     STAGE_KEYS,
@@ -286,8 +287,10 @@ _REFERENCE_TOKENS = (
     r"(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?:\.{2,3}|\u2026)?",
     # A work item or correlation key (``office:x``, ``ctem:remediation:<id>``), never a time (``10:30``).
     r"[a-z][a-z0-9_-]*:[a-z0-9](?:[a-z0-9_.:-]*[a-z0-9_])?",
-    # A gate key of the CTEM catalog (``ctem.remediation.decision``).
-    r"ctem(?:\.[a-z0-9_]+){1,4}",
+    # A gate key of the CTEM catalog (``ctem.remediation.decision``): possessive, so it never backtracks
+    # to a prefix of a longer dotted word (``ctem.octi.filigran`` out of a hostname, #4632); moved only
+    # when it is a gate of the catalog or named as one (see :func:`_is_key`).
+    r"ctem(?:\.[a-z0-9_]+){1,4}+",
     # A tool or option key (``find_assets_running``, ``act_now``): moved only when the note names it as
     # one (see :func:`_is_key`), so a plain snake_case word (``tls_findings``) stays in the prose (#4581).
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+",
@@ -302,10 +305,12 @@ _TOOL_VERB = re.compile(
     r"inspect|record|dispose|send|reply|forward|read|write|edit|attach|detach|archive|approve|start|stop)_",
     re.IGNORECASE,
 )
+#: A token of the CTEM gate key shape (``ctem.<a>.<b>``), never a correlation key (``ctem:x``).
+_CTEM_DOTTED = re.compile(r"ctem(?:\.[a-z0-9_]+)+", re.IGNORECASE)
 #: One entry of an existing References line: ``[2] run <id>``.
 _REFERENCE_ENTRY = re.compile(r"^\[(\d+)\]\s*(.+?)\s*$")
 _REFERENCE = re.compile(
-    r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-])",
+    r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-]|\.\w)",
     re.IGNORECASE,
 )
 _RUNNING_VERSION = re.compile(r"\brunning\b[^\n]{0,80}?\b\d+\.\d+(?:\.\d+)+\b", re.IGNORECASE)
@@ -433,9 +438,15 @@ class _References:
 def _is_key(match: re.Match[str]) -> bool:
     """Whether a matched token is a reference: a bare snake_case word is one only when it reads as a key."""
     token = match.group("token")
+    qualifier = (match.group("qualifier") or "").strip().lower()
+    if _CTEM_DOTTED.fullmatch(token):
+        # A gate key of the catalog, or a dotted word named as a gate or key; a hostname
+        # (``ctem.octi.filigran.io``) or its short form (``ctem.ocrq``) stays in the prose (#4632).
+        if token.lower() in CTEM_GATE_KEYS:
+            return True
+        return bool(re.search(r"\b(?:gate|key)$", qualifier)) or "`" in match.group(0)
     if not _SNAKE.fullmatch(token):
         return True
-    qualifier = (match.group("qualifier") or "").strip().lower()
     if re.search(r"\b(?:tool|via|key)$", qualifier) or "`" in match.group(0):
         return True
     return _TOOL_VERB.match(token) is not None

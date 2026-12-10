@@ -870,6 +870,53 @@ async def needs_upgrade_rebuild(db: AsyncSession, organization_id: uuid.UUID) ->
         or await software_store.has_legacy_package_record(db, organization_id)
         or await software_store.has_unfolded_publisher_record(db, organization_id)
         or await software_store.has_certificate_publisher_record(db, organization_id)
+        or await has_conflicting_hostname_merge(db, organization_id)
+    )
+
+
+async def has_conflicting_hostname_merge(db: AsyncSession, organization_id: uuid.UUID) -> bool:
+    """Whether an asset merged on a hostname holds records today's rules keep apart (#4627).
+
+    Before #4627 a source that wrote its FQDN only in the hostname field never had it compared,
+    so two machines sharing a first label (``worker-017.apac-au...``, ``worker-017.staging...``)
+    were stored as one asset. Only the assets merged on a hostname are read: one query for them,
+    one for their records' identifiers; the rematch itself is in memory.
+    """
+    merged = [
+        a
+        for (a,) in (
+            await db.execute(
+                select(OrganizationAsset.id).where(
+                    OrganizationAsset.organization_id == organization_id,
+                    OrganizationAsset.merged_on.contains([{"kind": "hostname"}]),
+                )
+            )
+        ).all()
+    ]
+    if not merged:
+        return False
+    by_asset: dict[uuid.UUID, list[identity.SourceRecord]] = {}
+    for asset_id, source, external_id, identifiers in (
+        await db.execute(
+            select(
+                OrganizationAssetSource.asset_id,
+                OrganizationAssetSource.source,
+                OrganizationAssetSource.external_id,
+                OrganizationAssetSource.identifiers,
+            ).where(
+                OrganizationAssetSource.organization_id == organization_id, OrganizationAssetSource.asset_id.in_(merged)
+            )
+        )
+    ).all():
+        by_asset.setdefault(asset_id, []).append(
+            identity.SourceRecord(source=source, external_id=external_id, identifiers=dict(identifiers or {}))
+        )
+    version = await _current(db, organization_id)
+    key_order, _precedence = identity_settings(version.profile if version is not None else None)
+    decisions = await load_decisions(db, organization_id)
+    order = tuple(key_order or identity.DEFAULT_KEY_ORDER)
+    return any(
+        identity.splits_on_rematch(records, key_order=order, decisions=decisions) for records in by_asset.values()
     )
 
 

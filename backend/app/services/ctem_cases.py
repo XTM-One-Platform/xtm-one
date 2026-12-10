@@ -66,6 +66,11 @@ RETIRED_KIND = "retired"
 CONTROL_DECAY_PATH = "control_decay"
 #: The option key of a CTEM gate ask that rejects and closes the case as not relevant (#2252).
 CLOSE_OPTION = "reject_and_close"
+#: The option key of a CTEM gate ask a person answers to close the case on their word (#4636), e.g. after an
+#: all-filtered port check: "Expected: the host drops every probe, close as not exposed".
+CLOSE_NOT_EXPOSED_OPTION = "close_not_exposed"
+#: The gate a person answers to close a case without its passing re-test (#1675).
+CLOSE_WITHOUT_RETEST_GATE = "ctem.close_without_retest"
 #: What the history says when the person who closed the case gave no reason (#2252).
 NO_REASON_GIVEN = "no reason given"
 
@@ -77,6 +82,16 @@ def closes_case(option: str | None) -> bool:
     """Whether a gate answer is the close option (#2252): its key, or its label as a person reads it."""
     text = _OPTION_SEPARATORS.sub(" ", (option or "").strip().lower())
     return text.startswith(CLOSE_OPTION.replace("_", " "))
+
+
+def closes_on_word(option: str | None) -> bool:
+    """Whether a gate answer is the close-as-not-exposed option (#4636): its key, or its label as a person reads it.
+
+    A person who chose it on any ``ctem:`` gate of the case decided the close: the agent closes without a second
+    ``ctem.close_without_retest`` card.
+    """
+    text = _OPTION_SEPARATORS.sub(" ", (option or "").strip().lower())
+    return text.startswith(CLOSE_NOT_EXPOSED_OPTION.replace("_", " ")) or "close as not exposed" in text
 
 
 class CaseRuleError(ValueError):
@@ -764,8 +779,9 @@ def check_transition(
     validation plan resolves, or goes to ``mitigated_watching``, only when its
     newest validation reference passed (#857): free-text evidence is not proof,
     unless a person decided otherwise (#1675): a person's own move, or a
-    ``ctem.close_without_retest`` decision answered on the case
-    (*close_without_retest_answered*), lets it close without the re-test.
+    ``ctem.close_without_retest`` decision answered on the case, or any ``ctem.`` gate of the case a person
+    answered with the option ``close_not_exposed`` (#4636; *close_without_retest_answered*), lets it close
+    without the re-test.
     ``resolution_kind`` ``dismissed`` (#2252) is a person's decision: a
     person's own move, or a gate of the case a person answered with the option
     ``reject_and_close`` (*dismissal_answered*); it closes to ``resolved``
