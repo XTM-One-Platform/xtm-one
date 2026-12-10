@@ -12,8 +12,9 @@ An object is authored by XTM One when any of these holds:
 - an external reference whose source is :data:`XTM_ONE_SOURCE` (``xtm-one``);
 - the source tag :data:`XTM_ONE_TAG` among its labels or tags;
 - an origin field that names XTM One (:data:`XTM_ONE_ORIGINS`: ``xtm_one``, ``xtm-one``);
-- its author is XTM One: the identity :data:`XTM_ONE_AUTHOR_NAME`, or one of the
-  *author_ids* the caller knows (the destination's run-as user, the XTM One connector id);
+- its author is XTM One: the identity :data:`XTM_ONE_AUTHOR_NAME` (by name, or on OpenCTI by
+  the standard id ``created_by_ref`` carries, #4648), or one of the *author_ids* the caller
+  knows (the destination's run-as user, the XTM One connector id);
 - an OpenCTI System carrying the description the outbound inventory sync writes
   (``organization_context_opencti_outbound.SYSTEM_DESCRIPTION``, #1982 S3).
 
@@ -130,6 +131,17 @@ def _author_name(obj: Mapping[str, Any]) -> str:
     return _fold(created_by.get("name")) if isinstance(created_by, Mapping) else ""
 
 
+def _opencti_author_ref(obj: Mapping[str, Any]) -> bool:
+    """An OpenCTI object whose author is the ``XTM One`` identity the outbound sync writes as (#4648).
+
+    Its standard id is derived from its name, so a stream event's ``created_by_ref`` names it
+    without the caller knowing any id: a Vulnerability XTM One pushes is skipped on its ``create``.
+    """
+    from app.services.organization_context_opencti_outbound import author_stix_id
+
+    return _fold(author_stix_id()) in _authors(obj, _AUTHOR_ID_FIELDS[OPENCTI])
+
+
 def _outbound_system(obj: Mapping[str, Any]) -> bool:
     """An OpenCTI System the outbound inventory sync wrote (its description, #1982 S3)."""
     from app.services.organization_context_opencti_outbound import SYSTEM_DESCRIPTION
@@ -161,7 +173,7 @@ def is_xtm_one_authored(obj: Any, destination: str, *, author_ids: Collection[st
     known = {_fold(i) for i in author_ids} - {""}
     if known and known & _authors(obj, _AUTHOR_ID_FIELDS[destination]):
         return True
-    return destination == OPENCTI and _outbound_system(obj)
+    return destination == OPENCTI and (_opencti_author_ref(obj) or _outbound_system(obj))
 
 
 def opencrq_sources_all_xtm_one(sources: Any) -> bool:

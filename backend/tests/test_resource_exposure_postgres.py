@@ -1042,27 +1042,18 @@ async def test_a_new_member_is_told_of_what_an_agent_lends_him(db, tier, announc
 
 
 @pytest.mark.parametrize(
-    ("assignment", "starters"),
+    "assignment",
     [
-        # Nothing to start: its chats use their own, its owner's runs use it.
-        pytest.param(None, {"Alice"}, id="chat_only"),
-        # Anyone who sees the agent may trigger an assignment inheriting its bindings...
-        pytest.param({}, {"Alice", "Dave"}, id="triggerable"),
-        # (an explicit None is stored as a JSON null: it inherits them too)...
-        pytest.param({"integration_bindings": None}, {"Alice", "Dave"}, id="explicitly_inherits"),
-        # ...whatever its trigger...
-        pytest.param({"trigger_type": "schedule"}, {"Alice", "Dave"}, id="scheduled"),
-        # ...but not a disabled one, nor one with its own integrations.
-        pytest.param({"enabled": False}, {"Alice"}, id="disabled"),
-        pytest.param({"integration_bindings": {}}, {"Alice"}, id="own_bindings"),
+        pytest.param(None, id="chat_only"),
+        pytest.param({}, id="triggerable"),
+        pytest.param({"enabled": False}, id="disabled"),
     ],
 )
-async def test_the_headline_counts_who_acts_with_the_account_not_the_agent_s_chat_audience(db, assignment, starters):
+async def test_an_agent_lends_a_bound_integration_to_its_whole_audience(db, assignment):
     """Carol's GitHub, shared with Alice and Bob, is bound to Alice's agent,
-    shared with the team (Bob, Carol) and Dave, who cannot see it. Alice holds
-    it through Carol's share, so her agent does not lend it to their chats:
-    they use their own; the agent's runs use it, so they count only when they
-    can start one."""
+    shared with the team (Bob, Carol) and Dave, who cannot see it. The
+    agent's direct binding is used as bound by every run that reaches it,
+    whoever it acts for: Dave included, whatever its assignments."""
     integ = await _add(
         db, _integration(user_id=CAROL, name="Carol GitHub", shared_user_ids=[str(ALICE), str(BOB)])
     )
@@ -1074,58 +1065,43 @@ async def test_the_headline_counts_who_acts_with_the_account_not_the_agent_s_cha
 
     result = await ex.resource_exposure(db, "integration", integ, viewer_id=CAROL, viewer_is_admin=False)
 
-    everyone_starts = "Dave" in starters
-    # Carol, Alice and Bob (shared directly), and Dave when he can start a run.
-    assert result["reached"]["people_count"] == (4 if everyone_starts else 3)
+    # Carol, Alice and Bob (shared directly), and Dave through the agent.
+    assert result["reached"]["people_count"] == 4
     [agent_path] = [p for p in result["paths"] if p["kind"] == "agent"]
-    # Its line names whom it lends the account to, not everyone it chats with.
-    assert _people(agent_path["lent"]) == starters
-    assert agent_path["lent"]["people_count"] == (4 if everyone_starts else 1)
-    assert agent_path["lent"]["groups"] == (agent_path["audience"]["groups"] if everyone_starts else [])
+    assert agent_path["lent"]["people_count"] == 4
+    assert agent_path["lent"]["groups"] == agent_path["audience"]["groups"]
     assert agent_path["audience"]["people_count"] == 4
-    assert agent_path["notes"] == ["chat_uses_own_integration"]
+    assert "chat_uses_own_integration" not in agent_path["notes"]
 
 
-async def test_a_company_agent_lends_its_binding_to_everyone_only_through_a_run_they_may_start(db):
+async def test_a_company_agent_lends_its_binding_to_everyone_it_reaches(db):
+    """A direct binding is used as bound by every run that reaches the
+    agent, whoever it acts for: a company-managed agent published to everyone
+    lends it to everyone, assignments or not."""
     integ = await _add(db, _integration())
     agent = await _add(db, _agent(is_company_managed=True, integration_bindings={"github": [str(integ.id)]}, **_team()))
     reached = (await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False))["reached"]
-    assert reached["everyone"] is False and _people(reached) == {"Alice"}
-    # Only an admin may trigger a company-managed assignment...
-    assignment = await _add(db, _assignment(agent, trigger_type="manual"))
-    reached = (await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False))["reached"]
-    assert reached["everyone"] is False
-    # ...unless it runs per user, as its caller's own report.
-    assignment.hide_runs = True
-    await db.flush()
+    assert reached["everyone"] is True
+    await _add(db, _assignment(agent, trigger_type="manual"))
     reached = (await ex.resource_exposure(db, "integration", integ, viewer_id=ALICE, viewer_is_admin=False))["reached"]
     assert reached["everyone"] is True
 
 
 @pytest.mark.parametrize(
-    ("change", "gained"),
+    "change",
     [
-        pytest.param({"name": "Digest"}, {"Bob", "Carol"}, id="inherits_the_bindings"),
-        pytest.param({"name": "Digest", "integration_bindings": {}}, None, id="own_bindings"),
-        pytest.param({"name": "Digest", "enabled": False}, None, id="disabled"),
+        pytest.param({"name": "Digest"}, id="inherits_the_bindings"),
+        pytest.param({"name": "Digest", "integration_bindings": {}}, id="own_bindings"),
+        pytest.param({"name": "Digest", "enabled": False}, id="disabled"),
     ],
 )
-async def test_adding_an_assignment_the_chat_audience_may_trigger_lends_them_the_binding(db, change, gained):
-    """Dave's GitHub, shared with Alice, is not hers to lend through her
-    agent's chats: an assignment the team may trigger lends it to them."""
+async def test_adding_an_assignment_changes_nobody_s_reach_of_a_binding(db, change):
+    """Dave's GitHub, shared with Alice, is bound to her agent, shared with
+    the team: the team already uses it as bound, so an assignment adds no one."""
     integ = await _add(db, _integration(user_id=DAVE, name="Dave GitHub", shared_user_ids=[str(ALICE)]))
     agent = await _add(db, _agent(integration_bindings={"github": [str(integ.id)]}, **_team()))
     items = (await _preview(db, "assignment", None, change, parent=agent))["items"]
-    if gained is None:
-        assert items == []
-        return
-    [item] = items
-    assert item["resource"]["name"] == "Dave GitHub" and item["gained"]["people_count"] == len(gained)
-    assert item["via"]["type"] == "assignment"
-    # Deleting it takes the binding back from them.
-    stored = await _add(db, _assignment(agent, trigger_type="manual"))
-    [item] = (await _preview(db, "assignment", stored, {"delete": True}, parent=agent))["items"]
-    assert item["lost"]["people_count"] == len(gained)
+    assert items == []
 
 
 async def test_exposing_an_agent_on_the_platform_mcp_key_lends_its_bindings_to_the_key_holders(db):

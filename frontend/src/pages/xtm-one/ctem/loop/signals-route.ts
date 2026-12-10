@@ -2,15 +2,16 @@
 
 /**
  * The Signals page's routes (#1263): `/ctem/signals` lists the signals of the
- * loop, `/ctem/signals/sources` the signal sources, a page of its own reached from the
- * list's header button (#1519). The filters live in the
+ * loop, `/ctem/signals/configuration/<tab>` its configuration, a page of its own reached from the
+ * list's header button (#4640; the signal sources page of #1519 is its Paths tab). The filters live in the
  * URL (`state`, `path`, the table's `s_` keys) and so does the open loop trace (`signal`),
  * so every view is a link.
  */
 import { CTEM_SIGNAL_FILTER_STATES, isSignalStageView, type CtemSignalListFilter } from "@/hooks/api/useCtemSignalsApi";
 
 export const SIGNALS_PATH = "/ctem/signals";
-export const SIGNAL_SOURCES_PATH = "/ctem/signals/sources";
+/** The trigger paths and their sources: the Paths tab of the signals configuration (#4640, the former page of #1519). */
+export const SIGNAL_SOURCES_PATH = "/ctem/signals/configuration/paths";
 
 /** The query parameters of the Signals tab. */
 /** The URL prefix of the signals table's own state (search, sort, page, its filters `s_f_path` and `s_f_source`). */

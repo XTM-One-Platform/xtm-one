@@ -154,6 +154,15 @@ class OutboundPlan:
     linked: list[tuple[str, str]] = field(default_factory=list)
     #: Display name of a ``delete`` entry whose key is an id rather than a name (OpenCRQ assets, #4230).
     delete_names: dict[str, str] = field(default_factory=dict)
+    #: OpenCTI findings (#4648): ``(key, System key, finding)`` of each open vulnerability sent as a
+    #: Vulnerability and a ``has`` from its System.
+    findings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    #: OpenCTI findings: the ``has`` relationships this sync created whose finding is fixed or gone.
+    findings_delete: list[tuple[str, str]] = field(default_factory=list)
+    #: OpenCTI findings: the marking definitions (STIX ids) the administrator set on what is pushed.
+    markings: list[str] = field(default_factory=list)
+    #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
+    evidence: dict[str, Any] | None = None
 
     def summary(self) -> dict[str, Any]:
         ref = f"{self.platform}_asset_id"
@@ -177,10 +186,13 @@ class OutboundPlan:
                     "installations_create": [k for k, _, _ in self.relations],
                     "installations_delete": [k for k, _ in self.relations_delete],
                     "software_released": list(self.released),
+                    "findings_create": [k for k, _, _ in self.findings],
+                    "findings_delete": [k for k, _ in self.findings_delete],
                 }
                 if self.platform == "opencti"
                 else {}
             ),
+            **({"evidence": dict(self.evidence)} if self.evidence is not None else {}),
             "error": self.error,
         }
 

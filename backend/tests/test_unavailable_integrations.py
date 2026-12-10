@@ -1,9 +1,9 @@
 """What a chat turn says about the integrations it does not use for its user.
 
-Chat does not use, for anyone but their owner, an integration its user cannot
-see or whose personal OAuth token they may not use: the
-non-owner guard (``shadow_invisible_bindings``) and the session resolver
-(``resolve_session_integration_bindings``) drop them. What they drop is said -
+A chat turn's session selection does not use an integration its user cannot
+see or whose personal OAuth token they may not use: the session resolver
+(``resolve_session_integration_bindings``) drops them. (An agent's own direct
+bindings are used as bound, ``resolve_agent_integration_bindings``.) What they drop is said -
 to the model (``format_unshared_oauth_prompt_note``) and on the reply
 (``unavailable_integrations_notice``) - by provider only for a row the user
 cannot see, by name for one they can. Nothing here changes what is dropped.
@@ -30,7 +30,6 @@ from app.services.integration_credentials import (
     session_integrations_withheld,
     unavailable_integrations_notice,
 )
-from app.services.integration_tools import shadow_invisible_bindings
 from tests.integration_credential_fakes import COLLEAGUE_ID, FakeSession, make_integration
 
 
@@ -103,44 +102,6 @@ async def test_what_the_session_resolver_drops_is_all_said(hidden):
         ("slack", OAUTH_NOT_SHARED_REASON),
         ("jira", INTEGRATION_NOT_VISIBLE_REASON),
     ]
-
-
-async def test_the_non_owner_guard_reports_what_it_drops_and_drops_the_same(hidden):
-    rows = _rows(hidden)
-    bindings = {
-        "github": str(rows["own"].id),
-        "jira": str(rows["hidden"].id),
-        "slack": str(rows["token"].id),
-        "notion": "not-a-uuid",
-    }
-
-    silent = dict(bindings)
-    silent_db = FakeSession({Integration: list(rows.values())})
-    silent_dropped = await shadow_invisible_bindings(
-        silent_db, silent, {}, acting_user_id=str(COLLEAGUE_ID)
-    )
-
-    reported = dict(bindings)
-    withheld: list[dict] = []
-    dropped = await shadow_invisible_bindings(
-        FakeSession({Integration: list(rows.values())}),
-        reported,
-        {},
-        acting_user_id=str(COLLEAGUE_ID),
-        withheld=withheld,
-    )
-
-    assert dropped == silent_dropped == ["jira", "notion", "slack"]
-    assert reported == silent == {"github": str(rows["own"].id)}
-    # Without a list to fill, the guard issues its one query, as before.
-    assert len(silent_db.statements) == 1
-    assert sorted((e["provider"], e["reason"]) for e in withheld) == [
-        ("jira", INTEGRATION_NOT_VISIBLE_REASON),
-        ("slack", OAUTH_NOT_SHARED_REASON),
-    ]
-    by_provider = {e["provider"]: e for e in withheld}
-    assert by_provider["slack"]["integration_name"] == "Team Slack"
-    assert "integration_name" not in by_provider["jira"]
 
 
 def test_the_model_note_names_a_hidden_integration_by_its_provider_only():

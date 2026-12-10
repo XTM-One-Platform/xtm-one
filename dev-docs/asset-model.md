@@ -278,6 +278,15 @@ OpenCTI's extension `opencti_operation: delete`, sent after the upserts. `outbou
 internal id an earlier run stored is replaced by its object's `standard_id` at the next read. An OpenCTI without
 the connector API answers "not supported".
 
+**Findings (#4648).** With the sync filter `push_findings: true` the same run sends the open
+vulnerability findings (`exposure_findings`, kind `vulnerability`, a CVE key) of the Systems it pushes: a
+Vulnerability (standard id from the CVE name) and a `has` from the System, both with `created_by_ref` the
+`XTM One` organization identity (the loop guard's author name, so OpenCTI never sends them back as a signal),
+the marking definitions of the filter `markings` (STIX ids) and, on the `has`, the external reference `xtm-one`
+with the CVE, the source and the finding's link. A finding is matched to a System by its asset key or one of its
+identity keys. A fixed or gone finding, or the push turned off, withdraws the `has` this sync created through a
+delete operation; the Vulnerability is shared and never deleted; a deleted System takes its `has` with it.
+
 ## 9. One thing across sources (#1178)
 
 `backend/app/services/organization_asset_identity.py` is the pure rule (no I/O, no model call) that turns the
