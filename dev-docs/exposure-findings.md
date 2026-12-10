@@ -95,3 +95,26 @@ clean push only; switching `findings` off withdraws them all. The preview
 (`apply=false`) runs the same plan and answers `evidence` in the plan
 summary. An OpenCRQ without the route answers "OpenCRQ too old for
 findings" and the assets still sync.
+
+## OpenAEV distributor (S4)
+
+`exposure_distribution_openaev` rides the OpenAEV `assets` outbound sync
+(the AI target push) with the same `filters.findings` switch and the same
+`finding_*` selection as the OpenCRQ distributor. Each finding becomes a
+PASSIVE occurrence through `POST /api/tenants/{tenantId}/findings/external`
+(batches of 1,000, one call per source), on one OpenAEV finding per asset
+and CVE: OpenAEV matches or creates the endpoint from the XTM One asset's
+identity keys (hostname or FQDN, IPs, MACs, cloud resource id). The source
+is `<provider> via XTM One`, the external id the XTM One finding id; the
+ingest is idempotent on that pair. A finding with no CVE, or on an asset
+with none of those keys, stays home and is counted.
+
+Capability first: every run reads `GET /api/settings`; without
+`platform_external_findings_ingest: true`, or on a 404 or 405 from the
+route, the plan state is "Module does not support this push yet": nothing is
+pushed or withdrawn, no error is counted, the AI targets still sync and the
+next cycle checks again, so the push starts by itself on an OpenAEV release
+that ships the routes. The pushed keys live in `outbound_ids` as
+`aevf:<source>:<id>`; withdrawal (`.../findings/external/close`) follows the
+OpenCRQ rules: after a whole read and a clean push only, and all of them when
+`findings` is switched off. The preview answers the plan under `evidence`.
