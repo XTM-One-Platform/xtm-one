@@ -16,7 +16,7 @@ import { IconMark } from "@/components/ui/icon-mark";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { TagList } from "@/components/ui/tag-list";
 import { DataTable, rowLinesOf, tableSkeletonRowCount, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
-import { readTableState, storedPageSize } from "@/lib/data-table-state";
+import { readTableState, storedPageSize, TABLE_STORAGE_PREFIX } from "@/lib/data-table-state";
 import { renderWithProviders } from "@/testing/providers";
 
 interface Row {
@@ -587,6 +587,27 @@ describe("DataTable", () => {
     fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
     fireEvent.click(within(screen.getByRole("group", { name: "Shown columns" })).getByRole("button", { name: "Status" }));
     expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
+  });
+
+  // #4686, UX advisory A1: a dragged width is kept per table, the table stays full width, a reset is in the column chooser.
+  it("offers a resize handle per column of a stored table, never without a storage key", () => {
+    const { unmount } = renderTable();
+    expect(screen.queryAllByTestId("column-resize-handle")).toHaveLength(0);
+    unmount();
+    renderTable({ storageKey: "resize-handles" });
+    expect(screen.getAllByTestId("column-resize-handle")).toHaveLength(COLUMNS.length);
+    expect(screen.getByRole("table").className).toContain("w-full");
+  });
+
+  it("draws a remembered width and puts every width back from the column chooser", () => {
+    localStorage.setItem(TABLE_STORAGE_PREFIX + "resize-kept", JSON.stringify({ widths: { status: 180 } }));
+    renderTable({ storageKey: "resize-kept" });
+    expect(screen.getByRole("columnheader", { name: /Status/ }).style.width).toBe("180px");
+    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset column widths" }));
+    expect(screen.getByRole("columnheader", { name: /Status/ }).style.width).toBe("");
+    expect(JSON.parse(localStorage.getItem(TABLE_STORAGE_PREFIX + "resize-kept") ?? "{}").widths).toEqual({});
+    expect(screen.queryByRole("button", { name: "Reset column widths" })).toBeNull();
   });
 
   it("never lists a headerless column in the picker and always draws it (#11289)", () => {

@@ -9,7 +9,7 @@
  * Non-sortable columns render the plain label through the same cell, keeping
  * padding and alignment identical across a row of headers.
  */
-import type { CSSProperties } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@filigran/design-system";
 import type { SortDirection } from "@/lib/table-rows";
 import { cn } from "@/lib/utils";
@@ -47,7 +47,16 @@ interface TableSortHeaderProps {
    * "fit" on every other one (it stays on one line). Drawn as `data-fill`, what tests read.
    */
   fill?: "fill" | "fit";
+  /**
+   * The column can be resized by dragging the right edge of its header (#4686, UX advisory A1):
+   * `onResize` gets the new width in px while dragging (`final` on release), `onReset`
+   * (double click on the edge) drops the user's width. The column chooser resets every column.
+   */
+  resize?: { onResize: (width: number, final: boolean) => void; onReset: () => void };
 }
+
+/** The narrowest a user can drag a column to: a header icon and two letters. */
+export const MIN_COLUMN_WIDTH = 64;
 
 export function TableSortHeader({
   label,
@@ -62,6 +71,7 @@ export function TableSortHeader({
   required = false,
   truncate = false,
   fill,
+  resize,
 }: TableSortHeaderProps) {
   const { t_i18n } = useFormatter();
   const sortable = !!sortKey && !!onSort;
@@ -84,6 +94,24 @@ export function TableSortHeader({
   // row shrinks the label first (its tooltip then names it) and the icons stay whole, where
   // the cell's own ellipsis used to clip the "i" instead.
   const hintNode = hint && <InfoTip content={hint} label={text} className="ml-1" />;
+  // Drag the header's right edge: the width follows the pointer, kept on release.
+  const startResize = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    const cell = event.currentTarget.parentElement;
+    if (!resize || !cell) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = cell.getBoundingClientRect().width;
+    const widthAt = (x: number) => Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + x - startX));
+    const move = (next: PointerEvent) => resize.onResize(widthAt(next.clientX), false);
+    const up = (last: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      resize.onResize(widthAt(last.clientX), true);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   return (
     <th
@@ -93,6 +121,7 @@ export function TableSortHeader({
       aria-sort={isSorted ? (direction === "asc" ? "ascending" : "descending") : sortable ? "none" : undefined}
       className={cn(
         "font-medium px-4 py-2 whitespace-nowrap",
+        resize && "relative",
         fixed && "overflow-hidden text-ellipsis",
         align === "right" ? "text-right" : "text-left",
         className,
@@ -129,6 +158,21 @@ export function TableSortHeader({
         )}
         {hintNode}
       </span>
+      {resize && (
+        // A pointer affordance only, hidden from assistive technology so the header keeps its name;
+        // the column chooser's "Reset column widths" is the keyboard path back to the defaults.
+        <span
+          aria-hidden="true"
+          data-testid="column-resize-handle"
+          onPointerDown={startResize}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            resize.onReset();
+          }}
+          onClick={(event) => event.stopPropagation()}
+          className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize touch-none select-none hover:bg-elevation-subtle-soft"
+        />
+      )}
     </th>
   );
 }
