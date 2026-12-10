@@ -319,3 +319,30 @@ async def test_a_source_off_path_1_is_read_when_a_destination_asks(monkeypatch: 
         assert taken == ["tenable"]
     finally:
         ef.clear_demand()
+
+
+# ── intake counts (#4640) ──────────────────────────────────────────────
+
+
+class _CountDb(_Db):
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        super().__init__()
+        self._rows = rows
+
+    async def execute(self, stmt: Any) -> Any:
+        self.statements.append(stmt)
+        return SimpleNamespace(all=lambda: self._rows)
+
+
+async def test_intake_counts_are_open_findings_of_30_days_per_integration() -> None:
+    from datetime import UTC, datetime
+
+    at = datetime(2026, 12, 10, 11, 0, tzinfo=UTC)
+    db = _CountDb([("I-1", 4, at), (None, 2, at), ("i-2", 0, None)])
+    counts = await ef.intake_counts(cast(AsyncSession, db), ORG)
+    assert counts == {
+        "i-1": {"findings_30d": 4, "last_seen_at": at.isoformat()},
+        "i-2": {"findings_30d": 0, "last_seen_at": None},
+    }
+    sql = str(db.statements[0])
+    assert "GROUP BY exposure_findings.integration_id" in sql and "exposure_findings.state =" in sql

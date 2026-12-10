@@ -1447,6 +1447,21 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if newest.get("not_conclusive_reason"):
                     # A stale or undated passive exposure read (#4303): why it proves nothing.
                     answer["not_conclusive"] = newest["not_conclusive_reason"]
+                from app.services.ctem_execution_failure_link import open_failure_ids
+
+                try:
+                    faults = await open_failure_ids(db, case.id)
+                except Exception:
+                    # The validation is recorded: an unreadable fault list never fails its answer.
+                    logger.warning("CTEM case validation: open execution faults unreadable", exc_info=True)
+                    faults = []
+                if faults:
+                    # #4682: an open injector fault holds the case's next re-run, whatever recorded this one.
+                    answer["blocked_by_execution_faults"] = {
+                        "work_item_ids": faults,
+                        "why": "the case's next re-run gate is parked behind these faults until each is "
+                        "answered fixed or accepted",
+                    }
                 kept_versions = newest.get("running_versions") or []
                 if kept_versions:
                     answer["running_versions_recorded"] = kept_versions

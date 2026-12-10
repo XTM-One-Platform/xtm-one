@@ -152,14 +152,15 @@ async def pending_decisions(
     if state in CLOSED_STATES:
         return []
 
+    faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
         )
     except Exception:
         logger.warning("CTEM case pending decisions unreadable; the case read answers without them", exc_info=True)
-        return []
-    pending = [
+        found = []
+    pending = [*faults] + [
         {
             "work_item_id": item.get("id"),
             "key": item.get("correlation_key"),
@@ -173,6 +174,40 @@ async def pending_decisions(
     ]
     pending.sort(key=lambda p: str(p.pop("_at")))
     return pending
+
+
+async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open OpenAEV execution faults of *case_id* (#4682): its next re-run waits on each.
+
+    Keyed on the injector, never on the case, so the ``ctem:`` read misses them; the case is
+    in their payload. Never raises: an unreadable list answers ``[]``.
+    """
+    from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+    from app.services.ctem_execution_failure_link import failure_case
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=EXECUTION_FAILURE_PREFIX, open_only=True, limit=50
+        )
+    except Exception:
+        logger.warning("CTEM case execution faults unreadable; the case read answers without them", exc_info=True)
+        return []
+    return [
+        {
+            "work_item_id": item.get("id"),
+            "key": item.get("correlation_key"),
+            "title": item.get("title"),
+            "deadline": item.get("due_at") or ((item.get("ask") or {}).get("deadline")),
+            **decision_version(item.get("payload"), fixed_version),
+            # The case's next re-run gate is parked behind it until it is answered fixed or accepted.
+            "blocks": "validation",
+            "_at": item.get("created_at") or "",
+        }
+        for item in found
+        if failure_case(item.get("correlation_key"), item.get("payload")) == case_id
+    ]
 
 
 async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:

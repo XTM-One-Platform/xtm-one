@@ -491,9 +491,12 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
             "the inject, its status and its trace, never a second item. When the simulation validates a "
             "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
-            "the platform links it to the case's re-run gate: the gate waits on this item, and the item's "
-            "payload names the gate id as ctem_validation_gate_id; say in its context that the case's "
-            "re-run waits on this answer. No "
+            "the platform links it to the case: the create answer's execution_failure_link says which "
+            "link was made. When a re-run gate of the case waits, the gate waits on this item and the "
+            "item's payload names it as ctem_validation_gate_id: say in its context that the case's "
+            "re-run waits on this answer. When none waits (the payload says ctem_next_validation_waits "
+            "and carries no ctem_validation_gate_id), say instead that the case's next validation will "
+            "wait on this answer; never claim a waiting re-run. No "
             f"inject failed: no execution-failure item. {CASE_LINK_RULE} Answer with the run JSON."
         ),
     },
