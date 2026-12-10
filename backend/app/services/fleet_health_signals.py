@@ -253,7 +253,8 @@ FINDING_ADVICE: dict[str, str] = {
     ),
     "ctem_pass_cancelled": (
         "A CTEM background pass ran past its budget and was cancelled; the case sweep runs again on the next "
-        "cycle, any other pass at its next due run. If it repeats, read the platform log for the pass's backlog."
+        "cycle, any other pass at its next due run. If it repeats, read get_ctem_pass_outcomes with the pass id "
+        "of the evidence: its runs, budget and cancellations."
     ),
     "ctem_pass_stalled": (
         "A CTEM decide pass ends every run with rows deferred and none decided, so its backlog waits. Read "
@@ -781,7 +782,7 @@ def _hears_case_events(trigger: object, config: object) -> bool:
 
 async def _cancelled_pass_findings() -> list[FleetFinding]:
     """#4049, #4076: the CTEM passes cancelled past their budget in the rolling hour, each with its count and last time."""
-    from app.services.ctem_background_passes import cancel_note, cancelled_passes
+    from app.services.ctem_background_passes import cancel_note, cancelled_passes, pass_id
 
     cancelled = await cancelled_passes()
     if not cancelled:
@@ -791,7 +792,9 @@ async def _cancelled_pass_findings() -> list[FleetFinding]:
         for name, c in sorted(cancelled.items())
     ]
     summary = f"{len(cancelled)} CTEM pass(es) cancelled past their budget in the last hour: " + "; ".join(parts)
-    return [_finding("ctem_pass_cancelled", summary, [f"{name}:{c['count']}" for name, c in sorted(cancelled.items())])]
+    # #4703: the evidence names each pass by the id get_ctem_pass_outcomes(name=...) takes as is.
+    evidence = [f"{pass_id(name)}:{c['count']}" for name, c in sorted(cancelled.items())]
+    return [_finding("ctem_pass_cancelled", summary, evidence)]
 
 
 async def _stalled_pass_findings() -> list[FleetFinding]:
