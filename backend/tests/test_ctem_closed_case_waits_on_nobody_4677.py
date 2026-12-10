@@ -156,6 +156,26 @@ async def test_cancel_on_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.asyncio
+async def test_a_retired_asset_close_pairs_the_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Review of #4690: the retired-asset sweep and the drift close go through _cancel_decisions.
+    from app.services import ctem_case_asset_retire as retire
+    from app.services import ctem_case_delete
+
+    async def _cancel(*_a: Any, **_k: Any) -> tuple[list[Any], list[Any]]:
+        return [], []
+
+    async def _requests(*_a: Any, **_k: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
+    monkeypatch.setattr(store, "answer_open_evidence_requests", _requests)
+    case, events = _waited_then_closed("resolved")
+    db: Any = _Db(events)
+    await retire._cancel_decisions(db, case, evidence=retire.REMOVED, subject="host-1", now=NOW)
+    assert [(e.from_value, e.evidence) for e in db.added] == [(GATE, answer.CLOSED_WITH_CASE)]
+
+
+@pytest.mark.asyncio
 async def test_a_demo_case_is_left_as_it_is() -> None:
     case, events = _waited_then_closed("resolved")
     case.demo = True
