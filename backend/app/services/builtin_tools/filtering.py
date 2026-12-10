@@ -389,8 +389,6 @@ AGENT_KEYED_BUILTIN_TOOL_IDS: frozenset[str] = frozenset(
         "deep_investigation",
         # The grounded STIX extraction: its own group, for agents built to extract.
         "stix_extractor",
-        # The decision model's questions (``decide``), switched on per agent.
-        "decision",
         # Platform Health's one internal group (#1943): its fleet agents alone carry it.
         "health_specialists",
         "health_orchestrator",

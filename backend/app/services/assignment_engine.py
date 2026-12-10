@@ -7113,13 +7113,6 @@ async def execute_assignment_run(
                 )
                 composite.add_tools(sx_defs, sx_exec)
 
-            # --- Decision model questions (built-in, opt-in) ---
-            if "decision" in agent_builtin_tool_ids:
-                from app.services.builtin_tools import build_decide_tool
-
-                dc_defs, dc_exec = build_decide_tool(str(run.user_id) if run.user_id else None)
-                composite.add_tools(dc_defs, dc_exec)
-
             # --- Skill loader (built-in, IMPLICIT when skills are attached) ---
             # Mirrors agent_chat.py: the catalog in the system prompt tells the
             # model to call ``load_skill``, so the tool must exist whenever the
