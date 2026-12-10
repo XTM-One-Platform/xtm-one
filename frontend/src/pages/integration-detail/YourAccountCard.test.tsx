@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 
 import { renderWithProviders } from "@/testing/providers";
+import { api } from "@/lib/api";
 import type { Integration } from "@/types";
 import { YourAccountCard } from "./YourAccountCard";
 
@@ -56,6 +57,42 @@ describe("YourAccountCard", () => {
     expect(screen.getByText("Connected")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Reconnect your account with/ })).toBeTruthy();
     expect(screen.getByText("Disconnect my account")).toBeTruthy();
+  });
+
+  it("takes the person's own API key on an API key integration and never shows a sign-in (#4714)", async () => {
+    vi.mocked(api.put).mockResolvedValue(undefined);
+    renderWithProviders(<YourAccountCard integration={integration({ auth_type: "api_key", has_client_id: false })} />);
+
+    expect(screen.queryByRole("button", { name: /Connect your account with/ })).toBeNull();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Your API key"), { target: { value: " ghp_own " } });
+    fireEvent.click(save);
+
+    await vi.waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith("/integrations/i-1/my-credential", { api_key: "ghp_own" }),
+    );
+  });
+
+  it("offers to remove a saved API key", () => {
+    renderWithProviders(
+      <YourAccountCard
+        integration={integration({
+          auth_type: "api_key",
+          my_credential: {
+            status: "connected",
+            has_access_token: false,
+            has_api_key: true,
+            token_expires_at: null,
+            connected_at: "2026-12-10T10:00:00Z",
+            updated_at: null,
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Connected")).toBeTruthy();
+    expect(screen.getByText("Remove my API key")).toBeTruthy();
   });
 
   it("signs the person in for their own account through the page's Authorize", () => {
