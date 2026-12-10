@@ -1050,13 +1050,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         evidence_request: dict[str, Any] | None = None,
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
+        expected_state: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_case_write_guard as write_guard
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
 
+        if expected_state and expected_state not in _STATES:
+            return f"Unknown expected_state {expected_state!r}: one of {', '.join(_STATES)}."
         if request_loop and not reason.strip():
             return "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
         bad_id = case_id_shape_error(case_id)
@@ -1102,6 +1106,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "Nothing was changed."
                     )
                 before = (await store.events_of(db, [case.id])).get(case.id, [])
+                # #4580: a write decided on a stale read never reverses a person's close.
+                target = str(state or "").strip()
+                people = await write_guard.people_among(db, before)
+                for guard_refusal in (
+                    write_guard.stale_state_refusal(expected_state, case.state, before, people),
+                    write_guard.person_close_refusal(case.state, target, before, people),
+                    write_guard.closed_gate_refusal(case.state, target, gate),
+                ):
+                    if guard_refusal:
+                        raise rules.CaseRuleError(guard_refusal)
                 known = {e.id for e in before}
                 unchanged: list[str] = []
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
@@ -2852,7 +2866,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per supporting asset, techniques in attack order. Replaces it.",
+                        "description": "Per asset, techniques in attack order. Replaces it.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2867,7 +2881,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "As get_opencrq_attack_path_reach answers it; replaces it.",
+                        "description": "From get_opencrq_attack_path_reach; replaces it.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -2880,7 +2894,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": ("A catalog gate outcome; by: level|pin when automatic."),
                         "properties": {
-                            "key": {"type": "string", "description": "e.g. ctem.mobilize."},
+                            "key": {"type": "string"},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
                             "by": {"type": "string"},
                             "option": {"type": "string"},
@@ -2898,7 +2912,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Drafted Grouping; refused until analyst review approves.",
+                        "description": "Grouping; refused until analyst review approves.",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2916,7 +2930,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": "A fix pushed through a bound integration.",
+                        "description": "A fix pushed via an integration.",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -2950,6 +2964,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "boolean",
                         "description": "Open case: rerun the loop; needs reason.",
                     },
+                    "expected_state": {"type": "string", "description": "State read; refused if moved"},
                 },
                 "required": ["case_id"],
             },
