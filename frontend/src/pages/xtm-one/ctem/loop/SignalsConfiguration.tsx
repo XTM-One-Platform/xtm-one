@@ -13,7 +13,7 @@
  * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default and shown as coming until its slice ships.
  */
 import { useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { BackButton } from "@/components/ui/back-button";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +53,7 @@ import {
   DESTINATION_MODULES,
   DESTINATION_PURPOSE,
   readConfigurationTab,
+  signalSourceHref,
   type ConfigurationTab,
   type DestinationModule,
 } from "./signals-configuration";
@@ -129,6 +130,7 @@ function SourcesTab() {
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();
+  const navigate = useNavigate();
   const change = useChangeCtemSources();
   const { count } = useNumberFormat();
   const defaults: DataTableDefaults = { sort: SOURCES_SORT, pageSize: storedPageSize(SOURCES_STORAGE_KEY, SOURCES_PAGE_SIZE) };
@@ -192,8 +194,8 @@ function SourcesTab() {
       key: "name",
       header: "Source",
       cell: (r) => (
-        // Capped at 12rem in a card under 72rem (the 852 px card at 1080: fr was 902/852 with a 24rem cap), 24rem above (B5 on #4736).
-        <span className="flex min-w-[10rem] max-w-[12rem] items-center gap-2 @6xl:max-w-[24rem]">
+        // The primary column takes the free width; a long name ends with an ellipsis (#4686 "Column widths").
+        <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
             <TruncatedText text={nameOf(r)} className="block" />
@@ -205,6 +207,7 @@ function SourcesTab() {
       ),
       sortValue: (r) => nameOf(r).toLowerCase(),
       csv: (r) => nameOf(r),
+      fill: true,
     },
     {
       key: "kinds",
@@ -295,9 +298,9 @@ function SourcesTab() {
         columns={columns}
         rowKey={addedSourceKey}
         server={{ total: sources.data?.total ?? 0 }}
-        // No column takes the free width: the table stops at its natural width (Sam, 10 Dec 2026, #4686
-        // "Column widths"; B1 on #4736).
-        naturalWidth
+        // Full width, the Source column takes the free width (#4686 "Column widths" as corrected 10 Dec 2026 22:14Z).
+        // A row opens the source's page (#4686 slice 3b).
+        onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
         searchPlaceholder={t_i18n("Search sources")}
         filters={[
           {

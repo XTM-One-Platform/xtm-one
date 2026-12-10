@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The page of one added signal source (#4686 slice 3b), `/ctem/signals/configuration/sources/<provider:integration>`,
+ * opened from a row of the Sources tab or of a path page. Everything about the source in one place:
+ * - Overview: its provider, its state, the kinds of finding it produces, who added it and when;
+ * - Routing: the trigger paths it feeds, a path added (the catalog's paths it can feed) or removed there;
+ * - Destinations: the modules its findings are pushed to (none ships yet: shown as coming);
+ * - Connection: its integration (opened in Integrations), the run-as user of each source XTM One provisions on it
+ *   (`PlatformSourceEnableDialog`), and for a custom webhook its setup, secret rotation, test delivery and mapping
+ *   (`WebhookSourceDialog`);
+ * - Activity: its findings of the last 30 days, its last finding, and its signals.
+ * Pause keeps its routes; Remove takes them with it, the confirmation naming the paths it feeds.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Checkbox, Icon, type IconName } from "@filigran/design-system";
+import { BackButton } from "@/components/ui/back-button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ProviderLogo } from "@/components/ui/provider-logo";
+import { useToast } from "@/components/ui/toast";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import {
+  useChangeCtemRoutes,
+  useChangeCtemSources,
+  useCtemAddedSources,
+  useCtemPlatformSources,
+  useCtemSignalPaths,
+  useCtemSignalRoutes,
+  useCtemSourceCatalog,
+  useCtemWebhookSources,
+  type CtemAddedSource,
+  type CtemPlatformSource,
+  type CtemSignalPath,
+} from "@/hooks/api/useCtemSignalsApi";
+import { useAuth } from "@/hooks/useAuth";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { useFormatter } from "@/i18n";
+import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
+import { PATH_ICON } from "./signal-sources";
+import { configurationHref, DESTINATION_MODULES, signalPathHref } from "./signals-configuration";
+import { signalsHref } from "./signals-route";
+import {
+  ADDED_SOURCE_STATE_LABEL,
+  addedSourceKey,
+  addedSourceName,
+  addedSourceState,
+  addSourceRoutes,
+  findingKindLabel,
+  providerDisplayName,
+  removeFromPathChanges,
+  sourceRefOfKey,
+  sourcesOfPath,
+} from "./signals-sources-model";
+import { WebhookSourceDialog } from "./WebhookSourceDialog";
+
+/** The added sources one read holds (the API pages at 200). */
+const SOURCES_READ = 200;
+
+/** The kind word of a source XTM One provisions on its integration. @i18n-keys */
+const PLATFORM_KIND_LABEL = { listener: "Live listener", pir_playbook: "PIR playbook" } as const satisfies Record<CtemPlatformSource["kind"], string>;
+
+/** The routing picker: the paths the catalog says this source can feed and it does not feed yet. */
+function AddPathsDialog({
+  source,
+  paths,
+  open,
+  onOpenChange,
+}: {
+  source: CtemAddedSource;
+  paths: readonly CtemSignalPath[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t_i18n } = useFormatter();
+  const { toast } = useToast();
+  const catalog = useCtemSourceCatalog(open);
+  const change = useChangeCtemRoutes();
+  const [picked, setPicked] = useState<string[]>([]);
+  const provider = useMemo(() => catalog.data?.providers.find((p) => p.provider === source.provider), [catalog.data, source.provider]);
+  const pickable = paths.filter((p) => provider?.paths.includes(p.id) && !source.paths.includes(p.id));
+  const close = (next: boolean) => {
+    if (!next) setPicked([]);
+    onOpenChange(next);
+  };
+  const submit = () => {
+    if (!provider) return;
+    const routes = addSourceRoutes(provider, [{ provider: source.provider, integration_id: source.integration_id }], picked);
+    change.mutate(
+      { remove: [], add: routes },
+      {
+        onSuccess: () => {
+          toast({ title: t_i18n("{count, plural, =0 {No path added} one {Path added} other {# paths added}}", { count: picked.length }), variant: "success" });
+          close(false);
+        },
+        onError: (err) => toast({ title: t_i18n("The routes were not changed"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-w-xl" data-testid="ctem-source-add-paths">
+        <DialogHeader>
+          <DialogTitle>{t_i18n("Route {name} to trigger paths", { name: addedSourceName(source) })}</DialogTitle>
+          <DialogDescription>{t_i18n("Pick the trigger paths this source feeds. Only the paths it can feed are listed.")}</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-2">
+          {catalog.isLoading && <div className="h-16 animate-pulse rounded-md bg-elevation-hover" aria-hidden />}
+          {!catalog.isLoading && pickable.length === 0 && (
+            <p className="content-base text-default-secondary">{t_i18n("This source already feeds every path it can feed.")}</p>
+          )}
+          {pickable.map((p) => (
+            <div key={p.id} className="flex min-w-0 items-center gap-2" data-testid="ctem-source-add-path" data-path={p.id}>
+              <Checkbox
+                id={`ctem-source-add-path-${p.id}`}
+                label={t_i18n(p.label)}
+                checked={picked.includes(p.id)}
+                onCheckedChange={(on) => setPicked((list) => (on === true ? [...list, p.id] : list.filter((k) => k !== p.id)))}
+              />
+            </div>
+          ))}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => close(false)}>
+            {t_i18n("Cancel")}
+          </Button>
+          <Button onClick={submit} disabled={picked.length === 0 || change.isPending} data-testid="ctem-source-add-paths-submit">
+            {t_i18n("Add")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** One label and its value of the Overview and Activity cards. */
+function Fact({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5" data-testid={testId}>
+      <dt className="content-caption text-default-secondary">{label}</dt>
+      <dd className="min-w-0 content-base">{children}</dd>
+    </div>
+  );
+}
+
+export default function SignalSourcePage() {
+  const { t_i18n } = useFormatter();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const { isAdmin } = useAuth();
+  const { count } = useNumberFormat();
+  const { sourceKey: rawKey = "" } = useParams();
+  const key = decodeURIComponent(rawKey);
+  const ref = sourceRefOfKey(key);
+  const { data: added, isLoading } = useCtemAddedSources({ offset: 0, limit: SOURCES_READ }, isAdmin);
+  const sources = added?.sources ?? [];
+  const source = sources.find((s) => addedSourceKey(s) === key) ?? null;
+  const { data: pathData } = useCtemSignalPaths();
+  const paths = pathData?.paths ?? [];
+  const pathById = new Map(paths.map((p) => [p.id, p]));
+  const { data: routeData } = useCtemSignalRoutes(isAdmin);
+  const routes = routeData?.routes ?? [];
+  const { data: platform } = useCtemPlatformSources(isAdmin);
+  const lines = (platform?.sources ?? []).filter((s) => s.provider === ref.provider && s.integration_id === ref.integration_id);
+  const { data: hooks } = useCtemWebhookSources(isAdmin && ref.provider === "webhook");
+  const hook = ref.provider === "webhook" ? (hooks?.sources ?? []).find((w) => w.id === ref.integration_id) ?? null : null;
+  const changeRoutes = useChangeCtemRoutes();
+  const changeSources = useChangeCtemSources();
+  const [ConfirmEl, confirm] = useConfirm();
+  const [addingPaths, setAddingPaths] = useState(false);
+  const [hookOpen, setHookOpen] = useState(false);
+  const [enabling, setEnabling] = useState<CtemPlatformSource | null>(null);
+
+  if (!isAdmin) {
+    return (
+      <div className="space-y-4" data-testid="ctem-signal-source-page">
+        <BackButton to={configurationHref("sources")} label="Back to Sources" />
+        <p className="content-base text-default-secondary">{t_i18n("Only an administrator sees and changes the signal sources.")}</p>
+      </div>
+    );
+  }
+  if (!isLoading && !source) {
+    return (
+      <div className="space-y-4" data-testid="ctem-signal-source-page">
+        <BackButton to={configurationHref("sources")} label="Back to Sources" />
+        <p className="content-base text-default-secondary" data-testid="ctem-signal-source-missing">
+          {t_i18n("This signal source is not added, or it was removed.")}
+        </p>
+      </div>
+    );
+  }
+
+  const name = source ? addedSourceName(source) : "";
+  const state = source ? addedSourceState(source) : "reading";
+  const fedLabels = (source?.paths ?? []).map((p) => t_i18n(pathById.get(p)?.label ?? p));
+
+  const setPaused = (pause: boolean) =>
+    changeSources.mutate(
+      { action: pause ? "pause" : "resume", sources: [ref] },
+      {
+        onSuccess: () => toast({ title: pause ? t_i18n("Source paused") : t_i18n("Source resumed"), variant: "success" }),
+        onError: (err) => toast({ title: t_i18n("The sources were not changed"), description: err.message, variant: "error" }),
+      },
+    );
+  const removeSource = async () => {
+    const ok = await confirm({
+      title: t_i18n("Remove {name}?", { name }),
+      description:
+        fedLabels.length === 0
+          ? t_i18n("It feeds no trigger path. The signals already recorded stay.")
+          : t_i18n("Its routes to {paths} are removed with it. The signals already recorded stay.", { paths: fedLabels.join(", ") }),
+      confirmLabel: t_i18n("Remove"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    changeSources.mutate(
+      { action: "remove", sources: [ref] },
+      {
+        onSuccess: () => {
+          toast({ title: t_i18n("Source removed"), variant: "success" });
+          navigate(configurationHref("sources"));
+        },
+        onError: (err) => toast({ title: t_i18n("The sources were not changed"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+  const removeFromPath = async (pathId: string) => {
+    if (!source) return;
+    const label = t_i18n(pathById.get(pathId)?.label ?? pathId);
+    const ok = await confirm({
+      title: t_i18n("Stop routing {name} to {path}?", { name, path: label }),
+      description: t_i18n("Its signals to this path stop. The signals already recorded stay."),
+      confirmLabel: t_i18n("Remove"),
+      variant: "danger",
+    });
+    if (!ok) return;
+    changeRoutes.mutate(removeFromPathChanges(pathId, source, routes, sourcesOfPath(sources, pathId)), {
+      onSuccess: () => toast({ title: t_i18n("Path removed"), variant: "success" }),
+      onError: (err) => toast({ title: t_i18n("The routes were not changed"), description: err.message, variant: "error" }),
+    });
+  };
+
+  const fed = (source?.paths ?? []).map((id) => pathById.get(id)).filter((p): p is CtemSignalPath => !!p);
+  const pathColumns: DataTableColumn<CtemSignalPath>[] = [
+    {
+      key: "name",
+      header: "Trigger path",
+      fill: true,
+      sortValue: (p) => t_i18n(p.label).toLowerCase(),
+      csv: (p) => t_i18n(p.label),
+      cell: (p) => (
+        <span className="flex min-w-[10rem] items-center gap-2">
+          <Icon name={(PATH_ICON[p.id] ?? "activity") as IconName} size={16} className="shrink-0 text-accent" aria-hidden />
+          <TruncatedText text={t_i18n(p.label)} className="block" />
+        </span>
+      ),
+    },
+    {
+      key: "signals",
+      header: "Signals (30 days)",
+      align: "right",
+      hideable: true,
+      firstSort: "desc",
+      sortValue: (p) => p.count_30d ?? 0,
+      csv: (p) => p.count_30d ?? 0,
+      cell: (p) => <span className="whitespace-nowrap tabular-nums">{count(p.count_30d ?? 0)}</span>,
+    },
+    {
+      key: "last_signal",
+      header: "Last signal",
+      hideable: true,
+      // Low priority: steps aside below 56rem (the card at 1080), still in Columns and the CSV.
+      hideBelow: "4xl",
+      sortValue: (p) => p.last_signal_at ?? "",
+      csv: (p) => p.last_signal_at ?? "",
+      cell: (p) => <DateTimeCell value={p.last_signal_at ?? null} />,
+    },
+  ];
+  const lineColumns: DataTableColumn<CtemPlatformSource>[] = [
+    {
+      key: "kind",
+      header: "Provisioned source",
+      fill: true,
+      sortValue: (l) => t_i18n(PLATFORM_KIND_LABEL[l.kind]),
+      csv: (l) => t_i18n(PLATFORM_KIND_LABEL[l.kind]),
+      cell: (l) => <TruncatedText text={t_i18n(PLATFORM_KIND_LABEL[l.kind])} className="block" />,
+    },
+    {
+      key: "state",
+      header: "State",
+      sortValue: (l) => (l.enabled ? 0 : 1),
+      csv: (l) => (l.enabled ? "on" : "off"),
+      cell: (l) => <span className="whitespace-nowrap">{l.enabled ? t_i18n("On") : t_i18n("Off")}</span>,
+    },
+    {
+      key: "run_as",
+      header: "Run as",
+      sortValue: (l) => l.run_as_user_id ?? "",
+      csv: (l) => l.run_as_user_id ?? "",
+      cell: (l) => (l.run_as_user_id ? <RunAsName ids={l.run_as_user_id} /> : <span className="text-default-secondary">{t_i18n("None")}</span>),
+    },
+  ];
+
+  return (
+    <div className="space-y-4" data-testid="ctem-signal-source-page" data-source={key}>
+      {ConfirmEl}
+      <BackButton to={configurationHref("sources")} label="Back to Sources" />
+      {source && (
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <ProviderLogo provider={source.provider} className="size-9 shrink-0" decorative />
+            <div className="min-w-0">
+              <h1 className="content-title-lg" data-testid="ctem-signal-source-title">{name}</h1>
+              <p className="content-base text-default-secondary">{providerDisplayName(source.provider)}</p>
+            </div>
+            <Badge variant="outline" className="shrink-0 whitespace-nowrap" data-testid="ctem-signal-source-state" data-state={state}>
+              {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
+            </Badge>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="secondary" onClick={() => setPaused(!source.paused)} disabled={changeSources.isPending} data-testid="ctem-signal-source-pause">
+              {source.paused ? t_i18n("Resume") : t_i18n("Pause")}
+            </Button>
+            <Button variant="secondary" onClick={() => void removeSource()} disabled={changeSources.isPending} data-testid="ctem-signal-source-remove">
+              {t_i18n("Remove")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {source && (
+        <>
+          <Card data-testid="ctem-signal-source-overview">
+            <CardHeader>
+              <CardTitle>{t_i18n("Overview")}</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <Fact label={t_i18n("Provider")}>{providerDisplayName(source.provider)}</Fact>
+                <Fact label={t_i18n("Produces")}>
+                  {(source.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ") || t_i18n("None")}
+                </Fact>
+                <Fact label={t_i18n("Added")}>
+                  <DateTimeCell value={source.created_at} />
+                </Fact>
+                <Fact label={t_i18n("Added by")}>
+                  {source.origin === "migration" ? t_i18n("Upgrade from the former routes") : source.created_by ? <RunAsName ids={source.created_by} /> : t_i18n("None")}
+                </Fact>
+              </dl>
+              {source.paused && (
+                <p className="pt-3 content-compact text-default-secondary" data-testid="ctem-signal-source-paused">
+                  {t_i18n("Paused: its integration is not read. Its routes and destinations are kept for when it resumes.")}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="ctem-signal-source-routing">
+            <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+              <CardTitle>{t_i18n("Trigger paths it feeds")}</CardTitle>
+              <Button onClick={() => setAddingPaths(true)} data-testid="ctem-signal-source-add-paths">
+                <Icon name="plus" size={16} aria-hidden />
+                {t_i18n("Add paths")}
+              </Button>
+            </CardHeader>
+            <CardContent className="@container">
+              <DataTable
+                rows={fed}
+                columns={pathColumns}
+                rowKey={(p) => p.id}
+                defaultPageSize={25}
+                storageKey="ctem-signal-source-paths"
+                onRowClick={(p) => navigate(signalPathHref(p.id))}
+                rowActions={(p) => (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removeFromPath(p.id);
+                    }}
+                    data-testid="ctem-signal-source-path-remove"
+                  >
+                    {t_i18n("Remove")}
+                  </Button>
+                )}
+                emptyLabel={t_i18n("This source feeds no trigger path: its findings reach no case. Add a path to route them.")}
+                rowTestId="ctem-signal-source-path"
+              />
+            </CardContent>
+          </Card>
+
+          <Card data-testid="ctem-signal-source-destinations">
+            <CardHeader>
+              <CardTitle>{t_i18n("Destinations")}</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-2 content-base">
+              {DESTINATION_MODULES.map((m) => (
+                <span key={m} className="flex items-center gap-2 rounded-md border border-elevation-subtle px-3 py-1.5" data-testid="ctem-signal-source-destination" data-module={m}>
+                  <ProviderLogo provider={m} className="size-4 shrink-0" decorative />
+                  {providerDisplayName(m)}
+                  <Badge variant="outline">{t_i18n("Coming")}</Badge>
+                </span>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="ctem-signal-source-connection">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
+              <CardTitle>{t_i18n("Connection")}</CardTitle>
+              <span className="flex flex-wrap gap-2">
+                {source.integration_id && source.provider !== "webhook" && (
+                  <Button variant="secondary" onClick={() => navigate(`/integrations/${encodeURIComponent(source.integration_id)}`)} data-testid="ctem-signal-source-integration">
+                    {t_i18n("Open the integration")}
+                  </Button>
+                )}
+                {!source.integration_id && (
+                  <Button variant="secondary" onClick={() => navigate(`/integrations/new?provider=${encodeURIComponent(source.provider)}`)} data-testid="ctem-signal-source-connect">
+                    {t_i18n("Connect")}
+                  </Button>
+                )}
+                {hook && (
+                  <Button variant="secondary" onClick={() => setHookOpen(true)} data-testid="ctem-signal-source-webhook">
+                    {t_i18n("Webhook setup, secret and test")}
+                  </Button>
+                )}
+              </span>
+            </CardHeader>
+            <CardContent className="@container space-y-3">
+              {hook && (
+                <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <Fact label={t_i18n("Receiver URL")}>
+                    <TruncatedText text={hook.receiver_url} className="block font-mono" />
+                  </Fact>
+                  <Fact label={t_i18n("Secret rotated")}>
+                    <DateTimeCell value={hook.secret_rotated_at} />
+                  </Fact>
+                  <Fact label={t_i18n("Last delivery")}>
+                    <DateTimeCell value={hook.last_delivery_at} />
+                  </Fact>
+                </dl>
+              )}
+              {lines.length > 0 ? (
+                <DataTable
+                  rows={lines}
+                  columns={lineColumns}
+                  rowKey={(l) => `${l.kind}:${l.integration_id}`}
+                  onRowClick={(l) => setEnabling(l)}
+                  rowActions={(l) => (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEnabling(l);
+                      }}
+                      data-testid="ctem-signal-source-run-as"
+                    >
+                      {t_i18n("Run as")}
+                    </Button>
+                  )}
+                  emptyLabel={t_i18n("XTM One provisions nothing on this integration.")}
+                  rowTestId="ctem-signal-source-line"
+                />
+              ) : (
+                !hook && (
+                  <p className="content-compact text-default-secondary" data-testid="ctem-signal-source-nothing-provisioned">
+                    {t_i18n("XTM One provisions nothing on this integration: it reads it with the integration's own credentials.")}
+                  </p>
+                )
+              )}
+            </CardContent>
+          </Card>
+
+          <Card data-testid="ctem-signal-source-activity">
+            <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+              <CardTitle>{t_i18n("Activity")}</CardTitle>
+              {source.paths.length === 1 && (
+                <Button variant="secondary" onClick={() => navigate(signalsHref({ path: source.paths[0] }))} data-testid="ctem-signal-source-open-signals">
+                  {t_i18n("Open signals")}
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Fact label={t_i18n("Findings (30 days)")} testId="ctem-signal-source-findings">
+                  <span className="tabular-nums">{count(source.findings_30d ?? 0)}</span>
+                </Fact>
+                <Fact label={t_i18n("Last finding")}>
+                  <DateTimeCell value={source.last_seen_at ?? null} />
+                </Fact>
+              </dl>
+            </CardContent>
+          </Card>
+
+          <AddPathsDialog source={source} paths={paths} open={addingPaths} onOpenChange={setAddingPaths} />
+          {hook && <WebhookSourceDialog open={hookOpen} pathId={hook.trigger_path} pathLabel={t_i18n(pathById.get(hook.trigger_path)?.label ?? hook.trigger_path)} source={hook} onClose={() => setHookOpen(false)} />}
+          <PlatformSourceEnableDialog
+            source={enabling}
+            label={enabling ? `${providerDisplayName(enabling.provider)} ${t_i18n(PLATFORM_KIND_LABEL[enabling.kind])}` : ""}
+            onClose={() => setEnabling(null)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
