@@ -294,6 +294,7 @@ export default function SignalSourcePage() {
     {
       key: "state",
       header: "State",
+      hideable: true,
       sortValue: (l) => (l.enabled ? 0 : 1),
       csv: (l) => (l.enabled ? "on" : "off"),
       cell: (l) => <span className="whitespace-nowrap">{l.enabled ? t_i18n("On") : t_i18n("Off")}</span>,
@@ -375,6 +376,8 @@ export default function SignalSourcePage() {
                 rowKey={(p) => p.id}
                 defaultPageSize={25}
                 storageKey="ctem-signal-source-paths"
+                searchFields={(p) => [t_i18n(p.label), p.id]}
+                noFilters="At most the 12 trigger paths, read whole: a search is enough"
                 onRowClick={(p) => navigate(signalPathHref(p.id))}
                 rowActions={(p) => (
                   <Button
@@ -450,6 +453,10 @@ export default function SignalSourcePage() {
                   rows={lines}
                   columns={lineColumns}
                   rowKey={(l) => `${l.kind}:${l.integration_id}`}
+                  defaultPageSize={25}
+                  storageKey="ctem-signal-source-lines"
+                  searchFields={(l) => [t_i18n(PLATFORM_KIND_LABEL[l.kind]), l.integration_name]}
+                  noFilters="At most two provisioned sources on one integration: a search is enough"
                   onRowClick={(l) => setEnabling(l)}
                   rowActions={(l) => (
                     <Button

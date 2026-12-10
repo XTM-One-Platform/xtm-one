@@ -233,7 +233,7 @@ export function SignalPathSettings({
 
   const navigate = useNavigate();
   // Every source of the path, a provider with no integration here included: the detail is where it is found (#2506).
-  const rows: SourceTableRow[] = path.sources.map((source) => ({
+  const rows: SourceTableRow[] = (path.sources ?? []).map((source) => ({
     key: sourceKey(source),
     source,
     state: sourceDisplayState(source, connected, platformSources),

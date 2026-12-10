@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { useRowIsTarget } from "@/components/ui/row-target-context";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DetailTabs, type DetailTab } from "@/components/ui/detail-tabs";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -108,6 +109,17 @@ export default function SignalsConfiguration() {
       )}
       {tab === "destinations" && <DestinationsTab />}
     </div>
+  );
+}
+
+/** A row's path count with the path names on hover: one tab stop of its own only when the row is not the target (#12070). */
+function PathCount({ count }: { count: number }) {
+  const { t_i18n } = useFormatter();
+  const rowIsTarget = useRowIsTarget();
+  return (
+    <span tabIndex={rowIsTarget ? undefined : 0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
+      {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count })}
+    </span>
   );
 }
 
@@ -252,9 +264,7 @@ function SourcesTab() {
           <span className="whitespace-nowrap text-default-secondary">{t_i18n("None")}</span>
         ) : (
           <Tip content={pathNames(r)}>
-            <span tabIndex={0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
-              {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count: r.paths.length })}
-            </span>
+            <PathCount count={r.paths.length} />
           </Tip>
         ),
       csv: (r) => pathNames(r),
