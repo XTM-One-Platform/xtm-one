@@ -74,6 +74,9 @@ _COMPLETE = re.compile(r"\b(?:complete|completes|completion|build|builds|payload
 _LAUNCH = re.compile(r"^\s*(?:launch|run|play|start)\b", re.I)
 #: The intent each stock not-playable option carries, by its key in :data:`NOT_PLAYABLE_OPTIONS`.
 _STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup"}
+#: Which stock option a card short of room keeps first (#4587): the exit that stops and cleans up, then the
+#: manual validation, then the completion that builds payloads, the least needed on a not-playable card.
+_STOCK_NEED = {"V": 0, "C": 1, "B": 2, "A": 3}
 #: A letter an agent put before its label (``(C) Do not run``, ``B. Validate``): keys are rewritten by position.
 _LETTER_PREFIX = re.compile(r"^\s*(?:\(?[A-H]\)|[A-H][.:)])\s+")
 #: A sentence a shortened text keeps first: a figure or a request to the person deciding (#2749).
@@ -377,8 +380,18 @@ def _agent_option(option: Mapping[str, Any], key: str) -> dict[str, Any]:
     return {**dict(option), "key": key, "label": _label(option), "effect": _with_outcome(effect, suffix)}
 
 
-def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[str]]:
-    """The options of a not-playable card of a patch case, its recommendation, the stock labels left out.
+def _fit_stock(wanted: list[dict[str, str]], room: int) -> list[dict[str, str]]:
+    """The stock options of *wanted* that fit in *room*, chosen by need and shown in *wanted*'s order (pure).
+
+    A card short of room drops the completion first and keeps the reject and clean-up exit (#4587): the
+    version check (when wanted), then the cleanup, then the manual validation, then the completion.
+    """
+    kept = sorted(wanted, key=lambda o: _STOCK_NEED.get(o["key"], len(_STOCK_NEED)))[: max(room, 0)]
+    return [o for o in wanted if any(o is k for k in kept)]
+
+
+def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
+    """The options of a not-playable card of a patch case and its recommendation.
 
     Pure (#2683, #2749). Every agent option but a plain launch (#2468) is kept, in its order, its key
     rewritten A, B, C..., a letter prefix of its label dropped, and its effect
@@ -386,8 +399,9 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
     version read closes it; a cleanup or a validation does not). A stock
     not-playable option is added only when no agent option carries its intent
     (completion, manual validation, cleanup), and only within
-    :data:`~app.services.decision_ask.MAX_OPTIONS`: the agent's set is never cut,
-    the stock options that do not fit are returned to be named on the card.
+    :data:`~app.services.decision_ask.MAX_OPTIONS`: the agent's set is never cut, and a card short of
+    room keeps the reject and clean-up exit before the completion (:func:`_fit_stock`, #4587); the card
+    never names what it left out (an internal cap is no reader's business).
     When no agent option closes the case, :data:`VERSION_CHECK_OPTION` comes first among the added options
     and is recommended (#2970): the stock completion, which builds exploitation payloads, never is while
     a closing option is on the card. The recommendation is the agent's when its option closes the case,
@@ -411,8 +425,7 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
     wanted = ([] if closing else [VERSION_CHECK_OPTION]) + [
         o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered
     ]
-    room = max(MAX_OPTIONS - len(given), 0)
-    stock, left_out = wanted[:room], [o["label"] for o in wanted[room:]]
+    stock = _fit_stock(wanted, MAX_OPTIONS - len(given))
     keys = iter("ABCDEFGH")
     options = [_agent_option(option, next(keys)) for option in given]
     recommended = str(ask.get("recommendation") or "")
@@ -428,17 +441,18 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
         elif _STOCK_INTENT[option["key"]] != "cleanup":
             effect = fit(effect.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)
         options.append({**option, "key": key, "effect": effect})
-    return options, recommendation or (options[0]["key"] if options else None), left_out
+    return options, recommendation or (options[0]["key"] if options else None)
 
 
-def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[str]]:
-    """The options of a not-playable card of a case that is no patch case, its recommendation, the stock
-    labels left out (pure, #2970).
+def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
+    """The options of a not-playable card of a case that is no patch case and its recommendation (pure,
+    #2970).
 
     Every agent option that says what it does (an effect) and is no plain launch (#2468) is kept, in its
     order, its key rewritten A, B, C... and a letter prefix of its label dropped; a stock not-playable
     option is added only when no agent option carries its intent, within
-    :data:`~app.services.decision_ask.MAX_OPTIONS`. The recommendation is the agent's when its option is
+    :data:`~app.services.decision_ask.MAX_OPTIONS`, the reject and clean-up exit kept first when room is short
+    (:func:`_fit_stock`, #4587). The recommendation is the agent's when its option is
     kept, else the first agent option, else the first stock option: the stock set never overwrites the
     agent's options and the completion is never forced over them.
     """
@@ -455,8 +469,7 @@ def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str |
     ][:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
     wanted = [o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered]
-    room = max(MAX_OPTIONS - len(given), 0)
-    stock, left_out = wanted[:room], [o["label"] for o in wanted[room:]]
+    stock = _fit_stock(wanted, MAX_OPTIONS - len(given))
     keys = iter("ABCDEFGH")
     options = [{**dict(o), "key": next(keys), "label": _label(o)} for o in given]
     recommended = str(ask.get("recommendation") or "")
@@ -465,7 +478,7 @@ def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str |
         None,
     )
     options.extend({**dict(o), "key": next(keys)} for o in stock)
-    return options, recommendation or (options[0]["key"] if options else None), left_out
+    return options, recommendation or (options[0]["key"] if options else None)
 
 
 def complete_ask(
@@ -507,11 +520,9 @@ def complete_ask(
         rest = full_context(out)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
-            out["options"], out["recommendation"], left_out = _patch_options(ask)
+            out["options"], out["recommendation"] = _patch_options(ask)
         else:
-            out["options"], out["recommendation"], left_out = _threat_options(ask)
-        if left_out:
-            head += f" Not shown for room: {', '.join(left_out)}."
+            out["options"], out["recommendation"] = _threat_options(ask)
         if not rest.startswith(NOT_PLAYABLE_LEAD):
             keep = _keeps_sentence if patch_case else None
             out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=keep)
