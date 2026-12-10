@@ -36,6 +36,7 @@ from app.integrations.http import (
     format_http_error,
     format_network_error,
 )
+from app.services.sandbox_workspace import editing
 from app.tools.base import (
     HITL_APPROVAL_KEYWORD,
     CallableToolExecutor,
@@ -659,6 +660,35 @@ _CUSTOM_FIELD_EDIT_NOTE = (
     "is set by its name, the value checked against the field's type, bounds and "
     "options; an empty value clears it."
 )
+
+#: A native field name, safe to select in a GraphQL document.
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: JSON-schema fragment of the ``edits`` argument of the update tools.
+_FIELD_EDITS_PROP: dict[str, Any] = {
+    "type": "array",
+    "description": "Instead of value, on a long text field (content, description): find/replace on the stored text, each find unique unless replace_all; all or nothing",
+    "items": {
+        "type": "object",
+        "properties": {
+            "find": {"type": "string"},
+            "replace": {"type": "string"},
+            "replace_all": {"type": "boolean"},
+        },
+        "required": ["find", "replace"],
+    },
+}
+
+
+def _edits_summary(edits: list[editing.Edit], replacements: list[int]) -> str:
+    """The answer's tail for a find/replace update: edits, occurrences, characters moved."""
+    removed = sum(len(e.find) * n for e, n in zip(edits, replacements, strict=True))
+    added = sum(len(e.replace) * n for e, n in zip(edits, replacements, strict=True))
+    return (
+        f" {len(edits)} edit(s) applied, {sum(replacements)} occurrence(s): "
+        f"{removed:,} characters removed, {added:,} added; the rest of the field is unchanged."
+    )
+
 
 #: JSON-schema fragment of the ``attributes`` argument of the create tools.
 _SCHEMA_ATTRIBUTES_PROPS: dict[str, Any] = {
@@ -2910,17 +2940,105 @@ def register_knowledge(
             )
         return f"Updated '{key}' on {target}."
 
+    async def _edited_value(
+        client: Any, root: str, object_id: str, key: str, raw_edits: Any, entity_type: str | None
+    ) -> tuple[str | None, str | None, str]:
+        """``(new value, stored updated_at, error)``: *raw_edits* applied to the field as stored.
+
+        The value is read live (``FieldValue``), never from a cache; the edits
+        follow ``sandbox_edit_file``'s contract (each ``find`` unique unless
+        ``replace_all``, all or nothing). A list, a custom field or an
+        unreadable field is refused, nothing written.
+        """
+        try:
+            edits = editing.parse_edits(raw_edits)
+        except editing.EditError as exc:
+            return None, None, f"Error: the edits are refused: {exc}. Nothing was written."
+        if key.startswith(_CUSTOM_FIELD_PREFIX) or not _FIELD_NAME.fullmatch(key):
+            return (
+                None,
+                None,
+                f"Error: edits take a native string field such as content or description, not '{key}'. Nothing was written.",
+            )
+        selection = f"stored: {key}"
+        if root == "stixCoreObject":
+            if not entity_type:
+                return None, None, f"Error: could not read the type of '{object_id}'. Nothing was written."
+            selection = f"... on {entity_type.replace('-', '')} {{ {selection} }}"
+        data, err = await _graphql(
+            client,
+            base_url,
+            headers,
+            f"query FieldValue($id: String!) {{ {root}(id: $id) {{ updated_at {selection} }} }}",
+            {"id": object_id},
+        )
+        if err:
+            return None, None, f"{err}\nNothing was written."
+        row = data.get(root)
+        if not row:
+            return None, None, f"Error: '{object_id}' not found. Nothing was written."
+        stored = row.get("stored")
+        if stored is not None and not isinstance(stored, str):
+            return (
+                None,
+                None,
+                (
+                    f"Error: '{key}' holds a {type(stored).__name__}, not a string: edits apply to text fields only; "
+                    "pass the whole new value in 'value'. Nothing was written."
+                ),
+            )
+        try:
+            applied = editing.apply_edits(stored or "", edits, read_with="get_opencti_entity")
+        except editing.EditError as exc:
+            return None, None, f"Error: '{key}': {exc}"
+        stamp = row.get("updated_at")
+        return applied.text, (str(stamp) if stamp else None), _edits_summary(edits, applied.replacements)
+
+    async def _value_or_edits(
+        client: Any, root: str, object_id: str, key: str, value: Any, edits: Any, entity_type: str | None
+    ) -> tuple[Any, str | None, str, str | None]:
+        """``(value to write, stored updated_at from the edits read, summary, error)``."""
+        if value is not None:
+            return (
+                None,
+                None,
+                "",
+                "Error: give either 'value' (the whole new value) or 'edits', not both. Nothing was written.",
+            )
+        new, stamp, summary_or_error = await _edited_value(client, root, object_id, key, edits, entity_type)
+        if new is None:
+            return None, None, "", summary_or_error
+        return new, stamp, summary_or_error, None
+
     async def update_opencti_field(
         entity_id: str,
         key: str,
-        value: str | list[str],
+        value: str | list[str] | None = None,
+        edits: list[dict[str, Any]] | None = None,
     ) -> str:
-        """Update a field on a STIX domain object, a custom field (x_opencti_cf_...) included."""
+        """Update a field on a STIX domain object, a custom field (x_opencti_cf_...) included.
+
+        *edits* (find/replace on a long text field as stored) replaces *value*:
+        only the changed snippets travel, never the whole text.
+        """
+        summary = ""
+        if edits:
+            async with _client(headers, timeout=30) as client:
+                before, entity_type = await _stored_state(client, "stixCoreObject", entity_id)
+                value, stamp, summary, refused = await _value_or_edits(
+                    client, "stixCoreObject", entity_id, key, value, edits, entity_type
+                )
+            if refused:
+                return refused
+            before = stamp or before
+        elif value is None:
+            return "Error: give either 'value' (the whole new value) or 'edits'. Nothing was written."
         edit, refused = await _field_edit("stixCoreObject", entity_id, key, value)
         if refused:
             return refused
         async with _client(headers, timeout=30) as client:
-            before, entity_type = await _stored_state(client, "stixCoreObject", entity_id)
+            if not edits:
+                before, entity_type = await _stored_state(client, "stixCoreObject", entity_id)
             # A type with its own patch mutation applies the type's rules on an
             # edit (an indicator's score restarts its decay); the generic SDO
             # patch writes the field and skips them.
@@ -2944,14 +3062,15 @@ def register_knowledge(
             else ((data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {})
         )
         target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
-        return _patch_answer(key, target, before, result)
+        return _patch_answer(key, target, before, result) + summary
 
     # ── 11. Update relationship field(s) ─────────────────────────────
 
     async def update_opencti_relationship_field(
         relationship_id: str,
         key: str,
-        value: str | list[str],
+        value: str | list[str] | None = None,
+        edits: list[dict[str, Any]] | None = None,
     ) -> str:
         """Update a field on a STIX core relationship, a custom field (x_opencti_cf_...) included."""
         query = """
@@ -2961,11 +3080,23 @@ def register_knowledge(
             }
         }
         """
+        summary, stamp = "", None
+        if edits:
+            async with _client(headers, timeout=30) as client:
+                value, stamp, summary, refused = await _value_or_edits(
+                    client, "stixCoreRelationship", relationship_id, key, value, edits, None
+                )
+            if refused:
+                return refused
+        elif value is None:
+            return "Error: give either 'value' (the whole new value) or 'edits'. Nothing was written."
         edit, refused = await _field_edit("stixCoreRelationship", relationship_id, key, value)
         if refused:
             return refused
         async with _client(headers, timeout=30) as client:
-            before, _ = await _stored_state(client, "stixCoreRelationship", relationship_id)
+            before = stamp
+            if not edits:
+                before, _ = await _stored_state(client, "stixCoreRelationship", relationship_id)
             data, err = await _graphql(
                 client,
                 base_url,
@@ -2979,7 +3110,7 @@ def register_knowledge(
         if err:
             return err
         result = (data.get("stixCoreRelationshipEdit") or {}).get("fieldPatch") or {}
-        return _patch_answer(key, f"relationship {result.get('id', relationship_id)}", before, result)
+        return _patch_answer(key, f"relationship {result.get('id', relationship_id)}", before, result) + summary
 
     # ── 12. Delete entity ────────────────────────────────────────────
 
@@ -7979,8 +8110,9 @@ def register_knowledge(
                             {"type": "array", "items": {"type": "string"}},
                         ],
                     },
+                    "edits": _FIELD_EDITS_PROP,
                 },
-                "required": ["entity_id", "key", "value"],
+                "required": ["entity_id", "key"],
             },
             source="integration:opencti",
             priority=1,
@@ -8011,8 +8143,9 @@ def register_knowledge(
                             {"type": "array", "items": {"type": "string"}},
                         ],
                     },
+                    "edits": _FIELD_EDITS_PROP,
                 },
-                "required": ["relationship_id", "key", "value"],
+                "required": ["relationship_id", "key"],
             },
             source="integration:opencti",
             priority=1,
