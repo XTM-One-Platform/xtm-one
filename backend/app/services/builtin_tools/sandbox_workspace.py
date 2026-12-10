@@ -86,7 +86,7 @@ from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, i
 from app.services.sandbox_workspace.checks import MAX_ARGS, WHOLE_ARG, ChecksError
 from app.services.sandbox_workspace.detect import WORKFLOWS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
-from app.services.sandbox_workspace.history import BUNDLE_NAME, stale_bundle_paths
+from app.services.sandbox_workspace.history import BUNDLE_NAME, is_bundle_name, stale_bundle_paths
 from app.services.sandbox_workspace.ingest import WorkspaceIngestor, read_ref_bytes
 from app.services.sandbox_workspace.kube import KubeError
 from app.services.sandbox_workspace.manifest import QuotaExceededError, format_diff, format_size
@@ -1749,6 +1749,10 @@ def build_sandbox_workspace_tools(
                 last_error = result.content
                 continue
             archives = [*captured, *(result.files or [])]
+            # The archive first, the history bundle apart (#4622): whatever order the tool captured or returned
+            # them in, a bundle is never read as the archive.
+            bundles = [a for a in archives if is_bundle_name(str(getattr(a, "filename", "") or ""))]
+            archives = [a for a in archives if a not in bundles]
             if not archives:
                 last_error = f"{definition.name} returned no archive"
                 continue
@@ -1766,8 +1770,8 @@ def build_sandbox_workspace_tools(
                 if left_out:
                     tree.skipped.extend(f"{p} (outside the sub_paths of an archive over its limit)" for p in left_out)
                 tree.history = (
-                    await read_ref_bytes(archives[1], composite.file_context)
-                    if structured.get("history") and len(archives) > 1
+                    await read_ref_bytes(bundles[0], composite.file_context)
+                    if structured.get("history") and bundles
                     else None
                 )
                 tree.history_note = str(structured.get("history_note") or "") if history else ""
