@@ -587,7 +587,7 @@ def requested_share_choice(
     """
     if choice is not None:
         return bool(choice)
-    if getattr(integration, "auth_type", None) != "oauth":
+    if getattr(integration, "auth_type", None) == "api_key":
         # An API key is lent by default: only an explicit choice keeps it (#4714).
         return None
     if sharing_changed and not getattr(integration, "oauth_share_acknowledged", False):
