@@ -1954,23 +1954,29 @@ async def refresh_deprecated_handovers(
     holders_list = [h for h in holder_ids if h]
     targets_list = [str(t) for t in target_ids if t]
     owners_list = [o for o in owner_ids if o]
+    # One condition per chunk of ids, each its own statement: far under asyncpg's bind limit.
     conditions: list[Any] = []
-    if holders_list:
-        conditions.append(Agent.id.in_(holders_list))
-    if owners_list:
-        conditions.append(Agent.user_id.in_(owners_list))
-    conditions.extend(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list)
+    for start in range(0, len(holders_list), _REFRESH_CHUNK):
+        conditions.append(Agent.id.in_(holders_list[start : start + _REFRESH_CHUNK]))
+    for start in range(0, len(owners_list), _REFRESH_CHUNK):
+        conditions.append(Agent.user_id.in_(owners_list[start : start + _REFRESH_CHUNK]))
+    for start in range(0, len(targets_list), _REFRESH_CHUNK):
+        conditions.append(
+            or_(*(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list[start : start + _REFRESH_CHUNK]))
+        )
     if not conditions:
         return 0
     # The reach query below reads the access this request just wrote.
     await db.flush()
-    holders = (
-        await db.execute(
+    by_id: dict[uuid.UUID, Any] = {}
+    for condition in conditions:
+        rows = await db.execute(
             select(Agent.id, Agent.handover_agent_ids, Agent.deprecated_handover_agent_ids).where(
-                Agent.is_sandbox.isnot(True), or_(*conditions)
+                Agent.is_sandbox.isnot(True), condition
             )
         )
-    ).all()
+        by_id.update((row.id, row) for row in rows.all())
+    holders = list(by_id.values())
     configured = {row.id: [t for t in _as_uuids(row.handover_agent_ids) if t != row.id] for row in holders}
     every_target = {t for targets in configured.values() for t in targets}
     # A target that no longer exists is never marked: its agent's deletion
