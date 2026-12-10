@@ -434,6 +434,16 @@ class Settings(BaseSettings):
     # names no URL of its own. An absolute http(s) URL, without a trailing slash.
     xtm_hub_default_url: str = "https://hub.filigran.io"
 
+    # The address the backend reaches the XTM Hub on, when it differs from the
+    # Hub URL (an internal address), like ``OPENCTI_API_URL`` for a platform.
+    # Empty (default) means the Hub URL. It replaces the Hub URL for the
+    # server-side calls only (the reachability probe, the registration check,
+    # the platform token verification and the automatic registration), goes
+    # through the same guard as the Hub URL (``xtm_hub_server_url``) and is
+    # never stored, served or logged. A value the guard refuses is never
+    # called: the Hub then reads unreachable.
+    xtm_hub_api_url: str = ""
+
     # --- Telemetry tags ---
     # Optional comma-separated freeform tags (e.g. "saas,eu-west") attached to
     # the anonymous usage telemetry as the ``filigran.telemetry.tags`` OTLP

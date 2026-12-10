@@ -89,6 +89,56 @@ LAST_SEEN_NEVER = "never"
 #: Fields a software aggregation groups by.
 SOFTWARE_GROUP_FIELDS: tuple[str, ...] = ("software_type", "vendor", "origin", "cpe_state")
 
+#: The inventory sources whose sync can write each asset category (#4605), read off their mappings:
+#: runZero ``TYPE_TAXONOMY``, the scanners' OS taxonomy and Tenable ``system_types``, the endpoint
+#: and MDM OS taxonomy, the ServiceNow network CI classes, the cloud ``RESOURCE_TAXONOMY`` / Wiz /
+#: Prisma Cloud / Kubernetes taxonomies, the code and identity sources. A manual, CSV or module entry
+#: can hold any category and is not listed. Every category of the profile's taxonomy is a key.
+CATEGORY_SOURCES: dict[str, tuple[str, ...]] = {
+    "host": (
+        "aws",
+        "azure",
+        "crowdstrike",
+        "defender",
+        "gcp",
+        "intune",
+        "prisma_cloud",
+        "qualys",
+        "rapid7",
+        "runzero",
+        "sentinelone",
+        "servicenow",
+        "tanium",
+        "tenable",
+        "wiz",
+    ),
+    "container_workload": ("aws", "azure", "gcp", "kubernetes", "prisma_cloud", "snyk", "wiz"),
+    "cloud_resource": ("aws", "azure", "gcp", "prisma_cloud", "wiz"),
+    "web_application": ("azure", "gcp"),
+    "network_device": ("aws", "azure", "gcp", "prisma_cloud", "runzero", "servicenow", "tenable"),
+    "mobile_device": (
+        "crowdstrike",
+        "defender",
+        "intune",
+        "qualys",
+        "rapid7",
+        "runzero",
+        "sentinelone",
+        "servicenow",
+        "tanium",
+        "tenable",
+    ),
+    "iot_ot_device": ("runzero",),
+    "identity": ("entra", "okta"),
+    "saas_application": (),
+    "ai_target": (),
+    "security_platform": (),
+    "source_code": ("github", "gitlab", "snyk"),
+    "generic_asset": (),
+}
+#: What a zero of an uncovered category means, said with every coverage block (#4605).
+COVERAGE_NOTE = "0 means not inventoried, not not affected"
+
 
 class QueryError(ValueError):
     """A query the inventory cannot answer as asked; the message says how to ask it."""
@@ -176,7 +226,94 @@ async def search_assets(
     found = await store.list_assets(db, organization_id, q=str(query or ""), offset=start, limit=size, filters=wanted)
     held = await store.held_values(db, organization_id, wanted) if not found.total and wanted else None
     items = [compact_asset(item) for item in found.items]
-    return page(items, total=found.total, offset=start, limit=size, **({"held": held} if held else {}))
+    extra: dict[str, Any] = {"held": held} if held else {}
+    asked = [c.strip().lower() for c in wanted.get("category", []) if c.strip().lower() in CATEGORY_SOURCES]
+    if not found.total and asked:
+        # #4605: a category no source inventories answers why it is empty, never a bare 0.
+        coverage = await category_coverage(db, organization_id, asked)
+        if coverage:
+            extra["coverage"] = coverage
+    return page(items, total=found.total, offset=start, limit=size, **extra)
+
+
+async def _category_counts(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, int]:
+    """The organization's assets per category (lower-cased), every filter left out: one statement."""
+    value = func.lower(func.coalesce(store._field_value("category"), ""))
+    rows = (
+        await db.execute(
+            select(value, func.count())
+            .select_from(OrganizationAsset)
+            .where(OrganizationAsset.organization_id == organization_id)
+            .group_by(value)
+        )
+    ).all()
+    return {str(v): int(c) for v, c in rows}
+
+
+async def _connected_sources(db: AsyncSession, organization_id: uuid.UUID) -> set[str]:
+    """The sources that reported at least one asset of the organization: one statement."""
+    src = OrganizationAssetSource
+    rows = await db.execute(select(src.source).where(src.organization_id == organization_id).distinct())
+    return {str(s).strip().lower() for s in rows.scalars() if s}
+
+
+def coverage_entry(category: str, connected: set[str]) -> dict[str, Any]:
+    """The coverage block of one category the inventory holds no asset of (pure, #4605).
+
+    ``covered_by`` names the connected sources that can write the category (they report none);
+    ``sources_that_would`` every source whose sync writes it, to connect when ``covered_by`` is empty.
+    """
+    would = CATEGORY_SOURCES.get(category, ())
+    covered = sorted(s for s in connected if s in would)
+    if covered:
+        note = (
+            f"{', '.join(covered)} can inventory {category} assets and reported none; an asset these sources "
+            f"do not reach is not inventoried: {COVERAGE_NOTE}"
+        )
+    elif would:
+        note = f"no connected source inventories {category} assets: {COVERAGE_NOTE}"
+    else:
+        note = f"no inventory source syncs {category} assets, only a manual, CSV or module entry: {COVERAGE_NOTE}"
+    return {
+        "category": category,
+        "inventoried": 0,
+        "covered_by": covered,
+        "note": note,
+        "sources_that_would": list(would),
+    }
+
+
+async def category_coverage(
+    db: AsyncSession, organization_id: uuid.UUID, categories: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
+    """The coverage blocks of *categories* (default: every category) holding no asset (#4605).
+
+    A category with assets answers nothing: the zero of a filtered read is then a real zero.
+    """
+    wanted = list(dict.fromkeys(categories)) if categories is not None else list(CATEGORY_SOURCES)
+    counts = await _category_counts(db, organization_id)
+    empty = [c for c in wanted if c in CATEGORY_SOURCES and not counts.get(c)]
+    if not empty:
+        return []
+    connected = await _connected_sources(db, organization_id)
+    return [coverage_entry(c, connected) for c in empty]
+
+
+async def _uncovered(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, Any]:
+    """What a zero of find_assets_running carries: the categories no connected source inventories."""
+    blocks = await category_coverage(db, organization_id)
+    uncovered = [
+        {"category": b["category"], "sources_that_would": b["sources_that_would"]}
+        for b in blocks
+        if not b["covered_by"] and b["category"] != "generic_asset"
+    ]
+    return {
+        "uncovered": uncovered,
+        "note": (
+            "an asset of an uncovered category (a firewall, a router, an appliance) is not in the inventory: "
+            f"{COVERAGE_NOTE}"
+        ),
+    }
 
 
 def source_ids(records: Any) -> list[dict[str, str]]:
@@ -624,6 +761,7 @@ async def find_assets_running(
                 truncated=False,
                 products_matched=[],
                 similar_products=await _similar_products(db, organization_id, product, vendor),
+                coverage=await _uncovered(db, organization_id),
             )
         where.append(soft.id.in_([sid for sid, _name in named]))
     candidates = (
@@ -669,6 +807,9 @@ async def find_assets_running(
     }
     if named:
         extra["products_matched"] = sorted({name for _sid, name in named})[:MAX_PRODUCTS_NAMED]
+    elif not candidates:
+        # #4605: a CPE no software carries is a coverage question too, never a bare 0.
+        extra["coverage"] = await _uncovered(db, organization_id)
     if not matched:
         return page([], total=0, offset=start, limit=size, **extra)
     # Which matched version each reached version leads back to: the reverse dependency walk.
@@ -1057,7 +1198,17 @@ async def aggregate_inventory(
                 .order_by(func.count().desc(), value)
             )
         ).all()
-    return _buckets(rows, entity, field)
+    out = _buckets(rows, entity, field)
+    if field == "category":
+        # #4605: a category with no asset is listed, never omitted: "0 assets" vs "not covered".
+        listed = {str(b["value"]).lower() for b in out["buckets"]}
+        out["uncovered"] = [
+            {k: block[k] for k in ("category", "covered_by", "sources_that_would")}
+            for block in await category_coverage(db, organization_id)
+            if block["category"] not in listed and block["category"] != "generic_asset"
+        ]
+        out["coverage_note"] = f"an uncovered category holds no asset: {COVERAGE_NOTE}"
+    return out
 
 
 def _seen_since(organization_id: uuid.UUID, cutoff: datetime) -> Any:

@@ -263,8 +263,8 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             SEARCH_ASSETS,
             _search_assets,
-            "Search the organization's assets (inventory, thousands of rows): text on name, OS, owner or id "
-            "prefix, plus filters; one page with the total. Count with aggregate_inventory, not by paging.",
+            "Search the organization's assets: text on name, OS, owner or id prefix, plus filters; one page with "
+            "the total. An empty category carries coverage: 0 there means not inventoried.",
             {"query": {"type": "string", "description": "Text to match."}, **_ASSET_FILTERS, **_PAGE},
             [],
         ),
@@ -313,9 +313,9 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
         (
             FIND_ASSETS_RUNNING,
             _find_assets_running,
-            "Which assets run a software, in an exact version or a range (semantic: 1.10 > 1.9), directly or "
-            "through an SBOM dependency (via names what they run), with the asset filters; rows carry criticality "
-            "and primary assets. Use it for 'who is affected by'.",
+            "Which assets run a software (exact version or semantic range), directly or through an SBOM "
+            "dependency, with the asset filters; rows carry criticality and primary assets. A 0 carries "
+            "coverage: categories no source inventories are not unaffected.",
             {
                 "product": {"type": "string", "description": "Product name or software id (or give cpe)."},
                 "vendor": {"type": "string", "description": "Vendor."},
@@ -336,7 +336,7 @@ def build_inventory_query_tools() -> tuple[list[ToolDefinition], CallableToolExe
             _aggregate,
             "Count assets or software per value of one field (assets: category, subcategory, criticality, "
             "internet_facing, os_family, environment, owner, status, source, last_seen_age; software: "
-            "software_type, vendor, origin, cpe_state). source buckets overlap; total counts distinct assets.",
+            "software_type, vendor, origin, cpe_state). source buckets overlap; category lists uncovered ones.",
             {
                 "entity": {"type": "string", "enum": ["assets", "software"]},
                 "group_by": {"type": "string", "description": "Field to count by."},
