@@ -140,15 +140,71 @@ async def _decide_within(
             left = max(0.0, deadline + LOOKUP_RETRY_STOP_SECONDS - time.monotonic())
             try:
                 done: dict[str, Any] = dict(await asyncio.wait_for(call(db), timeout=left))
+                await db.commit()
             except TimeoutError:
                 # The batch under way rolls back with the session; the batches committed stay.
+                await release_session(db, name)
                 stopped = progress.outcome()
                 logger.warning("CTEM %s stopped at its limit: %s", name, stopped)
                 return {**stopped, "stopped": 1, "phases": dict(progress.phases)}
-            await db.commit()
+            except asyncio.CancelledError:
+                # #4687: cancelled past its budget or at a shutdown: the open transaction is rolled back (or
+                # its connection discarded) before the session closes, never left for the next run.
+                await release_session(db, name)
+                raise
+            except Exception as exc:
+                await release_session(db, name)
+                if not session_unusable(exc):
+                    raise
+                # #4687: the connection was lost or invalidated mid-pass: the batches committed stay, the
+                # rest waits for the next run, which starts on a clean session.
+                stopped = progress.outcome()
+                logger.warning(
+                    "CTEM %s stopped on a lost database connection (%s): %s", name, type(exc).__name__, stopped
+                )
+                return {**stopped, "stopped": 1, "connection_lost": 1, "phases": dict(progress.phases)}
     if progress.phases:
         done["phases"] = dict(progress.phases)
     return done
+
+
+#: #4687: how long the rollback of a pass's session may take before its connection is discarded instead.
+RELEASE_SECONDS = 5.0
+
+
+async def release_session(db: Any, name: str) -> None:
+    """#4687: roll back *db*'s open transaction so the session never leaves the pass dirty.
+
+    Shielded from the cancellation that may have brought the pass here, and bounded by
+    :data:`RELEASE_SECONDS`: a rollback that fails or does not answer (the connection is lost or the
+    event loop stalled) invalidates the session's connection, so the pool never hands it out again
+    and the next run of the pass starts on a fresh one instead of failing with ``PendingRollbackError``.
+    """
+
+    async def _release() -> None:
+        try:
+            await asyncio.wait_for(db.rollback(), timeout=RELEASE_SECONDS)
+        except Exception:
+            logger.warning("CTEM %s: session not rolled back, its connection is discarded", name, exc_info=True)
+            try:
+                await db.invalidate()
+            except Exception:
+                logger.debug("CTEM %s: session connection not invalidated", name, exc_info=True)
+
+    task = asyncio.ensure_future(_release())
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Cancelled again while releasing: the release finishes on its own before the cancellation goes on.
+        await asyncio.wait([task])
+        raise
+
+
+def session_unusable(exc: BaseException) -> bool:
+    """#4687: whether *exc* left the pass's session unusable (``ctem_scope_gate_store.session_unusable``)."""
+    from app.services.ctem_scope_gate_store import session_unusable as unusable
+
+    return unusable(exc)
 
 
 async def _new_signal_recheck(deadline: float) -> None:
@@ -201,8 +257,29 @@ async def _lookup_retry(deadline: float) -> None:
         logger.info("CTEM signals decided again after a failed software read: %s", retried)
 
 
+#: #4671 slice 4b: seconds the worker's own drain loop (:func:`run_signal_inbox_loop`) sleeps after a pass that
+#: recorded nothing (the inbox empty, only retries left, or the gate reads still building).
+DRAIN_LOOP_IDLE_SECONDS = 10.0
+#: #4671 slice 4b: seconds it sleeps after a pass that recorded deliveries: the next batch starts at once,
+#: the loop still yields to the passes and the HTTP-free work beside it.
+DRAIN_LOOP_BUSY_SECONDS = 1.0
+#: #4671 slice 4b: whether this process runs the signal inbox on its own loop; the cycle's pass then stands aside.
+_drain_loop_running = False
+
+
 async def _signal_inbox(deadline: float) -> None:
-    """#2570, #2584: the verified deliveries the webhook accepted, recorded."""
+    """#2570, #2584: the verified deliveries the webhook accepted, recorded.
+
+    #4671 slice 4b: skipped while this process runs the inbox on its own loop (:func:`run_signal_inbox_loop`,
+    the worker); a web process that runs the passes without a worker still drains it here.
+    """
+    if _drain_loop_running:
+        return
+    await _drain_inbox(deadline)
+
+
+async def _drain_inbox(deadline: float) -> dict[str, int]:
+    """One drain of the signal inbox up to *deadline*, tracked as the ``signal_inbox`` pass; its counts."""
     from app.services import ctem_signal_inbox
 
     # #4172: its last run (counts recorded, retried, dropped, coalesced, deferred) is read by get_ctem_pass_outcomes.
@@ -220,6 +297,46 @@ async def _signal_inbox(deadline: float) -> None:
     await ctem_signal_inbox_metrics.check_baseline()
     # #4280: the dead-letter gauge follows the table, not only an administrator's read.
     await ctem_signal_inbox.refresh_dead_letter_gauge(dead_lettered=int(drained.get("dead_lettered", 0) or 0))
+    return dict(drained or {})
+
+
+def signal_inbox_loop_sleep(drained: dict[str, Any]) -> float:
+    """#4671 slice 4b: what the drain loop sleeps after a pass that answered *drained*.
+
+    :data:`DRAIN_LOOP_BUSY_SECONDS` when the pass settled deliveries (recorded, settled as no-op, folded or
+    dead-lettered) and left none deferred, so a backlog drains pass after pass; otherwise
+    :data:`DRAIN_LOOP_IDLE_SECONDS`.
+    """
+    settled = sum(int(drained.get(key, 0) or 0) for key in ("recorded", "recorded_noop", "coalesced", "dead_lettered"))
+    if settled and not drained.get("deferred"):
+        return DRAIN_LOOP_BUSY_SECONDS
+    return DRAIN_LOOP_IDLE_SECONDS
+
+
+async def run_signal_inbox_loop() -> None:
+    """#4671 slice 4b: the signal inbox drained on a loop of its own, in the worker.
+
+    In the cycle the inbox drained :data:`PASS_BUDGET_SECONDS` once per cycle, behind twenty other passes:
+    on ctem.one (10 Dec 2026) one pass every ~80 s recorded 35 to 144 deliveries while 95,792 waited. Here it
+    drains pass after pass under the same budget, grace and tracking (:func:`run_pass`), sleeping
+    :func:`signal_inbox_loop_sleep` between two, on its own database engine (``intake_session``) and its own
+    claim (``SKIP LOCKED``, so two workers drain side by side). The cycle's ``signal inbox`` pass stands
+    aside while it runs. Cancelled at the worker's stop.
+    """
+    global _drain_loop_running
+    _drain_loop_running = True
+    logger.info("CTEM signal inbox: drained on its own loop in this process")
+    try:
+        while True:
+            drained: dict[str, Any] = {}
+
+            async def _drain(deadline: float, into: dict[str, Any] = drained) -> None:
+                into.update(await _drain_inbox(deadline))
+
+            await run_pass("signal inbox", _drain)
+            await asyncio.sleep(signal_inbox_loop_sleep(drained))
+    finally:
+        _drain_loop_running = False
 
 
 async def _paced_opening(_deadline: float) -> None:

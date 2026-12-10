@@ -7078,7 +7078,7 @@ PROVIDER_CATALOG = {
         "registration_editable_extra_fields": ["webhook_secret", "live_writes"],
         "setup_guide": {
             "title": "OpenCTI Integration Setup",
-            "url": "https://docs.opencti.io/latest/deployment/integrations/#api-authentication",
+            "url": "https://filigran.io/docs/develop/apis/",
             "steps": [
                 "Log in to your OpenCTI instance as an administrator.",
                 "Go to Settings > Security > Users & Groups, and select your user (or create a dedicated API user).",
@@ -9046,6 +9046,47 @@ PROVIDER_CATALOG = {
                 "An API token acts with the role of the agent whose email goes with it. "
                 "Comments added by update_zendesk_ticket are internal notes unless the "
                 "agent asks for a public reply. The token is stored encrypted here."
+            ),
+        },
+    },
+    "flow": {
+        "name": "Filigran Flow",
+        "description": (
+            "Filigran Flow app - log and review time as the person signed in: days, entries, "
+            "categories, the month submitted and the team's months reviewed"
+        ),
+        "logo": "/logos/filigran.svg",
+        "category": "integration",
+        "integration_category": "development",
+        "integration_types": ["project_management"],
+        "available_events": [],
+        # Each person signs in with a code the Flow app shows on its own page:
+        # no OAuth client (app/integrations/app_device_sign_in.py). Share the
+        # integration with each person signing in for themselves (per_user).
+        "auth_type": "oauth",
+        "supported_auth_types": ["oauth"],
+        "fields": [],
+        "device_sign_in": {
+            "code_path": "/api/v1/device/code",
+            "token_path": "/api/v1/device/token",
+            "default_base_url": "https://flow.internal.filigran.io",
+            "client_name": "XTM One",
+        },
+        "extra_fields": {
+            "base_url": "Flow app URL; leave empty for https://flow.internal.filigran.io",
+        },
+        "setup_guide": {
+            "title": "Filigran Flow Setup",
+            "url": "https://flow.internal.filigran.io",
+            "steps": [
+                "Create the integration; leave the URL empty for the Filigran deployment.",
+                "To let each person act as themselves, set the credential mode to per person and share the integration.",
+                "Click Authorize: open the page shown, sign in to Flow and enter the code.",
+                "Click 'Test Connection' (calls GET /api/v1/me).",
+            ],
+            "notes": (
+                "The token is the signed-in person's: the tools log, change and review time as them. "
+                "It is stored encrypted here and only sent to the Flow app."
             ),
         },
     },

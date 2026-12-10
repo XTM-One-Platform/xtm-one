@@ -262,6 +262,9 @@ class ProviderCatalogItem(BaseModel):
     # integration (``"openapi"``): the creation form then asks for the spec,
     # and tool listings read the integration, not ``available_tools``.
     spec_import: str | None = None
+    # True when each person signs in with a code the provider's own app shows
+    # (catalog ``device_sign_in``): no OAuth client, so no client id or secret.
+    device_sign_in: bool = False
     is_bot: bool = (
         False  # True for bot-type providers with ambient channel access (security-sensitive)
     )

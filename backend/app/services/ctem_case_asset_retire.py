@@ -366,10 +366,12 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
     """Cancel the case's open items and armed timers, as a delete and a person's close do (#2494).
 
     The platform closed the case: its open evidence requests are answered as obsolete, as
-    every other system close does (#3560).
+    every other system close does (#3560), and every gate still waiting gets its closing
+    answer, option ``closed_with_case`` (#4677), as ``cancel_on_close`` writes it.
     """
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
+    from app.services.ctem_gate_answer import pair_waits_on_close
 
     items, _ = await cancel_case_work(
         db,
@@ -381,6 +383,8 @@ async def _cancel_decisions(db: AsyncSession, case: CtemCase, *, evidence: str, 
         count_decision=True,
     )
     await answer_open_evidence_requests(db, case, now=now)
+    # A closed case waits on nobody (#4677): the retired-asset and drift closes pair too.
+    await pair_waits_on_close(db, case, now=now)
     return len(items)
 
 

@@ -129,6 +129,19 @@ _NOTE_VERSION = re.compile(r"\b\d+\.\d+(?:\.[0-9x]+)*\b")
 NOTE_NOT_PARSED = "note not parsed: give running_versions to clear 'to validate'"
 
 
+def note_not_parsed_hint(remediation_kind: str | None, note: str | None) -> str | None:
+    """The hint that a validation note's version was not read, on a case that checks versions only (#4704).
+
+    A case whose fix is no version (``close_exposure``, ``config``, ``restore_control``) is never
+    "to validate" for a running version: an IP address or a scanner version in its note is no hint.
+    """
+    from app.services import ctem_remediation_decision as decision_rules
+
+    if not decision_rules.checks_versions(remediation_kind):
+        return None
+    return NOTE_NOT_PARSED if _NOTE_VERSION.search(note or "") else None
+
+
 def offers_ctem_case_tools(agent_slug: str | None, *, is_builtin: bool) -> bool:
     """Whether a turn or run of this agent is offered the case tools (XTM One mode only)."""
     from app.core.config import settings
@@ -1465,8 +1478,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 kept_versions = newest.get("running_versions") or []
                 if kept_versions:
                     answer["running_versions_recorded"] = kept_versions
-                elif _NOTE_VERSION.search(note or ""):
-                    answer["note_not_parsed"] = NOTE_NOT_PARSED
+                elif hint := note_not_parsed_hint(case.remediation_kind, note):
+                    answer["note_not_parsed"] = hint
                 if result in rules.PASSING_RESULTS and newest.get("conclusive") is False:
                     answer["inconclusive"] = (
                         "recorded as inconclusive: the case stays open with its remediation; only a check "

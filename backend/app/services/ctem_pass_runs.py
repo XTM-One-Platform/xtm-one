@@ -203,11 +203,14 @@ def _counts(outcome: Any) -> Any:
 async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T:
     """Run *work* as pass *name*: its start marker, heartbeat and end outcome kept; its result answered.
 
-    An exception (a cancellation past the pass budget included) is kept as ``failed`` and raised again.
+    An exception is kept as ``failed`` and raised again; a cancellation (past the pass budget, or at a
+    shutdown) as ``interrupted`` with its reason in ``error`` (#4687), and raised again.
     """
     started = time.monotonic()
     previous = await read(name)
-    if previous is not None and previous.get("state") == INTERRUPTED:
+    # A run read ``interrupted`` because its process died was never finished: kept in the history now.
+    # One cancelled in this process (#4687) was finished and kept at its end.
+    if previous is not None and previous.get("state") == INTERRUPTED and not previous.get("finished_at"):
         await _append_history(name, previous)
     record: dict[str, Any] = {
         "pass": name,
@@ -235,7 +238,9 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     try:
         result = await work
     except asyncio.CancelledError:
-        await _end(FAILED, error=cancel_error())
+        # #4687: a cancellation (past the budget, at a shutdown) is no failure of the pass: its open batch
+        # was rolled back and what it did not reach waits for its next run.
+        await _end(INTERRUPTED, error=cancel_error())
         raise
     except Exception as exc:
         await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
@@ -298,7 +303,9 @@ DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry")
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
 STALL_RUNS = 5
 #: #4349: outcome keys that are not decided rows.
-_NOT_DECIDED = frozenset({"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped"})
+_NOT_DECIDED = frozenset(
+    {"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped", "connection_lost"}
+)
 
 
 def decided_rows(run: dict[str, Any]) -> int:
@@ -311,7 +318,7 @@ def decided_rows(run: dict[str, Any]) -> int:
 
 def _left_waiting(run: dict[str, Any]) -> bool:
     """#4349: a run that left rows for the next one: cancelled or failed, rows deferred, or its reads not ready."""
-    if run.get("state") == FAILED:
+    if run.get("state") in (FAILED, INTERRUPTED):
         return True
     outcome = run.get("outcome")
     return isinstance(outcome, dict) and bool(outcome.get("deferred") or outcome.get("gate_reads_pending"))
