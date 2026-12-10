@@ -3432,7 +3432,14 @@ CTEM_EXPOSURE_PROOF_RULE = (
     "ctem_case.sla_breached files or refiles no remediation decision for it: it notes the "
     "breach and files or keeps the validation decision. When the reachability control is "
     "missing from a recurring port-scan scenario, the validation decision may also propose "
-    "adding it, so that scenario's results become reusable."
+    "adding it, so that scenario's results become reusable. The protocol of each port is carried "
+    "(#4623): for a UDP port (161/udp) the one-off check is a UDP-capable check, Nmap -sU -p "
+    "and the port number, or a service-specific UDP probe, never a TCP connect; a TCP-only recurring scan never "
+    "covers a UDP port (nor a UDP-only scan a TCP port); the validation is recorded with "
+    "control.ports naming each port read with its protocol, and a check that never read a port "
+    "over its own protocol is recorded inconclusive. When the OpenAEV instance holds no "
+    "UDP-capable inject contract, the validation gate says so and recommends its ticket instead "
+    "option (ticket_instead)."
 )
 
 
