@@ -5,6 +5,14 @@ upgrade and rollback procedures live in the documentation site
 ([Deployment > Upgrade](docs/docs/deployment/upgrade.md)); this file documents
 releases that need special attention.
 
+## stdio MCP servers are off by default: `DISABLE_STDIO_MCP_SERVERS`
+
+**No migration. Action needed only on a deployment that runs stdio MCP servers.**
+
+- **Changed**: a stdio MCP server (one the platform starts as a local process, such as `npx` or `uvx` packages) no longer starts by default, the saved ones included. Testing, refreshing or using one fails with a message saying stdio MCP servers are disabled on this platform. Streamable HTTP and SSE servers are not affected.
+- **To keep stdio servers**: set `DISABLE_STDIO_MCP_SERVERS=false` on the platform and the worker. It is read from the environment only, not from **Settings > Access and security**.
+- **Logs**: each refused start is logged at WARNING with the server's name and id.
+
 ## CTEM signal routes table
 
 **No action needed.** The migration `r4686sigroute1` adds one empty table, `ctem_signal_routes`, and changes no existing table and no CTEM signal: sources keep feeding the trigger paths through `signal_sources.excluded`, `included` and `excluded_integrations` until a later release moves the routing onto explicit routes.

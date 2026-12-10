@@ -63,6 +63,7 @@ from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 
+import app.core.config as _config
 from app.core.cancellation import uncancel_during_cleanup
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.utils import format_exception_message
@@ -982,6 +983,36 @@ def _build_mcp_env(user_env: dict[str, str] | None) -> dict[str, str]:
     return safe
 
 
+class MCPStdioDisabledError(ConnectionError):
+    """The deployment turned stdio MCP servers off (``DISABLE_STDIO_MCP_SERVERS``).
+
+    A :class:`ConnectionError` like the other refusals of this module, so the
+    callers that skip an unreachable server skip this one too.
+    """
+
+
+def _refuse_disabled_stdio(config: MCPServerRuntime) -> None:
+    """Refuse to start the stdio server *config* when the deployment turns them off.
+
+    :meth:`MCPConnection.connect` calls it before anything starts: the one
+    place a stdio server's process is spawned, whatever path asked for it
+    (``tests/test_mcp_stdio_launch_switch.py`` keeps it so). A WARNING, so a
+    platform logging at that level still records each refused start.
+    """
+    if not _config.settings.disable_stdio_mcp_servers:
+        return
+    logger.warning(
+        "Refused to start stdio MCP server '%s' (id %s): stdio MCP servers are "
+        "disabled on this platform (DISABLE_STDIO_MCP_SERVERS)",
+        config.name,
+        config.server_id,
+    )
+    raise MCPStdioDisabledError(
+        "Cannot start MCP server: stdio MCP servers are disabled on this "
+        "platform. Use a Streamable HTTP or SSE server instead."
+    )
+
+
 def _resolve_stdio_command(command: str, args: list[Any]) -> tuple[str, list[str]]:
     """Resolve stdio command with compatibility fallbacks.
 
@@ -1701,6 +1732,14 @@ class MCPConnection:
         """
         if self._connected:
             return
+        if self.config.transport == "stdio":
+            # Before the circuit breaker and the try below: a refusal is
+            # neither a failure of the server nor a code fault.
+            try:
+                _refuse_disabled_stdio(self.config)
+            except MCPStdioDisabledError:
+                self.unreachable = True
+                raise
         # ── Circuit-breaker guard ────────────────────────────────────────
         # When the server has been persistently unreachable the circuit is
         # "open" and we skip the connection attempt immediately — no
