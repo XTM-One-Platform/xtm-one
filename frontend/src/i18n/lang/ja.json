@@ -24073,6 +24073,7 @@
   "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}": "{count, plural, =0 {再開したソースはありません} other {# 件のソースを再開しました}}",
   "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {削除したソースはありません} other {# 件のソースを削除しました}}",
   "Back to Paths": "パスに戻る",
+  "Built in": "組み込み",
   "Add integrations": "インテグレーションを追加",
   "Add a new source": "新しいソースを追加",
   "Path settings": "パスの設定",
