@@ -35,8 +35,8 @@ from app.services.integration_credentials import (
     apply_oauth_share_consent,
     format_unshared_oauth_prompt_note,
     oauth_credentials_usable,
-    require_oauth_credentials_usable,
     requested_share_choice,
+    require_oauth_credentials_usable,
     resolve_session_integration_bindings,
     unavailable_integrations_notice,
 )
@@ -158,7 +158,7 @@ def test_a_share_that_asks_nothing_opts_out_and_keeps_the_owner_s_token():
     assert (integration.credential_mode, integration.access_token_enc) == ("per_user", "enc-access-token")
 
 
-def test_an_unshared_or_tokenless_integration_lends_nothing_and_takes_no_opt_out():
+def test_an_unshared_or_tokenless_integration_lends_nothing_and_takes_no_opt_out() -> None:
     personal = _per_user(shared_user_ids=None)
     apply_oauth_share_consent(personal, share_credentials=False, sharing_changed=True)
     assert personal.credential_mode == "shared"
@@ -168,7 +168,7 @@ def test_an_unshared_or_tokenless_integration_lends_nothing_and_takes_no_opt_out
     assert basic.credential_mode == "shared"
 
 
-def test_a_shared_api_key_lends_by_default_and_opts_out_on_an_explicit_choice():
+def test_a_shared_api_key_lends_by_default_and_opts_out_on_an_explicit_choice() -> None:
     """#4714: an API key integration keeps lending its key unless its owner says not to."""
     api_key = make_integration(auth_type="api_key", shared_user_ids=[str(COLLEAGUE_ID)])
     assert requested_share_choice(None, api_key, sharing_changed=True) is None
@@ -187,12 +187,13 @@ def test_a_shared_api_key_lends_by_default_and_opts_out_on_an_explicit_choice():
     assert api_key.credential_mode == "shared"
 
 
-def test_a_person_s_own_api_key_is_a_connected_credential_and_its_token():
+def test_a_person_s_own_api_key_is_a_connected_credential_and_its_token() -> None:
     integration = _per_user(auth_type="api_key")
     credential = _credential(integration, access_token_enc=None)
     assert not user_credentials.credential_connected(credential)
     user_credentials.store_api_key(credential, "my-own-key")
     assert user_credentials.credential_connected(credential)
+    assert credential.api_key_enc is not None
     assert decrypt_value(credential.api_key_enc) == "my-own-key"
     assert credential.api_key_enc != integration.api_key_enc
 
