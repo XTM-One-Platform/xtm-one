@@ -7022,6 +7022,19 @@ def _log_tool_result(tc: ToolCall, result: ToolResult, probe: str | None = None)
         )
 
 
+def _hint_unseen_id(tc: ToolCall, result: ToolResult, messages: list[ChatMessage]) -> None:
+    """Head a not-found error on an id the run never saw with the provenance hint (#4559).
+
+    Runs before :func:`_log_tool_result`, so the friction it records carries
+    the hint and the ledger refuses to dispose of it as accepted.
+    """
+    from app.tools.id_provenance import with_unseen_id_hint
+
+    if not isinstance(result.content, str):
+        return
+    result.content = with_unseen_id_hint(result.content, bool(result.is_error), tc.arguments, messages)
+
+
 def _strip_expect_error(tc: ToolCall, schema: dict[str, Any] | None) -> str | None:
     """Take the ``expect_error`` probe declaration off *tc*; return its reason, or ``None``.
 
@@ -17898,6 +17911,7 @@ async def run_agent_loop(
                         )
                         if _screened_result is not result:
                             result, _tc_cache_key = _screened_result, None
+                    _hint_unseen_id(tc, result, messages)
                     # ── Tool-result fast path ─────────────────────────────
                     # Compute before closing the tool span so the decision is
                     # visible directly on the validator observation.
@@ -18527,6 +18541,7 @@ async def run_agent_loop(
                             },
                         )
                     else:
+                        _hint_unseen_id(tc, result, messages)
                         _log_tool_result(tc, result, _probe_reasons.get(tc.id))
                         content = _truncate_tool_result(
                             result.content, max_tool_result_chars
