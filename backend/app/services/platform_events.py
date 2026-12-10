@@ -243,7 +243,15 @@ _AGENT_ACCOUNT_KEYS = (
     "internet_message_id",
     "sent_at",
 )
-_RELEASE_KEYS = ("version", "git_sha", "previous_version", "previous_git_sha", "first_seen_at", "release")
+_RELEASE_KEYS = (
+    "version",
+    "git_sha",
+    "previous_version",
+    "previous_git_sha",
+    "first_seen_at",
+    "release",
+    "rollout_complete",
+)
 #: A CTEM case event carries the case id and its routing only (#11613, #857, #933): the
 #: run reads the rest with get_ctem_case, under its own user's view of the case.
 _CTEM_CASE_KEYS = (
@@ -508,7 +516,10 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "A new build of the platform was first seen serving (once per build, whatever the number of "
             "pods): wait for a deployment on it instead of polling the release history. Payload adds "
             "covered_builds (builds first seen since the previous release and never released) and "
-            "still_seen_builds (older builds still answering at the release). Platform-wide: "
+            "still_seen_builds (older builds still answering at the release) and rollout_complete (false "
+            "when still_seen_builds is not empty: filter on rollout_complete true to retest only a build "
+            "no older process serves beside). Every web and worker process keeps its build seen, so the "
+            "event waits until no older build answers, at most 10 minutes. Platform-wide: "
             "heard by every subscriber whatever its scope."
         ),
         "filter_keys": _RELEASE_KEYS,

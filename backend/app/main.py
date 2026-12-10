@@ -2303,100 +2303,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
     _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
-    # #4367: the (CVE, family) signals a commit id or a placeholder version split, merged once per
-    # repair version (a Redis marker, one replica under an advisory lock); held signals untouched.
-    from app.services.ctem_family_key_repair import run_upgrade_repair
+    # The CTEM one-off repairs of an upgrade (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557,
+    # #4444, #4377, #4379, #4388, #4435): the worker runs them; this web process only when no worker
+    # holds the background work after a grace (#4671: the #4444 backfill held a web pod's pool 16 min).
+    from app.services.ctem_upgrade_repairs import run_in_web as run_ctem_upgrade_repairs
 
-    _family_repair_task = asyncio.create_task(run_upgrade_repair(), name="ctem-family-key-repair")
-    _BACKGROUND_ONE_OFFS.add(_family_repair_task)
-    _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4418: the OpenAEV finding signals whose subject was the finding id get their asset, and the
-    # pseudo exposure key of their case is replaced, once per repair version, one replica.
-    from app.services.ctem_finding_subject_repair import run_upgrade_repair as run_finding_subject_repair
-
-    _finding_subject_task = asyncio.create_task(run_finding_subject_repair(), name="ctem-finding-subject-repair")
-    _BACKGROUND_ONE_OFFS.add(_finding_subject_task)
-    _finding_subject_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
-    # technique x root cause now) merged into the oldest, once per merge version, one replica.
-    from app.services.ctem_detection_gap_merge import run_upgrade_merge
-
-    _gap_merge_task = asyncio.create_task(run_upgrade_merge(), name="ctem-detection-gap-merge")
-    _BACKGROUND_ONE_OFFS.add(_gap_merge_task)
-    _gap_merge_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4383: the past_due cards and case-keyed items a case close left open, ended once per
-    # repair version (a Redis marker, one replica under an advisory lock); held items untouched.
-    from app.services.ctem_past_due_repair import run_upgrade_repair as run_past_due_repair
-
-    _past_due_repair_task = asyncio.create_task(run_past_due_repair(), name="ctem-past-due-repair")
-    _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
-    _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4566: the OpenAEV signals whose source link was the OpenAEV home, linked to their object
-    # once per repair version (a Redis marker, one replica under an advisory lock).
-    from app.services.ctem_openaev_link_repair import run_upgrade_repair as run_openaev_link_repair
-
-    _openaev_link_task = asyncio.create_task(run_openaev_link_repair(), name="ctem-openaev-link-repair")
-    _BACKGROUND_ONE_OFFS.add(_openaev_link_task)
-    _openaev_link_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4584: the "(duplicate)" OpenAEV scenario copies case validations ran, named and linked to
-    # their case once per repair version (a Redis marker, one replica under an advisory lock).
-    from app.services.ctem_openaev_copy_repair import run_upgrade_repair as run_openaev_copy_repair
-
-    _openaev_copy_task = asyncio.create_task(run_openaev_copy_repair(), name="ctem-openaev-copy-repair")
-    _BACKGROUND_ONE_OFFS.add(_openaev_copy_task)
-    _openaev_copy_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4557: the open cases OpenAEV notes, passive and orphan findings opened closed not_relevant, and the
-    # per-host weakness cases folded into one case per family, once per repair version (one replica).
-    from app.services.ctem_openaev_finding_class_repair import run_upgrade_repair as run_finding_class_repair
-
-    _finding_class_task = asyncio.create_task(run_finding_class_repair(), name="ctem-openaev-finding-class-repair")
-    _BACKGROUND_ONE_OFFS.add(_finding_class_task)
-    _finding_class_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4444: the open code_flaw / new_vulnerability cases opened before #4125 re-decided under the
-    # vulnerability policy of today, once per repair version (a Redis marker, one replica).
-    from app.services.ctem_scope_gate_backfill import run_upgrade_repair as run_vulnerability_backfill
-
-    _vuln_backfill_task = asyncio.create_task(run_vulnerability_backfill(), name="ctem-vulnerability-backfill")
-    _BACKGROUND_ONE_OFFS.add(_vuln_backfill_task)
-    _vuln_backfill_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
-    from app.services.ctem_copy_simulation import run_upgrade_sweep
-
-    _copy_gap_task = asyncio.create_task(run_upgrade_sweep(), name="ctem-copy-simulation-gap-sweep")
-    _BACKGROUND_ONE_OFFS.add(_copy_gap_task)
-    _copy_gap_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4379: the open items and armed timers of cases merged away before the merge ended them,
-    # cancelled once (a Redis marker, one replica under an advisory lock); idempotent.
-    from app.services.ctem_cases_store import run_merged_work_cleanup
-
-    _merged_work_task = asyncio.create_task(run_merged_work_cleanup(), name="ctem-merged-work-cleanup")
-    _BACKGROUND_ONE_OFFS.add(_merged_work_task)
-    _merged_work_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4388: the cards filed before one person, one open decision per CTEM case, ended once per
-    # repair version (a Redis marker, one replica under an advisory lock).
-    from app.services.work_item_case_decision_fold import run_upgrade_repair as run_case_decision_repair
-
-    _case_decision_task = asyncio.create_task(run_case_decision_repair(), name="ctem-case-decision-fold")
-    _BACKGROUND_ONE_OFFS.add(_case_decision_task)
-    _case_decision_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
-
-    # #4435: the cases whose flagged agent-based decision the loop cancelled before its replacement
-    # could be filed get one loop run, once per repair version (a Redis marker, one replica).
-    from app.services.ctem_decision_executor import run_upgrade_repair as run_executor_refile_repair
-
-    _executor_refile_task = asyncio.create_task(run_executor_refile_repair(), name="ctem-executor-refile-repair")
-    _BACKGROUND_ONE_OFFS.add(_executor_refile_task)
-    _executor_refile_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+    _ctem_repairs_task = asyncio.create_task(run_ctem_upgrade_repairs(), name="ctem-upgrade-repairs")
+    _BACKGROUND_ONE_OFFS.add(_ctem_repairs_task)
+    _ctem_repairs_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here

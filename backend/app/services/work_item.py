@@ -2517,11 +2517,20 @@ async def create_work_item(
         )
         # A CTEM decision of a kind already asked of the same person joins one grouped card (#2451).
         grouped = None
+        link_report: dict[str, Any] | None = None
         new_item_id = uuid.uuid4()
         if needs_human and key:
-            from app.services import ctem_decision_groups
+            from app.services import ctem_decision_groups, ctem_execution_failure_link
 
-            if ctem_decision_groups.case_id_of(key) is not None:
+            group_case = ctem_decision_groups.case_id_of(key)
+            # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped.
+            if (
+                group_case is not None
+                and ctem_execution_failure_link.gate_case(key) is not None
+                and await ctem_execution_failure_link.open_failure_ids(db, group_case)
+            ):
+                group_case = None
+            if group_case is not None:
                 grouped = await ctem_decision_groups.join_group(
                     db,
                     member_id=new_item_id,
@@ -2619,6 +2628,9 @@ async def create_work_item(
                     blockers = list(dict.fromkeys([*(blockers or []), *linked.park_on]))
                     reason = ctem_execution_failure_link.parked_reason(linked.park_on)
                     # Its recipient is kept: the card it gets back goes to the same person.
+                if linked.report is not None:
+                    # The caller is told whether a link was made (#4682), never left to assume one.
+                    link_report = linked.report
         item = WorkItem(
             id=new_item_id,
             user_id=user_uuid,
@@ -2706,6 +2718,8 @@ async def create_work_item(
     warnings = [w for w in (gate_warning, *ask_warnings) if w]
     if warnings:
         created = {**created, "warnings": warnings}
+    if link_report is not None:
+        created = {**created, "execution_failure_link": link_report}
     return created
 
 
@@ -5903,6 +5917,18 @@ async def answer_work_item(
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+            from app.services import ctem_gate_answer
+
+            # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
+            # the answer starts work (#4655); grouped members are answered with their own option.
+            gate_by = str(uid) if uid is not None else answered_by
+            if group_answer and fanned:
+                members = (await db.execute(select(WorkItem).where(WorkItem.id.in_(fanned)))).scalars().all()
+                for member in members:
+                    chosen_option = str(((member.payload or {}).get("answer") or {}).get("option") or "")
+                    await ctem_gate_answer.apply_answer(db, member, option=chosen_option, by=gate_by, now=now)
+            elif not group_answer:
+                await ctem_gate_answer.apply_answer(db, item, option=key, by=gate_by, now=now)
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer

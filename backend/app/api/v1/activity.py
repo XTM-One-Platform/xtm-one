@@ -23,6 +23,7 @@ from app.api.v1.helpers import (
     user_visible_filter,
 )
 from app.core.database import get_db, release_db_connection_before_loop
+from app.core.phase_log import PhaseLog
 from app.core.redis import close_pubsub, open_pubsub, redis_pubsub_client
 from app.core.sessions import (
     SESSION_EXPIRED_CODE,
@@ -154,6 +155,9 @@ async def dashboard_stats(
     if activity_range in _range_map:
         activity_cutoff = now - _range_map[activity_range]
 
+    # #4671: the time of each phase in one log line, so a slow read names its slow phase.
+    _phases = PhaseLog(f"Activity stats ({scope}, {activity_range})")
+
     # --- Visibility setup ---
     # scope=user  → three-tier visibility (own + group-shared + company-managed)
     # scope=platform → no filtering (all entities, for admin settings dashboard)
@@ -173,6 +177,7 @@ async def dashboard_stats(
         # conversation counts keep using agent visibility.
         _run_vis = run_visible_filter(user.id)
 
+    _phases.lap("visibility")
     # --- Consolidated agent counts ---
     _agent_q = select(
         func.count().label("total"),
@@ -188,6 +193,7 @@ async def dashboard_stats(
     agents_active = agent_stats.active or 0
     agents_prev_month = agent_stats.active_prev_month or 0
 
+    _phases.lap("agents")
     # --- Consolidated assignment counts ---
     _wf_q = select(
         func.count().label("total"),
@@ -203,6 +209,7 @@ async def dashboard_stats(
     assignments_active = wf_stats.active or 0
     assignments_prev_month = wf_stats.active_prev_month or 0
 
+    _phases.lap("assignments")
     # --- Consolidated run counts ---
     _run_q = select(
         func.count().label("total"),
@@ -273,6 +280,7 @@ async def dashboard_stats(
         runs_completed_yesterday / max(runs_yesterday, 1) * 100, 1
     )
 
+    _phases.lap("runs")
     # --- Consolidated integration count ---
     _integ_q = select(
         func.count()
@@ -295,6 +303,7 @@ async def dashboard_stats(
     integrations_connected = integ_stats.connected or 0
     integrations_prev_month = integ_stats.connected_prev_month or 0
 
+    _phases.lap("integrations")
     # --- KB + document counts ---
     _kb_q = select(func.count()).select_from(KnowledgeBase)
     if not _platform:
@@ -314,6 +323,7 @@ async def dashboard_stats(
     document_count = doc_stats.total or 0
     documents_prev_month = doc_stats.prev_month or 0
 
+    _phases.lap("knowledge")
     # --- Custom tool / MCP server / Skill / Prompt counts ---
     _tool_q = select(
         func.count().label("total"),
@@ -361,6 +371,7 @@ async def dashboard_stats(
     prompt_count = prompt_stats.total or 0
     prompts_prev_month = prompt_stats.prev_month or 0
 
+    _phases.lap("tools")
     # --- User count (platform-wide — always global) ---
     user_stats = (
         await db.execute(
@@ -382,6 +393,7 @@ async def dashboard_stats(
         await db.execute(select(func.count()).select_from(GroupModel))
     ).scalar() or 0
 
+    _phases.lap("users")
     # --- Conversation counts ---
     _conv_where = [Conversation.is_archived.is_(False)]
     if not _platform:
@@ -399,6 +411,7 @@ async def dashboard_stats(
     conversation_count = conv_stats.total or 0
     conversations_prev_month = conv_stats.prev_month or 0
 
+    _phases.lap("conversations")
     # --- Message counts ---
     _msg_conv_ids = select(Conversation.id).where(*_conv_where)
     message_count = (
@@ -408,6 +421,7 @@ async def dashboard_stats(
         or 0
     )
 
+    _phases.lap("messages")
     # --- Notification count — runs today that sent a notification ---
     _notif_where = [
         AssignmentRun.notification_sent.is_(True),
@@ -417,6 +431,7 @@ async def dashboard_stats(
         _notif_where.append(_run_vis)
     notification_count = await db.scalar(select(func.count()).where(*_notif_where)) or 0
 
+    _phases.lap("notifications")
     # --- Per-agent summary (batch queries to avoid N+1) ---
     _agent_sum_q = (
         select(Agent)
@@ -539,6 +554,7 @@ async def dashboard_stats(
             }
         )
 
+    _phases.lap("agent_summaries")
     # --- Recent completed runs that are marked as digests ---
     _digest_where = [
         AssignmentRun.status == "completed",
@@ -561,6 +577,7 @@ async def dashboard_stats(
     digest_agent_ids = {r.agent_id for r in recent_runs_list if r.agent_id}
     digest_wf_ids = {r.assignment_id for r in recent_runs_list if r.assignment_id}
 
+    _phases.lap("digests")
     # --- Failed runs (need attention) ---
     _failed_where = [AssignmentRun.status == "failed"]
     if not _platform:
@@ -622,6 +639,7 @@ async def dashboard_stats(
 
     success_rate = round(runs_completed / max(runs_total, 1) * 100, 1)
 
+    _phases.lap("failed_runs")
     # --- Top active users (by conversations + assignment runs) ---
     _conv_user_q = select(Conversation.user_id, func.count().label("cnt")).where(
         Conversation.user_id.isnot(None)
@@ -663,6 +681,7 @@ async def dashboard_stats(
         for uid, cnt in sorted_users
     ]
 
+    _phases.lap("top_users")
     # --- Top active agents (by conversations + assignment runs) ---
     _conv_agent_where = [Conversation.agent_id.isnot(None)]
     if not _platform:
@@ -706,6 +725,7 @@ async def dashboard_stats(
         for aid, cnt in sorted_agents
     ]
 
+    _phases.lap("top_agents")
     # --- Top active assignments (by runs) ---
     _run_wf_where = [AssignmentRun.assignment_id.isnot(None)]
     if not _platform:
@@ -734,6 +754,7 @@ async def dashboard_stats(
         for wid, cnt in top_wf_result
     ]
 
+    _phases.lap("top_assignments")
     # --- Top API key users (by total request count) ---
     from app.models.api_key import UserApiKey
 
@@ -770,6 +791,7 @@ async def dashboard_stats(
         for row in _apikey_result
     ]
 
+    _phases.lap("top_api_keys")
     # --- Top active integrations (by tool call count) ---
     from app.models.integration import Integration as _IntModel
 
@@ -793,6 +815,7 @@ async def dashboard_stats(
         for row in _int_result
     ]
 
+    _phases.lap("top_integrations")
     # --- Top active channels (by message count) ---
     _ch_q = select(
         Message.channel.label("channel"),
@@ -809,6 +832,8 @@ async def dashboard_stats(
         )
     ).all()
     top_channels = [{"name": row.channel, "value": row.cnt} for row in _ch_result]
+    _phases.lap("top_channels")
+    _phases.log(logger)
 
     return {
         "agents": {"total": agents_total, "active": agents_active},
