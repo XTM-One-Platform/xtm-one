@@ -14,10 +14,11 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
 /**
- * The words every surface uses for a deprecated handover: one its agent no
- * longer reaches (its owner lost access to the target, or a company-managed
- * agent's target is no longer company-managed). It grants nothing until the
- * target is shared back. A target is named only when the reader may open it
+ * The words every surface uses for a handover that grants nothing: a
+ * deprecated one, which its agent no longer reaches (its owner lost access to
+ * the target, or a company-managed agent's target is no longer
+ * company-managed) until the target is shared back, or one the target fleet's
+ * exposure rule refuses. A target is named only when the reader may open it
  * (the server sends `name: null` otherwise).
  */
 
@@ -27,6 +28,16 @@ type FormatList = (items: string[]) => string;
 export interface DeprecatedTarget {
   id: string;
   name: string | null;
+  /** `deprecated`: inactive until shared back; `not_exposed`: refused by the target fleet's exposure rule. */
+  reason?: "deprecated" | "not_exposed";
+}
+
+/**
+ * The targets the reader's own use of the agent does not reach: a target the
+ * reader may open is still reached by their turns, so only the unnamed ones.
+ */
+export function unreachedByReader<T extends DeprecatedTarget>(targets: T[]): T[] {
+  return targets.filter((target) => target.name === null);
 }
 
 /** The named targets in order, then one phrase for those the reader may not open. */
@@ -51,6 +62,22 @@ export function deprecatedHandoversSentence(targets: DeprecatedTarget[], t_i18n:
 export function deprecatedHandoversRemedy(count: number, t_i18n: Translate): string {
   return t_i18n(
     "{count, plural, one {Ask the target's owner to share it back, or remove the handover.} other {Ask the targets' owners to share them back, or remove the handovers.}}",
+    { count },
+  );
+}
+
+/** The sentence for handovers the exposure rule refuses: the target is a home member of a fleet that does not expose it. */
+export function refusedHandoversSentence(targets: DeprecatedTarget[], t_i18n: Translate, formatList: FormatList): string {
+  return t_i18n(
+    "{count, plural, one {The handover to {targets} is refused: the target belongs to another fleet that does not expose it.} other {The handovers to {targets} are refused: their targets belong to other fleets that do not expose them.}}",
+    { count: targets.length, targets: deprecatedTargetsLabel(targets, t_i18n, formatList) },
+  );
+}
+
+/** What ends a refused handover, for a reader who may edit the agent. */
+export function refusedHandoversRemedy(count: number, t_i18n: Translate): string {
+  return t_i18n(
+    "{count, plural, one {Ask the fleet's owner to expose the target, or remove the handover.} other {Ask the fleets' owners to expose the targets, or remove the handovers.}}",
     { count },
   );
 }

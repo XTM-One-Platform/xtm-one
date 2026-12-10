@@ -1848,6 +1848,41 @@ def deprecated_handovers_notice(count: int, output_format: str) -> str:
     return f"⚠️ {heading}: {body}"
 
 
+async def run_deprecated_handovers_notice(
+    db: AsyncSession, agent: Agent, person_id: uuid.UUID | None, output_format: str
+) -> str:
+    """The notice a run of *agent* acting as *person_id* carries for its
+    deprecated handovers (:func:`deprecated_handovers_notice`), or ``""``.
+
+    It counts the deprecated targets the run cannot reach: a person who may
+    open a target still reaches it (``handover_peer_clause``), so only the
+    ones *person_id* may not open; every one for a run with no person.
+    Best effort: a failure logs and adds no notice, never failing the run.
+    """
+    from sqlalchemy import literal
+
+    from app.api.v1.helpers import visible_to_user_column_clause
+
+    try:
+        configured = {t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id}
+        if not configured:
+            return ""
+        unreached = (await deprecated_handover_ids(db, agent.id)) & configured
+        if unreached and person_id is not None:
+            opened = (
+                await db.execute(
+                    select(Agent.id).where(
+                        Agent.id.in_(unreached), visible_to_user_column_clause(Agent, literal(person_id))
+                    )
+                )
+            ).scalars().all()
+            unreached -= set(opened)
+        return deprecated_handovers_notice(len(unreached), output_format)
+    except Exception:
+        logger.warning("Deprecated handover notice of agent %s not computed", agent.id, exc_info=True)
+        return ""
+
+
 async def deprecated_handover_ids(db: AsyncSession, agent_id: uuid.UUID) -> set[uuid.UUID]:
     """The deprecated handover targets of the agent *agent_id*, as stored.
 
@@ -2024,10 +2059,11 @@ async def deprecated_handover_targets(
     db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
 ) -> list[dict[str, str | None]]:
     """The stored handover targets of *agent* its handovers do not grant
-    (:func:`configured_handover_reach`: deprecated, or refused by the exposure
-    rule), ``{id, name}`` each: the agent page marks them, since they grant
-    nothing until shared back. The name is given only for a target
-    *viewer_id* may open (``None`` otherwise), named ones first in name order."""
+    (:func:`configured_handover_reach`), ``{id, name, reason}`` each:
+    ``reason`` is ``deprecated`` (the stored mark: inactive until shared back)
+    or ``not_exposed`` (the exposure rule refuses it: a non-exposed home member
+    of another fleet). The name is given only for a target *viewer_id* may
+    open (``None`` otherwise), named ones first in name order."""
     from sqlalchemy import literal
 
     from app.api.v1.helpers import visible_to_user_column_clause
@@ -2043,7 +2079,16 @@ async def deprecated_handover_targets(
         )
     ).all()
     held = await configured_handover_reach(db, agent.id, [row.id for row in rows])
-    lapsed = [{"id": str(row.id), "name": row.name if row.seen else None} for row in rows if row.id not in held]
+    deprecated = await deprecated_handover_ids(db, agent.id)
+    lapsed = [
+        {
+            "id": str(row.id),
+            "name": row.name if row.seen else None,
+            "reason": "deprecated" if row.id in deprecated else "not_exposed",
+        }
+        for row in rows
+        if row.id not in held
+    ]
     return sorted(lapsed, key=lambda item: (item["name"] is None, (item["name"] or "").lower(), item["id"]))
 
 

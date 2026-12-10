@@ -22,7 +22,7 @@ import { useFormatter } from "@/i18n";
 import { useAgents, useSubAgentTasks } from "@/hooks/api/useAgentApi";
 import { useAwaitedWork, useReturnToSource, useSharedConversations } from "@/hooks/api/useChatApi";
 import { conversationAgentId } from "@/lib/general-assistant-stand-in";
-import { DeprecatedHandoversUseNotice } from "@/pages/agent-detail/DeprecatedHandoversNotice";
+import { DeprecatedHandoversUseNotice } from "@/components/agents/DeprecatedHandoversNotice";
 import { AwaitedWorkBanner } from "@/pages/chat/AwaitedWorkBanner";
 import { BackgroundTasksBanner } from "@/pages/chat/BackgroundTasksBanner";
 import { ChannelContinuityBanner } from "@/pages/chat/ChannelContinuityBanner";
@@ -137,7 +137,7 @@ export function ConversationBanner({
           />
         </div>
       )}
-      {!readOnly && <DeprecatedHandoversUseNotice agentId={agentId} className="rounded-none border-x-0 border-t-0 px-4" />}
+      {!readOnly && <DeprecatedHandoversUseNotice agentId={agentId} className="px-4 py-2" />}
       <BackgroundTasksBanner activeBgTasks={activeBgTasks} bgTasks={bgTasks} />
       {!working && <AwaitedWorkBanner items={awaitedWork ?? []} />}
     </>

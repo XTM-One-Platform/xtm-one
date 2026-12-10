@@ -1004,6 +1004,11 @@ def manual_run_trigger(graph: dict, provided: dict) -> tuple[dict, str, dict]:
 # ─── Node execution result ──────────────────────────────────────────────────
 
 
+#: The step warning of an operation that answered with an error it returns as
+#: its result (``error_returned``): the answer follows it.
+OPERATION_ERROR_WARNING = "The operation answered with an error: "
+
+
 @dataclass
 class _NodeResult:
     outputs: dict = field(default_factory=dict)
@@ -2531,16 +2536,16 @@ class FlowWalker:
             outputs["handover_agent_id"] = handover_agent_id
         if occurrences and _edges_from(self.graph, node["id"], "handover"):
             handles = ["handover", "out"]
-        # The agent's deprecated handovers: the step went without them and says so.
-        from app.services.fleets import _as_uuids, deprecated_handover_ids, deprecated_handovers_notice
+        # The deprecated handovers the step could not reach, when it may hand
+        # over at all. Best effort: a finished step is never failed by it.
+        from app.services.fleets import run_deprecated_handovers_notice
 
-        configured = {target for target in _as_uuids(agent.handover_agent_ids) if target != agent.id}
-        deprecated = len(await deprecated_handover_ids(self.db, agent.id) & configured) if configured else 0
+        warning = await run_deprecated_handovers_notice(self.db, agent, self.user.id, "text") if allow_handover else ""
         return _NodeResult(
             outputs=outputs,
             next_handles=handles,
             handover_types=handover_types if occurrences else None,
-            warning=deprecated_handovers_notice(deprecated, "text") or None,
+            warning=warning or None,
         )
 
     async def _trigger_file_refs(self) -> list:
@@ -5056,7 +5061,8 @@ class FlowWalker:
             return _NodeResult(error=text)
         outputs = {"result": text, "_tainted": tainted}
         if result.is_error:
-            return _NodeResult(outputs=outputs, warning=text[:2000])
+            # The step completed, but the operation answered with an error.
+            return _NodeResult(outputs=outputs, warning=f"{OPERATION_ERROR_WARNING}{text}"[:2000])
         outputs.update(operation_data(result))
         return _NodeResult(outputs=outputs)
 

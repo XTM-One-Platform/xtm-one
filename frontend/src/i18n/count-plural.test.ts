@@ -84,6 +84,8 @@ const BARE: Record<string, string> = {
  * ("sur la dernière exécution" with no run).
  */
 const NEVER_ZERO: Record<string, string> = {
+  "{count, plural, one {A handover of this agent is refused by its target's fleet} other {# handovers of this agent are refused by their targets' fleets}}":
+    "The agent page's banner shows its refused handovers only when there is at least one (DeprecatedHandoversNotice, refused.length > 0).",
   "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}":
     "Built only for the deprecated handover targets the reader may not open, when there is at least one (deprecatedTargetsLabel, hidden > 0).",
   "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}":

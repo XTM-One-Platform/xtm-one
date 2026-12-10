@@ -7631,11 +7631,11 @@ async def execute_assignment_run(
                         # rule kept: a peer the run's person may not open is
                         # still reached through the tool of its type.
                         _granted = await configured_handover_reach(db, agent.id, h_uuids) if run.user_id else set()
-                        from app.services.fleets import deprecated_handover_ids, deprecated_handovers_notice
+                        from app.services.fleets import run_deprecated_handovers_notice
 
-                        deprecated_notice = deprecated_handovers_notice(
-                            len(await deprecated_handover_ids(db, agent.id) & set(h_uuids)),
-                            agent.output_format or "markdown",
+                        # Best effort: never raises, so the handover tools stay.
+                        deprecated_notice = await run_deprecated_handovers_notice(
+                            db, agent, run.user_id, agent.output_format or "markdown"
                         )
                         _ho_query = (
                             select(Agent)

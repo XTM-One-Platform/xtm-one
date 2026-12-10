@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.flow_catalog import get_node_kind
-from app.services.flow_runner import FlowWalker
+from app.services.flow_runner import OPERATION_ERROR_WARNING, FlowWalker
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import ToolResult
 
@@ -126,7 +126,7 @@ async def test_an_answered_error_publishes_no_fields(monkeypatch):
 
     result = await walker._exec_integration(config)
 
-    assert result.warning == answer
+    assert result.warning == f"{OPERATION_ERROR_WARNING}{answer}"
     assert "fields" not in result.outputs
 
 

@@ -99,13 +99,20 @@ describe("ConversationBanner, an agent with a deprecated handover", () => {
       </MemoryRouter>,
     );
 
-  it("says which handover is inactive, naming only a target the user may open", () => {
+  it("says which handover the user's turns do not reach: only a target they may not open", () => {
     picked.agent = { id: "a-1", deprecated_handovers: [{ id: "a-2", name: "Triage" }, { id: "a-3", name: null }] };
     banner("a-1");
     const notice = screen.getByTestId("deprecated-handovers-use-notice");
-    expect(notice.textContent).toContain("Triage");
-    expect(notice.textContent).toContain("an agent you cannot open");
+    expect(notice.textContent).toContain("The handover to an agent you cannot open is inactive");
+    // The user may open Triage: their turns still hand over to it.
+    expect(notice.textContent).not.toContain("Triage");
     expect(notice.textContent).not.toContain("a-3");
+  });
+
+  it("says nothing when the user may open every deprecated target", () => {
+    picked.agent = { id: "a-1", deprecated_handovers: [{ id: "a-2", name: "Triage" }] };
+    banner("a-1");
+    expect(screen.queryByTestId("deprecated-handovers-use-notice")).toBeNull();
   });
 
   it("says nothing when every handover is active", () => {

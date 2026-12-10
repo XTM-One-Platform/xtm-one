@@ -57,7 +57,7 @@ import {
 } from "@/lib/constants";
 import { OverviewTab } from "./assignment-detail/OverviewTab";
 import { assignmentEditRights } from "./assignment-detail/edit-rights";
-import { DeprecatedHandoversUseNotice } from "./agent-detail/DeprecatedHandoversNotice";
+import { DeprecatedHandoversUseNotice } from "@/components/agents/DeprecatedHandoversNotice";
 import { PausedBanner } from "./assignment-detail/PausedBanner";
 import { AssignmentStatusBadge } from "./assignment-detail/AssignmentStatus";
 import { assignmentDisplayStatus, assignmentStatusTint } from "./assignment-detail/assignment-status";

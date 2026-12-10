@@ -1284,11 +1284,16 @@ async def list_agents_with_deprecated_handovers(
         hidden_rows_excluded(Agent),
     )
     agents = (await db.execute(query)).scalars().all()
-    held = [
-        DeprecatedHandoverAgent(id=str(a.id), name=a.name, count=len(a.deprecated_handover_agent_ids or []))
-        for a in agents
-        if a.deprecated_handover_agent_ids and can_manage(user, a, user_group_ids)
-    ]
+    held: list[DeprecatedHandoverAgent] = []
+    for a in agents:
+        if not can_manage(user, a, user_group_ids):
+            continue
+        # Only a mark its configuration still names: a target deleted since
+        # leaves nothing the agent page could show or remove.
+        configured = {str(t) for t in a.handover_agent_ids or []}
+        count = len({str(t) for t in a.deprecated_handover_agent_ids or []} & configured)
+        if count:
+            held.append(DeprecatedHandoverAgent(id=str(a.id), name=a.name, count=count))
     return sorted(held, key=lambda item: (item.name.lower(), item.id))
 
 

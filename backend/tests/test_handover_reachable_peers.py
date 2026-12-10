@@ -478,6 +478,10 @@ def _objects(peers, handover_types, *, owned=True, tool_deny_list=None):
     return run, assignment, agent
 
 
+#: The run the last ``_run_turn`` executed, for a test reading its result.
+_last_run: list = []
+
+
 async def _run_turn(
     monkeypatch, peers, handover_types, *, owned=True, self_fanout=False, tool_deny_list=None, calls=()
 ):
@@ -494,6 +498,7 @@ async def _run_turn(
 
     run, assignment, agent = _objects(peers, handover_types, owned=owned, tool_deny_list=tool_deny_list)
     session = _Session(run, assignment, agent, peers)
+    _last_run[:] = [run]
     seen: dict = {}
 
     async def _fake_loop(**kwargs):
@@ -791,3 +796,26 @@ async def test_self_fan_out_is_still_offered_when_nothing_denies_it(monkeypatch)
     _assert_every_listed_peer_has_its_tool(seen)
     assert "spawn_background_task" in seen["tools"]
     assert "Parallel self-execution" in seen["system"]
+
+
+async def test_a_run_carries_the_deprecated_handover_notice_on_its_result_and_none_without(monkeypatch):
+    from app.services import fleets
+
+    worker = _peer("Worker")
+    notices: list = []
+
+    async def _notice(_db, agent, person_id, output_format):
+        notices.append((agent.id, person_id, output_format))
+        return "⚠️ Inactive handovers: One of this agent's handovers is deprecated."
+
+    monkeypatch.setattr(fleets, "run_deprecated_handovers_notice", _notice)
+    await _run_turn(monkeypatch, [worker], {str(worker.id): "delegate"})
+    assert notices, "the run never asked for its deprecated handover notice"
+    assert _last_run[0].result_summary.endswith("⚠️ Inactive handovers: One of this agent's handovers is deprecated.")
+
+    async def _none(*_args):
+        return ""
+
+    monkeypatch.setattr(fleets, "run_deprecated_handovers_notice", _none)
+    await _run_turn(monkeypatch, [worker], {str(worker.id): "delegate"})
+    assert "Inactive handovers" not in (_last_run[0].result_summary or "")

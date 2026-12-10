@@ -267,6 +267,7 @@ ee:
   - frontend/src/pages/template-detail/**
 
   # --- Frontend: agentic components and hooks -----------------------------------
+  - frontend/src/components/agents/**
   - frontend/src/components/browser-profiles/**
   - frontend/src/components/budget/**
   - frontend/src/components/chat/**
