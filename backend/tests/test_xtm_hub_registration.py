@@ -435,8 +435,11 @@ _STORED_HUB = "https://stored-hub.example.com"
 
 
 class _FakeDb:
+    def __init__(self):
+        self.commits = 0
+
     async def commit(self):
-        return None
+        self.commits += 1
 
 
 def _stored_registration(status="registered", hub_url=_STORED_HUB):
@@ -446,7 +449,7 @@ def _stored_registration(status="registered", hub_url=_STORED_HUB):
 
 
 @asynccontextmanager
-async def _routes_client(monkeypatch, *, stored=None, admin=False):
+async def _routes_client(monkeypatch, *, stored=None, admin=False, db=None):
     """The registration routes with no database: ``stored`` is the registration the service loads."""
     from fastapi import FastAPI
 
@@ -466,7 +469,7 @@ async def _routes_client(monkeypatch, *, stored=None, admin=False):
     application.include_router(routes.router, prefix="/api/v1/xtm-hub")
     user = SimpleNamespace(id=uuid.uuid4(), is_admin=admin, role="admin" if admin else "user", email="a@acme.one.test")
     application.dependency_overrides[deps.get_current_user] = lambda: user
-    application.dependency_overrides[get_db] = lambda: _FakeDb()
+    application.dependency_overrides[get_db] = lambda: db if db is not None else _FakeDb()
     async with AsyncClient(transport=ASGITransport(app=application), base_url="http://test") as client:
         yield client
 
@@ -512,6 +515,24 @@ async def test_the_status_of_a_registration_probes_its_stored_hub_url(monkeypatc
         "hub_reachable": True,
     }
     assert [str(request.url) for request in probe.requests] == [f"{_STORED_HUB}/health"]
+
+
+@pytest.mark.asyncio
+async def test_the_status_frees_its_database_connection_before_the_hub_is_asked(monkeypatch):
+    db = _FakeDb()
+    commits_when_asked: list[int] = []
+
+    def handler(_request):
+        commits_when_asked.append(db.commits)
+        return httpx.Response(200)
+
+    _Probe(monkeypatch, handler)
+
+    async with _routes_client(monkeypatch, db=db) as client:
+        response = await client.get("/api/v1/xtm-hub/registration/status")
+
+    assert response.status_code == 200
+    assert commits_when_asked == [1]
 
 
 @pytest.mark.asyncio

@@ -135,6 +135,7 @@ async def get_registration_status(
     db: AsyncSession = Depends(get_db),
 ) -> XtmHubRegistrationStatusResponse:
     view = registration_service.view_of(await registration_service.load_registration(db))
+    await db.commit()  # the read is done: free the connection before the Hub is asked
     return XtmHubRegistrationStatusResponse(
         status=view.status,
         hub_url=view.hub_url,
