@@ -23991,5 +23991,7 @@
   "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.": "このライセンスは期限切れです。Enterprise Edition はあと{days}日間有効です。",
   "Renew your license with Filigran before the grace period ends.": "猶予期間が終わる前に Filigran でライセンスを更新してください。",
   "The license of this platform is not active": "このプラットフォームのライセンスは有効ではありません",
-  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "保存されているライセンスは、期限切れ、無効、または別のプラットフォーム向けの可能性があります。有効なライセンスをインストールするか、Filigran に問い合わせてください。"
+  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "保存されているライセンスは、期限切れ、無効、または別のプラットフォーム向けの可能性があります。有効なライセンスをインストールするか、Filigran に問い合わせてください。",
+  "The stored license is not active": "保存されているライセンスは有効ではありません",
+  "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.": "Enterprise Edition は接続済みのプラットフォームを通じて引き続き有効です。独自のエージェント容量を使うには、有効なライセンスをインストールしてください。"
 }

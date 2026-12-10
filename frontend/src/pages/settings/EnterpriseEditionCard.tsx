@@ -202,6 +202,13 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
               description={<>{t_i18n("A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.")} {contactLink}</>}
             />
           )}
+          {state.kind === "ee_platform" && state.storedButInactive && (
+            <Alert
+              severity="warning"
+              title={t_i18n("The stored license is not active")}
+              description={<>{t_i18n("Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.")} {contactLink}</>}
+            />
+          )}
           {state.source === "env_var" && state.kind === "enterprise_license" && (
             <Alert
               severity="info"
@@ -219,6 +226,7 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
           <Footer
             state={state}
             hasDbLicense={hasDbLicense}
+            hasLicense={license?.valid === true}
             pending={pending}
             onInstall={openInstall}
             onRemove={removeLicense}
@@ -248,12 +256,15 @@ function StatusTag({ state }: { state: EnterpriseEditionState }) {
 function Footer({
   state,
   hasDbLicense,
+  hasLicense,
   pending,
   onInstall,
   onRemove,
 }: {
   state: EnterpriseEditionState;
   hasDbLicense: boolean;
+  /** A valid license is in force: the button reads "Update", otherwise "Install". */
+  hasLicense: boolean;
   pending: boolean;
   onInstall: () => void;
   onRemove: () => void;
@@ -294,7 +305,7 @@ function Footer({
         )}
         <Button variant="outline" className="gap-1.5" onClick={onInstall}>
           {keyIcon}
-          {t_i18n("Update License")}
+          {hasLicense ? t_i18n("Update License") : t_i18n("Install License")}
         </Button>
       </>
     );

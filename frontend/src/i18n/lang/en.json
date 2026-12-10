@@ -23991,5 +23991,7 @@
   "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.": "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.",
   "Renew your license with Filigran before the grace period ends.": "Renew your license with Filigran before the grace period ends.",
   "The license of this platform is not active": "The license of this platform is not active",
-  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran."
+  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.",
+  "The stored license is not active": "The stored license is not active",
+  "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.": "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity."
 }

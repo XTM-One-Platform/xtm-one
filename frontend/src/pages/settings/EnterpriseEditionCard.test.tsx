@@ -202,6 +202,48 @@ describe("EnterpriseEditionCard, Enterprise Edition", () => {
   });
 });
 
+describe("EnterpriseEditionCard, a stored license that is refused", () => {
+  it("on a connected Enterprise Edition platform: stays Enterprise Edition, says the stored license is not active and what to do", async () => {
+    state.edition = "enterprise";
+    state.license = license({ valid: false });
+    state.source = "ee_platform";
+    mockSettings({ has_db_license: true });
+    await renderCard();
+    expect(screen.getByText("Activated")).toBeInTheDocument();
+    expect(screen.getByText("The stored license is not active")).toBeInTheDocument();
+    expect(screen.getByText(/Enterprise Edition stays on through your connected platform\. Install a valid license/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install License" })).toBeInTheDocument();
+  });
+
+  it("does not raise that alert when no license is stored", async () => {
+    state.edition = "enterprise";
+    state.license = null;
+    state.source = "ee_platform";
+    await renderCard();
+    expect(screen.queryByText("The stored license is not active")).not.toBeInTheDocument();
+  });
+
+  it("offers Install, not Update, and the form reads Install, when Enterprise Edition has no valid license in force", async () => {
+    state.edition = "enterprise";
+    state.license = license({ valid: false });
+    state.source = "none";
+    mockSettings({ has_db_license: true });
+    const user = userEvent.setup();
+    await renderCard();
+    expect(screen.queryByRole("button", { name: "Update License" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Install License" }));
+    expect(await screen.findByRole("dialog", { name: "Install Enterprise License" })).toBeInTheDocument();
+  });
+
+  it("offers Update when a license is in force", async () => {
+    setEnterprise();
+    mockSettings({ has_db_license: true });
+    await renderCard();
+    expect(screen.getByRole("button", { name: "Update License" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Install License" })).not.toBeInTheDocument();
+  });
+});
+
 describe("EnterpriseEditionCard, Copilot mode", () => {
   it("renders nothing: editions are an XTM One concept", async () => {
     state.edition = "";
