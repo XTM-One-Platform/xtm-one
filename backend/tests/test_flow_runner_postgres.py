@@ -723,6 +723,7 @@ async def test_integration_answered_error_completes_and_passes_the_text_on(
         assert i1.status == "completed"
         assert i1.output == {"result": _NOT_FOUND}
         assert i1.warning == _NOT_FOUND
+        assert i1.warning_kind == "error_answer"
         walked = [s.node_id for s in steps]
         assert "next" in walked and "fallback" not in walked
 

@@ -13690,6 +13690,8 @@ export interface FlowRunStep {
   error: string | null;
   /** A completed step whose answer read as an error (not a failure). */
   warning?: string | null;
+  /** `error_answer`: an integration operation answered with an error; absent otherwise. */
+  warning_kind?: string | null;
   started_at: string;
   completed_at: string | null;
 }

@@ -1020,6 +1020,7 @@ async def get_flow_run(
                 output=s.output,
                 error=s.error,
                 warning=s.warning,
+                warning_kind=s.warning_kind,
                 started_at=s.started_at.isoformat(),
                 completed_at=_iso(s.completed_at),
             )

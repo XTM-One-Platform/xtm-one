@@ -1026,6 +1026,8 @@ class _NodeResult:
     # A step that completed on an answer reading as an error: kept on the
     # journal row, never a failure.
     warning: str | None = None
+    # What the warning is (``FlowRunStep.warning_kind``): ``error_answer``, or None.
+    warning_kind: str | None = None
     # `util.stop`: complete the run right here — everything still queued
     # (parallel branches, pending loop passes) is dropped.
     halt: bool = False
@@ -1877,6 +1879,7 @@ class FlowWalker:
             outputs=result.outputs,
             tainted=tainted,
             warning=result.warning,
+            warning_kind=result.warning_kind,
         )
         self._enqueue_targets(
             node["id"], result.next_handles, result.switch_case, result.handover_types
@@ -1984,6 +1987,7 @@ class FlowWalker:
         tainted: bool,
         error: str | None = None,
         warning: str | None = None,
+        warning_kind: str | None = None,
     ) -> None:
         """Close the row _begin_step opened; the caller persists + commits."""
         # A loop node advances its own index inside _dispatch, so the pass
@@ -1997,6 +2001,7 @@ class FlowWalker:
         step.untrusted = tainted
         step.error = error[:4000] if error else None
         step.warning = warning[:4000] if warning else None
+        step.warning_kind = warning_kind if warning else None
         step.completed_at = datetime.now(UTC)
         self.state["in_flight"] = None
         if status == "completed" and self._renderer is not None:
@@ -5056,7 +5061,7 @@ class FlowWalker:
             return _NodeResult(error=text)
         outputs = {"result": text, "_tainted": tainted}
         if result.is_error:
-            return _NodeResult(outputs=outputs, warning=text[:2000])
+            return _NodeResult(outputs=outputs, warning=text[:2000], warning_kind="error_answer")
         outputs.update(operation_data(result))
         return _NodeResult(outputs=outputs)
 

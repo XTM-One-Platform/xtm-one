@@ -1975,7 +1975,6 @@ function BuilderInner({ flowId }: { flowId: string }) {
         {showRuns && (
           <RunsPanel
             flowId={flow.id}
-            nodeKinds={new Map(editor.nodes.map((n) => [n.id, n.data.kind]))}
             inspectedRunId={inspectedRunId}
             onInspectRun={setInspectedRunId}
             onClose={() => {
