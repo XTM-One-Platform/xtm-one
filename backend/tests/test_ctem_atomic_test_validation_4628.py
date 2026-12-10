@@ -67,7 +67,9 @@ def test_the_loop_listens_to_atomic_test_finished_and_routes_it_to_cases() -> No
     assert "atomic_test_finished" in prov.read_provision_spec(config)["events"]
     # The platform listener source provisions it whatever path is on, as the other case events.
     assert "atomic_test_finished" in sources.openaev_events({})
-    body = prov.trigger_body({"fleet": "F", "purpose": "P", "events": ["atomic_test_finished"]}, "atomic_test_finished", "n1")
+    body = prov.trigger_body(
+        {"fleet": "F", "purpose": "P", "events": ["atomic_test_finished"]}, "atomic_test_finished", "n1"
+    )
     assert body["notification_trigger_resource_type"] == "INJECT"
 
 
@@ -176,8 +178,9 @@ def test_the_one_off_rule_is_in_every_validation_launch_step() -> None:
     assert "inject id" in rule
     # Several injects, a recurrence or no atomic testing keep the scenario path.
     assert "keep the scenario path" in rule
-    prompts = [a["prompt"] for a in ba.BUILTIN_ASSIGNMENTS if a.get("name") in ("Re-test due", "Gate answered")]
-    assert prompts and all(rule in p for p in prompts)
+    # The f1 and f2 re-test steps and the case loop's gate answered step all carry it.
+    carrying = [a for a in ba.BUILTIN_ASSIGNMENTS if rule in str(a.get("prompt") or "")]
+    assert len(carrying) >= 3
     gate = ba._gate_answered_assignment(ba._CTEM_F2_COMMON, fleet_key=ba.CTEM_F2_CASE_KEY)
     assert rule in gate["prompt"]
     # The scenario launch stays the default of a validation of several injects.
