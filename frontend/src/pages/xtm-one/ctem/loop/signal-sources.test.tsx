@@ -349,7 +349,9 @@ describe("the source page (#4686 slice 3b)", () => {
   it("shows the source with the paths it feeds, its destinations, its connection and its activity", async () => {
     mockAdminReads();
     renderSource("aikido:a1");
-    expect((await screen.findByTestId("ctem-signal-source-title")).textContent).toBe("Aikido main");
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Aikido main");
+    // B4 of UX round 1 on #4760: the page reads its one source by key, never a first page of 200.
+    expect(get.mock.calls.map((c) => String(c[0]))).toContain("/ctem-signals/added-sources?offset=0&limit=1&provider=aikido&integration_id=a1");
     const paths = await screen.findAllByTestId("ctem-signal-source-path");
     expect(paths).toHaveLength(1);
     expect(paths[0].textContent).toContain("Code or dependency flaw before production");

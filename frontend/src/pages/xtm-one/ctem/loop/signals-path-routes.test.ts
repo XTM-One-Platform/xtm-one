@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { pathStatus } from "./signal-sources";
-import { feedsOfPath, integrationFeeds, pathFeedState, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
+import { addedSourceState, feedsOfPath, integrationFeeds, pathFeedState, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
 
 const catalog: CtemCatalogProvider[] = [
   {
@@ -138,6 +138,25 @@ describe("what feeds a path", () => {
     const waitingPath = path("code_flaw", [{ provider: "aikido", kind: "listener", event: "e", bound: true, integrations: [integration("i1", "Prod")] }]);
     const paused = { ...added("aikido", "i1", "Prod", ["code_flaw"]), paused: true, state: "paused" as const };
     expect(feedsOfPath(waitingPath, [paused]).map(pathFeedState)).toEqual(["paused"]);
+  });
+
+  // B2 of UX round 1 on #4760: one state for the source badge, the Sources row, the routed table and the settings row.
+  it("reads Feeds no path for a source routed nowhere, never Reading signals", () => {
+    expect(addedSourceState({ paused: false, status: "connected", paths: [] })).toBe("unrouted");
+    expect(addedSourceState({ paused: false, status: "connected", paths: ["code_flaw"] })).toBe("reading");
+    expect(addedSourceState({ paused: true, status: "connected", paths: [] })).toBe("paused");
+  });
+
+  it("reads Not used here on a routed row the path settings take off the path, as the settings row does", () => {
+    const excludedPath = path("code_flaw", [{ provider: "wiz", kind: "sync", event: "e", bound: false, excluded: true, integrations: [integration("w1", "Wiz")] }]);
+    const wiz = added("wiz", "w1", "Wiz", ["code_flaw"]);
+    expect(feedsOfPath(excludedPath, [wiz]).map((f) => [f.name, pathFeedState(f)])).toEqual([["Wiz", "excluded"]]);
+    const unusedIntegration = path("code_flaw", [{ provider: "wiz", kind: "sync", event: "e", bound: true, integrations: [integration("w1", "Wiz", false), integration("w2", "Wiz 2")] }]);
+    expect(feedsOfPath(unusedIntegration, [wiz]).filter((f) => f.integration_id === "w1").map(pathFeedState)).toEqual(["excluded"]);
+    const used = path("code_flaw", [{ provider: "wiz", kind: "sync", event: "e", bound: true, integrations: [integration("w1", "Wiz")] }]);
+    expect(feedsOfPath(used, [wiz]).map(pathFeedState)).toEqual(["reading"]);
+    // An API row of a source routed only here never reads Feeds no path on the path page.
+    expect(pathFeedState({ ...wiz, state: "unrouted", waiting: false })).toBe("reading");
   });
 });
 

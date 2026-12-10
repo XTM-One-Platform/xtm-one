@@ -718,8 +718,8 @@ export interface CtemAddedSource {
   status: string;
   /** Paused: intake off, its routes and destinations kept. */
   paused: boolean;
-  /** The state the Sources tab shows and filters on, computed by the API. */
-  state: "reading" | "paused" | "error" | "not_connected";
+  /** The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path). */
+  state: "reading" | "paused" | "error" | "not_connected" | "unrouted";
   /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
   kinds: string[];
   /** Its open findings seen in the last 30 days. */
@@ -738,8 +738,10 @@ export interface CtemAddedSourcesQuery {
   q?: string;
   /** The providers kept (the Provider filter is multi-select). */
   providers?: readonly string[];
-  /** The row states kept (`reading`, `paused`, `error`, `not_connected`). */
+  /** The row states kept (`reading`, `paused`, `error`, `not_connected`, `unrouted`). */
   states?: readonly string[];
+  /** With one provider: the one source of that integration (a source page reads its source by key). */
+  integrationId?: string;
   /** The kinds of finding kept. */
   kinds?: readonly string[];
   /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
@@ -778,6 +780,7 @@ export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true
   for (const provider of query.providers ?? []) params.append("provider", provider);
   for (const state of query.states ?? []) params.append("state", state);
   for (const kind of query.kinds ?? []) params.append("kind", kind);
+  if (query.integrationId !== undefined) params.set("integration_id", query.integrationId);
   if (query.sort) params.set("sort", query.sort);
   return useQuery<{ total: number; offset: number; limit: number; sources: CtemAddedSource[] }>({
     queryKey: ["ctem-signals", "added-sources", "list", params.toString()],

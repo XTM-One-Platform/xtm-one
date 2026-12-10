@@ -63,7 +63,7 @@ export function catalogMatches(provider: CtemCatalogProvider, query: string, nam
 }
 
 /** The state of an added source on the Sources tab. */
-export type AddedSourceState = "reading" | "paused" | "error" | "not_connected";
+export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "unrouted";
 
 /** @i18n-keys */
 export const ADDED_SOURCE_STATE_LABEL = {
@@ -71,15 +71,20 @@ export const ADDED_SOURCE_STATE_LABEL = {
   paused: "Paused",
   error: "Error",
   not_connected: "Not connected",
+  unrouted: "Feeds no path",
 } as const satisfies Record<AddedSourceState, string>;
 
-/** The row's state: the API's own (what its State filter matches), else read from its pause and status. */
-export function addedSourceState(row: Pick<CtemAddedSource, "paused" | "status"> & { state?: AddedSourceState }): AddedSourceState {
+/**
+ * The row's state: the API's own (what its State filter matches), else read from its pause, its status and its
+ * routes. A source feeding no trigger path reads Feeds no path, never Reading signals (B2 of UX round 1 on #4760):
+ * the Sources row, the source page badge and its routing card say one thing.
+ */
+export function addedSourceState(row: Pick<CtemAddedSource, "paused" | "status"> & { state?: AddedSourceState; paths?: readonly string[] }): AddedSourceState {
   if (row.state) return row.state;
   if (row.paused) return "paused";
   if (row.status === "error") return "error";
   if (row.status && row.status !== "connected" && row.status !== "active") return "not_connected";
-  return "reading";
+  return row.paths && row.paths.length === 0 ? "unrouted" : "reading";
 }
 
 /** The words of a finding kind, as the Sources tab of main named them (#4640). @i18n-keys */
@@ -132,27 +137,37 @@ export type PathFeed = CtemAddedSource & {
   builtIn: boolean;
   /** It feeds the path through a webhook listener that waits for its webhook (the path's status reads Not set up). */
   waiting: boolean;
+  /** An administrator took its source (or this integration) off the path in the path settings: Not used here. */
+  excluded?: boolean;
 };
 
-/** The state of a row of the path page: an added source's state, or Waiting for webhook when its listener waits. */
-export type PathFeedState = AddedSourceState | "waiting";
+/**
+ * The state of a row of the path page: an added source's state, Waiting for webhook when its listener waits, or Not
+ * used here when the path settings take it off the path (B2 of UX round 1 on #4760: the two tables of one page agree).
+ */
+export type PathFeedState = AddedSourceState | "waiting" | "excluded";
 
 /** @i18n-keys */
 export const PATH_FEED_STATE_LABEL = {
   reading: "Reading signals",
   waiting: "Waiting for webhook",
+  excluded: "Not used here",
   paused: "Paused",
   error: "Error",
   not_connected: "Not connected",
+  unrouted: "Feeds no path",
 } as const satisfies Record<PathFeedState, string>;
 
 /**
  * A path page row's state (B3 of UX round 2 on #4753): the row reads the same webhook listener check as the path's
  * status, so a path whose header says Not set up never lists its integrations as Reading signals.
  */
-export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting">): PathFeedState {
+export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting" | "excluded">): PathFeedState {
   const state = addedSourceState(feed);
-  return state === "reading" && feed.waiting ? "waiting" : state;
+  // A row of the path page feeds this path: the source-wide "feeds no path" never applies to it.
+  if (state !== "reading" && state !== "unrouted") return state;
+  if (feed.excluded) return "excluded";
+  return feed.waiting ? "waiting" : "reading";
 }
 
 /**
@@ -169,9 +184,20 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
     if (!listenerWaitsForWebhook(src)) continue;
     for (const i of src.integrations ?? []) if (i.used) waiting.add(addedSourceKey({ provider: src.provider, integration_id: i.id }));
   }
+  // What the path settings take off the path (B2 of UX round 1 on #4760): a provider whose every source here is
+  // excluded, or an integration no source of its provider uses here while another one is.
+  const byProvider = new Map<string, NonNullable<CtemSignalPath["sources"]>>();
+  for (const src of path.sources ?? []) byProvider.set(src.provider, [...(byProvider.get(src.provider) ?? []), src]);
+  const isExcluded = (provider: string, integrationId: string): boolean => {
+    const own = byProvider.get(provider);
+    if (!own || own.length === 0) return false;
+    if (own.every((s) => s.excluded)) return true;
+    const listed = own.flatMap((s) => (s.excluded ? [] : (s.integrations ?? [])).filter((i) => i.id === integrationId));
+    return listed.length > 0 && listed.every((i) => !i.used);
+  };
   for (const row of sourcesOfPath(added, path.id)) {
     const key = addedSourceKey(row);
-    out.set(key, { ...row, builtIn: !row.integration_id, waiting: waiting.has(key) });
+    out.set(key, { ...row, builtIn: !row.integration_id, waiting: waiting.has(key), excluded: isExcluded(row.provider, row.integration_id) });
   }
   for (const src of path.sources ?? []) {
     if (!src.bound || src.excluded) continue;

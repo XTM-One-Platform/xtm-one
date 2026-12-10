@@ -292,15 +292,17 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 
 
 #: The states a row of the Sources tab shows, in the order they sort.
-SOURCE_STATES = ("reading", "paused", "error", "not_connected")
+SOURCE_STATES = ("reading", "paused", "error", "not_connected", "unrouted")
 #: The columns :func:`list_sources` sorts on.
 SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "state", "created")
 
 
-def source_state(paused: bool, status: str) -> str:
-    """The state of an added source: paused first, then what its integration says. Pure.
+def source_state(paused: bool, status: str, routed: bool = True) -> str:
+    """The state of an added source: paused first, then what its integration says, then its routes. Pure.
 
-    The Sources tab draws and filters on this word, so a filter label always matches its rows.
+    The Sources tab draws and filters on this word, so a filter label always matches its rows. A source that
+    reads its integration but feeds no trigger path is ``unrouted``, never ``reading``: its findings reach no
+    case (B2 of UX round 1 on #4760).
     """
     if paused:
         return "paused"
@@ -308,7 +310,7 @@ def source_state(paused: bool, status: str) -> str:
         return "error"
     if status and status not in ("connected", "active"):
         return "not_connected"
-    return "reading"
+    return "reading" if routed else "unrouted"
 
 
 def provider_kinds() -> dict[str, list[str]]:
@@ -359,6 +361,7 @@ async def list_sources(
     *,
     q: str = "",
     providers: Iterable[str] = (),
+    integration_id: str = "",
     paused: bool | None = None,
     states: Iterable[str] = (),
     kinds: Iterable[str] = (),
@@ -373,9 +376,11 @@ async def list_sources(
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
     every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
     open findings seen in 30 days and its last sighting). *providers*, *states* and *kinds* keep the rows
-    carrying one of them; *sort* is ``key:asc|desc`` over :data:`SORT_KEYS`. The organization's added
-    sources are one bounded list (one row per integration of a signal provider), read whole, then filtered,
-    sorted and paged, so a sort on a computed column (paths, state, findings) orders every match, not one page.
+    carrying one of them; *integration_id* keeps the rows of that integration (with one provider, the one
+    source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
+    :data:`SORT_KEYS`. The organization's added sources are one bounded list (one row per integration of a
+    signal provider), read whole, then filtered, sorted and paged, so a sort on a computed column (paths,
+    state, findings) orders every match, not one page.
     """
     from app.models.ctem_webhook_source import CtemWebhookSource
     from app.models.integration import Integration
@@ -409,6 +414,8 @@ async def list_sources(
     wanted_providers = sorted({p.strip().lower() for p in providers if p and p.strip()})
     if wanted_providers:
         stmt = stmt.where(CtemAddedSource.provider.in_(wanted_providers))
+    if integration_id:
+        stmt = stmt.where(CtemAddedSource.integration_id == integration_id)
     if paused is not None:
         stmt = stmt.where(CtemAddedSource.paused.is_(paused))
     rows = (await db.execute(stmt)).all()
@@ -431,7 +438,7 @@ async def list_sources(
             keys = _route_keys(source.provider)
         wanted = {ALL_INTEGRATIONS, source.integration_id}
         paths = sorted({r[0] for r in routes if r[1] in keys and (r[2] or ALL_INTEGRATIONS) in wanted})
-        state = source_state(bool(source.paused), str(integration_status or ""))
+        state = source_state(bool(source.paused), str(integration_status or ""), bool(paths))
         produces = kinds_of.get(source.provider, [])
         if wanted_states and state not in wanted_states:
             continue

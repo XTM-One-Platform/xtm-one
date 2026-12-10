@@ -480,7 +480,8 @@ export function SignalPathSettings({
         </div>
         {isAdmin && (
           <Tip content={t_i18n("A source of your own: any tool posts signed JSON to its own URL, mapped to this path.")}>
-            <Button variant="secondary" size="sm" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
+            {/* Default size, as the sibling card-header actions "Add integrations" and "Add paths" (B5 of UX round 1 on #4760). */}
+            <Button variant="secondary" onClick={() => setHookDialog({ source: null })} data-testid="ctem-path-source-add-webhook">
               <Icon name="plus" size={16} aria-hidden />
               {t_i18n("Add a custom webhook source")}
             </Button>

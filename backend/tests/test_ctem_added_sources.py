@@ -44,7 +44,11 @@ def test_a_source_state_reads_paused_first_then_its_integration() -> None:
     assert added.source_state(False, "") == "reading"
     assert added.source_state(False, "connected") == "reading"
     assert added.source_state(False, "pending") == "not_connected"
-    assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected"}
+    # B2 of UX round 1 on #4760: a source feeding no path never reads Reading signals.
+    assert added.source_state(False, "connected", False) == "unrouted"
+    assert added.source_state(True, "connected", False) == "paused"
+    assert added.source_state(False, "error", False) == "error"
+    assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected", "unrouted"}
 
 
 def test_each_provider_produces_the_kinds_of_the_paths_it_feeds() -> None:
@@ -184,3 +188,9 @@ async def test_the_list_filters_on_every_provider_and_names_xtm_one_by_its_produ
         mine = await added.list_sources(session, org.id, providers=[own])
         assert [r["provider"] for r in mine["sources"]] == [own]
         assert (await added.list_sources(session, org.id, providers=[]))["total"] == 2
+        # B4 of UX round 1 on #4760: the source page reads its one source by key, never a first page.
+        one = await added.list_sources(session, org.id, providers=[provider], integration_id=str(first.id), limit=1)
+        assert one["total"] == 1
+        assert [r["integration_id"] for r in one["sources"]] == [str(first.id)]
+        other = await added.list_sources(session, org.id, providers=[provider], integration_id=str(uuid.uuid4()))
+        assert other["total"] == 0

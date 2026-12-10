@@ -15,16 +15,17 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Checkbox, Icon, type IconName } from "@filigran/design-system";
-import { BackButton } from "@/components/ui/back-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { useToast } from "@/components/ui/toast";
+import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import {
   useChangeCtemRoutes,
@@ -52,6 +53,7 @@ import {
   addedSourceName,
   addedSourceState,
   addSourceRoutes,
+  type AddedSourceState,
   findingKindLabel,
   providerDisplayName,
   removeFromPathChanges,
@@ -60,8 +62,14 @@ import {
 } from "./signals-sources-model";
 import { WebhookSourceDialog } from "./WebhookSourceDialog";
 
-/** The added sources one read holds (the API pages at 200). */
-const SOURCES_READ = 200;
+/** The tone of the source's state chip, as the path page draws its status: never green unless it reads signals. */
+const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
+  reading: "green",
+  paused: "neutral",
+  error: "red",
+  not_connected: "neutral",
+  unrouted: "yellow",
+};
 
 /** The kind word of a source XTM One provisions on its integration. @i18n-keys */
 const PLATFORM_KIND_LABEL = { listener: "Live listener", pir_playbook: "PIR playbook" } as const satisfies Record<CtemPlatformSource["kind"], string>;
@@ -158,9 +166,12 @@ export default function SignalSourcePage() {
   const { sourceKey: rawKey = "" } = useParams();
   const key = decodeURIComponent(rawKey);
   const ref = sourceRefOfKey(key);
-  const { data: added, isLoading } = useCtemAddedSources({ offset: 0, limit: SOURCES_READ }, isAdmin);
-  const sources = added?.sources ?? [];
-  const source = sources.find((s) => addedSourceKey(s) === key) ?? null;
+  // The one source, read by its key (B4 of UX round 1 on #4760): never looked up in a first page of sources.
+  const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, isAdmin && !!ref.provider);
+  const source = (added?.sources ?? []).find((s) => addedSourceKey(s) === key) ?? null;
+  // The sources sharing its paths, for a Remove that rewrites an all-integrations route (read only when one is asked).
+  const { data: pathPeers } = useCtemAddedSources({ providers: [ref.provider], offset: 0, limit: 200 }, isAdmin && !!source && source.paths.length > 0);
+  const sources = pathPeers?.sources ?? (source ? [source] : []);
   const { data: pathData } = useCtemSignalPaths();
   const paths = pathData?.paths ?? [];
   const pathById = new Map(paths.map((p) => [p.id, p]));
@@ -180,15 +191,22 @@ export default function SignalSourcePage() {
   if (!isAdmin) {
     return (
       <div className="space-y-4" data-testid="ctem-signal-source-page">
-        <BackButton to={configurationHref("sources")} label="Back to Sources" />
+        <EntityPageHeader backTo={configurationHref("sources")} backLabel="Back to Sources" title={t_i18n("Signal source")} />
         <p className="content-base text-default-secondary">{t_i18n("Only an administrator sees and changes the signal sources.")}</p>
       </div>
     );
   }
-  if (!isLoading && !source) {
+  if (isLoading) {
     return (
       <div className="space-y-4" data-testid="ctem-signal-source-page">
-        <BackButton to={configurationHref("sources")} label="Back to Sources" />
+        <EntityPageHeaderSkeleton backTo={configurationHref("sources")} backLabel="Back to Sources" descriptionLines={1} actions={2} />
+      </div>
+    );
+  }
+  if (!source) {
+    return (
+      <div className="space-y-4" data-testid="ctem-signal-source-page">
+        <EntityPageHeader backTo={configurationHref("sources")} backLabel="Back to Sources" title={t_i18n("Signal source")} />
         <p className="content-base text-default-secondary" data-testid="ctem-signal-source-missing">
           {t_i18n("This signal source is not added, or it was removed.")}
         </p>
@@ -196,9 +214,9 @@ export default function SignalSourcePage() {
     );
   }
 
-  const name = source ? addedSourceName(source) : "";
-  const state = source ? addedSourceState(source) : "reading";
-  const fedLabels = (source?.paths ?? []).map((p) => t_i18n(pathById.get(p)?.label ?? p));
+  const name = addedSourceName(source);
+  const state = addedSourceState(source);
+  const fedLabels = source.paths.map((p) => t_i18n(pathById.get(p)?.label ?? p));
 
   const setPaused = (pause: boolean) =>
     changeSources.mutate(
@@ -311,31 +329,30 @@ export default function SignalSourcePage() {
   return (
     <div className="space-y-4" data-testid="ctem-signal-source-page" data-source={key}>
       {ConfirmEl}
-      <BackButton to={configurationHref("sources")} label="Back to Sources" />
-      {source && (
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-3">
-            <ProviderLogo provider={source.provider} className="size-9 shrink-0" decorative />
-            <div className="min-w-0">
-              <h1 className="content-title-lg" data-testid="ctem-signal-source-title">{name}</h1>
-              <p className="content-base text-default-secondary">{providerDisplayName(source.provider)}</p>
-            </div>
-            <Badge variant="outline" className="shrink-0 whitespace-nowrap" data-testid="ctem-signal-source-state" data-state={state}>
-              {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
-            </Badge>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
+      {/* The shared entity header, as on the sibling path page (B1 of UX round 1 on #4760). */}
+      <EntityPageHeader
+        backTo={configurationHref("sources")}
+        backLabel="Back to Sources"
+        icon={<ProviderLogo provider={source.provider} className="size-6" decorative />}
+        title={name}
+        description={providerDisplayName(source.provider)}
+        badges={
+          <ToneBadge tone={SOURCE_STATE_TONE[state]} data-testid="ctem-signal-source-state" data-state={state}>
+            {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
+          </ToneBadge>
+        }
+        actions={
+          <>
             <Button variant="secondary" onClick={() => setPaused(!source.paused)} disabled={changeSources.isPending} data-testid="ctem-signal-source-pause">
               {source.paused ? t_i18n("Resume") : t_i18n("Pause")}
             </Button>
             <Button variant="secondary" onClick={() => void removeSource()} disabled={changeSources.isPending} data-testid="ctem-signal-source-remove">
               {t_i18n("Remove")}
             </Button>
-          </div>
-        </div>
-      )}
-      {source && (
-        <>
+          </>
+        }
+      />
+      <>
           <Card data-testid="ctem-signal-source-overview">
             <CardHeader>
               <CardTitle>{t_i18n("Overview")}</CardTitle>
@@ -346,7 +363,7 @@ export default function SignalSourcePage() {
                 <Fact label={t_i18n("Produces")}>
                   {(source.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ") || t_i18n("None")}
                 </Fact>
-                <Fact label={t_i18n("Added")}>
+                <Fact label={t_i18n("Added on")}>
                   <DateTimeCell value={source.created_at} />
                 </Fact>
                 <Fact label={t_i18n("Added by")}>
@@ -512,8 +529,7 @@ export default function SignalSourcePage() {
             label={enabling ? `${providerDisplayName(enabling.provider)} ${t_i18n(PLATFORM_KIND_LABEL[enabling.kind])}` : ""}
             onClose={() => setEnabling(null)}
           />
-        </>
-      )}
+      </>
     </div>
   );
 }
