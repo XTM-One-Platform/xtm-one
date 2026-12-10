@@ -3259,6 +3259,9 @@ def _fmt_injector_contract(c: dict) -> str:
         executor = payload.get("command_executor") or payload.get("payload_executor")
         if executor:
             lines.append(f"  Executor: {executor}")
+        cleanup = _fmt_cleanup_line(payload, "payload", runs_a_command="payload_cleanup_command" in payload)
+        if cleanup:
+            lines.append(cleanup)
     payload_based = _is_payload_based_contract(c)
     lines.append(_KIND_PAYLOAD if payload_based else _KIND_NATIVE)
     if c.get("injector_contract_platforms"):
@@ -3409,7 +3412,66 @@ def _fmt_contract_fields(content: Any) -> list[str]:
     return lines
 
 
-def _fmt_payload(p: dict, base_url: str = "") -> str:
+_CLEANUP_SHOWN_CHARS = 300
+
+
+def _fmt_cleanup_line(record: dict[str, Any], prefix: str, *, runs_a_command: bool) -> str | None:
+    """The ``Cleanup:`` line of a payload (prefix ``payload``) or action (``action``).
+
+    A cleanup command shows its executor and first 300 characters; an empty
+    or null one on a command reads ``none``. A field the API did not return
+    is unknown, never ``none`` (xtm-one #4651, after #3116): an agent decides
+    on this line whether a destructive command leaves its target clean.
+    """
+    key = f"{prefix}_cleanup_command"
+    command = str(record.get(key) or "").strip()
+    if command:
+        executor = record.get(f"{prefix}_cleanup_executor") or "?"
+        return f"  Cleanup: {executor}: {command[:_CLEANUP_SHOWN_CHARS]}"
+    if not runs_a_command:
+        return None
+    if key in record:
+        return "  Cleanup: none"
+    return "  Cleanup: unknown - not returned by this read; read the payload with get_openaev_payload."
+
+
+def _fmt_prerequisite_lines(prerequisites: Any) -> list[str]:
+    """One line per prerequisite: executor, get command, check command."""
+    if not isinstance(prerequisites, list) or not prerequisites:
+        return []
+    lines = ["  Prerequisites:"]
+    for pre in prerequisites:
+        if not isinstance(pre, dict):
+            continue
+        parts = [str(pre.get("executor") or "?")]
+        if pre.get("get_command"):
+            parts.append(f"get: {str(pre['get_command'])[:_CLEANUP_SHOWN_CHARS]}")
+        if pre.get("check_command"):
+            parts.append(f"check: {str(pre['check_command'])[:_CLEANUP_SHOWN_CHARS]}")
+        lines.append("    - " + "; ".join(parts))
+    return lines
+
+
+def _fmt_argument_lines(arguments: Any) -> list[str]:
+    """One line per argument: key, type and default value."""
+    if not isinstance(arguments, list) or not arguments:
+        return []
+    lines = ["  Arguments:"]
+    for arg in arguments:
+        if not isinstance(arg, dict):
+            continue
+        line = f"    - {arg.get('key', '?')} ({arg.get('type', '?')})"
+        if arg.get("default_value") not in (None, ""):
+            line += f", default: {arg['default_value']}"
+        lines.append(line)
+    return lines
+
+
+def _fmt_payload(p: dict[str, Any], base_url: str = "", *, detailed: bool = False) -> str:
+    """Format a payload; *detailed* (the ``get`` read) adds prerequisites and arguments.
+
+    The ``Cleanup:`` line is on every command payload, in the list form too.
+    """
     payload_id = p.get("payload_id", "N/A")
     lines = [f"[Payload] {p.get('payload_name', '?')}"]
     lines.append(f"  ID: {payload_id}")
@@ -3426,6 +3488,13 @@ def _fmt_payload(p: dict, base_url: str = "") -> str:
     if p.get("command_content"):
         cmd = p["command_content"][:300]
         lines.append(f"  Command: {cmd}")
+    runs_a_command = p.get("payload_type") == "Command" or "command_content" in p
+    cleanup = _fmt_cleanup_line(p, "payload", runs_a_command=runs_a_command)
+    if cleanup:
+        lines.append(cleanup)
+    if detailed:
+        lines.extend(_fmt_prerequisite_lines(p.get("payload_prerequisites")))
+        lines.extend(_fmt_argument_lines(p.get("payload_arguments")))
     if p.get("payload_status"):
         lines.append(f"  Status: {p['payload_status']}")
     return "\n".join(lines)
@@ -3761,6 +3830,17 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
             lines.append(link)
     payload_based = _is_payload_based_contract(a)
     lines.append(_KIND_PAYLOAD if payload_based else _KIND_NATIVE)
+    if detailed:
+        runs_a_command = "command_content" in a or (
+            isinstance(payload, dict) and payload.get("payload_type") == "Command"
+        )
+        cleanup = _fmt_cleanup_line(a, "action", runs_a_command=runs_a_command)
+        if cleanup is None and isinstance(payload, dict):
+            cleanup = _fmt_cleanup_line(payload, "payload", runs_a_command=False)
+        if cleanup:
+            lines.append(cleanup)
+        lines.extend(_fmt_prerequisite_lines(a.get("action_prerequisites")))
+        lines.extend(_fmt_argument_lines(a.get("action_arguments")))
     if a.get("action_injector_type"):
         lines.append(f"  Injector: {a['action_injector_type']}")
     platforms = a.get("action_platforms") or []
