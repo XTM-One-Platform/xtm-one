@@ -24015,5 +24015,21 @@
   "Vulnerabilities and observables on the assets of your inventory.": "Vulnerabilidades y observables sobre los activos de su inventario.",
   "Findings to validate, as simulation targets on the affected assets.": "Hallazgos que validar, como objetivos de simulación en los activos afectados.",
   "A source or a trigger path is in error": "Una fuente o una ruta de activación está en error",
-  "A webhook waits for its secret": "Un webhook espera su secreto"
+  "A webhook waits for its secret": "Un webhook espera su secreto",
+  "API key not shared": "Clave de API no compartida",
+  "Everyone this integration is shared with now enters their own API key. Yours stays yours.": "Cada persona con la que se comparte esta integración introduce ahora su propia clave de API. La suya sigue siendo suya.",
+  "Once shared, everyone it is shared with acts using your API key. To share it without your key, turn on the switch below: your key stays yours, and everyone it is shared with enters their own.": "Una vez compartida, cada persona con la que se comparte actúa con su clave de API. Para compartirla sin su clave, active el interruptor de abajo: su clave sigue siendo suya y cada persona introduce la suya.",
+  "Once shared, everyone it is shared with acts using its owner's API key. Only the owner or an admin can choose not to share that key; everyone it is shared with then enters their own.": "Una vez compartida, cada persona con la que se comparte actúa con la clave de API de su propietario. Solo el propietario o un administrador puede elegir no compartir esa clave; cada persona introduce entonces la suya.",
+  "Don't share my API key": "No compartir mi clave de API",
+  "Don't share the owner's API key": "No compartir la clave de API del propietario",
+  "{count, plural, one {Saving shares the API key and removes the key # person entered.} other {Saving shares the API key and removes the keys # people entered.}}": "{count, plural, one {Al guardar se comparte la clave de API y se elimina la clave que introdujo # persona.} other {Al guardar se comparte la clave de API y se eliminan las claves que introdujeron # personas.}}",
+  "Shared without its owner's API key: everyone it is shared with enters their own key, and the owner's stays theirs.": "Compartida sin la clave de API de su propietario: cada persona con la que se comparte introduce su propia clave, y la del propietario sigue siendo suya.",
+  "Remove your API key?": "¿Eliminar su clave de API?",
+  "Your key is removed. Your chats and assignments will no longer use this integration until you enter a key again.": "Su clave se elimina. Sus chats y asignaciones dejarán de usar esta integración hasta que vuelva a introducir una clave.",
+  "Your API key is removed": "Su clave de API se ha eliminado",
+  "Your API key is saved": "Su clave de API se ha guardado",
+  "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.": "Esta integración se comparte sin la clave de API de su propietario: introduzca la suya. Sus chats y asignaciones actúan con la suya, nunca con la de otra persona.",
+  "Your API key": "Su clave de API",
+  "Paste your API key": "Pegue su clave de API",
+  "Remove my API key": "Eliminar mi clave de API"
 }
