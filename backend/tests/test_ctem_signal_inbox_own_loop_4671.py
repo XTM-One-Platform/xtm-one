@@ -50,8 +50,11 @@ def test_a_pass_that_recorded_is_followed_at_once_and_an_idle_one_waits() -> Non
     assert passes.signal_inbox_loop_sleep({"recorded": 108}) == passes.DRAIN_LOOP_BUSY_SECONDS
     assert passes.signal_inbox_loop_sleep({"recorded_noop": 3}) == passes.DRAIN_LOOP_BUSY_SECONDS
     assert passes.signal_inbox_loop_sleep({"coalesced": 2, "dead_lettered": 1}) == passes.DRAIN_LOOP_BUSY_SECONDS
+    # A pass cut by its budget under a backlog settled some and deferred the rest: the backlog, at once
+    # (ctem.one, build 794c71c: the idle 10 s after every such pass drained one pass every ~26 s).
+    assert passes.signal_inbox_loop_sleep({"recorded": 108, "deferred": 48}) == passes.DRAIN_LOOP_BUSY_SECONDS
     # Only retries left, the gate reads still building, or an empty inbox: the idle wait.
-    assert passes.signal_inbox_loop_sleep({"recorded": 108, "deferred": 48}) == passes.DRAIN_LOOP_IDLE_SECONDS
+    assert passes.signal_inbox_loop_sleep({"deferred": 48}) == passes.DRAIN_LOOP_IDLE_SECONDS
     assert passes.signal_inbox_loop_sleep({"retried": 5}) == passes.DRAIN_LOOP_IDLE_SECONDS
     assert passes.signal_inbox_loop_sleep({}) == passes.DRAIN_LOOP_IDLE_SECONDS
     assert passes.DRAIN_LOOP_BUSY_SECONDS < passes.LOOP_SECONDS
@@ -125,6 +128,43 @@ async def test_a_drain_that_raises_never_stops_the_loop(monkeypatch: pytest.Monk
         await passes.run_signal_inbox_loop()
     assert len(calls) == 2
     assert slept == [passes.DRAIN_LOOP_IDLE_SECONDS] * 2
+
+
+async def test_two_waiters_on_one_gate_reads_build_never_read_a_cleared_handle(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ctem.one (build 794c71c, worker boot): the lookup retry failed with ``'NoneType' object has no attribute
+    'done'`` in ``_gate_reads_ready``: a second caller saw the build done and cleared the module's handle while
+    the first was still awaiting it. Each caller now holds the build it waits on."""
+    import uuid
+
+    from app.services import ctem_scope_gate_store as gate_store
+
+    organization_id = uuid.uuid4()
+    gate = asyncio.Event()
+
+    async def primary() -> Any:
+        return organization_id
+
+    async def prepare(org: Any) -> None:
+        await gate.wait()
+        import time as _time
+
+        ctem_signal_inbox._SHARED_GATE_READS[("profile", org)] = (_time.monotonic(), object())
+
+    monkeypatch.setattr(ctem_signal_inbox, "_primary_organization_id", primary)
+    monkeypatch.setattr(ctem_signal_inbox, "_prepare", prepare)
+    monkeypatch.setattr(ctem_signal_inbox, "_prepare_task", None)
+    monkeypatch.setattr(ctem_signal_inbox, "_SHARED_GATE_READS", {})
+    assert gate_store.READ_CACHE_SECONDS > ctem_signal_inbox.PREPARE_MARGIN_SECONDS
+
+    import time
+
+    deadline = time.monotonic() + 5.0
+    first = asyncio.ensure_future(ctem_signal_inbox._gate_reads_ready(deadline))
+    second = asyncio.ensure_future(ctem_signal_inbox._gate_reads_ready(deadline))
+    await asyncio.sleep(0)
+    gate.set()
+    assert await asyncio.gather(first, second) == [True, True]
+    assert ctem_signal_inbox._prepare_task is None
 
 
 def test_the_worker_starts_the_own_drain_loop() -> None:
