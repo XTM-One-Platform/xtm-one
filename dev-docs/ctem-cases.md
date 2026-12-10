@@ -647,6 +647,15 @@ A case whose gate waits for a person (the sweep's rule) is never
 closed: the close is proposed in its history and counted
 `would_propose_close` / `close_proposed`. `case_ids` with one id is the
 per-case form.
+Every proposed close, the re-scope's, the vulnerability-policy backfill's
+(`ctem_scope_gate_backfill.apply`, #4444) and the OpenAEV finding-class
+repair's (#4557) included, goes through `ctem_case_asset_retire.propose_close`
+(#4644): the history note once and the recommended "Close: ..." option on the
+open decision with its `proposed_close` payload (#4194), so the person closes
+the case in one answer (`apply_proposed_close`, resolution `not_relevant`, or
+`fixed` when the re-scope saw the exposure gone). Both writes are idempotent.
+The backfill and the finding-class repair bump their repair version with it,
+so the next boot offers the option on the cases a pass before it only noted.
 A case closes only when every open member no longer holds, resolved with
 `resolution_kind` `not_relevant` and the evidence of each member (threshold,
 profile version, sighting), through the rollback close path: gates and
