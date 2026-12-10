@@ -24015,5 +24015,21 @@
   "Vulnerabilities and observables on the assets of your inventory.": "Vulnerabilities and observables on the assets of your inventory.",
   "Findings to validate, as simulation targets on the affected assets.": "Findings to validate, as simulation targets on the affected assets.",
   "A source or a trigger path is in error": "A source or a trigger path is in error",
-  "A webhook waits for its secret": "A webhook waits for its secret"
+  "A webhook waits for its secret": "A webhook waits for its secret",
+  "API key not shared": "API key not shared",
+  "Everyone this integration is shared with now enters their own API key. Yours stays yours.": "Everyone this integration is shared with now enters their own API key. Yours stays yours.",
+  "Once shared, everyone it is shared with acts using your API key. To share it without your key, turn on the switch below: your key stays yours, and everyone it is shared with enters their own.": "Once shared, everyone it is shared with acts using your API key. To share it without your key, turn on the switch below: your key stays yours, and everyone it is shared with enters their own.",
+  "Once shared, everyone it is shared with acts using its owner's API key. Only the owner or an admin can choose not to share that key; everyone it is shared with then enters their own.": "Once shared, everyone it is shared with acts using its owner's API key. Only the owner or an admin can choose not to share that key; everyone it is shared with then enters their own.",
+  "Don't share my API key": "Don't share my API key",
+  "Don't share the owner's API key": "Don't share the owner's API key",
+  "{count, plural, one {Saving shares the API key and removes the key # person entered.} other {Saving shares the API key and removes the keys # people entered.}}": "{count, plural, one {Saving shares the API key and removes the key # person entered.} other {Saving shares the API key and removes the keys # people entered.}}",
+  "Shared without its owner's API key: everyone it is shared with enters their own key, and the owner's stays theirs.": "Shared without its owner's API key: everyone it is shared with enters their own key, and the owner's stays theirs.",
+  "Remove your API key?": "Remove your API key?",
+  "Your key is removed. Your chats and assignments will no longer use this integration until you enter a key again.": "Your key is removed. Your chats and assignments will no longer use this integration until you enter a key again.",
+  "Your API key is removed": "Your API key is removed",
+  "Your API key is saved": "Your API key is saved",
+  "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.": "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.",
+  "Your API key": "Your API key",
+  "Paste your API key": "Paste your API key",
+  "Remove my API key": "Remove my API key"
 }

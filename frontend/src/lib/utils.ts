@@ -596,9 +596,12 @@ type TemplateCandidate = Pick<
 >;
 
 export {
+  apiKeyShareChoice,
   canAuthorizeIntegration,
   credentialShareChoice,
+  isApiKeyWithheld,
   isConnectedAccountWithheld,
+  isSharedApiKeyIntegration,
   isPerUserIntegration,
   isSharedOauthIntegration,
   lendsConnectedAccount,
