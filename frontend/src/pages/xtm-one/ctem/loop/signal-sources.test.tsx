@@ -286,7 +286,8 @@ describe("the path page (#4686 slice 3a)", () => {
   it("lists only the integrations routed to the path", async () => {
     mockAdminReads();
     renderPage("code_flaw");
-    expect((await screen.findByTestId("ctem-signal-path-title")).textContent).toBe("Code or dependency flaw before production");
+    // The shared entity header (B1 of UX round 1 on #4753).
+    expect(await screen.findByRole("heading", { level: 1, name: "Code or dependency flaw before production" })).toBeInTheDocument();
     const rows = await screen.findAllByTestId("ctem-signal-path-source");
     expect(rows).toHaveLength(2);
     expect(rows.some((r) => r.textContent?.includes("Aikido labs"))).toBe(true);

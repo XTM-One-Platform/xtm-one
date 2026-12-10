@@ -10,13 +10,13 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Checkbox, Chip, Icon, type IconName } from "@filigran/design-system";
-import { BackButton } from "@/components/ui/back-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { EntityPageHeader, EntityPageHeaderSkeleton } from "@/components/ui/entity-page-header";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { useToast } from "@/components/ui/toast";
@@ -46,10 +46,11 @@ import {
   addedSourceName,
   addedSourceState,
   addSourceRoutes,
+  feedsOfPath,
   pickableForPath,
   providerDisplayName,
   removeFromPathChanges,
-  sourcesOfPath,
+  type PathFeed,
 } from "./signals-sources-model";
 
 /** The added sources one read holds (the API pages at 200). */
@@ -61,11 +62,14 @@ function AddIntegrationsDialog({
   open,
   onOpenChange,
   sources,
+  fed,
 }: {
   path: CtemSignalPath;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sources: readonly CtemAddedSource[];
+  /** The keys of what already feeds the path: never offered again. */
+  fed: ReadonlySet<string>;
 }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
@@ -74,7 +78,7 @@ function AddIntegrationsDialog({
   const [picked, setPicked] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const providers = useMemo(() => catalog.data?.providers ?? [], [catalog.data]);
-  const pickable = pickableForPath(sources, providers, path.id);
+  const pickable = pickableForPath(sources, providers, path.id, fed);
   const close = (next: boolean) => {
     if (!next) setPicked([]);
     onOpenChange(next);
@@ -178,18 +182,29 @@ export default function SignalPathPage() {
   const [ConfirmEl, confirm] = useConfirm();
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState(false);
-  const routed = sourcesOfPath(sources, pathId);
+  // What really feeds the path, from the data its status reads, merged with the added sources routed to it (B2 of UX
+  // round 1 on #4753): the list, its count and the status never disagree.
+  const routed = useMemo(() => (path ? feedsOfPath(path, sources) : []), [path, sources]);
+  const fed = useMemo(() => new Set(routed.map((r) => addedSourceKey(r))), [routed]);
 
-  if (!isLoading && !path) {
+  if (isLoading) {
     return (
       <div className="space-y-4" data-testid="ctem-signal-path-page">
-        <BackButton to={configurationHref("paths")} label="Back to Paths" />
+        <EntityPageHeaderSkeleton backTo={configurationHref("paths")} backLabel="Back to Paths" descriptionLines={1} actions={isAdmin ? 2 : 1} />
+      </div>
+    );
+  }
+
+  if (!path) {
+    return (
+      <div className="space-y-4" data-testid="ctem-signal-path-page">
+        <EntityPageHeader backTo={configurationHref("paths")} backLabel="Back to Paths" title={t_i18n("Trigger path")} />
         <p className="content-base text-default-secondary" data-testid="ctem-signal-path-missing">{t_i18n("This trigger path does not exist.")}</p>
       </div>
     );
   }
 
-  const remove = async (source: CtemAddedSource) => {
+  const remove = async (source: PathFeed) => {
     const name = addedSourceName(source);
     const ok = await confirm({
       title: t_i18n("Remove {name} from this path?", { name }),
@@ -204,18 +219,27 @@ export default function SignalPathPage() {
     });
   };
 
-  const columns: DataTableColumn<CtemAddedSource>[] = [
+  const columns: DataTableColumn<PathFeed>[] = [
     {
       key: "name",
       header: "Source",
+      fill: true,
       sortValue: (r) => addedSourceName(r).toLowerCase(),
       csv: (r) => addedSourceName(r),
       cell: (r) => (
-        <span className="flex min-w-[10rem] max-w-[24rem] items-center gap-2">
+        <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
             <TruncatedText text={addedSourceName(r)} className="block" />
-            {r.integration_id && <TruncatedText text={providerDisplayName(r.provider)} className="block content-compact text-default-secondary" />}
+            {r.integration_id ? (
+              <TruncatedText text={providerDisplayName(r.provider)} className="block content-compact text-default-secondary" />
+            ) : (
+              r.builtIn && (
+                <span className="block content-compact text-default-secondary" data-testid="ctem-signal-path-source-built-in">
+                  {t_i18n("Built in")}
+                </span>
+              )
+            )}
           </span>
         </span>
       ),
@@ -251,20 +275,16 @@ export default function SignalPathPage() {
   return (
     <div className="space-y-4" data-testid="ctem-signal-path-page" data-path={pathId}>
       {ConfirmEl}
-      <BackButton to={configurationHref("paths")} label="Back to Paths" />
-      {path && (
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-elevation-hover text-accent" aria-hidden>
-              <Icon name={(PATH_ICON[path.id] ?? "activity") as IconName} size={20} />
-            </span>
-            <div className="min-w-0">
-              <h1 className="content-title-lg" data-testid="ctem-signal-path-title">{t_i18n(path.label)}</h1>
-              {path.description && <p className="content-base text-default-secondary">{t_i18n(path.description)}</p>}
-            </div>
-            <Chip label={pathStatusLabel(path, t_i18n)} severity={PATH_STATUS_TONE[pathStatus(path)]} data-testid="ctem-signal-path-page-status" />
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
+      {/* The shared entity header, as on the integration detail page (B1 of UX round 1 on #4753). */}
+      <EntityPageHeader
+        backTo={configurationHref("paths")}
+        backLabel="Back to Paths"
+        icon={<Icon name={(PATH_ICON[path.id] ?? "activity") as IconName} size={24} className="text-accent" aria-hidden />}
+        title={t_i18n(path.label)}
+        description={path.description ? t_i18n(path.description) : null}
+        badges={<Chip label={pathStatusLabel(path, t_i18n)} severity={PATH_STATUS_TONE[pathStatus(path)]} data-testid="ctem-signal-path-page-status" />}
+        actions={
+          <>
             {(path.total ?? 0) > 0 && (
               <Button variant="secondary" onClick={() => navigate(signalsHref({ path: path.id }))} data-testid="ctem-signal-path-open-signals">
                 {t_i18n("Open signals")} <span className="tabular-nums">{count(path.total ?? 0)}</span>
@@ -275,11 +295,11 @@ export default function SignalPathPage() {
                 {t_i18n("Path settings")}
               </Button>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        }
+      />
       {!isAdmin && <p className="content-base text-default-secondary">{t_i18n("Only an administrator sees and changes the signal sources.")}</p>}
-      {isAdmin && path && (
+      {isAdmin && (
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3">
             <CardTitle>{t_i18n("Integrations routed to this path")}</CardTitle>
@@ -307,11 +327,14 @@ export default function SignalPathPage() {
                 },
               ]}
               storageKey="ctem-signal-path-sources"
-              rowActions={(r) => (
+              rowActions={(r) =>
+                // The built-in pass is XTM One's own: it is not an integration and is never removed from here.
+                r.builtIn ? null : (
                 <Button variant="ghost" size="sm" onClick={() => void remove(r)} data-testid="ctem-signal-path-remove">
                   {t_i18n("Remove")}
                 </Button>
-              )}
+                )
+              }
               isLoading={sourcesLoading}
               isError={isError}
               onRetry={() => void refetch()}
@@ -321,7 +344,7 @@ export default function SignalPathPage() {
           </CardContent>
         </Card>
       )}
-      {isAdmin && path && <AddIntegrationsDialog path={path} open={adding} onOpenChange={setAdding} sources={sources} />}
+      {isAdmin && <AddIntegrationsDialog path={path} open={adding} onOpenChange={setAdding} sources={sources} fed={fed} />}
       {isAdmin && (
         <SignalPathSourcesSheet
           path={settings ? path : null}

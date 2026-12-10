@@ -12,13 +12,13 @@ import { Chip, Icon, type IconName } from "@filigran/design-system";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Tip } from "@/components/ui/tooltip";
-import { useCtemAddedSources, useCtemSignalPaths, type CtemAddedSource, type CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import { useCtemAddedSources, useCtemSignalPaths, type CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { formatShortDateTimeIntl } from "@/lib/relative-time";
 import { LENS_ICON, OPEN_PATH_PARAM, PATH_ICON, PATH_STATUS_LABEL, PATH_STATUS_ORDER, PATH_STATUS_TONE, pathStatus, pathStatusLabel } from "./signal-sources";
-import { addedSourceName, sourcesOfPath } from "./signals-sources-model";
+import { addedSourceName, feedsOfPath, integrationFeeds, type PathFeed } from "./signals-sources-model";
 import { signalPathHref } from "./signals-configuration";
 
 const LENSES = ["inside", "outside", "world"] as const;
@@ -34,7 +34,7 @@ const LENS_HELP = {
 /** The added sources one read holds: the API pages at 200 and the organization's list is bounded by its integrations. */
 const SOURCES_READ = 200;
 
-function IntegrationsCell({ routed }: { routed: readonly CtemAddedSource[] }) {
+function IntegrationsCell({ routed }: { routed: readonly PathFeed[] }) {
   const { t_i18n } = useFormatter();
   if (routed.length === 0) {
     return (
@@ -74,11 +74,15 @@ export function SignalPathsTab() {
     if (legacyPath) navigate(signalPathHref(legacyPath), { replace: true });
   }, [legacyPath, navigate]);
 
+  // The integrations feeding a path, from the data its status reads (B2 of UX round 1 on #4753); the built-in pass is not one.
+  const integrationsOf = (path: CtemSignalPath) => integrationFeeds(feedsOfPath(path, sources));
   const lastSignal = (path: CtemSignalPath) => (path.last_signal_at ? formatShortDateTimeIntl(intl, path.last_signal_at) : t_i18n("None"));
   const columns: DataTableColumn<CtemSignalPath>[] = [
     {
       key: "path",
       header: "Trigger path",
+      // The primary name column takes the free width: the table spans its box (Sam, 10 Dec 2026, #4686 "Column widths").
+      fill: true,
       sortValue: (path) => t_i18n(path.label),
       csv: (path) => t_i18n(path.label),
       cell: (path) => (
@@ -98,11 +102,11 @@ export function SignalPathsTab() {
           {
             key: "integrations",
             header: "Integrations",
-            sortValue: (path: CtemSignalPath) => sourcesOfPath(sources, path.id).length,
-            csv: (path: CtemSignalPath) => sourcesOfPath(sources, path.id).map((s) => addedSourceName(s)).join(", "),
+            sortValue: (path: CtemSignalPath) => integrationsOf(path).length,
+            csv: (path: CtemSignalPath) => integrationsOf(path).map((s) => addedSourceName(s)).join(", "),
             firstSort: "desc" as const,
             interactive: true,
-            cell: (path: CtemSignalPath) => <IntegrationsCell routed={sourcesOfPath(sources, path.id)} />,
+            cell: (path: CtemSignalPath) => <IntegrationsCell routed={integrationsOf(path)} />,
           },
         ]
       : []),

@@ -2,8 +2,8 @@
 // remove one integration from a path without stopping the others.
 
 import { describe, expect, it } from "vitest";
-import type { CtemCatalogProvider, CtemRouteRef } from "@/hooks/api/useCtemSignalsApi";
-import { pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
+import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import { feedsOfPath, integrationFeeds, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
 
 const catalog: CtemCatalogProvider[] = [
   {
@@ -61,6 +61,59 @@ describe("the path page lists", () => {
       ["Staging", false],
     ]);
     expect(pickableForPath(rows, [], "code_flaw")).toEqual([]);
+  });
+
+  it("never offers a source that already feeds the path through the path's own data", () => {
+    const rows = [src("aikido", "i1", "Prod"), src("aikido", "i2", "Staging")];
+    expect(pickableForPath(rows, catalog, "code_flaw", new Set(["aikido:i1"])).map((p) => p.source.name)).toEqual(["Staging"]);
+  });
+});
+
+// B2 of UX round 1 on #4753: the count, the list and the status of a path read one model.
+describe("what feeds a path", () => {
+  const added = (provider: string, integration_id: string, name: string, paths: string[]): CtemAddedSource => ({
+    provider,
+    integration_id,
+    name,
+    status: integration_id ? "connected" : "",
+    paused: false,
+    state: "reading",
+    kinds: [],
+    findings_30d: 3,
+    last_seen_at: null,
+    origin: "migration",
+    created_by: null,
+    created_at: null,
+    paths,
+  });
+  const path = (id: string, sources: CtemSignalPath["sources"]): Pick<CtemSignalPath, "id" | "sources"> => ({ id, sources });
+  const integration = (id: string, name: string, used = true) => ({ id, name, status: "connected", webhook_secret_set: false, last_delivery_at: null, used });
+
+  it("lists an integration a module source feeds the path through, with no added source", () => {
+    const feeds = feedsOfPath(
+      path("blind_spot", [{ provider: "opencrq", kind: "sync", event: "e", bound: true, count_30d: 4, integrations: [integration("q1", "Lab sample OpenCRQ"), integration("q2", "Unused", false)] }]),
+      [],
+    );
+    expect(feeds.map((f) => [f.name, f.builtIn, f.findings_30d])).toEqual([["Lab sample OpenCRQ", false, 4]]);
+    expect(integrationFeeds(feeds)).toHaveLength(1);
+  });
+
+  it("skips a source not bound or excluded, and keeps the added source's own row", () => {
+    const feeds = feedsOfPath(
+      path("code_flaw", [
+        { provider: "aikido", kind: "listener", event: "e", bound: true, integrations: [integration("i1", "Prod from path")] },
+        { provider: "tenable", kind: "sync", event: "e", bound: false, integrations: [integration("t1", "Scan")] },
+        { provider: "snyk", kind: "sync", event: "e", bound: true, excluded: true, integrations: [integration("s1", "Snyk")] },
+      ]),
+      [added("aikido", "i1", "Prod", ["code_flaw"])],
+    );
+    expect(feeds.map((f) => [f.name, f.findings_30d])).toEqual([["Prod", 3]]);
+  });
+
+  it("reads XTM One's own pass as built in, never as an integration", () => {
+    const feeds = feedsOfPath(path("stale_asset", [{ provider: "xtm_one", kind: "pass", event: "e", bound: true }]), [added("xtm_one", "", "xtm_one", ["stale_asset"])]);
+    expect(feeds.map((f) => [f.provider, f.builtIn])).toEqual([["xtm_one", true]]);
+    expect(integrationFeeds(feeds)).toEqual([]);
   });
 });
 
