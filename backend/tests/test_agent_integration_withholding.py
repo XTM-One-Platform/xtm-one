@@ -6,9 +6,8 @@ chatting with it, or running it, acts on the owner's account, but nothing is
 granted outside the agent - the integration is not the member's, they cannot
 list it or bind it elsewhere. The owner withholds one explicitly. These tests
 pin the seams: what an agent lends (``lent_integration_ids``), the write rule
-(``checked_integration_withholding``), the run-time guard
-(``shadow_invisible_bindings`` with ``lent_ids``) and the runs' drop
-(``drop_withheld_bindings``).
+(``checked_integration_withholding``) and the runs' drop
+(``drop_withheld_bindings``): a withheld binding is dropped, never replaced.
 """
 
 from __future__ import annotations
@@ -318,6 +317,28 @@ async def test_a_run_drops_a_withheld_integration_for_someone_else(visible):
     ]
 
 
+class _RowsDB:
+    """Answers the row read of ``drop_withheld_bindings`` with the rows given."""
+
+    def __init__(self, *rows):
+        self._rows = list(rows)
+
+    async def execute(self, *_args, **_kwargs):
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: self._rows))
+
+
+def _row(integration_id: str, owner, **fields) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.UUID(integration_id),
+        provider="jira",
+        name="Owner Jira",
+        user_id=owner,
+        auth_type=fields.get("auth_type", "api_key"),
+        oauth_share_acknowledged=fields.get("acknowledged", False),
+        credential_mode=fields.get("credential_mode"),
+    )
+
+
 @pytest.mark.asyncio
 async def test_a_run_keeps_a_withheld_integration_its_person_can_see(visible):
     owner = uuid.uuid4()
@@ -326,8 +347,36 @@ async def test_a_run_keeps_a_withheld_integration_its_person_can_see(visible):
     agent = _agent(owner, {"jira": [held]}, [held])
     effective = {"jira": held}
 
-    assert await drop_withheld_bindings(None, agent, effective, acting_user_id=uuid.uuid4()) == []
+    db = _RowsDB(_row(held, owner))
+    assert await drop_withheld_bindings(db, agent, effective, acting_user_id=uuid.uuid4()) == []
     assert effective == {"jira": held}
+
+
+@pytest.mark.asyncio
+async def test_a_run_drops_a_withheld_integration_whose_unshared_token_its_person_sees(visible):
+    """Seen but not usable (the owner's OAuth account, never shared): dropped and
+    named, never replaced by anything of the person's."""
+    owner = uuid.uuid4()
+    held = str(uuid.uuid4())
+    visible.add(held)
+    agent = _agent(owner, {"jira": [held]}, [held])
+    effective = {"jira": held}
+    withheld: list[dict] = []
+
+    db = _RowsDB(_row(held, owner, auth_type="oauth"))
+    dropped = await drop_withheld_bindings(db, agent, effective, acting_user_id=uuid.uuid4(), withheld=withheld)
+
+    assert dropped == ["jira"]
+    assert effective == {}
+    assert withheld == [
+        {
+            "binding_key": "jira",
+            "provider": "jira",
+            "integration_id": held,
+            "reason": "oauth_credentials_not_shared",
+            "integration_name": "Owner Jira",
+        }
+    ]
 
 
 @pytest.mark.parametrize("acting", ["owner", "nobody"], ids=["owner", "no_person"])
