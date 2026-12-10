@@ -39,7 +39,11 @@ HEARTBEAT_KEY = "xtm:background-work:worker"
 #: How often a worker renews it.
 HEARTBEAT_EVERY_SECONDS = 10.0
 #: How long it lives: a worker silent this long has left the work to the web processes.
-HEARTBEAT_TTL_SECONDS = 30
+#: #4671: minutes, not 30 s. A worker whose loop a CPU-bound pass holds for 30 s is busy, not gone:
+#: with 30 s the web pods took the passes over and the same pass stopped their loop (ctem.one,
+#: 10 Dec 2026: 24 stall dumps and 23 readiness 503 on one web pod in 3.5 minutes). A worker that
+#: stops clears the key at once (:func:`stop_holding_it`); only a worker that dies silently waits this long.
+HEARTBEAT_TTL_SECONDS = 180
 #: Seconds between two runs of the due organization syncs in the worker (the scheduler tick's cadence).
 SYNC_LOOP_SECONDS = 60.0
 
