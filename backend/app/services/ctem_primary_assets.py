@@ -437,6 +437,13 @@ _ARCHITECTURE = re.compile(
     r"\s+for\s+(?:x64|x86|32-bit|64-bit|arm64|itanium)(?:[- ]based)?\s+systems\b"
     r"|\s+[(\[]?(?:x64|x86|arm64)[)\]]?(?=\s|$)"
 )
+#: #4549: the bracketed installation type OpenCTI names a Windows release by (``(server core installation)``).
+_INSTALLATION_TYPE = re.compile(r"\s*[(\[][a-z -]*\binstallation[)\]]")
+#: #4549: the edition phrase that closes a Windows Server name (``, 23h2 edition``); the comma is required,
+#: so a product named by its edition year (``office 2016 edition``) keeps it.
+_EDITION_PHRASE = re.compile(r",\s*v?\d[0-9a-z.]*\s+edition\b")
+#: #4549: a release id written after the word ``version`` (``version 1607``, ``version 22h2``).
+_RELEASE_ID = re.compile(r"\d+(?:h\d+)?")
 
 
 def _commit_id(token: str) -> bool:
@@ -509,6 +516,11 @@ def software_family(ref: str) -> str:
     ``Microsoft SQL Server 2022 for x64-based systems (CU28) 16.0.0`` is ``microsoft sql server 2022``.
 
     #4514: a placeholder reference (``n/a n/a (n/a)``, :func:`is_placeholder_software`) names no family: ``""``.
+
+    #4549: a Windows release id after the word ``version`` (``version 1607``, ``version 22h2``), the word
+    itself, a bracketed installation type (``(server core installation)``) and an edition phrase
+    (``, 23h2 edition``) are dropped: ``Windows 10 Version 1607`` and ``Windows 10 Version 22H2`` are
+    ``windows 10``. A bare release integer not after ``version`` stays (``windows server 2019``).
     """
     text = str(ref or "").strip()
     if is_placeholder_software(text):
@@ -519,9 +531,21 @@ def software_family(ref: str) -> str:
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
     name = _name_part(text).strip().lower()
     head, _, rest = name.partition(" ")
-    tokens = (head + " " + _ARCHITECTURE.sub("", " " + rest).strip()).split() if rest else [head]
-    while len(tokens) > 1 and _family_drops(tokens[-1]):
-        tokens.pop()
+    if rest:
+        rest = _EDITION_PHRASE.sub("", _INSTALLATION_TYPE.sub("", " " + rest))
+        rest = _ARCHITECTURE.sub("", rest).strip().rstrip(",;")
+    tokens = (head + " " + rest).split() if rest else [head]
+    while len(tokens) > 1:
+        if _family_drops(tokens[-1]):
+            tokens.pop()
+        elif len(tokens) > 2 and tokens[-2] == "version" and _RELEASE_ID.fullmatch(tokens[-1].rstrip(",")):
+            # #4549: ``version 1607`` is a release id, never the bare release integer #3162 keeps.
+            del tokens[-2:]
+        elif tokens[-1] == "version":
+            # #4549: the word left once its release id is dropped (``windows 10 version``).
+            tokens.pop()
+        else:
+            break
     return " ".join(tokens)
 
 

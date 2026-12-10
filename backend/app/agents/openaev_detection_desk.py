@@ -134,6 +134,10 @@ EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
 #: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
 EXECUTION_FAILURE_FIXED = "fixed"
 EXECUTION_FAILURE_ACCEPT = "accept"
+#: The third option (#4591): the repair goes to the owner of the implant or EDR integration and the
+#: card keeps waiting (``keeps_waiting``), the re-run gate parked, until the answer is fixed. It is the
+#: recommendation at filing: the fault was just seen, so it is never fixed yet.
+EXECUTION_FAILURE_ROUTE = "route"
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -475,9 +479,15 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
             f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
             "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
-            f"{EXECUTION_FAILURE_FIXED} (the injector is fixed: the case re-runs as planned) and "
-            f"{EXECUTION_FAILURE_ACCEPT} (accept the failure: the case re-runs without this injector), "
-            "carrying each inject name, its status and the execution trace message. "
+            f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the implant "
+            "or EDR integration; this card stays open and the case's re-run stays parked until the answer "
+            f"is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once the repair is "
+            "done: the case re-runs as planned) and "
+            f"{EXECUTION_FAILURE_ACCEPT} (the re-run excludes this injector's injects, and the controls "
+            "they measure stay unmeasured for this case's validation), carrying each inject name, its "
+            "status and the execution trace message. The fault was just seen, so it is not repaired: "
+            f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
+            f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). "
             "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
             "the inject, its status and its trace, never a second item. When the simulation validates a "
             "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "

@@ -464,6 +464,28 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+### 4.1 OpenAEV findings: the class before the policy (#4557)
+
+An OpenAEV `finding_created` signal is classified after the accepted risks
+and before the score and severity checks (`finding_class`, kept on the record
+as `finding_class`):
+
+| Class | When | Outcome, `reason_code` |
+|---|---|---|
+| `unread` | no `finding_type` (the read failed) | watchlist, `finding_unread` |
+| `orphan` | no asset, no location host, no inject | watchlist, `finding_orphan` |
+| `unlinked` | a live inject, no asset, and its host matched nothing in the inventory | watchlist, `finding_unlinked` (a host to review) |
+| `passive` | `finding_observation` is `PASSIVE`, or the finding's inject is a passive-source contract (`openaev_censys`, `openaev_shodan`, read from `GET /api/injects/{id}` `inject_type`) and OpenAEV stamped no observation for its type (it stamps `portscan` and `cve` only, OpenAEV #10424) | watchlist, `finding_passive` |
+| `note` | a type outside `WEAKNESS_FINDING_TYPES` (`text`, `number`, `port`, `ipv4`, action output...) | watchlist, `finding_note` |
+| `weakness` | anything else | the policy, then the table |
+
+An older OpenAEV answering no observation reads as active. A weakness that
+states its own `finding_severity` is weighed on it against
+`vulnerability_severity_min` (check source `finding`). When the scope
+criticality comes from a primary asset whose link is inferred, the severity is
+capped at the finding's own (critical P1, high P2, else P3; none stated: P3),
+`severity_capped_by` `finding_severity_inferred_link`.
+
 ## 5. Policy fields (prioritization policy of the profile)
 
 | Field | Default | Meaning |
