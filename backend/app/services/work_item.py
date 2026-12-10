@@ -5898,6 +5898,18 @@ async def answer_work_item(
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+            from app.services import ctem_gate_answer
+
+            # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
+            # the answer starts work (#4655); grouped members are answered with their own option.
+            gate_by = str(uid) if uid is not None else answered_by
+            if group_answer and fanned:
+                members = (await db.execute(select(WorkItem).where(WorkItem.id.in_(fanned)))).scalars().all()
+                for member in members:
+                    chosen_option = str(((member.payload or {}).get("answer") or {}).get("option") or "")
+                    await ctem_gate_answer.apply_answer(db, member, option=chosen_option, by=gate_by, now=now)
+            elif not group_answer:
+                await ctem_gate_answer.apply_answer(db, item, option=key, by=gate_by, now=now)
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
