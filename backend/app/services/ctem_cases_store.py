@@ -844,8 +844,6 @@ async def cancel_on_close(
     itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
     *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and
     evidence requests filed at or before it end; what came after is new work.
-    Every gate still waiting gets its closing answer, option ``closed_with_case``
-    (``ctem_gate_answer.pair_waits_on_close``, #4677), whoever closed it.
     Answers how many items were cancelled.
     """
     from app.services.ctem_case_delete import cancel_case_work
@@ -871,10 +869,6 @@ async def cancel_on_close(
     if actor_kind == "system":
         # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
         await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
-    from app.services.ctem_gate_answer import pair_waits_on_close
-
-    # A closed case waits on nobody (#4677): every gate still waiting is answered closed_with_case.
-    await pair_waits_on_close(db, case, now=now)
     return len(items)
 
 
@@ -1468,6 +1462,72 @@ async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict
     )
     for case_id, kind, to_value, at in rows.all():
         out.setdefault(case_id, []).append(SimpleNamespace(case_id=case_id, kind=kind, to_value=to_value, at=at))
+    return out
+
+
+#: Characters of a note read for a case's position (#4152): its opening words name its phase.
+POSITION_NOTE_CHARS = 400
+
+
+async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The history a case's position and origin are read from (#4152), oldest first.
+
+    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
+    ``ctem_cases_view.case_position`` and ``ctem_case_delete.origin`` read. :func:`events_of` loads
+    whole rows: for every case of a list page and of the overview that was each note's body, each
+    evidence and every device snapshot of the ``versions`` records, materialised on the web event
+    loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
+    needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters.
+    """
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    from sqlalchemy import case as sql_case
+    from sqlalchemy import func
+
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+
+    event = CtemCaseEvent
+    reason = sql_case(
+        (event.kind == "note", func.substr(event.reason, 1, POSITION_NOTE_CHARS)), else_=event.reason
+    ).label("reason")
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at)
+        .where(event.case_id.in_(case_ids), event.kind != VERSIONS_KIND)
+        .order_by(event.at.asc())
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
+    return out
+
+
+async def latest_versions_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The newest ``versions`` record of each case (#4152): ``kind``, ``at`` and ``evidence``, as rows.
+
+    What ``ctem_case_version_history.with_asset_count`` reads for a case whose issues count no
+    asset: one record a case, never its whole history.
+    """
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    from sqlalchemy import and_, func
+
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+
+    event = CtemCaseEvent
+    newest = (
+        select(event.case_id.label("case_id"), func.max(event.at).label("at"))
+        .where(event.case_id.in_(case_ids), event.kind == VERSIONS_KIND)
+        .group_by(event.case_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.at, event.evidence)
+        .join(newest, and_(event.case_id == newest.c.case_id, event.at == newest.c.at))
+        .where(event.kind == VERSIONS_KIND)
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
     return out
 
 
