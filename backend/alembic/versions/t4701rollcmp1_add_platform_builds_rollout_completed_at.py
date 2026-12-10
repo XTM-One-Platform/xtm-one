@@ -13,7 +13,7 @@ follows the lock-safe recipe (idempotency probe, ``terminate_lock_holders``,
 ``set_lock_timeout``, guarded DDL) both ways.
 
 Revision ID: t4701rollcmp1
-Revises: s4686addsrc1
+Revises: t4714ucredkey1
 Create Date: 2026-12-10 17:20:00.000000
 """
 
