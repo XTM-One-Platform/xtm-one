@@ -2334,6 +2334,14 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
     _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4566: the OpenAEV signals whose source link was the OpenAEV home, linked to their object
+    # once per repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.ctem_openaev_link_repair import run_upgrade_repair as run_openaev_link_repair
+
+    _openaev_link_task = asyncio.create_task(run_openaev_link_repair(), name="ctem-openaev-link-repair")
+    _BACKGROUND_ONE_OFFS.add(_openaev_link_task)
+    _openaev_link_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # #4444: the open code_flaw / new_vulnerability cases opened before #4125 re-decided under the
     # vulnerability policy of today, once per repair version (a Redis marker, one replica).
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as run_vulnerability_backfill
