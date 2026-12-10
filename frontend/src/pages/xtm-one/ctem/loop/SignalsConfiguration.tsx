@@ -151,9 +151,8 @@ function SourcesTab() {
     {
       key: "name",
       header: "Integration",
-      required: true,
       cell: (r) => (
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 max-w-[10rem] items-center gap-2 @6xl:max-w-[16rem]">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
             <TruncatedText text={r.name} className="block" />
@@ -163,7 +162,6 @@ function SourcesTab() {
       ),
       sortValue: (r) => r.name.toLowerCase(),
       csv: (r) => r.name,
-      width: 240,
     },
     {
       key: "intake",
@@ -173,16 +171,17 @@ function SourcesTab() {
       sortValue: (r) => (r.enabled ? 1 : 0),
       csv: (r) => (r.enabled ? "on" : "off"),
       interactive: true,
-      width: 96,
     },
     {
       key: "kinds",
       header: "Produces",
-      cell: (r) => <TruncatedText text={kindsText(r) || "-"} />,
+      // Produces takes the free width and cuts its text: 10rem in the 844 px card at 1080, more from the table's 72rem
+      // container width, so the table never scrolls sideways in en/fr/es/ja (UX r1 B3 on #4670, measured in the lab).
+      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[10rem] @6xl:max-w-[36rem]" />,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
       hideable: true,
-      width: 200,
+      fill: true,
     },
     {
       key: "findings",
@@ -193,7 +192,6 @@ function SourcesTab() {
       csv: (r) => r.findings_30d ?? 0,
       firstSort: "desc",
       hideable: true,
-      width: 150,
     },
     {
       key: "last_seen",
@@ -203,17 +201,17 @@ function SourcesTab() {
       csv: (r) => r.last_seen_at ?? "",
       firstSort: "desc",
       hideable: true,
-      width: 150,
+      // Steps aside below 56rem (the 844 px card at 1080), still in the Columns pill and the CSV (UX r1 B3 on #4670).
+      hideBelow: "4xl",
     },
     {
       key: "paths",
       header: "Trigger paths",
-      cell: (r) => <TruncatedText text={pathsText(r) || "-"} />,
+      cell: (r) => <TruncatedText text={pathsText(r) || "-"} className="max-w-[14rem]" />,
       sortValue: (r) => (r.paths ?? []).length,
       csv: (r) => pathsText(r),
       hideable: true,
       defaultHidden: true,
-      width: 220,
     },
     {
       key: "state",
@@ -230,7 +228,6 @@ function SourcesTab() {
       },
       sortValue: (r) => intakeRowState(r),
       csv: (r) => intakeRowState(r),
-      fill: true,
     },
   ];
   return (
@@ -245,13 +242,13 @@ function SourcesTab() {
           key: "kind",
           label: "Produces",
           values: (r) => r.kinds ?? [],
-          options: Object.entries(FINDING_KIND_LABEL).map(([value, label]) => ({ value, label })),
+          options: Object.entries(FINDING_KIND_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })),
         },
         {
           key: "state",
           label: "State",
           values: (r) => [intakeRowState(r)],
-          options: (Object.keys(INTAKE_STATE_LABEL) as IntakeRowState[]).map((s) => ({ value: s, label: INTAKE_STATE_LABEL[s] })),
+          options: (Object.keys(INTAKE_STATE_LABEL) as IntakeRowState[]).map((s) => ({ value: s, label: t_i18n(INTAKE_STATE_LABEL[s]) })),
         },
       ]}
       defaultSort={{ key: "name", direction: "asc" }}
@@ -304,7 +301,8 @@ function DestinationCard({ module }: { module: DestinationModule }) {
 function DestinationsTab() {
   const { t_i18n } = useFormatter();
   return (
-    <div className="space-y-3" data-testid="ctem-signals-destinations">
+    // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).
+    <div className="@container space-y-3" data-testid="ctem-signals-destinations">
       <p className="content-base text-default-secondary">
         {t_i18n("Push the findings of your sources to the other modules of the XTM Platform. Every destination is off by default.")}
       </p>

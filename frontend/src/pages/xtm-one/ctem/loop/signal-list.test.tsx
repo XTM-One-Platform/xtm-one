@@ -17,6 +17,13 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
 }));
 
+// The Sources tab of the configuration is for administrators: one test signs in as one, the others keep the provider's user.
+const auth = vi.hoisted(() => ({ admin: false }));
+vi.mock("@/hooks/useAuth", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/hooks/useAuth")>();
+  return { ...original, useAuth: () => ({ ...original.useAuth(), ...(auth.admin ? { isAdmin: true } : {}) }) };
+});
+
 // The tabs register palette commands; the palette is not under test here.
 vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/commands/CommandsProvider")>()),
@@ -109,7 +116,10 @@ function renderPage(
 
 const location = () => screen.getByTestId("location").textContent ?? "";
 
-afterEach(() => get.mockReset());
+afterEach(() => {
+  get.mockReset();
+  auth.admin = false;
+});
 
 describe("signals routes", () => {
   it("puts the state, the path and the open signal in the URL", () => {
@@ -445,5 +455,33 @@ describe("Signals configuration page (#4640)", () => {
       expect(within(card).getByText("Coming")).toBeTruthy();
       expect(within(card).getByRole("switch").getAttribute("aria-checked")).toBe("false");
     }
+  });
+
+  it("draws the read-only Sources table with no required marker and no fixed column width", async () => {
+    auth.admin = true;
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/exposure-findings/intake")) {
+        return {
+          integrations: [
+            { integration_id: "i1", provider: "aikido", name: "Aikido", enabled: true, kinds: ["secret"], paths: [], findings_30d: 3, last_seen_at: null },
+          ],
+        };
+      }
+      if (url.startsWith("/ctem-signals/paths")) return { paths: PATHS };
+      return { total: 0, counts: {}, signals: [] };
+    });
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/signals/configuration/sources"]}>
+        <Routes>
+          <Route path="/ctem/signals/configuration/:tab" element={<SignalsConfiguration />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const row = await screen.findByTestId("ctem-signals-intake-row");
+    const table = row.closest("table") as HTMLTableElement;
+    // UX r1 B2: a read-only table carries no required marker.
+    expect(within(table).queryByLabelText("Required")).toBeNull();
+    // UX r1 B3: no header holds a fixed px width, so the table fits the 844 px card at 1080 in ja (measured in the lab).
+    for (const th of Array.from(table.querySelectorAll("th"))) expect(th.style.width).toBe("");
   });
 });
