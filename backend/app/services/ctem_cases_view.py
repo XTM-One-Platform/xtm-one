@@ -1541,7 +1541,9 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
-def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object = None) -> dict[str, Any]:
+def case_position(
+    events: list[CtemCaseEvent], view: ViewerView, owner: object = None, *, state: str | None = None
+) -> dict[str, Any]:
     """Where one case stands, from the history this viewer is served (#1503).
 
     ``phase``: its CTEM phase (the list's grouping and the Kanban by phase);
@@ -1549,11 +1551,13 @@ def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object =
     id: the one the gate names, else the case *owner* (#2452, ``ctem_case_audit.open_wait``);
     ``stalled_since``: when the sweep found it waiting on nobody, while that is still its newest
     event (``None`` once anything happened to the case after it, #1736).
+    A case in a closed *state* waits on nobody (#4677): ``waiting_on`` is ``None``, whatever its
+    history holds; its ``phase`` stays the last one it worked in.
     """
     served = [_event(row, view) for row in events if row.kind != VERSIONS_KIND]
     return {
         "phase": audit.current_phase(served),
-        "waiting_on": audit.open_wait(served, owner),
+        "waiting_on": None if state in CLOSED_STATES else audit.open_wait(served, owner),
         "stalled_since": audit.stalled_since(served),
     }
 
@@ -2023,7 +2027,7 @@ def hydrate(
     return {
         **head,
         # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
-        **case_position(events, view, case.owner_user_id),
+        **case_position(events, view, case.owner_user_id, state=case.state),
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),

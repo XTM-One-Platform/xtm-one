@@ -328,7 +328,7 @@ async def list_ctem_cases(
     with view_of.timed_sync("position"):
         for row in rows:
             events = history.get(uuid.UUID(row["id"]), [])
-            row.update(view_of.case_position(events, view, row.get("owner_user_id")))
+            row.update(view_of.case_position(events, view, row.get("owner_user_id"), state=row.get("state")))
             # How the case came to be (#1723): the list's "Opened by" filter, the same reading as bulk-delete.
             row["opened_by"] = case_delete.origin(events)
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
