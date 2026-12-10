@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
-import { feedsOfPath, integrationFeeds, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
+import { pathStatus } from "./signal-sources";
+import { feedsOfPath, integrationFeeds, pathFeedState, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
 
 const catalog: CtemCatalogProvider[] = [
   {
@@ -114,6 +115,29 @@ describe("what feeds a path", () => {
     const feeds = feedsOfPath(path("stale_asset", [{ provider: "xtm_one", kind: "pass", event: "e", bound: true }]), [added("xtm_one", "", "xtm_one", ["stale_asset"])]);
     expect(feeds.map((f) => [f.provider, f.builtIn])).toEqual([["xtm_one", true]]);
     expect(integrationFeeds(feeds)).toEqual([]);
+  });
+
+  // B3 of UX round 2 on #4753: the header said Not set up while every row read Reading signals.
+  it("reads Waiting for webhook on a row whose listener waits, the state that makes the path Not set up", () => {
+    const waitingPath = path("code_flaw", [
+      { provider: "aikido", kind: "listener", event: "e", bound: true, integrations: [integration("i1", "Prod"), integration("i2", "Staging")] },
+    ]);
+    expect(pathStatus({ status: "enabled", sources: waitingPath.sources })).toBe("not_set_up");
+    const feeds = feedsOfPath(waitingPath, [added("aikido", "i1", "Prod", ["code_flaw"])]);
+    expect(feeds.map((f) => [f.name, pathFeedState(f)])).toEqual([
+      ["Prod", "waiting"],
+      ["Staging", "waiting"],
+    ]);
+  });
+
+  it("reads Reading signals once a used integration has its webhook secret, and keeps a paused row paused", () => {
+    const signed = { ...integration("i1", "Prod"), webhook_secret_set: true };
+    const livePath = path("code_flaw", [{ provider: "aikido", kind: "listener", event: "e", bound: true, integrations: [signed] }]);
+    expect(pathStatus({ status: "enabled", sources: livePath.sources })).toBe("enabled");
+    expect(feedsOfPath(livePath, []).map(pathFeedState)).toEqual(["reading"]);
+    const waitingPath = path("code_flaw", [{ provider: "aikido", kind: "listener", event: "e", bound: true, integrations: [integration("i1", "Prod")] }]);
+    const paused = { ...added("aikido", "i1", "Prod", ["code_flaw"]), paused: true, state: "paused" as const };
+    expect(feedsOfPath(waitingPath, [paused]).map(pathFeedState)).toEqual(["paused"]);
   });
 });
 

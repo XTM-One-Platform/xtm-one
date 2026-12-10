@@ -7,6 +7,7 @@
  */
 import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath, CtemSourceRef } from "@/hooks/api/useCtemSignalsApi";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { listenerWaitsForWebhook } from "./signal-sources";
 
 /** The name a provider reads by: its product name, its integration name, else its key. */
 export function providerDisplayName(provider: string): string {
@@ -129,7 +130,30 @@ export function sourcesOfPath<T extends Pick<CtemAddedSource, "paths">>(sources:
 export type PathFeed = CtemAddedSource & {
   /** XTM One's own pass (a source with no integration): built in, never counted as an integration nor removed. */
   builtIn: boolean;
+  /** It feeds the path through a webhook listener that waits for its webhook (the path's status reads Not set up). */
+  waiting: boolean;
 };
+
+/** The state of a row of the path page: an added source's state, or Waiting for webhook when its listener waits. */
+export type PathFeedState = AddedSourceState | "waiting";
+
+/** @i18n-keys */
+export const PATH_FEED_STATE_LABEL = {
+  reading: "Reading signals",
+  waiting: "Waiting for webhook",
+  paused: "Paused",
+  error: "Error",
+  not_connected: "Not connected",
+} as const satisfies Record<PathFeedState, string>;
+
+/**
+ * A path page row's state (B3 of UX round 2 on #4753): the row reads the same webhook listener check as the path's
+ * status, so a path whose header says Not set up never lists its integrations as Reading signals.
+ */
+export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting">): PathFeedState {
+  const state = addedSourceState(feed);
+  return state === "reading" && feed.waiting ? "waiting" : state;
+}
 
 /**
  * What really feeds *path*, from the data its status reads (B2 of UX round 1 on #4753): every integration a bound,
@@ -139,7 +163,16 @@ export type PathFeed = CtemAddedSource & {
  */
 export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added: readonly CtemAddedSource[]): PathFeed[] {
   const out = new Map<string, PathFeed>();
-  for (const row of sourcesOfPath(added, path.id)) out.set(addedSourceKey(row), { ...row, builtIn: !row.integration_id });
+  // The integrations a waiting webhook listener uses: the ones the path's status demotes to Not set up (B3).
+  const waiting = new Set<string>();
+  for (const src of path.sources ?? []) {
+    if (!listenerWaitsForWebhook(src)) continue;
+    for (const i of src.integrations ?? []) if (i.used) waiting.add(addedSourceKey({ provider: src.provider, integration_id: i.id }));
+  }
+  for (const row of sourcesOfPath(added, path.id)) {
+    const key = addedSourceKey(row);
+    out.set(key, { ...row, builtIn: !row.integration_id, waiting: waiting.has(key) });
+  }
   for (const src of path.sources ?? []) {
     if (!src.bound || src.excluded) continue;
     const integrations = (src.integrations ?? []).filter((i) => i.used);
@@ -163,6 +196,7 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
         created_at: null,
         paths: [path.id],
         builtIn: !ref.id,
+        waiting: waiting.has(key),
       });
     }
   }

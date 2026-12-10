@@ -113,6 +113,14 @@ function demotedListenerState(source: CtemSignalPathSource): SourceState | null 
   return state === "bound" ? null : state;
 }
 
+/**
+ * Whether a bound webhook listener of a path waits for its webhook (no used integration has its secret set): the state
+ * that demotes the path's status to Not set up, so the path page's rows read it too (B3 of UX round 2 on #4753).
+ */
+export function listenerWaitsForWebhook(source: CtemSignalPathSource): boolean {
+  return demotedListenerState(source) === "waiting";
+}
+
 /** A path's status from its sources alone, when the API answers none. */
 function derivedPathStatus(sources: readonly CtemSignalPathSource[]): CtemSignalPathStatus {
   if (sources.length === 0) return "agents_api";
