@@ -35,8 +35,7 @@ _NOT_CLOSING_TAIL = "does not close the case"
 
 
 def _options(ask: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
-    options, recommendation, _left_out = scenario_mod._patch_options(ask)
-    return options, recommendation
+    return scenario_mod._patch_options(ask)
 
 
 def _claims(effect: str) -> list[str | None]:
