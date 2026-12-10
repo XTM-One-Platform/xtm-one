@@ -1472,16 +1472,18 @@ def _alternating_reads(rounds: int, *, written: bool = True) -> list[ChatRespons
 
 
 @pytest.mark.asyncio
-async def test_a_re_read_the_curation_invited_is_never_warned_or_refused(_quiet_langfuse, monkeypatch):  # noqa: F811
+async def test_a_re_read_the_curation_invited_is_served_once_and_never_cleared_again(_quiet_langfuse, monkeypatch):  # noqa: F811
     """The 26 Sep 2026 run, end to end: two source files read in alternation
     under a live budget too small to hold both, so the curation clears the
-    older one on every iteration with "it is stale and re-fetchable. Re-call
-    the tool only if you still need this exact data" - and the model does.
-    Twelve reads: each file executes once and is replayed from the dedup
-    cache after that, the breaker never warns and never refuses, and the
-    user is never told the same call is being repeated. (The model writes
-    about what it read with every call, so the turn protection has
-    released the older result and the curation may clear it.)"""
+    older one and invites a re-read - and the model does. Each file executes
+    once; the invited re-read is replayed from the dedup cache and forgiven.
+    Since #4596 that replay is pinned for the turn: it is never cleared
+    again, so the curation stops inviting re-reads (each file is cleared
+    once, the cycle of the 2.47M-token run cannot start) and a later re-read
+    of a file the model still holds is the repeat the held-answer rule
+    counts, as in the tool-call-only test below. (The model writes about
+    what it read with every call, so the turn protection has released the
+    older result and the curation may clear it.)"""
     monkeypatch.setattr(al, "_compute_live_tool_result_budget", lambda _window: 1_000)
     composite, executed = _file_reader()
     llm = _ScriptedLLM(_alternating_reads(6))
@@ -1499,16 +1501,18 @@ async def test_a_re_read_the_curation_invited_is_never_warned_or_refused(_quiet_
         "frontend/src/components/presentation/DeckStage.tsx",
         "frontend/src/components/presentation/presentation.css",
     ], "each file is fetched once; every later read is the cache's replay"
-    replays = [e for e in events if e.get("status") == "tool_done" and e.get("cached")]
-    assert len(replays) == 10
-    assert not any(m.role == "tool" and m.content.startswith("[Loop breaker]") for m in messages)
-    assert not any(m.role == "system" and "repeated identical call" in m.content for m in messages)
-    assert not any(
-        e.get("status") == "thinking_text" and "has been called" in e.get("content", "") for e in events
-    ), "nothing was said to the user about a repeat"
-    # The premise: the curation really did clear the older result each time.
+    # The premise: the curation cleared each original once and invited its re-read.
     stubs = [m for m in messages if m.role == "tool" and al._is_refetchable_stub(m.content)]
-    assert len(stubs) >= 10, "the older read is cleared on every iteration"
+    assert [m.tool_call_id for m in stubs] == ["r0", "r1"], "cleared once per file, never a replay"
+    # The invited re-reads (r2, r3) were forgiven: no warning came before them.
+    first_warning = next(
+        i for i, m in enumerate(messages) if m.role == "system" and "repeated identical call" in m.content
+    )
+    answered_before = {m.tool_call_id for m in messages[:first_warning] if m.role == "tool"}
+    assert {"r2", "r3"} <= answered_before
+    assert not any(
+        m.role == "tool" and m.tool_call_id in {"r2", "r3"} and m.content.startswith("[Loop breaker]") for m in messages
+    )
 
 
 @pytest.mark.asyncio

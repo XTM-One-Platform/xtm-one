@@ -574,6 +574,129 @@ async def test_a_re_call_after_the_platform_cleared_the_result_is_replayed_in_fu
 
 
 # ---------------------------------------------------------------------------
+# #4596: the dedup-cache replay never re-opens the clear / re-call cycle
+# ---------------------------------------------------------------------------
+
+
+def test_a_pinned_result_never_spends_the_protection_budget_and_the_gate_extends_it() -> None:
+    """*exclude* results are neither protected nor counted; past the budget,
+    a result no larger than the budget stays protected within the gate."""
+    results = [
+        ChatMessage(role="tool", content=c * 1_000, tool_call_id=f"c{i}", name="get_page") for i, c in enumerate("abcd")
+    ]
+    messages = [ChatMessage(role="user", content="q")]
+    for result in results:
+        messages.append(ChatMessage(role="assistant", content="", tool_calls=[_call(result.tool_call_id or "", 1)]))
+        messages.append(result)
+    never = lambda m: False  # noqa: E731
+    pinned = lambda m: m is results[3]  # noqa: E731
+    assert _unwritten_turn_results(messages, is_history=never, budget_chars=2_500, exclude=pinned) == {
+        id(results[1]),
+        id(results[2]),
+    }
+    assert _unwritten_turn_results(messages, is_history=never, budget_chars=1_500, gate_chars=3_000) == {
+        id(results[1]),
+        id(results[2]),
+        id(results[3]),
+    }
+    assert _unwritten_turn_results(messages, is_history=never, budget_chars=500, gate_chars=10_000) == set(), (
+        "larger than one budget"
+    )
+
+
+def test_the_gate_applies_under_a_working_window_only() -> None:
+    assert al._turn_protection_gate_chars(100_000, None) is None
+    assert al._turn_protection_gate_chars(100_000, 200_000) is None
+    assert al._turn_protection_gate_chars(100_000, 60_000) == int(
+        60_000 * al._COMPACTION_TARGET_UTILIZATION * al._CHARS_PER_TOKEN * 0.5
+    )
+
+
+def test_the_cached_stub_says_unchanged_and_one_re_call_and_is_still_refetchable() -> None:
+    messages = [
+        ChatMessage(role="user", content="go"),
+        ChatMessage(role="assistant", content="", tool_calls=[_call("a", 1), _call("b", 2)]),
+        ChatMessage(role="tool", content="x" * 5_000, tool_call_id="a", name="get_page"),
+        ChatMessage(role="tool", content="y" * 5_000, tool_call_id="b", name="get_page"),
+    ]
+    seen: list[tuple[str, object]] = []
+
+    def _cached(name: str, arguments: object) -> bool:
+        seen.append((name, arguments))
+        return True
+
+    al._clear_stale_tool_results(messages, live_budget_chars=1_000, is_cached_call=_cached)
+    stub = messages[2].content
+    assert seen == [("get_page", {"q": 1})]
+    assert "unchanged" in stub and "ONE re-call" in stub
+    assert al._is_refetchable_stub(stub), "the breaker forgives the re-call it invites"
+    assert al._is_curation_stub(stub)
+
+
+class _RecallingLLM(_ScriptedLLM):
+    """A model that reads four pages in one tool-call-only batch, then
+    re-calls every page whose result it sees cleared (and no full copy of),
+    up to *rounds* times, then answers. Records every request's size."""
+
+    def __init__(self, pages: list[int], rounds: int = 6) -> None:
+        super().__init__([])
+        self.pages = pages
+        self.rounds = rounds
+        self.request_chars: list[int] = []
+        self.recalled: list[list[int]] = []
+
+    async def chat(self, messages, model=None, tools=None, **kwargs):
+        self.request_chars.append(sum(len(m.content or "") for m in messages))
+        if not self.recalled and not any(m.role == "tool" for m in messages):
+            self.recalled.append([])
+            return _tool_call_response(*[_call(f"p{q}", q) for q in self.pages])
+        full: set[int] = set()
+        cleared: set[int] = set()
+        for m in messages:
+            if m.role != "tool":
+                continue
+            q = int((m.tool_call_id or "").rsplit("p", 1)[-1])
+            if al._is_refetchable_stub(m.content or ""):
+                cleared.add(q)
+            elif f"page {q} " in (m.content or ""):
+                full.add(q)
+        again = sorted(cleared - full)
+        if again and len(self.recalled) <= self.rounds:
+            self.recalled.append(again)
+            n = len(self.recalled)
+            return _tool_call_response(*[_call(f"r{n}p{q}", q) for q in again])
+        return ChatResponse(content="The four pages say the same plan.", model="stub")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_quiet_langfuse")
+async def test_a_working_window_turn_of_four_reads_never_loops_on_its_own_replays() -> None:
+    """#4596: under a working window at the 48,000-character live floor, four
+    distinct 30,000-character reads in one tool-call-only turn, then re-calls
+    of whatever is cleared. Each call executes once, is replayed at most once,
+    nothing is stubbed twice, and the characters sent stay within twice the
+    no-pruning baseline (one request showing the four, one answering)."""
+    payload = 30_000
+    composite, executed = _reader_executor(payload_chars=payload)
+    llm = _RecallingLLM([1, 2, 3, 4])
+    working_window = 60_000
+    assert al._compute_live_tool_result_budget(working_window) == al._TOOL_RESULT_LIVE_MIN_CHARS == 48_000, (
+        "the premise: the floor"
+    )
+    response, messages = await _run(llm, composite, working_window_tokens=working_window)
+
+    assert response.content == "The four pages say the same plan."
+    assert sorted(e["q"] for e in executed) == [1, 2, 3, 4], "each call key executed once"
+    for q in (1, 2, 3, 4):
+        bodies = [m.content or "" for m in messages if m.role == "tool" and (m.tool_call_id or "").endswith(f"p{q}")]
+        assert sum(b.startswith(_DEDUP_CACHE_MARKER) for b in bodies) <= 1, (q, "replayed at most once")
+        assert sum(al._is_curation_stub(b) for b in bodies) <= 1, (q, "stubbed at most once")
+    assert len(llm.recalled) <= 2, llm.recalled
+    baseline = 2 * 4 * (payload + len("page 1 "))
+    assert sum(llm.request_chars) <= 2 * baseline, (llm.request_chars, baseline)
+
+
+# ---------------------------------------------------------------------------
 # Persistent tool groups across turns
 # ---------------------------------------------------------------------------
 
