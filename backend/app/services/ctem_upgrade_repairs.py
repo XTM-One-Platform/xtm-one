@@ -50,6 +50,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_openaev_link_repair import run_upgrade_repair as openaev_link
     from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
+    from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
 
     return [
@@ -65,6 +66,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-merged-work-cleanup", run_merged_work_cleanup),
         ("ctem-case-decision-fold", case_decision),
         ("ctem-executor-refile-repair", executor_refile),
+        # #4686: the sources and routes in effect today, written once (the rows are the marker).
+        ("ctem-signal-routes-upgrade", signal_routes),
         # The longest (16 minutes on ctem.one, 10 Dec 2026) last, so it never delays the others.
         ("ctem-vulnerability-backfill", vulnerability_backfill),
     ]
