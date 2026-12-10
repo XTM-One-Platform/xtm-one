@@ -699,11 +699,21 @@ async def _gate_holds(db: AsyncSession, case: Any) -> bool:
     return await retire._gate_holds(db, case)
 
 
-async def _propose_close(db: AsyncSession, case: Any, *, reason: str, now: datetime) -> bool:
-    """Write the proposed close in the case history once (the sweep's helper, #3802)."""
+async def _propose_close(db: AsyncSession, case: Any, *, reason: str, resolution: str, now: datetime) -> bool:
+    """Propose the close to the held gate (the sweep's helper, #3802): the history note once and,
+    #4644, the recommended close option on the open decision, answered in one step."""
     from app.services import ctem_case_asset_retire as retire
 
-    return await retire._propose_close(db, case, reason=reason[:300], evidence=EVIDENCE_LEAD, now=now)
+    return await retire.propose_close(
+        db, case, reason=reason[:300], evidence=EVIDENCE_LEAD, resolution=resolution, now=now
+    )
+
+
+def close_resolution(why: str) -> str:
+    """The resolution a re-scope close writes (pure): ``fixed`` when the exposure is gone (#4300), else not relevant."""
+    from app.services import ctem_cases as rules
+
+    return "fixed" if why == EXPOSURE_GONE else rules.NOT_RELEVANT
 
 
 def _surface_host(key: str) -> str:
@@ -1102,7 +1112,11 @@ async def rescope(
             proposing.append(str(case.id))
             if not dry_run:
                 await _propose_close(
-                    db, case, reason=f"{EVIDENCE_LEAD}: no longer holds: {why}; " + "; ".join(lines), now=at
+                    db,
+                    case,
+                    reason=f"{EVIDENCE_LEAD}: no longer holds: {why}; " + "; ".join(lines),
+                    resolution=close_resolution(why),
+                    now=at,
                 )
             continue
         by_reason[why] += 1
@@ -1143,7 +1157,7 @@ async def rescope(
             )
         )
         # #4300: newer evidence that no longer shows the exposure is a fix, not a re-scope.
-        locked.resolution_kind = "fixed" if why == EXPOSURE_GONE else rules.NOT_RELEVANT
+        locked.resolution_kind = close_resolution(why)
         item_result = f"Cancelled: CTEM case {locked.id} closed as not relevant ({why}, #4181)."
         if held:
             # #4381: the person's decision is cancelled with the evidence that made it moot.

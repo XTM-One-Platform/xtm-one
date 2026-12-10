@@ -200,7 +200,7 @@ def test_a_signal_set_aside_leaves_the_next_pass() -> None:
     row = _signal(rescoped=repair.REASON_CODE)
     assert repair.is_set_aside(row)
     assert not repair.is_set_aside(_signal())
-    assert repair.UPGRADE_REPAIR_VERSION == "4557-2"
+    assert repair.UPGRADE_REPAIR_VERSION == "4644"
     assert "set_aside" in repair.COUNTS
 
 
