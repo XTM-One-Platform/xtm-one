@@ -8908,13 +8908,12 @@ async def run_agent_chat(
                 # A schema is a contract (#2765): an answer still off it after
                 # the repair gets one corrective re-prompt, and an answer still
                 # off it after that is delivered marked partial, never as a
-                # clean completion. A cancelled turn is not re-prompted.
+                # clean completion. A JSON answer that is not valid JSON gets
+                # the same one call, schema or not, naming the syntax error
+                # (#4755). A cancelled turn is not re-prompted.
                 _schema_reprompt = None
-                if (
-                    _effective_output_format == "json"
-                    and isinstance(_effective_output_schema, dict)
-                    and _effective_output_schema
-                    and not await _turn_was_cancelled(db, parent_run_id, cancel_event)
+                if _effective_output_format == "json" and not await _turn_was_cancelled(
+                    db, parent_run_id, cancel_event
                 ):
                     _schema_reprompt = functools.partial(
                         _reprompt_for_schema,
@@ -8932,6 +8931,12 @@ async def run_agent_chat(
                     reprompt=_schema_reprompt,
                 )
                 response.content = _delivery.content
+                if _delivery.corrective is not None:
+                    # The corrective call is made aside from the loop: its
+                    # outcome goes on the turn's trace (#4755).
+                    from app.services.langfuse_tracing import enrich_trace_metadata as _enrich_trace
+
+                    _enrich_trace(trace_ctx, {"json_corrective": dict(_delivery.corrective)})
                 if _delivery.schema_errors:
                     # A payload a repair would have cut is output_invalid (#3376),
                     # schema-less answers included; one off its schema is
