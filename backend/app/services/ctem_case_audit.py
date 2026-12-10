@@ -288,9 +288,22 @@ _REFERENCE_TOKENS = (
     r"[a-z][a-z0-9_-]*:[a-z0-9](?:[a-z0-9_.:-]*[a-z0-9_])?",
     # A gate key of the CTEM catalog (``ctem.remediation.decision``).
     r"ctem(?:\.[a-z0-9_]+){1,4}",
-    # A tool or option key (``find_assets_running``, ``act_now``).
+    # A tool or option key (``find_assets_running``, ``act_now``): moved only when the note names it as
+    # one (see :func:`_is_key`), so a plain snake_case word (``tls_findings``) stays in the prose (#4581).
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+",
 )
+_SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", re.IGNORECASE)
+#: The verbs a tool name opens with (``find_assets_running``): a bare snake_case word led by one is a
+#: tool; any other bare snake_case word is prose (#4581).
+_TOOL_VERB = re.compile(
+    r"(?:get|list|search|lookup|query|check|create|add|update|delete|manage|run|submit|scan|count|find|"
+    r"enrich|download|export|import|promote|merge|upload|remove|resolve|publish|validate|request|apply|"
+    r"dispatch|generate|render|fetch|load|store|complete|claim|schedule|cancel|reschedule|spawn|consult|"
+    r"inspect|record|dispose|send|reply|forward|read|write|edit|attach|detach|archive|approve|start|stop)_",
+    re.IGNORECASE,
+)
+#: One entry of an existing References line: ``[2] run <id>``.
+_REFERENCE_ENTRY = re.compile(r"^\[(\d+)\]\s*(.+?)\s*$")
 _REFERENCE = re.compile(
     r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-])",
     re.IGNORECASE,
@@ -328,18 +341,27 @@ def readable_note(text: str, *, now: datetime | None = None) -> str:
     B1). A URL or an email address stays. The first line is a
     headline of at most :data:`NOTE_HEADLINE_MAX` characters (a longer one is split
     after its first sentence). A note quoting running versions without a read
-    time gets ``as of`` *now*. Code blocks and an existing References line are
-    left as written.
+    time gets ``as of`` *now*. Code blocks are left as written.
+
+    A note that already carries a References line keeps one (#4581): its entries
+    keep their numbers, an id it lists is cited by its number, and a new entry is
+    numbered after its highest ``[n]`` and added to that same line. A bare
+    snake_case word is moved only when it reads as a tool or option key (named
+    ``tool``, ``via`` or ``key``, backticked, or led by a tool verb).
     """
-    found: list[str] = []
+    lines = (text or "").strip().splitlines()
+    found = _References(lines)
     out: list[str] = []
     fenced = False
-    for raw in (text or "").strip().splitlines():
+    references_at: int | None = None
+    for raw in lines:
         if raw.lstrip().startswith("```"):
             fenced = not fenced
             out.append(raw)
             continue
         if fenced or raw.strip().startswith(REFERENCES_HEAD):
+            if not fenced and references_at is None:
+                references_at = len(out)
             out.append(raw)
             continue
         kept: list[str] = []
@@ -353,34 +375,87 @@ def readable_note(text: str, *, now: datetime | None = None) -> str:
         out.append(_tidy(line) if line != raw else raw)
     while out and not out[0].strip():
         out.pop(0)
-    if out:
+        if references_at is not None:
+            references_at -= 1
+    if found.added and references_at is not None:
+        # One References line, never two (#4581): the new entries join the note's own line.
+        out[references_at] = out[references_at].rstrip().rstrip(";") + "; " + found.line()
+    if out and references_at != 0:
         out[:1] = _headline_split(out[0])
     body = "\n".join(out).rstrip()
     if now is not None and _RUNNING_VERSION.search(body) and not _AS_OF.search(body):
         body += f"\n\nRunning versions as of {now.astimezone(UTC):%Y-%m-%d %H:%M} UTC."
-    if found:
-        body += f"\n\n{REFERENCES_HEAD} " + "; ".join(f"[{n}] {ref}" for n, ref in enumerate(found, 1))
+    if found.added and references_at is None:
+        body += f"\n\n{REFERENCES_HEAD} " + found.line()
     return body.strip()
 
 
-def _move(prose: str, found: list[str]) -> str:
-    """*prose* with each reference token replaced by its marker ``[n]``, each appended to *found* once.
+class _References:
+    """The references of one note: those its own References line lists, then the ones moved out of its prose."""
+
+    def __init__(self, lines: list[str]) -> None:
+        #: A reference or a listed id (lower case) -> its number.
+        self.numbers: dict[str, int] = {}
+        #: The entries moved out of the prose, in order, with their numbers.
+        self.added: list[tuple[int, str]] = []
+        last = 0
+        fenced = False
+        for raw in lines:
+            if raw.lstrip().startswith("```"):
+                fenced = not fenced
+            if fenced or not raw.strip().startswith(REFERENCES_HEAD):
+                continue
+            for entry in raw.strip()[len(REFERENCES_HEAD) :].split(";"):
+                marked = _REFERENCE_ENTRY.match(entry.strip())
+                if not marked:
+                    continue
+                n, ref = int(marked.group(1)), marked.group(2).rstrip(".").strip()
+                last = max(last, n)
+                self.numbers.setdefault(ref.lower(), n)
+                # The id itself (the last word of ``run <id>``) is cited by the same number.
+                self.numbers.setdefault(ref.split()[-1].lower(), n)
+        self.next = last + 1
+
+    def number(self, ref: str, token: str) -> int:
+        for key in (ref.lower(), token.lower()):
+            if key in self.numbers:
+                return self.numbers[key]
+        n = self.next
+        self.next += 1
+        self.added.append((n, ref))
+        self.numbers[ref.lower()] = n
+        return n
+
+    def line(self) -> str:
+        return "; ".join(f"[{n}] {ref}" for n, ref in self.added)
+
+
+def _is_key(match: re.Match[str]) -> bool:
+    """Whether a matched token is a reference: a bare snake_case word is one only when it reads as a key."""
+    token = match.group("token")
+    if not _SNAKE.fullmatch(token):
+        return True
+    qualifier = (match.group("qualifier") or "").strip().lower()
+    if re.search(r"\b(?:tool|via|key)$", qualifier) or "`" in match.group(0):
+        return True
+    return _TOOL_VERB.match(token) is not None
+
+
+def _move(prose: str, found: _References) -> str:
+    """*prose* with each reference token replaced by its marker ``[n]``, each numbered once in *found*.
 
     The word that named the token stays in the prose (``run [1]``, ``via [2]``); the
-    References line repeats it without ``the`` or ``via`` (``[1] run <id>``).
+    References line repeats it without ``the`` or ``via`` (``[1] run <id>``). A plain
+    snake_case word is left in the prose (#4581).
     """
 
     def _out(match: re.Match[str]) -> str:
+        if not _is_key(match):
+            return match.group(0)
         qualifier = match.group("qualifier") or ""
         named = re.sub(r"^(?:the\s+)?(?:via\b\s*)?", "", qualifier.strip(), flags=re.IGNORECASE)
         ref = re.sub(r"\s+", " ", f"{named} {match.group('token')}").strip()
-        keys = [t.lower() for t in found]
-        if ref.lower() in keys:
-            n = keys.index(ref.lower()) + 1
-        else:
-            found.append(ref)
-            n = len(found)
-        return f"{qualifier}[{n}]"
+        return f"{qualifier}[{found.number(ref, match.group('token'))}]"
 
     return _REFERENCE.sub(_out, prose)
 
