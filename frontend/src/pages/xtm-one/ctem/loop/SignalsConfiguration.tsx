@@ -133,17 +133,9 @@ function SourcesTab() {
   const { t_i18n } = useFormatter();
   const { isAdmin } = useAuth();
   const { toast } = useToast();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const view: SourcesView = searchParams.get("view") === "matrix" ? "matrix" : "table";
-  const setView = (next: SourcesView) =>
-    setSearchParams(
-      (params) => {
-        if (next === "matrix") params.set("view", "matrix");
-        else params.delete("view");
-        return params;
-      },
-      { replace: true },
-    );
+  const [searchParams] = useSearchParams();
+  // The view is a display choice of this tab, not a route (path routes gate #10203): kept in the component.
+  const [view, setView] = useState<SourcesView>("table");
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();

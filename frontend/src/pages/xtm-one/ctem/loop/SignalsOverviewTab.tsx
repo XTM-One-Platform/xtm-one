@@ -30,7 +30,7 @@ const FLOW_SOURCES = 8;
 function ActionRow({ icon, tone, text, to, testId }: { icon: IconName; tone: string; text: string; to: string; testId: string }) {
   const { t_i18n } = useFormatter();
   return (
-    <li className="flex items-center justify-between gap-3 py-2" data-testid={testId}>
+    <li className="flex items-center justify-between gap-3 border-b border-elevation-subtle-soft py-2 last:border-b-0" data-testid={testId}>
       <span className="flex min-w-0 items-center gap-2">
         <Icon name={icon} size={16} className={cn("shrink-0", tone)} aria-hidden />
         <span className="min-w-0">{text}</span>
@@ -123,7 +123,7 @@ export function SignalsOverviewTab() {
               {t_i18n("Nothing needs your action: every source reads and every trigger path is fed.")}
             </p>
           ) : (
-            <ul className="divide-y divide-elevation-subtle-soft">
+            <ul>
               {actions.sourcesInError > 0 && (
                 <ActionRow
                   icon="circle-alert"

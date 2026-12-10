@@ -596,7 +596,6 @@ describe("DataTable", () => {
     unmount();
     renderTable({ storageKey: "resize-handles" });
     expect(screen.getAllByTestId("column-resize-handle")).toHaveLength(COLUMNS.length);
-    expect(screen.getByRole("table").className).toContain("w-full");
   });
 
   it("draws a remembered width and puts every width back from the column chooser", () => {

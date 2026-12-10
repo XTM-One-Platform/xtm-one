@@ -24089,5 +24089,6 @@
   "{count, plural, one {# trigger path has no source} other {# trigger paths have no source}}": "{count, plural, one {# ruta de activación sin fuente} other {# rutas de activación sin fuente}}",
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, one {# destino con fallo} other {# destinos con fallo}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {Ninguna señal registrada} one {# señal registrada} other {# señales registradas}}",
-  "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# fuente añadida} other {# fuentes añadidas}}"
+  "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# fuente añadida} other {# fuentes añadidas}}",
+  "No source matches": "Ninguna fuente coincide"
 }

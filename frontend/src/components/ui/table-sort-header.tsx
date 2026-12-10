@@ -170,7 +170,7 @@ export function TableSortHeader({
             resize.onReset();
           }}
           onClick={(event) => event.stopPropagation()}
-          className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize touch-none select-none hover:bg-elevation-subtle-soft"
+          className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize touch-none select-none hover:bg-elevation-highlight"
         />
       )}
     </th>
