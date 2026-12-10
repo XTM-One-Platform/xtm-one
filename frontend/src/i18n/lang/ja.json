@@ -24016,11 +24016,14 @@
   "Findings to validate, as simulation targets on the affected assets.": "検証する検出を、影響を受ける資産のシミュレーション対象として。",
   "A source or a trigger path is in error": "ソースまたはトリガーパスにエラーがあります",
   "A webhook waits for its secret": "Webhook がシークレットを待っています",
-  "Findings destination failing": "検出結果の送信先でエラー",
+  "Findings destination failing": "検出事項の送信先でエラー",
   "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "CTEM シグナル設定で送信先を開き、最後のエラーを確認して、モジュールへの接続または実行ユーザーの権限を修正してから、同期を再実行してください。",
   "Destination": "送信先",
   "Last good push": "最後に成功した送信",
-  "Findings pushed": "送信した検出結果",
-  "Findings rejected": "拒否された検出結果",
-  "Findings withdrawn": "取り下げた検出結果"
+  "Findings pushed": "送信した検出事項",
+  "Findings rejected": "拒否された検出事項",
+  "Findings withdrawn": "取り下げた検出事項",
+  "Never pushed": "未送信",
+  "No good push in time": "期限内に成功した送信なし",
+  "Module does not support this push yet": "モジュールはこの送信にまだ対応していません"
 }
