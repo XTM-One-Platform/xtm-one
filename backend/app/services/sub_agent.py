@@ -5522,6 +5522,17 @@ def _record_no_turn_ledger(task: SubAgentTask) -> None:
         task.metadata_json = with_task_ledger(task.metadata_json, {}, 0)
 
 
+def _logged_actions(run: Any) -> int:
+    """The tool calls a delegated child run's stored log holds (#4547); 0 when unreadable."""
+    from app.services.platform_events import actions_in_log
+
+    try:
+        log = getattr(run, "messages", None)
+        return actions_in_log(log) if isinstance(log, list) else 0
+    except Exception:
+        return 0
+
+
 def _turn_completed_calls(checkpoint: Any, chat_messages: list[Any] | None) -> int:
     """The tool calls a task completed in all its attempts, read off its turn (#3568).
 
@@ -5988,6 +5999,8 @@ def _publish_delegated_run_ended_after_commit(
             is_company_managed=run.is_company_managed,
             stop_reason=getattr(run, "stop_reason", None),
             cancelled_completed_calls=completed_calls if status == "cancelled" else None,
+            # The tool calls of its stored log (#4547): run.completed says how much it did.
+            actions_count=_logged_actions(run),
         )
         name = "run.failed" if status == "cancelled" else f"run.{status}"
         reason = status

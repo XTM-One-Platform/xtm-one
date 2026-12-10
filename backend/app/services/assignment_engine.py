@@ -798,6 +798,8 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
                 ),
                 # A delegated run cancelled after its task worked (#3568).
                 cancelled_completed_calls=getattr(run, "cancelled_completed_calls", None),
+                # Every tool call the run made, so a listener tells an idle run from a working one (#4547).
+                actions=_recorded_actions(run),
                 participant_agent_ids=participant_agent_ids,
                 workspace_ids=workspace_ids,
                 personal_owner_ids=personal_owner_ids,
@@ -810,6 +812,28 @@ async def publish_run_event(run: Any, name: str, *, reason: str, error: str | No
             getattr(run, "id", None),
             format_exception_message(exc),
         )
+
+
+def _recorded_actions(run: Any) -> int:
+    """The tool calls *run* recorded, for the ``actions`` of its ``run.*`` event (#4547); never raises.
+
+    A snapshot of a delegated child run says them as ``actions_count`` (read off its log by
+    ``sub_agent``); an assignment run as ``actions_taken``, else the calls of its stored log.
+    """
+    from app.services import platform_events
+
+    try:
+        counted = getattr(run, "actions_count", None)
+        if isinstance(counted, int):
+            return max(0, counted)
+        taken = getattr(run, "actions_taken", None)
+        if isinstance(taken, list) and taken:
+            return len(taken)
+        log = getattr(run, "messages", None)
+        return platform_events.actions_in_log(log) if isinstance(log, list) else 0
+    except Exception as exc:
+        logger.debug("actions of run %s unreadable: %s", getattr(run, "id", None), format_exception_message(exc))
+        return 0
 
 
 def _collect_run_workspace(run: AssignmentRun) -> None:
