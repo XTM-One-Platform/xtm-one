@@ -14926,7 +14926,7 @@ def build_agent_builder_tool(
                             "'routing': the platform routing model (small, for "
                             "narrow repeated decisions); 'decision': a decision "
                             "agent, answering only a decision model's pick among "
-                            "config.decision.choices; 'flow': each turn runs "
+                            "config.decision.choices; 'flow': runs "
                             "config.flow.flow_id; 'none': its own model."
                         ),
                         "default": "",
