@@ -1004,11 +1004,6 @@ def manual_run_trigger(graph: dict, provided: dict) -> tuple[dict, str, dict]:
 # ─── Node execution result ──────────────────────────────────────────────────
 
 
-#: The step warning of an operation that answered with an error it returns as
-#: its result (``error_returned``): the answer follows it.
-OPERATION_ERROR_WARNING = "The operation answered with an error: "
-
-
 @dataclass
 class _NodeResult:
     outputs: dict = field(default_factory=dict)
@@ -5061,8 +5056,7 @@ class FlowWalker:
             return _NodeResult(error=text)
         outputs = {"result": text, "_tainted": tainted}
         if result.is_error:
-            # The step completed, but the operation answered with an error.
-            return _NodeResult(outputs=outputs, warning=f"{OPERATION_ERROR_WARNING}{text}"[:2000])
+            return _NodeResult(outputs=outputs, warning=text[:2000])
         outputs.update(operation_data(result))
         return _NodeResult(outputs=outputs)
 

@@ -90,6 +90,15 @@ describe("unreachedByReader", () => {
   it("keeps only the targets the reader may not open: the others their own turns still reach", () => {
     expect(unreachedByReader([{ id: "a-2", name: "Triage" }, { id: "a-3", name: null }]).map((target) => target.id)).toEqual(["a-3"]);
   });
+
+  it("follows the server's reached flag: an administrator is named a target their turns do not reach", () => {
+    expect(
+      unreachedByReader([
+        { id: "a-2", name: "Triage", reached: false },
+        { id: "a-3", name: "Intel", reached: true },
+      ]).map((target) => target.id),
+    ).toEqual(["a-2"]);
+  });
 });
 
 describe("DeprecatedHandoversNotice, removing", () => {

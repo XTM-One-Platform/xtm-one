@@ -1861,24 +1861,24 @@ async def run_deprecated_handovers_notice(
     ones *person_id* may not open; every one for a run with no person.
     Best effort: a failure logs and adds no notice, never failing the run.
     """
-    from sqlalchemy import literal
-
-    from app.api.v1.helpers import visible_to_user_column_clause
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
 
     try:
         configured = {t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id}
         if not configured:
             return ""
-        unreached = (await deprecated_handover_ids(db, agent.id)) & configured
-        if unreached and person_id is not None:
-            opened = (
-                await db.execute(
-                    select(Agent.id).where(
-                        Agent.id.in_(unreached), visible_to_user_column_clause(Agent, literal(person_id))
+        # A savepoint: a failed statement here never aborts the run's transaction.
+        async with db.begin_nested():
+            unreached = (await deprecated_handover_ids(db, agent.id)) & configured
+            if unreached and person_id is not None:
+                # The run's own peer filter (handover_peer_clause): no administrator bypass.
+                group_ids = await get_user_group_ids(db, person_id)
+                opened = (
+                    await db.execute(
+                        select(Agent.id).where(Agent.id.in_(unreached), user_visible_filter(Agent, person_id, group_ids))
                     )
-                )
-            ).scalars().all()
-            unreached -= set(opened)
+                ).scalars().all()
+                unreached -= set(opened)
         return deprecated_handovers_notice(len(unreached), output_format)
     except Exception:
         logger.warning("Deprecated handover notice of agent %s not computed", agent.id, exc_info=True)
@@ -2085,25 +2085,31 @@ async def _handover_pairs_reached(
 
 async def deprecated_handover_targets(
     db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
-) -> list[dict[str, str | None]]:
+) -> list[dict[str, Any]]:
     """The stored handover targets of *agent* its handovers do not grant
     (:func:`configured_handover_reach`), ``{id, name, reason}`` each:
     ``reason`` is ``deprecated`` (the stored mark: inactive until shared back)
     or ``not_exposed`` (the exposure rule refuses it: a non-exposed home member
     of another fleet). The name is given only for a target *viewer_id* may
-    open (``None`` otherwise), named ones first in name order."""
-    from sqlalchemy import literal
+    open (``None`` otherwise), named ones first in name order; ``reached``
+    says whether the viewer's own turns still reach it."""
+    from sqlalchemy import case, literal
 
-    from app.api.v1.helpers import visible_to_user_column_clause
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter, visible_to_user_column_clause
 
     targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
     if not targets:
         return []
+    group_ids = await get_user_group_ids(db, viewer_id)
     rows = (
         await db.execute(
-            select(Agent.id, Agent.name, visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen")).where(
-                Agent.id.in_(targets)
-            )
+            select(
+                Agent.id,
+                Agent.name,
+                visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen"),
+                # The viewer's own turns reach it (the run's peer filter, no administrator bypass).
+                case((user_visible_filter(Agent, viewer_id, group_ids), True), else_=False).label("reached"),
+            ).where(Agent.id.in_(targets))
         )
     ).all()
     held = await configured_handover_reach(db, agent.id, [row.id for row in rows])
@@ -2113,6 +2119,7 @@ async def deprecated_handover_targets(
             "id": str(row.id),
             "name": row.name if row.seen else None,
             "reason": "deprecated" if row.id in deprecated else "not_exposed",
+            "reached": bool(row.reached),
         }
         for row in rows
         if row.id not in held

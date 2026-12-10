@@ -30,14 +30,17 @@ export interface DeprecatedTarget {
   name: string | null;
   /** `deprecated`: inactive until shared back; `not_exposed`: refused by the target fleet's exposure rule. */
   reason?: "deprecated" | "not_exposed";
+  /** Whether the reader's own turns still reach it (the run's filter, no administrator bypass). */
+  reached?: boolean;
 }
 
 /**
- * The targets the reader's own use of the agent does not reach: a target the
- * reader may open is still reached by their turns, so only the unnamed ones.
+ * The targets the reader's own use of the agent does not reach: `reached`
+ * from the server (an administrator is named a target their turns still do
+ * not reach), else the unnamed ones.
  */
 export function unreachedByReader<T extends DeprecatedTarget>(targets: T[]): T[] {
-  return targets.filter((target) => target.name === null);
+  return targets.filter((target) => (target.reached === undefined ? target.name === null : !target.reached));
 }
 
 /** The named targets in order, then one phrase for those the reader may not open. */

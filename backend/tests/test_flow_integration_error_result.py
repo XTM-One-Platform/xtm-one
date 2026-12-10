@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.services.flow_catalog import get_node_kind
-from app.services.flow_runner import OPERATION_ERROR_WARNING, FlowWalker
+from app.services.flow_runner import FlowWalker
 from app.services.integration_tools import _SafeIntegrationExecutor
 from app.tools.base import CallableToolExecutor, ToolCall
 
@@ -71,7 +71,7 @@ async def test_an_answered_error_completes_and_passes_the_text_on(monkeypatch):
     )
     assert result.error is None
     assert result.outputs["result"] == _NOT_FOUND
-    assert result.warning == f"{OPERATION_ERROR_WARNING}{_NOT_FOUND}"
+    assert result.warning == _NOT_FOUND
 
 
 @pytest.mark.asyncio

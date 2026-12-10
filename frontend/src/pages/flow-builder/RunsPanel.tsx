@@ -92,6 +92,8 @@ interface RunsPanelProps {
   inspectedRunId: string | null;
   onInspectRun: (runId: string | null) => void;
   onClose: () => void;
+  /** Each node's kind, by node id: an integration step's warning is the error its operation answered. */
+  nodeKinds?: ReadonlyMap<string, string>;
 }
 
 export function RunsPanel({
@@ -99,6 +101,7 @@ export function RunsPanel({
   inspectedRunId,
   onInspectRun,
   onClose,
+  nodeKinds,
 }: RunsPanelProps) {
   const { t_i18n, intl } = useFormatter();
   const { data, isLoading } = useFlowRuns(flowId);
@@ -186,7 +189,7 @@ export function RunsPanel({
                   </div>
                 )}
 
-                {inspected && <RunTrace runId={run.id} />}
+                {inspected && <RunTrace runId={run.id} nodeKinds={nodeKinds} />}
               </div>
             );
           })
@@ -197,7 +200,7 @@ export function RunsPanel({
 }
 
 /** The per-node journal of one run, in execution order. */
-function RunTrace({ runId }: { runId: string }) {
+function RunTrace({ runId, nodeKinds }: { runId: string; nodeKinds?: ReadonlyMap<string, string> }) {
   const { t_i18n } = useFormatter();
   const { data } = useFlowRunDetail(runId);
   const debugRun = useFlowRunDebug();
@@ -250,7 +253,7 @@ function RunTrace({ runId }: { runId: string }) {
       {/* The corpus this run built, if it built one. */}
       <RunWorksets runId={runId} active={ACTIVE_STATUSES.includes(data.status)} />
       {data.steps.map((step) => (
-        <RunTraceStep key={step.id} step={step} />
+        <RunTraceStep key={step.id} step={step} nodeKinds={nodeKinds} />
       ))}
       {data.steps.length === 0 && (
         <p className="py-1 content-caption text-default-secondary">
@@ -374,7 +377,7 @@ function RunWorksetCard({
   );
 }
 
-function RunTraceStep({ step }: { step: FlowRunStep }) {
+function RunTraceStep({ step, nodeKinds }: { step: FlowRunStep; nodeKinds?: ReadonlyMap<string, string> }) {
   const { t_i18n } = useFormatter();
   const [expanded, setExpanded] = useState(false);
   const hasDetails =
@@ -425,7 +428,10 @@ function RunTraceStep({ step }: { step: FlowRunStep }) {
         )}
         {!step.error && step.warning && (
           <p className="line-clamp-2 content-caption text-feedback-warning-primary">
-            {t_i18n("Completed with a warning:")} {step.warning}
+            {nodeKinds?.get(step.node_id) === "integration"
+              ? t_i18n("Completed, but the operation answered with an error:")
+              : t_i18n("Completed with a warning:")}{" "}
+            {step.warning}
           </p>
         )}
         {/* Troubleshooting detail: what the node computed WITH (rendered

@@ -47,7 +47,7 @@ from app.models.user import User
 from app.models.variable import Variable
 from app.models.workset import Workset, WorksetItem
 from app.services import flow_runner
-from app.services.flow_runner import OPERATION_ERROR_WARNING, FlowWalker, create_flow_run
+from app.services.flow_runner import FlowWalker, create_flow_run
 from app.services.orchestration_adapters.base import AdapterContext
 from app.services.orchestration_adapters.flow import FlowAdapter
 from tests.agentic_gate_stub import stub_agentic_gate
@@ -722,7 +722,7 @@ async def test_integration_answered_error_completes_and_passes_the_text_on(
         i1 = next(s for s in steps if s.node_id == "i1")
         assert i1.status == "completed"
         assert i1.output == {"result": _NOT_FOUND}
-        assert i1.warning == f"{OPERATION_ERROR_WARNING}{_NOT_FOUND}"
+        assert i1.warning == _NOT_FOUND
         walked = [s.node_id for s in steps]
         assert "next" in walked and "fallback" not in walked
 

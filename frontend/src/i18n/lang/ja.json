@@ -23855,5 +23855,6 @@
   "{count, plural, one {and # more agent} other {and # more agents}}": "{count, plural, other {ほか #件のエージェント}}",
   "{count, plural, one {A handover of this agent is refused by its target's fleet} other {# handovers of this agent are refused by their targets' fleets}}": "{count, plural, other {このエージェントのハンドオーバー #件が、対象のフリートに拒否されています}}",
   "{count, plural, one {The handover to {targets} is refused: the target belongs to another fleet that does not expose it.} other {The handovers to {targets} are refused: their targets belong to other fleets that do not expose them.}}": "{count, plural, other {{targets} へのハンドオーバーは拒否されています: 対象は、それを公開していない別のフリートに属しています。}}",
-  "{count, plural, one {Ask the fleet's owner to expose the target, or remove the handover.} other {Ask the fleets' owners to expose the targets, or remove the handovers.}}": "{count, plural, other {フリートの所有者に対象の公開を依頼するか、ハンドオーバーを削除してください。}}"
+  "{count, plural, one {Ask the fleet's owner to expose the target, or remove the handover.} other {Ask the fleets' owners to expose the targets, or remove the handovers.}}": "{count, plural, other {フリートの所有者に対象の公開を依頼するか、ハンドオーバーを削除してください。}}",
+  "Completed, but the operation answered with an error:": "完了しましたが、操作はエラーを返しました:"
 }
