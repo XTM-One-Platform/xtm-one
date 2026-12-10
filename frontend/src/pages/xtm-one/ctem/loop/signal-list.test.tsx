@@ -457,13 +457,21 @@ describe("Signals configuration page (#4640)", () => {
     }
   });
 
-  it("draws the read-only Sources table with no required marker and no fixed column width", async () => {
+  it("lists only the added sources, paths as a plain count, with no fixed column width (#4686)", async () => {
     auth.admin = true;
     get.mockImplementation(async (url: string) => {
-      if (url.startsWith("/exposure-findings/intake")) {
+      if (url.startsWith("/integrations")) return [];
+      if (url.startsWith("/ctem-signals/added-sources/catalog")) {
+        return { providers: [{ provider: "aikido", needs_integration: true, kinds: ["secret"], paths: ["code_flaw"], sources: [] }] };
+      }
+      if (url.startsWith("/ctem-signals/added-sources")) {
+        expect(url).toContain("limit=25");
         return {
-          integrations: [
-            { integration_id: "i1", provider: "aikido", name: "Aikido", enabled: true, kinds: ["secret"], paths: [], findings_30d: 3, last_seen_at: null },
+          total: 1,
+          offset: 0,
+          limit: 25,
+          sources: [
+            { provider: "aikido", integration_id: "i1", name: "Aikido", status: "connected", paused: false, origin: "person", created_by: null, created_at: null, paths: ["code_flaw", "new_exposure"] },
           ],
         };
       }
@@ -477,7 +485,12 @@ describe("Signals configuration page (#4640)", () => {
         </Routes>
       </MemoryRouter>,
     );
-    const row = await screen.findByTestId("ctem-signals-intake-row");
+    const row = await screen.findByTestId("ctem-signals-source-row");
+    // A plain count, never N/N (#4686 refinement point 2).
+    expect(within(row).getByTestId("ctem-signals-source-paths").textContent).toBe("2 paths");
+    expect(within(row).getByTestId("ctem-signals-source-state").getAttribute("data-state")).toBe("reading");
+    expect(within(row).queryByRole("switch")).toBeNull();
+    expect(screen.getByTestId("ctem-signals-add-source")).toBeTruthy();
     const table = row.closest("table") as HTMLTableElement;
     // UX r1 B2: a read-only table carries no required marker.
     expect(within(table).queryByLabelText("Required")).toBeNull();

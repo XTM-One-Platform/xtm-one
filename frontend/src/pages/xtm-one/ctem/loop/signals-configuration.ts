@@ -46,30 +46,8 @@ export function configurationStatus(
   return "none";
 }
 
-/** The words of a finding kind. @i18n-keys */
-export const FINDING_KIND_LABEL = {
-  vulnerability: "Vulnerabilities",
-  code_flaw: "Code flaws",
-  secret: "Secrets",
-  exposure: "Exposures",
-  misconfiguration: "Misconfigurations",
-} as const satisfies Record<string, string>;
-
-/** The words of a kind the API names; an unknown kind reads as itself. */
-export function findingKindLabel(kind: string): string {
-  return (FINDING_KIND_LABEL as Record<string, string>)[kind] ?? kind;
-}
-
 /** The state of an integration on the Sources tab: what its switch and its own status say. */
 export type IntakeRowState = "on" | "off" | "error" | "not_connected";
-
-/** @i18n-keys */
-export const INTAKE_STATE_LABEL = {
-  on: "Reading findings",
-  off: "Intake off",
-  error: "Error",
-  not_connected: "Not connected",
-} as const satisfies Record<IntakeRowState, string>;
 
 export function intakeRowState(row: Pick<ExposureIntakeIntegration, "status" | "enabled">): IntakeRowState {
   if (!row.enabled) return "off";

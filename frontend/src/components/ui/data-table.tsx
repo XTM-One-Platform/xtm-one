@@ -520,6 +520,13 @@ export interface DataTableProps<T> {
    * `auto` (default) lets the browser size the columns from their content.
    */
   layout?: "auto" | "fixed";
+  /**
+   * The table stops at its natural width (auto layout): no column takes the free width, the
+   * row actions sit right after the last column, and its frame hugs it; wider than its box it
+   * still scrolls (Sam, 10 Dec 2026, #4686 "Column widths": no empty band beside a short
+   * column). A `fill` column is ignored under it. Ignored under `layout="fixed"`.
+   */
+  naturalWidth?: boolean;
   /** Draws the table inside its own bordered card (default) or bare. */
   framed?: boolean;
   /**
@@ -656,6 +663,7 @@ function DataTableView<T>({
   onClearAll,
   density = "compact",
   layout = "auto",
+  naturalWidth = false,
   framed = true,
   fill = false,
   fitGrid = false,
@@ -771,7 +779,8 @@ function DataTableView<T>({
   const widthClass = (column: DataTableColumn<T>) =>
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
   /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
-  const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
+  const natural = naturalWidth && layout !== "fixed";
+  const hasFill = layout !== "fixed" && !natural && drawnColumns.some((column) => column.fill);
   const fillRole = (column: DataTableColumn<T>): "fill" | "fit" | undefined => (!hasFill ? undefined : column.fill ? "fill" : "fit");
   const fillClass = (column: DataTableColumn<T>) => {
     const role = fillRole(column);
@@ -966,8 +975,15 @@ function DataTableView<T>({
   // centred on the whole table, "Clear all filters" sat 41 px past the scroll edge of the
   // OpenRouter keys at 1080 (UX round 3 on #10601, A1). Sticky to the scroll area's left
   // edge, as wide as that area's client box (inside its border and its vertical scrollbar).
+  // At natural width the frame is the table's own border, inside the scroll box: the row stays inside it, else the
+  // 0-row state of the Sources tab drew 854/852 at 1080 (UX round 2 on #4736, B5 class).
+  const tableFrame = natural && framed ? 2 : 0;
   const visibleWidth =
-    scrollClientWidth !== null ? scrollClientWidth : boxWidth === null ? undefined : Math.max(0, boxWidth - (framed ? 2 : 0));
+    scrollClientWidth !== null
+      ? Math.max(0, scrollClientWidth - tableFrame)
+      : boxWidth === null
+        ? undefined
+        : Math.max(0, boxWidth - (framed ? 2 : 0));
   const fullWidth = (content: ReactNode, className: string, testId?: string) => (
     // maxWidth 100% clamps it to its cell (#2985): the measured width is a rounded integer read
     // after layout, so it can lag a resize (a row opened, the vertical scrollbar showing) or
@@ -1210,12 +1226,15 @@ function DataTableView<T>({
             "@container overflow-auto",
             // Not measured yet, or outside the app's page (a dialog): the former cap.
             scrollRoom === undefined && "max-h-[calc(100dvh-12rem)]",
-            framed && "rounded-sm border border-elevation-subtle-soft",
+            // Natural width: the frame is drawn on the table, so it hugs the columns (the scroll box keeps the
+            // full width, as its container queries need a width of their own).
+            framed && !natural && "rounded-sm border border-elevation-subtle-soft",
           )}
         >
           <table
             data-layout={layout}
-            className={cn("w-full", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
+            data-natural-width={natural || undefined}
+            className={cn(natural ? "w-max" : "w-full", natural && framed && "border border-elevation-subtle-soft", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
           >
             <thead ref={setTableHead} data-testid="data-table-head" className="sticky top-0 z-10 bg-elevation-hover text-default-secondary">
               <tr ref={setHeadRow}>
