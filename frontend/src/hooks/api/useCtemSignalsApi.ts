@@ -736,7 +736,8 @@ export interface CtemAddedSource {
 
 export interface CtemAddedSourcesQuery {
   q?: string;
-  provider?: string;
+  /** The providers kept (the Provider filter is multi-select). */
+  providers?: readonly string[];
   /** The row states kept (`reading`, `paused`, `error`, `not_connected`). */
   states?: readonly string[];
   /** The kinds of finding kept. */
@@ -774,7 +775,7 @@ export function useCtemSourceCatalog(enabled = true) {
 export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true) {
   const params = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
   if (query.q?.trim()) params.set("q", query.q.trim());
-  if (query.provider) params.set("provider", query.provider);
+  for (const provider of query.providers ?? []) params.append("provider", provider);
   for (const state of query.states ?? []) params.append("state", state);
   for (const kind of query.kinds ?? []) params.append("kind", kind);
   if (query.sort) params.set("sort", query.sort);

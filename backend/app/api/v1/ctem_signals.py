@@ -656,7 +656,7 @@ async def ctem_added_source_catalog(
 @router.get("/added-sources")
 async def list_ctem_added_sources(
     q: str = Query(default="", max_length=200),
-    provider: str = Query(default="", max_length=40),
+    provider: list[str] = Query(default=[], max_length=50),
     paused: bool | None = None,
     state: list[str] = Query(default=[], max_length=4),
     kind: list[str] = Query(default=[], max_length=10),
@@ -668,7 +668,8 @@ async def list_ctem_added_sources(
 ) -> dict[str, Any]:
     """One page of the signal sources a person added (#4686), searched, filtered and sorted on the server.
 
-    Each row carries the paths it feeds, its computed ``state`` (``state`` filters on it: reading, paused,
+    ``provider`` may repeat (the Provider filter is multi-select). Each row carries the paths it feeds, its
+    computed ``state`` (``state`` filters on it: reading, paused,
     error, not_connected), the ``kinds`` of finding its provider produces (``kind`` filters on them), its
     open findings of 30 days and its last sighting. ``sort`` is ``key:asc|desc`` (name, kinds, paths,
     findings, last_seen, state, created).
@@ -680,7 +681,7 @@ async def list_ctem_added_sources(
         db,
         await _organization_id(db),
         q=q,
-        provider=provider,
+        providers=[p[:40] for p in provider],
         paused=paused,
         states=[s for s in state if s in added.SOURCE_STATES],
         kinds=kind,

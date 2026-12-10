@@ -162,3 +162,25 @@ async def test_a_source_outside_the_catalog_or_of_another_provider_writes_nothin
         with pytest.raises(added.AddedSourceError, match="Unknown webhook source"):
             await added.add_sources(session, org.id, [added.SourceRef("webhook", str(uuid.uuid4()))])
         assert await added.load_sources(session, org.id) == {}
+
+
+@pytest.mark.integration
+async def test_the_list_filters_on_every_provider_and_names_xtm_one_by_its_product() -> None:
+    """B6, B7 on #4736: several providers kept at once; XTM One's own source never reads as its key."""
+    provider, _, _ = _routable_provider()
+    own = next(iter(NO_INTEGRATION_PROVIDERS))
+    async with _database() as sessions, sessions() as session:
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        first = Integration(id=uuid.uuid4(), provider=provider, name="Alpha", status="connected")
+        session.add_all([org, first])
+        await session.flush()
+        await added.add_sources(session, org.id, [added.SourceRef(provider, str(first.id)), added.SourceRef(own)])
+        await session.commit()
+
+        both = await added.list_sources(session, org.id, providers=[provider, own.upper()])
+        assert both["total"] == 2
+        assert {r["name"] for r in both["sources"]} == {"Alpha", added.NO_INTEGRATION_NAMES[own]}
+        assert own not in {r["name"] for r in both["sources"]}
+        mine = await added.list_sources(session, org.id, providers=[own])
+        assert [r["provider"] for r in mine["sources"]] == [own]
+        assert (await added.list_sources(session, org.id, providers=[]))["total"] == 2

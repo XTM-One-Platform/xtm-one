@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CtemCatalogProvider } from "@/hooks/api/useCtemSignalsApi";
 import {
   addedSourceKey,
+  addedSourceName,
   addedSourceState,
   addSourceRoutes,
   catalogMatches,
@@ -24,6 +25,14 @@ const GITHUB: CtemCatalogProvider = {
 };
 
 describe("signals sources model", () => {
+  // B6 on #4736: a row never reads as a provider key.
+  it("names a source with no integration, or named by its key, by the product name", () => {
+    const name = (provider: string) => (provider === "xtm_one" ? "XTM One" : provider);
+    expect(addedSourceName({ provider: "xtm_one", integration_id: "", name: "xtm_one" }, name)).toBe("XTM One");
+    expect(addedSourceName({ provider: "xtm_one", integration_id: "x", name: "xtm_one" }, name)).toBe("XTM One");
+    expect(addedSourceName({ provider: "wiz", integration_id: "w1", name: "Wiz prod" }, name)).toBe("Wiz prod");
+  });
+
   // B2 and B3 on #4736: the table's sort reaches the API, and the row shows the state the API filters on.
   it("sends the table sort to the API and falls back to the name", () => {
     expect(sourcesApiSort({ key: "paths", direction: "desc" })).toBe("paths:desc");

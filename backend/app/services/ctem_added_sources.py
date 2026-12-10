@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS
-from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+from app.services.ctem_signal_sources import INVENTORY_PASS, OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
 
 #: The provider of a custom webhook source (``ctem_webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
@@ -55,6 +55,10 @@ class SourceRef:
 
     provider: str
     integration_id: str = ""
+
+
+#: The product name a source with no integration reads by, never its provider key (B6 on #4736).
+NO_INTEGRATION_NAMES: dict[str, str] = {INVENTORY_PASS[0]: "XTM One"}
 
 
 def _clean(ref: SourceRef) -> SourceRef:
@@ -354,7 +358,7 @@ async def list_sources(
     organization_id: uuid.UUID,
     *,
     q: str = "",
-    provider: str = "",
+    providers: Iterable[str] = (),
     paused: bool | None = None,
     states: Iterable[str] = (),
     kinds: Iterable[str] = (),
@@ -368,10 +372,10 @@ async def list_sources(
     provider), ``status``, ``state`` (:func:`source_state`), ``paused``, ``origin``, ``created_by``,
     ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
     every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
-    open findings seen in 30 days and its last sighting). *states* and *kinds* keep the rows carrying one of
-    them; *sort* is ``key:asc|desc`` over :data:`SORT_KEYS`. The organization's added sources are one
-    bounded list (one row per integration of a signal provider), read whole, then filtered, sorted and paged,
-    so a sort on a computed column (paths, state, findings) orders every match, not one page.
+    open findings seen in 30 days and its last sighting). *providers*, *states* and *kinds* keep the rows
+    carrying one of them; *sort* is ``key:asc|desc`` over :data:`SORT_KEYS`. The organization's added
+    sources are one bounded list (one row per integration of a signal provider), read whole, then filtered,
+    sorted and paged, so a sort on a computed column (paths, state, findings) orders every match, not one page.
     """
     from app.models.ctem_webhook_source import CtemWebhookSource
     from app.models.integration import Integration
@@ -402,8 +406,9 @@ async def list_sources(
     if q.strip():
         like = f"%{q.strip().lower()}%"
         stmt = stmt.where(or_(func.lower(name).like(like), CtemAddedSource.provider.like(like)))
-    if provider:
-        stmt = stmt.where(CtemAddedSource.provider == provider.strip().lower())
+    wanted_providers = sorted({p.strip().lower() for p in providers if p and p.strip()})
+    if wanted_providers:
+        stmt = stmt.where(CtemAddedSource.provider.in_(wanted_providers))
     if paused is not None:
         stmt = stmt.where(CtemAddedSource.paused.is_(paused))
     rows = (await db.execute(stmt)).all()
@@ -437,7 +442,7 @@ async def list_sources(
             {
                 "provider": source.provider,
                 "integration_id": source.integration_id,
-                "name": label,
+                "name": label if source.integration_id else NO_INTEGRATION_NAMES.get(source.provider, label),
                 "status": integration_status,
                 "state": state,
                 "paused": source.paused,

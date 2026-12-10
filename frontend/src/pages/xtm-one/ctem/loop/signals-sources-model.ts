@@ -13,6 +13,19 @@ export function providerDisplayName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
 }
 
+/**
+ * The name a Sources row reads by: a source with no integration (XTM One's own records), or one whose name is only its
+ * provider key, reads by the provider's product name, never the key (B6 on #4736).
+ */
+export function addedSourceName(
+  row: Pick<CtemAddedSource, "provider" | "integration_id" | "name">,
+  displayName: (provider: string) => string = providerDisplayName,
+): string {
+  const name = (row.name ?? "").trim();
+  if (!row.integration_id || !name || name === row.provider) return displayName(row.provider);
+  return name;
+}
+
 /** The paths the dialog ticks for a provider: those any of its sources feeds by default, in catalog order. */
 export function suggestedPaths(provider: CtemCatalogProvider): string[] {
   const wanted = new Set(provider.sources.flatMap((s) => s.suggested_paths));

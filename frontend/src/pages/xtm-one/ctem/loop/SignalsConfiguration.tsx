@@ -59,6 +59,7 @@ import {
 import {
   ADDED_SOURCE_STATE_LABEL,
   addedSourceKey,
+  addedSourceName,
   addedSourceState,
   FINDING_KIND_LABEL,
   findingKindLabel,
@@ -135,7 +136,8 @@ function SourcesTab() {
   const sources = useCtemAddedSources(
     {
       q: table.search,
-      provider: (table.filters.provider ?? [])[0],
+      // Every selected provider: the filter is multi-select, the API filters on the list (B7 on #4736).
+      providers: table.filters.provider ?? [],
       states: table.filters.state ?? [],
       kinds: table.filters.kind ?? [],
       sort: sourcesApiSort(table.sort),
@@ -157,6 +159,7 @@ function SourcesTab() {
   const rows = sources.data?.sources ?? [];
   const pathNames = (r: CtemAddedSource) => r.paths.map((p) => pathLabel.get(p) ?? p).join(", ");
   const kindsText = (r: CtemAddedSource) => (r.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ");
+  const nameOf = (r: CtemAddedSource) => addedSourceName(r, providerName);
 
   const run = (action: "pause" | "resume" | "remove", refs: CtemSourceRef[]) =>
     change.mutate(
@@ -192,13 +195,15 @@ function SourcesTab() {
         <span className="flex min-w-[12rem] max-w-[24rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
-            <TruncatedText text={r.name} className="block" />
-            <TruncatedText text={providerName(r.provider)} className="block content-compact text-default-secondary" />
+            <TruncatedText text={nameOf(r)} className="block" />
+            {r.integration_id && (
+              <TruncatedText text={providerName(r.provider)} className="block content-compact text-default-secondary" />
+            )}
           </span>
         </span>
       ),
-      sortValue: (r) => r.name.toLowerCase(),
-      csv: (r) => r.name,
+      sortValue: (r) => nameOf(r).toLowerCase(),
+      csv: (r) => nameOf(r),
     },
     {
       key: "kinds",
@@ -208,6 +213,8 @@ function SourcesTab() {
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
       hideable: true,
+      // Steps aside with Last finding below 56rem, so the table fits the 846 px card at 1080 in every language (B5 on #4736).
+      hideBelow: "4xl",
     },
     {
       key: "findings",
