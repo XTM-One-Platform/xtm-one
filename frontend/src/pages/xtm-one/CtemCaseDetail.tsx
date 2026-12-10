@@ -97,6 +97,7 @@ import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, 
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
+import { CaseChatButton } from "./ctem/CaseChatButton";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
@@ -903,6 +904,8 @@ export default function CtemCaseDetail() {
         hintLabel={t_i18n("About cases")}
         actions={
           <>
+            {/* Chat about the case with the fleet that runs it, whatever its state (#4629). */}
+            <CaseChatButton caseId={kase.id} owner={kase.owner_fleet} />
             {header.buttons.includes("accept") && (
               <Button variant="outline" onClick={() => open("accept")}>
                 {t_i18n("Accept risk")}

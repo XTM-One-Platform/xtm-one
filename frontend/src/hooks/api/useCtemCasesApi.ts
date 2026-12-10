@@ -782,6 +782,7 @@ export interface CtemCaseOwnerFleet {
   slug: string;
   name: string;
   active: boolean;
+  fleet_id?: string | null;
 }
 
 /**
@@ -1184,6 +1185,35 @@ export function useCtemCaseRuns(id: string | undefined, enabled: boolean) {
     enabled: Boolean(id) && enabled,
     refetchInterval: (query) => (query.state.data?.runs.some((r) => r.outcome === "active") ? 10_000 : REFETCH_INTERVAL_SLOW),
     ...notFoundIsOrdinary,
+  });
+}
+
+/** Why no chat about a case can open (backend `ctem_case_chat.REASONS`, #4629). */
+export type CtemCaseChatReason = "no_owner" | "no_orchestrator" | "agent_unavailable" | "chat_disabled";
+
+/** Who a chat about a case opens with: the owning fleet's orchestrator, or why none can (#4629). */
+export interface CtemCaseChatTarget {
+  available: boolean;
+  reason: CtemCaseChatReason | null;
+  fleet_id: string | null;
+  fleet_name: string | null;
+  agent_id: string | null;
+  agent_name: string | null;
+}
+
+export function useCtemCaseChatTarget(id: string | undefined, enabled = true) {
+  return useQuery<CtemCaseChatTarget>({
+    queryKey: ["ctem-cases", "case", id, "chat"],
+    queryFn: () => api.get(`/ctem-cases/${id}/chat`),
+    enabled: Boolean(id) && enabled,
+    ...notFoundIsOrdinary,
+  });
+}
+
+/** Start a conversation about the case with the agent that runs it, bound to the case (#4629). */
+export function useStartCtemCaseChat(id: string) {
+  return useMutation<CtemCaseChatTarget & { conversation_id: string }, Error, void>({
+    mutationFn: () => api.post(`/ctem-cases/${id}/chat`, {}),
   });
 }
 
