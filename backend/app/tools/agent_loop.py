@@ -151,6 +151,9 @@ from app.services.langfuse_tracing import (
     start_empty_response_retry_generation as _lf_start_empty_retry_gen,
 )
 from app.services.langfuse_tracing import (
+    start_finalize_delivery_span as _lf_start_finalize_delivery_span,
+)
+from app.services.langfuse_tracing import (
     start_iteration_span as _lf_start_iter_span,
 )
 from app.services.langfuse_tracing import (
@@ -319,6 +322,10 @@ class TerminalToolDecision:
     final_content: str | None
     reason: str
     detail: str | None = None
+    # Time spent serialising the final output, the one serialisation of the
+    # fast path: the string is reused for the response, the preview and the
+    # token stream.
+    serialize_ms: int = 0
 
 # ---------------------------------------------------------------------------
 # Model-aware context budgeting
@@ -6997,9 +7004,12 @@ def _terminal_tool_decision(
             f"type={type(output_schema).__name__} keys={list(output_schema.keys())[:8]}",
         )
 
+    _serialize_started = time.perf_counter()
+    final_content = json.dumps(final_output, ensure_ascii=False)
     return TerminalToolDecision(
-        json.dumps(final_output, ensure_ascii=False),
+        final_content,
         "final_llm_call_skipped",
+        serialize_ms=_elapsed_ms(_serialize_started),
     )
 
 
@@ -9969,6 +9979,13 @@ async def _emit_budget_warning(
 # frontend's incremental renderer is already smooth at these sizes.
 _SIMULATED_CHUNK_SIZE = 256
 _SIMULATED_CHUNK_DELAY = 0.002
+# Above this size a pre-generated text is delivered in large pieces with no
+# pacing: a multi-megabyte answer (a finalize tool's STIX bundle) typed out
+# 256 characters at a time cost thousands of callbacks and sleeps, minutes of
+# silent time for a machine caller with a step timeout, and no reader
+# watches a typing effect on that much text.
+_BULK_DELIVERY_THRESHOLD_CHARS = 64_000
+_BULK_DELIVERY_CHUNK_CHARS = 1_000_000
 
 # Hold-back window (chars) for text produced by a stream-with-tools LLM call.
 # While such a call is in flight we cannot know whether the text is a short
@@ -10011,6 +10028,10 @@ async def _stream_text_chunked(on_token: OnTokenCallback, text: str) -> None:
         return
     if len(text) <= _SIMULATED_CHUNK_SIZE:
         await _stream_token(on_token, text)
+        return
+    if len(text) > _BULK_DELIVERY_THRESHOLD_CHARS:
+        for i in range(0, len(text), _BULK_DELIVERY_CHUNK_CHARS):
+            await _stream_token(on_token, text[i : i + _BULK_DELIVERY_CHUNK_CHARS])
         return
     for i in range(0, len(text), _SIMULATED_CHUNK_SIZE):
         if i:
@@ -18206,14 +18227,36 @@ async def run_agent_loop(
                                 "final_llm_call_skipped": True,
                                 "final_output_source": "tool.bundle",
                                 "content_preview": _terminal_decision.final_content[:500],
+                                "final_content_chars": len(_terminal_decision.final_content),
+                                "finalize_serialize_ms": _terminal_decision.serialize_ms,
                             }
                         )
+                        # The delivery after the terminal tool is its own span,
+                        # so its time (serialisation, then the token stream)
+                        # shows in the trace instead of as silence.
+                        _delivery_ctx = _lf_start_finalize_delivery_span(
+                            _iter_ctx,
+                            tool_name=tc.name,
+                            content_chars=len(_terminal_decision.final_content),
+                            serialize_ms=_terminal_decision.serialize_ms,
+                            streamed=on_token is not None,
+                        )
+                        _delivery_started = time.perf_counter()
                         if on_token:
                             await _emit(on_event, {"status": "streaming"})
                             await _stream_text_chunked(
                                 on_token,
                                 _terminal_decision.final_content,
                             )
+                        _stream_ms = _elapsed_ms(_delivery_started)
+                        _iter_outcome["finalize_stream_ms"] = _stream_ms
+                        _lf_end_span(
+                            _delivery_ctx,
+                            output={
+                                "stream_ms": _stream_ms,
+                                "serialize_ms": _terminal_decision.serialize_ms,
+                            },
+                        )
                         return _fin_response
                     messages.append(
                         LLMMessage(
