@@ -702,6 +702,9 @@ def build_user_admin_tools(
                     results.append({"user": user.email, "status": "already_member" if add else "not_a_member"})
             if changed:
                 await db.flush()
+                from app.services.fleets import refresh_handovers_of_members
+
+                await refresh_handovers_of_members(db, changed)
                 verb = "Added" if add else "Removed"
                 await _audit(
                     db,

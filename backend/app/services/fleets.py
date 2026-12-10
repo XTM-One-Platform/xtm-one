@@ -44,9 +44,11 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.util import identity_key
 
 from app.models.agent import Agent
 from app.models.fleet import (
@@ -1981,7 +1983,7 @@ async def refresh_after_agent_write(db: AsyncSession, agent: Any, before: tuple)
     and those naming it."""
     if handover_audience(agent) == before:
         return 0
-    return await refresh_deprecated_handovers(db, holder_ids=[agent.id], target_ids=[agent.id])
+    return await refresh_handovers_of_agents(db, [agent.id])
 
 
 async def refresh_deprecated_handovers(
@@ -2018,41 +2020,67 @@ async def refresh_deprecated_handovers(
     # The reach query below reads the access this request just wrote.
     await db.flush()
     holders = (
-        (await db.execute(select(Agent).where(Agent.is_sandbox.isnot(True), or_(*conditions)))).scalars().all()
-    )
+        await db.execute(
+            select(Agent.id, Agent.handover_agent_ids, Agent.deprecated_handover_agent_ids).where(
+                Agent.is_sandbox.isnot(True), or_(*conditions)
+            )
+        )
+    ).all()
+    configured = {row.id: [t for t in _as_uuids(row.handover_agent_ids) if t != row.id] for row in holders}
+    every_target = {t for targets in configured.values() for t in targets}
+    # A target that no longer exists is never marked: its agent's deletion
+    # already took it out of the configuration.
+    existing = set((await db.execute(select(Agent.id).where(Agent.id.in_(every_target)))).scalars().all()) if every_target else set()
+    reached = await _handover_pairs_reached(db, list(configured), list(existing))
     changed = 0
-    for holder in holders:
-        targets = [t for t in _as_uuids(holder.handover_agent_ids) if t != holder.id]
-        held = await _handover_targets_reached(db, holder.id, targets)
-        deprecated = [str(t) for t in targets if t not in held] or None
-        if (holder.deprecated_handover_agent_ids or None) != deprecated:
-            holder.deprecated_handover_agent_ids = deprecated
+    for row in holders:
+        deprecated = [str(t) for t in configured[row.id] if t in existing and (row.id, t) not in reached] or None
+        if (row.deprecated_handover_agent_ids or None) != deprecated:
+            await db.execute(
+                update(Agent)
+                .where(Agent.id == row.id)
+                .values(deprecated_handover_agent_ids=deprecated)
+                .execution_options(synchronize_session=False)
+            )
+            # An agent the session already holds (the one this request edits)
+            # reads the new list, without a change of its own to flush.
+            held = db.identity_map.get(identity_key(Agent, row.id))
+            if held is not None:
+                set_committed_value(held, "deprecated_handover_agent_ids", deprecated)
             changed += 1
     return changed
 
 
-async def _handover_targets_reached(
-    db: AsyncSession, source_agent_id: uuid.UUID, target_ids: Sequence[uuid.UUID]
-) -> set[uuid.UUID]:
-    """The *target_ids* the agent *source_agent_id* reaches (:func:`handover_holder_reach_clause`)."""
-    candidates = list(target_ids)
-    if not candidates:
+async def refresh_handovers_of_agents(db: AsyncSession, agent_ids: Iterable[uuid.UUID]) -> int:
+    """Agents whose owner or audience changed, or that were just copied: their
+    own handovers and those naming them are judged again."""
+    ids = [i for i in agent_ids if i]
+    return await refresh_deprecated_handovers(db, holder_ids=ids, target_ids=ids) if ids else 0
+
+
+async def refresh_handovers_of_members(db: AsyncSession, user_ids: Iterable[uuid.UUID]) -> int:
+    """People whose groups or role changed: the handovers of the agents they own are judged again."""
+    ids = [i for i in user_ids if i]
+    return await refresh_deprecated_handovers(db, owner_ids=ids) if ids else 0
+
+
+async def _handover_pairs_reached(
+    db: AsyncSession, holder_ids: Sequence[uuid.UUID], target_ids: Sequence[uuid.UUID]
+) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    """The ``(holder, target)`` pairs, among *holder_ids* x *target_ids*, where
+    the holder reaches the target (:func:`handover_holder_reach_clause`), in one query."""
+    if not holder_ids or not target_ids:
         return set()
     from sqlalchemy.orm import aliased
 
     source, target = aliased(Agent), aliased(Agent)
-    return set(
-        (
-            await db.execute(
-                select(target.id)
-                .select_from(source)
-                .join(target, target.id.in_(candidates))
-                .where(source.id == source_agent_id, handover_holder_reach_clause(source, target))
-            )
-        )
-        .scalars()
-        .all()
+    rows = await db.execute(
+        select(source.id, target.id)
+        .select_from(source)
+        .join(target, target.id.in_(list(target_ids)))
+        .where(source.id.in_(list(holder_ids)), handover_holder_reach_clause(source, target))
     )
+    return {(holder, reached) for holder, reached in rows.all()}
 
 
 async def deprecated_handover_targets(

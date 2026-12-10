@@ -2697,6 +2697,10 @@ async def purge_agent_references(db: AsyncSession, agent_id: uuid.UUID) -> None:
             ag.handover_conditions = {
                 k: v for k, v in ag.handover_conditions.items() if str(k) != aid
             }
+        if ag.deprecated_handover_agent_ids and any(str(x) == aid for x in ag.deprecated_handover_agent_ids):
+            ag.deprecated_handover_agent_ids = [
+                x for x in ag.deprecated_handover_agent_ids if str(x) != aid
+            ] or None
 
     # ── General Assistant config (singleton) ──────────────────────────────
     ga = (

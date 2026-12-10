@@ -6,9 +6,12 @@ is no longer company-managed. They grant nothing at run time and every
 handover view marks them deprecated; the list is recomputed whenever access
 changes, so a target shared back is active again.
 
-Additive, nothing backfilled: a NULL list deprecates nothing, which is what
-an existing install holds, since access changes removed such targets from the
-configured lists until now.
+Additive, nothing backfilled: a NULL list deprecates nothing, so every
+configured handover keeps granting what it granted before the upgrade. Until
+now a configured handover was the grant until a clean-up removed it, and some
+access changes never ran one (a role change, the user-admin tools): such a
+handover stays active until its agent is next judged, at its next write or
+access change.
 
 Lock profile: a nullable column without a default is metadata-only, but the
 ALTER still takes ACCESS EXCLUSIVE on ``agents``, a hot table (every chat turn

@@ -1470,10 +1470,9 @@ async def update_user_role(
         )
 
     user.role = body.role
-    from app.services.fleets import refresh_deprecated_handovers
+    from app.services.fleets import refresh_handovers_of_members
 
-    # An administrator reaches every agent: the user's agents' handovers are judged again.
-    await refresh_deprecated_handovers(db, owner_ids=[user.id])
+    await refresh_handovers_of_members(db, [user.id])
     await log_audit(
         db,
         user=admin,

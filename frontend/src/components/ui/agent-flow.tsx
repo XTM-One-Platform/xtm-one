@@ -897,7 +897,8 @@ export function AgentFlowGraph({
     const ids = new Set<string>();
     for (const a of agentsProp) {
       for (const target of a.deprecated_handover_agent_ids ?? []) {
-        if (target === a.id || known.has(target)) continue;
+        // A mark whose target left the configuration draws nothing.
+        if (target === a.id || known.has(target) || !(a.handover_agent_ids ?? []).includes(target)) continue;
         if (edgeIds && !edgeIds.has(`${a.id}->${target}`)) continue;
         ids.add(target);
       }

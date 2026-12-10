@@ -82,6 +82,7 @@ from app.services.assignment_pause import (
     mark_schedule_resumed,
     pause_assignment,
 )
+from app.services.fleets import refresh_handovers_of_agents
 
 logger = logging.getLogger(__name__)
 
@@ -345,7 +346,7 @@ async def deactivate_user(
             continue
         await _transfer_agent(db, agent, user, successor, outcome, snapshot, now)
     if successor is not None:
-        await _refresh_handovers_of_moved(db, [agent.id for agent in agents if agent.user_id == successor.id])
+        await refresh_handovers_of_agents(db, [agent.id for agent in agents if agent.user_id == successor.id])
 
     # Fleets and workspaces: private ones stay with the account (they hold
     # nothing that runs); shared and company-managed ones go to the successor.
@@ -473,17 +474,6 @@ async def _transfer_agent(
             paused=paused,
         )
     )
-
-
-async def _refresh_handovers_of_moved(db: AsyncSession, agent_ids: list[uuid.UUID]) -> None:
-    """Judge again the handovers of the agents that changed owner, and those
-    naming them (``fleets.refresh_deprecated_handovers``), once all of them
-    have moved."""
-    if not agent_ids:
-        return
-    from app.services.fleets import refresh_deprecated_handovers
-
-    await refresh_deprecated_handovers(db, holder_ids=agent_ids, target_ids=agent_ids)
 
 
 async def _transfer_row(
@@ -887,7 +877,7 @@ async def reactivate_user(
             outcome.counts["transfers_restored"] = outcome.counts.get("transfers_restored", 0) + 1
             if model is Agent:
                 restored_agents.append(row.id)
-        await _refresh_handovers_of_moved(db, restored_agents)
+        await refresh_handovers_of_agents(db, restored_agents)
         for assignment_id in snap.get("assignments", []):
             assignment = await db.get(Assignment, uuid.UUID(assignment_id))
             if assignment is None or assignment.paused_reason != OWNER_DEACTIVATED_REASON:

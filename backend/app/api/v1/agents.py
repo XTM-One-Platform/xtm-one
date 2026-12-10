@@ -229,7 +229,7 @@ from app.services.fleets import (
     handover_audience,
     home_fleets_of,
     refresh_after_agent_write,
-    refresh_deprecated_handovers,
+    refresh_handovers_of_agents,
     refused_cross_fleet_handovers,
 )
 from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent
@@ -3577,7 +3577,7 @@ async def transfer_agent_owner(
     assignments follow the agent; a grant naming the new owner is dropped and,
     with *keep_access*, the former owner keeps a ``config`` grant. Its
     handovers, and those naming it, are judged again
-    (``fleets.refresh_deprecated_handovers``), never rewritten. The caller
+    (``fleets.refresh_handovers_of_agents``), never rewritten. The caller
     commits. ``False`` when the agent already belongs to *new_owner_id*.
 
     A batch that moves several agents passes *deferred_refresh*: the agent is
@@ -3606,7 +3606,7 @@ async def transfer_agent_owner(
     if deferred_refresh is not None:
         deferred_refresh.append(agent)
     else:
-        await refresh_deprecated_handovers(db, holder_ids=[agent.id], target_ids=[agent.id])
+        await refresh_handovers_of_agents(db, [agent.id])
     return True
 
 
@@ -4024,6 +4024,9 @@ async def copy_agent_for_user(
             )
         )
 
+    # The copy's handovers are judged for its own owner: none inherits the
+    # source's mark, and one the copier does not reach is deprecated.
+    await refresh_handovers_of_agents(db, [new_agent.id])
     return new_agent, wf_count, dropped
 
 
