@@ -341,6 +341,22 @@ async def mcp_server_broken(db: AsyncSession, now: datetime) -> list[CheckResult
 DISTRIBUTION_LAG = {"hourly": timedelta(hours=3), "daily": timedelta(days=2), "weekly": timedelta(days=8)}
 
 
+def distribution_lagging(view: dict[str, Any], frequency: str, now: datetime) -> bool:
+    """Whether a destination went longer than its frequency's limit without a good push.
+
+    The lag runs from the last good push; a destination with no good push yet (a sync that last ran
+    before the run record existed, or one whose findings were just switched on) is measured from its
+    last run instead, so it is never flagged before the limit has passed (review on #4740).
+    """
+    if view["state"] == "never_run":
+        return False
+    reference = view["last_success_at"] or view["last_run_at"]
+    if not reference:
+        return False
+    limit = DISTRIBUTION_LAG.get(frequency, DISTRIBUTION_LAG["daily"])
+    return now - datetime.fromisoformat(reference) > limit
+
+
 def distribution_cause(view: dict[str, Any], lagging: bool) -> str:
     """Why a destination fails, as its evidence states it (UX round 1 B2 on #4740: never a bare "ok" on a failing row).
 
@@ -383,10 +399,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
         if not distribution.is_destination(sync):
             continue
         view = distribution.destination_view(sync)
-        last_success = view["last_success_at"]
-        since = datetime.fromisoformat(last_success) if last_success else None
-        limit = DISTRIBUTION_LAG.get(str(sync.frequency), DISTRIBUTION_LAG["daily"])
-        lagging = view["state"] != "never_run" and (since is None or now - since > limit)
+        lagging = distribution_lagging(view, str(sync.frequency), now)
         failing = view["state"] != "not_supported" and (
             view["state"] == "error" or view["rejected"] > 0 or bool(view["paused_reason"]) or lagging
         )
@@ -396,7 +409,7 @@ async def distribution_destination(db: AsyncSession, now: datetime) -> list[Chec
             "pushed": view["pushed"],
             "withdrawn": view["withdrawn"],
             "rejected": view["rejected"],
-            "last_success_at": last_success or "",
+            "last_success_at": view["last_success_at"] or "",
         }
         last_error = (view["error"] or view["paused_reason"])[:300]
         if last_error:

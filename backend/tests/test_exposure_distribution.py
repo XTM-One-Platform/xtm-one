@@ -123,3 +123,21 @@ def test_the_health_evidence_names_the_cause_of_a_failing_destination() -> None:
     assert distribution_cause(base, lagging=False) == "ok"
     assert distribution_cause({**base, "state": "never_run"}, lagging=False) == "never_run"
     assert distribution_cause({**base, "state": "not_supported"}, lagging=True) == "not_supported"
+
+
+def test_a_destination_with_no_good_push_yet_lags_from_its_last_run() -> None:
+    """Review on #4740: no false warning before the lag limit when the run record has no good push yet."""
+    from datetime import timedelta
+
+    from app.services.health.platform_checks import distribution_lagging
+
+    view = {"state": "ok", "last_success_at": None, "last_run_at": (NOW - timedelta(hours=1)).isoformat()}
+    assert distribution_lagging(view, "daily", NOW) is False
+    assert distribution_lagging(view, "weekly", NOW) is False
+    stale = {**view, "last_run_at": (NOW - timedelta(days=3)).isoformat()}
+    assert distribution_lagging(stale, "daily", NOW) is True
+    good = {**stale, "last_success_at": (NOW - timedelta(hours=2)).isoformat()}
+    assert distribution_lagging(good, "daily", NOW) is False
+    assert distribution_lagging({**good, "last_success_at": (NOW - timedelta(hours=4)).isoformat()}, "hourly", NOW)
+    assert distribution_lagging({**view, "state": "never_run", "last_run_at": None}, "daily", NOW) is False
+    assert distribution_lagging({**view, "last_run_at": None}, "daily", NOW) is False
