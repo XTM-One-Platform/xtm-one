@@ -13,12 +13,17 @@ import type * as React from "react";
 import { Link as RouterLink } from "react-router-dom";
 import type { IconName } from "@filigran/design-system";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseRun } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
+import { toolDisplayName } from "@/lib/constants";
 import { AUDIT_PHASE_LABEL, type AuditRow } from "@/lib/ctem-case-audit";
+import { GATE_LABEL } from "./case-gates";
 import { CASE_FACT_ICON, CaseAutonomyChip, CaseFactChip, CaseIcon, actorIcon, caseEventIcon } from "./case-icons";
 import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { eventIssueLabel } from "./case-issue-label";
+import { evidenceRequestStep } from "./case-events";
+import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
 
 interface CaseEventDialogProps {
   /** The row shown; null closes the dialog. */
@@ -35,6 +40,53 @@ interface CaseEventDialogProps {
   history?: readonly CtemCaseEvent[];
   /** Where the run page goes back to. */
   backTo: string;
+}
+
+function NoteReferences({ references, backTo }: { references: NoteReference[]; backTo: string }) {
+  const { t_i18n } = useFormatter();
+  const label = (ref: NoteReference): string => {
+    if (ref.kind === "run") return t_i18n("Run");
+    if (ref.kind === "work_item") return t_i18n("Work item");
+    if (ref.kind === "gate") return GATE_LABEL[ref.id] ? t_i18n(GATE_LABEL[ref.id]) : t_i18n("Gate");
+    if (ref.kind === "tool") return toolDisplayName(ref.id, t_i18n);
+    if (ref.kind === "decision") return t_i18n("Decision");
+    if (ref.kind === "case") return t_i18n("Case");
+    // An entry the reader cannot classify is shown as written, never as a bare word (#4437).
+    return ref.id;
+  };
+  const href = (ref: NoteReference): string | null => {
+    if (!UUID.test(ref.id)) return null;
+    if (ref.kind === "run") return `/operations/executions/${ref.id}`;
+    if (ref.kind === "work_item" || ref.kind === "decision") return `/tasks/work-items/${ref.id}`;
+    if (ref.kind === "case") return `/ctem/cases/${ref.id}`;
+    return null;
+  };
+  // An 8-character prefix is the only handle the entry carries: shown beside the label, never dropped (#4437).
+  const shortId = (ref: NoteReference): string | null => (ref.kind !== "other" && SHORT_ID.test(ref.id) ? ref.id : null);
+  return (
+    <section className="flex flex-col gap-1" aria-label={t_i18n("References")} data-testid="ctem-case-event-references">
+      <h4 className="content-compact text-default-secondary">{t_i18n("References")}</h4>
+      <ul className="flex flex-col gap-0.5 content-compact">
+        {references.map((ref, i) => {
+          const to = href(ref);
+          return (
+            <li key={`${ref.id}-${i}`} className="flex min-w-0 items-baseline gap-1.5" title={ref.id}>
+              {ref.marker && <span className="text-default-secondary">{ref.marker}</span>}
+              {to ? (
+                <RouterLink to={to} state={{ backTo, backLabel: "Back to Case" }} className="font-medium text-accent hover:underline">
+                  {label(ref)}
+                </RouterLink>
+              ) : (
+                <span className="min-w-0 break-words">{label(ref)}</span>
+              )}
+              {shortId(ref) && <span className="font-mono text-default-secondary">{shortId(ref)}</span>}
+              {ref.by && <span className="min-w-0 truncate text-default-secondary">{ref.by}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 /** One fact of the dialog: its icon and label, then its value. */
@@ -69,13 +121,16 @@ export function CaseEventDialog({
   const run = row?.kind === "run" ? row.run : null;
   const change = event && event.kind !== "gate" ? changeText(event) : null;
   const record = event?.kind === "gate" && event.from ? gateRecordOf(gates, event.from) : null;
-  const note = event?.kind === "note" ? (event.reason ?? "").trim() || (event.headline ?? "").trim() : "";
+  const fullNote = event?.kind === "note" ? (event.reason ?? "").trim() || (event.headline ?? "").trim() : "";
+  const { prose: note, references } = splitNoteReferences(fullNote);
   // The member in words, never its id (#1936): a signal by its name, an issue by its CVE.
   const issue = event ? eventIssueLabel(event, t_i18n) : null;
   // An applied change's evidence is its `{ids, rollback}` JSON, drawn in words on the
   // Mobilization card: never printed raw here (UX round 1 on #2076, B2).
   const evidence =
-    event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change"
+    event && event.kind !== "gate" && event.kind !== "ticket" && event.kind !== "retest_requested" && event.kind !== "applied_change" &&
+    // A request the platform closed says so in the title, never its stored marker (#4352).
+    evidenceRequestStep(event) !== "closed"
       ? event.evidence
       : null;
   // Each thing said once (UX round 1 on #1708, B1): a gate row's record says what happened
@@ -141,11 +196,12 @@ export function CaseEventDialog({
                     <CaseIcon name={caseEventIcon("note")} />
                     {t_i18n("Note")}
                   </h4>
-                  <p className="whitespace-pre-wrap" data-testid="ctem-case-event-note">
-                    {note}
-                  </p>
+                  {/* Markdown, HTML shown as typed and never run (#4361, #4375 B3): older plain notes keep their line breaks. */}
+                  <MarkdownText text={note} breaks htmlAsText className="content-base" testId="ctem-case-event-note" />
                 </section>
               )}
+
+              {references.length > 0 && <NoteReferences references={references} backTo={backTo} />}
 
               {record && (
                 <GateDecisionRecord

@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { CtemCaseSummary } from "@/hooks/api/useCtemCasesApi";
+import { renderWithProviders } from "@/testing/providers";
+import { CaseNextCheckCell, CaseNextCheckLine, caseNextCheck } from "./case-next-check";
+
+type Check = NonNullable<CtemCaseSummary["next_check"]>;
+
+const check = (over: Partial<Check> = {}): Check => ({
+  kind: "time",
+  due_at: "2026-12-10T09:00:00Z",
+  action: "read the next port scan results",
+  after_sla: false,
+  ...over,
+});
+
+describe("caseNextCheck (#4309)", () => {
+  it("serves the armed reminder of an open case only", () => {
+    expect(caseNextCheck({ state: "analyzing", next_check: check() })).toEqual(check());
+    expect(caseNextCheck({ state: "remediating", next_check: check() })).toEqual(check());
+    expect(caseNextCheck({ state: "resolved", next_check: check() })).toBeNull();
+    expect(caseNextCheck({ state: "analyzing", next_check: null })).toBeNull();
+    expect(caseNextCheck({ state: "analyzing" })).toBeNull();
+  });
+});
+
+describe("CaseNextCheckLine (#4309)", () => {
+  it("shows the date and the deferred step with a neutral tone before the SLA", () => {
+    renderWithProviders(
+        <>
+        <CaseNextCheckLine c={{ state: "analyzing", next_check: check() }} />
+        </>,
+    );
+    const line = screen.getByTestId("ctem-case-next-check");
+    expect(line.textContent).toContain("Next check");
+    expect(line.textContent).toContain("read the next port scan results");
+    expect(line.getAttribute("data-after-sla")).toBe("false");
+  });
+
+  it("reads in warning tone and shows the after-SLA marker outside the cut sentence", () => {
+    renderWithProviders(
+        <>
+        <CaseNextCheckLine c={{ state: "analyzing", next_check: check({ after_sla: true }) }} />
+        </>,
+    );
+    const line = screen.getByTestId("ctem-case-next-check");
+    expect(line.getAttribute("data-after-sla")).toBe("true");
+    expect(screen.getByTestId("ctem-case-next-check-after-sla").textContent).toContain("after SLA");
+    expect(line.textContent).not.toContain("(after the SLA due date)");
+  });
+
+  it("draws no after-SLA marker before the SLA", () => {
+    renderWithProviders(
+        <>
+        <CaseNextCheckLine c={{ state: "analyzing", next_check: check() }} />
+        </>,
+    );
+    expect(screen.queryByTestId("ctem-case-next-check-after-sla")).toBeNull();
+  });
+
+  it("shows the date alone when the reminder names no step, and nothing on a case with no reminder", () => {
+    const { container } = renderWithProviders(
+        <>
+        <CaseNextCheckLine c={{ state: "analyzing", next_check: check({ action: null }) }} />
+        <CaseNextCheckLine c={{ state: "analyzing", next_check: null }} />
+        </>,
+    );
+    const lines = container.querySelectorAll("[data-testid='ctem-case-next-check']");
+    expect(lines).toHaveLength(1);
+    expect(lines[0].textContent).toMatch(/^Next check [^:]*\d{2}:\d{2}( [AP]M)?$/);
+  });
+});
+
+describe("CaseNextCheckCell (#4309, UX r1 B1 on #4323)", () => {
+  it("reads the day and month alone in the list column, the step kept for the tooltip", () => {
+    renderWithProviders(
+        <>
+        <CaseNextCheckCell c={{ state: "analyzing", next_check: check({ after_sla: true }) }} />
+        </>,
+    );
+    const cell = screen.getByTestId("ctem-case-next-check-cell");
+    expect(cell.getAttribute("data-after-sla")).toBe("true");
+    expect(cell.textContent).toMatch(/^Next check [^:]+$/);
+    expect(cell.textContent).not.toContain("read the next port scan results");
+  });
+
+  it("draws nothing on a closed case", () => {
+    const { container } = renderWithProviders(
+        <>
+        <CaseNextCheckCell c={{ state: "resolved", next_check: check() }} />
+        </>,
+    );
+    expect(container.querySelector("[data-testid='ctem-case-next-check-cell']")).toBeNull();
+  });
+});

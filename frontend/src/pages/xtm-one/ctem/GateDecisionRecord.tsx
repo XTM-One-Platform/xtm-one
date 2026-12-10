@@ -30,7 +30,7 @@ import { useFormatter } from "@/i18n";
 import { IN_APP_LINK_CLASS } from "@/components/ui/in-app-link";
 import { workItemPath } from "@/lib/task-routes";
 import { useOpenCaseDecision } from "./CaseDecisionDialog";
-import { CASE_EVENT_LABEL } from "./case-events";
+import { caseEventLabel } from "./case-events";
 import { PQC_DEADLINE_RISK_LABELS, pqcDeadlineRiskOf, pqcDeadlineRiskText } from "./pqc-compliance";
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, freeTextAnswer, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
@@ -486,7 +486,7 @@ export function GateDecisionRecord({
                 // A past compliance deadline is overdue, never "at risk" (UX round 5 on #3981, B1).
                 <span className="min-w-0">{t_i18n(PQC_DEADLINE_RISK_LABELS[nextRisk.status])}</span>
               ) : (
-                <span className="min-w-0">{t_i18n((next.kind && CASE_EVENT_LABEL[next.kind]) || "Case updated")}</span>
+                <span className="min-w-0">{t_i18n(caseEventLabel(next) ?? "Case updated")}</span>
               )}
               {nextRisk && (
                 <span className="min-w-0 text-default-secondary" data-testid={`${testId}-next-risk`}>

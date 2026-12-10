@@ -117,6 +117,14 @@ class ProviderCapabilities:
     #: The account can be shown available on the platform (``set_presence``):
     #: a Teams account with no client signed in reads Offline otherwise (#3877).
     presence: bool = False
+    #: The account's owner may instruct the agent from their own messages
+    #: (``rules`` trigger ``owner_instruction``): the platform authenticates
+    #: the account's own posts (``from_account``), reports its mentions of
+    #: itself (``mentions_account``), and hears them where the rule listens.
+    owner_instructions: bool = False
+    #: A reply's text can be colored (``ProviderSession.text_color``, a name of
+    #: ``rules.REPLY_COLORS``): what the agent wrote, and why, shows in the conversation.
+    colored_replies: bool = False
 
 
 #: Where an account's signature comes from: ``own`` - the provider
@@ -165,6 +173,10 @@ class ProviderSession:
     #: What the provider did to the last reply it posted that the pipeline
     #: records (a Teams reply: the ``@`` names it mentioned and those it left as text).
     delivery: dict[str, Any] = field(default_factory=dict)
+    #: The color the next reply's text is posted in (``pipeline._post`` sets it,
+    #: ``rules.reply_color``); ``None``: the platform's own. Read by a provider
+    #: with ``capabilities.colored_replies``.
+    text_color: str | None = None
     headers: dict[str, str] = field(init=False)
 
     def __post_init__(self) -> None:

@@ -44,6 +44,9 @@ describe("caseLoopMarks", () => {
   it("marks an open case past its SLA as escalated", () => {
     expect(caseLoopMarks({ state: "remediating", validations: passed, sla_breached_at: "x" })).toMatchObject({ reopened: false, escalated: true, closedOnRetest: false });
   });
+  it("never marks an unproven case escalated: its SLA is indicative (#4312)", () => {
+    expect(caseLoopMarks({ state: "remediating", validations: passed, sla_breached_at: "x", sla_provisional: true }).escalated).toBe(false);
+  });
   it("marks nothing on a resolved case whose last validation is not a passing re-test", () => {
     expect(caseLoopMarks({ state: "resolved", validations: failed, sla_breached_at: "x" })).toEqual({
       reopened: false,
@@ -129,6 +132,9 @@ describe("actNowCases", () => {
     expect(scopes.get("a")?.criticality).toBe("high");
     expect(scopes.get("e")?.primaryAssets).toEqual(["Customer data"]);
     expect(actNowCases(cases, scopes).map((c) => c.id)).toEqual(["e", "a", "b", "c"]);
+    // #4312 (UX r1 B1): an unproven case's indicative SLA sorts as no SLA.
+    const provisional = cases.map((c) => (c.id === "b" ? { ...c, sla_provisional: true } : c));
+    expect(actNowCases(provisional).map((c) => c.id)).toEqual(["a", "e", "b", "c"]);
   });
 
   it("names a primary asset the scope gate reached through an asset, once (#2343)", () => {

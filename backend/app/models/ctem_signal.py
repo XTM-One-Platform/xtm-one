@@ -23,7 +23,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -78,6 +78,8 @@ class CtemSignal(Base):
         Index("ix_ctem_signals_org_first_seen", "organization_id", "first_seen_at", "id"),
         Index("ix_ctem_signals_org_source", "organization_id", "source_provider"),
         Index("ix_ctem_signals_org_case", "organization_id", "case_id"),
+        # #4524 slice 5: the related signals of a subject, read once per decided row (migration u4524sigsubj1).
+        Index("ix_ctem_signals_org_subject", "organization_id", "subject_kind", text("lower(subject_ref)")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

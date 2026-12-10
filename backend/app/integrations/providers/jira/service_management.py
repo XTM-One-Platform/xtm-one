@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.integrations.file_delivery import read_pipe_file, uploaded_file_answer
+from app.services.content_safety import single_line
+from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
 
 from ._common import (
     _SOURCE,
@@ -25,6 +27,19 @@ from ._common import (
 from ._common import jira_request as _request
 
 _REQUEST_STATUS = ("OPEN_REQUESTS", "CLOSED_REQUESTS", "ALL_REQUESTS")
+
+# A file shared with a requester is read whole from the run: same cap as an issue attachment.
+_MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024
+# Files shared under one comment.
+_MAX_SHARED_FILES = 10
+
+
+def _file_id_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list):
+        return []
+    return [str(v).strip() for v in value if str(v or "").strip()]
 
 
 def _account_ids(value: Any) -> list[str]:
@@ -295,10 +310,111 @@ def register(
                 )
         return "\n".join(lines)
 
+    async def _share_files(
+        issue_key: str, body: str, is_public: bool, file_ids: list[str], file_context: FileContext | None
+    ) -> str | ToolResult:
+        """Attach files of the run to a request under one comment, through the Service Desk API.
+
+        A file added there is shown to the requester on the customer portal when
+        ``public`` is true; a platform issue attachment never is.
+        """
+        if len(file_ids) > _MAX_SHARED_FILES:
+            return ToolResult(
+                tool_call_id="",
+                content=f"Error: at most {_MAX_SHARED_FILES} files per comment ({len(file_ids)} given).",
+                is_error=True,
+            )
+        files: list[tuple[str, bytes, str, str]] = []
+        for file_id in file_ids:
+            piped = await read_pipe_file(
+                file_context, file_id, max_bytes=_MAX_SHARED_FILE_BYTES, target="Jira Service Management"
+            )
+            if isinstance(piped, str):
+                return ToolResult(tool_call_id="", content=piped, is_error=True)
+            data, filename, mime_type = piped
+            files.append((file_id, data, filename, mime_type))
+        resp, err = await _request(
+            "get", f"{api}/request/{issue_key}", f"read request {issue_key}", headers=headers
+        )
+        if err:
+            return err
+        desk_id = str((resp.json() or {}).get("serviceDeskId") or "").strip()
+        if not desk_id:
+            return f"Error: Jira returned no service desk id for request {issue_key}; nothing was attached."
+        upload_headers = {**headers, "X-Atlassian-Token": "no-check", "X-ExperimentalApi": "opt-in"}
+        temporary_ids: list[str] = []
+        for file_id, data, filename, mime_type in files:
+            resp, err = await _request(
+                "post",
+                f"{api}/servicedesk/{desk_id}/attachTemporaryFile",
+                f"upload file {file_id} to service desk {desk_id}",
+                headers=upload_headers,
+                files={"file": (filename, data, mime_type)},
+            )
+            if err:
+                return f"{err}\nNothing was attached to {issue_key} and no comment was added."
+            temporary = (resp.json() or {}).get("temporaryAttachments") or []
+            temp_id = str(temporary[0].get("temporaryAttachmentId") or "") if temporary and isinstance(temporary[0], dict) else ""
+            if not temp_id:
+                return (
+                    f"Error: Jira returned no temporary attachment id for file {file_id}; "
+                    f"nothing was attached to {issue_key} and no comment was added."
+                )
+            temporary_ids.append(temp_id)
+        resp, err = await _request(
+            "post",
+            f"{api}/request/{issue_key}/attachment",
+            f"attach files to request {issue_key}",
+            headers={**headers, "X-ExperimentalApi": "opt-in"},
+            json={
+                "temporaryAttachmentIds": temporary_ids,
+                "public": is_public,
+                "additionalComment": {"body": body},
+            },
+        )
+        if err:
+            return f"{err}\nNo comment was added to {issue_key}."
+        created = resp.json() or {}
+        comment_id = (created.get("comment") or {}).get("id") if isinstance(created.get("comment"), dict) else None
+        raw_values = (created.get("attachments") or {}).get("values") if isinstance(created.get("attachments"), dict) else None
+        values = [a for a in raw_values or [] if isinstance(a, dict)]
+        visibility = "public" if is_public else "internal"
+        shared = ", ".join(f"file {fid}" for fid, *_ in files)
+        head = (
+            f"Comment added to request {issue_key} ({visibility}, id: {comment_id or '?'}) "
+            f"with {len(files)} attachment(s): {shared}."
+        )
+        if is_public:
+            head += " The requester sees the files under the comment on the customer portal."
+        details = [f"Jira attachment: {single_line(str(a.get('filename') or '?'))}" for a in values]
+        return uploaded_file_answer(
+            head,
+            target="Jira Service Management",
+            filename=", ".join(name for _, _, name, _ in files),
+            details=details,
+            links=[
+                ("Download URL", (a.get("_links") or {}).get("content"))
+                for a in values
+                if isinstance(a.get("_links"), dict)
+            ],
+        )
+
     async def add_jira_service_request_comment(
-        issue_key: str, body: str, is_public: bool = True
-    ) -> str:
-        """Add a comment to a JSM request. is_public=True is visible to the customer."""
+        issue_key: str,
+        body: str,
+        is_public: bool = True,
+        file_ids: list[str] | None = None,
+        file_context: FileContext | None = None,
+    ) -> str | ToolResult:
+        """Add a comment to a JSM request. is_public=True is visible to the customer.
+
+        With file_ids, the files of the run are attached under the comment
+        through the Service Desk API, so a public comment shows them to the
+        requester on the customer portal.
+        """
+        ids = _file_id_list(file_ids)
+        if ids:
+            return await _share_files(issue_key, body, is_public, ids, file_context)
         _, err = await _request(
             "post",
             f"{api}/request/{issue_key}/comment",
@@ -753,13 +869,22 @@ def register(
         ),
         ToolDefinition(
             name="add_jira_service_request_comment",
-            description="Add a comment to a JSM request. is_public=True is visible to the customer; False is an internal note.",
+            description=(
+                "Add a comment to a JSM request. is_public=True is visible to the customer; False is an "
+                "internal note. file_ids attach files of this conversation under the comment, shown to the "
+                "requester on the portal when public."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "issue_key": {"type": "string", "description": "Request issue key"},
                     "body": {"type": "string", "description": "Comment text"},
                     "is_public": {"type": "boolean", "description": "Visible to customer", "default": True},
+                    "file_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional file_ids of this conversation to attach under the comment (at most 10)",
+                    },
                 },
                 "required": ["issue_key", "body"],
             },

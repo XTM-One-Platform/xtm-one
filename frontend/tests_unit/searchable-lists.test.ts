@@ -56,6 +56,7 @@ const FIXED_LISTS: Record<string, string> = {
   "pages/integration-detail/OpenAPISpecTab.tsx | compatible": "the authentication options compatible with the spec",
   "pages/NewIntegration.tsx | selected.supported_auth_types": "the authentication types a provider supports",
   "pages/profile/agent-accounts/AgentAccountEditor.tsx | types": "the conversation types of a messaging platform",
+  "pages/profile/agent-accounts/AgentAccountRules.tsx | triggers": "a rule's triggers, at most three fixed values: the provider's capability only hides one (#4537)",
   "pages/profile/ApiKeyDialog.tsx | expiryOptions": "the expiry presets the policy allows, shortest first",
   "pages/profile/ApiKeyDialog.tsx | policy.quota_periods": "the quota periods, shortest first",
   "pages/settings/OrganizationExposureCards.tsx | Object.entries(labels)": "the asset type, exposure, environment, exclusion kind and knowledge kind of an organization row, three to nine fixed constants in rank order",

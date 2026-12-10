@@ -62,11 +62,13 @@ def test_a_search_row_becomes_the_provisioned_finding_created_delivery() -> None
     # Path 5, outside lens, the finding_created source: the live trigger's row.
     assert (row.trigger_path, row.lens, row.source) == ("new_exposure", "outside", "finding_created")
     # Keyed on the OpenAEV finding id, as the live delivery, so a second resync adds nothing.
-    assert fields["external_id"] == "f-1" and fields["ref"] == "openaev finding f-1"
+    # #4418: the subject is the finding's asset, the key stays the finding id.
+    assert fields["external_id"] == "f-1" and fields["ref"] == "host-1"
     # #3208: the CVE is named once, and the attached asset is evidence the scope gate reads.
     assert fields["label"] == "CVE-2026-0001 on host-1"
     assert fields["evidence"]["assets"] == ["host-1"]
-    assert fields["evidence"]["platform_url"] == "https://aev.example"
+    # #4566: the finding's own page, as live intake links it, never the OpenAEV home.
+    assert fields["evidence"]["platform_url"] == "https://aev.example/admin/findings/f-1"
 
 
 def test_a_row_without_an_id_is_left_out() -> None:

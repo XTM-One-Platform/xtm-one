@@ -25,14 +25,17 @@ def test_the_defaults_are_30_and_90_days():
     assert Settings.model_fields["ctem_signal_unmatched_retention_days"].default == 30
 
 
-def test_unmatched_signals_have_their_own_window_and_keep_a_dismissal():
-    assert retention.STATE_WINDOWS["to_validate"] == "ctem_signal_unmatched_days"
+def test_parked_signals_are_never_a_retention_state_and_a_discard_keeps_a_dismissal():
+    """#4282: ``to_validate`` is never deleted by the sweep, whatever the unmatched window."""
     from datetime import UTC, datetime
 
-    rules = retention.expired_rules("to_validate", datetime(2026, 11, 28, tzinfo=UTC))
+    assert "to_validate" not in retention.STATE_WINDOWS
+    assert "to_validate" in retention.NEVER_DELETED
+    with pytest.raises(ValueError):
+        retention.expired_rules("to_validate", datetime(2026, 11, 28, tzinfo=UTC))
+    rules = retention.expired_rules("discarded", datetime(2026, 11, 28, tzinfo=UTC))
     sql = " ".join(str(rule) for rule in rules)
     assert "ctem_signals.decision[" in sql, "a signal a person dismissed is never deleted"
-    assert len(rules) == len(retention.expired_rules("discarded", datetime(2026, 11, 28, tzinfo=UTC)))
 
 
 def test_the_admin_window_wins_and_0_turns_a_rule_off(monkeypatch):
@@ -70,7 +73,7 @@ async def test_0_windows_open_no_session():
         {"ctem_signal_discarded_days": 0, "ctem_signal_watchlist_days": 0, "ctem_signal_unmatched_days": 0},
         sessions=_no_session,
     )
-    assert deleted == {"discarded": 0, "watchlist": 0, "to_validate": 0} and more is False
+    assert deleted == {"discarded": 0, "watchlist": 0} and more is False
 
 
 class _Redis:
@@ -126,7 +129,7 @@ async def test_the_pass_is_skipped_during_a_purge(monkeypatch):
     sweep = AsyncMock()
     monkeypatch.setattr(retention, "purge_expired_signals", sweep)
     deleted, more = await retention.run_pass()
-    assert deleted == {"discarded": 0, "watchlist": 0, "to_validate": 0} and more is False
+    assert deleted == {"discarded": 0, "watchlist": 0} and more is False
     sweep.assert_not_awaited()
 
 

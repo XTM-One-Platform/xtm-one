@@ -67,7 +67,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _cve(*_a: Any, **_k: Any) -> None:
         return None
 
-    async def _scenarios(_db: Any, *, user_id: Any) -> Any:
+    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> Any:
         return gate.ScenarioIndex(note="")
 
     monkeypatch.setattr(store, "_gated_page", _page)

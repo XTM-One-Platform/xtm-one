@@ -1264,6 +1264,11 @@ class Settings(BaseSettings):
     # The connections of the signal inbox drain's own engine (#2584), never the
     # web pool: an OpenCTI catch-up waits on these, the UI does not.
     ctem_signal_intake_db_pool_size: int = 4
+    # Signal-source webhook deliveries one process handles at once (#4354); past it a
+    # delivery waits for a slot before its body is read, never refused (OpenCTI never
+    # retries). Clamped to 1..64 and to half of db_pool_size + db_max_overflow, so a
+    # burst never exhausts the web pool.
+    ctem_signal_source_webhook_concurrency: int = 8
     # How many entities a purge resync gates at once (#3139), across every route it
     # reads at the same time; each holds one web pool connection. Clamped to 1..20.
     ctem_signal_resync_concurrency: int = 12
@@ -1528,7 +1533,8 @@ class Settings(BaseSettings):
     # unreachable: below it an offload failure stores the payload inline
     # (fidelity beats tidiness), above it the row records the failure so the
     # loss is visible rather than silent.  Set the threshold to 0 to disable
-    # offloading entirely and always store inline.
+    # offloading entirely and always store inline.  Unset, it drops to 64 KiB
+    # when object storage is configured: rows that big bloat the database (#1535).
     trace_payload_offload_threshold_bytes: int = 1_048_576  # 1 MiB
     trace_payload_hard_max_bytes: int = 33_554_432  # 32 MiB
 
@@ -4525,6 +4531,8 @@ class Settings(BaseSettings):
         # and beyond 256 MiB the payload would not survive a JSONB round-trip
         # if the offload later failed and fell back to inline storage.
         offload_threshold = int(self.trace_payload_offload_threshold_bytes)
+        if self.object_storage_configured and "trace_payload_offload_threshold_bytes" not in self.model_fields_set:
+            offload_threshold = 64 * 1024
         self.trace_payload_offload_threshold_bytes = (
             0 if offload_threshold <= 0 else max(64 * 1024, min(offload_threshold, 268_435_456))
         )
@@ -4559,6 +4567,11 @@ class Settings(BaseSettings):
         self.api_key_max_lifetime_days = max(0, min(int(self.api_key_max_lifetime_days), 3650))
 
         return self
+
+    @property
+    def object_storage_configured(self) -> bool:
+        """S3 credentials are set: a secret key or the pod/instance role."""
+        return bool(self.s3_secret_key) or bool(self.s3_use_aws_role)
 
     @property
     def is_copilot_like(self) -> bool:

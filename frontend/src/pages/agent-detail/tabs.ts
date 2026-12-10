@@ -62,6 +62,14 @@ const AGENT_TAB_KEYS: readonly AgentTab[] = [
   "activity",
 ];
 
+/** The Observability tab's Adoption view: `/agents/:id/observability/adoption`. */
+export const OBSERVABILITY_ADOPTION_SEGMENT = "adoption";
+
+/** Whether a segment after the Observability tab names one of its views (none is Performance). */
+export function isObservabilityView(section: string | undefined): boolean {
+  return section === undefined || section === OBSERVABILITY_ADOPTION_SEGMENT;
+}
+
 /**
  * Whether a `:tab` path segment names an agent tab (none is Overview). An
  * unknown one, the former `budget` included, is not found: no redirect (#797).

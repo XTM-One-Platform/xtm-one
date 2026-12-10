@@ -116,7 +116,9 @@ async def test_the_gate_reads_the_case_kind(monkeypatch: pytest.MonkeyPatch, kin
     async def _events(_db: object, _ids: object) -> dict[str, list[object]]:
         return {"c1": []}
 
-    def _record(ask: Any, found: Any, package: Any, threat: Any, *, patch_case: bool = False) -> dict[str, Any]:
+    def _record(
+        ask: Any, found: Any, package: Any, threat: Any, *, patch_case: bool = False, **_case: Any
+    ) -> dict[str, Any]:
         seen["patch_case"] = patch_case
         return dict(ask)
 

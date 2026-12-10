@@ -86,6 +86,8 @@ from app.api.v1.schemas.evaluation import (
     EvaluationCostSummaryResponse,
     EvaluationDetailResponse,
     EvaluationFamilyConflict,
+    EvaluationLaunchPageResponse,
+    EvaluationLaunchRuns,
     EvaluationPackage,
     EvaluationResponse,
     EvaluationRunCountResponse,
@@ -206,6 +208,7 @@ from app.services.evaluation.launch import (
     name_hidden_subjects,
     plan_launch,
 )
+from app.services.evaluation.launch_key import launch_key_sql
 from app.services.evaluation.metric_package import (
     is_macro_key,
     is_pooled_key,
@@ -986,6 +989,7 @@ async def _build_run_response(
         "trial_index": run.trial_index or 0,
         "placebo_target": run.placebo_target,
         "placebo_comparison_id": str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
+        "launch_id": str(run.launch_id) if run.launch_id else None,
     }
 
 
@@ -1221,6 +1225,9 @@ async def _build_evaluation_export_bundle(
                 if run.completed_at
                 else None,
                 "created_at": run.created_at.isoformat(),
+                # Which runs were launched together; null on a run
+                # stored before launches were recorded.
+                "launch_id": str(run.launch_id) if run.launch_id else None,
             }
         )
         run_result_files.append(
@@ -1773,6 +1780,7 @@ async def search_runs(
                 arm=run.arm or "real",
                 placebo_target=run.placebo_target,
                 placebo_comparison_id=str(run.placebo_comparison_id) if run.placebo_comparison_id else None,
+                launch_id=str(run.launch_id) if run.launch_id else None,
             ).model_dump()
         )
     return {"runs": items, "count": len(items)}
@@ -2613,6 +2621,8 @@ async def replay_run(
         agent_config_versions=original.agent_config_versions,
         skill_versions=original.skill_versions,
         pinned_dataset_versions=original.pinned_dataset_versions,
+        # A replay is a launch of its own.
+        launch_id=uuid.uuid4(),
     )
     db.add(new_run)
     await db.flush()
@@ -3978,6 +3988,10 @@ async def import_evaluation(
                 )
             )
 
+        # Each source launch becomes one launch of this import: its
+        # runs stay together, under an id of their own here. A run without one
+        # (an older package) stays without one, grouped by its minute.
+        imported_launch_ids: dict[str, uuid.UUID] = {}
         for run_index, (run_bundle, result_items) in enumerate(
             zip(run_definitions, run_results, strict=True)
         ):
@@ -4037,6 +4051,11 @@ async def import_evaluation(
                 completed_at=_parse_optional_datetime(run_bundle.completed_at),
                 created_at=_parse_optional_datetime(run_bundle.created_at)
                 or datetime.now(UTC),
+                launch_id=(
+                    imported_launch_ids.setdefault(run_bundle.launch_id, uuid.uuid4())
+                    if run_bundle.launch_id
+                    else None
+                ),
             )
             db.add(run)
             await db.flush()
@@ -5615,6 +5634,9 @@ async def trigger_evaluation_from_runs(
     # not a fresh pin: re-pinning would score a changed dataset
     # differently from the baseline it re-runs, and diverge from
     # ``replay_run``, which copies the pin too.
+
+    # One request is one launch.
+    launch_id = uuid.uuid4()
     for run_id in run_ids:
         baseline = baseline_by_id[run_id]
         run = EvaluationRun(
@@ -5633,6 +5655,7 @@ async def trigger_evaluation_from_runs(
             agent_config_versions=baseline.agent_config_versions,
             skill_versions=baseline.skill_versions,
             pinned_dataset_versions=baseline.pinned_dataset_versions,
+            launch_id=launch_id,
         )
         db.add(run)
         runs.append(run)
@@ -6039,7 +6062,102 @@ async def list_runs(
 
     result = await db.execute(query)
     runs = list(result.scalars().all())
+    return await _run_list_responses(db, runs, metric_keys=metric_keys, include_cost=include_cost)
 
+
+#: The runs one launch lists on the Activity tab: a launch past it lists its newest
+#: runs and says how many it holds (``run_count``). The launch caps bound a launch
+#: (``MAX_COMPARISON_EXECUTIONS`` for a comparison); a page of at most
+#: ``MAX_LAUNCHES_PER_PAGE`` launches lists at most their product.
+MAX_LAUNCH_RUNS = 100
+MAX_LAUNCHES_PER_PAGE = 10
+
+
+@router.get("/{evaluation_id}/launches", response_model=EvaluationLaunchPageResponse)
+async def list_launches(
+    evaluation_id: str,
+    limit: int = Query(MAX_LAUNCHES_PER_PAGE, ge=1, le=MAX_LAUNCHES_PER_PAGE),
+    offset: int = Query(0, ge=0),
+    metric_keys: Annotated[list[str] | None, Query(max_length=MAX_RUN_LIST_METRIC_KEYS)] = None,
+    include_cost: Annotated[bool, Query()] = False,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The Activity tab's cards: a page of launches (``launch_key``), newest first by
+    their latest run, each with its runs, newest first. ``limit`` and ``offset`` count
+    launches, and every launch of the page is on it, so a launch is never cut across
+    pages and none is skipped; one holding more than ``MAX_LAUNCH_RUNS`` runs lists its
+    newest ones, with ``run_count``. ``metric_keys`` and ``include_cost`` are
+    :func:`list_runs`'."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    await _get_user_evaluation(
+        db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin
+    )
+    eid = parse_path_id(evaluation_id, not_found_detail="Evaluation not found")
+    key = launch_key_sql()
+    in_evaluation = EvaluationRun.evaluation_id == eid
+    total = (await db.execute(select(func.count(func.distinct(key))).where(in_evaluation))).scalar_one()
+    latest = func.max(EvaluationRun.created_at)
+    # Newest launch first, by its latest run. Two launches whose latest runs share a
+    # timestamp tie there: the key breaks the tie so every request orders them the
+    # same, and an offset never lists a launch on two pages or on none.
+    run_counts: dict[str, int] = {
+        launch: count
+        for launch, count in (
+            await db.execute(
+                select(key, func.count(EvaluationRun.id))
+                .where(in_evaluation)
+                .group_by(key)
+                .order_by(latest.desc(), key.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+        ).all()
+    }
+    if not run_counts:
+        return EvaluationLaunchPageResponse(launches=[], total=total)
+    # Each launch's newest runs, bounded per launch: a bound on the page would fall
+    # on the oldest runs of the page, emptying its older launches.
+    newest = (
+        func.row_number()
+        .over(partition_by=key, order_by=(EvaluationRun.created_at.desc(), EvaluationRun.id.desc()))
+        .label("newest")
+    )
+    ranked = (
+        select(EvaluationRun.id.label("run_id"), key.label("launch"), newest)
+        .where(in_evaluation, key.in_(list(run_counts)))
+        .subquery()
+    )
+    rows = (
+        await db.execute(
+            select(EvaluationRun, ranked.c.launch)
+            .join(ranked, ranked.c.run_id == EvaluationRun.id)
+            .where(ranked.c.newest <= MAX_LAUNCH_RUNS)
+            .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc())
+        )
+    ).all()
+    runs = [run for run, _launch in rows]
+    responses = await _run_list_responses(db, runs, metric_keys=metric_keys, include_cost=include_cost)
+    by_launch: dict[str, list[dict]] = {launch: [] for launch in run_counts}
+    for (_run, launch), response in zip(rows, responses, strict=True):
+        by_launch[launch].append(response)
+    return EvaluationLaunchPageResponse(
+        launches=[
+            EvaluationLaunchRuns(key=launch, runs=by_launch[launch], run_count=count)
+            for launch, count in run_counts.items()
+        ],
+        total=total,
+    )
+
+
+async def _run_list_responses(
+    db: AsyncSession,
+    runs: list[EvaluationRun],
+    *,
+    metric_keys: list[str] | None,
+    include_cost: bool,
+) -> list[dict]:
+    """The run list's rows: each run's response with its quality figures and cost."""
     # Replayability for the whole page in 3 queries (one per snapshot type),
     # not ``resolve_run_snapshot_overrides`` per run (N+1 at 100 per page).
     from app.services.evaluation_engine import batch_compute_run_replayability

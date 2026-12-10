@@ -733,7 +733,10 @@ def test_frontend_login_page_wires_both_halves():
     assert "DesktopHandoffStep" in login
     # In the app: an SSO button starts the browser flow instead of navigating.
     assert "BrowserLoginStep" in login
-    assert 'setBrowserLogin("oidc")' in login and 'setBrowserLogin("saml")' in login
+    assert "onBrowserLogin={desktopBridge ? setBrowserLogin : undefined}" in login
+    buttons = (root / "components" / "auth" / "SsoSignInButtons.tsx").read_text(encoding="utf-8")
+    assert "onBrowserLogin(provider)" in buttons
+    assert 'signIn("oidc")' in buttons and 'signIn("saml")' in buttons
     bridge = (root / "lib" / "desktop.ts").read_text(encoding="utf-8")
     assert '"desktop_begin_browser_login"' in bridge
     assert '"desktop_cancel_browser_login"' in bridge

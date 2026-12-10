@@ -20,6 +20,9 @@ const state = vi.hoisted(() => ({
   noCvss: false,
   issuesCvss: true,
   factsUnread: 0,
+  cvssVersion: null as string | null,
+  cvssSource: null as string | null,
+  noEpss: false,
   closed: false,
   closedState: "resolved",
   resolutionKind: "closed_by_decision" as string | null,
@@ -110,7 +113,7 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
                   max_cvss: null,
                   max_epss: null,
                 }
-              : { restricted_count: 1, asset_count: 2, primary_asset_count: 1, kev_count: 1, max_cvss: state.noCvss ? null : 9.8, max_epss: 0.94, members_facts_unread: state.factsUnread }),
+              : { restricted_count: 1, asset_count: 2, primary_asset_count: 1, kev_count: 1, max_cvss: state.noCvss ? null : 9.8, max_cvss_version: state.cvssVersion, max_cvss_source: state.cvssSource, max_epss: state.noEpss ? null : 0.94, members_facts_unread: state.factsUnread }),
             first_seen_at: null,
             details_unavailable: [],
             keys: [],
@@ -257,7 +260,8 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     state.noCvss = true;
     state.issuesCvss = false;
     page();
-    expect(screen.getByText("Not scored")).toBeInTheDocument();
+    // The case's EPSS still says how likely exploitation is when nothing carries a CVSS (#4442).
+    expect(screen.getByText("Not scored, EPSS 94%")).toBeInTheDocument();
     state.noCvss = false;
     state.issuesCvss = true;
   });
@@ -267,9 +271,37 @@ describe("CtemCaseDetail restricted members (#11613)", () => {
     state.noCvss = true;
     page();
     expect(screen.queryByText("Not scored")).not.toBeInTheDocument();
-    // KEV and Max CVSS both carry the scope subtitle: the card reads the issues' 9.8, never "-".
-    expect(screen.getAllByText("On the issues you can see")).toHaveLength(2);
+    // KEV and Max CVSS both carry the scope subtitle: the card reads the issues' 9.8, never "-"; the EPSS follows it (#4442).
+    expect(screen.getAllByText("On the issues you can see")).toHaveLength(1);
+    expect(screen.getByText("On the issues you can see, EPSS 94%")).toBeInTheDocument();
     state.noCvss = false;
+  });
+
+  it.each([
+    ["4", "opencti", "CVSS v4 (OpenCTI), EPSS 94%"],
+    ["3", "advisory", "CVSS v3 (advisory), EPSS 94%"],
+    [null, "advisory", "CVSS (advisory), EPSS 94%"],
+  ])("names the CVSS version %s and source %s of the case's max CVSS, then its EPSS (#4442)", (version, source, line) => {
+    state.notFound = false;
+    state.cvssVersion = version;
+    state.cvssSource = source;
+    page();
+    expect(screen.getByText(line)).toBeInTheDocument();
+    state.cvssVersion = null;
+    state.cvssSource = null;
+  });
+
+  it("leaves the EPSS out when the case carries none (#4442)", () => {
+    state.notFound = false;
+    state.cvssVersion = "4";
+    state.cvssSource = "opencti";
+    state.noEpss = true;
+    page();
+    expect(screen.getByText("CVSS v4 (OpenCTI)")).toBeInTheDocument();
+    expect(screen.queryByText(/EPSS \d/)).not.toBeInTheDocument();
+    state.cvssVersion = null;
+    state.cvssSource = null;
+    state.noEpss = false;
   });
 
   it("says the CVSS is unknown, never not scored, when CVE facts are unread for the reader (UX round 1 on #2645, B1)", () => {

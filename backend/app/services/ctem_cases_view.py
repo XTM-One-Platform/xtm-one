@@ -226,6 +226,7 @@ def _issue_json(issue: rules.SourceIssue) -> dict[str, Any]:
     out["inferred_primary_assets"] = list(issue.inferred_primary_assets)
     out["scope_kinds"] = list(issue.scope_kinds)
     out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
+    out["asset_aliases"] = [[name, list(aliases)] for name, aliases in issue.asset_aliases]
     out["first_seen_at"] = issue.first_seen_at.isoformat() if issue.first_seen_at else None
     return out
 
@@ -238,12 +239,24 @@ def _issue_from_json(data: dict[str, Any]) -> rules.SourceIssue:
     data["scope_kinds"] = tuple(data.get("scope_kinds") or ())
     data["assets_not_in_inventory"] = tuple(data.get("assets_not_in_inventory") or ())
     data["assets_not_in_inventory_more"] = int(data.get("assets_not_in_inventory_more") or 0)
+    # #4295: a view cached before it carries no aliases.
+    data["asset_aliases"] = tuple(
+        (str(pair[0]), tuple(str(a) for a in pair[1] or ()))
+        for pair in data.get("asset_aliases") or ()
+        if isinstance(pair, list | tuple) and len(pair) == 2
+    )
     seen = data.get("first_seen_at")
     data["first_seen_at"] = datetime.fromisoformat(seen) if seen else None
     # Typed facts (#2038); a view cached before it holds (version, outcome) pairs, read the same way.
     data["version_outcomes"] = rules.version_facts(data.get("version_outcomes"))
     data["kev_cves"] = tuple(data.get("kev_cves") or ())
     data["unknown_cves"] = tuple(data.get("unknown_cves") or ())
+    # #4152: the ``(platform, version)`` pairs come back as JSON lists: typed as read.
+    data["fixed_versions"] = tuple(
+        (str(pair[0]), str(pair[1]))
+        for pair in data.get("fixed_versions") or ()
+        if isinstance(pair, list | tuple) and len(pair) == 2
+    )
     return rules.SourceIssue(**data)
 
 
@@ -474,7 +487,7 @@ def _pivot_id(signal: Any, evidence: dict[str, Any]) -> str | None:
 
 def signal_detail(signal: Any) -> dict[str, Any]:
     """What a signal member is, as a case row names it (#1936): never its id as a label."""
-    from app.services.ctem_signals import PATH_CATALOG, provider_name
+    from app.services.ctem_signals import finding_ref_id, provider_name, signal_path_label
 
     # What the row's "Open in <Module>" pivot needs (#1357): the source's own id of the object, and
     # the link to it the delivery carried (OpenCRQ, OpenCTI: link; OpenAEV: platform_url), http(s) only.
@@ -490,14 +503,19 @@ def signal_detail(signal: Any) -> dict[str, Any]:
     return {
         "name": (signal.subject_label or signal.subject_ref or None),
         "trigger_path": signal.trigger_path,
-        "trigger_path_label": PATH_CATALOG.get(signal.trigger_path, ("", ""))[0] or None,
+        "trigger_path_label": signal_path_label(signal.trigger_path, signal.lens) or None,
         "lens": signal.lens,
         "source_provider": signal.source_provider,
         "source_name": provider_name(signal.source_provider),
         "source_external_id": _pivot_id(signal, evidence),
         "source_link": link,
         "subject_kind": signal.subject_kind,
-        "assets": [signal.subject_ref] if signal.subject_kind == "asset" and signal.subject_ref else [],
+        # #4418: an OpenAEV finding id is never shown as an affected asset.
+        "assets": (
+            [signal.subject_ref]
+            if signal.subject_kind == "asset" and signal.subject_ref and not finding_ref_id(signal.subject_ref)
+            else []
+        ),
         "first_seen_at": signal.first_seen_at.isoformat() if signal.first_seen_at else None,
     }
 
@@ -1136,6 +1154,20 @@ def _member_id(row: CtemCaseIssue) -> str:
     return f"{row.source}:{row.external_id}"
 
 
+def _aliases_json(issue: rules.SourceIssue) -> dict[str, list[str]]:
+    """``{asset name: [other names]}`` of an issue (#4295)."""
+    return {name: list(aliases) for name, aliases in issue.asset_aliases}
+
+
+def _cvss_origin(issue: rules.SourceIssue) -> dict[str, str]:
+    """#4442: the CVSS version and source of an issue row's score, only those it knows and only with a score."""
+    if issue.cvss is None:
+        return {}
+    return {
+        key: value for key, value in (("cvss_version", issue.cvss_version), ("cvss_source", issue.cvss_source)) if value
+    }
+
+
 def _visible_issue(
     row: CtemCaseIssue, issue: rules.SourceIssue | None, signal: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -1147,6 +1179,9 @@ def _visible_issue(
             # #2635: the inventory assets its gate decision matched, so the case lists and counts them.
             if issue.assets:
                 out["assets"] = list(issue.assets)
+            # #4295: the other names of each inventory asset, folded to its one row.
+            if issue.asset_aliases:
+                out["asset_aliases"] = _aliases_json(issue)
             # #2890: the hosts its evidence named that the inventory lacks, never counted as matched assets.
             if issue.assets_not_in_inventory:
                 out["assets_not_in_inventory"] = list(issue.assets_not_in_inventory)
@@ -1160,6 +1195,7 @@ def _visible_issue(
                         "kev": issue.kev,
                         "kev_cves": list(issue.kev_cves),
                         "cvss": issue.cvss,
+                        **_cvss_origin(issue),
                         "epss": issue.epss,
                     }
                 )
@@ -1172,9 +1208,12 @@ def _visible_issue(
         "name": issue.name,
         "cve": issue.cve,
         "cvss": issue.cvss,
+        **_cvss_origin(issue),
         "epss": issue.epss,
         "kev": issue.kev,
         "assets": list(issue.assets),
+        # #4295: the other names of each inventory asset, folded to its one row.
+        **({"asset_aliases": _aliases_json(issue)} if issue.asset_aliases else {}),
         "primary_assets": list(issue.primary_assets),
         # #2396: each primary asset with its link basis, proven (manual or OpenCRQ link) or inferred.
         "primary_asset_links": primary_asset_links(issue),
@@ -1291,6 +1330,20 @@ def facts_unread(details: list[Any]) -> int:
     return sum(1 for d in details if d.source == SIGNAL_SOURCE and tuple(getattr(d, "unknown_cves", ()) or ()))
 
 
+def unread_fact_aggregates(details: list[Any]) -> tuple[str, ...]:
+    """The fact aggregates the unread signal members leave unknown (#2225, #4362).
+
+    KEV always; ``max_cvss`` / ``max_epss`` only when an unread member carries no score of its
+    own (a Dependabot advisory's CVSS is the member's score, so the maximum is complete).
+    """
+    unread = [d for d in details if d.source == SIGNAL_SOURCE and tuple(getattr(d, "unknown_cves", ()) or ())]
+    scored = {
+        "max_cvss": all(getattr(d, "cvss", None) is not None for d in unread),
+        "max_epss": all(getattr(d, "epss", None) is not None for d in unread),
+    }
+    return tuple(key for key in FACT_AGGREGATES if not scored.get(key, False))
+
+
 def kev_count(details: list[Any]) -> int:
     """The KEV count of a case: each KEV CVE once (#2041).
 
@@ -1341,7 +1394,7 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
     # A signal member whose CVE facts were not read: KEV and scores unknown, never "0 KEV" (#2225).
     unread = facts_unread(details)
     if unread:
-        agg = {**agg, **{key: None for key in FACT_AGGREGATES}}
+        agg = {**agg, **{key: None for key in unread_fact_aggregates(details)}}
     unavailable = sorted({r.source for r in visible if r.source != SIGNAL_SOURCE and _member_id(r) not in view.issues})
     # Kept and marked, never discarded (#2004): the running version is to validate first.
     # A conclusive exposure or remediation check that recorded the running version clears it (#2980).
@@ -1398,7 +1451,14 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "opened_on": agg["opened_on"],
         "kev_count": agg["kev_count"],
         "max_cvss": agg["max_cvss"],
+        # #4442: the CVSS version ("3", "4") and source (opencti, advisory) of max_cvss, null with it.
+        "max_cvss_version": agg["max_cvss_version"] if agg["max_cvss"] is not None else None,
+        "max_cvss_source": agg["max_cvss_source"] if agg["max_cvss"] is not None else None,
         "max_epss": agg["max_epss"],
+        # #4362: the highest advisory severity of the members (low ... critical), shown when no CVSS is
+        # known, and whether every member is a development dependency; null with restricted details.
+        "max_severity": None if without_details else agg["max_severity"],
+        "development_only": False if without_details else bool(agg["development_only"]),
         "first_seen_at": agg["first_seen_at"].isoformat() if agg["first_seen_at"] else None,
         # When the case was opened and last changed (#1176): the list's Created, Age and Last change columns.
         "created_at": case.created_at.isoformat() if case.created_at else None,
@@ -1415,6 +1475,8 @@ def summary(case: CtemCase, rows: list[CtemCaseIssue], view: ViewerView) -> dict
         "severity": case.severity,
         "sla_due_at": case.sla_due_at.isoformat() if case.sla_due_at else None,
         "sla_breached_at": case.sla_breached_at.isoformat() if case.sla_breached_at else None,
+        # #4312: the newest scoping verdict is unproven, so the SLA date is indicative only.
+        "sla_provisional": bool(getattr(case, "sla_provisional", False)),
         "risk_scenario_ids": list(case.risk_scenario_ids or []),
         # The OpenCRQ expected loss of a priced post-quantum case (#3879): orders the list.
         "risk_expected_loss": case.risk_expected_loss if view.opencrq else None,
@@ -1497,16 +1559,47 @@ def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object =
 
 
 #: A detection gap the detection desk proposed on the case (#2393): from the gap key
-#: ``<inject>:<asset>``, to the root cause (or ``answered:<outcome>``), reason the remediation,
-#: evidence ``{technique, simulation_id, evidence, rule_draft, rule_language, item_id}`` as JSON.
+#: ``<asset>:<technique>:<root cause>`` (#4380; ``<inject>:<asset>`` before it), to the root cause
+#: (or ``answered:<outcome>``), reason the remediation, evidence ``{technique, simulation_id,
+#: inject_id, evidence, rule_draft, rule_language, item_id}`` as JSON.
 DETECTION_GAP_KIND = "detection_gap"
+
+#: An ATT&CK technique id (``T1059`` or ``T1059.001``) inside whatever the analyst wrote (#4380).
+_TECHNIQUE_ID = re.compile(r"\bT\d{4}(?:\.\d{3})?\b", re.IGNORECASE)
+#: The sightings one gap keeps on the case, newest last (#4380).
+MAX_GAP_SIGHTINGS = 50
+
+
+def normalised_technique(technique: str | None) -> str:
+    """The technique a gap is keyed by (#4380): its first ATT&CK id upper-cased, else its words lower-cased.
+
+    ``"t1059.001 PowerShell"`` and ``"T1059.001"`` give ``T1059.001``; no id gives the text with its
+    spaces and colons collapsed to ``-`` (``""`` when empty). Pure.
+    """
+    text = str(technique or "").strip()
+    found = _TECHNIQUE_ID.search(text)
+    if found:
+        return found.group(0).upper()
+    return re.sub(r"[\s:]+", "-", text.lower()).strip("-")[:80]
+
+
+def detection_gap_key(asset: str, technique: str | None, root_cause: str) -> str:
+    """The identity of a detection gap (#4380): what a person fixes, one detection on one host.
+
+    ``<asset>:<technique>:<root cause>``, the technique normalised; the inject and the simulation
+    that showed it are evidence, never part of the key, so every simulation of the same technique
+    on the same host with the same cause lands on the same gap. Pure.
+    """
+    return f"{str(asset).strip()}:{normalised_technique(technique)}:{str(root_cause).strip()}"
 
 
 def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
     """The detection gaps proposed on the case, one per gap key, oldest first (#2393).
 
     Each carries its proposal (root cause, remediation, drafted rule, decision item)
-    and its answer once given; a gap proposed again replaces its proposal.
+    and its answer once given; a gap proposed again keeps its first decision item when
+    the newer proposal names none, takes the newer drafted rule when one is given, and
+    adds the simulation, inject and evidence to ``sightings`` (#4380).
     """
     gaps: dict[str, dict[str, Any]] = {}
     rows = [e for e in events if e.kind == DETECTION_GAP_KIND and e.from_value]
@@ -1522,20 +1615,97 @@ def detection_gaps_of(events: list[CtemCaseEvent]) -> list[dict[str, Any]]:
             detail = json.loads(row.evidence or "{}")
         except ValueError:
             detail = {}
+        before = gaps.get(key) or {}
+        sighting = {
+            "simulation_id": detail.get("simulation_id"),
+            "inject_id": detail.get("inject_id"),
+            "evidence": detail.get("evidence"),
+            "at": at,
+        }
+        sightings = [*(before.get("sightings") or []), sighting][-MAX_GAP_SIGHTINGS:]
         gaps[key] = {
             "key": key,
             "root_cause": to,
-            "remediation": row.reason,
-            "technique": detail.get("technique"),
+            "remediation": row.reason or before.get("remediation"),
+            "technique": detail.get("technique") or before.get("technique"),
             "simulation_id": detail.get("simulation_id"),
             "evidence": detail.get("evidence"),
-            "rule_draft": detail.get("rule_draft"),
-            "rule_language": detail.get("rule_language"),
-            "decision_item_id": detail.get("item_id"),
-            "proposed_at": at,
+            "rule_draft": detail.get("rule_draft") or before.get("rule_draft"),
+            "rule_language": detail.get("rule_language") or before.get("rule_language"),
+            "decision_item_id": detail.get("item_id") or before.get("decision_item_id"),
+            "proposed_at": before.get("proposed_at") or at,
+            "sightings": sightings,
             "answer": None,
         }
     return list(gaps.values())
+
+
+#: A control a person accepted as unmet on one asset for one technique (#4384): a residual risk
+#: of a remediation decision (a detection-only fix leaving prevention unmet). From the key
+#: ``<asset>|<technique>|<control>``, to the end of the acceptance (ISO, empty: no end),
+#: reason why, evidence ``{asset_id, technique, control, by}`` as JSON.
+ACCEPTED_CONTROL_KIND = "accepted_control"
+#: A gap a simulation saw again on a control the case accepted as unmet (#4384): no decision item.
+#: From the gap key, to the root cause, evidence the gap and the acceptances it matched as JSON.
+ACCEPTED_RESIDUAL_KIND = "accepted_residual"
+#: The controls an expectation measures, the detection desk's ``missing`` values.
+GAP_CONTROLS: tuple[str, ...] = ("prevention", "detection", "logging")
+
+
+def accepted_control_key(asset_id: str, technique: str, control: str) -> str:
+    """The key of an accepted control (#4384): one asset, one technique, one control."""
+    return f"{str(asset_id).strip()}|{str(technique).strip().upper()}|{str(control).strip().lower()}"[:300]
+
+
+def accepted_controls_of(events: Iterable[Any], now: datetime | None = None) -> list[dict[str, Any]]:
+    """The controls accepted as unmet on the case, one per key, the newest acceptance kept (#4384).
+
+    ``active`` is false once ``until`` has passed: an expired acceptance no longer silences a gap.
+    """
+    now = now or datetime.now(UTC)
+    accepted: dict[str, dict[str, Any]] = {}
+    rows = [e for e in events if getattr(e, "kind", None) == ACCEPTED_CONTROL_KIND and getattr(e, "from_value", None)]
+    for row in sorted(rows, key=lambda e: e.at or datetime.min.replace(tzinfo=UTC)):
+        try:
+            detail = json.loads(row.evidence or "{}")
+        except ValueError:
+            detail = {}
+        until: datetime | None = None
+        if row.to_value:
+            try:
+                until = datetime.fromisoformat(str(row.to_value))
+            except ValueError:
+                until = None
+            if until is not None and until.tzinfo is None:
+                until = until.replace(tzinfo=UTC)
+        accepted[str(row.from_value)] = {
+            "key": str(row.from_value),
+            "asset_id": detail.get("asset_id"),
+            "technique": detail.get("technique"),
+            "control": detail.get("control"),
+            "reason": row.reason,
+            "by": detail.get("by"),
+            "at": row.at.isoformat() if row.at else None,
+            "until": until.isoformat() if until else None,
+            "active": until is None or until > now,
+        }
+    return list(accepted.values())
+
+
+def accepted_residual(
+    events: Iterable[Any], asset_id: str, technique: str, missing: Iterable[str], now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """The active acceptances covering EVERY missing control of a gap, empty when one is not covered (#4384).
+
+    A gap whose detection was never accepted still goes to a person, even when its prevention was.
+    """
+    wanted = [accepted_control_key(asset_id, technique, c) for c in missing]
+    if not wanted or not str(asset_id).strip() or not str(technique).strip():
+        return []
+    active = {a["key"]: a for a in accepted_controls_of(events, now) if a["active"]}
+    if not all(key in active for key in wanted):
+        return []
+    return [active[key] for key in dict.fromkeys(wanted)]
 
 
 def treatment_plan_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
@@ -1852,6 +2022,8 @@ def hydrate(
 
     return {
         **head,
+        # Where it stands, as the list rows read it (#4362): the case page's why line names the gate it waits on.
+        **case_position(events, view, case.owner_user_id),
         # Why the case has its owner and the other asset group owners who contribute (#2560).
         **ctem_case_owner.owner_details(events),
         "keys": list(case.keys or []),

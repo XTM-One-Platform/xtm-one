@@ -175,6 +175,19 @@ def answered_keeps_waiting_clause() -> ColumnElement[bool]:
     return and_(Decision.source_type == "work_item", Decision.source_id.in_(answered))
 
 
+def demo_card_decisions_clause() -> ColumnElement[bool]:
+    """SQL: a work item decision whose item is a demo copy's gate card (#4385).
+
+    The inbox leaves it out, as the "Waiting for me" count does
+    (:func:`app.services.ctem_case_demo.demo_card_clause`): the copy's page shows it and answers it.
+    """
+    from app.models.work_item import WorkItem
+    from app.services.ctem_case_demo import demo_card_clause
+
+    demo_cards = select(WorkItem.id).where(demo_card_clause())
+    return and_(Decision.source_type == "work_item", Decision.source_id.in_(demo_cards))
+
+
 def present(row: Decision, names: SourceNames, *, can_answer: bool = True) -> dict[str, Any]:
     """One inbox row: the columns of section 4 and what the card and the link need."""
     from app.services.decision_links import decision_link
@@ -225,7 +238,9 @@ async def waiting_for(
         return {"enabled": False, "reason": switch["reason"], "items": []}
     keys = await recipients_of(db, user)
     # A keep-waiting answer leaves the row open but owes the person nothing (#2500).
-    query = select(Decision).where(Decision.status == "open", not_(answered_keeps_waiting_clause()))
+    query = select(Decision).where(
+        Decision.status == "open", not_(answered_keeps_waiting_clause()), not_(demo_card_decisions_clause())
+    )
     if fleet_id is not None:
         query = query.where(fleet_decisions_clause(fleet_id))
     groups = [k.partition(":")[2] for k in keys if k.startswith("group:")]

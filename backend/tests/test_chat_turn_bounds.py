@@ -633,7 +633,6 @@ async def test_embed_gets_what_is_left_of_the_deadline(monkeypatch, memory_clock
     # and a task still pending there races its 0.2 s timer on a loaded worker
     # (#9084).
     await task
-    started = time.monotonic()
     result = await load_persistent_context(
         db,
         agent_id=_AGENT_ID,
@@ -644,13 +643,15 @@ async def test_embed_gets_what_is_left_of_the_deadline(monkeypatch, memory_clock
         embed_deadline=memory_clock.now + 0.2,
         timings=timings,
     )
-    elapsed = time.monotonic() - started
 
+    # The bound is the window handed to the embed and the timeout it hit,
+    # never the wall time of the call: a loaded xdist worker stalled the
+    # loop 5.6 s past the 0.2 s timer in a merge-queue run (#4545), and the
+    # 3600 s embed returning here at all proves it was cut at the window.
     assert "Currency prefix is EUR" in result
     assert timings.get("embed_timed_out") is True
     assert timings.get("embed_window_ms") == 200.0
     assert {"probe_ms", "resolve_ms", "embed_ms", "recency_ms"} <= timings.keys()
-    assert elapsed < 2.0, f"embed should stop at the ~0.2s deadline, took {elapsed:.1f}s"
 
 
 @pytest.mark.asyncio

@@ -914,6 +914,20 @@ def _forget_ctem_read_memos():
         metrics = sys.modules.get("app.api.v1.ctem_metrics")
         if metrics is not None:
             metrics._profile_stamp_memo.clear()
+        cases_source = sys.modules.get("app.services.ctem_cases_source")
+        if cases_source is not None:
+            cases_source._creds_memo.clear()
+            cases_source._CREDS_REFRESHES.clear()
+            for warmer in list(cases_source._CREDS_WARMERS.values()):
+                warmer.cancel()
+            cases_source._CREDS_WARMERS.clear()
+            cases_source._creds_used.clear()
+            cases_source._reach_memo.clear()
+            cases_source._REACH_REFRESHES.clear()
+            cases_source._access_memo.clear()
+            cases_source._ACCESS_REFRESHES.clear()
+            cases_source._signal_cve_memo.clear()
+            cases_source._SIGNAL_CVE_REFRESHES.clear()
 
     forget()
     yield

@@ -128,8 +128,13 @@ async def inbox_takes_item(db: Any, item: Any) -> bool:
     return owner is not None and await _an_inbox_takes(db, item, owner)
 
 
-async def has_answer_consumer(db: Any, item: Any, *, previous_status: str | None = "blocked") -> bool:
+async def has_answer_consumer(
+    db: Any, item: Any, *, previous_status: str | None = "blocked", status: str | None = None
+) -> bool:
     """Whether an enabled automation of *item*'s owner agent takes its answered reopen.
+
+    *status* reads the event as if the item already had it: at filing the item
+    is still blocked, and the answer will reopen it (#4390).
 
     An enabled inbox whose pickup rule takes the item (:func:`_an_inbox_takes`,
     the dispatch's own clauses), or an enabled ``platform_event`` assignment of
@@ -164,11 +169,54 @@ async def has_answer_consumer(db: Any, item: Any, *, previous_status: str | None
         .all()
     )
     payload = answered_event_payload(item, previous_status=previous_status)
+    if status is not None:
+        payload["status"] = status
     for assignment in rows:
         config = assignment.trigger_config if isinstance(assignment.trigger_config, dict) else {}
         if _listener_takes(config, payload):
             return True
     return False
+
+
+def missing_consumer_warning(correlation_key: str | None) -> str:
+    """The tool-result warning for a person's decision whose answer nothing will apply (#4390)."""
+    keyed = f" keyed {correlation_key}" if correlation_key else ""
+    return (
+        f"no enabled automation of the owner agent takes the answer of this item{keyed}: when the "
+        "person answers, it reopens and stays open, the answer flagged as not applied. Give the owner "
+        "a listener of the answered work_item.status_changed (a Gate answered assignment) or a "
+        "work-item inbox whose correlation prefix covers this key, or file it with an owner that has one."
+    )
+
+
+async def answer_consumer_warning(work_item_id: Any) -> str | None:
+    """The warning to return when an agent files a ``needs_human`` item nothing will apply (#4390).
+
+    Read at filing with the check the answer runs (:func:`has_answer_consumer`),
+    on the reopen the answer makes. A warning, never a refusal: an owner may
+    enable its listener later, and the #3127 replay then applies the answer.
+    ``None`` when a consumer exists, the item is not a person's decision of an
+    agent, or the read fails. Never raises.
+    """
+    from app.core.database import async_session
+    from app.models.work_item import WorkItem
+
+    try:
+        wid = uuid.UUID(str(work_item_id))
+    except (TypeError, ValueError):
+        return None
+    try:
+        async with async_session() as db:
+            item = await db.get(WorkItem, wid)
+            if item is None or not item.needs_human or item.owner_agent_id is None:
+                return None
+            if await has_answer_consumer(db, item, previous_status="blocked", status="open"):
+                return None
+            key = item.correlation_key
+    except Exception as exc:
+        logger.warning("Answer consumer of work item %s not read: %s", work_item_id, format_exception_message(exc))
+        return None
+    return missing_consumer_warning(key)
 
 
 def unapplied_answer(payload: Any, *, last_activity_at: datetime | None = None) -> dict[str, Any] | None:

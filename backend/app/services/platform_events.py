@@ -364,10 +364,11 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "An open work item crossed its due date (services/work_item_past_due.py): raised once per item "
             "and due date by the scheduler tick (a new due_at crossed raises again); scheduled one-offs are "
             "left out. The payload carries due_at, overdue_seconds and needs_human (an open decision: its "
-            "recipients were reminded, never ask again). Filter on owner_agent_id, "
-            "correlation_key (starts_with), priority or needs_human."
+            "recipients were reminded, never ask again) and waits_on_case_decision (it waits on an open "
+            "decision of its CTEM case alone, which got a note: file no card, #4388). Filter on owner_agent_id, "
+            "correlation_key (starts_with), priority, needs_human or waits_on_case_decision."
         ),
-        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human"),
+        "filter_keys": (*_WORK_ITEM_KEYS, "due_at", "overdue_seconds", "needs_human", "waits_on_case_decision"),
     },
     "work_item.needs_human": {
         "description": (
@@ -393,10 +394,13 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "(deadline, budget_exhausted, max_iterations, timeout, waiting_on_tasks...): the run still "
             "completes with a partial result; null when it ended on its own terms. partial is true exactly "
             "when stop_reason is set. resumes counts its resumes after worker restarts, resumed is true when "
-            "it resumed at least once, completed_calls counts the tool calls its earlier attempts completed; "
-            "a resume alone never makes it partial or lost_to_restarts."
+            "it resumed at least once, completed_calls counts the tool calls its earlier attempts completed "
+            "(replayed on resume; 0 for a run that never resumed, never its own call count); "
+            "a resume alone never makes it partial or lost_to_restarts. actions counts every tool call the run "
+            "made, its replayed calls included, and acted is true when it made at least one: filter acted "
+            "to tell a working run from an idle one without get_run."
         ),
-        "filter_keys": _RUN_KEYS,
+        "filter_keys": (*_RUN_KEYS, "actions", "acted"),
     },
     "run.failed": {
         "description": (
@@ -409,9 +413,14 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "A run whose deadline was reached after worker restarts, once it had worked, carries "
             "lost_to_restarts true, partial true, resumes and completed_calls (partial work may be staged); "
             "it is queued once more with a fresh budget. "
-            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history."
+            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history "
+            "(completed_calls: the calls its earlier attempts completed, or a cancelled run's calls), and "
+            "actions and acted: every tool call it made, as on run.completed. "
+            "An event-triggered run that expired in the queue before any worker started it is replayed once; "
+            "when it is not (the assignment's replay_expired_runs is false, or it was already a replay) it "
+            "says expired_before_start true: its event is lost."
         ),
-        "filter_keys": (*_RUN_KEYS, "error", "cancelled"),
+        "filter_keys": (*_RUN_KEYS, "error", "cancelled", "expired_before_start", "actions", "acted"),
     },
     "run.orphaned": {
         "description": "A run or background task ended without finishing (its worker gone) while holding work items.",
@@ -621,6 +630,16 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": (*_CTEM_CASE_KEYS, "owner_kind", "from_owner", "to_owner"),
     },
+    "ctem_case.rescope_requested": {
+        "description": (
+            "A person or a supervising run asked the loop to run again on one open CTEM case (#4353), e.g. after "
+            "an approved re-scope: update_ctem_case request_loop with a reason, written on the case history "
+            "(loop_requested), once per case within 10 minutes. Read the reason and the newest scoping note, "
+            "run the loop from its next step. Payload: case_id, vertical, state, trigger_path, requested_by. "
+            "Heard only by readers of the case."
+        ),
+        "filter_keys": (*_CTEM_CASE_KEYS, "requested_by"),
+    },
     "ctem_case.validation_started": {
         "description": (
             "A CTEM validation or re-test simulation was launched in OpenAEV (manage_openaev_scenario launch, "
@@ -731,6 +750,29 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
         ),
         "filter_keys": ("correlation_key", "timer_id", "due_at", "armed_by_run_id", "payload.*"),
     },
+    "assignment.paused": {
+        "description": (
+            "An assignment was switched off (services/assignment_pause.py), raised once the pause is "
+            "committed: reason auth_quarantine (repeated integration auth failures), stale_reference (a "
+            "resource its integration reports missing), invalid_schedule (a cron that does not parse), and "
+            "the other pause reasons (user_toggle, agent_tool, panic_stop, fleet_pause...). system is true for "
+            "a pause nobody decided; a copy born switched off or a seeded row raises nothing. provider, "
+            "integration_id, consecutive_failures and run_id are set when the engine knows them. Heard by "
+            "the assignment's agent and, with scope fleet, by its fleet's orchestrator: filter reason or "
+            "system true to watch the platform's own pauses."
+        ),
+        "filter_keys": (
+            "assignment_id",
+            "agent_id",
+            "reason",
+            "system",
+            "provider",
+            "integration_id",
+            "consecutive_failures",
+            "run_id",
+            "is_company_managed",
+        ),
+    },
 }
 
 #: The events about the platform itself rather than an object someone takes
@@ -769,6 +811,7 @@ VIEWER_CHECKED_EVENTS: frozenset[str] = frozenset(
         "ctem_case.retargeted",
         "ctem_case.deadline_at_risk",
         "ctem_case.owner_changed",
+        "ctem_case.rescope_requested",
         "ctem_case.validation_started",
         "ctem_case.validation_finished",
         "ctem_case.retest_requested",
@@ -1065,8 +1108,20 @@ def run_data(
     cancelled_after_work: Mapping[str, Any] | None = None,
     cancelled_completed_calls: int | None = None,
     prior_work: tuple[int, int] | None = None,
+    expired_before_start: bool = False,
+    actions: int | None = None,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
+
+    *actions*: the tool calls the run recorded (``AssignmentRun.actions_taken``, or the calls of a
+    delegated child run's log, :func:`actions_in_log`), #4547. A resumed attempt replays its earlier
+    attempts' history before its loop, so its record already holds their calls: the event says
+    ``actions`` = the larger of the record and ``completed_calls``, never their sum, and ``acted``
+    true when it is above zero. ``completed_calls`` keeps its meaning: the calls of the earlier
+    attempts (or of a cancelled run), never the run's own count.
+
+    *expired_before_start*: a failed event run that expired in the queue before any worker started it
+    and was not replayed (#4347): its event is lost, said ``expired_before_start`` true.
 
     *prior_work*: ``(resumes, completed calls)`` of the run's earlier attempts, read off its record
     whatever ended it (#4228, #4266): ``resumes``, ``resumed`` and ``completed_calls`` say them on a
@@ -1102,6 +1157,7 @@ def run_data(
     prior_resumes, prior_calls = prior_work if prior_work is not None else (0, 0)
     prior_resumes, prior_calls = max(0, int(prior_resumes or 0)), max(0, int(prior_calls or 0))
     completed_calls = max(completed_calls, prior_calls)
+    total_actions = max(max(0, int(actions or 0)), completed_calls)
     resumes = max(int(lost.get("resumes") or 0) if lost is not None else 0, prior_resumes)
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
     participants.discard(None)
@@ -1126,10 +1182,15 @@ def run_data(
         or cancelled_calls > 0
         or (reason == "failed" and prior_calls > 0),
         "lost_to_restarts": lost is not None,
+        # An event run that expired before any worker started it, not replayed (#4347).
+        "expired_before_start": bool(expired_before_start),
         "resumes": resumes,
         # The run was resumed at least once after a worker restart (#4266): filter on it.
         "resumed": resumes > 0,
         "completed_calls": completed_calls,
+        # Every tool call the run made, replayed ones included (#4547): an idle run says 0.
+        "actions": total_actions,
+        "acted": total_actions > 0,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",
         # The agent whose run it is raised the event (ignore_self_triggered_events).
@@ -1142,6 +1203,19 @@ def run_data(
         # The owners of the personal items the run held: only their assignments see it.
         "personal_owner_ids": sorted({str(u) for u in personal_owner_ids if u}),
     }
+
+
+def actions_in_log(messages: Iterable[Any] | None) -> int:
+    """The tool calls a serialised run log holds (``AssignmentRun.messages``), #4547.
+
+    Each answered call counts once; a call the tool-call budget cut (its answer tagged
+    ``not_run``) never ran and is not counted, as :func:`assignment_engine._actions_taken` reads it.
+    """
+    count = 0
+    for message in messages or ():
+        if isinstance(message, Mapping) and message.get("role") == "tool" and not message.get("not_run"):
+            count += 1
+    return count
 
 
 def friction_data(friction: Mapping[str, Any], *, user_id: object = None) -> dict[str, Any]:
@@ -1285,6 +1359,52 @@ def background_task_data(
         "participant_agent_ids": sorted(participants),
         "object_type": "background_task",
         "object_id": _str(task_id),
+    }
+
+
+def assignment_paused_data(
+    *,
+    assignment_id: object,
+    assignment_name: str | None,
+    agent_id: object,
+    reason: str,
+    system: bool,
+    details: str | None = None,
+    paused_by_label: str | None = None,
+    owner_user_id: object = None,
+    is_company_managed: bool = False,
+    provider: str | None = None,
+    integration_id: object = None,
+    consecutive_failures: int | None = None,
+    run_id: object = None,
+) -> dict[str, Any]:
+    """The payload of ``assignment.paused`` (#4416): the assignment, its agent, why and by whom.
+
+    A personal assignment's pause reaches only its owner's assignments; a
+    company-managed one has no personal owner. The platform raises it, never
+    the agent: ``actor_agent_id`` is ``None`` so the agent's own listeners hear
+    it under ``ignore_self_triggered_events``.
+    """
+    agent = _str(agent_id)
+    return {
+        "assignment_id": _str(assignment_id),
+        "assignment_name": (assignment_name or "")[:200] or None,
+        "agent_id": agent,
+        "reason": reason,
+        "system": bool(system),
+        "details": (details or "")[:_PREVIEW_MAX_CHARS] or None,
+        "paused_by_label": (paused_by_label or "")[:200] or None,
+        "is_company_managed": bool(is_company_managed),
+        "provider": provider or None,
+        "integration_id": _str(integration_id),
+        "consecutive_failures": int(consecutive_failures) if consecutive_failures is not None else None,
+        "run_id": _str(run_id),
+        "actor_agent_id": None,
+        "participant_agent_ids": [agent] if agent else [],
+        "object_type": "assignment",
+        "object_id": _str(assignment_id),
+        "user_id": _str(owner_user_id),
+        "personal_owner_id": None if is_company_managed else _str(owner_user_id),
     }
 
 

@@ -682,7 +682,7 @@ async def test_an_identical_value_is_answered_no_change(
     result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
     assert result.content.startswith("No change: 'name' already holds this value on "), result.content
     assert "do not repeat it" in result.content
-    assert f"{root}(id: $id) {{ updated_at }}" in rec.calls[0][0]
+    assert f"{root}(id: $id) {{ updated_at entity_type }}" in rec.calls[0][0]
     assert "updated_at" in _mutations(rec)[0]
 
 
@@ -742,6 +742,205 @@ async def test_a_patch_error_is_returned_as_is(
     )
     result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
     assert result.content == error
+
+
+# ── An indicator is patched through its own mutation, which restarts its decay ──
+
+
+async def test_an_indicator_field_goes_through_the_indicator_patch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The generic SDO patch skips ``indicatorEditField``: a raised score kept the
+    old decay base and the decay manager revoked the indicator again."""
+    executor, rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": "2026-12-09T10:00:00.000Z", "entity_type": "Indicator"}}, None),
+            (
+                {
+                    "indicatorFieldPatch": {
+                        "id": "i1",
+                        "entity_type": "Indicator",
+                        "updated_at": "2026-12-09T11:00:00.000Z",
+                    }
+                },
+                None,
+            ),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="60")
+    assert result.content == "Updated 'x_opencti_score' on [Indicator] i1.", result.content
+    (mutation,) = _mutations(rec)
+    assert "indicatorFieldPatch(id: $id, input: $input)" in mutation
+    assert "stixDomainObjectEdit" not in mutation
+    assert rec.calls[-1][1] == {"id": "i1", "input": [{"key": "x_opencti_score", "value": ["60"]}]}
+
+
+async def test_an_indicator_patch_that_changed_nothing_is_answered_no_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    stamp = "2026-12-09T10:00:00.000Z"
+    executor, _rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": stamp, "entity_type": "Indicator"}}, None),
+            ({"indicatorFieldPatch": {"id": "i1", "entity_type": "Indicator", "updated_at": stamp}}, None),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="60")
+    assert result.content.startswith("No change: 'x_opencti_score' already holds this value"), result.content
+
+
+async def test_a_type_without_its_own_patch_keeps_the_generic_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": "2026-12-09T10:00:00.000Z", "entity_type": "Malware"}}, None),
+            (
+                {"stixDomainObjectEdit": {"fieldPatch": {"id": "m1", "entity_type": "Malware", "updated_at": "x"}}},
+                None,
+            ),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="m1", key="name", value="X")
+    assert result.content == "Updated 'name' on [Malware] m1.", result.content
+    assert "stixDomainObjectEdit" in _mutations(rec)[0]
+
+
+# ── A long text field is edited in place by find/replace (#4550) ──
+
+_LONG = "\n\n".join(f"Paragraph {i}: " + "x" * 400 for i in range(120))
+_STAMP = "2026-12-10T05:00:00.000Z"
+
+
+def _edit_answers(stored: Any, *, after: str = "2026-12-10T06:00:00.000Z") -> list[tuple[dict[str, Any], str | None]]:
+    return [
+        ({"stixCoreObject": {"updated_at": _STAMP, "entity_type": "Report"}}, None),
+        ({"stixCoreObject": {"updated_at": _STAMP, "stored": stored}}, None),
+        ({"stixDomainObjectEdit": {"fieldPatch": {"id": "r1", "entity_type": "Report", "updated_at": after}}}, None),
+    ]
+
+
+async def test_edits_remove_one_paragraph_and_keep_the_rest_byte_identical(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert len(_LONG) > 40_000
+    paragraph = "Paragraph 7: " + "x" * 400 + "\n\n"
+    executor, rec, _ = _build(monkeypatch, _edit_answers(_LONG))
+    result = await _call(
+        executor, "update_opencti_field", entity_id="r1", key="content", edits=[{"find": paragraph, "replace": ""}]
+    )
+    assert result.content.startswith("Updated 'content' on [Report] r1. 1 edit(s) applied"), result.content
+    assert f"{len(paragraph):,} characters removed, 0 added" in result.content
+    assert "... on Report { stored: content }" in rec.calls[1][0]
+    (sent,) = rec.calls[-1][1]["input"]
+    assert sent == {"key": "content", "value": [_LONG.replace(paragraph, "", 1)]}
+    assert len(_LONG) - len(sent["value"][0]) == len(paragraph)
+
+
+@pytest.mark.parametrize(
+    ("edits", "why"),
+    [
+        ([{"find": "x" * 400, "replace": "y"}], "occurs 120 times"),
+        ([{"find": "absent", "replace": "y"}], "edit 1: 'find' text not found"),
+        (
+            [{"find": "Paragraph 3: ", "replace": "P3: "}, {"find": "absent", "replace": ""}],
+            "edit 2: 'find' text not found",
+        ),
+    ],
+)
+async def test_a_failing_edit_writes_nothing_and_names_itself(
+    monkeypatch: pytest.MonkeyPatch, edits: list[dict[str, str]], why: str
+) -> None:
+    executor, rec, _ = _build(monkeypatch, _edit_answers(_LONG))
+    result = await _call(executor, "update_opencti_field", entity_id="r1", key="content", edits=edits)
+    assert result.content.startswith("Error: 'content': "), result.content
+    assert why in result.content
+    assert _mutations(rec) == []
+
+
+async def test_replace_all_reports_every_occurrence(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, rec, _ = _build(monkeypatch, _edit_answers("a TTP and a TTP"))
+    result = await _call(
+        executor,
+        "update_opencti_field",
+        entity_id="r1",
+        key="description",
+        edits=[{"find": "TTP", "replace": "technique", "replace_all": True}],
+    )
+    assert "2 occurrence(s): 6 characters removed, 18 added" in result.content, result.content
+    assert rec.calls[-1][1]["input"] == [{"key": "description", "value": ["a technique and a technique"]}]
+
+
+async def test_edits_on_a_list_field_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, rec, _ = _build(monkeypatch, _edit_answers(["APT1", "Comment Crew"]))
+    result = await _call(
+        executor, "update_opencti_field", entity_id="r1", key="aliases", edits=[{"find": "APT1", "replace": "x"}]
+    )
+    assert result.content.startswith("Error: 'aliases' holds a list, not a string"), result.content
+    assert _mutations(rec) == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"value": "x", "edits": [{"find": "a", "replace": "b"}]}, "not both"),
+        ({}, "give either 'value'"),
+    ],
+)
+async def test_value_and_edits_are_exclusive(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any], message: str
+) -> None:
+    executor, rec, _ = _build(monkeypatch, _edit_answers("a"))
+    result = await _call(executor, "update_opencti_field", entity_id="r1", key="description", **arguments)
+    assert message in result.content, result.content
+    assert _mutations(rec) == []
+
+
+@pytest.mark.parametrize("key", ["x_opencti_cf_case", "content { id }"])
+async def test_edits_take_a_native_field_name_only(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    executor, rec, _ = _build(monkeypatch, _edit_answers("a"))
+    result = await _call(
+        executor, "update_opencti_field", entity_id="r1", key=key, edits=[{"find": "a", "replace": "b"}]
+    )
+    assert result.content.startswith("Error: edits take a native string field"), result.content
+    assert _mutations(rec) == []
+    assert all("FieldValue" not in query for query, _ in rec.calls)
+
+
+async def test_a_relationship_description_is_edited_in_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreRelationship": {"updated_at": _STAMP, "stored": "uses spearphishing, then RDP"}}, None),
+            (
+                {"stixCoreRelationshipEdit": {"fieldPatch": {"id": "rel1", "updated_at": "2026-12-10T06:00:00.000Z"}}},
+                None,
+            ),
+        ],
+    )
+    result = await _call(
+        executor,
+        "update_opencti_relationship_field",
+        relationship_id="rel1",
+        key="description",
+        edits=[{"find": ", then RDP", "replace": ""}],
+    )
+    assert result.content.startswith("Updated 'description' on relationship rel1. 1 edit(s) applied"), result.content
+    assert "stixCoreRelationship(id: $id) { updated_at stored: description }" in rec.calls[0][0]
+    assert rec.calls[-1][1]["input"] == [{"key": "description", "value": ["uses spearphishing"]}]
+
+
+async def test_an_edit_that_changed_nothing_is_answered_no_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, _rec, _ = _build(monkeypatch, _edit_answers("same", after=_STAMP))
+    result = await _call(
+        executor, "update_opencti_field", entity_id="r1", key="description", edits=[{"find": "same", "replace": "same"}]
+    )
+    assert result.content.startswith("No change: 'description'"), result.content
+
+
+def test_the_update_tools_take_edits_and_no_longer_require_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    _executor, _rec, definitions = _build(monkeypatch)
+    by_name = {d.name: d for d in definitions}
+    for name in ("update_opencti_field", "update_opencti_relationship_field"):
+        schema = by_name[name].input_schema
+        assert "edits" in schema["properties"]
+        assert "value" not in schema["required"]
+        assert schema["properties"]["edits"]["items"]["required"] == ["find", "replace"]
 
 
 # ── The NLQ filter agent gets the custom-field filter keys ──

@@ -13,7 +13,13 @@ import { caseDueFlags } from "./cases-due";
 /** The scopes a chip sets; a link may also name one status (`?state=remediating`). */
 export const CASE_SCOPES = ["open", "waiting_decision", "closed", "all"] as const;
 export type CaseScopeChip = (typeof CASE_SCOPES)[number];
-export type CaseScope = CaseScopeChip | CtemCaseState;
+/**
+ * A scope a link names that no chip draws (#4492): `in_work`, the open cases not waiting for a
+ * decision, the "In work" figure of the home exposure funnel (`caseBranch` in exposure-funnel.ts).
+ */
+const CASE_LINK_SCOPES = ["in_work"] as const;
+type CaseLinkScope = (typeof CASE_LINK_SCOPES)[number];
+export type CaseScope = CaseScopeChip | CaseLinkScope | CtemCaseState;
 
 /** The toggles, combinable with the scope and with each other. */
 export const CASE_TOGGLES = ["mine", "unassigned", "overdue", "critical_high"] as const;
@@ -66,6 +72,7 @@ const LEGACY_SCOPES: ReadonlySet<string> = new Set(["needs_attention", "in_progr
 export function readCaseScope(param: string | null): CaseScope {
   if (!param || LEGACY_SCOPES.has(param)) return "open";
   if ((CASE_SCOPES as readonly string[]).includes(param)) return param as CaseScopeChip;
+  if ((CASE_LINK_SCOPES as readonly string[]).includes(param)) return param as CaseLinkScope;
   if ((CTEM_CASE_STATES as readonly string[]).includes(param)) return param as CtemCaseState;
   return "open";
 }
@@ -102,28 +109,39 @@ export function migrateLegacyCaseToggles(params: URLSearchParams): URLSearchPara
 function inCaseScope(scope: CaseScope, c: Pick<CtemCaseSummary, "state">): boolean {
   if (scope === "all") return true;
   if (scope === "open") return isOpenCaseState(c.state);
+  if (scope === "in_work") return isOpenCaseState(c.state) && c.state !== "waiting_decision";
   if (scope === "closed") return c.state === "resolved" || c.state === "accepted_risk";
   return c.state === scope;
 }
 
-type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at">;
+type ToggleCase = Pick<CtemCaseSummary, "state" | "owner_user_id" | "due_at" | "accepted_until" | "priority" | "sla_breached_at" | "sla_provisional">;
 
 /** True when an open case waits on nobody: the sweep found no gate and no reminder, and nothing moved it since (#1736). */
 export function isStalledCase(c: Pick<CtemCaseSummary, "state" | "stalled_since">): boolean {
   return Boolean(c.stalled_since) && isOpenCaseState(c.state);
 }
 
-/** Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), nobody (stalled), else none. */
-export function caseWaitFacet(c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on">): ("person" | "nobody")[] {
-  if (c.state === "waiting_decision" && c.waiting_on) return ["person"];
-  return isStalledCase(c) ? ["nobody"] : [];
+/**
+ * Whom an open case waits on, the "Waits on" facet of the list (#1736): a person (a gate), time (an armed
+ * loop reminder, #4309), nobody (stalled), else none. A case with a gate and a reminder is in both; an armed
+ * reminder is never "nobody".
+ */
+export function caseWaitFacet(
+  c: Pick<CtemCaseSummary, "state" | "stalled_since" | "waiting_on" | "next_check">,
+): ("person" | "time" | "nobody")[] {
+  const facets: ("person" | "time" | "nobody")[] = [];
+  if (c.state === "waiting_decision" && c.waiting_on) facets.push("person");
+  if (c.next_check?.due_at && isOpenCaseState(c.state)) facets.push("time");
+  if (facets.length === 0 && isStalledCase(c)) facets.push("nobody");
+  return facets;
 }
 
 /** True when the case passes the toggle; `me` is the caller's user id. */
 function passesCaseToggle(toggle: CaseToggle, c: ToggleCase, now: number, me: string | null): boolean {
   if (toggle === "mine") return me !== null && c.owner_user_id === me;
   if (toggle === "unassigned") return !c.owner_user_id;
-  if (toggle === "overdue") return Boolean(c.sla_breached_at && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
+  // An unproven case's SLA is indicative (#4312): a breach recorded before the verdict never counts.
+  if (toggle === "overdue") return Boolean(c.sla_breached_at && !c.sla_provisional && isOpenCaseState(c.state)) || caseDueFlags(c, now).includes("overdue");
   return c.priority === "critical" || c.priority === "high";
 }
 

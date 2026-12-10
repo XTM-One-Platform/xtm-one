@@ -139,17 +139,21 @@ While a switch is off, an agent reading traces (`inspect_my_traces`, `inspect_ag
 
 While `Store full payloads` is on, trace payloads — the prompt, the conversation, the model's reasoning, tool arguments and results — are stored **whole**. They are audit material, and the trace store holds the only copy, so nothing is clipped on the way in.
 
-Large payloads are moved out of the database rather than truncated. Above `TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES` (default 1 MiB), the payload is written to object storage and the trace row keeps a pointer with the exact size, a SHA-256 digest and a short excerpt. In the `Traces` UI those payloads show a **Load full payload** action that fetches the complete value on demand; the panes show a bounded preview until you ask for it, so opening a trace with megabyte-sized payloads stays fast.
+A model call stores only what changed since the previous call of its run: the new messages and a count of the earlier ones. The system prompt and the tool list are stored once per trace. The span inspector shows the new messages and rebuilds the whole prompt on **Show full prompt**; the trace export and the agent trace tools carry the rebuilt prompt. A long agent loop therefore grows its trace linearly, not with the square of its length. Traces recorded before this change keep their full prompts.
+
+Large payloads are moved out of the database rather than truncated. Above `TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES`, the payload is written to object storage and the trace row keeps a pointer with the exact size, a SHA-256 digest and a short excerpt. In the `Traces` UI those payloads show a **Load full payload** action that fetches the complete value on demand; the panes show a bounded preview until you ask for it, so opening a trace with megabyte-sized payloads stays fast.
 
 Images and PDFs inside a payload are stored the same way, one object each: the payload keeps a reference with the blob's content type, byte size and SHA-256, and the span inspector lists them as **attachments** that render the actual image on demand. This is what makes the screenshot an agent received — or the chart it produced — recoverable from its trace; previously media was replaced by an `[image]` placeholder, and since the trace store holds the only copy, the picture was gone for good.
 
 | Variable | What it controls |
 |---|---|
-| `TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES` | Size above which a payload goes to object storage (default 1 MiB). `0` disables offloading and always stores inline. |
+| `TRACE_PAYLOAD_OFFLOAD_THRESHOLD_BYTES` | Size above which a payload goes to object storage. Default: 64 KiB when `S3_SECRET_KEY` or `S3_USE_AWS_ROLE` is set, otherwise 1 MiB. `0` disables offloading and always stores inline. |
 | `TRACE_PAYLOAD_HARD_MAX_BYTES` | Inline fallback ceiling used only when object storage is unreachable (default 32 MiB). Below it the payload is stored inline anyway; above it the trace records that the payload could not be stored, so the gap is visible instead of silent. |
 | `TRACE_MEDIA_OFFLOAD_ENABLED` | Whether media blobs are stored (default `true`). Set to `false` to replace them with an `[image]` placeholder instead, as earlier versions did. |
 
 Offloading requires the same object storage as file attachments (the `S3_*` settings). Everything one trace owns — offloaded payloads and media alike — lives under a `traces/<trace_id>/` prefix. Plan disk for both volumes accordingly. Trace retention bounds how long payloads and their objects are kept — the retention purge deletes the objects along with the rows, under both store backends.
+
+A bucket lifecycle rule may move `traces/` to a cheaper class only if it reads instantly: S3 Standard-IA, S3 Glacier Instant Retrieval or MinIO tiering keep **Load full payload** working. A class that needs a restore first (S3 Glacier Flexible Retrieval, Glacier Deep Archive) breaks it, so never apply one to `traces/`. Mind each class's minimum storage duration.
 
 !!! note "Langfuse export"
 
@@ -164,6 +168,28 @@ How long traces are kept is a platform setting, not an environment variable: set
 
 !!! note "Why ClickHouse keeps a few extra days"
     The ClickHouse `TTL` is deliberately set a week beyond the retention window rather than exactly on it. Offloaded payload objects can only be found through the rows that point at them, so the rows have to outlive the object purge — a `TTL` on the exact boundary would let ClickHouse drop rows before the sweep had read their pointers, orphaning objects in the bucket. In normal operation the sweep enforces the exact window and the `TTL` never fires. If the maintenance loop stays down for longer than that margin, the `TTL` still expires the rows (retention is never silently extended) but their objects are left behind; that is a storage cost, and the sweep logs when it cannot reach object storage.
+
+### Sizing and reclaiming disk
+
+Steady-state size ≈ daily trace volume × retention days. Nothing is purged before the first traces reach the retention age, so the store grows for the whole window before it levels off. `Settings → Observability → Store size` shows the rows and bytes of `llm_traces` and `llm_spans`, the offloaded bytes from the latest storage report, and the steady-state estimate once 7 days of history exist. Turning `Store full payloads` off removes most of the bytes; payloads above the offload threshold live in object storage, not in the database.
+
+Each maintenance cycle (roughly hourly) deletes at most 31 days of expired traces, so cutting retention from 365 to 30 days takes about 11 cycles to apply.
+
+Deleting rows does not shrink PostgreSQL's files: the space is reused for new traces but not returned to the volume. To return it, run `pg_repack` on `llm_traces` and `llm_spans`, which works online, or `VACUUM FULL`, which locks each table for its whole run and needs a maintenance window.
+
+### Archiving expired traces
+
+Off by default. `Settings → Observability → Configure → Archive expired traces` copies each expired trace to object storage before the purge deletes it; it needs the S3 settings. Archived traces hold prompts and answers, so personal data stays in the archive for the **archive retention** (365 days by default, 1 to 3650), counted from when the trace leaves the live store. The archive is still swept on that schedule after archiving is turned off, and so is a prefix it was written under before a prefix change. Erasure requests must cover the archive too.
+
+Each purge batch writes one gzip JSON Lines file per UTC day, `<archive prefix>YYYY/MM/DD/part-<hash>.jsonl.gz`, one line per trace, span and score (`kind` says which), every column as stored. Offloaded payloads are copied beside it under `payloads/<trace_id>/`. A trace is deleted only once its archive is written: if a write fails, nothing in the batch is deleted and the next cycle retries. Read it without the platform:
+
+```bash
+duckdb -c "select kind, id, name, started_at from read_json_auto('part-*.jsonl.gz')"
+```
+
+The archive prefix (default `trace-archive/`) must end with `/` and stay outside `traces/`. Give it its own bucket policy: server-side encryption, and access narrower than `traces/`. Unlike `traces/`, nothing reads the archive back, so a lifecycle rule may move it to a restore-first class (Glacier Flexible Retrieval, Deep Archive).
+
+With ClickHouse, the tables also carry a TTL 7 days past the retention. If the maintenance loop stops for longer, ClickHouse deletes the rows without archiving them.
 
 ### Model usage
 

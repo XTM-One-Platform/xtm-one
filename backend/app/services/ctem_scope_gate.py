@@ -37,9 +37,11 @@ from typing import Any
 
 from app.services.ctem_primary_assets import (
     PrimaryAssetIndex,
+    ProductIndex,
     contains_word,
     is_family_word,
     is_generic_word,
+    is_placeholder_software,
     is_url_like,
     link_basis,
     match_kind,
@@ -94,7 +96,8 @@ LOOKUP_SETTLED: frozenset[str] = frozenset({LOOKUP_READ, LOOKUP_NOT_NEEDED, LOOK
 #: #3044: the version rule a ``version_not_verified`` decision records (``version_rule``). A record of an
 #: older rule is decided once more by the lookup retry pass, so a rule change reaches the held backlog.
 #: 3044: an exact-version reference no installed version matches falls back to the CVE's fix.
-VERSION_RULE = 3044
+#: 4282: a bare OS family reference is compared with the device's OS build against the fix of its line.
+VERSION_RULE = 4282
 #: #2523: the OpenCTI types a threat signal is recorded from (the ``relevant_threat`` listener).
 THREAT_STIX_TYPES: frozenset[str] = frozenset(
     {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
@@ -134,6 +137,8 @@ class SignalFacts:
     #: the recorder's OpenCRQ CVE knowledge base read for a score OpenCTI does not hold.
     cve_cvss_source: str = ""
     cve_epss_source: str = ""
+    #: #4442: the CVSS major version ``cve_cvss`` was read in (``"4"``, ``"3"``, ``"2"``), ``""`` when unknown.
+    cve_cvss_version: str = ""
     #: #2631: how that read went: ``""`` not attempted, ``"read"``, else why it could not answer.
     score_lookup: str = ""
     #: #2966: how the OpenCRQ score read went: ``""`` not attempted, ``"read"``, else why it could not answer.
@@ -344,6 +349,11 @@ def _score(evidence: dict[str, Any], keys: tuple[str, ...]) -> float | None:
     return None
 
 
+def evidence_score(evidence: Any, keys: tuple[str, ...]) -> float | None:
+    """#4362: the first number a signal's *evidence* holds under *keys*, ``None`` when none (pure)."""
+    return _score(evidence, keys) if isinstance(evidence, dict) else None
+
+
 def _kev(evidence: dict[str, Any]) -> bool:
     """Whether *evidence* flags the vulnerability in CISA KEV (a ``"true"`` string read too)."""
     for key in KEV_EVIDENCE_KEYS:
@@ -366,12 +376,17 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
         ("epss", EPSS_EVIDENCE_KEYS, facts.cve_epss, facts.cve_epss_source),
     ):
         value = _score(facts.evidence, keys)
-        if value is not None:
+        if value is not None and (name != "cvss" or value > 0):
             out[name], out[f"{name}_source"] = value, "evidence"
         elif remote is not None:
             out[name], out[f"{name}_source"] = remote, source or "opencti"
         else:
             out[name], out[f"{name}_source"] = None, None
+    # #4442: the CVSS major version the score was read in (v4, then v3, then v2), None when unknown.
+    if out["cvss_source"] == "evidence":
+        out["cvss_version"] = str(facts.evidence.get("cvss_version") or "").strip() or None
+    else:
+        out["cvss_version"] = facts.cve_cvss_version or None if out["cvss"] is not None else None
     out["kev"] = _kev(facts.evidence) or facts.cve_kev
     return out
 
@@ -418,9 +433,18 @@ def dependency_scope(evidence: dict[str, Any]) -> str:
 def score_cve_ids(facts: SignalFacts) -> list[str]:
     """#4125: the CVEs whose scores the gate weighs: :func:`signal_cve_ids`, plus the advisory CVE a
     listener records as ``cve_id`` (Dependabot, repository advisories), which names no software."""
-    found = signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
-    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
-    extra = _CVE.findall(" ".join(_evidence_list(evidence, "cve_id", "cve_ids")))
+    return case_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
+def case_cve_ids(subject_ref: str | None, subject_label: str | None, evidence: Any) -> list[str]:
+    """:func:`signal_cve_ids` plus the advisory ``cve_id`` / ``cve_ids`` (#4125, #4362), upper case, in order.
+
+    The CVEs whose scores a signal and its case carry: a Dependabot alert's signal names its CVE as
+    ``cve_id`` only, read at each view build, so a signal stored before needs no re-ingest.
+    """
+    found = signal_cve_ids(subject_ref, subject_label, evidence)
+    listed = _evidence_list(evidence, "cve_id", "cve_ids") if isinstance(evidence, dict) else []
+    extra = _CVE.findall(" ".join(listed))
     return list(dict.fromkeys([*found, *(c.upper() for c in extra)]))
 
 
@@ -943,12 +967,22 @@ def resolve(
     software += [s for s in facts.cve_software if str(s or "").strip()]
     # #2523: the software OpenCTI says the threat targets or uses.
     software += [s for s in facts.threat_software if str(s or "").strip()]
-    software = list(dict.fromkeys(software))
+    # #4514: a placeholder reference (``n/a n/a (n/a)``) names no product: never matched to the inventory.
+    software = [s for s in dict.fromkeys(software) if not is_placeholder_software(s)]
     out.software_refs = software
     # #2780: on a threat path a profile product is resolved by more than one shared word.
     matches = threat_profile_match if facts.trigger_path in THREAT_PATHS else _product_matches
+    # #4409 sixth reopen: per profile row, only the references sharing a word with it (or its CPE) are read:
+    # 500 rows against a CVE's thousand Software names were half a million matches per resolve.
+    by_cpe = {ref.lower() for ref in software}
+    refs_index = ProductIndex(software) if software else None
     for entry in profile.software:
-        if any(matches(entry.product, ref) or (entry.cpe and entry.cpe.lower() == ref.lower()) for ref in software):
+        if entry.cpe and entry.cpe.lower() in by_cpe:
+            out.products.append(entry.product)
+            continue
+        if refs_index is None:
+            continue
+        if any(matches(entry.product, ref) for ref in refs_index.sharing(entry.product)):
             out.products.append(entry.product)
     if not narrow:
         # #2701: named assets are the whole reach; the software adds no repository of its own.
@@ -959,10 +993,13 @@ def resolve(
         # #3198: on a threat path a one-word label (``open``, ``react``) never reaches a multi-word
         # title (``NGINX Open Source``, ``React Server Components``) by one of its words.
         by_word = facts.trigger_path not in THREAT_PATHS
+        fixes = signal_fixes(facts)[0] or None
         out.primary_assets = primary_assets.reach(
-            refs, keys, keys_only=narrow, fixed_version=signal_fixes(facts)[0] or None, titles_by_word=by_word
+            refs, keys, keys_only=narrow, fixed_version=fixes, titles_by_word=by_word
         )
-        out.primary_asset_totals = primary_assets.totals(refs, keys, keys_only=narrow, titles_by_word=by_word)
+        out.primary_asset_totals = primary_assets.totals(
+            refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
+        )
     if out.products and not narrow:
         names = {p.lower() for p in out.products}
         for asset in profile.assets_exposure:
@@ -999,13 +1036,17 @@ def _unmatched_evidence_assets(
         known |= {stable_key(group.name), stable_key(group.external_id)}
     for pa in profile.primary_assets:
         known |= {stable_key(pa.name), stable_key(pa.opencrq_asset_id)}
+    reacher_keys: frozenset[str] = frozenset()
     if primary_assets is not None:
-        for reacher in primary_assets.reachers:
-            known |= reacher.keys
+        # #4409 fifth reopen: the union of the inventory keys is built once per index, never per signal.
+        all_keys = getattr(primary_assets, "all_keys", None)
+        reacher_keys = (
+            all_keys() if callable(all_keys) else frozenset(k for r in primary_assets.reachers for k in r.keys)
+        )
     out: dict[str, str] = {}
     for value in _evidence_list(facts.evidence, *ASSET_EVIDENCE_KEYS):
         key = stable_key(value)
-        if key and key not in known:
+        if key and key not in known and key not in reacher_keys:
             out.setdefault(key, value)
     return list(out.values())
 
@@ -1052,10 +1093,14 @@ def repository_match(asset: AssetEntry, ref: str) -> bool:
     if asset.subcategory != "code_repository" or "fork" in asset.tags:
         return False
     name = asset.name.rsplit("/", 1)[-1]
-    text = str(ref or "").strip()
-    named = _cpe_vendor_product(text)
-    wanted = _repository_token(named[1] if named else text)
+    wanted = _repository_token(_repository_name_of(str(ref or "").strip()))
     return bool(wanted) and wanted == _repository_token(name)
+
+
+def _repository_name_of(text: str) -> str:
+    """The repository name a software reference names: a CPE's product part, else the reference itself."""
+    named = _cpe_vendor_product(text)
+    return named[1] if named else text
 
 
 def _resolve_repositories(profile: OrganizationProfile, software: list[str], out: Resolution) -> None:
@@ -1066,8 +1111,13 @@ def _resolve_repositories(profile: OrganizationProfile, software: list[str], out
     if not software:
         return
     known = {r.lower() for r in out.repositories}
+    # #4409 sixth reopen: the references' repository tokens once, never one match per asset and reference
+    # (5,000 assets against a CVE's thousand Software names). The same answer as :func:`repository_match`.
+    tokens = {_repository_token(_repository_name_of(str(ref or "").strip())) for ref in software} - {""}
     for asset in profile.assets_exposure:
-        if asset.name.lower() in known or not any(repository_match(asset, ref) for ref in software):
+        if asset.subcategory != "code_repository" or "fork" in asset.tags or asset.name.lower() in known:
+            continue
+        if _repository_token(asset.name.rsplit("/", 1)[-1]) not in tokens:
             continue
         out.shipped.append({"product": asset.name.rsplit("/", 1)[-1], "by": "repository", "repositories": [asset.name]})
         out.repositories.append(asset.name)
@@ -1166,6 +1216,8 @@ def signal_cve_ids(subject_ref: str | None, subject_label: str | None, evidence:
     """The CVE ids a signal names (its subject, label and evidence ``cve`` / ``cves``), upper case, in order.
 
     A label the evidence flags :data:`DISPLAY_LABEL` is a display name and is not read (#3530).
+    The advisory CVE a listener records as ``cve_id`` names no software and is not read here
+    (#4125): :func:`case_cve_ids` adds it where a score or a case fact is wanted.
     """
     listed = _evidence_list(evidence, "cve", "cves") if isinstance(evidence, dict) else []
     display = isinstance(evidence, dict) and evidence.get(DISPLAY_LABEL) is True
@@ -1332,6 +1384,81 @@ def records_no_exposure(facts: SignalFacts) -> bool:
     return not _cve_ids(facts)
 
 
+#: #4557: the OpenAEV finding types that describe a weakness (``ContractOutputType``): the only ones
+#: that may open a case on their own. Every other type (``text``, ``number``, ``port``, ``ipv4``, an
+#: action output...) is an observation the injector records as a note: context, never a trigger.
+WEAKNESS_FINDING_TYPES: frozenset[str] = frozenset(
+    {
+        "cve",
+        "vulnerability",
+        "weakness",
+        "credentials",
+        "account_with_password_not_required",
+        "asreproastable_account",
+        "kerberoastable_account",
+    }
+)
+#: #4557: the reason code of each finding class that never opens a case on its own.
+FINDING_CLASS_CODES: dict[str, str] = {
+    "unread": "finding_unread",
+    "orphan": "finding_orphan",
+    "unlinked": "finding_unlinked",
+    "passive": "finding_passive",
+    "note": "finding_note",
+}
+#: #4557: the reason line of each of them (for agents; the UI draws the code).
+FINDING_CLASS_REASONS: dict[str, str] = {
+    "unread": "OpenAEV finding not read yet: held until it is read and decided on its type",
+    "orphan": "OpenAEV finding linked to nothing (no asset, no host, no inject): context only",
+    "unlinked": "OpenAEV finding on no asset: a host to review, never a case until an exact host match",
+    "passive": "passive OpenAEV observation: context only, never a case on its own",
+    "note": "OpenAEV {type} note: context only, never a case on its own",
+}
+#: #4557: the severity a weakness finding's own severity allows when its primary asset link is inferred.
+FINDING_SEVERITY_CAP: dict[str, str] = {"critical": "P1", "high": "P2", "medium": "P3", "low": "P3"}
+#: #4557: the name of that cap on the decision record.
+INFERRED_LINK_CAP = "finding_severity_inferred_link"
+
+
+def is_openaev_finding(facts: SignalFacts) -> bool:
+    """#4557: whether the signal was recorded from an OpenAEV ``finding_created`` (pure)."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return facts.source_provider == "openaev" and str(evidence.get("resource_type") or "").strip().lower() == "finding"
+
+
+def finding_class(facts: SignalFacts, *, host_matched: bool = False) -> str:
+    """#4557: the class of an OpenAEV finding signal, ``""`` for any other signal (pure).
+
+    ``unread`` (no ``finding_type``: the read failed, nothing is known of it), ``orphan`` (linked to no
+    asset, host or inject), ``unlinked`` (a live inject, no asset: a host to review unless
+    *host_matched*, its host matched exactly in the inventory), ``passive`` (``finding_observation``
+    ``PASSIVE``: third-party lookups only), ``note`` (a type that is no weakness:
+    :data:`WEAKNESS_FINDING_TYPES`), else ``weakness``. The first five never open a case on their own;
+    an older OpenAEV answering no observation reads as active.
+    """
+    if not is_openaev_finding(facts):
+        return ""
+    evidence = facts.evidence
+    kind = str(evidence.get("finding_type") or "").strip().lower()
+    if not kind:
+        return "unread"
+    if evidence.get("finding_orphan") is True:
+        return "orphan"
+    if evidence.get("finding_unlinked") is True and not host_matched:
+        return "unlinked"
+    if str(evidence.get("finding_observation") or "").strip().upper() == "PASSIVE":
+        return "passive"
+    if kind not in WEAKNESS_FINDING_TYPES:
+        return "note"
+    return "weakness"
+
+
+def finding_severity(facts: SignalFacts) -> str:
+    """#4557: an OpenAEV finding's own severity on the scope scale, ``""`` when it states none (pure)."""
+    evidence = facts.evidence if isinstance(facts.evidence, dict) else {}
+    return SEVERITY_WORDS.get(str(evidence.get("finding_severity") or "").strip().lower(), "")
+
+
 def decide(
     profile: OrganizationProfile,
     facts: SignalFacts,
@@ -1340,16 +1467,20 @@ def decide(
     scenarios: ScenarioIndex | None = None,
     primary_assets: PrimaryAssetIndex | None = None,
     today: date,
+    resolution: Resolution | None = None,
 ) -> Decision:
     """Both gates on one signal; the record lists every input it read.
 
     *primary_assets* (#1591 S3) is the organization's inventory link index
     (``ctem_primary_assets.load_index``); every path that decides passes it.
+    *resolution* (#4409 second reopen): ``resolve(profile, facts, primary_assets)`` the caller already
+    ran, so a bulk pass resolves each signal once; read only, never changed here.
     """
     related = list(related or [])
     scenarios = scenarios or ScenarioIndex()
     policy = profile.prioritization_policy
-    resolution = resolve(profile, facts, primary_assets)
+    if resolution is None:
+        resolution = resolve(profile, facts, primary_assets)
     # #2542: every decision says how each OpenCTI software read went, never None; a read the subject
     # needed and OpenCTI did not answer leaves an unresolved decision incomplete (retried by the store).
     cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(_cve_ids(facts)), resolved=resolution.resolved)
@@ -1596,6 +1727,42 @@ def decide(
             params={"owner": str(accepted["owner"]), "until": str(accepted["expires_on"])},
         )
 
+    # #4557: an OpenAEV finding opens a case only when it is a weakness, read, active and linked to
+    # something; a note, a passive observation, an orphan or an unread finding is context only.
+    # An unlinked finding is reconciled only by an exact match of its host in the inventory.
+    found_class = finding_class(facts, host_matched=bool(resolution.assets))
+    if found_class:
+        record["finding_class"] = found_class
+    if found_class in FINDING_CLASS_CODES:
+        kind = str(facts.evidence.get("finding_type") or "").strip().lower()
+        checks.append({"rule": "finding_class", "value": found_class, "threshold": "weakness", "passed": False})
+        return done(
+            "watchlist",
+            FINDING_CLASS_REASONS[found_class].format(type=kind or "finding"),
+            code=FINDING_CLASS_CODES[found_class],
+            params={"type": kind} if kind else {},
+        )
+    own_severity = finding_severity(facts) if found_class == "weakness" else ""
+    floor = policy.vulnerability_severity_min
+    if own_severity and floor:
+        passed = _rank(own_severity) >= _rank(floor)
+        checks.append(
+            {
+                "rule": "vulnerability_severity_min",
+                "value": own_severity,
+                "threshold": floor,
+                "passed": passed,
+                "source": "finding",
+            }
+        )
+        if not passed:
+            return done(
+                "watchlist",
+                f"severity {own_severity} below the policy floor {floor}",
+                code="below_severity_floor",
+                params={"severity": own_severity, "minimum": floor},
+            )
+
     # CVE-bearing signals: the score thresholds of the policy, read from the evidence first, then
     # from the vulnerability in OpenCTI (#2631), then from OpenCRQ (#2966); a score read nowhere
     # follows ``missing_score``.
@@ -1640,15 +1807,16 @@ def decide(
                         )
                     continue
                 passed = value >= minimum
-                checks.append(
-                    {
-                        "rule": rule,
-                        "value": value,
-                        "threshold": minimum,
-                        "passed": passed,
-                        "source": scores[f"{name}_source"],
-                    }
-                )
+                check = {
+                    "rule": rule,
+                    "value": value,
+                    "threshold": minimum,
+                    "passed": passed,
+                    "source": scores[f"{name}_source"],
+                }
+                if name == "cvss" and scores.get("cvss_version"):
+                    check["version"] = scores["cvss_version"]  # #4442
+                checks.append(check)
                 if not passed:
                     return done(
                         "watchlist",
@@ -1729,6 +1897,14 @@ def decide(
         record["severity_uncapped"] = severity
         record["severity_capped_by"] = NO_EXPOSURE_CAP
         severity = NO_EXPOSURE_SEVERITY
+    if found_class == "weakness" and record["scope"].get("primary_asset_basis") == "inferred":
+        # #4557: an inferred primary asset link never lifts a finding above its own severity (none
+        # stated: P3); the record names the cap and the severity it would have had.
+        cap = FINDING_SEVERITY_CAP.get(own_severity, NO_EXPOSURE_SEVERITY)
+        if severity < cap:
+            record.setdefault("severity_uncapped", severity)
+            record["severity_capped_by"] = INFERRED_LINK_CAP
+            severity = cap
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(

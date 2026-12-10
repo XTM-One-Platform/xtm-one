@@ -54,9 +54,12 @@ export function WorkItemCaseLink({ item }: { item: WorkItem }) {
   const severity = kase.severity && SEVERITIES.has(kase.severity) ? (kase.severity as CtemCaseSeverity) : null;
   const priority = kase.priority && kase.priority in CASE_PRIORITY_LABEL ? (kase.priority as CtemCasePriority) : null;
   const state = kase.state && kase.state in CASE_STATE_LABEL ? (kase.state as CtemCaseState) : null;
-  // The countdown runs only while the case is worked in, as on every other case surface.
-  const countdown = isOpenCaseState(kase.state) ? slaCountdown(kase.sla_due_at, now) : null;
+  // The countdown runs only while the case is worked in, as on every other case surface;
+  // an unproven case's SLA is indicative: its date, no countdown (#4312, UX r1 B1).
+  const open = isOpenCaseState(kase.state);
+  const countdown = open && !kase.sla_provisional ? slaCountdown(kase.sla_due_at, now) : null;
   const dueDate = kase.sla_due_at ? intl.formatDate(kase.sla_due_at, { dateStyle: "medium", timeStyle: "short" }) : null;
+  const indicative = open && Boolean(kase.sla_provisional) && dueDate !== null;
   return (
     <div className="flex min-w-0 items-center gap-3" data-testid="work-item-case">
       <Button asChild className="shrink-0 gap-1.5">
@@ -100,6 +103,11 @@ export function WorkItemCaseLink({ item }: { item: WorkItem }) {
               {slaSentence(countdown, t_i18n, intl.locale)}
             </span>
           </Tip>
+        )}
+        {indicative && dueDate && (
+          <span className="content-caption shrink-0 text-default-secondary" data-testid="work-item-case-sla-indicative">
+            {t_i18n("Indicative SLA: {date}", { date: dueDate })}
+          </span>
         )}
       </div>
     </div>

@@ -171,8 +171,9 @@ from app.services.builtin_tool_groups import schema_chars
 #: 8 Dec 2026). Raised to 506_000 for ``compact`` and ``fields`` on ``list_ctem_signals`` (#4225:
 #: short rows for a bulk read, +193, total 505,974 on 8 Dec 2026). Raised to 506_200 for the
 #: window of ``get_ctem_pass_outcomes`` (#4236: ``name``, ``since``, ``until``, ``limit``, about
-#: +129 over #4225, on 8 Dec 2026).
-TOTAL_SCHEMA_CHARS_CEILING = 506_200
+#: +129 over #4225, on 8 Dec 2026). Raised to 506_300 for the time budget of
+#: ``bulk_update_ctem_cases`` (#4579: its ``unchanged`` and ``pending`` lists, on 10 Dec 2026).
+TOTAL_SCHEMA_CHARS_CEILING = 506_300
 
 #: Ceilings of the groups that carry one of their own (group id -> characters);
 #: generate_presentation, platform and coordination since the chat-reactivity

@@ -1,0 +1,91 @@
+// The History words of a case event name what it is about (#4352): a member event its member, an
+// evidence request what it asked, and a request the platform closed reads as closed, never asked.
+
+import { describe, expect, it } from "vitest";
+import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
+import en from "@/i18n/lang/en.json";
+import es from "@/i18n/lang/es.json";
+import fr from "@/i18n/lang/fr.json";
+import ja from "@/i18n/lang/ja.json";
+import { OBSOLETE_EVIDENCE_REQUEST, caseEventLabel, caseEventSubject, evidenceRequestStep } from "./case-events";
+
+const t = (key: string, values?: Record<string, string | number>) =>
+  Object.entries(values ?? {}).reduce((text, [k, v]) => text.replace(`{${k}}`, String(v)), key);
+
+const ID = "b4c4713e-62ec-427d-9013-cbc4822da4b4";
+
+function ev(over: Partial<CtemCaseEvent>): CtemCaseEvent {
+  return { at: "2026-12-08T10:00:00Z", actor: "system", kind: "issue_closed", issue: null, from: null, to: null, reason: null, evidence: null, ...over };
+}
+
+describe("member events name their member (#4352)", () => {
+  it("names each issue closed in one pass by its CVE", () => {
+    const first = ev({ issue: "opencti:CVE-2024-1111", issue_label: "CVE-2024-1111" });
+    const second = ev({ issue: "opencti:CVE-2024-2222", issue_label: "CVE-2024-2222" });
+    expect(caseEventLabel(first)).toBe("Closed an issue");
+    expect(caseEventSubject(first, t)).toBe("CVE-2024-1111");
+    expect(caseEventSubject(second, t)).toBe("CVE-2024-2222");
+  });
+
+  it("names a closed signal member by its name, else by its path", () => {
+    expect(caseEventSubject(ev({ issue: `signal:${ID}`, issue_label: "Polkit privilege escalation" }), t)).toBe("Polkit privilege escalation");
+    expect(caseEventSubject(ev({ issue: `signal:${ID}`, issue_label: null, issue_path_label: "Relevant new threat or actor" }), t)).toBe(
+      "Signal: Relevant new threat or actor",
+    );
+  });
+
+  it("names the member of an added, split or joined event too", () => {
+    for (const kind of ["issue_added", "split", "signal"])
+      expect(caseEventSubject(ev({ kind, issue: "opencti:CVE-2024-3333", issue_label: "CVE-2024-3333" }), t)).toBe("CVE-2024-3333");
+  });
+
+  it("names a joined signal whose label is missing by its path, and never by its id", () => {
+    expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: null, issue_path_label: "Exposed asset" }), t)).toBe(
+      "Signal: Exposed asset",
+    );
+    expect(caseEventSubject(ev({ kind: "signal", issue: `signal:${ID}`, issue_label: ID, issue_path_label: null }), t)).toBeNull();
+    expect(caseEventSubject(ev({ kind: "signal", issue: "Restricted" }), t)).toBeNull();
+  });
+
+  it("gives no subject to an event about no member", () => {
+    expect(caseEventSubject(ev({ kind: "state", to: "resolved" }), t)).toBeNull();
+    expect(caseEventSubject(ev({ kind: "note", reason: "a note", issue: "opencti:CVE-2024-1111" }), t)).toBeNull();
+  });
+});
+
+describe("evidence request events read by their step (#4352)", () => {
+  const asked = ev({ kind: "evidence_request", to: "open", reason: "confirm polkit version", evidence: "39 Linux servers" });
+  const received = ev({ kind: "evidence_request", to: "answered", reason: "confirm polkit version", evidence: "polkit 0.105 on all" });
+  const closed = ev({ kind: "evidence_request", to: "answered", reason: "confirm polkit version", evidence: OBSOLETE_EVIDENCE_REQUEST });
+
+  it("tells the ask, the answer and the close apart", () => {
+    expect(evidenceRequestStep(asked)).toBe("open");
+    expect(evidenceRequestStep(received)).toBe("answered");
+    expect(evidenceRequestStep(closed)).toBe("closed");
+    expect(evidenceRequestStep(ev({ kind: "issue_closed" }))).toBeNull();
+  });
+
+  it("never reads a closed request as asked", () => {
+    expect(caseEventLabel(asked)).toBe("Asked for evidence");
+    expect(caseEventLabel(received)).toBe("Evidence received");
+    expect(caseEventLabel(closed)).toBe("Evidence request closed");
+    expect(caseEventSubject(asked, t)).toBe("confirm polkit version");
+    expect(caseEventSubject(received, t)).toBe("confirm polkit version");
+    expect(caseEventSubject(closed, t)).toBe("Case closed by the platform");
+  });
+
+  it("reads the gate record's next event the same way", () => {
+    expect(caseEventLabel({ kind: "evidence_request", to: "answered" })).toBe("Evidence received");
+    expect(caseEventLabel({ kind: null })).toBeNull();
+    expect(caseEventLabel({ kind: "unknown_kind" })).toBeNull();
+  });
+
+});
+
+describe("catalogs (#4352)", () => {
+  it("has every new word in the four catalogs", () => {
+    for (const catalog of [en, fr, es, ja] as Record<string, string>[])
+      for (const key of ["Evidence request closed", "Case closed by the platform", "Asked for evidence", "Evidence received", "{label}: {detail}"])
+        expect(catalog[key], `${key} is in every catalog`).toBeTruthy();
+  });
+});

@@ -1184,19 +1184,21 @@ async def _openaev_findings_excluded(sessions: Any) -> bool:
     return is_excluded(excluded, "new_exposure", "openaev", "listener", "finding_created")
 
 
-def finding_delivery(raw: dict[str, Any], base_url: str) -> dict[str, Any] | None:
+def finding_delivery(raw: dict[str, Any], base_url: str, source: str = "") -> dict[str, Any] | None:
     """The provisioned ``finding_created`` trigger's normalized delivery for one search row.
 
     The ``_openaev_event`` shape ``webhooks._normalize_openaev_payload`` writes, so the
     listener keys the signal on the finding id as live intake does (a second resync
-    adds nothing). ``None`` for a row without an id.
+    adds nothing). ``None`` for a row without an id. #4557: *source* is the injector type of
+    the row's inject (a Censys or Shodan finding is passive by its source contract).
     """
-    from app.integrations.providers.openaev._common import parse_finding
+    from app.integrations.providers.openaev._common import finding_with_source, parse_finding
     from app.services.ctem_signal_listeners import finding_label, finding_meta
 
     finding = parse_finding(raw)
     if finding is None:
         return None
+    finding = finding_with_source(finding, source)
     meta = {
         "event_type": "finding_created",
         "operation": "CREATE",
@@ -1248,6 +1250,23 @@ def openaev_error(label: str, err: str) -> str:
     return f"{label}: {err} ({PURGE_STARTER_CREDENTIAL})"[:300]
 
 
+async def _inject_source(
+    request: Callable[..., Awaitable[Any]], base_url: str, headers: Any, inject_id: str | None, known: dict[str, str]
+) -> str:
+    """#4557: the injector type of *inject_id* (``GET /api/injects/{id}``), cached in *known*; ``""`` when unread."""
+    from app.integrations.providers.openaev._common import inject_source
+
+    if not inject_id:
+        return ""
+    if inject_id not in known:
+        resp, err = await request(base_url, headers, "get", f"/api/injects/{inject_id}", "read the inject")
+        try:
+            known[inject_id] = "" if err or resp is None else inject_source(resp.json())
+        except ValueError:
+            known[inject_id] = ""
+    return known[inject_id]
+
+
 async def resync_openaev_findings(
     sessions: Any,
     *,
@@ -1266,7 +1285,7 @@ async def resync_openaev_findings(
     with its reason when that source is off on path 5; a refused read is one error line
     for its integration, the other integrations and routes go on.
     """
-    from app.integrations.providers.openaev._common import _api, _search_body
+    from app.integrations.providers.openaev._common import _api, _search_body, parse_finding
     from app.services.ctem_signal_listeners import note_event
 
     notify = note or note_event
@@ -1296,6 +1315,8 @@ async def resync_openaev_findings(
             out["errors"].append(f"{label}: no credential ({PURGE_STARTER_CREDENTIAL})")
             continue
         base_url, headers = connection
+        # #4557: the injector type of each inject, read once per integration and pass.
+        known: dict[str, str] = {}
         page = 0
         while out["read"] < MAX_PER_ROUTE:
             resp, err = await request(
@@ -1314,7 +1335,11 @@ async def resync_openaev_findings(
             content = [f for f in body.get("content") or [] if isinstance(f, dict)]
             async with _Batch() as batch:
                 for raw in content:
-                    payload = finding_delivery(raw, base_url)
+                    parsed = parse_finding(raw)
+                    source = await _inject_source(
+                        request, base_url, headers, parsed.inject_id if parsed else None, known
+                    )
+                    payload = finding_delivery(raw, base_url, source)
                     if payload is None:
                         continue
                     out["read"] += 1

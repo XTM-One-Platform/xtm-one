@@ -71,11 +71,18 @@ class _Db:
         return None
 
     async def execute(self, _query: Any) -> Any:
-        integration = self._integration
+        # #4354: one narrow row of the integration joined to its source.
+        integration, source = self._integration, self._source
 
         class _Result:
-            def scalar_one_or_none(self) -> Any:
-                return integration
+            def first(self) -> Any:
+                return SimpleNamespace(
+                    id=integration.id,
+                    provider=integration.provider,
+                    extra_config_enc=integration.extra_config_enc,
+                    enabled=source.enabled,
+                    organizations=None,
+                )
 
         return _Result()
 

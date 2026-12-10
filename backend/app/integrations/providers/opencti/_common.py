@@ -36,6 +36,7 @@ from app.integrations.http import (
     ensure_fresh_token,
     safe_request,
 )
+from app.integrations.providers.opencti.cvss import opencti_cvss_lines
 from app.integrations.providers.opencti.draft_scope import REVOKED_DRAFT_ATTR as _REVOKED_DRAFT_ATTR
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,9 @@ _DRAFT_REQUIRED_TOOLS: set[str] = {
     "add_opencti_to_container",
     "remove_opencti_from_container",
     "promote_opencti_observable",
+    # One background task for many objects (background_tasks.py, #4531):
+    # OpenCTI records the request's draft on the task and applies it there.
+    "create_opencti_background_task",
 }
 
 _DRAFT_REQUIRED_MSG = (
@@ -352,7 +356,9 @@ _SDO_INLINE_FIELDS = """
     }
     ... on Vulnerability {
         name description x_opencti_cvss_base_score
-        x_opencti_cvss_base_severity x_opencti_cvss_attack_vector
+        x_opencti_cvss_base_severity x_opencti_cvss_attack_vector x_opencti_cvss_vector_string
+        x_opencti_cvss_v4_base_score x_opencti_cvss_v4_base_severity x_opencti_cvss_v4_vector_string
+        x_opencti_cvss_v2_base_score x_opencti_cvss_v2_vector_string
         x_opencti_epss_score x_opencti_epss_percentile
         x_opencti_cisa_kev x_opencti_cwe x_opencti_score
         x_opencti_ssvc_exploitation x_opencti_ssvc_automatable x_opencti_ssvc_technical_impact
@@ -1685,11 +1691,8 @@ def _format_entity(entity: dict, base_url: str = "", *, full_text: bool = False)
         lines.append(f"  Org type: {entity['x_opencti_organization_type']}")
     if entity.get("x_opencti_reliability"):
         lines.append(f"  Reliability: {entity['x_opencti_reliability']}")
-    # CVSS / EPSS
-    if entity.get("x_opencti_cvss_base_score") is not None:
-        lines.append(
-            f"  CVSS: {entity['x_opencti_cvss_base_score']} ({entity.get('x_opencti_cvss_base_severity', 'N/A')})"
-        )
+    # CVSS (v4, v3, v2: one line per version scored, #4442) / EPSS
+    lines.extend(f"  {line}" for line in opencti_cvss_lines(entity))
     if entity.get("x_opencti_epss_score") is not None:
         lines.append(f"  EPSS: {entity['x_opencti_epss_score']}")
     if entity.get("x_opencti_cisa_kev"):

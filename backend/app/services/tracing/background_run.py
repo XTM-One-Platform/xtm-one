@@ -71,6 +71,8 @@ _SOURCE = "assignment"
 #: Redis keys of a turn's checkpoint: its trace header, then its ended spans.
 _CHECKPOINT_KEY = "tracing:background-run:{task_id}"
 _CHECKPOINT_SPANS_KEY = "tracing:background-run:{task_id}:spans"
+#: The system prompts and tool lists its format-2 spans reference (hash → entry).
+_CHECKPOINT_PROMPTS_KEY = "tracing:background-run:{task_id}:prompts"
 
 #: How long a checkpoint outlives its last write: past any orphan sweep's
 #: ``fail_after``, after which nobody reads it.
@@ -162,6 +164,7 @@ class SpanRecorder:
         self.task_id = str(task_id)
         self.trace_id: uuid.UUID | None = None
         self._last: asyncio.Task | None = None
+        self._prompt_refs: set[str] = set()
 
     def bind(
         self,
@@ -198,11 +201,28 @@ class SpanRecorder:
             return
         self._write(self._push(payload))
 
+    def record_prompt_registry(self, registry: dict[str, Any]) -> None:
+        """Add the prompt-registry entries not yet checkpointed."""
+        if self.trace_id is None:
+            return
+        fresh = {ref: entry for ref, entry in registry.items() if ref not in self._prompt_refs}
+        if not fresh:
+            return
+        self._prompt_refs.update(fresh)
+        self._write(self._put_prompts({ref: _dumps(entry) for ref, entry in fresh.items()}))
+
+    async def _put_prompts(self, entries: dict[str, str]) -> None:
+        redis = await _redis()
+        key = _CHECKPOINT_PROMPTS_KEY.format(task_id=self.task_id)
+        await redis.hset(key, mapping=entries)
+        await redis.expire(key, CHECKPOINT_TTL_SECONDS)
+
     async def _open(self, header: str) -> None:
         redis = await _redis()
         # A re-run of the task opens a new trace: the spans of the attempt
         # it replaces are not its own.
         await redis.delete(_CHECKPOINT_SPANS_KEY.format(task_id=self.task_id))
+        await redis.delete(_CHECKPOINT_PROMPTS_KEY.format(task_id=self.task_id))
         await redis.set(_CHECKPOINT_KEY.format(task_id=self.task_id), header, ex=CHECKPOINT_TTL_SECONDS)
 
     async def _push(self, payload: str) -> None:
@@ -299,6 +319,13 @@ async def read_checkpoint(task_id: Any) -> tuple[dict[str, Any], list[SpanData]]
         if span is not None and span.id not in seen:
             seen.add(span.id)
             spans.append(span)
+    prompts = await redis.hgetall(_CHECKPOINT_PROMPTS_KEY.format(task_id=task_id)) or {}
+    registry = {}
+    for ref, raw_entry in prompts.items():
+        with contextlib.suppress(ValueError, TypeError):
+            registry[ref.decode() if isinstance(ref, bytes) else str(ref)] = json.loads(raw_entry)
+    if registry:
+        header["prompt_registry"] = registry
     return header, spans
 
 
@@ -388,11 +415,22 @@ def build_lost_run_trace(
         conversation_id=safe_uuid(getattr(task, "conversation_id", None)),
         assignment_run_id=safe_uuid(metadata_json.get("assignment_run_id")),
         metadata=metadata,
-        input=getattr(task, "task_description", None),
+        input=_lost_run_input(task, checkpoint if turn_trace_id else {}),
         error_message=reason,
         failure_cause=failure_cause,
         tags=["background-task", LOST_RUN_TRACE_KIND],
     )
+
+
+def _lost_run_input(task: Any, checkpoint: dict[str, Any]) -> Any:
+    """The task description, with the prompt registry its checkpointed spans reference."""
+    description = getattr(task, "task_description", None)
+    registry = checkpoint.get("prompt_registry")
+    if not isinstance(registry, dict) or not registry:
+        return description
+    from app.services.tracing.prompt_chain import REGISTRY_KEY
+
+    return {"task_description": description, REGISTRY_KEY: registry}
 
 
 #: The task fields a lost-run trace reads, copied before the caller's

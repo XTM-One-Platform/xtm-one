@@ -18,23 +18,29 @@ import { CaseIcon } from "./case-icons";
 export function RemediationOptionCards({
   options,
   chosenKey = null,
+  chosenLabel = null,
   decided = false,
   testId = "ctem-case-remediation-options",
 }: {
   options: readonly RemediationOptionLine[];
   /** The option the decision chose, when it chose one of them. */
   chosenKey?: string | null;
+  /** The chosen option's label: an option written without its key (the markdown note, #4361) is matched by it. */
+  chosenLabel?: string | null;
   /** The decision is answered or passed: options other than `chosenKey` are dimmed. */
   decided?: boolean;
   testId?: string;
 }) {
   const { t_i18n } = useFormatter();
   if (options.length === 0) return null;
-  const chosen = (key: string) => !!chosenKey && !!key && key.toLowerCase() === chosenKey.toLowerCase();
+  const chosen = (option: RemediationOptionLine) =>
+    option.key
+      ? !!chosenKey && option.key.toLowerCase() === chosenKey.toLowerCase()
+      : !!chosenLabel && option.label.toLowerCase() === chosenLabel.toLowerCase();
   return (
     <ul className="grid grid-cols-1 gap-2" aria-label={t_i18n("Remediation options")} data-testid={testId}>
       {options.map((option, index) => {
-        const picked = chosen(option.key);
+        const picked = chosen(option);
         const values = option.facts.filter((fact) => fact.value !== null);
         const flags = option.facts.filter((fact) => fact.value === null);
         return (

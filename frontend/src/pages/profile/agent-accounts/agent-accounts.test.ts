@@ -14,7 +14,13 @@ import {
   MAILBOX_CONVERSATION_TYPE_LABELS,
   MAILBOX_REASON_LABELS,
   OUTCOME_LABELS,
+  OWNER_INSTRUCTION_DESTINATION_HINTS,
+  OWNER_INSTRUCTION_DESTINATION_LABELS,
+  OWNER_INSTRUCTION_DESTINATION_SHORT,
+  SENT_STATUS_LABELS,
+  hearsOwnerInstructions,
   providerConversationTypes,
+  ruleTriggers,
   rulesForProvider,
   wording,
   SENDER_MATCH_LABELS,
@@ -171,6 +177,7 @@ test("a new rule answers mentions everywhere, overrides left to the account", ()
   assert.equal(rule.action, "respond");
   assert.equal(rule.response_mode, null);
   assert.equal(rule.ai_label, null);
+  assert.equal(rule.owner_instruction_destination, "agent");
   assert.notEqual(newRule().id, newRule().id);
 });
 
@@ -375,4 +382,53 @@ test("the timeline becomes one chart row per bucket, every group counted, and on
   assert.equal(rows[1].answered, 1);
   assert.equal(rows[1].left, 0);
   assert.deepEqual(activeGroups({ groups: GROUP_COUNTS }), ["answered", "awaiting_approval", "silent", "left"]);
+});
+
+// -- owner instructions (@me) -----------------------------------------
+
+const TEAMS = { capabilities: { direct: true, group: true, channel: true, owner_instructions: true } };
+const SLACK = { capabilities: { direct: true, group: true, channel: true } };
+
+test("the @me trigger is offered where the provider hears its owner's instructions, and kept on a rule stored with it", () => {
+  assert.equal(hearsOwnerInstructions(TEAMS), true);
+  assert.equal(hearsOwnerInstructions(SLACK), false);
+  assert.equal(hearsOwnerInstructions(undefined), false);
+  assert.deepEqual(ruleTriggers(newRule(), TEAMS), ["mention", "any", "owner_instruction"]);
+  assert.deepEqual(ruleTriggers(newRule(), SLACK), ["mention", "any"]);
+  assert.deepEqual(ruleTriggers(newRule({ trigger: "owner_instruction" }), SLACK), ["mention", "any", "owner_instruction"]);
+  assert.deepEqual(ruleTriggers(newRule({ trigger: "owner_instruction" }), undefined), ["mention", "any", "owner_instruction"]);
+});
+
+test("the @me trigger and where its result goes have their words, whatever the provider", () => {
+  for (const kind of ["chat", "mailbox", undefined] as const) {
+    const words = wording(kind);
+    assert.equal(words.trigger.owner_instruction, ADDRESSING_LABELS.trigger_owner_instruction);
+    assert.equal(words.short.owner_instruction, ADDRESSING_LABELS.short_owner_instruction);
+    assert.equal(words.ownerInstructionHint, ADDRESSING_LABELS.hint_owner_instruction);
+  }
+  for (const destination of ["agent", "owner", "conversation"] as const) {
+    assert.ok(OWNER_INSTRUCTION_DESTINATION_LABELS[destination]);
+    assert.ok(OWNER_INSTRUCTION_DESTINATION_SHORT[destination]);
+    assert.ok(OWNER_INSTRUCTION_DESTINATION_HINTS[destination]);
+  }
+});
+
+test("the @me template listens everywhere and lets the instruction say where the result goes", () => {
+  const rule = ruleTemplate("owner_instruction");
+  assert.equal(rule.trigger, "owner_instruction");
+  assert.equal(rule.owner_instruction_destination, "agent");
+  assert.equal(rule.action, "respond");
+  assert.deepEqual(rule.conversation_types, ["direct", "group", "channel"]);
+  // The other templates keep their triggers.
+  assert.equal(ruleTemplate("monitor_channel").trigger, "any");
+  assert.equal(ruleTemplate("public_channel").trigger, "mention");
+});
+
+test("a message heard for an @me rule and a result sent to the owner alone read as such", () => {
+  assert.equal(outcomeLabelKey("awaiting_owner_instruction"), DECISION_REASON_LABELS.awaiting_owner_instruction);
+  assert.equal(outcomeLabelKey("to_owner"), OUTCOME_LABELS.to_owner);
+  assert.equal(OUTCOME_LABELS.to_owner, "Sent to you only");
+  // The Status filter and the row's badge say the same.
+  assert.equal(SENT_STATUS_LABELS.to_owner, OUTCOME_LABELS.to_owner);
+  assert.equal(outcomeTone("to_owner"), "success");
 });

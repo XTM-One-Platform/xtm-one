@@ -16,7 +16,9 @@ provider to reach.
 
 - Deterministic flows, their triggers and their schedules
 - Integration syncs, importing and exporting as usual
-- Sign-in and single sign-on, users, groups, roles and invitations
+- Password sign-in, two-factor authentication, users, groups, roles and invitations
+- Single sign-on, with Enterprise Edition only (see [SSO without a license](../deployment/authentication.md#sso-without-a-license))
+- SCIM provisioning, with Enterprise Edition only (see [Without a license](../deployment/scim-provisioning.md#without-a-license))
 - Platform settings, branding, audit logs, health and metrics
 - Every existing agent, knowledge base, flow, run and trace, readable as before
 

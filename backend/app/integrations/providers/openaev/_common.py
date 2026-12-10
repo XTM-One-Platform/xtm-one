@@ -20,6 +20,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from dataclasses import replace as _dc_replace
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -183,6 +184,8 @@ def inject_targets_line(
     inject: Any,
     asked_asset_ids: list[str] | None = None,
     asked_asset_group_ids: list[str] | None = None,
+    *,
+    exact: bool = False,
 ) -> str:
     """One line naming the targets an inject answer stores on its relations.
 
@@ -197,6 +200,8 @@ def inject_targets_line(
     tenant without an error. Ids stored BEYOND a non-empty asked list are named
     too: OpenAEV adds the asset groups of the tag rules matching a scenario's
     tags on inject creation, which widens the scope the caller asked for.
+    *exact* (a create) names every stored id the caller did not ask, an empty
+    relation included, as soon as one target was asked (xtm-one #4583).
     """
     if not inject_carries_relations(inject):
         return ""
@@ -213,7 +218,7 @@ def inject_targets_line(
     missing += [g for g in asked_asset_group_ids or [] if g not in groups]
     if missing:
         line += f" Not stored: {', '.join(missing)}; unknown id or another tenant."
-    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids)
+    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids, exact=exact)
     if added:
         line += f" Added by OpenAEV beyond those asked (tag rules of the scenario's tags): {', '.join(added)}."
     content = inject.get("inject_content")
@@ -239,22 +244,28 @@ def extra_target_ids(
     inject: Any,
     asked_asset_ids: list[str] | None = None,
     asked_asset_group_ids: list[str] | None = None,
+    *,
+    exact: bool = False,
 ) -> list[str]:
-    """The ids an inject stores beyond a non-empty asked list, assets then groups.
+    """The ids an inject stores beyond the asked lists, assets then groups.
 
     An asked list that is None or empty asks for nothing in particular: no id
-    of that relation is extra.
+    of that relation is extra. With *exact* (an inject create whose caller
+    named at least one target, xtm-one #4583) both relations are exact: an
+    empty asked list makes every stored id of that relation extra. *exact*
+    with no target asked at all asks nothing.
     """
     if not inject_carries_relations(inject):
         return []
+    exact = exact and bool(asked_asset_ids or asked_asset_group_ids)
     out: list[str] = []
-    if asked_asset_ids:
-        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in asked_asset_ids]
-    if asked_asset_group_ids:
+    if asked_asset_ids or exact:
+        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in (asked_asset_ids or [])]
+    if asked_asset_group_ids or exact:
         out += [
             g
             for g in _relation_ids(inject.get("inject_asset_groups"), "asset_group_id")
-            if g not in asked_asset_group_ids
+            if g not in (asked_asset_group_ids or [])
         ]
     return out
 
@@ -2110,6 +2121,50 @@ class Finding:
     seen_reported: bool = False
     #: ``finding_name``: what a ``text`` finding is about (``discovered_hosts``); ``""`` when none (#4292).
     name: str = ""
+    #: #4557: ``ACTIVE`` | ``PASSIVE`` (``finding_observation``); ``ACTIVE`` when OpenAEV answers none.
+    observation: str = "ACTIVE"
+    #: #4557: the ids (or names) of ``finding_tags``.
+    tags: tuple[str, ...] = ()
+    #: #4557: the finding's own severity word when OpenAEV answers one (a weakness), else ``""``.
+    severity: str = ""
+    #: #4557: the host the location names (``finding_location.target_name``), else ``""``.
+    location_name: str = ""
+    #: #4557: True when the answer says which inject the finding came from (its inject field is present).
+    inject_known: bool = False
+    #: #4557: True when the answer carried ``finding_observation`` (an older OpenAEV answers none).
+    observation_reported: bool = False
+    #: #4557: the injector type of the inject that found it (``openaev_censys``), set by the reader
+    #: that read the inject (:func:`finding_with_source`); ``""`` when unread.
+    source: str = ""
+
+    @property
+    def passive(self) -> bool:
+        """#4557: a passive observation: OpenAEV says ``PASSIVE``, or its source contract is passive.
+
+        OpenAEV stamps ``finding_observation`` only on the outputs it reads it for
+        (:data:`OBSERVATION_STAMPED_TYPES`, OpenAEV #10424) and answers its ``ACTIVE`` default
+        otherwise, so a finding of a passive-source injector (:data:`PASSIVE_SOURCE_INJECTOR_TYPES`:
+        Censys, Shodan) is passive whenever the observation is absent or was never stamped for its type.
+        """
+        if self.observation == "PASSIVE":
+            return True
+        if self.source not in PASSIVE_SOURCE_INJECTOR_TYPES:
+            return False
+        return not self.observation_reported or self.type not in OBSERVATION_STAMPED_TYPES
+
+    @property
+    def orphan(self) -> bool:
+        """#4557: linked to nothing: no asset, no location host and no live inject (OpenAEV #10455).
+
+        Only when the answer carries the inject field: an answer that says nothing of it is never orphan.
+        """
+        return self.inject_known and not self.inject_id and not self.assets and not self.location_name
+
+    @property
+    def unlinked(self) -> bool:
+        """#4557: a live inject found it, but on no asset and no location host (a discovered host that
+        is no asset, OpenAEV Auto-Create off): a host to review, never a case on its own."""
+        return bool(self.inject_id) and not self.assets and not self.location_name
 
     @property
     def closed(self) -> bool:
@@ -2122,7 +2177,9 @@ class Finding:
 
     @property
     def asset_labels(self) -> tuple[str, ...]:
-        """Each asset's name, else its id."""
+        """Each asset's name, else its id; #4557: the location's host when no asset is named."""
+        if self.location_name and not any(n for _i, n in self.assets):
+            return (self.location_name,)
         return tuple(dict.fromkeys(n or i for i, n in self.assets if n or i))
 
 
@@ -2150,6 +2207,9 @@ def parse_finding(raw: Any) -> Finding | None:
         return None
     inject = raw.get("finding_inject")
     inject_id = (inject.get("inject_id") if isinstance(inject, dict) else None) or raw.get("finding_inject_id")
+    if isinstance(inject_id, list):
+        # ``GET /api/findings/{id}`` answers the injects of every occurrence as a list of ids.
+        inject_id = next((str(i) for i in inject_id if i), None)
     status = str(raw.get("finding_status") or "").strip().upper() or None
 
     def _text(key: str) -> str | None:
@@ -2175,7 +2235,51 @@ def parse_finding(raw: Any) -> Finding | None:
         last_seen=last_seen or updated_at,
         seen_reported=last_seen is not None,
         name=str(raw.get("finding_name") or "").strip(),
+        observation=str(raw.get("finding_observation") or "").strip().upper() or "ACTIVE",
+        tags=_finding_tags(raw.get("finding_tags")),
+        severity=str(raw.get("finding_severity") or "").strip().lower(),
+        location_name=_location_name(raw.get("finding_location")),
+        inject_known="finding_inject" in raw or "finding_inject_id" in raw,
+        observation_reported=bool(str(raw.get("finding_observation") or "").strip()),
     )
+
+
+#: #4557: the injector types of passive sources: third-party lookups (internet scan data), never
+#: a check of the host (``injector_type`` of OpenAEV-Platform/injectors ``censys`` and ``shodan``).
+PASSIVE_SOURCE_INJECTOR_TYPES: frozenset[str] = frozenset({"openaev_censys", "openaev_shodan"})
+#: #4557: the finding types OpenAEV stamps ``finding_observation`` on (OpenAEV #10424: port scan and
+#: CVE outputs); on any other type the field is its ``ACTIVE`` default, never an observation.
+OBSERVATION_STAMPED_TYPES: frozenset[str] = frozenset({"portscan", "cve"})
+
+
+def inject_source(raw: Any) -> str:
+    """#4557: the injector type an OpenAEV inject answer names (``inject_type``), lower case, else ``""``."""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("inject_type") or "").strip().lower()
+
+
+def finding_with_source(finding: Finding, source: str) -> Finding:
+    """#4557: *finding* with the injector type of its inject (pure); unchanged when *source* is empty."""
+    source = str(source or "").strip().lower()
+    return _dc_replace(finding, source=source) if source else finding
+
+
+def _finding_tags(raw: Any) -> tuple[str, ...]:
+    """#4557: ``finding_tags`` as id strings or tag objects, each once."""
+    out: list[str] = []
+    for t in raw if isinstance(raw, list) else []:
+        value = (t.get("tag_name") or t.get("tag_id")) if isinstance(t, dict) else t
+        if value and str(value) not in out:
+            out.append(str(value))
+    return tuple(out)
+
+
+def _location_name(raw: Any) -> str:
+    """#4557: the host ``finding_location`` names (an object answer); ``""`` for an id or none."""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("target_name") or raw.get("location_target_name") or "").strip()
 
 
 @asynccontextmanager
@@ -2261,6 +2365,60 @@ def _degrade_after_transient_retry(err: str) -> str:
     )
 
 
+#: A write error that leaves open whether OpenAEV applied the write: the client
+#: timed out, the transfer broke, or a gateway answered 5xx while the server
+#: kept working (a delete cascade longer than the 30 s client timeout).
+_OUTCOME_UNKNOWN = re.compile(r"request timed out|request failed while trying to|server error \(5\d\d\)")
+
+
+def write_outcome_unknown(err: str | None) -> bool:
+    """Whether a write's error leaves open that OpenAEV applied it (xtm-one #4451)."""
+    return bool(err and _OUTCOME_UNKNOWN.search(err))
+
+
+async def delete_with_read_back(
+    base_url: str,
+    headers: dict[str, str],
+    path: str,
+    action: str,
+    *,
+    what: str,
+    read_path: str | None = None,
+    api: Callable[..., Awaitable[tuple[httpx.Response | None, str | None]]] | None = None,
+    **kwargs: Any,
+) -> tuple[str | None, str]:
+    """DELETE *path*; on an ambiguous failure, re-read the object once before answering.
+
+    A delete whose cascade outlives the client timeout is applied server-side
+    while the call reports a timeout (xtm-one #4451). On such an error
+    (:func:`write_outcome_unknown`) the object is read again (*read_path*,
+    default *path*): a 404 means the delete landed, so the answer is a success;
+    a 200 means it did not, so the error says it is still present and safe to
+    retry once, alone; a read that fails too says the outcome is unknown.
+
+    Returns ``(error, note)``: ``error`` is None on success, and ``note`` is
+    the text to append to the success line when the success was confirmed by
+    the re-read. *api* is the caller module's ``_api`` (so a test patching it
+    there drives both calls); *kwargs* go to both calls (``tenant_id``...).
+    """
+    call = api or _api
+    _, err = await call(base_url, headers, "delete", path, action, **kwargs)
+    if not err or not write_outcome_unknown(err):
+        return err, ""
+    _, read_err = await call(base_url, headers, "get", read_path or path, f"re-read {what} after its delete", **kwargs)
+    if read_err is None:
+        return (
+            f"{err} Read-back: {what} is still present, the delete did not apply. "
+            "Retry it once, alone (not in a parallel batch)."
+        ), ""
+    if is_not_found_error(read_err):
+        return None, " (confirmed by a re-read: the delete call timed out but was applied)"
+    return (
+        f"{err} Outcome unknown: the re-read failed too ({read_err}). Check whether "
+        f"{what} still exists before any retry."
+    ), ""
+
+
 def _annotate_not_found(err: str) -> str:
     """Explain OpenAEV's overloaded 404 so the agent stops guessing.
 
@@ -2273,13 +2431,14 @@ def _annotate_not_found(err: str) -> str:
     if not is_not_found_error(err):
         return err
     return (
-        f"{err} In OpenAEV a 404 can mean three different things: the entity "
-        "really does not exist, the API token lacks permission for it (RBAC "
-        "denials are deliberately reported as 404, not 403), or the endpoint "
-        "belongs to a preview feature that is disabled on this platform. Do not "
-        "retry with a different id until the other two are ruled out - say which "
-        "of the three it is, or that it cannot be distinguished, rather than "
-        "reporting the entity as missing."
+        f"{err} In OpenAEV a 404 can mean four different things: the id was not "
+        "copied verbatim from a source (check it first against the tool result it "
+        "came from), the entity really does not exist, the API token lacks "
+        "permission for it (RBAC denials are deliberately reported as 404, not "
+        "403), or the endpoint belongs to a preview feature that is disabled on "
+        "this platform. Retry only with an id taken verbatim from a tool result - "
+        "say which of the four it is, or that it cannot be distinguished, rather "
+        "than reporting the entity as missing."
     )
 
 
@@ -2560,7 +2719,85 @@ def _fmt_asset(a: dict[str, Any], base_url: str = "", tag_names: dict[str, str] 
         names = tag_names or {}
         lines.append(f"  Tags: {', '.join(f'{names[t]} ({t})' if names.get(t) else t for t in tags)}")
     lines.extend(_fmt_asset_metadata(a.get("asset_metadata")))
+    lines.extend(_fmt_asset_agents(a))
     return "\n".join(lines)
+
+
+#: Agents one asset read prints at most (#4391).
+_ASSET_AGENTS_MAX = 10
+
+
+def _fmt_asset_agents(a: dict[str, Any]) -> list[str]:
+    """Which executor reaches the asset (#4391): one line per agent, plus the source that last saw it.
+
+    OpenAEV answers ``asset_agents`` (each with ``agent_executor`` {name, type}, ``agent_active``,
+    ``agent_last_seen``, ``agent_deployment_mode``) and ``asset_last_seen_source`` on the endpoint
+    read; an asset with neither prints nothing (a search page carries no agents).
+    """
+    lines: list[str] = []
+    source = str(a.get("asset_last_seen_source") or "").strip()
+    if source:
+        lines.append(f"  Last seen by: {source[:100]}")
+    agents = a.get("asset_agents")
+    if not isinstance(agents, list):
+        return lines
+    if not agents:
+        lines.append("  Agents: none (no executor reaches it)")
+        return lines
+    lines.append(f"  Agents ({len(agents)}):")
+    for agent in agents[:_ASSET_AGENTS_MAX]:
+        if not isinstance(agent, dict):
+            continue
+        for line in asset_agent_facts([agent]):
+            parts = [f"executor {line['executor_name'] or '?'} (type {line['executor_type'] or '?'})"]
+            parts.append("active" if line["active"] else "inactive")
+            parts.append(f"last seen {line['last_seen'] or 'never'}")
+            if line["deployment_mode"]:
+                parts.append(f"deployment {line['deployment_mode']}")
+            lines.append("    - " + ", ".join(parts))
+    if len(agents) > _ASSET_AGENTS_MAX:
+        lines.append(f"    ... {len(agents) - _ASSET_AGENTS_MAX} more")
+    return lines
+
+
+def asset_agent_facts(agents: Any) -> list[dict[str, Any]]:
+    """The executor facts of an OpenAEV asset's ``asset_agents`` (#4391, pure), as the read tools and the
+    ``blind_spot`` re-scope read them: ``executor_name``, ``executor_type``, ``active``, ``last_seen``
+    (ISO 8601 UTC, "" when unread), ``deployment_mode``.
+    """
+    out: list[dict[str, Any]] = []
+    for agent in agents if isinstance(agents, list) else []:
+        if not isinstance(agent, dict):
+            continue
+        raw = agent.get("agent_executor")
+        executor: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        out.append(
+            {
+                "executor_name": str(executor.get("executor_name") or "").strip()[:100],
+                "executor_type": str(executor.get("executor_type") or "").strip()[:100],
+                "active": agent.get("agent_active") is True,
+                "last_seen": _iso_instant(agent.get("agent_last_seen")),
+                "deployment_mode": str(agent.get("agent_deployment_mode") or "").strip()[:50],
+            }
+        )
+    return out
+
+
+def _iso_instant(value: Any) -> str:
+    """An OpenAEV instant (ISO text or epoch seconds) as ISO 8601 UTC, "" when unreadable (pure)."""
+    from datetime import UTC, datetime
+
+    if value is None or value == "" or isinstance(value, bool):
+        return ""
+    try:
+        if isinstance(value, (int, float)):
+            seen = datetime.fromtimestamp(float(value), tz=UTC)
+        else:
+            seen = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+            seen = seen.replace(tzinfo=UTC) if seen.tzinfo is None else seen.astimezone(UTC)
+    except (ValueError, OverflowError, OSError):
+        return ""
+    return seen.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 #: Bounds of the ``asset_metadata`` block (the free-form map collectors write).
@@ -3690,6 +3927,7 @@ __all__ = [
     "_validate_filter_group",
     "_with_scope_hint",
     "asset_group_member_ids_lines",
+    "delete_with_read_back",
     "describe_filter_group",
     "expectation_label",
     "expectation_result_type",
@@ -3702,4 +3940,5 @@ __all__ = [
     "mirror_content_targets",
     "scoped_safe_request",
     "stored_targets_line",
+    "write_outcome_unknown",
 ]

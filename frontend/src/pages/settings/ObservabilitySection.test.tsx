@@ -10,6 +10,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { renderWithProviders } from "@/testing/providers";
 
 const updateObservability = vi.hoisted(() => vi.fn());
+const archive = vi.hoisted(() => ({ object_storage_configured: true }));
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock("@/hooks/api/useSettingsApi", () => ({
@@ -18,6 +19,12 @@ vi.mock("@/hooks/api/useSettingsApi", () => ({
       trace_storage_enabled: true,
       trace_retention_days: 90,
       trace_store_payloads: true,
+      trace_archive_enabled: false,
+      trace_archive_prefix: "trace-archive/",
+      trace_archive_retention_days: 365,
+      get object_storage_configured() {
+        return archive.object_storage_configured;
+      },
       audit_log_retention_days: 90,
       coordination_retention: {
         work_item_resolved_days: 90,
@@ -34,6 +41,21 @@ vi.mock("@/hooks/api/useSettingsApi", () => ({
   useUpdateObservabilityConfig: () => ({ mutateAsync: updateObservability, isPending: false }),
   useUpdateLangfuseConfig: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useTestLangfuse: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useTraceStoreSize: () => ({
+    data: {
+      backend: "postgres",
+      tables: [
+        { store: "postgres", name: "llm_spans", rows_estimate: 4100, bytes: 3 * 1024 ** 3, steady_state_bytes_estimate: null },
+      ],
+      offloaded_bytes: null,
+      offloaded_measured_at: null,
+      history_days: 41,
+      retention_days: 90,
+      steady_state_bytes_estimate: 7 * 1024 ** 3,
+    },
+    isLoading: false,
+    isError: false,
+  }),
 }));
 
 const { ObservabilitySection } = await import("./ObservabilitySection");
@@ -200,5 +222,55 @@ describe("ObservabilitySection coordination retention", () => {
         coordination_retention: expect.objectContaining({ assignment_run_days: 30 }),
       }),
     );
+  });
+});
+
+describe("ObservabilitySection store size (#1535)", () => {
+  it("shows each table's size, the unmeasured offload and the steady-state estimate", () => {
+    renderWithProviders(<ObservabilitySection />);
+    const block = screen.getByTestId("observability-store-size");
+    expect(block).toHaveTextContent("llm_spans (PostgreSQL): 4.1K rows, 3.0 GB");
+    expect(block).toHaveTextContent("Offloaded payloads: not measured");
+    expect(block).toHaveTextContent("Estimated size at 90 days of retention: 7.0 GB");
+  });
+});
+
+describe("ObservabilitySection trace archive (#1535)", () => {
+  it("turns archiving on and sends the prefix and retention with Save", () => {
+    archive.object_storage_configured = true;
+    updateObservability.mockClear();
+    openConfigure();
+    fireEvent.click(screen.getByRole("switch", { name: "Archive expired traces" }));
+    expect(screen.getByTestId("observability-trace-archive-note")).toBeTruthy();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Archive retention (days)" }), { target: { value: "730" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateObservability).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trace_archive_enabled: true,
+        trace_archive_prefix: "trace-archive/",
+        trace_archive_retention_days: 730,
+      }),
+    );
+  });
+
+  it("refuses a prefix under traces/ and keeps Save from sending it", () => {
+    archive.object_storage_configured = true;
+    updateObservability.mockClear();
+    openConfigure();
+    fireEvent.click(screen.getByRole("switch", { name: "Archive expired traces" }));
+    const prefix = screen.getByRole("textbox", { name: "Archive prefix" });
+    fireEvent.change(prefix, { target: { value: "traces/old/" } });
+    expect(prefix.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(updateObservability).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(prefix);
+  });
+
+  it("disables the switch without object storage and says why", () => {
+    archive.object_storage_configured = false;
+    openConfigure();
+    expect((screen.getByRole("switch", { name: "Archive expired traces" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Needs object storage: set the S3 settings to turn this on.")).toBeTruthy();
+    archive.object_storage_configured = true;
   });
 });

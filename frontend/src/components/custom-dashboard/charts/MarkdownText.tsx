@@ -21,12 +21,55 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 
 import { cn } from "@/lib/utils";
 
 const SAFE_LINK = /^(https?:|mailto:|\/(?!\/)|#)/i;
 
-export default function MarkdownText({ text, className }: { text: string; className?: string }) {
+/** The few mdast fields the HTML-as-text pass reads. */
+type MdNode = { type: string; value?: string; children?: MdNode[] };
+
+const FLOW_PARENTS = new Set(["root", "blockquote", "listItem"]);
+
+/**
+ * Raw HTML in the source shown as the text it was typed as, never run and never
+ * dropped (`<fixed version>` stays readable; UX round 1 on #4375, B3): an inline
+ * `html` node becomes a `text` node, a block one a paragraph of that text.
+ */
+function remarkHtmlAsText() {
+  const walk = (node: MdNode) => {
+    node.children = node.children?.map((child) => {
+      if (child.type !== "html") {
+        walk(child);
+        return child;
+      }
+      const text: MdNode = { type: "text", value: child.value ?? "" };
+      return FLOW_PARENTS.has(node.type) ? { type: "paragraph", children: [text] } : text;
+    });
+  };
+  return (tree: MdNode) => walk(tree);
+}
+
+/**
+ * `breaks` keeps a single line break as a break (a CTEM case note written before
+ * notes were markdown reads as it was typed, #4361). `htmlAsText` shows raw HTML
+ * as literal text instead of dropping it (a typed note, #4375).
+ */
+export default function MarkdownText({
+  text,
+  className,
+  breaks = false,
+  htmlAsText = false,
+  testId,
+}: {
+  text: string;
+  className?: string;
+  breaks?: boolean;
+  htmlAsText?: boolean;
+  testId?: string;
+}) {
+  const plugins = [remarkGfm, ...(breaks ? [remarkBreaks] : []), ...(htmlAsText ? [remarkHtmlAsText] : [])];
   return (
     <div
       className={cn(
@@ -39,9 +82,10 @@ export default function MarkdownText({ text, className }: { text: string; classN
         className,
       )}
       data-markdown=""
+      data-testid={testId}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={plugins}
         skipHtml
         disallowedElements={["img"]}
         components={{

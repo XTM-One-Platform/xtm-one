@@ -1675,6 +1675,15 @@ export interface ProviderCatalogItem {
   registration_editable_extra_fields?: string[] | null;
 }
 
+/** The license that keeps SSO and SCIM on ends soon (`GET /settings/sso/license-notice`, admin only). */
+export interface SSOLicenseNotice {
+  ends_at: string;
+  /** A provider is on, or password sign-in is off: sign-in changes on that date. */
+  sso: boolean;
+  /** A SCIM token is not revoked: provisioning keeps only deprovisioning. */
+  scim: boolean;
+}
+
 // SSO Configuration (admin-managed)
 export interface SSOConfig {
   oidc_enabled: boolean;
@@ -1708,6 +1717,8 @@ export interface SSOConfig {
   /** `allowed_domains` as self-registration and SSO account creation read it: lower-cased, blanks dropped.
    *  Optional for backward-compatibility with older backend payloads; read a missing value as empty. */
   allowed_domain_list?: string[];
+  /** What sign-in applies, which without a license differs from what is stored. Unset before a first save. */
+  in_force?: { oidc_enabled: boolean; saml_enabled: boolean; local_auth_enabled: boolean; registration_enabled: boolean } | null;
 }
 
 export interface SSOOIDCTestResult {
@@ -3314,6 +3325,8 @@ export interface KnowledgeBase {
   next_auto_retry_at: string | null;
   /** How many error docs have an auto-retry scheduled (vs. structural failures). */
   retryable_error_count: number;
+  /** Error documents whose content can never embed: delete them, a re-embed fails again (#4387). */
+  permanent_error_count?: number;
   has_stale_embeddings?: boolean;
   stale_tuple_count?: number;
   stale_chunk_count?: number;
@@ -5500,6 +5513,24 @@ export interface ScannableToolsResponse {
   groups: ScannableToolGroup[];
 }
 
+/** Trace store size readout, Settings → Observability (#1535). */
+export interface TraceStoreSize {
+  backend: "postgres" | "clickhouse";
+  tables: {
+    store: "postgres" | "clickhouse";
+    name: string;
+    rows_estimate: number;
+    bytes: number;
+    steady_state_bytes_estimate: number | null;
+  }[];
+  offloaded_bytes: number | null;
+  offloaded_measured_at: string | null;
+  history_days: number;
+  retention_days: number;
+  /** PostgreSQL bytes at a full retention window; null below 7 days of history. */
+  steady_state_bytes_estimate: number | null;
+}
+
 export interface ObservabilityConfig {
   trace_store_provider: "postgres" | "clickhouse";
   trace_store_health_status: "healthy" | "unhealthy";
@@ -5522,6 +5553,11 @@ export interface ObservabilityConfig {
     ctem_signal_unmatched_days?: number;
   } | null;
   trace_store_payloads: boolean;
+  /** Expired traces are copied to object storage before deletion (#1535). */
+  trace_archive_enabled: boolean;
+  trace_archive_prefix: string;
+  trace_archive_retention_days: number;
+  object_storage_configured: boolean;
   last_aggregation_at: string | null;
   aggregation_stale: boolean;
   pricing_last_updated_at: string | null;
@@ -5789,7 +5825,9 @@ export type CtemWidgetId =
   | "stats_coverage"
   | "fleets_row"
   | "prioritization_funnel"
-  | "cases";
+  | "cases"
+  | "exposure_funnel"
+  | "number_tiles";
 
 /** Where a widget sits on a dashboard grid, in grid units
  *  (`components/dashboard-grid`). */
@@ -6661,6 +6699,8 @@ export interface WorkItemCtemCase {
   severity?: string | null;
   /** The SLA due date, ISO 8601, when the case has one (#2876). */
   sla_due_at?: string | null;
+  /** True while the case is unproven: its SLA is indicative, never a countdown (#4312). */
+  sla_provisional?: boolean;
   /** The case page in the app, `/ctem/cases/<id>`. */
   path: string;
 }
@@ -7356,6 +7396,70 @@ export interface AgentFeedbackCommentListResponse {
   total: number;
   limit: number;
   offset: number;
+}
+
+/** A window of the agent Adoption view: the trace analytics windows, no custom range. */
+export type AgentAdoptionPeriod = "24h" | "7d" | "30d" | "90d" | "180d" | "1y";
+
+/** One person's activity with an agent in the window (`GET /agents/{id}/adoption`). */
+export interface AgentAdoptionUser {
+  user_id: string;
+  name: string;
+  email: string | null;
+  is_active: boolean;
+  messages: number;
+  conversations: number;
+  feedback_positive: number;
+  feedback_negative: number;
+  last_active_at: string | null;
+  first_seen_at: string | null;
+}
+
+/** Someone who may use the agent and did not in the window. */
+interface AgentAdoptionInactiveUser {
+  user_id: string;
+  name: string;
+  email: string | null;
+  /** Their last message to the agent before the window, if any. */
+  last_active_at: string | null;
+}
+
+/** Who uses an agent and how much: mirrors `AgentAdoptionResponse` in backend/app/api/v1/agent_adoption.py. */
+export interface AgentAdoption {
+  period_start: string;
+  period_end: string;
+  audience_scope: "company" | "shared" | "private";
+  users_with_access: number;
+  active_users: number;
+  prev_active_users: number;
+  active_users_change: number | null;
+  new_users: number;
+  lapsed_users: number;
+  lifetime_users: number;
+  adoption_rate: number | null;
+  inactive_users_count: number;
+  inactive_users: AgentAdoptionInactiveUser[];
+  messages: number;
+  prev_messages: number;
+  messages_change: number | null;
+  anonymous_messages: number;
+  conversations: number;
+  prev_conversations: number;
+  avg_messages_per_user: number | null;
+  feedback_positive: number;
+  feedback_negative: number;
+  feedback_comments: number;
+  satisfaction_rate: number | null;
+  feedback_rate: number | null;
+  /** Agentic executions of the quota periods overlapping the window, counted from `agentic_executions_since`. */
+  agentic_executions: number;
+  agentic_executions_since: string;
+  top_users: AgentAdoptionUser[];
+  least_active_users: AgentAdoptionUser[];
+  users: AgentAdoptionUser[];
+  users_total: number;
+  channels: { channel: string; messages: number; conversations: number; users: number }[];
+  daily: { date: string; active_users: number; messages: number }[];
 }
 
 // Annotations — one user's rating of a piece of agent work.
@@ -8740,6 +8844,26 @@ export interface EvaluationRun {
   trial_index?: number;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
+  // The launch that created the run; null on a run stored before
+  // launches were recorded, listed by the minute it was created instead.
+  launch_id?: string | null;
+}
+
+/** One launch of an evaluation and its runs, newest first (`GET /evaluations/{id}/launches`). */
+interface EvaluationLaunch {
+  /** The backend's `launch_key`: `launch:`, `comparison:` or `minute:` (runs stored before launches). */
+  key: string;
+  /** Newest first; past the server's bound per launch, only the newest. */
+  runs: EvaluationRun[];
+  /** Every run of the launch: more than `runs` holds when the launch is past the bound. */
+  run_count: number;
+}
+
+/** A page of the Activity tab's launches, newest first by their latest run. */
+export interface EvaluationLaunchPage {
+  launches: EvaluationLaunch[];
+  /** The evaluation's launches, every page together. */
+  total: number;
 }
 
 /** One step of the legacy per-result execution timeline (`execution_details.traces`). */
@@ -9363,8 +9487,12 @@ export interface ComparedRun {
   model_id: string;
   is_default_model: boolean;
   created_at: string | null;
-  /** Why it ran (`manual`, `schedule`...): runs of one minute and one trigger are one launch. */
+  /** Why it ran (`manual`, `schedule`...). */
   trigger_reason?: string | null;
+  /** The launch that created the run; null on a run stored before launches were recorded. */
+  launch_id?: string | null;
+  /** The placebo comparison that ran it: groups such a run, stored before launches were recorded. */
+  placebo_comparison_id?: string | null;
   metric_suite_version: string | null;
   execution_mode: string | null;
   quality_score: number | null;
@@ -9603,6 +9731,8 @@ interface RunSearchResultItem {
   arm?: EvaluationArm;
   placebo_target?: PlaceboTarget | null;
   placebo_comparison_id?: string | null;
+  // The launch that created the run; null on a run stored before launches were recorded.
+  launch_id?: string | null;
 }
 
 export interface RunSearchResponse {
@@ -15035,7 +15165,7 @@ export interface BrandAssetSource extends BrandAssetSourceConfig {
   sync: BrandAssetSourceSync | null;
 }
 
-// --- XTM Hub registration (Settings > Platform, home dashboard pill) ---
+// --- XTM Hub registration (its card on Settings > Platform or the Filigran Experience page, `xtmHubRegistrationPath`; home dashboard pill) ---
 
 export type XtmHubRegistrationStatus =
   | "unregistered"
@@ -15111,7 +15241,17 @@ export interface AgentAccountRule {
   /** XTM One groups whose members this rule answers, besides the people named. */
   groups: AgentAccountTarget[];
   exclude_senders: AgentAccountTarget[];
-  trigger: "mention" | "any";
+  /**
+   * `owner_instruction`: the agent only listens to the conversations the rule
+   * scopes, and acts when the account's owner writes the rule's marker
+   * (`@me` by default) with an instruction (providers with the
+   * `owner_instructions` capability).
+   */
+  trigger: AgentAccountRuleTrigger;
+  /** Where the result of an owner instruction goes; read with `trigger: "owner_instruction"` only. */
+  owner_instruction_destination: AgentAccountOwnerInstructionDestination;
+  /** The plain-text word that makes the owner's message an instruction (`@me`): Teams refuses a mention of oneself. */
+  owner_instruction_marker: string;
   reply: "always" | "decide";
   continue_threads: boolean;
   response_mode: AgentAccountResponseMode | null;
@@ -15121,6 +15261,15 @@ export interface AgentAccountRule {
   /** What the agent may use for the messages this rule answers; null = everything it has. */
   access: AgentAccountRuleAccess | null;
 }
+
+export type AgentAccountRuleTrigger = "mention" | "any" | "owner_instruction";
+
+/**
+ * Where the result of an owner's @me instruction goes: `agent` lets the agent
+ * judge from the instruction's wording, `owner` always to the owner alone,
+ * `conversation` always posted in the conversation.
+ */
+export type AgentAccountOwnerInstructionDestination = "agent" | "owner" | "conversation";
 
 /** The capabilities a rule leaves the agent: each list a subset of the agent's own, null = all of them. */
 export interface AgentAccountRuleAccess {
@@ -15329,6 +15478,7 @@ export interface AgentAccountProviderInfo {
   label: string;
   integration_provider: string;
   kind: AgentAccountProviderKind;
+  /** What the provider supports, `owner_instructions` (the `owner_instruction` rule trigger) among them. */
   capabilities: Record<string, boolean>;
   push_reachable: boolean;
   /** The two modes' starting points on this provider. */
@@ -15553,7 +15703,8 @@ export interface AgentAccountReply {
   account_name: string | null;
   /** The account's provider, which says what its conversations are. */
   provider: string | null;
-  status: "pending" | "sent" | "rejected" | "expired" | "failed" | "shadow";
+  /** `to_owner`: the result of an owner's @me instruction, delivered to the owner alone, never posted. */
+  status: "pending" | "sent" | "rejected" | "expired" | "failed" | "shadow" | "to_owner";
   conversation_type: AgentAccountConversationType;
   conversation_name: string | null;
   sender_name: string | null;
@@ -17375,6 +17526,8 @@ export interface HealthAnalysisOverview {
   modules: HealthModuleAnalysis[];
   /** The Module Analyst row of Spend limits (#101 S14d): its own ceilings and ledger. */
   module_analyst: HealthModuleAnalystSpendRow;
+  /** The model an analysis would run on (routing, else the default model), null when none resolves (#4376). */
+  model: string | null;
 }
 
 interface HealthModuleAnalystSpendRow {
@@ -17912,4 +18065,15 @@ export interface OwnerTransferResult {
   owner_name: string | null;
   transferred: boolean;
   keep_access: boolean;
+}
+
+/** `GET /login-history`: the signed-in person's own last successful sign-ins. */
+export interface LoginHistory {
+  /** Number shown platform-wide; 0 = the history is hidden. */
+  limit: number;
+  entries: { id: string; signed_in_at: string; method: "local" | "oidc" | "saml" | "desktop" | "mcp_oauth" }[];
+}
+
+export interface LoginHistorySettings {
+  count: number;
 }

@@ -24,7 +24,7 @@ message carries resolves (section 9, I.7).
 |---|---|---|---|---|---|---|
 | 1 | Run free-text HITL | `request_human_input(question, context)`, registered by `assignment_engine` when `resolve_hitl` (agent default, assignment override) is on | `AssignmentRun.human_input_question` = question and `"Context: ..."` joined in one string; status `awaiting_human` | `POST /assignments/runs/{id}/respond` (`answer_paused_run`), `response` text | `components/decisions/RunPauseDecision.tsx` (S8; replaced `components/ui/run-human-input.tsx`) (run card, Operations row, run detail, run activity list, fleet pending approvals) | `hitl` |
 | 2 | Per-tool approval | the gate of `hitl_whitelist.py` / `tools/approval.py` before a gated tool call | `pending_approvals`, `approval_decisions`; standing approvals in `ToolApprovalPreference` (schema fingerprint) | same endpoint, `decisions: [{decision: approve, approve_always, reject}]` | `ActionProposalCard`, `FleetPendingApprovals` | `hitl` (push Approve / Reject actions) |
-| 3 | Irreversible consent | a tool (today `merge_opencti_entities`) asks through gate 1 for `APPROVE <code>` | inside the free-text reply, `human_input_history` | parsed server-side by `hitl_consent.py` | none of its own | `hitl` |
+| 3 | Irreversible consent | a tool (today `merge_opencti_entities`, and `create_opencti_background_task` for a deletion or a marking removal) asks through gate 1 for `APPROVE <code>` | inside the free-text reply, `human_input_history` | parsed server-side by `hitl_consent.py` | none of its own | `hitl` |
 | 4 | Flow Ask-user node | `flow_runner._exec_ask_user` (title, question) | park `{kind: human, question, released, response, responded_by}` in `FlowRun.state.waiting` | `POST /flows/runs/{id}/respond`, `response` text | flow builder run panel | `flow_hitl` (activity row) |
 | 5 | Work-item decision | `needs_human` + `ask` (`work_item_ask.py`) | `work_items.ask` {question, context, options, recommendation, deadline}; recipient in `waits_for_user_id` (`work_item_recipient.py`) | `POST /work-items/{id}/answer`, `{option, text}` | `WorkItemDecisionCard` in the work item dialog; Tasks > Work Items "Waiting for me" (`/tasks/work-items`) | `work_item_waiting` |
 
@@ -304,6 +304,25 @@ reason alone, the audit row names the agent), and an audit row
 delegation, an administrator who no longer is one, or a decision outside the
 scope answers nothing. A delegation never changes a fleet's autonomy level or
 its pins.
+
+**A decision answered in chat (#4519).** The recipient of a `needs_human`
+work item may answer it in their own conversation with the agent that owns
+the item ("go for B") instead of on its card. That agent is then offered
+`record_decision_answer` (item id, the person's words as `quote`, the option
+key), and only then: in a person's own conversation (no consult, evaluation,
+agent account turn or anonymous visitor) with an agent that owns at least one
+item waiting for that person. The person, the agent and the conversation are
+bound from the turn, never from the model or the message text
+(`services/work_item_chat_answer.py`). The answer is refused unless the item
+is owned by that agent, the person is its recipient (`recipient_clause`), the
+conversation is the person's, and the quote is in one of their latest 20
+messages of it, so the stored text is verbatim. It then goes through
+`answer_work_item` like a card answer, under the surface `chat`:
+`payload.answer` carries `via: chat`, `conversation_id`,
+`conversation_link` and `agent`, the note reads "ANSWERED in chat by <person>:
+... (conversation <link>)", `needs_human` clears and the item reopens to its
+owner's inbox; one audit row `answer_in_chat` names the agent and the
+conversation. Answers on the card or in Teams are unchanged.
 
 An answer given on a person's behalf names its real actor (#2891):
 `answer_decision(..., acting_as=...)` carries it to every engine. A work item

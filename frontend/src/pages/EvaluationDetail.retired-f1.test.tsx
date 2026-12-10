@@ -8,6 +8,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
+import { launchPageOf } from "@/testing/evaluation-launches";
 import type { EvaluationRun } from "@/types";
 import EvaluationDetail from "./EvaluationDetail";
 
@@ -114,6 +115,7 @@ beforeEach(() => {
   get.mockImplementation(((path: string) => {
     if (path === "/evaluations/e-1") return Promise.resolve(EVALUATION);
     if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: RUNS.length });
+    if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf(RUNS));
     if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve(RUNS);
     return Promise.resolve([]);
   }) as typeof api.get);

@@ -53,11 +53,12 @@ def _decide(fields: dict[str, Any]) -> gate.Decision:
     return gate.decide(_profile(), facts, today=TODAY)
 
 
-def test_a_hostname_in_the_inventory_is_in_scope_with_the_asset_in_reach() -> None:
+def test_a_hostname_in_the_inventory_resolves_with_the_asset_in_reach() -> None:
     fields = _signal({"finding_id": "f-1", "finding_type": "text", "finding_value": "Portal.Example.com"})
     assert fields["evidence"]["hostnames"] == ["portal.example.com"]
     decision = _decide(fields)
-    assert decision.outcome == "case"
+    # #4557: a text finding is a note: resolved on its host, watched, never a case on its own.
+    assert decision.outcome == "watchlist" and decision.record["reason_code"] == "finding_note"
     assert decision.record["reconcile"]["assets"] == ["portal.example.com"]
     assert "portal.example.com" in decision.record["reconcile"]["keys"]
 
@@ -68,7 +69,7 @@ def test_a_composite_host_and_record_value_gives_both_keys() -> None:
     )
     assert fields["evidence"]["hostnames"] == ["portal.example.com"]
     assert fields["evidence"]["ips"] == ["203.0.113.7"]
-    assert _decide(fields).outcome == "case"
+    assert _decide(fields).record["reconcile"]["assets"] == ["portal.example.com"]
 
 
 def test_an_ip_absent_from_the_inventory_stays_unresolved() -> None:
@@ -122,11 +123,12 @@ def test_a_cve_finding_names_the_cve_once() -> None:
     assert listeners.finding_label("ipv4", "10.0.0.1", ["host-1"]) == "IPV4 10.0.0.1 on host-1"
 
 
-def test_the_reference_and_the_dedupe_key_stay_the_finding_id() -> None:
+def test_the_dedupe_key_stays_the_finding_id_and_the_subject_is_its_host() -> None:
     raw = {"finding_id": "f-6", "finding_type": "text", "finding_value": "portal.example.com"}
     first, second = _signal(raw), _signal(raw)
     assert first["external_id"] == second["external_id"] == "f-6"
-    assert first["ref"] == second["ref"] == "openaev finding f-6"
+    # #4418: the subject is the host the finding is on, never the finding id.
+    assert first["ref"] == second["ref"] == "portal.example.com"
 
 
 @pytest.mark.asyncio
@@ -152,7 +154,7 @@ async def test_a_live_delivery_reads_the_finding_and_carries_its_facts(monkeypat
     fields = listeners.match("openaev", "finding_created", payload)
     assert fields is not None
     assert fields[1]["evidence"]["hostnames"] == ["portal.example.com"]
-    assert fields[1]["ref"] == "openaev finding f-7"
+    assert fields[1]["ref"] == "portal.example.com"
     # Unverified, another event, or facts already carried: nothing is read.
     assert not await events.stamp_finding_facts("finding_created", payload, integration_id="i", verified=True)
     assert not await events.stamp_finding_facts(

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { platformOrigin } from "@/lib/base-path";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useTabParam } from "@/hooks/useTabParam";
@@ -16,7 +16,6 @@ import { useAuthConfig } from "@/hooks/api/useAuthApi";
 import {
   useIntegrations,
   useProviderCatalog,
-  useAuthorizeIntegration,
   useDeleteIntegration,
   useExportIntegrationBundle,
   useTestIntegration,
@@ -47,8 +46,7 @@ import { OverviewTab } from "./integration-detail/OverviewTab";
 import { ConfigTab } from "./integration-detail/ConfigTab";
 import { ActivityTab } from "./integration-detail/ActivityTab";
 import { isProviderTabRestricted, visibleProviderTabs } from "./integration-detail/provider-tabs";
-import { DeviceAuthorizationDialog } from "./integration-detail/DeviceAuthorizationDialog";
-import type { DeviceAuthorization } from "@/types";
+import { useIntegrationOAuth } from "./integration-detail/useIntegrationOAuth";
 
 // Built-in keys plus any provider-contributed sub-page key (see provider-tabs).
 type Tab = "overview" | "config" | "activity" | (string & {});
@@ -65,13 +63,11 @@ export default function IntegrationDetail() {
   const { data: authConfig } = useAuthConfig();
   const { user, isAdmin } = useAuth();
   const remove = useDeleteIntegration();
-  const authorize = useAuthorizeIntegration();
+  const oauth = useIntegrationOAuth();
   const exportBundle = useExportIntegrationBundle();
   const test = useTestIntegration();
   const [tab, setTab] = useTabParam<Tab>("overview");
   const [ConfirmEl, confirm] = useConfirm();
-  // A sign-in with a code (OAuth2 device authorization) in progress.
-  const [deviceFlow, setDeviceFlow] = useState<DeviceAuthorization | null>(null);
   const [ConsentEl, confirmSharing] = useCredentialSharingConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -130,19 +126,7 @@ export default function IntegrationDetail() {
   const canAuthorize = !!integration && canAuthorizeIntegration(integration, user?.id, isAdmin);
 
   const handleOAuth = () => {
-    if (!integration) return;
-    authorize.mutate(integration.id, {
-      onSuccess: (data) => {
-        if (data.device_authorization) {
-          setDeviceFlow(data.device_authorization);
-        } else if (data.authorize_url) {
-          window.location.href = data.authorize_url;
-        }
-      },
-      onError: (err) => {
-        toast({ title: t_i18n("OAuth failed"), description: err.message || t_i18n("Could not start authorization flow."), variant: "error" });
-      },
-    });
+    if (integration) oauth.start(integration.id);
   };
 
   const handleDelete = async () => {
@@ -370,7 +354,7 @@ export default function IntegrationDetail() {
           // Each person connects their own account to a per_user integration:
           // its Authorize signs them in for themselves.
           onConnectOwnAccount={integration.uses_own_credential ? handleOAuth : undefined}
-          connectingOwnAccount={authorize.isPending}
+          connectingOwnAccount={oauth.pendingId !== null}
           setTab={setTab}
         />
       )}
@@ -400,7 +384,7 @@ export default function IntegrationDetail() {
         />
       )}
       {ConfirmEl}
-      <DeviceAuthorizationDialog integrationId={integration.id} flow={deviceFlow} onClose={() => setDeviceFlow(null)} />
+      {oauth.dialog}
       {ConsentEl}
     </div>
   );

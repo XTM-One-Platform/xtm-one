@@ -38,7 +38,7 @@ const COST_CARD_NOTES = {
   total:
     "Estimated cost of the agent's LLM calls over every finished run of this evaluation, placebo comparison runs included. The judge is not included.",
   lastBatch:
-    "The latest batch none of whose runs is still going, as the Activity tab lists them: runs started in the same minute for the same reason. Compared with the batch finished before it.",
+    "The latest batch none of whose runs is still going, as the Activity tab lists them: the runs launched together. Compared with the batch finished before it.",
   partial: "Only {priced} of the {entries} entries counted have a recorded cost: the total adds up those.",
 } as const;
 

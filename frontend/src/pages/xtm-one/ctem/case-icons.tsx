@@ -85,6 +85,7 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   source_event: "custom/openaev",
   ticket: "tag",
   retest_requested: "rotate-ccw",
+  loop_requested: "refresh-cw",
   gate: "badge-check",
   treatment_plan: "wrench",
   risk: "chart-column",

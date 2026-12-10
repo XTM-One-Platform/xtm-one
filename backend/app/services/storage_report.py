@@ -55,6 +55,8 @@ KEEP = timedelta(days=1)
 #: The largest unattributed prefixes and objects a report names.
 TOP = 20
 _KEY = "storage_report:{}"
+#: The run id of the last report that finished (:func:`latest`).
+_LATEST_KEY = "storage_report:latest"
 #: The orchestration adapter that runs a report (``orchestration_adapters/storage_report.py``).
 ADAPTER = "storage_report"
 
@@ -204,9 +206,21 @@ async def read(run_id: str) -> dict[str, Any] | None:
     return json.loads(raw) if raw else None
 
 
+async def latest() -> dict[str, Any] | None:
+    """The last finished report, while it is kept; ``None`` when there is none."""
+    from app.core.redis import redis_client
+
+    run_id = await (await redis_client()).get(_LATEST_KEY)
+    if not run_id:
+        return None
+    report = await read(run_id.decode() if isinstance(run_id, bytes) else str(run_id))
+    return report if report and report.get("status") == "done" else None
+
+
 async def run(payload: dict[str, Any]) -> bool:
     """Build the report an execution carries and store it; ``True`` when it is done, ``False`` when it failed."""
     from app.core.database import async_session
+    from app.core.redis import redis_client
     from app.core.utils import format_exception_message
 
     run_id = str(payload["run_id"])
@@ -225,6 +239,9 @@ async def run(payload: dict[str, Any]) -> bool:
                 **figures,
             },
         )
+        # A prefix report covers part of the store only: not a figure for the whole.
+        if not prefix:
+            await (await redis_client()).set(_LATEST_KEY, run_id, ex=int(KEEP.total_seconds()))
     except Exception as exc:
         logger.error("Storage report %s failed: %s", run_id, format_exception_message(exc), exc_info=True)
         await fail(payload, format_exception_message(exc))

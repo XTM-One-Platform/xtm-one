@@ -58,7 +58,7 @@ def fake_io(monkeypatch):
     async def _profile_of(_db, _org):
         return _profile(*inventory)
 
-    async def _scenarios(_db, *, user_id):
+    async def _scenarios(_db, *, user_id, **_kw):
         return gate.ScenarioIndex()
 
     monkeypatch.setattr(store, "related_signals", _no_related)

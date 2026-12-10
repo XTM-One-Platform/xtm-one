@@ -48,14 +48,32 @@ restart, and the resolved id list reaches the frontend through
 In Copilot or dev mode the entry and the route are gone whatever the flag says.
 
 With the flag on, administrators get the entry, which opens a page with two
-sections, **Enterprise Edition** and **XTM Hub**. Both are empty for now: no
-data is read yet.
+sections, **Enterprise Edition** (empty for now: no data is read yet) and
+**XTM Hub** (#3596). The XTM Hub section holds the platform's registration
+card, `XtmHubRegistrationCard`, added unchanged next to the one on
+`Settings > Platform`, which stays (token-paste fallback included, no data
+migration: an existing registration is read as before), with a short
+explanation and an `Open XTM Hub` link. The card is **XTM One only**, like the
+page, and the flag only decides where the links to it lead.
+
+| Reference to the card | Flag on | Flag off |
+| --------------------- | ------- | -------- |
+| `Settings > Platform` card | Shown (XTM One), next to the page's | Shown (XTM One) |
+| Product switcher, XTM Hub row (administrator, platform not registered) | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
+| ⌘K `XTM Hub` entry (administrator) | `filigranExperience.xtmHub` (`FiligranExperience.commands.ts`) | `settings.xtmHub` (`Settings.commands.ts`) |
+| Home `Connect XTM Hub` pill, administrator | `/filigran-experience#xtm-hub` | `/settings/platform#xtm-hub` |
+| Home `Connect XTM Hub` pill, anyone else | `/integrations/new?provider=xtm_hub` (a personal integration, not the registration) | same |
+| User docs | `Administration > Filigran Experience` | `Settings > Parameters` |
+
+In Copilot or dev mode no reference exists: `xtmHubRegistrationPath()` answers
+`null`, the card, the switcher row and the ⌘K entries are absent.
 
 ## What stays live
 
 Everything else. Settings, `Settings > Platform` included, and the Enterprise
-Edition and XTM Hub handling they already carry, are unchanged whatever the
-flag says.
+Edition handling it carries, are unchanged whatever the flag says. A registered
+or trial platform's registration, the heartbeat and the home pill's healthy and
+unhealthy states do not read the flag.
 
 ## Reading the flag in the UI
 
@@ -64,6 +82,25 @@ flag says.
   through its `visible` predicate. The sidebar, the hub pages and the ⌘K
   palette all read that one model, and the entry is `adminOnly` through the
   section. It reads the plain flag, so it appears when `/auth/config` answers.
+- **XTM Hub card and its links (#3596).** `xtmHubRegistrationPath({ xtmOne,
+  filigranExperience })` in `lib/xtm-hub.ts` is the one place that says where
+  the card is (`null` in Copilot mode); `xtmHubConnectPath()` builds the home
+  pill's target on top of it.
+  Call sites pass the flag and the mode and never branch on the flag themselves;
+  the page's card and the pill (`xtmHubPillConnect()`) read
+  `useFeatureFlagResolved`, so the Connect pill waits for `/auth/config`
+  instead of showing with the wrong target while the flag reads off (the
+  switcher row and the ⌘K entries read the plain flag, like the nav row;
+  `ParametersSection.tsx` does not read the flag: its card is shown in XTM One
+  mode). The `#xtm-hub` hash lands on the card on both pages
+  (`useScrollToHash`, through `landOnCard`). The call sites are `Sidebar.tsx`
+  (switcher), `CtemCommandCenter.tsx` (pill) and `ParametersSection.tsx` (the
+  card, XTM One mode). The
+  ⌘K entries are static manifests, gated by the `filigranExperience` (flag and
+  XTM One mode) and `xtmHubRegistration` (XTM One mode) context keys of
+  `CommandsProvider`, so they cannot call the helper (a manifest never names
+  `xtmOne`: `mode-split-guard.test.ts`); `lib/commands/xtm-hub-commands.test.ts`
+  pins them to it.
 - **Route.** `/filigran-experience` in `App.tsx` is an **exact** path wrapped
   in `FeatureFlagGate` (`useFeatureFlagResolved`) and `AdminRoute`: the gate
   waits for `/auth/config` before redirecting, so a hard refresh on an instance
@@ -85,8 +122,18 @@ page stays XTM One only); in `Sidebar.tsx` and `use-nav-group.ts` set
 `intents`) and drop the flag read, and reword the Filigran Experience row of
 [Mode split](mode-split.md); delete the
 `ENABLED_FEATURES` paragraph in `docs/docs/deployment/configuration.md`, the
-`.env.sample` line and this page.
+`.env.sample` line and this page. The XTM Hub card is on both pages (#3596). Dropping
+it from `Settings > Platform` once the flag is gone is a separate decision; if
+taken, make `ParametersSection.tsx` never render it, drop the `filigranExperience`
+argument of `xtmHubRegistrationPath()` and `xtmHubConnectPath()` (keep their
+mode gate and the trial rule), the `filigranExperience` context key of the ⌘K
+manifests (delete the `settings.xtmHub` entry and make
+`filigranExperience.xtmHub` follow the `xtmHubRegistration` key) and the
+flag-off cases of the tests that pin them.
 
 `backend/tests/test_filigran_experience_feature_flag.py` pins the registry and
 the docs; `frontend/src/pages/FiligranExperience.test.tsx` and
-`frontend/src/components/layout/nav-model.test.ts` pin the route and the nav.
+`frontend/src/components/layout/nav-model.test.ts` pin the route and the nav;
+`frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`,
+`lib/commands/xtm-hub-commands.test.ts` and
+`pages/settings/ParametersSection.xtm-hub.test.tsx` pin the card and its links.

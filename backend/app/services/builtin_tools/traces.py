@@ -35,9 +35,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -56,6 +57,7 @@ from app.services.tracing.payload_offload import (
     is_offload_envelope,
     resolve_payload,
 )
+from app.services.tracing.prompt_chain import rebuild_stored_span
 from app.services.tracing.run_rollup import (
     MAX_TOOLS,
     merge_segment_rollups,
@@ -1150,6 +1152,17 @@ def _bounded_status_message(span) -> str | None:
     )
 
 
+_PRIOR_COUNT_RE = re.compile(r'"prior_message_count":\s*(\d+)')
+
+
+def _prior_message_count(stored: Any) -> int:
+    """A format-2 input's count of earlier messages, read from an offload's preview too."""
+    if is_offload_envelope(stored):
+        match = _PRIOR_COUNT_RE.search(str(stored.get("preview") or ""))
+        return int(match.group(1)) if match else 0
+    return int(stored.get("prior_message_count") or 0) if isinstance(stored, dict) else 0
+
+
 def _span_summary(span, budget: _PreviewBudget | None = None) -> dict:
     summary = {
         "id": str(span.id),
@@ -1167,6 +1180,10 @@ def _span_summary(span, budget: _PreviewBudget | None = None) -> dict:
     }
     if span.type == "GENERATION":
         summary.update(_generation_figures(span))
+        prior = _prior_message_count(span.input)
+        if prior:
+            # The preview holds only the messages added since the previous call.
+            summary["prior_message_count"] = prior
     previews = _payload_previews(
         span,
         budget if budget is not None else _PreviewBudget(),
@@ -2100,8 +2117,13 @@ async def _payload_page(
     offset: int,
     max_chars: int,
     include_reasoning: bool = False,
+    rebuild: Callable[[Any], Awaitable[Any]] | None = None,
 ) -> str:
     """Return one page of a payload field, resolved to its complete value.
+
+    *rebuild* turns the resolved value into the one to page (a model call's
+    full prompt); its result is cached like a download, since it reads every
+    model call of the trace.
 
     Resolution first: an oversized payload lives in object storage and the row
     holds only a pointer (see ``tracing.payload_offload``), so reading the row
@@ -2128,11 +2150,13 @@ async def _payload_page(
     else:
         # Only offloaded payloads are worth caching: an inline one came back with
         # the row the caller had to read anyway, so there is no download to save.
-        cache_key = (
-            _resolved_cache_key(trace_id, span_id, field, raw, include_reasoning)
-            if envelope
-            else None
-        )
+        key_field = f"{field}:rebuilt" if rebuild else field
+        if envelope:
+            cache_key = _resolved_cache_key(trace_id, span_id, key_field, raw, include_reasoning)
+        elif rebuild:
+            cache_key = f"{trace_id}:{span_id or '-'}:{key_field}:inline:{'r' if include_reasoning else '-'}"
+        else:
+            cache_key = None
         text = _cached_render(cache_key) if cache_key else None
         if text is None:
             try:
@@ -2149,6 +2173,18 @@ async def _payload_page(
                     "Error: this payload is held in object storage and could not be "
                     "read right now. Retry, or report that object storage is unreachable."
                 )
+            if rebuild:
+                try:
+                    value = await rebuild(value)
+                except Exception as exc:
+                    # The stored value is only the delta: never page it as the prompt.
+                    logger.warning(
+                        "get_trace_payload could not rebuild the prompt of trace %s span %s: %s",
+                        trace_id,
+                        span_id,
+                        format_exception_message(exc),
+                    )
+                    return "Error: the full prompt of this model call could not be rebuilt right now. Retry."
             text = _serialize_payload(value, include_reasoning=include_reasoning)
             if cache_key and text is not None:
                 _store_render(cache_key, text)
@@ -2708,8 +2744,28 @@ def build_trace_tools(
                         },
                     )
 
+                raw_payload = _payload_field(source, checked_field)
+                rebuild = None
+                if checked_field == "input" and parsed_span_id is not None and source.type == "GENERATION":
+
+                    async def _rebuild(resolved: Any) -> Any:
+                        # A model call stores only what changed since the previous
+                        # call (format 2): the agent reads the prompt it received.
+                        _, rebuilt = await rebuild_stored_span(
+                            resolved,
+                            trace.input,
+                            str(parsed_span_id),
+                            lambda: trace_store.get_generation_inputs(
+                                _db, user=viewer, user_group_ids=group_ids, trace_id=parsed_trace_id
+                            ),
+                        )
+                        return resolved if rebuilt is None else rebuilt
+
+                    rebuild = _rebuild
+
                 return await _payload_page(
-                    _payload_field(source, checked_field),
+                    raw_payload,
+                    rebuild=rebuild,
                     field=checked_field,
                     trace_id=str(parsed_trace_id),
                     span_id=str(parsed_span_id) if parsed_span_id else None,

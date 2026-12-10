@@ -47,8 +47,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import cast, false, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import ColumnElement
 
 from app.models.ctem_case import CtemCase, CtemCaseEvent, CtemCaseIssue
 from app.services.ctem_decision_retarget import FILED_FOR_KEY, RETARGETED_TO_KEY, STALE_KEY
@@ -81,6 +83,7 @@ COPIED_COLUMNS: tuple[str, ...] = (
     "severity",
     "sla_due_at",
     "sla_breached_at",
+    "sla_provisional",
     "tickets",
     "validations",
     "validation_plan",
@@ -117,6 +120,16 @@ RESET_GATES: dict[str, str] = {
 }
 #: The payload key of a reset copy's gate card: what its answer replays on the copy.
 RESET_PAYLOAD_KEY = "demo_reset"
+#: The payload flag of a demo copy's gate card (#4385): in no person queue, no stale or waiting count.
+#: A card filed before the flag existed carries :data:`RESET_PAYLOAD_KEY`, which marks it the same way.
+DEMO_CARD_KEY = "ctem_demo"
+#: How long a demo copy's gate card waits unanswered before the sweep cancels it (#4385).
+DEMO_CARD_LIFETIME = timedelta(days=7)
+#: The result of a demo gate card the sweep cancelled, and the note it leaves on the copy.
+DEMO_CARD_EXPIRED_RESULT = "Cancelled: demo gate card left unanswered for {days} days."
+DEMO_CARD_EXPIRED_NOTE = "Demo gate card left unanswered for {days} days: cancelled."
+#: Most demo cards one sweep cancels.
+DEMO_CARD_EXPIRY_BATCH = 200
 #: The reason of the ``gate`` ``waited`` event a reset copy starts on when its source never waited there:
 #: none, so its timeline reads as a production wait (#3528).
 RESET_REASON = None
@@ -402,6 +415,8 @@ async def _reset(
         payload[FILED_FOR_KEY] = clone.fixed_version
     payload["ctem_case_id"] = str(clone.id)
     payload[RESET_PAYLOAD_KEY] = next_state(gate, source)
+    # #4385: the card is a demo's, in no person queue and no count; the flag is never shown.
+    payload[DEMO_CARD_KEY] = True
     source_id, copy_id = str(source.id), str(clone.id)
     # The decision as the source was asked it (#3528), never the placeholder when one exists.
     ask = copied_ask(await asked_of(db, card), source_id, copy_id)
@@ -496,6 +511,71 @@ async def demo_case_of_key(db: AsyncSession, correlation_key: object) -> CtemCas
     return None
 
 
+def demo_card_clause() -> ColumnElement[bool]:
+    """SQL: the work item is a demo copy's gate card (#4385); never NULL.
+
+    Its payload carries :data:`DEMO_CARD_KEY`, or :data:`RESET_PAYLOAD_KEY` (every reset copy's
+    card since #3517, so the cards filed before #4385 stop counting on upgrade). The person
+    queues, the stale count and the decisions inbox leave it out; the copy's page still shows
+    it and its answer still follows #3528.
+    """
+    from app.core.json_sql import when_json_parseable
+    from app.models.work_item import WorkItem
+
+    stored = cast(WorkItem.payload, JSONB)
+    marked = or_(stored.has_key(DEMO_CARD_KEY), stored.has_key(RESET_PAYLOAD_KEY))
+    return func.coalesce(when_json_parseable(WorkItem.payload, marked), false())
+
+
+async def expire_demo_cards(db: AsyncSession, *, now: datetime | None = None) -> int:
+    """Cancel the demo gate cards left unanswered past :data:`DEMO_CARD_LIFETIME`; how many (#4385).
+
+    Each is cancelled with ``needs_human`` cleared (its decision row closes with it) and a note on
+    its copy. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+
+    now = now or datetime.now(UTC)
+    filed = func.coalesce(WorkItem.created_at, WorkItem.last_activity_at)
+    items = (
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.needs_human.is_(True),
+                    demo_card_clause(),
+                    filed < now - DEMO_CARD_LIFETIME,
+                )
+                .order_by(filed.asc())
+                .limit(DEMO_CARD_EXPIRY_BATCH)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    days = DEMO_CARD_LIFETIME.days
+    for item in items:
+        item.status = "cancelled"
+        item.needs_human = False
+        item.completed_at = now
+        item.last_activity_at = now
+        item.result = DEMO_CARD_EXPIRED_RESULT.format(days=days)
+        raw = (item.payload or {}).get("ctem_case_id") if isinstance(item.payload, dict) else None
+        case_id = next(iter(case_ids_in(str(raw or ""))), None) or next(iter(case_ids_in(item.correlation_key)), None)
+        if case_id is not None and await db.get(CtemCase, case_id) is not None:
+            db.add(
+                CtemCaseEvent(
+                    case_id=case_id,
+                    at=now,
+                    actor="system",
+                    kind="note",
+                    reason=DEMO_CARD_EXPIRED_NOTE.format(days=days),
+                )
+            )
+    return len(items)
+
+
 def gate_of_key(correlation_key: str) -> str:
     """The gate a ``ctem:...:<case id>`` key stands for, as the history records it (pure)."""
     head = _UUID.split(correlation_key, maxsplit=1)[0].rstrip(":")
@@ -579,6 +659,8 @@ async def drop_demo_events(items: list[tuple[str, dict[str, Any], str]]) -> list
 __all__ = [
     "COPIED_COLUMNS",
     "DEMO_ANSWER_RESULT",
+    "DEMO_CARD_KEY",
+    "DEMO_CARD_LIFETIME",
     "NOT_DEMO",
     "RESET_GATES",
     "RESET_PAYLOAD_KEY",
@@ -588,9 +670,11 @@ __all__ = [
     "clone_case",
     "copied_ask",
     "default_ask",
+    "demo_card_clause",
     "demo_case_of_key",
     "demo_ids",
     "drop_demo_events",
+    "expire_demo_cards",
     "gate_of_key",
     "go_live",
     "next_state",

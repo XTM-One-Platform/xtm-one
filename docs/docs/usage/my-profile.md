@@ -10,6 +10,7 @@ Use `My Profile` to:
 - set your time zone and theme
 - change your password, if you use a local account
 - protect your account with two-factor authentication
+- review your recent sign-ins (Enterprise Edition)
 - choose your default chat agent
 - tailor the `General Assistant` to your needs
 - review the tools you let run without asking you
@@ -91,6 +92,10 @@ If you lose both your device and your recovery codes, ask an administrator to re
 
 !!! info "Works with SSO too"
     If you sign in through an identity provider, you can still enable two-factor here. XTM One asks for the code after your provider signs you in, so the extra factor applies even when your organisation's identity provider does not enforce one. If your account has no XTM One password, disabling only asks for a code.
+
+## Recent sign-ins
+
+With Enterprise Edition, the `Profile` tab lists your own last successful sign-ins: date, time and how you authenticated. Your administrator sets how many are shown, or hides the list. See [Login history](../deployment/authentication.md#login-history).
 
 ## General Assistant Tools
 

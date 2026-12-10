@@ -88,6 +88,7 @@ from app.enterprise.licensing import (
     GLOBAL_LICENSE,
     LicenseInfo,
     XTMLicenseInfo,
+    license_end,
 )
 from app.enterprise.platform_license_validator import validate_platform_license
 from app.integrations.providers.opencrq.procedure_manifest import (
@@ -1105,6 +1106,25 @@ async def get_deployment_edition(db: AsyncSession) -> str:
     return resolve_deployment_edition(
         True, xtm_validated=xtm_info.license_validated, has_ee=has_ee
     )
+
+
+async def enterprise_edition_end(db: AsyncSession) -> datetime | None:
+    """When :func:`is_agentic_ai_licensed` turns false here if nothing is
+    renewed: the end of the Filigran license, grace included
+    (:func:`~app.enterprise.licensing.license_end`), when that license alone
+    keeps the platform licensed. ``None`` when no license holds it, or when a
+    connected platform's own Enterprise license does too (its end is not
+    known here)."""
+    ps = await _load_ps(db)
+    xtm_info = resolve_xtm_license(ps)
+    if not xtm_info.license_validated:
+        return None
+    if not settings.is_copilot_like:
+        # Without the Filigran license: what the connected platforms grant alone.
+        has_ee_without, _ = await ee_platform_status(db, None)
+        if has_ee_without:
+            return None
+    return license_end(xtm_info)
 
 
 async def ee_features_enabled(db: AsyncSession) -> bool:
