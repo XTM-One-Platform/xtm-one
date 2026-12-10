@@ -4,7 +4,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { deprecatedHandoversSentence, unreachedByReader } from "@/lib/deprecated-handovers";
-import { DeprecatedHandoversNotice } from "./DeprecatedHandoversNotice";
+import { DeprecatedHandoversNotice, RunProfileDeprecatedHandoversNotice } from "./DeprecatedHandoversNotice";
 
 const saved = vi.hoisted(() => ({ calls: [] as unknown[] }));
 
@@ -149,5 +149,19 @@ describe("DeprecatedHandoversNotice, removing", () => {
     // Remove Intel (listed first): the re-added Triage stays in the save.
     fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
     expect(saved.calls[1]).toEqual({ id: "a-1", handover_agent_ids: ["a-4", "a-2"] });
+  });
+});
+
+describe("RunProfileDeprecatedHandoversNotice", () => {
+  it("names the profile the runs act as, whoever views the page", () => {
+    render(<RunProfileDeprecatedHandoversNotice data={{ profile_id: "u-1", profile_name: "Alice", count: 2 }} />);
+    expect(screen.getByTestId("run-profile-deprecated-handovers-notice").textContent).toContain(
+      "2 of this agent's handovers are inactive for its runs: Alice, the profile they run as, cannot access their targets.",
+    );
+  });
+
+  it("renders nothing when the runs reach every handover", () => {
+    render(<RunProfileDeprecatedHandoversNotice data={{ profile_id: "u-1", profile_name: "Alice", count: 0 }} />);
+    expect(screen.queryByTestId("run-profile-deprecated-handovers-notice")).toBeNull();
   });
 });

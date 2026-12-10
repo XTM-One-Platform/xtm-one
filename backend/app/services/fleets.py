@@ -1850,35 +1850,40 @@ def deprecated_handovers_notice(count: int, output_format: str) -> str:
     return f"⚠️ {heading}: {body}"
 
 
+async def unreached_deprecated_handovers(db: AsyncSession, agent: Agent, person_id: uuid.UUID | None) -> set[uuid.UUID]:
+    """The deprecated handover targets of *agent* a run acting as *person_id*
+    does not reach: a person who may open a target still reaches it
+    (``handover_peer_clause``, no administrator bypass); every one for a run
+    with no person."""
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+
+    configured = {t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id}
+    if not configured:
+        return set()
+    unreached = (await deprecated_handover_ids(db, agent.id)) & configured
+    if unreached and person_id is not None:
+        group_ids = await get_user_group_ids(db, person_id)
+        opened = (
+            await db.execute(
+                select(Agent.id).where(Agent.id.in_(unreached), user_visible_filter(Agent, person_id, group_ids))
+            )
+        ).scalars().all()
+        unreached -= set(opened)
+    return unreached
+
+
 async def run_deprecated_handovers_notice(
     db: AsyncSession, agent: Agent, person_id: uuid.UUID | None, output_format: str
 ) -> str:
-    """The notice a run of *agent* acting as *person_id* carries for its
-    deprecated handovers (:func:`deprecated_handovers_notice`), or ``""``.
-
-    It counts the deprecated targets the run cannot reach: a person who may
-    open a target still reaches it (``handover_peer_clause``), so only the
-    ones *person_id* may not open; every one for a run with no person.
-    Best effort: a failure logs and adds no notice, never failing the run.
-    """
-    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
-
+    """The notice a run of *agent* acting as *person_id* carries for the
+    deprecated handovers it does not reach (:func:`deprecated_handovers_notice`),
+    or ``""``. Best effort, in a savepoint: a failure logs and adds no notice,
+    never aborting the run's transaction."""
+    if not _as_uuids(agent.handover_agent_ids):
+        return ""
     try:
-        configured = {t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id}
-        if not configured:
-            return ""
-        # A savepoint: a failed statement here never aborts the run's transaction.
         async with db.begin_nested():
-            unreached = (await deprecated_handover_ids(db, agent.id)) & configured
-            if unreached and person_id is not None:
-                # The run's own peer filter (handover_peer_clause): no administrator bypass.
-                group_ids = await get_user_group_ids(db, person_id)
-                opened = (
-                    await db.execute(
-                        select(Agent.id).where(Agent.id.in_(unreached), user_visible_filter(Agent, person_id, group_ids))
-                    )
-                ).scalars().all()
-                unreached -= set(opened)
+            unreached = await unreached_deprecated_handovers(db, agent, person_id)
         return deprecated_handovers_notice(len(unreached), output_format)
     except Exception:
         logger.warning("Deprecated handover notice of agent %s not computed", agent.id, exc_info=True)

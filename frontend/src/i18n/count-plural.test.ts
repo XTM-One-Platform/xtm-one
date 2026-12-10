@@ -84,6 +84,10 @@ const BARE: Record<string, string> = {
  * ("sur la dernière exécution" with no run).
  */
 const NEVER_ZERO: Record<string, string> = {
+  "{count, plural, one {One of this agent's handovers is inactive for its runs: {profile}, the profile they run as, cannot access its target.} other {# of this agent's handovers are inactive for its runs: {profile}, the profile they run as, cannot access their targets.}}":
+    "The run-profile notice renders nothing at zero (RunProfileDeprecatedHandoversNotice, data.count === 0 returns null).",
+  "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}":
+    "The run-profile notice renders nothing at zero (RunProfileDeprecatedHandoversNotice, data.count === 0 returns null).",
   "{count, plural, one {A handover of this agent is refused by its target's fleet} other {# handovers of this agent are refused by their targets' fleets}}":
     "The agent page's banner shows its refused handovers only when there is at least one (DeprecatedHandoversNotice, refused.length > 0).",
   "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}":

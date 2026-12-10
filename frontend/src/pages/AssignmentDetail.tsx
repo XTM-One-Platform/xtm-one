@@ -41,7 +41,7 @@ import { ManualTriggerDialog } from "@/components/ui/manual-trigger-dialog";
 import { useTabParam } from "@/hooks/useTabParam";
 import { useAgent } from "@/hooks/api/useAgentApi";
 import {
-  useAssignment, useUpdateAssignment, useDeleteAssignment, useTriggerAssignment,
+  useAssignment, useAssignmentDeprecatedHandovers, useUpdateAssignment, useDeleteAssignment, useTriggerAssignment,
   useAssignmentRuns,
 } from "@/hooks/api/useAssignmentApi";
 import { useAuth } from "@/hooks/useAuth";
@@ -57,6 +57,7 @@ import {
 } from "@/lib/constants";
 import { OverviewTab } from "./assignment-detail/OverviewTab";
 import { assignmentEditRights } from "./assignment-detail/edit-rights";
+import { RunProfileDeprecatedHandoversNotice } from "@/components/agents/DeprecatedHandoversNotice";
 import { PausedBanner } from "./assignment-detail/PausedBanner";
 import { AssignmentStatusBadge } from "./assignment-detail/AssignmentStatus";
 import { assignmentDisplayStatus, assignmentStatusTint } from "./assignment-detail/assignment-status";
@@ -94,6 +95,7 @@ export default function AssignmentDetail() {
 
   const qc = useQueryClient();
   const { data: assignment, isLoading } = useAssignment(id || "", { notFoundIsOrdinary: true });
+  const { data: deprecatedHandovers } = useAssignmentDeprecatedHandovers(id || "");
   // The runs are read once the assignment answered: an unknown id 404s on both reads, and the runs'
   // 404 thrown to the section boundary would beat Page not found below (#797 S4).
   const { data: runs } = useAssignmentRuns(assignment ? assignment.id : "", 10);
@@ -281,6 +283,8 @@ export default function AssignmentDetail() {
         <CompanyManagedBanner entityLabel="assignment" />
       )}
       {isShared && <SharedBanner entityLabel="assignment" ownerName={agent?.owner_name} readOnly={!hasManageRights} />}
+      {/* Judged for the profile its runs act as, not the viewer. */}
+      <RunProfileDeprecatedHandoversNotice data={deprecatedHandovers} />
 
       {/* ── Tabs ── */}
       <DetailTabs tabs={TABS} active={tab} />

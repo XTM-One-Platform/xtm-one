@@ -29,7 +29,7 @@ import {
   refusedHandoversSentence,
   unreachedByReader,
 } from "@/lib/deprecated-handovers";
-import type { Agent } from "@/types";
+import type { Agent, RunProfileDeprecatedHandovers } from "@/types";
 
 /** The locale's "a, b and c". */
 function useConjunction(): (items: string[]) => string {
@@ -150,6 +150,36 @@ export function DeprecatedHandoversUseNotice({ agentId, className }: { agentId: 
         title={deprecated.length > 0 ? deprecatedHandoversSentence(deprecated, t_i18n, formatList) : refusedHandoversSentence(refused, t_i18n, formatList)}
         description={deprecated.length > 0 && refused.length > 0 ? refusedHandoversSentence(refused, t_i18n, formatList) : undefined}
       />
+    </div>
+  );
+}
+
+/**
+ * On the assignment page and an agent node of the flow editor: the agent's
+ * deprecated handovers its runs do not reach, judged for the profile they run
+ * as, not the viewer. Counted, never named.
+ */
+export function RunProfileDeprecatedHandoversNotice({
+  data,
+  className,
+}: {
+  data: RunProfileDeprecatedHandovers | undefined;
+  className?: string;
+}) {
+  const { t_i18n } = useFormatter();
+  if (!data || data.count === 0) return null;
+  const title = data.profile_name
+    ? t_i18n(
+      "{count, plural, one {One of this agent's handovers is inactive for its runs: {profile}, the profile they run as, cannot access its target.} other {# of this agent's handovers are inactive for its runs: {profile}, the profile they run as, cannot access their targets.}}",
+      { count: data.count, profile: data.profile_name },
+    )
+    : t_i18n(
+      "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}",
+      { count: data.count },
+    );
+  return (
+    <div className={className} data-testid="run-profile-deprecated-handovers-notice">
+      <Alert severity="warning" title={title} />
     </div>
   );
 }

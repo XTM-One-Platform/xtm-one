@@ -58,6 +58,7 @@ from app.api.v1.helpers import (
     user_visible_filter,
     user_visible_query,
 )
+from app.api.v1.schemas.agent import RunProfileDeprecatedHandovers
 from app.api.v1.schemas.flow import (
     FlowCallableToolResponse,
     FlowChatEntryResponse,
@@ -964,6 +965,42 @@ async def create_flow(
         can_manage=can_manage(user, flow),
         owner_name=user.full_name,
         issues=warnings,
+    )
+
+
+@router.get("/{flow_id}/deprecated-handovers", response_model=RunProfileDeprecatedHandovers)
+async def get_flow_agent_deprecated_handovers(
+    flow_id: str,
+    agent_id: str = Query(..., description="The agent a node of the flow runs."),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The flow editor's warning on an agent node: the agent's deprecated
+    handovers that the flow's runs, acting as its owner, do not reach. The
+    agent must be one the caller may see (the one they picked)."""
+    import uuid as _uuid
+
+    from app.models.agent import Agent
+    from app.services.fleets import unreached_deprecated_handovers
+
+    user_group_ids = await get_user_group_ids(db, user.id)
+    flow = await _get_visible_flow(db, user, flow_id, user_group_ids=user_group_ids)
+    try:
+        agent_uuid = _uuid.UUID(agent_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Agent not found") from None
+    agent = (
+        await db.execute(
+            user_visible_query(Agent, user.id, user_group_ids, is_admin=user.is_admin).where(Agent.id == agent_uuid)
+        )
+    ).scalar_one_or_none()
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    profile_id = flow.user_id
+    count = len(await unreached_deprecated_handovers(db, agent, profile_id))
+    name = await db.scalar(select(User.full_name).where(User.id == profile_id)) if profile_id else None
+    return RunProfileDeprecatedHandovers(
+        profile_id=str(profile_id) if profile_id else None, profile_name=name, count=count
     )
 
 

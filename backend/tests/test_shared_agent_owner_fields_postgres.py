@@ -39,6 +39,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import auth_sso, deps
 from app.api.v1 import agents as agents_api
+from app.api.v1 import assignments as assignments_api
+from app.api.v1 import flows as flows_api
 from app.api.v1 import groups as groups_api
 from app.api.v1 import scim as scim_api
 from app.api.v1 import users as users_api
@@ -75,6 +77,8 @@ async def _client(session_factory: async_sessionmaker, user: User) -> AsyncItera
     app.include_router(agents_api.router, prefix="/api/v1/agents")
     app.include_router(groups_api.router, prefix="/api/v1/groups")
     app.include_router(users_api.router, prefix="/api/v1/users")
+    app.include_router(assignments_api.router, prefix="/api/v1/assignments")
+    app.include_router(flows_api.router, prefix="/api/v1/flows")
 
     async def _get_db():
         async with session_factory() as db:
@@ -998,3 +1002,50 @@ async def test_an_administrator_is_named_a_deprecated_target_their_turns_do_not_
             assert "One of this agent's handovers is deprecated" in await run_deprecated_handovers_notice(
                 db, desk, admin_id, "markdown"
             )
+
+
+async def test_the_assignment_and_flow_pages_warn_for_the_profile_their_runs_act_as() -> None:
+    from app.models.assignment import Assignment
+    from app.models.flow import Flow
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            # Carol may open the target; Alice, whose profile the runs act as, may not.
+            target = _agent(sam, "Intel", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"})
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(
+                alice, "Alice desk", target, shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+            )
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            assignment = Assignment(
+                id=uuid.uuid4(), agent_id=desk.id, user_id=alice.id, name="Nightly", trigger_type="manual", prompt="go"
+            )
+            flow = Flow(
+                id=uuid.uuid4(),
+                user_id=alice.id,
+                name="Triage flow",
+                graph={"nodes": [], "edges": []},
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "read_only"},
+            )
+            db.add_all([assignment, flow])
+            await db.commit()
+            ids = {"assignment": assignment.id, "flow": flow.id, "desk": desk.id}
+
+        expected = {"profile_id": str(alice.id), "profile_name": "Alice", "count": 1}
+        async with _client(sessions, carol) as client:
+            on_assignment = await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")
+            assert on_assignment.status_code == 200, on_assignment.text
+            assert on_assignment.json() == expected
+            on_flow = await client.get(f"/api/v1/flows/{ids['flow']}/deprecated-handovers", params={"agent_id": str(ids["desk"])})
+            assert on_flow.status_code == 200, on_flow.text
+            assert on_flow.json() == expected
+        # Sam may not see the agent: neither page answers him.
+        async with _client(sessions, sam) as client:
+            assert (await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")).status_code == 404
