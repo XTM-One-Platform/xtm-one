@@ -113,6 +113,10 @@ _recording_gl_task: asyncio.Task | None = None
 # rather than on the web event loop (``services/background_role.py``).
 _background_work_task: asyncio.Task[None] | None = None
 
+# #4664: this worker's build kept seen in ``platform_builds`` on its own cadence, so a worker of an older image
+# still answering holds ``platform.release.deployed`` back. Started in ``startup``, cancelled in ``shutdown``.
+_build_seen_task: asyncio.Task[None] | None = None
+
 
 async def _prime_branding() -> None:
     from app.core.database import async_session
@@ -375,6 +379,13 @@ async def startup(ctx: dict) -> None:
     if in_worker_enabled() and (_background_work_task is None or _background_work_task.done()):
         _background_work_task = asyncio.create_task(run_worker_loops(), name="background-work")
 
+    # #4664: record this worker's build now and refresh it every TOUCH_INTERVAL_SECONDS, like every web process.
+    global _build_seen_task
+    from app.services.platform_builds import keep_running_build_seen
+
+    if _build_seen_task is None or _build_seen_task.done():
+        _build_seen_task = asyncio.create_task(keep_running_build_seen(), name="platform-build-seen")
+
     worker = ctx.get("worker")
     if worker is not None and not isinstance(worker.job_task_contexts, _JobTaskContextGuard):
         worker.job_task_contexts = _JobTaskContextGuard(worker.job_task_contexts)
@@ -486,6 +497,13 @@ async def shutdown(ctx: dict) -> None:
         await stop_capture_probe()
     except Exception:
         logger.debug("Video Studio frame capture probe not stopped", exc_info=True)
+
+    global _build_seen_task
+    if _build_seen_task is not None and not _build_seen_task.done():
+        _build_seen_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _build_seen_task
+    _build_seen_task = None
 
     global _branding_task
     if _branding_task is not None and not _branding_task.done():
