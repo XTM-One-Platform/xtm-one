@@ -609,7 +609,7 @@ class Agent(Base):
     # Recomputed when access changes (``fleets.refresh_deprecated_handovers``),
     # never by a run, so a target shared back is active again. NULL = none.
     deprecated_handover_agent_ids: Mapped[list | None] = mapped_column(
-        JSON, nullable=True
+        JSON(none_as_null=True), nullable=True
     )
 
     # User-editable prompt that instructs the LLM when/how to delegate to peer agents.

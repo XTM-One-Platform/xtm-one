@@ -23842,5 +23842,7 @@
   "Ask its owner to authorize it.": "Ask its owner to authorize it.",
   "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back",
   "Inactive while this agent no longer reaches it; active again once it is shared back.": "Inactive while this agent no longer reaches it; active again once it is shared back.",
-  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back."
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.",
+  "Inactive: the target belongs to another fleet that does not expose it.": "Inactive: the target belongs to another fleet that does not expose it.",
+  "Remove handover": "Remove handover"
 }

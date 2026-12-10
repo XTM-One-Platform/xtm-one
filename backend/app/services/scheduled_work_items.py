@@ -1071,11 +1071,11 @@ async def _locked_changeable_item(
         and item.owner_agent_id is not None
         and hands_work_to(handover_ids, handover_types, item.owner_agent_id)
     ):
-        from app.services.fleets import configured_handover_reach
+        from app.services.fleets import deprecated_handover_ids
 
-        # A handover grants only what it grants the agent's chat: nothing to a
-        # target its holder no longer reaches or the exposure rule refuses.
-        if item.owner_agent_id not in await configured_handover_reach(db, agent.id, [item.owner_agent_id]):
+        # A deprecated handover (its holder no longer reaches the target)
+        # grants no authority over the target's scheduled items.
+        if item.owner_agent_id in await deprecated_handover_ids(db, agent.id):
             handover_ids = None
     authority = change_authority(
         item,

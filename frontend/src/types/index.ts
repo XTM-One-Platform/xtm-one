@@ -2262,7 +2262,7 @@ export interface Agent {
   /** Its handover targets that grant nothing (deprecated, or refused by the
    *  fleet exposure rule), named only when the viewer may open them. Sent by
    *  GET /agents/{id} to a viewer who may edit it. */
-  deprecated_handovers?: { id: string; name: string | null }[] | null;
+  deprecated_handovers?: { id: string; name: string | null; reason?: "deprecated" | "not_exposed" }[] | null;
   integration_template_bindings: string[] | null;
   mcp_server_ids: string[] | null;
   custom_tool_ids: string[] | null;

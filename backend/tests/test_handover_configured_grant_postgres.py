@@ -130,7 +130,7 @@ async def test_a_non_exposed_member_of_another_fleet_is_not_granted() -> None:
 
     assert loaded == {orchestrator.id}
     # The agent page flags the refused one.
-    assert lapsed == [{"id": str(hidden.id), "name": "Hidden"}]
+    assert lapsed == [{"id": str(hidden.id), "name": "Hidden", "reason": "not_exposed"}]
 
 
 @pytest.mark.asyncio

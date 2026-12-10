@@ -57,7 +57,7 @@ from app.models.agent import Agent
 from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.fleets import refresh_deprecated_handovers, unique_fleet_slug
+from app.services.fleets import refresh_handovers_of_agents, unique_fleet_slug
 from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_fleet
 
 
@@ -142,8 +142,7 @@ async def transfer_fleet(
             deferred_refresh=moved,
         )
         result.agents_transferred.append(agent.name)
-    moved_ids = [agent.id for agent in moved]
-    await refresh_deprecated_handovers(db, holder_ids=moved_ids, target_ids=moved_ids)
+    await refresh_handovers_of_agents(db, [agent.id for agent in moved])
 
     new_owner = await db.get(User, fleet.user_id)
     workspace = await db.get(Workspace, fleet.workspace_id)

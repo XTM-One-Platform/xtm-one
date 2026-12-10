@@ -55,6 +55,7 @@ import {
   INTEGRATION_PROVIDER_NAMES, TRANSPORT_DISPLAY_NAMES,
   HANDOVER_TYPES, MAX_ITERATIONS_DEFAULT, clampMaxIterations, handoverTypeConfig, providerLogoSrc } from "@/lib/constants";
 import { shownHandoverType } from "@/lib/handover-types";
+import { DeprecatedHandoverBadge } from "@/components/agents/DeprecatedHandoverBadge";
 import { AddAssignmentPanel, type AssignmentPreset } from "./AddAssignmentPanel";
 import { HealthImprovementRow } from "@/components/health/HealthImprovementRow";
 import { AgentFleetCard } from "./AgentFleetCard";
@@ -713,11 +714,12 @@ export function OverviewTab({ agent, assignments, canManage }: { agent: Agent; a
                         <p className={cn("content-base truncate", opens ? "font-medium" : "text-default-secondary")}>{ha.name ?? t_i18n("An agent you cannot open")}</p>
                         {ha.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                       </div>
-                      {agent.deprecated_handover_agent_ids?.includes(ha.id) && (
-                        <Tip content={t_i18n("Inactive while this agent no longer reaches it; active again once it is shared back.")}>
-                          <Badge variant="warning" className="content-caption shrink-0">{t_i18n("Deprecated")}</Badge>
-                        </Tip>
-                      )}
+                      {(() => {
+                        // The editor's list carries the reason; anyone else reads the stored mark.
+                        const reason = agent.deprecated_handovers?.find((d) => d.id === ha.id)?.reason
+                          ?? (agent.deprecated_handover_agent_ids?.includes(ha.id) ? "deprecated" : undefined);
+                        return reason ? <DeprecatedHandoverBadge reason={reason} /> : null;
+                      })()}
                       <Badge variant="outline" className={cn("text-[8px] shrink-0", hCfg.color)}>{t_i18n(hCfg.label)}</Badge>
                     </div>
                   );

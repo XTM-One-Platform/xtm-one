@@ -938,9 +938,10 @@ async def test_a_handover_its_owner_no_longer_reaches_gives_no_authority(allowed
 
 
 @pytest.mark.asyncio
-async def test_a_handover_to_a_non_exposed_member_of_another_fleet_gives_no_authority(allowed):
-    """The exposure rule that keeps such a desk out of the orchestrator's chat
-    peers keeps its one-offs out of the orchestrator's reach too."""
+async def test_a_handover_to_a_non_exposed_member_of_another_fleet_keeps_its_authority(allowed):
+    """Authority over a target's one-offs is withheld only for a deprecated
+    handover: the exposure rule, which keeps such a desk out of the
+    orchestrator's chat peers, does not apply to it, as before."""
     from app.models.fleet import FLEET_ROLE_MEMBER, FleetMember
     from tests.test_work_item_handed_to_owner_postgres import _fleet
 
@@ -975,6 +976,6 @@ async def test_a_handover_to_a_non_exposed_member_of_another_fleet_gives_no_auth
 
         assert (
             await swi.cancel_scheduled_work_item(item["id"], user_id=str(user.id), agent_id=str(orchestrator_id))
-            is None
+            is not None
         )
-        assert (await _item(scratch.sessions, item["id"])).status != "cancelled"
+        assert (await _item(scratch.sessions, item["id"])).status == "cancelled"

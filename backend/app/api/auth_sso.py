@@ -57,6 +57,7 @@ from app.models.integration import Integration
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.departments import record_directory_department
+from app.services.fleets import refresh_handovers_of_members
 from app.services.group_auto_join import AUTO_JOIN_SOURCE, join_auto_join_groups
 from app.services.vault import reveal_field, reveal_json_field
 from app.services.web_fetch import guarded_client_options
@@ -718,7 +719,7 @@ async def _sync_user_groups(
                 user.email,
                 len(removed),
             )
-            await _refresh_member_handovers(db, user)
+            await refresh_handovers_of_members(db, [user.id])
         return bool(removed)
 
     # Resolve group IDs — find existing groups by name (or old UUID name)
@@ -769,15 +770,8 @@ async def _sync_user_groups(
             len(to_remove),
         )
     if to_add or to_remove:
-        await _refresh_member_handovers(db, user)
+        await refresh_handovers_of_members(db, [user.id])
     return bool(to_add or to_remove)
-
-
-async def _refresh_member_handovers(db: AsyncSession, user: User) -> None:
-    """The user's groups changed: their agents' handovers are judged again."""
-    from app.services.fleets import refresh_deprecated_handovers
-
-    await refresh_deprecated_handovers(db, owner_ids=[user.id])
 
 
 async def _rename_uuid_groups(
@@ -794,7 +788,8 @@ async def _rename_uuid_groups(
 
     A group merged into an existing one moves its members; their ids are added
     to *moved_members*, for the caller to drop their cached quota resolutions
-    once the change has committed.
+    once the change has committed, and their agents' handovers are judged
+    again (``fleets.refresh_handovers_of_members``).
     """
     if not resolved:
         return 0
@@ -812,6 +807,7 @@ async def _rename_uuid_groups(
     existing_target_names = {g.name for g in result.scalars().all()}
 
     renamed = 0
+    moved: set[uuid.UUID] = set()
     for uuid_name, group in uuid_groups.items():
         display_name = resolved.get(uuid_name, "")
         if not display_name:
@@ -845,8 +841,7 @@ async def _rename_uuid_groups(
                                 source=member.source,
                             )
                         )
-                    if moved_members is not None:
-                        moved_members.add(member.user_id)
+                    moved.add(member.user_id)
                     await db.delete(member)
                 # Its members now belong to the target group: so do the LLM
                 # provider exclusions that kept them off a vendor.
@@ -873,6 +868,11 @@ async def _rename_uuid_groups(
 
     if renamed:
         await db.flush()
+    if moved:
+        if moved_members is not None:
+            moved_members.update(moved)
+        # The moved members now hold what the named group is granted.
+        await refresh_handovers_of_members(db, moved)
     return renamed
 
 
@@ -1423,6 +1423,7 @@ async def oidc_callback(
     await record_directory_department(db, user, userinfo)
     # Every group with auto join on, at every single sign-on (#1901).
     auto_joined = await join_auto_join_groups(db, user, provider="OIDC")
+    previous_role = None
     if entitlement.status is HubStatus.ENTITLED:
         # Applied AFTER account resolution so the Hub is the last word:
         # ``_get_or_create_sso_user`` may have promoted via the promote-only
@@ -1444,10 +1445,8 @@ async def oidc_callback(
                     f"'{user.role}' (asserted by XTM Hub)"
                 ),
             )
-    from app.services.fleets import refresh_deprecated_handovers
-
-    # Groups and role may have changed: the user's agents' handovers are judged again.
-    await refresh_deprecated_handovers(db, owner_ids=[user.id])
+    if auto_joined or previous_role is not None:
+        await refresh_handovers_of_members(db, [user.id])
     await _audit_sso_sign_in(db, user, method="oidc", provider_label="OIDC", request=request)
     await db.commit()
     if auto_joined:
@@ -1665,8 +1664,11 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
     # the mapping: it then reads these memberships and leaves them alone (it
     # manages only its own), and the mapping's pending rows are never flushed
     # outside the race handling below.
-    if await join_auto_join_groups(db, user, provider="SAML"):
+    auto_joined = await join_auto_join_groups(db, user, provider="SAML")
+    if auto_joined:
         membership_changed.add(user.id)
+    # The group sync judges the handovers again when it changes a membership.
+    synced = False
     if cfg.saml_groups_mapping_enabled:
         saml_groups = _extract_saml_groups(attrs)
         if saml_groups:
@@ -1691,12 +1693,11 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
             db, user, saml_groups, auto_create=cfg.saml_groups_auto_create
         ):
             membership_changed.add(user.id)
+            synced = True
 
     try:
-        from app.services.fleets import refresh_deprecated_handovers
-
-        # Groups and role may have changed: the user's agents' handovers are judged again.
-        await refresh_deprecated_handovers(db, owner_ids=[user.id])
+        if auto_joined and not synced:
+            await refresh_handovers_of_members(db, [user.id])
         await _audit_sso_sign_in(db, user, method="saml", provider_label="SAML", request=request)
         await db.commit()
     except IntegrityError:

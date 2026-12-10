@@ -85,6 +85,7 @@ import { AGENT_OVERVIEW_SPANS } from "./agent-overview-spans";
 import { DecisionLabelsEditor, DecisionLabelsSummary } from "./DecisionLabelsEditor";
 import { DECISION_MODEL_SOURCE, type DecisionDraft, type DecisionDraftError } from "./decision-config";
 import { Spinner } from "@filigran/design-system";
+import { DeprecatedHandoverBadge } from "@/components/agents/DeprecatedHandoverBadge";
 
 /** The ids of the model fields the SettingsField labels and helpers name (one General form per page). */
 const TEMPERATURE_FIELD_ID = "agent-general-temperature";
@@ -1362,6 +1363,28 @@ export function GeneralSection({
                   <p className="content-caption text-default-secondary mt-0.5">{t_i18n("Create more agents to enable handover between them.")}</p>
                 </div>
               )}
+              {(() => {
+                // A stored handover whose target is none of the agents listed
+                // above (one the editor may not open): kept by a save, and
+                // removed here.
+                const listed = new Set((allAgents ?? []).map((a) => a.id));
+                const unlisted = (agent.deprecated_handovers ?? []).filter((d) => handoverIds.includes(d.id) && !listed.has(d.id));
+                if (unlisted.length === 0) return null;
+                return (
+                  <div className="mt-3 space-y-1.5" data-testid="unlisted-handovers">
+                    {unlisted.map((d) => (
+                      <div key={d.id} className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2">
+                        <Bot className="h-4 w-4 text-default-secondary shrink-0" />
+                        <p className="content-base min-w-0 flex-1 truncate">{d.name ?? t_i18n("An agent you cannot open")}</p>
+                        <DeprecatedHandoverBadge reason={d.reason ?? "deprecated"} />
+                        <Button variant="outline" size="sm" onClick={() => onToggleHandover(d.id)}>
+                          {t_i18n("Remove handover")}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               {handoverIds.length > 0 && (
                 <>
                   <div className="mt-3 rounded-sm bg-elevation-hover p-4 space-y-2">
@@ -1432,11 +1455,7 @@ export function GeneralSection({
                             <p className="content-base font-medium">{name}</p>
                             {ha?.slug && <p className="content-caption text-default-secondary font-mono-plex">@{ha.slug}</p>}
                           </div>
-                          {deprecated && (
-                            <Tip content={t_i18n("Inactive while this agent no longer reaches it; active again once it is shared back.")}>
-                              <Badge variant="warning" className="content-caption shrink-0">{t_i18n("Deprecated")}</Badge>
-                            </Tip>
-                          )}
+                          {deprecated && <DeprecatedHandoverBadge reason={deprecated.reason ?? "deprecated"} />}
                           <Tip content={ha && consultsBackgroundDelegator(hType, ha) ? t_i18n("{name} delegates in the background: a consult may answer before its delegated tasks finish.", { name }) : undefined}>
                             <Badge variant="outline" className={cn("text-[9px] shrink-0", hCfg.color)}>{t_i18n(hCfg.label)}</Badge>
                           </Tip>

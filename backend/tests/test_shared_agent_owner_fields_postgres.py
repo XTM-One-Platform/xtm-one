@@ -83,6 +83,9 @@ async def _client(session_factory: async_sessionmaker, user: User) -> AsyncItera
 
     app.dependency_overrides[deps.get_current_user] = lambda: user
     app.dependency_overrides[get_db] = _get_db
+    # The licence gate is not under test here.
+    app.dependency_overrides[deps.require_agentic_ai] = lambda: None
+    app.dependency_overrides[deps.require_ai_enabled] = lambda: None
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -368,7 +371,7 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
             read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
             # Deprecated, unnamed: Alice may no longer open it.
             assert read["deprecated_handover_agent_ids"] == [str(target_id)]
-            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None}]
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated"}]
             hidden = await client.put(
                 f"/api/v1/agents/{ids['alice']}",
                 json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},
@@ -539,7 +542,7 @@ async def test_making_a_company_managed_agent_private_keeps_every_list() -> None
             )
             assert renamed.status_code == 200, renamed.text
             read = (await client.get(f"/api/v1/agents/{company_id}")).json()
-            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding"}]
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding", "reason": "deprecated"}]
             assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["deprecated_handovers"] == []
         rebound = await _tool(
             admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
@@ -778,3 +781,85 @@ async def test_deactivating_and_reactivating_an_owner_judges_their_shared_agents
             await user_deactivation.reactivate_user(db, returning, source="admin", actor=actor, actor_label="Admin")
             await db.commit()
         assert await stored() == (alice_id, [str(target_id)])
+
+
+async def test_a_duplicate_keeps_a_deprecated_handover_deprecated_and_a_deleted_target_leaves_the_mark() -> None:
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(alice, "Alice desk", target)
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            target_id, desk_id, alice_id, sam_id = target.id, desk.id, alice.id, sam.id
+
+        async with _client(sessions, alice) as client:
+            copied = await client.post(f"/api/v1/agents/{desk_id}/duplicate")
+            assert copied.status_code in (200, 201), copied.text
+        async with sessions() as db:
+            copies = (
+                await db.execute(select(Agent).where(Agent.user_id == alice_id, Agent.id != desk_id))
+            ).scalars().all()
+            assert len(copies) == 1
+            # The copy hands over to the target too, deprecated for its owner.
+            assert copies[0].handover_agent_ids == [str(target_id)]
+            assert copies[0].deprecated_handover_agent_ids == [str(target_id)]
+
+        async with sessions() as db:
+            sam_user = await db.get(User, sam_id)
+        async with _client(sessions, sam_user) as client:
+            deleted = await client.delete(f"/api/v1/agents/{target_id}")
+            assert deleted.status_code == 204, deleted.text
+        async with sessions() as db:
+            desk = await db.get(Agent, desk_id)
+            assert not desk.handover_agent_ids
+            assert desk.deprecated_handover_agent_ids is None
+
+
+async def test_the_user_admin_tools_judge_a_members_handovers_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.core import database
+    from app.services.builtin_tools import build_user_admin_tools
+
+    monkeypatch.setattr("app.services.quota.invalidate_membership_quota_cache", AsyncMock())
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            bob = await _user(db, "Bob")
+            admin = await _user(db, "Admin", admin=True)
+            soc = await _group(db, "SOC")
+            target = _agent(
+                sam, "Onboarding", shared_group_ids=[str(soc.id)], shared_group_permissions={str(soc.id): "read_only"}
+            )
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(bob, "Bob desk", target)
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            ids = {"target": target.id, "desk": desk.id, "soc": soc.id, "bob": bob.email, "admin": admin.id}
+
+        @asynccontextmanager
+        async def _session():
+            async with sessions() as session:
+                yield session
+
+        monkeypatch.setattr(database, "async_session", _session)
+        _, executor = build_user_admin_tools(user_id=str(ids["admin"]), caller_is_admin=True, agent_name="Assistant")
+
+        async def mark() -> list | None:
+            async with sessions() as db:
+                return (await db.get(Agent, ids["desk"])).deprecated_handover_agent_ids
+
+        assert await mark() == [str(ids["target"])]
+        await executor.handler("add_group_members")(group_id=str(ids["soc"]), users=[ids["bob"]])
+        assert await mark() is None
+        await executor.handler("remove_group_members")(group_id=str(ids["soc"]), users=[ids["bob"]])
+        assert await mark() == [str(ids["target"])]

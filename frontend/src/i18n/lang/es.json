@@ -23842,5 +23842,7 @@
   "Ask its owner to authorize it.": "Pide a su propietario que la autorice.",
   "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "Handover obsoleto: este agente ya no alcanza su destino, por lo que queda inactivo hasta que el destino se vuelva a compartir",
   "Inactive while this agent no longer reaches it; active again once it is shared back.": "Inactivo mientras este agente no tenga acceso; vuelve a estar activo cuando se comparta de nuevo.",
-  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Destino de handover obsoleto: el agente que le transfiere ya no lo alcanza, por lo que el handover queda inactivo hasta que se vuelva a compartir."
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "Destino de handover obsoleto: el agente que le transfiere ya no lo alcanza, por lo que el handover queda inactivo hasta que se vuelva a compartir.",
+  "Inactive: the target belongs to another fleet that does not expose it.": "Inactivo: el destino pertenece a otra flota que no lo expone.",
+  "Remove handover": "Eliminar el handover"
 }
