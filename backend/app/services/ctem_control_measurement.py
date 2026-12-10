@@ -77,6 +77,8 @@ _CLOSURE_CLAIM = re.compile(
 _CLOSURE_NEGATION = re.compile(r"\b(?:not|never|no|cannot|nor)\b|n't\b", re.I)
 #: The patch rule the platform prints ("a patch case closes on remediation evidence only"): a rule, no claim.
 _PATCH_RULE = re.compile(r"\bcloses on remediation evidence only\b", re.I)
+#: Where the action of a one-sentence effect ends and its closure claim begins (#4588 review).
+_CLAIM_CONNECTOR = re.compile(r",?\s+(?:and|but|then|so)\s+", re.I)
 #: A clause of an option text: a sentence, or a part of one ended by a semicolon or a colon.
 _CLAUSE_END = re.compile(r"(?<=[.;:!?])\s+")
 #: The tail of the platform title of a never_measured case (``ctem_case_loop._CONTROL_DECAY_TITLES``).
@@ -152,6 +154,28 @@ def clause_outcome(clause: object) -> str | None:
     if match is None:
         return None
     return "not_closing" if _CLOSURE_NEGATION.search(text[max(match.start() - 10, 0) : match.end()]) else "closes"
+
+
+def without_claim(clause: object) -> str:
+    """The action part of *clause* before its closure claim, or ``""`` when none stands apart (pure, #4588).
+
+    "Run the scenario and close the case on its pass." keeps "Run the scenario.": the claim is cut at the
+    last connector (``and``, ``but``, ``then``, ``so``) before it. A clause that is the claim alone
+    ("the case closes only on its pass") gives ``""``; the printed patch rule is never taken for a claim.
+    """
+    text = str(clause or "").strip()
+    rules = [m.span() for m in _PATCH_RULE.finditer(text)]
+    start = next(
+        (m.start() for m in _CLOSURE_CLAIM.finditer(text) if not any(m.start() < e and s < m.end() for s, e in rules)),
+        None,
+    )
+    if start is None:
+        return text
+    cuts = [m.start() for m in _CLAIM_CONNECTOR.finditer(text[:start])]
+    head = text[: cuts[-1]].rstrip(" ,;:") if cuts else ""
+    if not head or clause_outcome(head) is not None:
+        return ""
+    return f"{head}."
 
 
 def option_outcome(option: object) -> str | None:

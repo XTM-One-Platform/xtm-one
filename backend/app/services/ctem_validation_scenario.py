@@ -368,16 +368,21 @@ def _with_outcome(effect: str, suffix: str) -> str:
 def _reconciled(effect: str, outcome: str) -> tuple[str, bool]:
     """*effect* without a clause that claims the contrary of *outcome*, and whether one clause states it (pure).
 
-    A patch case closes by its rule, not by the agent's words (#4588): a clause
-    that says the opposite of the option's outcome, in any wording, is dropped, so
-    the card never says both; the outcome sentence is then written once.
+    A patch case closes by its rule, not by the agent's words (#4588): the claim of a clause
+    that says the opposite of the option's outcome, in any wording, is dropped and its action
+    kept ("Run the scenario and close the case on its pass." keeps "Run the scenario."), so
+    the card never says both and never loses what the option does; the outcome sentence is
+    then written once.
     """
-    from app.services.ctem_control_measurement import clause_outcome, clauses
+    from app.services.ctem_control_measurement import clause_outcome, clauses, without_claim
 
     kept, states = [], False
     for clause in clauses(effect):
         said = clause_outcome(clause)
         if said is not None and said != outcome:
+            action = without_claim(clause)
+            if action:
+                kept.append(action)
             continue
         states = states or said == outcome
         kept.append(clause)

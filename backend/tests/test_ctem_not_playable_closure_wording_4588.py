@@ -101,3 +101,26 @@ def test_the_normalisation_is_idempotent() -> None:
     again, again_recommendation = _options({**_ASK, "options": options, "recommendation": recommendation})
     assert [o["effect"] for o in again] == [o["effect"] for o in options]
     assert again_recommendation == recommendation
+
+
+def test_a_one_sentence_effect_keeps_its_action_when_its_claim_is_dropped() -> None:
+    """Review of #4599: a claim joined to the action by "and" drops the claim only, never the action."""
+    option = {
+        "key": "A",
+        "label": "Validate on the reduced scenario",
+        "effect": "Run the reduced scenario on the endpoints and close the case on its pass.",
+    }
+    options, _ = _options({**_ASK, "options": [option, _ASK["options"][3]], "recommendation": "A"})
+    effect = options[0]["effect"]
+    assert effect.startswith("Run the reduced scenario on the endpoints."), effect
+    assert effect.count(_NOT_CLOSING_TAIL) == 1, effect
+    assert "closes" not in _claims(effect), effect
+    again, _ = _options({**_ASK, "options": options, "recommendation": "A"})
+    assert again[0]["effect"] == effect
+
+
+def test_without_claim_keeps_the_action_part_only() -> None:
+    assert measurement.without_claim("Run it and close the case on its pass.") == "Run it."
+    assert measurement.without_claim("Run it, then the case closes.") == "Run it."
+    assert measurement.without_claim("The case closes only on its pass.") == ""
+    assert measurement.without_claim("Reads the build.") == "Reads the build."
