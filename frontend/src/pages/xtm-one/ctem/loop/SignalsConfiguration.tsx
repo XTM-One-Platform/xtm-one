@@ -193,7 +193,6 @@ function SourcesTab() {
       ),
       sortValue: (r) => r.name.toLowerCase(),
       csv: (r) => r.name,
-      fill: true,
     },
     {
       key: "paths",
@@ -233,7 +232,10 @@ function SourcesTab() {
       cell: (r) => <DateTimeCell value={r.created_at} />,
       csv: (r) => r.created_at ?? "",
       hideable: true,
-      hideBelow: "6xl",
+      // Always drawn (the row fits at 1080 in every language) and last: it takes the free width, so the name
+      // stops at its cap and the other columns sit beside it with no empty band between them (Sam, 10 Dec 2026,
+      // #4686 "Column widths"; #4188).
+      fill: true,
     },
   ];
   const selectedRefs = selected.map(sourceRefOfKey);
