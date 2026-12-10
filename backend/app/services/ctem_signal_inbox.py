@@ -647,11 +647,11 @@ async def _gate_reads_ready(deadline: float) -> bool:
     age = time.monotonic() - kept[0] if kept is not None else None
     if age is not None and age < gate_store.READ_CACHE_SECONDS - PREPARE_MARGIN_SECONDS:
         return True
-    # #4726: the drain and the decide passes share the build; each caller waits on its own reference,
-    # since another caller resuming first clears the module global while this one is still waiting.
+    if _prepare_task is None:
+        _prepare_task = asyncio.ensure_future(_prepare(organization_id))
+    # The build this call waits on, held locally (#4671): a concurrent caller (a drain worker, the lookup
+    # retry) clears the module's handle once it sees the build done, while this one is still waiting.
     task = _prepare_task
-    if task is None:
-        task = _prepare_task = asyncio.ensure_future(_prepare(organization_id))
     if age is not None and age < gate_store.READ_CACHE_SECONDS:
         # A usable copy records while the refresh builds in the background: never wait on it.
         return True
