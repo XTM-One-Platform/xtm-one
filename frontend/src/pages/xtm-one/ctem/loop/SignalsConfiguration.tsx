@@ -192,7 +192,8 @@ function SourcesTab() {
       key: "name",
       header: "Source",
       cell: (r) => (
-        <span className="flex min-w-[12rem] max-w-[24rem] items-center gap-2">
+        // Capped at 12rem in a card under 72rem (the 852 px card at 1080: fr was 902/852 with a 24rem cap), 24rem above (B5 on #4736).
+        <span className="flex min-w-[10rem] max-w-[12rem] items-center gap-2 @6xl:max-w-[24rem]">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
             <TruncatedText text={nameOf(r)} className="block" />
