@@ -203,6 +203,58 @@ def _next_event(history: Iterable[Mapping[str, Any]], after: datetime | None, ke
     }
 
 
+_TERMINAL_ITEM_STATUSES = frozenset({"done", "cancelled"})
+
+
+def open_gate_items(items: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """The newest open ``needs_human`` item of each gate, ``{gate key: item}`` (#4643).
+
+    *items* are the gate work items the viewer may read, each carrying its gate
+    key in ``_gate`` (``ctem_case_gate_records_view._gate_items``). An item is
+    open when it waits for a person (``needs_human``) and is not done or
+    cancelled, whatever its status otherwise (a blocked item waits all the same):
+    the reading of ``ctem_gate_order.pending_decisions``, so the page and
+    ``get_ctem_case`` name the same open decisions.
+    """
+    found: dict[str, Mapping[str, Any]] = {}
+    for item in items:
+        gate = item.get("_gate")
+        if not gate or not item.get("id") or not item.get("needs_human"):
+            continue
+        if str(item.get("status") or "") in _TERMINAL_ITEM_STATUSES:
+            continue
+        kept = found.get(gate)
+        if kept is None or (_parse(item.get("created_at")) or datetime.min.replace(tzinfo=UTC)) > (
+            _parse(kept.get("created_at")) or datetime.min.replace(tzinfo=UTC)
+        ):
+            found[gate] = item
+    return found
+
+
+def _open_entry(gate: str, item: Mapping[str, Any], by_item: Mapping[str, Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The decision entry of a gate's open item: its own ``decisions`` row, else one built from the item.
+
+    An item filed without a ``decisions`` row (the SLA re-file before #4326) is
+    still an open decision: its record reads waiting from the item's own dates.
+    """
+    item_id = str(item.get("id"))
+    own = by_item.get(item_id)
+    if own is not None:
+        return own
+    ask = item.get("ask") or {}
+    return {
+        "gate": gate,
+        "work_item_id": item_id,
+        "created_by_agent_id": item.get("created_by_agent_id"),
+        "decision": {
+            "status": "open",
+            "ask": ask,
+            "created_at": item.get("created_at"),
+            "deadline": item.get("due_at") or ask.get("deadline"),
+        },
+    }
+
+
 def resolve(
     history: list[dict[str, Any]],
     decisions: Iterable[Mapping[str, Any]],
@@ -210,6 +262,7 @@ def resolve(
     names: Mapping[str, str] | None = None,
     now: datetime | None = None,
     filed: Mapping[str, bool] | None = None,
+    open_items: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """One record per gate the case met, in the CTEM order of ``GATE_PHASE``.
 
@@ -222,15 +275,29 @@ def resolve(
     *filed* says, by gate key, whether an open decision item of the gate exists
     for anyone (``ctem_gate_order.open_gate_item_keys``, #1954); a waiting record
     carries it as ``decision_filed`` (``None`` when unknown).
+    *open_items* is :func:`open_gate_items`: a gate with an open item resolves to
+    that item and reads waiting (#4643), so an older answered or cancelled row,
+    a missing row or an expired one never hides a decision ``get_ctem_case``
+    lists in ``pending_decisions``.
     """
     names = names or {}
     now = now or datetime.now(UTC)
+    open_items = open_items or {}
     rows: dict[str, Mapping[str, Any]] = {}
+    by_item: dict[str, Mapping[str, Any]] = {}
     for entry in decisions:
         gate = entry.get("gate")
         decision = entry.get("decision") or {}
         if not gate:
             continue
+        item_id = str(entry.get("work_item_id") or "")
+        if item_id:
+            kept_row = by_item.get(item_id)
+            # The newest row of an item wins (an item asked again opens a new one).
+            if kept_row is None or (_parse(decision.get("created_at")) or datetime.min.replace(tzinfo=UTC)) >= (
+                _parse((kept_row.get("decision") or {}).get("created_at")) or datetime.min.replace(tzinfo=UTC)
+            ):
+                by_item[item_id] = entry
         kept = rows.get(gate)
         # The newest decision of a gate wins (a gate asked again opens a new one).
         if kept is None or (_parse(decision.get("created_at")) or datetime.min.replace(tzinfo=UTC)) >= (
@@ -241,9 +308,13 @@ def resolve(
     for gate in GATE_PHASE:
         events = _gate_events(history, gate)
         chosen = rows.get(gate)
+        open_item = open_items.get(gate)
+        if open_item is not None:
+            # The open item is the decision the case waits on (#4643): never an older row of the gate.
+            chosen = _open_entry(gate, open_item, by_item)
         if not events and chosen is None:
             continue
-        record = _record(gate, events, chosen, history, names, now)
+        record = _record(gate, events, chosen, history, names, now, open_item=open_item is not None)
         # A gate can read waiting with no decision anyone can answer (#1954): the page says so.
         record["decision_filed"] = (filed or {}).get(gate) if record["status"] == WAITING else None
         records.append(record)
@@ -257,6 +328,8 @@ def _record(
     history: list[dict[str, Any]],
     names: Mapping[str, str],
     now: datetime,
+    *,
+    open_item: bool = False,
 ) -> dict[str, Any]:
     last = events[-1] if events else None
     asked = next((e for e in reversed(events) if e.get("to") == "waited"), None)
@@ -274,6 +347,10 @@ def _record(
     )
     if row_status and (status == WAITING or last is None or row_newer) and not pass_after_ask:
         status = row_status
+    # An open item waits for a person whatever the case events or its expired row say (#4643);
+    # only its own answer, recorded before the platform cleared the item, reads answered.
+    if open_item and row_status != ANSWERED:
+        status = WAITING
     answer = decision.get("answer") or {}
     answered_at = _parse(decision.get("answered_at")) or (
         _parse(answered_event.get("at")) if answered_event is not None and status == ANSWERED else None

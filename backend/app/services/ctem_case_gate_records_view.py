@@ -170,7 +170,8 @@ async def gate_records(
     if open_keys is None:
         open_keys = await ctem_gate_order.open_gate_item_keys(db, case_id)
     filed = {gate: ctem_gate_order.waited_refusal(gate, case_id, open_keys) is None for gate in GATE_PHASE}
-    records = gates.resolve(history, decisions, names=names, filed=filed)
+    # The open decision of each gate (#4643): the record resolves to it, as get_ctem_case.pending_decisions reads it.
+    records = gates.resolve(history, decisions, names=names, filed=filed, open_items=gates.open_gate_items(items))
     gates.attach(history, records)
     return records
 
