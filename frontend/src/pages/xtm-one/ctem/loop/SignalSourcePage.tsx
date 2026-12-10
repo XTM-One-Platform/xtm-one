@@ -335,7 +335,7 @@ export default function SignalSourcePage() {
         backLabel="Back to Sources"
         icon={<ProviderLogo provider={source.provider} className="size-6" decorative />}
         title={name}
-        description={providerDisplayName(source.provider)}
+        description={providerDisplayName(source.provider) === name ? null : providerDisplayName(source.provider)}
         badges={
           <ToneBadge tone={SOURCE_STATE_TONE[state]} data-testid="ctem-signal-source-state" data-state={state}>
             {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
