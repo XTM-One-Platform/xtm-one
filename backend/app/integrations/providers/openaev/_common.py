@@ -672,6 +672,10 @@ _DOWNLOAD_OUTPUT_FLAGS = {
     "wget": ("-O", "--output-document"),
 }
 _VALUE_FLAGS = ("-destination", "-path", "-filepath", "-literalpath")
+#: The switches of the PowerShell write cmdlets: every other ``-Flag`` takes a value.
+_POWERSHELL_SWITCHES = frozenset(
+    {"-append", "-asbytestream", "-confirm", "-force", "-noclobber", "-nonewline", "-passthru", "-whatif"}
+)
 _WRITE_VERBS = _COPY_VERBS | _PATH_VERBS | frozenset(_DOWNLOAD_OUTPUT_FLAGS) | {"certutil", "new-item"}
 _STATEMENT_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|&&|\|\||[;&|\n]|[^\s;&|"\']+')
 _SEPARATORS = frozenset({"&&", "||", ";", "&", "|", "\n"})
@@ -743,6 +747,22 @@ def _positionals(args: list[str], *, windows: bool) -> list[str]:
     return [a for a in args if not a.startswith("-") and not (windows and _WINDOWS_SWITCH.match(a))]
 
 
+def _powershell_positionals(args: list[str]) -> list[str]:
+    """The positional arguments of a PowerShell cmdlet call: a ``-Flag value``
+    pair is skipped whole (``-Encoding utf8``, ``-Value 1``), a switch alone."""
+    positionals: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if arg.startswith("-"):
+            skip = ":" not in arg and arg.lower() not in _POWERSHELL_SWITCHES
+            continue
+        positionals.append(arg)
+    return positionals
+
+
 def _redirect_targets(tokens: list[str]) -> list[str]:
     """The targets of the ``>`` / ``>>`` redirections of a statement."""
     targets: list[str] = []
@@ -775,7 +795,9 @@ def _write_destinations(verb: str, args: list[str]) -> list[str]:
         value = _flag_value(args, _VALUE_FLAGS[1:])
         if value:
             return [value]
-        return _positionals(args, windows=False) if verb == "tee" else _positionals(args, windows=False)[:1]
+        if verb == "tee":
+            return _positionals(args, windows=False)
+        return _powershell_positionals(args)[:1]
     value = _flag_value(args, ("-destination",))
     if value:
         return [value]
