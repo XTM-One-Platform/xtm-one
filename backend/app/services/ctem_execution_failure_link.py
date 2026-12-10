@@ -23,6 +23,10 @@ The platform links them where the items are written, whichever comes first:
 - :func:`restore_parked`: the backstop of the dependency sweep: a parked gate
   whose faults were all finished another way (done, cancelled) gets its card
   back instead of reopening to its owner with no card.
+- :func:`recommendation_at_create`: an execution fault is filed the moment it is
+  seen, so it is never fixed yet (#4591): a card filed recommending ``fixed`` is
+  rewritten to recommend ``route`` (the repair goes to an owner, the card keeps
+  waiting), else ``accept``; answering ``fixed`` later still releases the gate.
 
 A parked gate is a decision the case still waits on: :data:`PARKED_REASON_LEAD`
 is read by the stall sweep and the gate-order check like a grouped decision's.
@@ -30,6 +34,7 @@ is read by the stall sweep and the gate-order check like a grouped decision's.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -43,8 +48,11 @@ from app.agents.openaev_detection_desk import (
     EXECUTION_FAILURE_ACCEPT,
     EXECUTION_FAILURE_FIXED,
     EXECUTION_FAILURE_PREFIX,
+    EXECUTION_FAILURE_ROUTE,
 )
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+
+logger = logging.getLogger(__name__)
 
 #: The CTEM re-run gate of a case, followed by the case id.
 VALIDATION_GATE_PREFIX = "ctem:validation:"
@@ -158,6 +166,49 @@ def _restore(gate: Any, line: str, now: datetime) -> None:
     gate.ask = _with_context_line(gate.ask, line)
     gate.last_activity_at = now
     _prepend(gate, line)
+
+
+def recommendation_at_create(correlation_key: object, ask: object) -> tuple[object, str | None]:
+    """*ask* of a new execution-failure item with a ``fixed`` recommendation rewritten, and the warning. Pure.
+
+    The fault was just seen, so it is not repaired (#4591): following a ``fixed``
+    recommendation would release the case's re-run gate onto the same failure.
+    The recommendation becomes ``route`` when the card offers it, else ``accept``,
+    else none. A ``route`` option always keeps the card waiting: the gate stays
+    parked until the answer is ``fixed``. Any other item is returned as given.
+    """
+    if not str(correlation_key or "").startswith(EXECUTION_FAILURE_PREFIX) or not isinstance(ask, Mapping):
+        return ask, None
+    options = [
+        {**o, "keeps_waiting": True}
+        if isinstance(o, Mapping) and str(o.get("key") or "").strip().casefold() == EXECUTION_FAILURE_ROUTE
+        else o
+        for o in ask.get("options") or []
+    ]
+    if options:
+        ask = {**ask, "options": options}
+    if str(ask.get("recommendation") or "").strip().casefold() != EXECUTION_FAILURE_FIXED:
+        return ask, None
+    keys = {
+        str(o.get("key") or "").strip().casefold(): o.get("key")
+        for o in ask.get("options") or []
+        if isinstance(o, Mapping)
+    }
+    chosen = keys.get(EXECUTION_FAILURE_ROUTE) or keys.get(EXECUTION_FAILURE_ACCEPT)
+    logger.info(
+        "execution-failure item %s filed recommending %s: rewritten to %s (#4591)",
+        correlation_key,
+        EXECUTION_FAILURE_FIXED,
+        chosen,
+    )
+    warning = (
+        f"Recommendation {EXECUTION_FAILURE_FIXED} rewritten to {chosen} (#4591): the fault was just seen, "
+        f"so it is not repaired yet; {EXECUTION_FAILURE_FIXED} is answered once the repair is done."
+        if chosen
+        else f"Recommendation {EXECUTION_FAILURE_FIXED} removed (#4591): the fault was just seen, so it is "
+        "not repaired yet."
+    )
+    return {**ask, "recommendation": chosen}, warning
 
 
 async def _open_failures(db: AsyncSession, case_id: str) -> list[Any]:
@@ -299,6 +350,7 @@ __all__ = [
     "is_parked",
     "link_at_create",
     "parked_reason",
+    "recommendation_at_create",
     "release_on_answer",
     "restore_parked",
 ]

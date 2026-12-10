@@ -2367,6 +2367,12 @@ async def create_work_item(
 
     # A text the card's caps cut is said to the writer, never lost silently (#2778).
     ask_warnings: list[str] = [*(cut_warnings(ask) if structured_ask else []), *([due_warning] if due_warning else [])]
+    from app.services.ctem_execution_failure_link import recommendation_at_create
+
+    # An execution fault is filed as it is seen, never fixed yet: no card recommends fixed (#4591).
+    structured_ask, fixed_warning = recommendation_at_create(key, structured_ask)
+    if fixed_warning:
+        ask_warnings.append(fixed_warning)
 
     async with async_session() as db:
         # A target outside the fleet of its owner or creator is refused.
