@@ -189,7 +189,7 @@ def lent_integration_ids(agent: Any) -> set[str]:
     and tool scoping. It is never visible to them
     (:func:`visible_integration_ids` ignores lending), never bindable by them
     elsewhere, and its credential is never shown. The run-time paths that
-    honour it (``integration_tools.shadow_invisible_bindings``,
+    honour it (``integration_tools.resolve_agent_integration_bindings``,
     :func:`resolve_session_integration_bindings`) keep only the owner's own
     personal rows that are not ``per_user``, so a transferred integration
     stops being lent and a per-user one keeps each person's own account.

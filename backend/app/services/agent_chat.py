@@ -653,17 +653,6 @@ async def load_conversation_files(
 _MESSAGE_PREVIEW_LENGTH = 500
 
 
-def _agent_shared_with(agent: Agent, user_id: uuid.UUID, user_group_ids: list[str]) -> bool:
-    """Whether *agent* is given to *user_id*: published to everyone (company-
-    managed, not narrowed by ``access_restricted``) or shared with them or one
-    of their groups. An administrator's reach over every agent is not a share."""
-    from app.api.v1.helpers import get_effective_permission
-
-    if getattr(agent, "is_company_managed", False) and not getattr(agent, "access_restricted", False):
-        return True
-    return get_effective_permission(agent, user_id, user_group_ids) is not None
-
-
 async def _load_pipeline_tool_standalone(
     db: AsyncSession,
     tool_ref: dict,
@@ -769,59 +758,38 @@ async def _load_pipeline_tool_unbound(
                     integ_id_str,
                 )
 
-        # The pinned integration is the agent's own binding: the owner, and
-        # everyone the agent is shared with, load it as bound (sharing an agent
-        # lends what it binds), unless the owner withholds it. Anyone else -
-        # an administrator evaluating an agent nobody shared with them - and a
-        # withheld pin load it only when the person may use it as a direct
-        # binding (visible to them, or lent by the agent); otherwise the
-        # fallback below picks one of theirs.
-        from app.services.integration_credentials import NO_ONE, normalize_acting_user_id, withheld_integration_ids
+        # The pinned integration is the agent's own binding, used as bound by
+        # every run that reached the agent, whoever it acts for: never
+        # replaced by another integration of the provider. The one opt-out is
+        # the owner's: a pin the owner withholds is not used for anyone else
+        # who cannot see it, and the stage then has no tool. A ``per_user``
+        # integration acts with the person's own account in the tool build
+        # (``resolve_token_holder``), never the holder's.
+        from app.services.integration_credentials import (
+            NO_ONE,
+            drop_withheld_bindings,
+            normalize_acting_user_id,
+        )
 
         _acting = normalize_acting_user_id(user_id) or (NO_ONE if for_no_one else None)
         _owner = normalize_acting_user_id(getattr(agent, "user_id", None))
-        _shared_pin = False
+        if integ_id_str and integ is None:
+            # A pinned integration that is gone or not connected: nothing
+            # stands in for it.
+            return None
         if integ is not None and _acting is not None and _acting != _owner:
-            from app.api.v1.helpers import get_user_group_ids
-
-            _acting_groups = await get_user_group_ids(db, _acting)
-            _shared_pin = _agent_shared_with(agent, _acting, _acting_groups) and str(
-                integ.id
-            ) not in withheld_integration_ids(agent)
-            if not _shared_pin:
-                from app.services.integration_credentials import lent_ids_for
-                from app.services.integration_tools import shadow_invisible_bindings
-
-                _pinned = {provider: str(integ.id)}
-                await shadow_invisible_bindings(
-                    db,
-                    _pinned,
-                    {},
-                    acting_user_id=str(_acting),
-                    user_group_ids=_acting_groups,
-                    lent_ids=await lent_ids_for(db, agent, _acting, _acting_groups),
-                    lent_owner_id=_owner,
+            _pinned = {provider: str(integ.id)}
+            await drop_withheld_bindings(db, agent, _pinned, acting_user_id=_acting)
+            if not _pinned:
+                logger.info(
+                    "Pipeline LOAD: pinned integration %s withheld by the agent's owner for user %s",
+                    integ.id,
+                    _acting,
                 )
-                if not _pinned:
-                    from app.services.openapi_import.service import provider_resolves_per_user
-
-                    if not provider_resolves_per_user(provider):
-                        # Each integration of the provider is a different API: none
-                        # of the person's own stands in for the pinned one.
-                        logger.info(
-                            "Pipeline LOAD: pinned integration %s withheld for user %s, no per-user equivalent",
-                            integ.id,
-                            _acting,
-                        )
-                        return None
-                    logger.info(
-                        "Pipeline LOAD: pinned integration %s withheld for user %s, picking theirs",
-                        integ.id,
-                        _acting,
-                    )
-                    integ = None
+                return None
         # A run with no person is the owner's own: it keeps the pinned integration.
         _owner_run_pin = integ is not None and _acting is None
+        _shared_pin = integ is not None and not _owner_run_pin
 
         # Fallback: scope-based resolution (legacy refs without integration_id).
         # ``scope_headers`` come from the platform request a turn answers; an
@@ -909,9 +877,9 @@ async def _load_pipeline_tool_unbound(
                 reason=(
                     "the pipeline tool ref's pinned integration, for the owner's own run"
                     if _owner_run_pin
-                    else "the pipeline tool ref's pinned integration, lent with the agent shared with the person"
+                    else "the pipeline tool ref's pinned integration, the agent's own binding used as bound"
                     if _shared_pin
-                    else "the pinned integration the person may use, else one picked through template_candidate_filter"
+                    else "a ref with no pinned integration: one picked through template_candidate_filter"
                 ),
             ),
             context={
