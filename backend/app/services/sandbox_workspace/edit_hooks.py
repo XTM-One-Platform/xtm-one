@@ -30,7 +30,7 @@ import posixpath
 from collections.abc import Callable
 from typing import Any
 
-from app.services.sandbox_workspace import commands, hooks
+from app.services.sandbox_workspace import commands, detect, hooks
 from app.services.sandbox_workspace.checks import CHECKS_FILE
 from app.services.sandbox_workspace.eviction import checkout_roots
 from app.services.sandbox_workspace.paths import display
@@ -51,6 +51,9 @@ INPUT_VARIABLE = "XTM_HOOK_INPUT"
 _STDIN_SHELL = f'printf "%s" "${INPUT_VARIABLE}" | "$@"'
 #: The text fields of a tool input dropped when the input outgrows :data:`MAX_INPUT_BYTES`.
 _TEXT_FIELDS = ("content", "old_string", "new_string")
+#: Image keys a hook whose program is a shell or a script (``bash x.sh``) runs on, preferred first: the full
+#: Debian-based images carry bash and coreutils; the minimal default image carries a busybox ``sh`` only.
+SHELL_IMAGES = ("toolchain-python", "toolchain-node", "python-dev", "nodejs-dev", "nodejs")
 
 
 @dataclasses.dataclass
@@ -147,14 +150,35 @@ def hook_input_text(data: dict[str, Any]) -> str:
     return json.dumps({**data, "tool_input": tool_input})
 
 
-def hook_command(spec: hooks.HookSpec, root: str, input_text: str, *, max_timeout: int) -> commands.ResolvedCommand:
+def hook_image(spec: hooks.HookSpec, known_images: set[str] | frozenset[str]) -> str:
+    """The image key hook *spec* runs on: its own ``image``, else one carrying the program its command names.
+
+    A Claude Code hook names no image: ``python3 guard.py`` runs on the first configured image of the python
+    stack (:data:`detect.STACK_IMAGES`), ``bash lint.sh`` on the first configured of :data:`SHELL_IMAGES`.
+    With none of them configured it falls back to :data:`commands.DEFAULT_IMAGE_KEY`.
+    """
+    if spec.image:
+        return spec.image
+    stack = hooks.hook_stack(spec)
+    keys = SHELL_IMAGES if stack == hooks.SHELL_STACK else detect.STACK_IMAGES.get(stack, ())
+    return next((key for key in keys if key in known_images), commands.DEFAULT_IMAGE_KEY)
+
+
+def hook_command(
+    spec: hooks.HookSpec,
+    root: str,
+    input_text: str,
+    *,
+    max_timeout: int,
+    known_images: set[str] | frozenset[str] = frozenset(),
+) -> commands.ResolvedCommand:
     """The command running hook *spec* of the checkout at *root*, *input_text* on its stdin."""
     return commands.ResolvedCommand(
         check=f"hook:{spec.name}",
         argv=("sh", "-c", _STDIN_SHELL, "xtm-hook", *spec.argv),
         cwd=_in(root, spec.cwd),
         timeout=min(spec.timeout, max_timeout),
-        image=spec.image or commands.DEFAULT_IMAGE_KEY,
+        image=hook_image(spec, known_images),
         env=tuple(sorted({**dict(spec.env), INPUT_VARIABLE: input_text}.items())),
         cwd_root=root,
     )
@@ -252,7 +276,7 @@ async def run_edit_hooks(
         )
         input_text = hook_input_text(data)
         for spec in chosen:
-            command = hook_command(spec, root, input_text, max_timeout=max_timeout)
+            command = hook_command(spec, root, input_text, max_timeout=max_timeout, known_images=known_images)
             got = await _run_one(
                 session,
                 spec,
