@@ -426,6 +426,87 @@ def test_asset_rows_fall_back_on_the_name_as_hostname() -> None:
     assert asset.explanation() == "merged on hostname"
 
 
+def test_two_hosts_whose_fqdns_differ_never_merge_on_their_short_hostname() -> None:
+    """#4627: one FQDN written in a hostname field, the other in fqdn: two machines, possible matches."""
+    aev = {"source": "openaev", "external_id": "a-1", "hostname": "worker-017.apac-au.example.io", "ip": "51.0.0.1"}
+    crq = {
+        "source": "opencrq",
+        "external_id": "c-1",
+        "name": "eu-west-staging-worker-017",
+        "hostname": "worker-017",
+        "fqdn": "worker-017.staging.eu-west.example.io",
+        "ip": "91.0.0.1",
+    }
+    first, second = ident.dedupe_section("assets", [aev, crq])
+    assert first.explanation() == second.explanation() == "one source"
+    assert first.possible_matches == [{"kind": "hostname", "value": "worker-017", "with": second.id}]
+    assert second.possible_matches == [{"kind": "hostname", "value": "worker-017", "with": first.id}]
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_two_fqdns_sharing_only_their_first_label_are_two_assets(order: int) -> None:
+    """#4627, second occurrence: ``ctem.alpha...`` and ``ctem.beta...``, one FQDN only in hostname."""
+    rows = [
+        {"source": "openaev", "external_id": "a-1", "hostname": "ctem.alpha.example.io"},
+        {"source": "runzero", "external_id": "r-1", "hostname": "ctem", "fqdn": "ctem.beta.example.io"},
+    ]
+    things = ident.dedupe_section("assets", rows if order == 0 else rows[::-1])
+    assert len(things) == 2
+    assert all(t.explanation() == "one source" for t in things)
+    assert all(t.possible_matches[0]["value"] == "ctem" for t in things)
+
+
+def test_a_dotted_name_taken_as_hostname_carries_its_fqdn() -> None:
+    a = {"source": "openaev", "external_id": "a-1", "name": "worker-017.apac-au.example.io"}
+    b = {"source": "opencrq", "external_id": "c-1", "fqdn": "worker-017.staging.eu-west.example.io"}
+    assert len(ident.dedupe_section("assets", [a, b])) == 2
+
+
+def test_the_same_fqdn_in_hostname_and_fqdn_fields_is_one_asset() -> None:
+    aev = {"source": "openaev", "external_id": "a-1", "hostname": "Worker-017.APAC-AU.example.io", "ip": "51.0.0.1"}
+    crq = {"source": "opencrq", "external_id": "c-1", "fqdn": "worker-017.apac-au.example.io.", "ip": "91.0.0.1"}
+    [asset] = ident.dedupe_section("assets", [aev, crq])
+    assert asset.explanation() == "merged on FQDN"
+
+
+def test_short_hostnames_without_fqdn_still_merge() -> None:
+    a = {"source": "intune", "external_id": "d-1", "hostname": "worker-017", "ip": "10.0.0.5"}
+    b = {"source": "openaev", "external_id": "a-1", "hostname": "WORKER-017"}
+    [asset] = ident.dedupe_section("assets", [a, b])
+    assert asset.explanation() == "merged on hostname"
+
+
+def test_a_short_hostname_and_its_fqdn_still_merge() -> None:
+    """One machine named ``host`` by one source and ``host.domain`` by another stays one asset."""
+    a = {"source": "intune", "external_id": "d-1", "hostname": "worker-017"}
+    b = {"source": "openaev", "external_id": "a-1", "hostname": "worker-017.apac-au.example.io"}
+    [asset] = ident.dedupe_section("assets", [a, b])
+    assert asset.explanation() == "merged on hostname"
+
+
+@pytest.mark.parametrize("suffix", [".local", ".localdomain"])
+def test_a_local_suffix_is_no_fqdn_and_merges_on_the_short_hostname(suffix: str) -> None:
+    a = {"source": "intune", "external_id": "d-1", "hostname": "Amanis-MacBook-Pro" + suffix}
+    b = {"source": "openaev", "external_id": "a-1", "hostname": "amanis-macbook-pro.corp.example"}
+    [asset] = ident.dedupe_section("assets", [a, b])
+    assert asset.explanation() == "merged on hostname"
+
+
+def test_an_asset_merged_by_the_old_rule_splits_on_rematch() -> None:
+    """Stored identifiers from before #4627 (FQDN only in hostname) are read again: the asset needs a rebuild."""
+    old = [
+        _rec("openaev", "a-1", hostname="worker-017.apac-au.example.io"),
+        _rec("opencrq", "c-1", hostname="worker-017", fqdn="worker-017.staging.eu-west.example.io"),
+    ]
+    assert ident.splits_on_rematch(old)
+    same = [
+        _rec("openaev", "a-1", hostname="worker-017.apac-au.example.io"),
+        _rec("intune", "d-1", hostname="worker-017"),
+    ]
+    assert not ident.splits_on_rematch(same)
+    assert not ident.splits_on_rematch(old[:1])
+
+
 def test_unknown_section_is_refused() -> None:
     with pytest.raises(ValueError, match="section must be one of"):
         ident.dedupe_section("nope", [])
