@@ -84,7 +84,19 @@ def test_a_claim_alone_never_makes_a_validation_option_close_a_patch_case() -> N
     ask = {**_ASK, "options": [_ASK["options"][2]], "recommendation": "D"}
     options, recommendation = _options(ask)
     assert measurement.option_outcome(options[0]) == "not_closing"
-    # No agent option closes the case: the read-only version check is offered and recommended (#2970).
+    # No agent option closes the case: the read-only version check is offered (#2970), and the agent's own
+    # pick stays the recommendation (#4590), its wording saying once that its pass does not close the case.
+    by_key = {o["key"]: o for o in options}
+    labels = [o["label"] for o in options]
+    assert scenario_mod.VERSION_CHECK_OPTION["label"] in labels
+    assert by_key[recommendation]["label"] == "Sample validation"
+    assert by_key[recommendation]["effect"].count(_NOT_CLOSING_TAIL) == 1
+    assert "closes" not in _claims(by_key[recommendation]["effect"])
+
+
+def test_without_an_agent_pick_the_version_check_is_recommended() -> None:
+    ask = {**_ASK, "options": [_ASK["options"][2]], "recommendation": ""}
+    options, recommendation = _options(ask)
     by_key = {o["key"]: o for o in options}
     assert by_key[recommendation]["label"] == scenario_mod.VERSION_CHECK_OPTION["label"]
 
