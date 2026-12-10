@@ -365,8 +365,12 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
   `software.total` counts the matches. Each record carries `url` (#4299, `services/organization_asset_links.py`): its
   page in the product it came from, the URL the source sent (`fields.url`, a repository's web URL) first, else the
   product's route from the module's registered `platform_url` (OpenCTI `/dashboard/id/{id}`, OpenAEV
-  `/admin/assets/{id}`) or the portal device page (Intune admin center, Defender portal `machines/v2/{id}`); `null`
-  when no reliable address is known, never a guessed one.
+  `/admin/assets/{id}`, OpenCRQ `/{tenantId}/assets/{id}` #4659) or the portal device page (Intune admin center,
+  Defender portal `machines/v2/{id}`); `null` when no reliable address is known, never a guessed one. An OpenCRQ
+  record (`opencrq`, legacy `opengrc`) needs its tenant: the one the OpenCRQ syncs name in `filters.tenant_id` when
+  they name exactly one, else the sole tenant the reader's OpenCRQ connection reaches (`opencrq_tenant`); several
+  tenants or none, no link. Its `fields.url` is the supporting asset's own address, never its OpenCRQ page. The
+  frontend pivot `modulePivotUrl("opencrq", base, id, "asset", tenant)` builds the same route.
 - `GET /api/v1/organization-context/assets/by-software?product=&vendor=&version=`: the assets running a software,
   with the version each runs.
 - `POST /api/v1/organization-context/assets/lookup` `{keys: [...]}` (at most 200): the cross-product pivot of
