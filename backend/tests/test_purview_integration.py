@@ -989,6 +989,148 @@ async def test_purge_refuses_permanent_delete(monkeypatch):
     assert "refused" in result
 
 
+# ---------------------------------------------------------------------------
+# eDiscovery search data sources (#4734)
+# ---------------------------------------------------------------------------
+
+
+def _patch_graph_routes(monkeypatch, routes: dict[str, Any]):
+    """Answer each call with the payload of the first route its path ends with."""
+    calls: list[dict[str, Any]] = []
+
+    async def _fake(self, method, path, action, **kwargs):
+        calls.append({"method": method, "path": path, "action": action, **kwargs})
+        for suffix, payload in routes.items():
+            if path.endswith(suffix):
+                return _FakeResp(200, payload), None
+        return _FakeResp(200, {}), None
+
+    monkeypatch.setattr(PurviewClient, "graph_request", _fake)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_create_search_posts_data_source_scopes(monkeypatch):
+    calls = _patch_graph_routes(monkeypatch, {"/searches": {"id": "s-9"}})
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="create",
+        case_id="case-1",
+        display_name="Phish",
+        content_query='subject:"invoice"',
+        data_source_scopes=["allTenantMailboxes"],
+    )
+    assert calls[0]["method"] == "post"
+    assert calls[0]["json"]["dataSourceScopes"] == "allTenantMailboxes"
+    assert "s-9" in result
+
+
+@pytest.mark.asyncio
+async def test_update_search_patches_data_source_scopes(monkeypatch):
+    calls = _patch_graph_routes(monkeypatch, {})
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    await handler(
+        action="update",
+        case_id="case-1",
+        search_id="s-1",
+        data_source_scopes=["allTenantMailboxes", "allTenantSites"],
+    )
+    assert calls[0]["method"] == "patch"
+    assert calls[0]["json"] == {"dataSourceScopes": "allTenantMailboxes,allTenantSites"}
+
+
+@pytest.mark.asyncio
+async def test_unknown_data_source_scope_is_refused_before_any_call(monkeypatch):
+    calls = _patch_graph_routes(monkeypatch, {})
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="create",
+        case_id="case-1",
+        display_name="Phish",
+        data_source_scopes=["everything"],
+    )
+    assert calls == []
+    assert "allTenantMailboxes" in result
+
+
+@pytest.mark.asyncio
+async def test_get_search_prints_scopes_and_additional_sources(monkeypatch):
+    _patch_graph_routes(
+        monkeypatch,
+        {
+            "/searches/s-1": {
+                "id": "s-1",
+                "displayName": "Phish",
+                "dataSourceScopes": "allTenantMailboxes",
+            },
+            "/searches/s-1/additionalSources": {
+                "value": [
+                    {
+                        "@odata.type": "#microsoft.graph.security.userSource",
+                        "id": "src-1",
+                        "email": "alice@example.com",
+                    },
+                    {
+                        "@odata.type": "#microsoft.graph.security.siteSource",
+                        "id": "src-2",
+                        "site": {"webUrl": "https://example.sharepoint.com/sites/x"},
+                    },
+                ]
+            },
+        },
+    )
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(action="get", case_id="case-1", search_id="s-1")
+    assert "data source scopes: allTenantMailboxes" in result
+    assert "userSource: alice@example.com" in result
+    assert "siteSource: https://example.sharepoint.com/sites/x" in result
+
+
+@pytest.mark.asyncio
+async def test_add_source_posts_user_or_site_source(monkeypatch):
+    calls = _patch_graph_routes(monkeypatch, {"/additionalSources": {"id": "src-3"}})
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="add_source",
+        case_id="case-1",
+        search_id="s-1",
+        source_email="alice@example.com",
+    )
+    assert calls[0]["path"].endswith("/searches/s-1/additionalSources")
+    assert calls[0]["json"]["@odata.type"] == "microsoft.graph.security.userSource"
+    assert calls[0]["json"]["email"] == "alice@example.com"
+    assert "src-3" in result
+    await handler(
+        action="add_source",
+        case_id="case-1",
+        search_id="s-1",
+        site_url="https://example.sharepoint.com/sites/x",
+    )
+    assert calls[1]["json"]["site"] == {"webUrl": "https://example.sharepoint.com/sites/x"}
+    refused = await handler(action="add_source", case_id="case-1", search_id="s-1")
+    assert "exactly one" in refused
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_purge_refused_when_estimate_searched_no_mailbox(monkeypatch):
+    calls = _patch_graph_sequence(
+        monkeypatch,
+        estimate={**_ESTIMATE, "indexedItemCount": 4, "mailboxCount": 0},
+    )
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="purge",
+        case_id="case-1",
+        search_id="s-1",
+        expected_items=4,
+        expected_mailboxes=0,
+    )
+    assert all(c["method"] == "get" for c in calls)
+    assert "allTenantMailboxes" in result
+    assert "Nothing was purged" in result
+
+
 def test_purge_and_block_tools_are_hitl_gated_writes():
     from app.services.tool_classification import infer_tool_type
 
