@@ -16,7 +16,15 @@ import type { CtemDecisionRecord, CtemSignalState } from "@/hooks/api/useCtemSig
 import { useFormatter } from "@/i18n";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { decisionSentence, levelLabel, policyRuleLabel, SEVERITY_RULES, severityLevelLabel, SIGNAL_STATE_LABEL } from "./DecisionReason";
+import {
+  decisionSentence,
+  findingClassLabel,
+  levelLabel,
+  policyRuleLabel,
+  SEVERITY_RULES,
+  severityLevelLabel,
+  SIGNAL_STATE_LABEL,
+} from "./DecisionReason";
 import { thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
@@ -48,11 +56,22 @@ function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
   const value = checkValue(check, t_i18n);
   // #4125: a dependency scope is not a level: "Development", never "Development < Runtime".
   if (check.rule === "dev_dependency") return value;
+  // #4557 UX r1 B1: a finding class is not a level: "Note, not a weakness", never "note < weakness".
+  // UX r2 B1: only a note is "not a weakness"; a passive, orphan, unlinked or unread finding is the class word alone.
+  if (check.rule === "finding_class") {
+    const found = findingClassLabel(check.value, t_i18n);
+    return check.value === "note" && !check.passed ? t_i18n("{value}, not a weakness", { value: found }) : found;
+  }
   const threshold = check.threshold;
   if (threshold === undefined || threshold === null || threshold === "") return value;
   const minimum = checkLevel(check, threshold, t_i18n);
   if (!value || NO_SCORE_NOTES.has(String(check.note ?? ""))) return value ? t_i18n("{value}, minimum {threshold}", { value, threshold: minimum }) : minimum;
   return check.passed ? t_i18n("{value} ≥ {threshold}", { value, threshold: minimum }) : t_i18n("{value} < {threshold}", { value, threshold: minimum });
+}
+
+/** #4557 UX r2 B1: a finding OpenAEV could not be read is unknown: its class check did not run, never "Failed". */
+function checkNotRun(check: PolicyCheck): boolean {
+  return check.rule === "finding_class" && check.value === "unread";
 }
 
 export function PolicyFunnel({ state, decision }: { state: CtemSignalState; decision: CtemDecisionRecord | null | undefined }) {
@@ -66,29 +85,38 @@ export function PolicyFunnel({ state, decision }: { state: CtemSignalState; deci
       {checks.map((check, index) => {
         // Each step narrows: the bar loses a little width at every check passed (a funnel, never a list).
         const inset = Math.min(index, 6) * 4;
+        const notRun = checkNotRun(check);
         return (
           <li
             key={`${index}-${check.rule}`}
             data-rule={check.rule}
-            data-passed={check.passed ? "true" : "false"}
+            data-passed={notRun ? "not-run" : check.passed ? "true" : "false"}
             className={cn(
               "flex min-w-0 items-center gap-3 rounded-sm border px-3 py-2",
-              check.passed ? "border-elevation-subtle layer-1 bg-elevation-default" : "border-feedback-error-primary layer-1 bg-elevation-hover",
+              check.passed || notRun ? "border-elevation-subtle layer-1 bg-elevation-default" : "border-feedback-error-primary layer-1 bg-elevation-hover",
             )}
             style={{ marginInline: `${inset}%` }}
           >
             <Icon
-              name={check.passed ? "circle-check" : "circle-x"}
+              name={notRun ? "minus" : check.passed ? "circle-check" : "circle-x"}
               size={16}
-              className={cn("shrink-0", check.passed ? "text-feedback-success-primary" : "text-feedback-error-primary")}
+              className={cn(
+                "shrink-0",
+                notRun ? "text-default-secondary" : check.passed ? "text-feedback-success-primary" : "text-feedback-error-primary",
+              )}
               aria-hidden
             />
             <span className="min-w-0 flex-1 truncate content-compact font-medium">{policyRuleLabel(check.rule, t_i18n)}</span>
             <span className="shrink-0 content-compact tabular-nums" data-testid="ctem-policy-funnel-value">
               {checkComparison(check, t_i18n)}
             </span>
-            <span className={cn("shrink-0 content-caption", check.passed ? "text-feedback-success-primary" : "text-feedback-error-primary")}>
-              {check.passed ? t_i18n("Passed") : t_i18n("Failed")}
+            <span
+              className={cn(
+                "shrink-0 content-caption",
+                notRun ? "text-default-secondary" : check.passed ? "text-feedback-success-primary" : "text-feedback-error-primary",
+              )}
+            >
+              {notRun ? t_i18n("Not checked") : check.passed ? t_i18n("Passed") : t_i18n("Failed")}
             </span>
           </li>
         );

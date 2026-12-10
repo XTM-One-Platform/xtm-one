@@ -1188,9 +1188,11 @@ def register_core(
 
         OpenAEV adds the asset groups of the tag rules matching the scenario's
         tags to a created inject. When the caller asked for assets or asset
-        groups and the inject stores more, the exact lists are written back
-        through the inject update route and read back (xtm-one #2973), unless
-        *keep_tag_rule_targets* keeps OpenAEV's widened targets.
+        groups and the inject stores more, both relations are exact: the asked
+        lists (an empty one included) are written back through the inject
+        update route and read back (xtm-one #2973, #4583), unless
+        *keep_tag_rule_targets* keeps OpenAEV's widened targets. With no target
+        asked, the tag-rule groups are kept and named.
         """
         body: dict[str, Any] = {
             "inject_title": title,
@@ -1301,7 +1303,7 @@ def register_core(
             t
             for t in (
                 targets_note,
-                inject_targets_line(data, asked_assets, asked_groups),
+                inject_targets_line(data, asked_assets, asked_groups, exact=True),
                 honour_note,
                 expectations_note,
             )
