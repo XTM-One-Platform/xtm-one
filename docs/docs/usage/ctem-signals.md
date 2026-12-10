@@ -57,6 +57,8 @@ Wiz feeds four paths once a Wiz integration is connected and its source is turne
 
 The `Sources` button at the top right of the page opens the signal sources: for each trigger path, what feeds it and whether that source is connected. A path shows `Not connected` when no integration feeds it, and `Off` when the integration is connected but its scheduled pass does not run; `Turn on` takes you to the setting in `Settings` > `Organization`. `Back to Signals` returns to the list.
 
+What a source reads is kept as an exposure finding before it is routed to a trigger path. Turning a source off on a path stops it from opening signals on that path, but keeps its findings; switching an integration's intake off stops reading it altogether. Findings that no path and no distribution destination used are deleted 30 days after they were last seen; an administrator changes the delay with `EXPOSURE_FINDINGS_UNUSED_RETENTION_DAYS` (see [Settings](../administration/settings.md)).
+
 ## Who sees which signals
 
 - An administrator sees every signal of the organization.

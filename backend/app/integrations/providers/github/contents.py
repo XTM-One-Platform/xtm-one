@@ -1800,8 +1800,9 @@ def register(
             )
         except HistoryError as exc:
             return None, f" No history: {exc}."
+        # Never registered as a fetched file: the archive is the one file a workspace ingest captures, and the
+        # bundle travels in ``files`` after it (#4622: registered first, it was read as the archive).
         ref_file = FileRef.from_bytes(data=bundle.data, filename=BUNDLE_NAME, content_type="application/octet-stream")
-        register_fetched_file(None, ref_file)
         return ref_file, (
             f" History: {bundle.branches} branch(es) and {bundle.tags} tag(s), {round(len(bundle.data) / 1024 / 1024, 1)} MB"
             f" bundle, at {bundle.commit[:12]}" + (f" on {bundle.branch}" if bundle.branch else "") + "."

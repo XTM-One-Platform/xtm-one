@@ -84,7 +84,7 @@ def held_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simpl
     async def _gate(_db: Any, case: Any) -> bool:
         return case.id in world.gated
 
-    async def _propose(_db: Any, case: Any, *, reason: str, now: Any) -> bool:
+    async def _propose(_db: Any, case: Any, *, reason: str, resolution: str, now: Any) -> bool:
         world.proposed.append((case.id, reason))
         return True
 

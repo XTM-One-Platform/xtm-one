@@ -397,13 +397,15 @@ async def apply(
                 outcome, why = verdict
                 lines = [evidence_line(row.id, d.record) for row, d in decisions]
                 if await retire._gate_holds(db, case):
-                    # #3802: a gate that waits for a person is never bypassed: the close is proposed once.
+                    # #3802: a gate that waits for a person is never bypassed: the close is proposed once,
+                    # #4644: as the recommended option of the open decision, so the person closes it in one answer.
                     proposed.append(str(case.id))
-                    await retire._propose_close(
+                    await retire.propose_close(
                         db,
                         case,
                         reason=(f"{APPLY_LEAD}: {why}; " + "; ".join(lines))[:300],
                         evidence=APPLY_LEAD,
+                        resolution=rules.NOT_RELEVANT,
                         now=at,
                     )
                     continue
@@ -507,7 +509,8 @@ async def apply(
 
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4442"
+#: #4644: the cases proposed before it get the close option on their open decision at the next boot.
+UPGRADE_REPAIR_VERSION = "4644"
 #: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"

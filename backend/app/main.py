@@ -87,6 +87,7 @@ from app.api.v1 import (
     email_signatures,
     evaluation_training,
     evaluations,
+    exposure_findings,
     extension,
     feedback_criteria,
     files,
@@ -5008,6 +5009,7 @@ application.include_router(
 )
 application.include_router(ctem_cases.router, prefix="/api/v1/ctem-cases", tags=["ctem-cases"])
 application.include_router(ctem_signals.router, prefix="/api/v1/ctem-signals", tags=["ctem-signals"])
+application.include_router(exposure_findings.router, prefix="/api/v1/exposure-findings", tags=["exposure-findings"])
 application.include_router(
     organization_context.router,
     prefix="/api/v1/organization-context",

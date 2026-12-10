@@ -66,6 +66,7 @@ import app.models.embedding
 import app.models.evaluation
 import app.models.evaluation_metric
 import app.models.evaluation_param
+import app.models.exposure_finding
 import app.models.feedback_criterion
 import app.models.file_attachment
 import app.models.fleet
