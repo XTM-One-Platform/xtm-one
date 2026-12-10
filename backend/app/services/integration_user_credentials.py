@@ -95,6 +95,22 @@ def signs_in_own_account(user: Any, integration: Any) -> bool:
     return not can_authorize_integration(user, integration)
 
 
+def enters_own_api_key(user: Any, integration: Any) -> bool:
+    """Whether *user* acts on a ``per_user`` API key integration with a key of their own (#4714).
+
+    Everyone but the holder of the integration's own key: that key is lent to
+    nobody, so each person enters theirs.
+    """
+    if not is_per_user(integration) or getattr(integration, "auth_type", None) != "api_key":
+        return False
+    return not holds_integration_credential(integration, getattr(user, "id", None))
+
+
+def acts_with_own_credential(user: Any, integration: Any) -> bool:
+    """Whether *user* acts on *integration* with their own credential: an OAuth sign-in or an API key."""
+    return signs_in_own_account(user, integration) or enters_own_api_key(user, integration)
+
+
 # ---------------------------------------------------------------------------
 # Holders
 # ---------------------------------------------------------------------------
@@ -164,7 +180,7 @@ def credential_connected(credential: Any) -> bool:
     """
     if credential is None or credential.status not in USABLE_STATUSES:
         return False
-    return bool(credential.access_token_enc or credential.refresh_token_enc)
+    return bool(credential.access_token_enc or credential.refresh_token_enc or credential.api_key_enc)
 
 
 def usable_credential_clause():
@@ -176,6 +192,7 @@ def usable_credential_clause():
         or_(
             IntegrationUserCredential.access_token_enc.isnot(None),
             IntegrationUserCredential.refresh_token_enc.isnot(None),
+            IntegrationUserCredential.api_key_enc.isnot(None),
         ),
     )
 
@@ -427,6 +444,12 @@ async def upsert_user_credential(
         )
         db.add(credential)
     return credential
+
+
+def store_api_key(credential: IntegrationUserCredential, api_key: str) -> None:
+    """Store the API key a person entered for themselves on an ``api_key`` integration (#4714)."""
+    credential.api_key_enc = encrypt_value(api_key)
+    credential.status = "connected"
 
 
 def store_tokens(credential: IntegrationUserCredential, *, access_token: str, refresh_token: str | None) -> None:
