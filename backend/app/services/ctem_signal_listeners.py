@@ -842,6 +842,29 @@ def asset_drift_label(meta: Mapping[str, Any], exposure: Mapping[str, Any]) -> s
     return label[:300]
 
 
+#: #4566: an OpenAEV delivery's ``resource_type`` (lower case) as the entity type of its UI route.
+_OPENAEV_UI_ENTITY = {"simulation": "exercise"}
+
+
+def openaev_object_url(base_url: object, kind: object, resource_id: object) -> str:
+    """#4566: the OpenAEV page of the object a delivery names, ``""`` when it has none (pure).
+
+    OpenAEV posts its instance base as ``platform_url``, never the object: the object's page is
+    built from the resource type and id (``aev_ui_url``, the legacy route without a tenant
+    segment, which OpenAEV serves on the caller's default tenant). A type with no verified detail
+    route has no link, never the home. A base that already names an object is kept as it is.
+    """
+    from app.integrations.providers.openaev._common import aev_ui_url
+
+    base = _text(base_url).rstrip("/")
+    if not base.lower().startswith(("https://", "http://")):
+        return ""
+    if "/admin/" in base:
+        return base
+    entity = _text(kind).lower()
+    return aev_ui_url(base, _OPENAEV_UI_ENTITY.get(entity, entity), _text(resource_id))
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -860,7 +883,8 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["reachability_assertion"] = True
     if message:
         evidence["message"] = message
-    url = _text(meta.get("platform_url"))
+    # #4566: the delivery's ``platform_url`` is OpenAEV's base; the link is the object's own page.
+    url = openaev_object_url(meta.get("platform_url"), kind, external_id)
     if url:
         evidence["platform_url"] = url
     ref = f"openaev {kind or 'object'} {external_id}"
