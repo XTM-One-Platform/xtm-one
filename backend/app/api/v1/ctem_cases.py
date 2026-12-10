@@ -314,7 +314,8 @@ async def list_ctem_cases(
             asset=asset,
             primary_asset=primary_asset,
             signal_types=tuple(signal_types),
-        )
+        ),
+        continuation=offset > 0,
     )
     view, counts = read.view, read.counts
     # Each page owns its rows: the phases below write on them, the shared read stays as built.
@@ -323,16 +324,23 @@ async def list_ctem_cases(
     # phase, the Kanban lays its columns out by it, a case waiting for decision says on whom.
     from app.services import ctem_case_delete as case_delete
 
+    case_ids = [uuid.UUID(row["id"]) for row in rows]
     async with view_of.timed("history"):
-        history = await store.events_of(db, [uuid.UUID(row["id"]) for row in rows])
+        # The columns a position and an origin are read from, never whole event rows (#4152): the
+        # notes' bodies, the evidences and every device snapshot of a page's cases were loaded here.
+        history = await store.position_events_of(db, case_ids)
+        # The newest running-versions record, for the rows the inventory counts only.
+        versions = await store.latest_versions_of(
+            db, [case_id for case_id, row in zip(case_ids, rows, strict=True) if version_history.reads_inventory(row)]
+        )
     with view_of.timed_sync("position"):
-        for row in rows:
-            events = history.get(uuid.UUID(row["id"]), [])
+        for case_id, row in zip(case_ids, rows, strict=True):
+            events = history.get(case_id, [])
             row.update(view_of.case_position(events, view, row.get("owner_user_id")))
             # How the case came to be (#1723): the list's "Opened by" filter, the same reading as bulk-delete.
             row["opened_by"] = case_delete.origin(events)
             # Issues that name no asset: the inventory count, else "unknown" with its reason (#1694).
-            version_history.with_asset_count(row, events)
+            version_history.with_asset_count(row, versions.get(case_id, []))
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
@@ -403,20 +411,56 @@ class _ListRead:
 #: started after it ended reads again, so a change committed before a read is never missed.
 _list_reads: dict[_ListFilters, asyncio.Task[_ListRead]] = {}
 
+#: Seconds a list read that ended still answers the next pages of the same read (#4671). The pages
+#: 2..N of one load arrive once page 1 ended (ctem.one: "list-shared" seen once in 19 page lines),
+#: so each re-read every case, the view and every row (0.4 to 0.65 s a page). A first page always
+#: reads: a change committed before a load is never answered from an earlier one.
+CONTINUATION_SECONDS = 5.0
 
-async def _shared_list_read(filters: _ListFilters) -> _ListRead:
-    """The list read of *filters*, shared with the pages of the same read in flight on this worker.
+#: The list reads that ended on this worker, by filters: when they ended (monotonic) and the read.
+_ended_list_reads: dict[_ListFilters, tuple[float, _ListRead]] = {}
+#: The clock of the continuation window (tests swap it, never the event loop's own).
+_continuation_clock = time.monotonic
 
-    The read holds its own session: a page whose client goes away closes its request's session,
-    never the one the other pages wait on.
+
+def _recent_list_read(filters: _ListFilters, now: float) -> _ListRead | None:
+    """The read of *filters* that ended under :data:`CONTINUATION_SECONDS` ago; older ones are dropped."""
+    for key, (ended, _read) in list(_ended_list_reads.items()):
+        if now - ended > CONTINUATION_SECONDS:
+            _ended_list_reads.pop(key, None)
+    found = _ended_list_reads.get(filters)
+    return found[1] if found is not None else None
+
+
+def _remember_list_read(filters: _ListFilters, done: asyncio.Task[_ListRead]) -> None:
+    if _list_reads.get(filters) is done:
+        _list_reads.pop(filters, None)
+    now = _continuation_clock()
+    # Purged on every end too: a worker keeps the reads of the last seconds only, never one per viewer.
+    _recent_list_read(filters, now)
+    if done.cancelled() or done.exception() is not None:
+        return
+    _ended_list_reads[filters] = (now, done.result())
+
+
+async def _shared_list_read(filters: _ListFilters, *, continuation: bool = False) -> _ListRead:
+    """The list read of *filters*, shared with the pages of the same read on this worker.
+
+    A read in flight is shared by every page. A *continuation* page (offset past the first page)
+    is also answered by the read of its load that ended under :data:`CONTINUATION_SECONDS` ago
+    (#4671); a first page never is. The read holds its own session: a page whose client goes away
+    closes its request's session, never the one the other pages wait on.
     """
     task = _list_reads.get(filters)
+    if task is None and continuation:
+        recent = _recent_list_read(filters, _continuation_clock())
+        if recent is not None:
+            view_of.mark("list", "reused")
+            return recent
     if task is None:
         task = asyncio.create_task(_list_read_own_session(filters), name=f"ctem-cases-list:{filters.user_id}")
         _list_reads[filters] = task
-        task.add_done_callback(
-            lambda done: _list_reads.pop(filters, None) if _list_reads.get(filters) is done else None
-        )
+        task.add_done_callback(lambda done: _remember_list_read(filters, done))
     else:
         view_of.mark("list", "shared")
     # Shielded: a page whose client went away never cancels the read the other pages wait on.
@@ -1007,10 +1051,14 @@ async def ctem_cases_overview(
     view = await list_view(db, str(user.id), vertical)
     seen = [case.id for case, rows in cases if view_of.visible_members(rows, view)]
     async with view_of.timed("history"):
-        history = await store.events_of(db, seen)
+        # The columns a position is read from (#4152): whole event rows of every visible case,
+        # their evidences and device snapshots included, were loaded on the loop here.
+        history = await store.position_events_of(db, seen)
     with view_of.timed_sync("build"):
         body = {"vertical": vertical, **overview.build(cases, view, history)}
     response.headers["Server-Timing"] = view_of.server_timing(phases)
+    # The same phases in the logs (#4152), as the list page: the overview is read from them.
+    logger.info("CTEM cases: overview of %s: %s (%d cases)", user.id, view_of.server_timing(phases), len(seen))
     return body
 
 

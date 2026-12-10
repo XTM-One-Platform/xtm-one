@@ -163,6 +163,8 @@ def client(monkeypatch):
     monkeypatch.setattr(api_module, "get_primary", _primary)
     monkeypatch.setattr(store, "list_cases", _list)
     monkeypatch.setattr(store, "events_of", _events_of)
+    # The overview reads the position columns of the history (#4671).
+    monkeypatch.setattr(store, "position_events_of", _events_of)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
     monkeypatch.setattr(api_module, "_require_xtm_one", lambda: None)
 
