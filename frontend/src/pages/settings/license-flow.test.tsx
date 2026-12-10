@@ -139,6 +139,48 @@ describe("useLicenseFlow, dialog", () => {
   });
 });
 
+describe("useLicenseFlow, closing the form", () => {
+  it("stays open with the typed certificate when the click lands outside it", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Open the form" }));
+    await user.type(await screen.findByLabelText(/License certificate \(PEM\)/), PEM);
+    await user.click(document.body);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText(/License certificate \(PEM\)/)).toHaveValue(PEM);
+  });
+
+  it("ignores a close request while the certificate is checked, then shows the refusal inline", async () => {
+    let refuse: (error: Error) => void = () => {};
+    put.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Open the form" }));
+    await user.type(await screen.findByLabelText(/License certificate \(PEM\)/), PEM);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Install License" }));
+    await waitFor(() => expect(screen.getByText("pending")).toBeInTheDocument());
+    await user.keyboard("{Escape}");
+    await user.click(document.body);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    refuse(new Error("The license has expired."));
+    expect(await screen.findByText("The license has expired.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("closes on Escape and on Cancel once idle", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<Harness />);
+    await user.click(screen.getByRole("button", { name: "Open the form" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Open the form" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
+
 describe("useLicenseFlow, remove", () => {
   it("asks for a confirmation first, and removes the license only once it is given", async () => {
     const onSaved = vi.fn();

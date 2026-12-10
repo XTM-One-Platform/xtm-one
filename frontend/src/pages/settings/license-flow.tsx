@@ -56,6 +56,15 @@ export function useLicenseFlow({
     setShowInstall(true);
   };
 
+  // The certificate is checked on the server: while that runs, a close request
+  // (Escape, the close button) is ignored, or a refusal would land on a form
+  // nobody sees. A click outside never closes the form (see `onInteractOutside`
+  // below): a pasted certificate is long and not worth losing to a stray click.
+  const onInstallOpenChange = (open: boolean) => {
+    if (!open && update.isPending) return;
+    setShowInstall(open);
+  };
+
   const handleInstall = () => {
     const val = textareaRef.current?.value || pem;
     if (!val.trim()) {
@@ -103,8 +112,8 @@ export function useLicenseFlow({
 
   const LicenseDialogs: ReactNode = (
     <>
-      <Dialog open={showInstall} onOpenChange={setShowInstall}>
-        <DialogContent size="md" className="max-w-lg">
+      <Dialog open={showInstall} onOpenChange={onInstallOpenChange}>
+        <DialogContent size="md" className="max-w-lg" onInteractOutside={(event) => event.preventDefault()}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <Icon name="key-round" size={16} className="text-accent" />
@@ -156,7 +165,7 @@ export function useLicenseFlow({
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setShowInstall(false)}>
+            <Button variant="ghost" onClick={() => setShowInstall(false)} disabled={update.isPending}>
               {t_i18n("Cancel")}
             </Button>
             <Button
