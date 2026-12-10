@@ -4896,11 +4896,6 @@ def turn_wound_down(response: ChatResponse | None, messages: Iterable[Any]) -> s
 # ``end_turn``: a run that hit its cap was recorded as a clean success.
 ITERATION_LIMIT_STOP_REASON = "max_iterations"
 DEADLINE_STOP_REASON = "deadline"
-# The caller's ``should_yield`` asked the loop to stop at an iteration boundary
-# so the rest of the task goes on elsewhere (a long chat turn handed to its
-# agent's work-item inbox, #4520). Not an unfinished answer: the caller writes
-# what the person reads.
-HANDED_OFF_STOP_REASON = "handed_off"
 
 # Every terminal ``stop_reason`` that means the loop stopped before the task
 # was done: its own limits above, the per-run budget cutting an answer short,
@@ -10720,7 +10715,6 @@ async def run_agent_loop(
     on_iteration_activity: OnIterationActivityCallback | None = None,
     deliver_segments: bool = False,
     on_checkpoint: Callable[[list[ChatMessage]], None] | None = None,
-    should_yield: Callable[[list[ChatMessage]], bool] | None = None,
     extend_iterations_to: int | None = None,
     # Evaluation only: each tool_done carries its tool's time.
     report_tool_durations: bool = False,
@@ -10941,13 +10935,6 @@ async def run_agent_loop(
             whose process dies is resumed by the next turn instead of being
             done again (``services/turn_checkpoint.py``). A callback
             that raises is logged and never breaks the loop.
-        should_yield: Optional SYNCHRONOUS predicate handed the messages the
-            loop appended (as ``on_checkpoint``), at the top of every
-            iteration after the checkpoint, where every tool call has its
-            result. ``True`` returns at once with ``stop_reason``
-            ``HANDED_OFF_STOP_REASON`` and no answer: the caller hands the
-            rest of the task on (#4520). A predicate that raises is logged
-            and the loop goes on.
         extend_iterations_to: Makes ``max_iterations`` a block rather than
             an end. When the run reaches the first point where it
             would be told to wrap up (the step-budget nudge, the wind-down,
@@ -13169,28 +13156,6 @@ async def run_agent_loop(
                     max_iterations,
                 )
                 raise TurnWoundDown(WIND_DOWN_CANCEL_MESSAGE)
-
-        # ── Hand-off (#4520) ──────────────────────────────────
-        # At this boundary every tool call has its result and the checkpoint
-        # holds it: the caller may move the rest of the task elsewhere.
-        if should_yield is not None and iteration > 0:
-            try:
-                _yield_now = bool(
-                    should_yield([m for m in messages if _entry_messages.get(id(m)) is not m])
-                )
-            except Exception as exc:
-                _yield_now = False
-                logger.warning("should_yield raised; the loop goes on: %s", format_exception_message(exc))
-            if _yield_now:
-                logger.info("Agent loop hands off at iteration %d", iteration + 1)
-                from app.llm.base import ChatResponse as _HandedOffResponse
-
-                return _HandedOffResponse(
-                    content="",
-                    model=model or "unknown",
-                    usage=accumulated_usage,
-                    stop_reason=HANDED_OFF_STOP_REASON,
-                )
 
         # ── Mid-run steering ──────────────────────────────────────────
         # Inject any user messages that arrived while the previous

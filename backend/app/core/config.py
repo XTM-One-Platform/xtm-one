@@ -3514,16 +3514,6 @@ class Settings(BaseSettings):
     # that reach. The per-run budget, an assignment's own timeout and the loop
     # breaker still end it. ``false`` makes ``max_iterations`` a hard cap again.
     agent_loop_auto_extend_iterations: bool = True
-    # Long chat turns (#4520): a web chat turn of an agent that has its own
-    # work-item inbox hands the rest of its task to that inbox once it made
-    # this many tool calls, or ran this many minutes, whichever comes first;
-    # the turn ends with a "Moved to background" reply naming the item, and
-    # the item's result is posted back into the conversation. ``0`` turns a
-    # threshold off. An agent's ``config.chat_handoff`` ({"tool_calls": N,
-    # "minutes": M}, 0 for off) overrides either. An agent with no inbox keeps
-    # the turn in chat, resumed from its checkpoint after a server stop.
-    chat_turn_handoff_tool_calls: int = 40
-    chat_turn_handoff_minutes: int = 15
     # --- Vision budget (agentic loop) ---
     # How many DISTINCT images reach the model as vision blocks in one turn
     # (chat turn, assignment run, delegated task) PER 25 STEPS of its step
