@@ -145,7 +145,7 @@ def _split(org: uuid.UUID, family: str, source: str, n: int, **kw: Any) -> CtemS
         dedupe_key=f"new_vulnerability:opencti:{CVE}|{family}",
         evidence={"software": [family], signals.SOFTWARE_VERSIONS_EVIDENCE: [source]},
         state=kw.pop("state", "new"),
-        decision={"reason_code": "version_not_verified", "outcome": "to_validate"},
+        decision=kw.pop("decision", {"reason_code": "version_not_verified", "outcome": "to_validate"}),
         recorded_via="listener",
         recorded_by="system",
         first_seen_at=seen,
@@ -194,7 +194,10 @@ async def test_the_repair_merges_the_split_windows_keys_and_runs_once() -> None:
                 "windows server 2019 (server core installation)",
                 "Windows Server 2019 (Server Core installation)",
                 9,
-                state="case_opened",
+                # A signal a person dismissed is held by the repair; ``case_opened`` would need a case
+                # (ck_ctem_signals_case_opened_has_case), which the predicate already covers by case_id.
+                state="discarded",
+                decision={"reason_code": "dismissed_by_user", "outcome": "discarded"},
             )
             session.add(held)
             await session.commit()
