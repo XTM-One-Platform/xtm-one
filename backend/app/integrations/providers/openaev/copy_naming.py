@@ -34,7 +34,7 @@ _PURPOSE_STRIP = re.compile(r"[^\w .-]+")
 #: Longest purpose kept in a name.
 MAX_PURPOSE = 40
 #: The sentence the duplicate actions of the OpenAEV tools carry in their description.
-NAMING_RULE = " A copy is renamed '<name> - <copy_purpose> <id8> <date>', never '(duplicate)'."
+NAMING_RULE = " A copy is renamed 'name - purpose id8 YYYY-MM-DD', never '(duplicate)'."
 #: The parameter every duplicating tool takes for the purpose.
 PURPOSE_PARAM: dict[str, Any] = {"type": "string", "description": "duplicate: why (retest, edit...)."}
 
