@@ -130,6 +130,8 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
         logger.warning("OpenAEV finding %s not read for its host and assets", finding_id, exc_info=True)
         body = None
     finding = parse_finding(body) if isinstance(body, dict) else None
+    if finding is not None:
+        finding = await with_inject_source(integration_id, finding)
     facts = finding_meta(finding) if finding is not None else {}
     if finding is None or not facts:
         meta["message"] = unread_finding_label(meta.get("message"), finding_id)
@@ -140,6 +142,27 @@ async def stamp_finding_facts(event: str, payload: dict[str, Any], *, integratio
         meta["openaev_message"] = original
     meta["message"] = finding_label(finding.type, finding.value, finding.asset_labels, finding.name)
     return True
+
+
+async def with_inject_source(integration_id: str, finding: Any) -> Any:
+    """#4557: *finding* with the injector type of its inject (``GET /api/injects/{id}``, ``inject_type``).
+
+    The passive class of a Censys or Shodan finding OpenAEV stamped no observation for comes from
+    its source contract. Unchanged when it names no inject or the inject is not read; never raises.
+    """
+    from urllib.parse import quote
+
+    from app.integrations.providers.openaev._common import finding_with_source, inject_source
+
+    inject_id = getattr(finding, "inject_id", None)
+    if not inject_id or getattr(finding, "source", None):
+        return finding
+    try:
+        body = await _read_object(integration_id, f"/api/injects/{quote(str(inject_id), safe='')}")
+    except Exception:
+        logger.warning("OpenAEV inject %s not read for the source of its finding", inject_id, exc_info=True)
+        return finding
+    return finding_with_source(finding, inject_source(body))
 
 
 def unread_finding_label(message: Any, finding_id: str) -> str:

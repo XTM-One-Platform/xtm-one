@@ -475,7 +475,7 @@ as `finding_class`):
 | `unread` | no `finding_type` (the read failed) | watchlist, `finding_unread` |
 | `orphan` | no asset, no location host, no inject | watchlist, `finding_orphan` |
 | `unlinked` | a live inject, no asset, and its host matched nothing in the inventory | watchlist, `finding_unlinked` (a host to review) |
-| `passive` | `finding_observation` is `PASSIVE` | watchlist, `finding_passive` |
+| `passive` | `finding_observation` is `PASSIVE`, or the finding's inject is a passive-source contract (`openaev_censys`, `openaev_shodan`, read from `GET /api/injects/{id}` `inject_type`) and OpenAEV stamped no observation for its type (it stamps `portscan` and `cve` only, OpenAEV #10424) | watchlist, `finding_passive` |
 | `note` | a type outside `WEAKNESS_FINDING_TYPES` (`text`, `number`, `port`, `ipv4`, action output...) | watchlist, `finding_note` |
 | `weakness` | anything else | the policy, then the table |
 

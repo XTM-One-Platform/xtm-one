@@ -263,3 +263,81 @@ def test_an_older_openaev_with_no_observation_reads_active() -> None:
     finding = parse_finding({"finding_id": "f-10", "finding_type": "cve", "finding_value": "CVE-1"})
     assert finding is not None and finding.observation == "ACTIVE"
     assert listeners.finding_meta(finding)["finding_observation"] == "ACTIVE"
+
+
+# Sam, 10 Dec 2026: passive by source contract (Censys, Shodan) when OpenAEV stamped no observation.
+
+
+def _from_source(raw: dict[str, Any], source: str) -> dict[str, Any]:
+    payload = resync.finding_delivery({"finding_assets": [{"asset_id": "a-1", "asset_name": HOST}], **raw}, "", source)
+    assert payload is not None
+    found = listeners.match("openaev", "finding_created", payload)
+    assert found is not None
+    return found[1]["evidence"]
+
+
+@pytest.mark.parametrize("source", ["openaev_censys", "openaev_shodan"])
+def test_a_censys_or_shodan_finding_with_no_observation_is_passive(source: str) -> None:
+    raw = {"finding_id": "f-20", "finding_type": "cve", "finding_value": "CVE-2026-1234"}
+    evidence = _from_source(raw, source)
+    assert evidence["finding_observation"] == "PASSIVE" and evidence["finding_source"] == source
+    decision = _decide(evidence)
+    assert decision.outcome == "watchlist" and decision.record["reason_code"] == "finding_passive"
+
+
+def test_a_censys_text_note_carrying_the_active_default_is_passive() -> None:
+    # OpenAEV #10424 stamps the observation on port scan and CVE outputs only: a text note answers the default.
+    evidence = _from_source({**TLS_NOTE, "finding_observation": "ACTIVE"}, "openaev_censys")
+    assert evidence["finding_observation"] == "PASSIVE"
+    assert _decide(evidence).outcome == "watchlist"
+
+
+def test_a_censys_cve_openaev_stamped_active_stays_active() -> None:
+    raw = {
+        "finding_id": "f-21",
+        "finding_type": "cve",
+        "finding_value": "CVE-2026-1234",
+        "finding_observation": "ACTIVE",
+    }
+    evidence = _from_source(raw, "openaev_censys")
+    assert evidence["finding_observation"] == "ACTIVE"
+    assert _decide(evidence).outcome == "case"
+
+
+def test_an_active_source_with_no_observation_stays_active() -> None:
+    raw = {"finding_id": "f-22", "finding_type": "cve", "finding_value": "CVE-2026-1234"}
+    evidence = _from_source(raw, "openaev_nuclei")
+    assert evidence["finding_observation"] == "ACTIVE"
+    assert _decide(evidence).outcome == "case"
+
+
+@pytest.mark.asyncio
+async def test_live_intake_reads_the_inject_for_its_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_openaev_events as events
+
+    async def _read(_iid: str, path: str) -> Any:
+        assert path == "/api/injects/inj-1"
+        return {"inject_id": "inj-1", "inject_type": "openaev_censys"}
+
+    monkeypatch.setattr(events, "_read_object", _read)
+    finding = parse_finding(
+        {"finding_id": "f-23", "finding_type": "cve", "finding_value": "CVE-1", "finding_inject_id": "inj-1"}
+    )
+    assert finding is not None
+    sourced = await events.with_inject_source("i-1", finding)
+    assert sourced.source == "openaev_censys" and sourced.passive
+
+
+@pytest.mark.asyncio
+async def test_an_unread_inject_leaves_the_finding_as_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_openaev_events as events
+
+    async def _read(_iid: str, _path: str) -> Any:
+        return None
+
+    monkeypatch.setattr(events, "_read_object", _read)
+    finding = parse_finding(
+        {"finding_id": "f-24", "finding_type": "cve", "finding_value": "CVE-1", "finding_inject_id": "inj-2"}
+    )
+    assert finding is not None
+    assert (await events.with_inject_source("i-1", finding)) is finding

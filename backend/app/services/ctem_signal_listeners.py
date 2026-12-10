@@ -591,6 +591,7 @@ FINDING_CLASS_KEYS: tuple[str, ...] = (
     "finding_location_name",
     "finding_orphan",
     "finding_unlinked",
+    "finding_source",
 )
 #: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
 _RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
@@ -611,7 +612,13 @@ def finding_meta(finding: Any) -> dict[str, Any]:
         meta["finding_value"] = finding.value
     # #4557: what the gate classifies the finding on: passive or active, its tags, its own severity,
     # the host its location names, and whether it is linked to nothing (no asset, no inject).
-    meta["finding_observation"] = str(getattr(finding, "observation", "") or "ACTIVE").upper()
+    # A passive-source finding (Censys, Shodan) OpenAEV stamped no observation for is PASSIVE too.
+    passive = getattr(finding, "passive", False)
+    meta["finding_observation"] = (
+        "PASSIVE" if passive is True else str(getattr(finding, "observation", "") or "ACTIVE").upper()
+    )
+    if getattr(finding, "source", ""):
+        meta["finding_source"] = finding.source
     if getattr(finding, "tags", ()):
         meta["finding_tags"] = list(finding.tags)
     if getattr(finding, "severity", ""):

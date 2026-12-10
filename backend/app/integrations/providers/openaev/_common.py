@@ -20,6 +20,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from dataclasses import replace as _dc_replace
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -2120,6 +2121,26 @@ class Finding:
     location_name: str = ""
     #: #4557: True when the answer says which inject the finding came from (its inject field is present).
     inject_known: bool = False
+    #: #4557: True when the answer carried ``finding_observation`` (an older OpenAEV answers none).
+    observation_reported: bool = False
+    #: #4557: the injector type of the inject that found it (``openaev_censys``), set by the reader
+    #: that read the inject (:func:`finding_with_source`); ``""`` when unread.
+    source: str = ""
+
+    @property
+    def passive(self) -> bool:
+        """#4557: a passive observation: OpenAEV says ``PASSIVE``, or its source contract is passive.
+
+        OpenAEV stamps ``finding_observation`` only on the outputs it reads it for
+        (:data:`OBSERVATION_STAMPED_TYPES`, OpenAEV #10424) and answers its ``ACTIVE`` default
+        otherwise, so a finding of a passive-source injector (:data:`PASSIVE_SOURCE_INJECTOR_TYPES`:
+        Censys, Shodan) is passive whenever the observation is absent or was never stamped for its type.
+        """
+        if self.observation == "PASSIVE":
+            return True
+        if self.source not in PASSIVE_SOURCE_INJECTOR_TYPES:
+            return False
+        return not self.observation_reported or self.type not in OBSERVATION_STAMPED_TYPES
 
     @property
     def orphan(self) -> bool:
@@ -2209,7 +2230,29 @@ def parse_finding(raw: Any) -> Finding | None:
         severity=str(raw.get("finding_severity") or "").strip().lower(),
         location_name=_location_name(raw.get("finding_location")),
         inject_known="finding_inject" in raw or "finding_inject_id" in raw,
+        observation_reported=bool(str(raw.get("finding_observation") or "").strip()),
     )
+
+
+#: #4557: the injector types of passive sources: third-party lookups (internet scan data), never
+#: a check of the host (``injector_type`` of OpenAEV-Platform/injectors ``censys`` and ``shodan``).
+PASSIVE_SOURCE_INJECTOR_TYPES: frozenset[str] = frozenset({"openaev_censys", "openaev_shodan"})
+#: #4557: the finding types OpenAEV stamps ``finding_observation`` on (OpenAEV #10424: port scan and
+#: CVE outputs); on any other type the field is its ``ACTIVE`` default, never an observation.
+OBSERVATION_STAMPED_TYPES: frozenset[str] = frozenset({"portscan", "cve"})
+
+
+def inject_source(raw: Any) -> str:
+    """#4557: the injector type an OpenAEV inject answer names (``inject_type``), lower case, else ``""``."""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("inject_type") or "").strip().lower()
+
+
+def finding_with_source(finding: Finding, source: str) -> Finding:
+    """#4557: *finding* with the injector type of its inject (pure); unchanged when *source* is empty."""
+    source = str(source or "").strip().lower()
+    return _dc_replace(finding, source=source) if source else finding
 
 
 def _finding_tags(raw: Any) -> tuple[str, ...]:
