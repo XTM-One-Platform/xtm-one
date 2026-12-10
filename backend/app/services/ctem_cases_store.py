@@ -595,23 +595,28 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
 
 
 async def close_without_retest_answered(db: AsyncSession, case_id: uuid.UUID) -> bool:
-    """Whether a person answered the ``ctem.close_without_retest`` decision of the case (#1675).
+    """Whether a person decided to close the case without its passing re-test (#1675, #4636).
 
     Read from the case's gate events (``ctem_case_loop.record_gate``: kind
-    ``gate``, the key in ``from_value``, the outcome in ``to_value``). The agent
+    ``gate``, the key in ``from_value``, the outcome in ``to_value``, the option in
+    ``evidence``): the ``ctem.close_without_retest`` decision answered, or any
+    ``ctem.`` gate answered with the option ``close_not_exposed`` (one card per
+    intent, #4636: no second close card after a person chose the close). The agent
     read the answer and decided to close; the rule never refuses that decision.
     """
-    found = await db.scalar(
-        select(CtemCaseEvent.id)
-        .where(
+    rows = await db.scalars(
+        select(CtemCaseEvent).where(
             CtemCaseEvent.case_id == case_id,
             CtemCaseEvent.kind == "gate",
-            CtemCaseEvent.from_value == "ctem.close_without_retest",
             CtemCaseEvent.to_value == "answered",
+            CtemCaseEvent.from_value.like("ctem.%"),
         )
-        .limit(1)
     )
-    return found is not None
+    return any(
+        row.to_value == "answered"
+        and (row.from_value == rules.CLOSE_WITHOUT_RETEST_GATE or rules.closes_on_word(row.evidence))
+        for row in rows
+    )
 
 
 async def dismissal_answer(db: AsyncSession, case_id: uuid.UUID) -> CtemCaseEvent | None:
