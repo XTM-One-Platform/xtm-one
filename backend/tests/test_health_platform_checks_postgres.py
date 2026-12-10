@@ -116,6 +116,7 @@ def test_the_platform_checks_are_registered_on_the_engine() -> None:
         "xtm_one.worker_absent",
         "xtm_one.provider_error_rate",
         "xtm_one.maintenance_stalled",
+        "xtm_one.distribution_destination",
         "xtm_one.version_behind",
         "xtm_one.certificate_expiry",
         "xtm_one.ticketing_target",
@@ -137,7 +138,7 @@ async def test_a_published_token_no_smtp_and_no_hub_open_their_findings() -> Non
             mp.setattr(registration_token, "registration_token_state", lambda: "published_default")
             mp.setattr(email, "is_email_configured", lambda: False)
             totals = await _pass(db, T0)
-        assert totals["checks"] == 20
+        assert totals["checks"] == 21
         found = await _open(db)
         assert set(found) == {"xtm_one.registration_token", "xtm_one.smtp", "xtm_one.hub_registration"}
         assert found["xtm_one.registration_token"].severity == "critical"
