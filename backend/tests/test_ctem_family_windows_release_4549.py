@@ -6,7 +6,7 @@
   the word ``version`` left without it, a bracketed installation type (``(server core installation)``)
   and an ``, <id> edition`` phrase; a bare release integer not after ``version`` stays (#3162);
 - the 11 OpenCTI ``has`` deliveries of one Patch Tuesday CVE give 4 inside signals, every source
-  name kept as a version;
+  name that is not its own family kept as a version (9 of the 11, #3162);
 - the boot repair merges the split keys to those 4 keys, leaves a signal in a case untouched, and a
   second run does nothing.
 """
@@ -119,7 +119,13 @@ def test_one_patch_tuesday_cve_gives_one_inside_signal_per_windows_product() -> 
     for r in recorded:
         assert r is not None
         by_key[r["dedupe_key"]] = signals.merge_evidence(by_key.get(r["dedupe_key"], {}), r["evidence"])
-    assert sum(e[signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE] for e in by_key.values()) == len(PATCH_TUESDAY)
+    # A name that is its own family (``Windows Server 2019``) records no version (#3162): every other
+    # source name is kept and counted once.
+    versioned = [name for name in PATCH_TUESDAY if pa.software_family(name) != name.strip().lower()]
+    assert len(versioned) == 9
+    assert sum(e.get(signals.SOFTWARE_VERSIONS_TOTAL_EVIDENCE, 0) for e in by_key.values()) == len(versioned)
+    kept = {v for e in by_key.values() for v in e.get(signals.SOFTWARE_VERSIONS_EVIDENCE, [])}
+    assert kept == set(versioned)
 
 
 def test_the_repair_version_is_bumped_for_the_new_rule() -> None:
