@@ -979,6 +979,28 @@ On the background loop the evaluation honours the pass deadline (#3578): records
 
 The last outcome is kept (`ctem:inventory-staleness:last`, 30 days). `GET /ctem-signals/paths` answers, on every path that is on with no signal in 30 days, `silent_reason` `{code, detail, evaluation?}`: `never_evaluated`, `no_asset_past_threshold`, `upstream_sync_failed` or `inventory_truncated` (the inventory holds more records than one evaluation reads, 100,000 in pages of 5,000 keyed on the record id; the outcome counts them as `truncated`) for path 6, `listener_never_fired` for a path no source ever fed.
 
+## 4quinquies. Loop guards: what XTM One wrote never comes back (#4641)
+
+XTM One distributes findings and inventory to OpenCTI, OpenAEV and OpenCRQ (#4639). Before any distributor writes, every reader of those modules skips what XTM One itself wrote there: `services/xtm_one_authorship.is_xtm_one_authored(obj, destination, author_ids=())` is the one test, pure and per destination. An object is XTM One's when it carries an external reference whose source is `xtm-one`, the source tag `xtm-one` among its labels or tags, an origin `xtm_one`, an external id prefixed `xtm-one:`, the author `XTM One` (OpenCTI `createdBy`) or one of the caller's known author ids (run-as user, connector id), or, for an OpenCTI System, the description the outbound inventory sync writes. A distributor writes at least one of these marks on every object it creates.
+
+Where it applies:
+
+- `ctem_signal_listeners.match`: an OpenCTI delivery (`data`, PIR playbook events and the resync's replays included) or an OpenAEV delivery (`_openaev_event`, the finding and asset facts stamped on it) about an object XTM One wrote matches no listener and records nothing;
+- `organization_context_import.opencti_system` and `openaev_asset`: a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
+- `ctem_evidence_health.gaps_of`: an OpenCRQ asset XTM One wrote, or whose every evidence source is XTM One, raises no evidence or coverage gap; an asset with no source keeps its `no_source` gap.
+
+Tests: `tests/test_xtm_one_authorship_4641.py`.
+
+## 4sexies. Exposure findings: intake apart from the routing (#4642)
+
+Every reader writes what it read to `exposure_findings` before the routing of this page decides whether it also becomes a signal (`services/exposure_findings.record`, then the path check). Three switches, three meanings: the intake of an integration (`exposure_intake`, no row = on) decides whether it is read at all; the routing (`signal_sources.excluded`, `excluded_integrations`, unchanged) decides whether a finding becomes a signal on a path; the demand (`source_in_demand`) reads a polled source only when a path or a distribution destination uses it. A source off every path keeps its findings, so they can be distributed to OpenCRQ, OpenCTI and OpenAEV (#4639) without opening a CTEM case. A cut or failed read writes and closes nothing. The layer, its rows, retention and read API are in [exposure-findings.md](exposure-findings.md). Tests: `tests/test_exposure_findings.py`.
+
+## 4septies. Explicit signal routes (#4686, S1c)
+
+A route (`ctem_signal_routes`, migration `r4686sigroute1`, model `models/ctem_signal_route.py`) names one trigger path, one source (`provider:kind[:name]`) and one integration, or every integration of the source (`integration_id` empty, `oauth_default` for the provider's OAuth default app); `origin` is `person` or `migration`. A source will feed a path only when a route exists, replacing the exclusion lists of s.2bis. `services/ctem_signal_routes.routes_from_profile` writes the routes effective under a profile (not excluded on the path, a default-off source only when included, provider connected or needing no integration, one route per integration still used when the profile takes one off the source), and `is_routed` is the recording points' question. `PATH_SOURCES` stays the compatibility table. First slice: the table and the pure service only; no recording point reads routes yet, no row is written, so nothing changes. The later slices write the routes at upgrade, move every recording point from `is_excluded` / `integration_excluded` to `is_routed`, drop `excluded`, `included` and `excluded_integrations`, and replace the Paths tab. Tests: `tests/test_ctem_signal_routes.py` (parity with the exclusions per path, source and integration).
+
+Routes API (slice 2a, administrators, XTM One mode): `GET /api/v1/ctem-signals/routes` lists the stored routes with `origin`, `created_by` and `created_at`; `POST /api/v1/ctem-signals/routes` adds routes and `POST /api/v1/ctem-signals/routes/remove` removes them, body `{routes: [{trigger_path, source_key, integration_id}]}` (1 to 200). `services/ctem_signal_route_store` writes them: a source must be listed for the path in `PATH_SOURCES`, a custom webhook source (`webhook:webhook:<id>`) feeds only the path it was created for, and one refused route writes nothing (422). Adds are idempotent on the unique key, a remove of an absent route is not an error, the integration id is stored lower-case, and each write that changed a row leaves one audit entry (`ctem_signal_route`, `create` or `delete`). The recording points still read the exclusion lists, so these routes change no signal until the next slice moves them. Tests: `tests/test_ctem_signal_route_store.py`.
+
 ## 5. Visibility
 
 Signals are organization data; their content is what the recorder chose to

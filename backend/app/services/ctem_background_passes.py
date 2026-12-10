@@ -140,15 +140,71 @@ async def _decide_within(
             left = max(0.0, deadline + LOOKUP_RETRY_STOP_SECONDS - time.monotonic())
             try:
                 done: dict[str, Any] = dict(await asyncio.wait_for(call(db), timeout=left))
+                await db.commit()
             except TimeoutError:
                 # The batch under way rolls back with the session; the batches committed stay.
+                await release_session(db, name)
                 stopped = progress.outcome()
                 logger.warning("CTEM %s stopped at its limit: %s", name, stopped)
                 return {**stopped, "stopped": 1, "phases": dict(progress.phases)}
-            await db.commit()
+            except asyncio.CancelledError:
+                # #4687: cancelled past its budget or at a shutdown: the open transaction is rolled back (or
+                # its connection discarded) before the session closes, never left for the next run.
+                await release_session(db, name)
+                raise
+            except Exception as exc:
+                await release_session(db, name)
+                if not session_unusable(exc):
+                    raise
+                # #4687: the connection was lost or invalidated mid-pass: the batches committed stay, the
+                # rest waits for the next run, which starts on a clean session.
+                stopped = progress.outcome()
+                logger.warning(
+                    "CTEM %s stopped on a lost database connection (%s): %s", name, type(exc).__name__, stopped
+                )
+                return {**stopped, "stopped": 1, "connection_lost": 1, "phases": dict(progress.phases)}
     if progress.phases:
         done["phases"] = dict(progress.phases)
     return done
+
+
+#: #4687: how long the rollback of a pass's session may take before its connection is discarded instead.
+RELEASE_SECONDS = 5.0
+
+
+async def release_session(db: Any, name: str) -> None:
+    """#4687: roll back *db*'s open transaction so the session never leaves the pass dirty.
+
+    Shielded from the cancellation that may have brought the pass here, and bounded by
+    :data:`RELEASE_SECONDS`: a rollback that fails or does not answer (the connection is lost or the
+    event loop stalled) invalidates the session's connection, so the pool never hands it out again
+    and the next run of the pass starts on a fresh one instead of failing with ``PendingRollbackError``.
+    """
+
+    async def _release() -> None:
+        try:
+            await asyncio.wait_for(db.rollback(), timeout=RELEASE_SECONDS)
+        except Exception:
+            logger.warning("CTEM %s: session not rolled back, its connection is discarded", name, exc_info=True)
+            try:
+                await db.invalidate()
+            except Exception:
+                logger.debug("CTEM %s: session connection not invalidated", name, exc_info=True)
+
+    task = asyncio.ensure_future(_release())
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Cancelled again while releasing: the release finishes on its own before the cancellation goes on.
+        await asyncio.wait([task])
+        raise
+
+
+def session_unusable(exc: BaseException) -> bool:
+    """#4687: whether *exc* left the pass's session unusable (``ctem_scope_gate_store.session_unusable``)."""
+    from app.services.ctem_scope_gate_store import session_unusable as unusable
+
+    return unusable(exc)
 
 
 async def _new_signal_recheck(deadline: float) -> None:
@@ -502,6 +558,28 @@ async def _scanner_sync(deadline: float) -> None:
         logger.info("CTEM SecurityScorecard sync started")
 
 
+#: #4642: the monotonic time the exposure findings retention last ran in this process (once an hour at most).
+_exposure_retention_at: float | None = None
+
+
+async def _exposure_findings_retention(_deadline: float) -> None:
+    """#4642: the exposure findings no path and no destination used, past their retention, deleted (hourly)."""
+    import time
+
+    from app.core.database import async_session
+    from app.services import exposure_findings
+
+    global _exposure_retention_at
+    if _exposure_retention_at is not None and time.monotonic() - _exposure_retention_at < 3600:
+        return
+    _exposure_retention_at = time.monotonic()
+    async with async_session() as db:
+        gone = await exposure_findings.expire_unused(db)
+        await db.commit()
+    if gone:
+        logger.info("Exposure findings expired: %s", gone)
+
+
 async def _okta_risk(deadline: float) -> None:
     """#3929: the hourly Okta System Log read of identities at risk, started detached, off until included."""
     from app.services import ctem_okta_risk_events
@@ -560,6 +638,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("dependabot deleted alerts", _dependabot_gone),
     ("ticketing sync", _ticketing_sync),
     ("scanner sync", _scanner_sync),
+    ("exposure findings retention", _exposure_findings_retention),
     ("okta risk events", _okta_risk),
     ("snyk issues", _snyk_issues),
     ("prisma cloud alerts", _prisma_alerts),

@@ -529,6 +529,100 @@ async def delete_ctem_webhook_source(
     return {"deleted": True}
 
 
+class SignalRouteIn(BaseModel):
+    """One route (#4686): *source_key* feeds *trigger_path* for one integration, or every one (``""``)."""
+
+    trigger_path: TriggerPath
+    source_key: str = Field(min_length=3, max_length=140)
+    integration_id: str = Field(default="", max_length=64)
+
+
+class SignalRoutesChange(BaseModel):
+    """Routes a person adds or removes in one call."""
+
+    routes: list[SignalRouteIn] = Field(min_length=1, max_length=200)
+
+
+def _routes_of(body: SignalRoutesChange) -> list[Any]:
+    from app.services.ctem_signal_routes import Route
+
+    return [Route(r.trigger_path, r.source_key, r.integration_id) for r in body.routes]
+
+
+@router.get("/routes")
+async def list_ctem_signal_routes(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """The explicit signal routes of the organization (#4686), who wrote each and when.
+
+    No recording point reads them yet: until the routes take over from the exclusion lists, this
+    is the routing being built, not the one in force.
+    """
+    _require_xtm_one()
+    from app.services import ctem_signal_route_store as store
+
+    return {"routes": await store.list_rows(db, await _organization_id(db))}
+
+
+@router.post("/routes")
+async def add_ctem_signal_routes(
+    body: SignalRoutesChange,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Add routes (#4686): each source must be able to feed its path; one refused route writes nothing (422)."""
+    _require_xtm_one()
+    from app.services import ctem_signal_route_store as store
+    from app.services.audit import log_audit
+
+    organization_id = await _organization_id(db)
+    try:
+        added = await store.add_routes(db, organization_id, _routes_of(body), created_by=str(user.id))
+    except store.RouteError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if added:
+        await log_audit(
+            db,
+            user=user,
+            action="create",
+            entity_type="ctem_signal_route",
+            summary=f"Added {len(added)} signal route(s)",
+            details={"routes": [[r.trigger_path, r.source_key, r.integration_id] for r in added]},
+        )
+    await db.commit()
+    return {"added": len(added), "routes": await store.list_rows(db, organization_id)}
+
+
+@router.post("/routes/remove")
+async def remove_ctem_signal_routes(
+    body: SignalRoutesChange,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Remove routes (#4686); a route that does not exist is not an error."""
+    _require_xtm_one()
+    from app.services import ctem_signal_route_store as store
+    from app.services.audit import log_audit
+
+    organization_id = await _organization_id(db)
+    try:
+        removed = await store.remove_routes(db, organization_id, _routes_of(body))
+    except store.RouteError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if removed:
+        await log_audit(
+            db,
+            user=user,
+            action="delete",
+            entity_type="ctem_signal_route",
+            summary=f"Removed {removed} signal route(s)",
+            details={"routes": [[r.trigger_path, r.source_key, r.integration_id] for r in body.routes]},
+        )
+    await db.commit()
+    return {"removed": removed, "routes": await store.list_rows(db, organization_id)}
+
+
 @router.get("")
 async def list_ctem_signals(
     state: SignalListFilter | None = Query(default=None),

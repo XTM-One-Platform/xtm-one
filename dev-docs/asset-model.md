@@ -267,6 +267,26 @@ keys. An object deleted in OpenCTI is forgotten and created again on the next ru
 select hold more than 5,000 installations, the run writes nothing and says so (only the selected
 assets' installations are counted, so narrowing the filters lowers the count).
 
+**No direct write (#4648).** The run never calls a knowledge mutation. XTM One registers itself on the OpenCTI
+as an `EXTERNAL_IMPORT` connector named `XTM One` (`registerConnector`, one connector id per XTM One instance,
+derived from the Instance ID), opens one work per run (`workAdd`) and sends STIX 2.1 bundles through
+`stixBundlePush(connectorId, bundle, work_id)`; OpenCTI's workers ingest them from the connector's queue. Every
+object carries the deterministic STIX id OpenCTI derives itself (System: name lower-cased and `identity_class`;
+Software: name lower-cased, cpe, swid, vendor, version; `uses`: type, source and target), so a re-sent object
+updates the one in place and a Software merges with the one a connector reports. A deletion is the object with
+OpenCTI's extension `opencti_operation: delete`, sent after the upserts. `outbound_ids` holds the STIX ids; an
+internal id an earlier run stored is replaced by its object's `standard_id` at the next read. An OpenCTI without
+the connector API answers "not supported".
+
+**Findings (#4648).** With the sync filter `push_findings: true` the same run sends the open
+vulnerability findings (`exposure_findings`, kind `vulnerability`, a CVE key) of the Systems it pushes: a
+Vulnerability (standard id from the CVE name) and a `has` from the System, both with `created_by_ref` the
+`XTM One` organization identity (the loop guard's author name, so OpenCTI never sends them back as a signal),
+the marking definitions of the filter `markings` (STIX ids) and, on the `has`, the external reference `xtm-one`
+with the CVE, the source and the finding's link. A finding is matched to a System by its asset key or one of its
+identity keys. A fixed or gone finding, or the push turned off, withdraws the `has` this sync created through a
+delete operation; the Vulnerability is shared and never deleted; a deleted System takes its `has` with it.
+
 ## 9. One thing across sources (#1178)
 
 `backend/app/services/organization_asset_identity.py` is the pure rule (no I/O, no model call) that turns the
@@ -354,8 +374,12 @@ Read API (any signed-in user, primary organization, every list paginated, `limit
   `software.total` counts the matches. Each record carries `url` (#4299, `services/organization_asset_links.py`): its
   page in the product it came from, the URL the source sent (`fields.url`, a repository's web URL) first, else the
   product's route from the module's registered `platform_url` (OpenCTI `/dashboard/id/{id}`, OpenAEV
-  `/admin/assets/{id}`) or the portal device page (Intune admin center, Defender portal `machines/v2/{id}`); `null`
-  when no reliable address is known, never a guessed one.
+  `/admin/assets/{id}`, OpenCRQ `/{tenantId}/assets/{id}` #4659) or the portal device page (Intune admin center,
+  Defender portal `machines/v2/{id}`); `null` when no reliable address is known, never a guessed one. An OpenCRQ
+  record (`opencrq`, legacy `opengrc`) needs its tenant: the one the OpenCRQ syncs name in `filters.tenant_id` when
+  they name exactly one, else the sole tenant the reader's OpenCRQ connection reaches (`opencrq_tenant`); several
+  tenants or none, no link. Its `fields.url` is the supporting asset's own address, never its OpenCRQ page. The
+  frontend pivot `modulePivotUrl("opencrq", base, id, "asset", tenant)` builds the same route.
 - `GET /api/v1/organization-context/assets/by-software?product=&vendor=&version=`: the assets running a software,
   with the version each runs.
 - `POST /api/v1/organization-context/assets/lookup` `{keys: [...]}` (at most 200): the cross-product pivot of

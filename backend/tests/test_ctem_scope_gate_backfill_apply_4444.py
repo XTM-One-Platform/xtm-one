@@ -117,6 +117,8 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return case.id in w.held
 
     async def _propose(_db: Any, case: Any, **kw: Any) -> bool:
+        # #4644: the close is offered on the open decision (propose_close), resolved not relevant.
+        assert kw["resolution"] == "not_relevant" and kw.get("recommend", True) is True
         w.proposed.append((case.id, kw["reason"]))
         return True
 
@@ -139,7 +141,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(store, "prepare_cve_reads", _none)
     monkeypatch.setattr(store, "read_scenarios", _scenarios)
     monkeypatch.setattr(retire, "_gate_holds", _holds)
-    monkeypatch.setattr(retire, "_propose_close", _propose)
+    monkeypatch.setattr(retire, "propose_close", _propose)
     monkeypatch.setattr(loop, "locked_case", _locked)
     monkeypatch.setattr(ctem_case_delete, "cancel_case_work", _cancel)
     monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)

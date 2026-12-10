@@ -40,7 +40,7 @@ done
 
 # Same values as scripts/generate-release-notes.sh.
 DOCKERHUB_URL="https://hub.docker.com/u/xtmone"
-DOCS_URL="https://docs.xtmone.io"
+DOCS_URL="https://filigran.io/docs/xtm-one/"
 RELEASE_RE='^[0-9]+\.[0-9]{6}\.[0-9]+(-lts\.[0-9]+)?$'
 
 fail=0
@@ -232,7 +232,7 @@ else upgrading_note=""; fi
   echo "---"; echo
   echo "### Upgrade"; echo
   echo "Images for \`$next\` are published on [Docker Hub]($DOCKERHUB_URL). Pull the new tag and restart - migrations run automatically on startup."; echo
-  echo "Deployment guide: [docs.xtmone.io]($DOCS_URL)"; echo
+  echo "Deployment guide: [filigran.io/docs/xtm-one]($DOCS_URL)"; echo
   echo "**Full changelog:** [$prev...$next](https://github.com/$repo/compare/$prev...$next)"; echo
   echo "- The Filigran team"
 } > "$body"

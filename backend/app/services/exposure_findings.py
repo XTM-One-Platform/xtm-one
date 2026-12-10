@@ -1,0 +1,582 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Exposure findings layer (#4642, distribution S1a of #4639): intake apart from the CTEM routing.
+
+Every reader writes what it read here first (:func:`record`), then applies the
+CTEM path routing exactly as before. Three switches, three meanings:
+
+- **intake** (:func:`intake_enabled`, ``exposure_intake``): per integration. Off,
+  the integration is never read and its deliveries keep nothing. No row: on, so
+  every connected integration keeps feeding on the day this ships.
+- **routing** (``signal_sources.excluded``, unchanged): a source off a path keeps
+  its findings here and creates no signal on that path.
+- **demand** (:func:`source_in_demand`): a polled source is read only when a path
+  uses it or a distribution destination asks for it (S2 registers destinations
+  through :func:`register_demand`).
+
+A partial or cut read writes nothing and closes nothing: the caller passes
+``complete=False`` and :func:`record` returns before any write. Only an asset a
+read covered whole has its no-longer-listed findings marked ``fixed``.
+
+The read API (:func:`list_findings`) and the distributors' preview share one
+filter (:class:`FindingFilter`, :func:`filter_clauses`). Findings no path and no
+destination used for ``exposure_findings_unused_retention_days`` are deleted by
+:func:`expire_unused`. Rules only, no model call; nothing is written to a source.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+import uuid
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, delete, func, or_, select, true, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
+
+_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+#: Identity keys a scope gate resolves without a name match (``<host>:repository:<id>``, MACs, cloud ids).
+_STABLE_KEY = re.compile(r"^([a-z0-9.-]+:[a-z_]+:.+|([0-9a-f]{2}:){5}[0-9a-f]{2}|arn:.+|/subscriptions/.+)$", re.I)
+#: The kind of a finding by the CTEM path a reader routes it to.
+PATH_KINDS: dict[str, str] = {
+    "new_vulnerability": "vulnerability",
+    "code_flaw": "code_flaw",
+    "credential_leak": "secret",
+    "new_exposure": "exposure",
+    "surface_drift": "exposure",
+    "control_decay": "misconfiguration",
+    "mitigation_regression": "misconfiguration",
+}
+_MAX = {"key": 300, "title": 300, "version": 200, "link": 1000}
+#: A cap on one read's writes: a finding past it is skipped and counted, never a partial close.
+MAX_FINDINGS_PER_READ = 50_000
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _text(value: Any, limit: int) -> str:
+    return str(value or "").strip()[:limit]
+
+
+def _float(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out else None  # NaN is no score
+
+
+def _bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in ("true", "yes", "1", "y"):
+        return True
+    if text in ("false", "no", "0", "n"):
+        return False
+    return None
+
+
+def fingerprint(secret_ref: str) -> str:
+    """The sha256 of what a source names a secret by; the value itself is never stored (pure)."""
+    return hashlib.sha256(secret_ref.encode("utf-8")).hexdigest()
+
+
+def finding_key(evidence: Mapping[str, Any], *, ref: str = "") -> str:
+    """CVE, else the scanner's check id, else the code rule and location, else the signal's subject (pure)."""
+    for candidate in (evidence.get("cve_id"), ref):
+        cve = str(candidate or "").strip().upper()
+        if _CVE.match(cve):
+            return cve
+    check = _text(evidence.get("check_id") or evidence.get("plugin_id") or evidence.get("rule_id"), 200)
+    if check:
+        return f"check:{check}"
+    rule = _text(evidence.get("rule") or evidence.get("affected_package") or evidence.get("policy"), 150)
+    where = _text(evidence.get("manifest_path") or evidence.get("location") or evidence.get("path"), 140)
+    if rule:
+        return f"code:{rule}@{where}" if where else f"code:{rule}"
+    return _text(ref, _MAX["key"]) or ""
+
+
+def asset_quality(identity_keys: Iterable[str]) -> str:
+    """``stable`` when one key is an identity key a scope gate resolves without a name match; else ``weak``."""
+    return "stable" if any(_STABLE_KEY.match(str(k)) for k in identity_keys) else "weak"
+
+
+@dataclass(frozen=True)
+class FindingRow:
+    """One finding as a reader saw it, ready to upsert (pure, built by :func:`from_signal_fields`)."""
+
+    asset_key: str
+    finding_key: str
+    kind: str
+    external_id: str = ""
+    severity: str = ""
+    cvss: float | None = None
+    epss: float | None = None
+    kev: bool | None = None
+    fix_available: bool | None = None
+    installed_version: str = ""
+    fixed_version: str = ""
+    title: str = ""
+    source_link: str = ""
+    secret_fingerprint: str = ""
+    identity_keys: tuple[str, ...] = ()
+    trigger_path: str = ""
+
+    def values(self) -> dict[str, Any]:
+        return {
+            "asset_key": self.asset_key,
+            "finding_key": self.finding_key,
+            "kind": self.kind,
+            "external_id": self.external_id or None,
+            "severity": self.severity or None,
+            "cvss": self.cvss,
+            "epss": self.epss,
+            "kev": self.kev,
+            "fix_available": self.fix_available,
+            "installed_version": self.installed_version or None,
+            "fixed_version": self.fixed_version or None,
+            "title": self.title or None,
+            "source_link": self.source_link or None,
+            "secret_fingerprint": self.secret_fingerprint or None,
+            "identity_keys": list(self.identity_keys),
+            "asset_quality": asset_quality(self.identity_keys),
+            "trigger_path": self.trigger_path or None,
+        }
+
+
+def from_signal_fields(fields: Mapping[str, Any], *, asset_key: str, trigger_path: str) -> FindingRow | None:
+    """The finding a reader's signal fields describe (pure); ``None`` without an asset or a finding key.
+
+    *fields* is what a ``FindingSpec.fields`` or a listener's ``match`` returns (``external_id``, ``ref``,
+    ``label``, ``evidence``); nothing is read that the signal does not already carry.
+    """
+    if trigger_path not in PATH_KINDS:
+        return None  # a threat, a rating, a stale asset: not an exposure finding of an asset
+    evidence: Mapping[str, Any] = fields.get("evidence") or {}
+    key = finding_key(evidence, ref=str(fields.get("ref") or ""))
+    asset = _text(asset_key, _MAX["key"])
+    if not key or not asset:
+        return None
+    kind = PATH_KINDS[trigger_path]
+    secret = ""
+    if kind == "secret":
+        # Only a fingerprint of what the source names the secret by; a value in the evidence is never read.
+        secret = fingerprint(str(fields.get("external_id") or key))
+    fixed = _text(evidence.get("fixed_version") or evidence.get("recommended_update"), _MAX["version"])
+    fix_flag = _bool(evidence.get("fix_available"))
+    identity = tuple(dict.fromkeys(_text(a, 300) for a in (evidence.get("assets") or []) if _text(a, 300)))
+    return FindingRow(
+        asset_key=asset,
+        finding_key=key[: _MAX["key"]],
+        kind=kind,
+        external_id=_text(fields.get("external_id"), _MAX["key"]),
+        severity=_text(evidence.get("severity"), 20).lower(),
+        cvss=_float(evidence.get("cvss") or evidence.get("cvss_score")),
+        epss=_float(evidence.get("epss") or evidence.get("epss_score")),
+        kev=_bool(evidence.get("kev") if "kev" in evidence else evidence.get("cisa_kev")),
+        fix_available=fix_flag if fix_flag is not None else (True if fixed else None),
+        installed_version=_text(evidence.get("installed_version"), _MAX["version"]),
+        fixed_version=fixed,
+        title=_text(fields.get("label") or evidence.get("summary") or evidence.get("check_name"), _MAX["title"]),
+        source_link=_text(evidence.get("finding_url") or evidence.get("link") or evidence.get("url"), _MAX["link"]),
+        secret_fingerprint=secret,
+        identity_keys=identity,
+        trigger_path=trigger_path,
+    )
+
+
+def rows_of_read(
+    findings: Mapping[str, list[dict[str, Any]]],
+    fields_of: Callable[[Mapping[str, Any]], dict[str, Any] | None],
+    *,
+    trigger_path: str,
+) -> tuple[dict[str, list[FindingRow]], dict[str, str]]:
+    """The finding rows of a sync read (per asset key, each read whole) and each external id's finding key (pure)."""
+    out: dict[str, list[FindingRow]] = {}
+    keys: dict[str, str] = {}
+    for asset, items in findings.items():
+        rows = out.setdefault(str(asset), [])
+        for finding in items:
+            fields = fields_of(finding)
+            if fields is None:
+                continue
+            row = from_signal_fields(fields, asset_key=str(asset), trigger_path=trigger_path)
+            if row is not None:
+                rows.append(row)
+                keys[str(fields["external_id"])] = row.finding_key
+    return out, keys
+
+
+# ── intake switch ─────────────────────────────────────────────────────────
+
+
+#: Seconds a read intake map is trusted (as the exclusion maps, ``ctem_signal_sources.EXCLUSIONS_TTL_SECONDS``):
+#: a catch-up storm of deliveries reads it once; a switch changed here is seen at once (:func:`set_intake`).
+INTAKE_TTL_SECONDS = 30.0
+_intake_cache: tuple[float, dict[str, bool]] | None = None
+
+
+def forget_intake() -> None:
+    global _intake_cache
+    _intake_cache = None
+
+
+async def intake_states(db: AsyncSession) -> dict[str, bool]:
+    """Integration id to its intake switch; an integration with no row is on (absent from the map)."""
+    import time
+
+    from app.models.exposure_finding import ExposureIntake
+
+    global _intake_cache
+    cached = _intake_cache
+    if cached is not None and time.monotonic() - cached[0] <= INTAKE_TTL_SECONDS:
+        return cached[1]
+    try:
+        rows = (await db.execute(select(ExposureIntake.integration_id, ExposureIntake.enabled))).all()
+    except Exception:  # a switch that cannot be read never stops a reader
+        logger.debug("exposure intake switches not read", exc_info=True)
+        return {}
+    states = {str(iid).lower(): bool(on) for iid, on in rows}
+    _intake_cache = (time.monotonic(), states)
+    return states
+
+
+async def intake_enabled(db: AsyncSession, integration_id: Any) -> bool:
+    """Whether *integration_id* feeds the findings layer; on without a row or without an integration."""
+    if not integration_id:
+        return True
+    return (await intake_states(db)).get(str(integration_id).lower(), True)
+
+
+async def set_intake(
+    db: AsyncSession, integration_id: uuid.UUID, *, provider: str, enabled: bool, actor: str | None = None
+) -> dict[str, Any]:
+    """Switch one integration's intake; the caller commits. Off: its stored findings are kept until retention."""
+    from app.models.exposure_finding import ExposureIntake
+
+    row = (
+        await db.execute(select(ExposureIntake).where(ExposureIntake.integration_id == integration_id))
+    ).scalar_one_or_none()
+    if row is None:
+        row = ExposureIntake(integration_id=integration_id, provider=provider[:40], enabled=enabled, state={})
+        db.add(row)
+    else:
+        row.enabled = enabled
+    row.changed_by = (actor or "")[:64] or None
+    await db.flush()
+    forget_intake()
+    return {"integration_id": str(integration_id), "provider": row.provider, "enabled": row.enabled}
+
+
+async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
+    """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    since = _now() - timedelta(days=days)
+    rows = (
+        await db.execute(
+            select(F.integration_id, func.count(), func.max(F.last_seen_at))
+            .where(F.organization_id == organization_id, F.state == "open", F.last_seen_at >= since)
+            .group_by(F.integration_id)
+        )
+    ).all()
+    return {
+        str(iid).lower(): {"findings_30d": int(n or 0), "last_seen_at": at.isoformat() if at else None}
+        for iid, n, at in rows
+        if iid
+    }
+
+
+# ── demand ────────────────────────────────────────────────────────────────
+
+#: Source keys (``provider:kind``) a distribution destination asks to be read (S2 fills it at start).
+_destination_demand: set[str] = set()
+
+
+def register_demand(source_keys: Iterable[str]) -> None:
+    """A destination's sources (S2): they are read even when no CTEM path uses them."""
+    _destination_demand.update(str(k) for k in source_keys if k)
+
+
+def clear_demand() -> None:
+    _destination_demand.clear()
+
+
+def source_in_demand(source_key: str, *, routed: bool) -> bool:
+    """A polled source is read when a CTEM path routes it or a destination asks for it (pure but for the registry)."""
+    return routed or source_key in _destination_demand
+
+
+# ── write ─────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class RecordResult:
+    written: int = 0
+    fixed: int = 0
+    skipped: int = 0
+    keys: dict[str, str] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, int]:
+        return {"written": self.written, "fixed": self.fixed, "skipped": self.skipped}
+
+
+async def record(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    source_kind: str,
+    integration_id: str | None,
+    rows: Mapping[str, list[FindingRow]],
+    complete: bool = True,
+    close_gone: bool = True,
+    now: datetime | None = None,
+) -> RecordResult:
+    """Upsert the findings of one read (per asset, each read whole) and mark the gone ones fixed; never raises.
+
+    *complete* false (a cut or partial read): nothing is written and nothing closed. *close_gone* false (a
+    webhook delivery carries one finding, never a whole asset): nothing is closed. The caller commits.
+    """
+    result = RecordResult()
+    if not complete or not rows:
+        return result
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from app.models.exposure_finding import ExposureFinding
+
+    at = now or _now()
+    iid = str(integration_id or "").lower()[:64]
+    try:
+        async with db.begin_nested():
+            for asset, items in rows.items():
+                seen: set[str] = set()
+                for row in items:
+                    if result.written >= MAX_FINDINGS_PER_READ:
+                        result.skipped += 1
+                        continue
+                    values = {
+                        **row.values(),
+                        "organization_id": organization_id,
+                        "source_provider": provider[:40],
+                        "source_kind": source_kind[:20],
+                        "integration_id": iid,
+                        "state": "open",
+                        "first_seen_at": at,
+                        "last_seen_at": at,
+                        "fixed_at": None,
+                        "created_at": at,
+                        "updated_at": at,
+                    }
+                    stmt = pg_insert(ExposureFinding).values(id=uuid.uuid4(), **values)
+                    keep = {"first_seen_at", "created_at", "organization_id", "source_provider", "integration_id"}
+                    stmt = stmt.on_conflict_do_update(
+                        constraint="uq_exposure_findings_source_asset_finding",
+                        set_={k: stmt.excluded[k] for k in values if k not in keep | {"asset_key", "finding_key"}},
+                    )
+                    await db.execute(stmt)
+                    seen.add(row.finding_key)
+                    result.written += 1
+                if close_gone and result.skipped == 0:
+                    gone = await db.execute(
+                        update(ExposureFinding)
+                        .where(
+                            ExposureFinding.organization_id == organization_id,
+                            ExposureFinding.source_provider == provider[:40],
+                            ExposureFinding.integration_id == iid,
+                            ExposureFinding.asset_key == asset,
+                            ExposureFinding.state == "open",
+                            ExposureFinding.finding_key.not_in(seen) if seen else true(),
+                        )
+                        .values(state="fixed", fixed_at=at, updated_at=at)
+                    )
+                    result.fixed += int(getattr(gone, "rowcount", 0) or 0)
+            for items in rows.values():
+                for row in items:
+                    if row.external_id:
+                        result.keys[row.external_id] = row.finding_key
+    except Exception:
+        logger.warning("exposure findings of a %s read not written", provider, exc_info=True)
+        return RecordResult()
+    return result
+
+
+async def mark_used(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    finding_keys: Iterable[str],
+    now: datetime | None = None,
+) -> int:
+    """Stamp the findings a CTEM path routed (or a destination took) as used now; never raises."""
+    from app.models.exposure_finding import ExposureFinding
+
+    keys = [k for k in dict.fromkeys(finding_keys) if k]
+    if not keys:
+        return 0
+    try:
+        done = await db.execute(
+            update(ExposureFinding)
+            .where(
+                ExposureFinding.organization_id == organization_id,
+                ExposureFinding.source_provider == provider[:40],
+                ExposureFinding.finding_key.in_(keys),
+            )
+            .values(last_used_at=now or _now())
+        )
+        return int(getattr(done, "rowcount", 0) or 0)
+    except Exception:
+        logger.debug("exposure findings not stamped used", exc_info=True)
+        return 0
+
+
+async def expire_unused(db: AsyncSession, *, days: int | None = None, now: datetime | None = None) -> int:
+    """Delete the findings no path and no destination used for *days* (the setting by default); 0 keeps them."""
+    from app.core.config import settings
+    from app.models.exposure_finding import ExposureFinding
+
+    window = settings.exposure_findings_unused_retention_days if days is None else days
+    if window <= 0:
+        return 0
+    cut = (now or _now()) - timedelta(days=window)
+    done = await db.execute(
+        delete(ExposureFinding).where(
+            ExposureFinding.last_seen_at < cut,
+            or_(ExposureFinding.last_used_at.is_(None), ExposureFinding.last_used_at < cut),
+        )
+    )
+    return int(getattr(done, "rowcount", 0) or 0)
+
+
+# ── read ──────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class FindingFilter:
+    """One filter for the read API and the distributors' preview (S2 to S4 read through it)."""
+
+    providers: tuple[str, ...] = ()
+    integration_ids: tuple[str, ...] = ()
+    kinds: tuple[str, ...] = ()
+    states: tuple[str, ...] = ("open",)
+    severities: tuple[str, ...] = ()
+    kev: bool | None = None
+    min_cvss: float | None = None
+    min_epss: float | None = None
+    stable_assets_only: bool = False
+    seen_since: datetime | None = None
+    query: str = ""
+
+
+def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
+    """The WHERE clauses of *flt*: the one filter code the list and the preview share."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    clauses: list[Any] = [F.organization_id == organization_id]
+    if flt.providers:
+        clauses.append(F.source_provider.in_(flt.providers))
+    if flt.integration_ids:
+        clauses.append(F.integration_id.in_([i.lower() for i in flt.integration_ids]))
+    if flt.kinds:
+        clauses.append(F.kind.in_(flt.kinds))
+    if flt.states:
+        clauses.append(F.state.in_(flt.states))
+    if flt.severities:
+        clauses.append(F.severity.in_([s.lower() for s in flt.severities]))
+    if flt.kev is not None:
+        clauses.append(F.kev.is_(flt.kev))
+    if flt.min_cvss is not None:
+        clauses.append(F.cvss >= flt.min_cvss)
+    if flt.min_epss is not None:
+        clauses.append(F.epss >= flt.min_epss)
+    if flt.stable_assets_only:
+        clauses.append(F.asset_quality == "stable")
+    if flt.seen_since is not None:
+        clauses.append(F.last_seen_at >= flt.seen_since)
+    if flt.query:
+        like = f"%{flt.query.lower()[:100]}%"
+        clauses.append(
+            or_(
+                func.lower(F.finding_key).like(like),
+                func.lower(F.asset_key).like(like),
+                func.lower(func.coalesce(F.title, "")).like(like),
+            )
+        )
+    return clauses
+
+
+def to_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "source_provider": row.source_provider,
+        "source_kind": row.source_kind,
+        "integration_id": row.integration_id or None,
+        "asset_key": row.asset_key,
+        "finding_key": row.finding_key,
+        "kind": row.kind,
+        "severity": row.severity,
+        "cvss": row.cvss,
+        "epss": row.epss,
+        "kev": row.kev,
+        "fix_available": row.fix_available,
+        "installed_version": row.installed_version,
+        "fixed_version": row.fixed_version,
+        "state": row.state,
+        "title": row.title,
+        "source_link": row.source_link,
+        "external_id": row.external_id,
+        "secret_fingerprint": row.secret_fingerprint,
+        "identity_keys": list(row.identity_keys or []),
+        "asset_quality": row.asset_quality,
+        "trigger_path": row.trigger_path,
+        "first_seen_at": row.first_seen_at.isoformat() if row.first_seen_at else None,
+        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
+        "fixed_at": row.fixed_at.isoformat() if row.fixed_at else None,
+        "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
+    }
+
+
+async def list_findings(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    flt: FindingFilter,
+    *,
+    limit: int = 100,
+    cursor: tuple[datetime, uuid.UUID] | None = None,
+    with_total: bool = True,
+) -> dict[str, Any]:
+    """One page, newest sighting first, keyset-paged on ``(last_seen_at, id)``; the next cursor when more remain."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    clauses = filter_clauses(organization_id, flt)
+    page = select(F).where(*clauses)
+    if cursor is not None:
+        at, last = cursor
+        page = page.where(or_(F.last_seen_at < at, and_(F.last_seen_at == at, F.id < last)))
+    rows = list((await db.execute(page.order_by(F.last_seen_at.desc(), F.id.desc()).limit(limit + 1))).scalars().all())
+    more = len(rows) > limit
+    rows = rows[:limit]
+    answer: dict[str, Any] = {"findings": [to_dict(r) for r in rows]}
+    answer["next_cursor"] = f"{rows[-1].last_seen_at.isoformat()}|{rows[-1].id}" if more and rows else None
+    if with_total:
+        answer["total"] = int((await db.execute(select(func.count()).select_from(F).where(*clauses))).scalar() or 0)
+    return answer
+
+
+def parse_cursor(raw: str | None) -> tuple[datetime, uuid.UUID] | None:
+    """The cursor :func:`list_findings` answers, read back; ``ValueError`` on a malformed one."""
+    if not raw:
+        return None
+    at, _, last = raw.partition("|")
+    return datetime.fromisoformat(at), uuid.UUID(last)

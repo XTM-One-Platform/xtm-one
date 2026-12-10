@@ -50,7 +50,7 @@ from app.services.platform_builds import (
     ROLLOUT_ROLLED_BACK,
     ROLLOUT_SUPERSEDED,
     ROLLOUT_UNRECORDED,
-    is_build,
+    answering_build,
     read_rollout,
     release_windows,
     running_build,
@@ -200,6 +200,7 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
     version, git_sha = running_build()
     windows = await release_windows(db)
     deployment = await read_rollout(db, windows, (version, git_sha), user_id=scope.user.id, now=now)
+    answering = answering_build(windows, version, git_sha)
 
     result: dict[str, Any] = {
         **scope.header(),
@@ -231,9 +232,9 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
         "deployed_build": {
             "version": version,
             "git_sha": git_sha or None,
-            "first_seen_at": next(
-                (w.first_seen_at.isoformat() for w in reversed(windows) if is_build(w, version, git_sha)), None
-            ),
+            # From the answering build's own rows, newest or not, released or not (#4664).
+            "release": answering["release"],
+            "first_seen_at": answering["first_seen_at"],
             "rollout": deployment.payload(),
         },
         "feature_flags_on": resolve_enabled_feature_flags(),

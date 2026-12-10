@@ -205,10 +205,13 @@ async def record_findings(
     organization_id: uuid.UUID | None = None,
     spec: FindingSpec = GITLAB,
     software: Mapping[str, list[dict[str, Any]]] | None = None,
+    integration_id: str | None = None,
 ) -> dict[str, int]:
     """Record the findings of a sync (per project or device id, each read whole) and close the gone ones.
 
-    Never raises. A source the administrator took off its path records and closes nothing.
+    Never raises. #4642: every finding is first written to the exposure findings layer
+    (``services/exposure_findings``) for *integration_id*, whatever the routing; then a source
+    the administrator took off its path records and closes no signal, as before.
     *software* (#4207, GitLab): the dependency list each project was read with; a gone
     finding whose package that list still holds at the recorded version is not closed,
     its case records a ``source_contradiction``. The caller commits; the case events are
@@ -228,6 +231,18 @@ async def record_findings(
             if primary is None:
                 return counts
             organization_id = primary.id
+        from app.services import exposure_findings
+
+        # #4642: the findings layer first, routing or not; the caller passes only a read that completed.
+        layer_rows, layer_keys = exposure_findings.rows_of_read(findings, spec.fields, trigger_path=spec.trigger_path)
+        await exposure_findings.record(
+            db,
+            organization_id=organization_id,
+            provider=spec.provider,
+            source_kind=spec.source_kind or "sync",
+            integration_id=integration_id,
+            rows=layer_rows,
+        )
         if spec.source_kind:
             from app.services.ctem_signal_sources import excluded_sources, is_excluded, source_key
 
@@ -267,6 +282,13 @@ async def record_findings(
                 pending.verticals |= found.verticals
                 pending.frames.extend(found.frames)
                 counts["recorded"] += int(created)
+        # #4642: the findings this path routed are in use: the retention keeps them.
+        await exposure_findings.mark_used(
+            db,
+            organization_id=organization_id,
+            provider=spec.provider,
+            finding_keys=(layer_keys[i] for i in current if i in layer_keys),
+        )
         projects = set(findings)
         stored = await _stored_ids(db, organization_id, projects, spec.provider)
         for key in sorted(gone_ids(stored, current, projects)):

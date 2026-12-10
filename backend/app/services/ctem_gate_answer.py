@@ -1,0 +1,420 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""CTEM Cases: what a person's answer to a gate decision writes on its case (#4655).
+
+A gate that waits writes a ``waited`` gate event and parks the case in
+``waiting_decision`` (``ctem_case_status.after_gate``). Before #4655 nothing but
+the "Gate answered" run wrote the matching ``answered`` event, and nothing moved
+the case: while that run worked (a validation check takes minutes) or when it
+never wrote the event, the case read "waiting on a person" for a gate nobody owed
+(``ctem_case_audit.open_wait``, served as ``waiting_on``) with ``pending_decisions``
+empty.
+
+The answer bookkeeping now does both, in the transaction that closes the item:
+
+- :func:`apply_answer` writes the ``answered`` gate event when the newest event of
+  that gate is an unpaired ``waited`` (``ctem_case_loop.record_gate``), so
+  ``waiting_on`` stops naming it;
+- an answer that starts work (any option but a decline, a close or a park, see
+  :func:`starts_work`) moves a case in ``waiting_decision`` to the gate's next
+  status (``GATE_NEXT``, ``validating`` for ``ctem.validation.non_readonly``) or
+  ``analyzing``, unless another decision or an evidence request of the case is
+  still open. An answer that starts nothing (decline, close, free text) moves
+  nothing: the run decides, as #1675 wants.
+
+:func:`repair` pairs the historical ``waited`` events whose decision was answered
+before this fix; :func:`run_upgrade_repair` runs it once per
+:data:`UPGRADE_REPAIR_VERSION` at boot, one replica at a time.
+
+A closed case waits on nobody (#4677): :func:`pair_waits_on_close` answers every
+unpaired ``waited`` gate of a case at its close, as the platform, option
+:data:`CLOSED_WITH_CASE`, so the history tells the story the read model serves;
+:func:`repair` does the same for the closed cases already in the database.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.utils import format_exception_message
+
+logger = logging.getLogger(__name__)
+
+#: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
+UPGRADE_REPAIR_VERSION = "4677"
+#: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
+UPGRADE_MARKER_KEY = f"ctem:gate-answer-repair:{UPGRADE_REPAIR_VERSION}"
+_UPGRADE_LOCK_KEY = "ctem-gate-answer-repair"
+#: Cases one repair read covers.
+CASE_READ_BATCH = 500
+#: The legacy launch key of a validation (``ctem_gate_order._EXTRA_GATE_PREFIXES``) names this gate.
+_LAUNCH_GATE = "ctem:f1:launch"
+_VALIDATION_GATE = "ctem.validation.non_readonly"
+#: Option keys that start nothing: the case keeps its status and the run decides (#1675).
+_STARTS_NOTHING: frozenset[str] = frozenset(
+    {"decline", "do_not_run", "reject", "park", "later", "not_now", "no", "keep_waiting", "wait", "cancel"}
+)
+#: The decision statuses that end a gate's wait.
+_ANSWERED = "answered"
+#: The option of the answer a close writes on a gate still waiting (#4677): nobody answered, the case closed.
+CLOSED_WITH_CASE = "closed_with_case"
+#: Who answers a gate a close ended (#4677).
+_CLOSED_BY = "the platform"
+
+
+def gate_key(correlation_key: object) -> tuple[str, str] | None:
+    """``(catalog gate key, case id)`` of a CTEM gate decision key, else ``None``. Pure."""
+    from app.services.ctem_gate_order import gate_of
+
+    found = gate_of(correlation_key)
+    if found is None:
+        return None
+    gate, case_id = found
+    return (_VALIDATION_GATE if gate == _LAUNCH_GATE else gate), case_id
+
+
+def starts_work(option: object) -> bool:
+    """Whether an answer with *option* starts the gate's next step. Pure.
+
+    A free-text answer (no option), a decline, a park or the close option starts
+    nothing: the "Gate answered" run reads it and decides (#1675).
+    """
+    from app.services import ctem_cases as rules
+    from app.services.ctem_decision_groups import DECLINE_KEYS
+
+    key = str(option or "").strip().casefold()
+    if not key:
+        return False
+    if key in _STARTS_NOTHING or key in {k.casefold() for k in DECLINE_KEYS}:
+        return False
+    return not rules.closes_case(key)
+
+
+def unpaired_waited(events: Iterable[Any], gate: str) -> Any | None:
+    """The newest ``gate`` event of *gate* when it is ``waited`` (no later event of that gate), else ``None``. Pure.
+
+    *events* carry ``kind``, ``from_value``, ``to_value`` and ``at``, any order.
+    """
+    of_gate = [e for e in events if getattr(e, "kind", None) == "gate" and getattr(e, "from_value", None) == gate]
+    if not of_gate:
+        return None
+    newest = max(of_gate, key=lambda e: _utc(getattr(e, "at", None)))
+    return newest if getattr(newest, "to_value", None) == "waited" else None
+
+
+def _utc(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.min.replace(tzinfo=UTC)
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def unpaired_gates(events: Iterable[Any]) -> list[Any]:
+    """The ``waited`` event of every gate whose newest event is that wait, oldest first. Pure."""
+    rows = list(events)
+    gates = {getattr(e, "from_value", None) for e in rows if getattr(e, "kind", None) == "gate"}
+    found = [w for g in gates if g and (w := unpaired_waited(rows, g)) is not None]
+    return sorted(found, key=lambda e: _utc(getattr(e, "at", None)))
+
+
+def _closing_answer(case: Any, waited: Any, at: datetime) -> Any:
+    """The ``answered`` gate event a close writes on *waited* (#4677), option :data:`CLOSED_WITH_CASE`.
+
+    Written as an event, never through ``ctem_case_loop.record_gate``: the gate key of an old
+    wait may have left the catalog, and an answer moves no status anyway.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services import ctem_cases as rules
+
+    return CtemCaseEvent(
+        case_id=case.id,
+        actor=rules.SYSTEM_ACTOR,
+        kind="gate",
+        from_value=waited.from_value,
+        to_value=_ANSWERED,
+        reason=_CLOSED_BY,
+        evidence=CLOSED_WITH_CASE,
+        at=max(at, _utc(getattr(waited, "at", None))),
+    )
+
+
+async def pair_waits_on_close(db: AsyncSession, case: Any, *, now: datetime) -> int:
+    """Answer every gate of *case* still waiting, as its close does (#4677); answers how many.
+
+    A closed case waits on nobody: each unpaired ``waited`` gate event gets an
+    ``answered`` event at *now*, by the platform, option :data:`CLOSED_WITH_CASE`,
+    so ``ctem_case_audit.open_wait`` and the History tell the same story. The
+    caller commits; a demo case is left as it is.
+    """
+    from app.models.ctem_case import CtemCaseEvent
+
+    if getattr(case, "demo", False):
+        return 0
+    result = await db.execute(
+        select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind == "gate")
+    )
+    waits = unpaired_gates(list(result.scalars()))
+    for waited in waits:
+        db.add(_closing_answer(case, waited, now))
+    return len(waits)
+
+
+async def apply_answer(
+    db: AsyncSession,
+    item: Any,
+    *,
+    option: str | None,
+    by: str | None,
+    now: datetime | None = None,
+) -> bool:
+    """Write what an answer to *item* means on its case; ``True`` when anything was written.
+
+    *item* is the gate decision being answered (its ``correlation_key`` names the
+    gate and the case); *option* the option key chosen, *by* who answered (a user
+    id when known). The caller commits; nothing is published here (the item's own
+    transition carries the answer to the "Gate answered" run).
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+    from app.services import ctem_case_loop as case_loop
+    from app.services import ctem_case_status as case_status
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import open_evidence_requests, open_gate_item_keys
+
+    found = gate_key(getattr(item, "correlation_key", None))
+    if found is None:
+        return False
+    gate, case_ref = found
+    try:
+        case_id = uuid.UUID(case_ref)
+    except (ValueError, TypeError):
+        return False
+    case = (await db.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())).scalar_one_or_none()
+    if case is None or case.state not in OPEN_STATES or getattr(case, "demo", False):
+        return False
+    now = now or datetime.now(UTC)
+    events = (
+        (
+            await db.execute(
+                select(CtemCaseEvent).where(
+                    CtemCaseEvent.case_id == case.id, CtemCaseEvent.kind.in_(("gate", "evidence_request"))
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    wrote = False
+    if unpaired_waited(events, gate) is not None:
+        # The answer pairs the wait (#4655): waiting_on stops naming a gate nobody owes.
+        try:
+            case_loop.record_gate(
+                db,
+                case,
+                key=gate,
+                outcome="answered",
+                by=by or "",
+                option=option or "",
+                actor=by or rules.SYSTEM_ACTOR,
+                now=now,
+            )
+            wrote = True
+        except rules.CaseRuleError:
+            logger.warning("CTEM gate answer: gate %s of case %s not recorded", gate, case.id)
+    if case.state != "waiting_decision" or not starts_work(option):
+        return wrote
+    own_key = getattr(item, "correlation_key", None)
+    others = {k for k in await open_gate_item_keys(db, str(case.id)) if k != own_key}
+    if others:
+        # Another decision of the case still waits on a person: the case keeps waiting on it.
+        return wrote
+    ordered = sorted(events, key=lambda e: _utc(getattr(e, "at", None)))
+    if open_evidence_requests(ordered):
+        return wrote
+    target = case_status.GATE_NEXT.get(gate) or "analyzing"
+    moved = case_status.move(
+        case,
+        target,
+        now,
+        actor=by or rules.SYSTEM_ACTOR,
+        reason=f"gate {gate} answered {option}: the work it starts runs",
+    )
+    if moved is not None:
+        db.add(moved)
+        wrote = True
+    return wrote
+
+
+async def repair(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
+    """Pair the ``waited`` gate events whose decision was answered (#4655), and every wait of a closed case (#4677).
+
+    For each case, each gate whose newest event is ``waited``: when no item of
+    that gate's keys is still open and the newest decision of those keys was
+    answered, an ``answered`` gate event is written at the answer's time, with who
+    answered and the option. A closed case waits on nobody (#4677): a wait the
+    above leaves unpaired gets the answer its close would write today
+    (:func:`pair_waits_on_close`), at the close (``state_since``). The case status
+    is left as it is (``answered`` moves nothing, ``ctem_case_status.after_gate``).
+    The caller commits. Idempotent.
+    """
+    from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
+    from app.services import ctem_cases as rules
+
+    now = now or datetime.now(UTC)
+    paired = 0
+    closed_paired = 0
+    cases_seen = 0
+    case_ids = [
+        row
+        for row in (
+            await db.execute(
+                select(CtemCaseEvent.case_id)
+                .where(CtemCaseEvent.kind == "gate", CtemCaseEvent.to_value == "waited")
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    ]
+    for start in range(0, len(case_ids), CASE_READ_BATCH):
+        chunk = case_ids[start : start + CASE_READ_BATCH]
+        cases = {c.id: c for c in (await db.execute(select(CtemCase).where(CtemCase.id.in_(chunk)))).scalars()}
+        rows = (
+            (
+                await db.execute(
+                    select(CtemCaseEvent).where(CtemCaseEvent.case_id.in_(chunk), CtemCaseEvent.kind == "gate")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        by_case: dict[uuid.UUID, list[Any]] = {}
+        for row in rows:
+            by_case.setdefault(row.case_id, []).append(row)
+        for cid, events in by_case.items():
+            case = cases.get(cid)
+            if case is None or getattr(case, "demo", False):
+                continue
+            cases_seen += 1
+            closed = case.state in CLOSED_STATES
+            for waited in unpaired_gates(events):
+                if await _pair_with_answer(db, case, waited, now=now):
+                    paired += 1
+                elif closed:
+                    # A closed case waits on nobody (#4677): the answer its close writes today, at the close.
+                    db.add(_closing_answer(case, waited, rules.as_utc(case.state_since) or now))
+                    closed_paired += 1
+    return {"cases_read": cases_seen, "waits_paired": paired, "closed_waits_paired": closed_paired}
+
+
+async def _pair_with_answer(db: AsyncSession, case: Any, waited: Any, *, now: datetime) -> bool:
+    """Write the ``answered`` event of *waited* from its answered decision (#4655); ``True`` when written."""
+    from app.models.decision import Decision
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services import ctem_case_loop as case_loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_gate_order import waited_item_keys
+
+    gate = waited.from_value
+    keys = waited_item_keys(gate, str(case.id))
+    if not keys:
+        return False
+    items = (await db.execute(select(WorkItem.id, WorkItem.status).where(WorkItem.correlation_key.in_(keys)))).all()
+    if not items or any(status not in WORK_ITEM_TERMINAL_STATUSES for _, status in items):
+        return False
+    decision = (
+        (
+            await db.execute(
+                select(Decision)
+                .where(Decision.source_type == "work_item", Decision.source_id.in_([i for i, _ in items]))
+                .order_by(Decision.created_at.desc())
+                .limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if decision is None or decision.status != _ANSWERED:
+        return False
+    answered_at = rules.as_utc(decision.answered_at) or now
+    if answered_at < _utc(waited.at):
+        return False
+    by = str(decision.answered_by) if decision.answered_by else ""
+    try:
+        case_loop.record_gate(
+            db,
+            case,
+            key=gate,
+            outcome="answered",
+            by=by,
+            option=str((decision.answer or {}).get("option") or ""),
+            actor=by or rules.SYSTEM_ACTOR,
+            now=answered_at,
+        )
+    except rules.CaseRuleError:
+        return False
+    return True
+
+
+async def _upgrade_done() -> bool | None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        return bool(await client.exists(UPGRADE_MARKER_KEY))
+    except Exception as exc:
+        logger.warning("CTEM gate answer repair: marker not read (%s)", format_exception_message(exc))
+        return None
+
+
+async def _mark_upgrade_done() -> None:
+    try:
+        from app.core.redis import redis_client
+
+        client: Any = await redis_client()
+        await client.set(UPGRADE_MARKER_KEY, datetime.now(UTC).isoformat())
+    except Exception as exc:
+        logger.warning("CTEM gate answer repair: marker not written (%s)", format_exception_message(exc))
+
+
+async def run_upgrade_repair() -> dict[str, int]:
+    """#4655: run :func:`repair` once per repair version, at boot, one replica at a time. Never raises."""
+    from app.core.database import async_session
+
+    totals = {"cases_read": 0, "waits_paired": 0}
+    try:
+        if await _upgrade_done():
+            return totals
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                async with async_session() as db:
+                    totals = await repair(db)
+                    await db.commit()
+                await _mark_upgrade_done()
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
+        logger.info("CTEM #4655 gate answer repair at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM gate answer repair at upgrade not run: %s", format_exception_message(exc))
+    return totals
+
+
+__all__ = [
+    "UPGRADE_REPAIR_VERSION",
+    "apply_answer",
+    "gate_key",
+    "repair",
+    "run_upgrade_repair",
+    "starts_work",
+    "unpaired_waited",
+]

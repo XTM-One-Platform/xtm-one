@@ -786,7 +786,7 @@ async def _foreign_visible_by_owner(db, candidates_by_owner: dict, rows_by_id: d
     """For each owner, which of their candidates they do NOT own are visible to them now.
 
     ``user_visible_filter`` for each owner (their groups, never ``is_admin``),
-    the first half of ``shadow_invisible_bindings``: an acknowledged share
+    the first half of ``integration_tools.resolve_agent_integration_bindings``: an acknowledged share
     stops counting once the owner no longer sees the integration. Only a
     candidate that could be usable (not OAuth, or share-acknowledged) is asked
     about. Two queries per ``_VISIBILITY_OWNERS_PER_QUERY`` owners holding one
@@ -855,7 +855,7 @@ def _admin_app_integrations(
       the integration API answers with - the recorded
       ``uses_admin_oauth_credentials``, else (a row created before it was
       recorded) its stored client id is the OAuth default's;
-    - the agent's owner may use it, the ``shadow_invisible_bindings`` rule:
+    - the agent's owner may use it, the ``integration_tools.resolve_agent_integration_bindings`` rule:
       their own, or - visible to them now (*visible_foreign*, from
       ``_foreign_visible_by_owner``) - not OAuth or share-acknowledged.
       An agent with no owner keeps the poller's rule (not OAuth or

@@ -27,6 +27,12 @@ The platform links them where the items are written, whichever comes first:
   seen, so it is never fixed yet (#4591): a card filed recommending ``fixed`` is
   rewritten to recommend ``route`` (the repair goes to an owner, the card keeps
   waiting), else ``accept``; answering ``fixed`` later still releases the gate.
+- A fault filed while no re-run gate of its case waits (the gate done, the next
+  validation not asked yet, #4682) is linked to the case all the same: its payload
+  says ``ctem_next_validation_waits``, its description says the next validation
+  waits on it, the case lists it among its pending decisions, and the next
+  ``ctem:validation:<case>`` gate is parked behind it at its write (a gate that
+  would join a decision group stays out of it while the fault is open).
 
 A parked gate is a decision the case still waits on: :data:`PARKED_REASON_LEAD`
 is read by the stall sweep and the gate-order check like a grouped decision's.
@@ -64,6 +70,8 @@ GATE_ID_KEY = "ctem_validation_gate_id"
 FAILURE_IDS_KEY = "execution_failure_item_ids"
 #: The payload key of a re-run gate naming the injectors whose failure was accepted.
 EXCLUDED_INJECTORS_KEY = "excluded_injectors"
+#: The payload key of a fault filed while no re-run gate of its case waits (#4682): the next one will.
+NEXT_VALIDATION_KEY = "ctem_next_validation_waits"
 #: The answers to an execution fault that release the re-run gate.
 RELEASING_ANSWERS: tuple[str, ...] = (EXECUTION_FAILURE_FIXED, EXECUTION_FAILURE_ACCEPT)
 _CONTEXT_CHARS = 800
@@ -76,6 +84,9 @@ class CreateLink:
     payload: dict[str, Any]
     note: str
     park_on: tuple[str, ...] = ()
+    #: What the caller is told about the link (#4682): the case, the gate linked (or ``None``) and
+    #: whether the case's next validation waits on the new fault.
+    report: dict[str, Any] | None = None
 
     def note_for(self, parked: bool) -> str:
         """The line the new item's description opens with: a gate that runs without a person is linked, not parked."""
@@ -232,6 +243,22 @@ async def _waiting_gates(db: AsyncSession, case_id: str) -> list[Any]:
     return [g for g in rows.scalars().all() if g.needs_human or is_parked(g.blocked_reason)]
 
 
+async def open_failure_ids(db: AsyncSession, case_id: object) -> list[str]:
+    """The ids of the open execution-failure items of *case_id* (#4682): what its next re-run waits on."""
+    case = _uuid_text(case_id)
+    if case is None:
+        return []
+    return [str(f.id) for f in await _open_failures(db, case)]
+
+
+def next_validation_note(case_id: str) -> str:
+    """The line of a fault filed while no re-run gate of its case waits (#4682). Pure."""
+    return (
+        f"No re-run gate of case {case_id} waits now: the case's next validation is parked behind this fault "
+        "until it is answered fixed or accepted (#4682)."
+    )
+
+
 async def link_at_create(
     db: AsyncSession,
     *,
@@ -262,19 +289,27 @@ async def link_at_create(
             payload={**(payload or {}), FAILURE_IDS_KEY: list(ids)},
             note=f"Parked behind the execution fault {', '.join(ids)}: one decision for one fault (#4334).",
             park_on=ids,
+            report={"case_id": case_id, "execution_failure_item_ids": list(ids)},
         )
     case_id = failure_case(correlation_key, payload)
     if case_id is None:
         return None
     gates = await _waiting_gates(db, case_id)
     if not gates:
-        return None
+        # No gate to park now (#4682): the case and its next gate are linked instead, never nothing.
+        stored = {k: v for k, v in (payload or {}).items() if k != GATE_ID_KEY}
+        return CreateLink(
+            payload={**stored, NEXT_VALIDATION_KEY: True},
+            note=next_validation_note(case_id),
+            report={"case_id": case_id, GATE_ID_KEY: None, NEXT_VALIDATION_KEY: True},
+        )
     for gate in gates:
         _park(gate, new_id, now)
     gate_id = str(gates[0].id)
     return CreateLink(
         payload={**(payload or {}), GATE_ID_KEY: gate_id},
         note=f"The re-run gate {gate_id} of case {case_id} waits on this fault (#4334).",
+        report={"case_id": case_id, GATE_ID_KEY: gate_id, NEXT_VALIDATION_KEY: False},
     )
 
 
@@ -340,6 +375,7 @@ __all__ = [
     "EXCLUDED_INJECTORS_KEY",
     "FAILURE_IDS_KEY",
     "GATE_ID_KEY",
+    "NEXT_VALIDATION_KEY",
     "PARKED_REASON_LEAD",
     "RELEASING_ANSWERS",
     "VALIDATION_GATE_PREFIX",
@@ -349,6 +385,8 @@ __all__ = [
     "injector_of",
     "is_parked",
     "link_at_create",
+    "next_validation_note",
+    "open_failure_ids",
     "parked_reason",
     "recommendation_at_create",
     "release_on_answer",

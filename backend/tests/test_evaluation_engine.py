@@ -1003,7 +1003,7 @@ def test_build_evaluation_integration_tools_degrades_on_malformed_acting_user_id
     """A malformed acting user id must not crash tool setup.
 
     It degrades to no acting user context (``user_id=None``, template
-    resolution skipped) - same contract as ``shadow_invisible_bindings``.
+    resolution skipped) - same contract as ``resolve_agent_integration_bindings``.
     """
     agent = _make_eval_agent(
         user_id=None,

@@ -2782,7 +2782,7 @@ async def _build_evaluation_integration_tools(
     evaluation_id = str(evaluation.id) if evaluation and getattr(evaluation, "id", None) else None
 
     # An unparseable acting user id degrades to no acting user (as in
-    # ``shadow_invisible_bindings``) instead of crashing tool setup.
+    # ``integration_tools.resolve_agent_integration_bindings``) instead of crashing tool setup.
     if acting_user_id and normalize_acting_user_id(acting_user_id) is None:
         logger.warning(
             "Evaluation integration tools: unparseable acting user id %r "
