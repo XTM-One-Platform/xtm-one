@@ -5262,6 +5262,8 @@ def build_agent_builder_tool(
                     if _g("llm_model_source", None) == "routing"
                     else ["  • LLM model source: decision model (answers config.decision's labels only)"]
                     if _g("llm_model_source", None) == "decision"
+                    else ["  • LLM model source: flow (each turn runs the flow config.flow names)"]
+                    if _g("llm_model_source", None) == "flow"
                     else []
                 ),
                 f"  • LLM model: {_g('llm_model', None) or 'Inherit (platform/user default)'}",
@@ -6018,16 +6020,17 @@ def build_agent_builder_tool(
                     )
             # Refused before anything is written, like the REST body's Literal.
             _model_source = (llm_model_source or "").strip().lower()
-            if _model_source not in ("", "routing", "decision", "none", "clear"):
+            if _model_source not in ("", "routing", "decision", "flow", "none", "clear"):
                 return (
                     "Invalid llm_model_source: use 'routing' to run the agent on "
                     "the platform routing model, 'decision' to make it a decision "
-                    "agent, or 'none' to return it to its own model."
+                    "agent, 'flow' to make each turn run the flow config.flow "
+                    "names, or 'none' to return it to its own model."
                 )
             # On the routing or decision source the agent keeps no model of its
             # own, so a model passed with it would be dropped once written;
             # 'none'/'clear' empties a field and agrees with the source.
-            if _model_source in ("routing", "decision"):
+            if _model_source in ("routing", "decision", "flow"):
                 _own_model = [
                     _name
                     for _name, _val in (
@@ -6038,11 +6041,11 @@ def build_agent_builder_tool(
                     if (_val or "").strip().lower() not in ("", "none", "clear")
                 ]
                 if _own_model:
-                    _runs_on = (
-                        "the platform routing model"
-                        if _model_source == "routing"
-                        else "a decision model (config.decision.model, or the platform's)"
-                    )
+                    _runs_on = {
+                        "routing": "the platform routing model",
+                        "decision": "a decision model (config.decision.model, or the platform's)",
+                        "flow": "the flow config.flow names",
+                    }[_model_source]
                     return (
                         f"llm_model_source '{_model_source}' runs the agent on "
                         f"{_runs_on}, which keeps no model of its own: leave "
@@ -6205,7 +6208,7 @@ def build_agent_builder_tool(
             # model the agent keeps no model of its own.
             if _model_source:
                 agent.llm_model_source = (
-                    _model_source if _model_source in ("routing", "decision") else None
+                    _model_source if _model_source in ("routing", "decision", "flow") else None
                 )
                 updated.append("llm_model_source")
             elif (
@@ -6882,6 +6885,17 @@ def build_agent_builder_tool(
                     try:
                         parse_decision_config(agent.config)
                     except DecisionConfigError as exc:
+                        return f"Error: {exc}"
+                from app.services.flow_agent import (
+                    FlowAgentConfigError,
+                    is_flow_agent,
+                    parse_flow_agent_config,
+                )
+
+                if is_flow_agent(agent):
+                    try:
+                        parse_flow_agent_config(agent.config)
+                    except FlowAgentConfigError as exc:
                         return f"Error: {exc}"
 
             # shared_group_permissions — per-group access map. The pair goes
@@ -14912,7 +14926,8 @@ def build_agent_builder_tool(
                             "'routing': the platform routing model (small, for "
                             "narrow repeated decisions); 'decision': a decision "
                             "agent, answering only a decision model's pick among "
-                            "config.decision.choices; 'none': its own model."
+                            "config.decision.choices; 'flow': each turn runs "
+                            "config.flow.flow_id; 'none': its own model."
                         ),
                         "default": "",
                     },

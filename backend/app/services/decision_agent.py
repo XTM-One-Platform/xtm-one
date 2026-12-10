@@ -243,11 +243,12 @@ def is_decision_agent(agent: Any) -> bool:
 
 async def turns_skip_chat_model(db: AsyncSession, agent_id: Any) -> bool:
     """Whether *agent_id*'s turns never reach a chat model: a ``skip_llm``
-    pipeline or a decision agent. Their conversations need no compaction and
-    no memory management, which would each resolve a chat model for nothing."""
+    pipeline, a decision agent or a flow agent. Their conversations need no
+    compaction and no memory management, which would each resolve a chat
+    model for nothing."""
     from sqlalchemy import or_, select
 
-    from app.llm.agent_model import LLM_MODEL_SOURCE_DECISION
+    from app.llm.agent_model import LLM_MODEL_SOURCES_WITHOUT_CHAT_MODEL
     from app.models.agent import Agent
 
     # One boolean, read like the single ``skip_llm`` column it replaces.
@@ -256,7 +257,7 @@ async def turns_skip_chat_model(db: AsyncSession, agent_id: Any) -> bool:
             select(
                 or_(
                     Agent.skip_llm.is_(True),
-                    Agent.llm_model_source == LLM_MODEL_SOURCE_DECISION,
+                    Agent.llm_model_source.in_(LLM_MODEL_SOURCES_WITHOUT_CHAT_MODEL),
                 ).label("skip_llm")
             ).where(Agent.id == agent_id)
         )

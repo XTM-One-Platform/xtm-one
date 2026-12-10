@@ -24088,5 +24088,19 @@
   "Its signals to this path stop. The signals already recorded stay.": "Ses signaux vers ce chemin s’arrêtent. Les signaux déjà enregistrés restent.",
   "Integration removed": "Intégration retirée",
   "Integrations routed to this path": "Intégrations routées vers ce chemin",
-  "No source routes signals to this path yet.": "Aucune source ne route encore de signaux vers ce chemin."
+  "No source routes signals to this path yet.": "Aucune source ne route encore de signaux vers ce chemin.",
+  "Each turn runs a flow.": "Chaque tour exécute un flow.",
+  "A flow agent answers what its flow produces: no tools, no LLM loop of its own.": "Un agent flow répond ce que produit son flow : ni outils, ni boucle LLM propre.",
+  "Each turn runs this flow with the message as its input. A JSON document the message carries, such as a playbook's STIX bundle, reaches the flow whole as payload.document.": "Chaque tour exécute ce flow avec le message en entrée. Un document JSON porté par le message, comme le bundle STIX d'un playbook, arrive entier dans payload.document.",
+  "The flow must be active, and shared with whoever calls the agent.": "Le flow doit être actif et partagé avec quiconque appelle l'agent.",
+  "Select a flow": "Sélectionner un flow",
+  "{name} (not active)": "{name} (inactif)",
+  "Wait for the flow's output": "Attendre la sortie du flow",
+  "The turn answers the flow's final output, for a caller that reads it back, such as a playbook's Transform step.": "Le tour répond la sortie finale du flow, pour un appelant qui la relit, comme l'étape Transform d'un playbook.",
+  "The turn answers at once with the run's id, for a caller that expects nothing back.": "Le tour répond aussitôt avec l'identifiant de l'exécution, pour un appelant qui n'attend rien en retour.",
+  "A run still going after this long is stopped and the turn fails.": "Une exécution encore en cours après ce délai est arrêtée et le tour échoue.",
+  "Waits up to {seconds} s for the flow's output": "Attend jusqu'à {seconds} s la sortie du flow",
+  "Answers at once with the run's id": "Répond aussitôt avec l'identifiant de l'exécution",
+  "Pick the flow this agent runs.": "Choisissez le flow que cet agent exécute.",
+  "Enter a whole number of seconds from {min} to {max}.": "Saisissez un nombre entier de secondes entre {min} et {max}."
 }
