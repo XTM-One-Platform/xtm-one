@@ -49,6 +49,4 @@ class PlatformBuild(Base):
     #: ``released_at`` when the release found nothing older still seen, else later by the process that sees the
     #: drain end and publishes the follow-up ``platform.release.deployed`` with ``rollout_complete: true``
     #: (#4701). NULL while the build is unreleased or released beside older builds still answering.
-    rollout_completed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True, default=None
-    )
+    rollout_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
