@@ -487,11 +487,14 @@ def delete_object(stix_id: str) -> dict[str, Any]:
 
 def build_bundle_objects(
     plan: OutboundPlan, ids: dict[str, str], current: Mapping[str, Mapping[str, Any]]
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The objects of *plan* (``(upserts, deletions)``), updating *ids* to the STIX ids they carry.
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, list[str]]]:
+    """The objects of *plan* (``(upserts, deletions, forget)``), updating *ids* to the STIX ids they carry.
 
     A System created or patched is sent whole: OpenCTI upserts on its standard id. A ``uses`` is
     sent with its System and Software, so the worker resolves both ends in the same bundle.
+    The keys of a deleted object stay in *ids*: ``forget`` maps each deletion's STIX id to the keys
+    to drop once the bundle carrying it is accepted (:func:`forget_deleted`), so a failed push is
+    planned again by the next run.
     """
     upserts: list[dict[str, Any]] = []
     sent: set[str] = set()
@@ -529,18 +532,29 @@ def build_bundle_objects(
         return str((current.get(object_id) or {}).get("standard_id") or object_id)
 
     deletions: list[dict[str, Any]] = []
+    forget: dict[str, list[str]] = {}
+
+    def delete(key: str, object_id: str, *extra: str) -> None:
+        obj = delete_object(stix_id(object_id))
+        if obj["id"] not in forget:
+            deletions.append(obj)
+        forget.setdefault(obj["id"], []).extend([key, *extra])
+
     for key, object_id in plan.relations_delete:
-        deletions.append(delete_object(stix_id(object_id)))
-        ids.pop(key, None)
+        delete(key, object_id)
     for key, object_id in plan.delete:
-        deletions.append(delete_object(stix_id(object_id)))
-        ids.pop(key, None)
         prefix = f"{USES_PREFIX}{key.removeprefix(SYSTEM_PREFIX)}|"
-        for gone in [k for k in ids if k.startswith(prefix)]:
-            ids.pop(gone, None)  # deleted with its System
+        delete(key, object_id, *[k for k in ids if k.startswith(prefix)])  # its uses go with it
     for key in plan.released:
         ids.pop(key, None)  # no asset runs it any more: the observable stays, shared by its STIX id
-    return upserts, deletions
+    return upserts, deletions, forget
+
+
+def forget_deleted(ids: dict[str, str], bundle: Mapping[str, Any], forget: Mapping[str, list[str]]) -> None:
+    """Drop from *ids* the keys of the deletions *bundle* carried, once OpenCTI accepted it."""
+    for obj in bundle.get("objects") or []:
+        for key in forget.get(str(obj.get("id") or ""), []):
+            ids.pop(key, None)
 
 
 def bundles(objects: list[dict[str, Any]], size: int = BUNDLE_SIZE) -> list[dict[str, Any]]:
@@ -562,13 +576,13 @@ async def _apply(
     current: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, str]:
     """Send *plan* as STIX bundles to XTM One's connector queue: one work, no knowledge mutation."""
-    upserts, deletions = build_bundle_objects(plan, ids, current or {})
+    upserts, deletions, forget = build_bundle_objects(plan, ids, current or {})
     if not (upserts or deletions):
         return ids
     data, err = await gql(_WORK_ADD, {"connectorId": connector, "friendlyName": "XTM One organization inventory"})
     if err:
         plan.error = f"OpenCTI: {NOT_SUPPORTED if _unsupported(err) else err}"[:500]
-        return ids
+        return ids  # the deleted keys stay: the next run plans their deletion again
     work_id = str((data.get("workAdd") or {}).get("id") or "") or None
     errors: list[str] = []
     # Upserts first, deletions after: a System deleted never comes back through a later bundle.
@@ -576,5 +590,7 @@ async def _apply(
         _, err = await gql(_BUNDLE_PUSH, {"connectorId": connector, "bundle": json.dumps(bundle), "work_id": work_id})
         if err:
             errors.append(f"{bundle['id']}: {NOT_SUPPORTED if _unsupported(err) else err}")
+        else:
+            forget_deleted(ids, bundle, forget)
     plan.error = "; ".join(errors)[:500]
     return ids
