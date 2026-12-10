@@ -16813,8 +16813,8 @@ def build_agent_builder_tool(
             name="create_mcp_server",
             description=(
                 "Create an MCP (Model Context Protocol) server connection. For "
-                "'stdio' provide command + args; for 'sse'/'streamable_http' "
-                "provide a url (+ optional headers). Secrets in env/headers are "
+                "'sse'/'streamable_http' give a url (+ optional headers); for "
+                "'stdio' command + args. Secrets in env/headers are "
                 "stored encrypted. Attach it to an agent with update_agent "
                 "(mcp_server_ids)."
             ),
@@ -16825,8 +16825,7 @@ def build_agent_builder_tool(
                     "transport": {
                         "type": "string",
                         "description": (
-                            "'streamable_http' (default), 'sse', or 'stdio' "
-                            "(refused while the platform disables stdio servers)"
+                            "'streamable_http' (default), 'sse', or 'stdio'"
                         ),
                         "default": "streamable_http",
                     },
