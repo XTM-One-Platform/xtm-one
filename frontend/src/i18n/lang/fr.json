@@ -23976,5 +23976,20 @@
   "Computer": "Ordinateur",
   "Action output": "Sortie d'action",
   "Other output": "Autre sortie",
-  "{value}, not a weakness": "{value}, pas une faiblesse"
+  "{value}, not a weakness": "{value}, pas une faiblesse",
+  "(opens in a new tab)": "(s'ouvre dans un nouvel onglet)",
+  "Edition": "Édition",
+  "Activated": "Activée",
+  "Expiring soon": "Expire bientôt",
+  "Not active": "Inactive",
+  "Connected Enterprise Edition platform": "Plateforme Enterprise Edition connectée",
+  "Unlock agents, automations and more with Enterprise Edition": "Débloquez les agents, les automatisations et plus encore avec l'Enterprise Edition",
+  "Agents and chat": "Agents et chat",
+  "Assignments and automations": "Assignments et automatisations",
+  "Single sign-on, SCIM and login history": "Authentification unique, SCIM et historique de connexion",
+  "Renew your license with Filigran before it expires, so Enterprise Edition stays active.": "Renouvelez votre licence auprès de Filigran avant son expiration pour que l'Enterprise Edition reste active.",
+  "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.": "Cette licence a expiré. L'Enterprise Edition reste active encore {days, plural, one {# jour} other {# jours}}.",
+  "Renew your license with Filigran before the grace period ends.": "Renouvelez votre licence auprès de Filigran avant la fin du délai de grâce.",
+  "The license of this platform is not active": "La licence de cette plateforme n'est pas active",
+  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "Une licence enregistrée peut être expirée, invalide ou émise pour une autre plateforme. Installez une licence valide ou contactez Filigran."
 }

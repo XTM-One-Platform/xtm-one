@@ -23976,5 +23976,20 @@
   "Computer": "コンピューター",
   "Action output": "アクション出力",
   "Other output": "その他の出力",
-  "{value}, not a weakness": "{value}、弱点ではありません"
+  "{value}, not a weakness": "{value}、弱点ではありません",
+  "(opens in a new tab)": "(新しいタブで開きます)",
+  "Edition": "エディション",
+  "Activated": "有効化済み",
+  "Expiring soon": "まもなく期限切れ",
+  "Not active": "無効",
+  "Connected Enterprise Edition platform": "接続済みの Enterprise Edition プラットフォーム",
+  "Unlock agents, automations and more with Enterprise Edition": "Enterprise Edition でエージェント、自動化などを利用できます",
+  "Agents and chat": "エージェントとチャット",
+  "Assignments and automations": "アサインメントと自動化",
+  "Single sign-on, SCIM and login history": "シングルサインオン、SCIM、ログイン履歴",
+  "Renew your license with Filigran before it expires, so Enterprise Edition stays active.": "Enterprise Edition を有効に保つため、期限が切れる前に Filigran でライセンスを更新してください。",
+  "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.": "このライセンスは期限切れです。Enterprise Edition はあと{days}日間有効です。",
+  "Renew your license with Filigran before the grace period ends.": "猶予期間が終わる前に Filigran でライセンスを更新してください。",
+  "The license of this platform is not active": "このプラットフォームのライセンスは有効ではありません",
+  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "保存されているライセンスは、期限切れ、無効、または別のプラットフォーム向けの可能性があります。有効なライセンスをインストールするか、Filigran に問い合わせてください。"
 }

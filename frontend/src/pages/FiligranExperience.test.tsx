@@ -1,7 +1,7 @@
 // Administration > Filigran Experience (#3594): the Enterprise Edition section
-// (empty), the XTM Hub section with the registration card added there (#3596),
-// and the route, which a flag off, an unanswered config and a deeper path must
-// not let through.
+// with the license card (#3595), the XTM Hub section with the registration card
+// added there (#3596), and the route, which a flag off, an unanswered config
+// and a deeper path must not let through.
 
 import { Suspense } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,11 +40,23 @@ vi.mock("@/hooks/api/useXtmHubApi", () => ({
   useForgetXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false }),
   useCheckXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+// The Enterprise Edition card reads the edition, the license and the stored-license facts (its own tests cover its flow).
+const platform = vi.hoisted(() => ({
+  edition: "community" as "enterprise" | "community" | "",
+  license: null as unknown,
+  agenticSource: "none",
+  settings: { has_db_license: false, has_env_license: false },
+}));
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
-  useEdition: () => "community",
+  useEdition: () => platform.edition,
   usePlatformName: (fallback: string) => fallback,
-  useXTMLicense: () => null,
+  useXTMLicense: () => platform.license,
+  useAgenticSource: () => platform.agenticSource,
+}));
+vi.mock("@/hooks/api/useAiAdoptionApi", () => ({
+  usePlatformSettings: () => ({ data: platform.settings }),
+  useUpdatePlatformSettings: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
 import { FeatureFlagGate } from "../App";
@@ -57,15 +69,54 @@ function renderPage(options: Parameters<typeof renderWithProviders>[1] = {}, rou
 describe("FiligranExperience", () => {
   beforeEach(() => {
     hub.registration = { ...hub.registration, status: "unregistered", hub_url: null, registered_at: null };
+    platform.edition = "community";
+    platform.license = null;
+    platform.agenticSource = "none";
+    platform.settings = { has_db_license: false, has_env_license: false };
   });
 
-  it("shows the heading, an empty Enterprise Edition section and the XTM Hub section", () => {
+  it("shows the heading, the Enterprise Edition card and the XTM Hub section", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Filigran Experience" })).toBeInTheDocument();
     const enterprise = screen.getByTestId("filigran-experience.enterprise-edition");
-    expect(enterprise).toHaveTextContent("Enterprise Edition");
-    expect(within(enterprise).queryAllByRole("button")).toHaveLength(0);
+    expect(within(enterprise).getByRole("heading", { level: 2, name: "Enterprise Edition" })).toBeInTheDocument();
     expect(screen.getByTestId("filigran-experience.xtm-hub")).toHaveTextContent("XTM Hub");
+  });
+
+  it("shows Community Edition with its next steps when the platform says so", () => {
+    renderPage();
+    const enterprise = screen.getByTestId("filigran-experience.enterprise-edition");
+    expect(within(enterprise).getByText("Community Edition")).toBeInTheDocument();
+    expect(within(enterprise).getByRole("button", { name: "Install License" })).toBeInTheDocument();
+    expect(within(enterprise).getByRole("button", { name: "Start free trial" })).toBeInTheDocument();
+  });
+
+  it("shows the real license state: edition, source, organization, type and expiration", () => {
+    platform.edition = "enterprise";
+    platform.agenticSource = "xtm_license";
+    platform.settings = { has_db_license: true, has_env_license: false };
+    platform.license = {
+      valid: true, customer: "Acme Corp", license_type: "standard", expiration: "2027-06-15T00:00:00Z",
+      expired: false, expiration_prevention: false, extra_expiration: false, extra_expiration_days: 0,
+      agentic_quotas: { daily: null, monthly: null, yearly: null }, license_source: "database",
+      sub_licenses: { opencti_ids: [], openaev_ids: [], opencrq_ids: [] },
+    };
+    renderPage();
+    const enterprise = screen.getByTestId("filigran-experience.enterprise-edition");
+    expect(within(enterprise).getByText("Activated")).toBeInTheDocument();
+    expect(within(enterprise).getByText("Acme Corp")).toBeInTheDocument();
+    expect(within(enterprise).getByText("standard")).toBeInTheDocument();
+    expect(within(enterprise).getByText("Database")).toBeInTheDocument();
+    expect(within(enterprise).getByText(/2027/)).toBeInTheDocument();
+    expect(within(enterprise).getByRole("button", { name: "Update License" })).toBeInTheDocument();
+    expect(within(enterprise).queryByText("Community Edition")).not.toBeInTheDocument();
+  });
+
+  it("has no Enterprise Edition card in Copilot mode, which has no edition", () => {
+    platform.edition = "";
+    renderPage();
+    expect(screen.queryByTestId("filigran-experience.enterprise-edition")).not.toBeInTheDocument();
+    expect(screen.getByTestId("filigran-experience.xtm-hub")).toBeInTheDocument();
   });
 
   it("holds the XTM Hub registration card, token-paste fallback included, with its explanation and the Open XTM Hub link", () => {
@@ -109,7 +160,7 @@ describe("FiligranExperience", () => {
       ["ja", "Enterprise Edition", "XTM Hub を開く"],
     ]) {
       const { unmount } = renderPage({ locale });
-      expect(screen.getByTestId("filigran-experience.enterprise-edition")).toHaveTextContent(title);
+      expect(within(screen.getByTestId("filigran-experience.enterprise-edition")).getByRole("heading", { level: 2, name: title })).toBeInTheDocument();
       expect(screen.getByRole("link", { name: hubLink })).toBeInTheDocument();
       unmount();
     }

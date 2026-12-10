@@ -2,20 +2,20 @@
 
 /**
  * Administration > Filigran Experience (#3594): the Enterprise Edition section,
- * empty for now, and the XTM Hub section, which holds the platform's
- * registration card, also kept on Settings > Platform (#3596). Owner:
- * platform-core. Behind `FILIGRAN_EXPERIENCE`
+ * which holds the license card (#3595), also kept on Settings > Platform, and
+ * the XTM Hub section, which holds the platform's registration card, also kept
+ * on Settings > Platform (#3596). Owner: platform-core. Behind `FILIGRAN_EXPERIENCE`
  * (dev-docs/filigran-experience-feature-flag.md); remove the gate once announced.
  */
 import { Icon } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { ListPageHeader } from "@/components/ui/list-page-header";
-import { SettingsCard } from "@/components/ui/settings-form";
 import { useXtmHubRegistration } from "@/hooks/api/useXtmHubApi";
 import { useScrollToHash } from "@/hooks/useScrollToHash";
 import { useFormatter } from "@/i18n";
 import { safeExternalUrl } from "@/lib/utils";
 import { XTM_HUB_ANCHOR, xtmHubUrl } from "@/lib/xtm-hub";
+import { EnterpriseEditionCard } from "./settings/EnterpriseEditionCard";
 import { XtmHubRegistrationCard } from "./settings/XtmHubRegistrationCard";
 
 export default function FiligranExperience() {
@@ -33,11 +33,7 @@ export default function FiligranExperience() {
         info={t_i18n("The Enterprise Edition license and the XTM Hub connection of this platform.")}
       />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="filigran-experience">
-        <SettingsCard
-          title={t_i18n("Enterprise Edition")}
-          description={t_i18n("The Enterprise Edition license of this platform and what it unlocks.")}
-          data-testid="filigran-experience.enterprise-edition"
-        />
+        <EnterpriseEditionCard data-testid="filigran-experience.enterprise-edition" />
         <div className="min-w-0 space-y-3" data-testid="filigran-experience.xtm-hub">
           <XtmHubRegistrationCard />
           <div className="flex flex-wrap items-center justify-between gap-3">

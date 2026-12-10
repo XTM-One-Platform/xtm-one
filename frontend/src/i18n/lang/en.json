@@ -23976,5 +23976,20 @@
   "Computer": "Computer",
   "Action output": "Action output",
   "Other output": "Other output",
-  "{value}, not a weakness": "{value}, not a weakness"
+  "{value}, not a weakness": "{value}, not a weakness",
+  "(opens in a new tab)": "(opens in a new tab)",
+  "Edition": "Edition",
+  "Activated": "Activated",
+  "Expiring soon": "Expiring soon",
+  "Not active": "Not active",
+  "Connected Enterprise Edition platform": "Connected Enterprise Edition platform",
+  "Unlock agents, automations and more with Enterprise Edition": "Unlock agents, automations and more with Enterprise Edition",
+  "Agents and chat": "Agents and chat",
+  "Assignments and automations": "Assignments and automations",
+  "Single sign-on, SCIM and login history": "Single sign-on, SCIM and login history",
+  "Renew your license with Filigran before it expires, so Enterprise Edition stays active.": "Renew your license with Filigran before it expires, so Enterprise Edition stays active.",
+  "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.": "This license has expired. Enterprise Edition stays active for {days, plural, one {# more day} other {# more days}}.",
+  "Renew your license with Filigran before the grace period ends.": "Renew your license with Filigran before the grace period ends.",
+  "The license of this platform is not active": "The license of this platform is not active",
+  "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran."
 }
