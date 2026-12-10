@@ -48,6 +48,19 @@ def test_the_first_build_has_no_previous_one():
     assert data["git_sha"] is None and data["previous_version"] is None and data["previous_git_sha"] is None
     # #3970: the builds the range covers and the ones still seen are always lists.
     assert data["covered_builds"] == [] and data["still_seen_builds"] == []
+    # #4664: a release with nothing older still seen is a complete rollout, and subscribers can filter on it.
+    assert data["rollout_complete"] is True
+    assert "rollout_complete" in next(e for e in pe.catalog() if e["event"] == NAME)["filter_keys"]
+    mixed = pb.release_deployed_data(
+        version="1.0.1",
+        git_sha="",
+        first_seen_at=datetime.now(UTC),
+        previous_version="1.0.0",
+        previous_git_sha=None,
+        still_seen_builds=[{"version": "1.0.0", "git_sha": None}],
+        rollout_complete=False,
+    )
+    assert mixed["rollout_complete"] is False
 
 
 def test_a_previous_build_seen_past_the_settle_limit_reads_as_mixed_versions():
@@ -103,7 +116,7 @@ def test_an_object_event_is_not_platform_wide():
 async def test_a_first_boot_publishes_once_with_a_stable_id(monkeypatch):
     published: list = []
 
-    async def upsert(db, *, now):
+    async def upsert(db: object, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
         return dict(_payload()) if not published else None
 
     async def publish(name, data, *, event_id=None):
@@ -134,7 +147,7 @@ async def test_a_failed_record_publishes_nothing_and_never_raises(monkeypatch):
         async def rollback(self):
             return None
 
-    async def upsert(db, *, now):
+    async def upsert(db: object, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
         raise RuntimeError("database down")
 
     async def publish(name, data, *, event_id=None):
