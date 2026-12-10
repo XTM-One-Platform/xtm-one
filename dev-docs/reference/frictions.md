@@ -28,7 +28,9 @@ event-replay hook waits for a replay path (none exists yet).
 | `tool`, `evidence` | The tool involved and what was observed, bounded to 2,000 characters |
 | `evidence_hash`, `count` | The dedupe key and how many times the run met it |
 | `friction_class` | `harness`, `procedure`, `persona_prompt_trigger`, `knowledge`, `platform_acceptable`, `unclassified` |
-| `disposition_kind`, `disposition_ref`, `disposed_at` | What carries the fix: `work_item`, `shared_state`, `skill_edit`, `prompt_edit` (each with a ref) or `accepted`; a `harness` friction never takes `skill_edit` or `prompt_edit` (`HARNESS_REFUSED_DISPOSITIONS`, #1686) |
+| `disposition_kind`, `disposition_ref`, `disposed_at` | What carries the fix: `work_item`, `shared_state`, `skill_edit`, `prompt_edit` (each with a ref) or `accepted`; a `harness` friction never takes `skill_edit` or `prompt_edit` (`HARNESS_REFUSED_DISPOSITIONS`, #1686); a `tool_error` whose evidence carries `id not seen in this run` never takes `accepted`, `knowledge` or `platform_acceptable` (`UNSEEN_ID_REFUSED_CLASSES`, #4559) |
+
+**Unseen ids (#4559).** When a tool call answers not found (`is_not_found_error`) and a UUID of its arguments appears in no system, user or tool message of the run (`app/tools/id_provenance.py`), the agent loop heads the error with `[id not seen in this run]`, naming the seen ids that share its first 8 characters, before the friction is recorded. The id was composed by the model, not copied from a source: the friction is the agent's own error and stays in review until disposed `procedure` (or to a work item or shared state).
 
 **Dedupe.** Within one run a friction is unique by (kind, tool, evidence hash):
 the same friction met again raises `count` and `last_seen_at`. The hash is

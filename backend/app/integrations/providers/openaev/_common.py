@@ -2327,13 +2327,14 @@ def _annotate_not_found(err: str) -> str:
     if not is_not_found_error(err):
         return err
     return (
-        f"{err} In OpenAEV a 404 can mean three different things: the entity "
-        "really does not exist, the API token lacks permission for it (RBAC "
-        "denials are deliberately reported as 404, not 403), or the endpoint "
-        "belongs to a preview feature that is disabled on this platform. Do not "
-        "retry with a different id until the other two are ruled out - say which "
-        "of the three it is, or that it cannot be distinguished, rather than "
-        "reporting the entity as missing."
+        f"{err} In OpenAEV a 404 can mean four different things: the id was not "
+        "copied verbatim from a source (check it first against the tool result it "
+        "came from), the entity really does not exist, the API token lacks "
+        "permission for it (RBAC denials are deliberately reported as 404, not "
+        "403), or the endpoint belongs to a preview feature that is disabled on "
+        "this platform. Retry only with an id taken verbatim from a tool result - "
+        "say which of the four it is, or that it cannot be distinguished, rather "
+        "than reporting the entity as missing."
     )
 
 
