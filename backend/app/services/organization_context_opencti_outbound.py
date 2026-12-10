@@ -497,9 +497,13 @@ async def run_opencti_outbound(
     if not installed:
         installed = _profile_installations(profile)
     plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy)
+    from app.services.exposure_distribution import keep_finding
+
     findings = (
         await _open_vulnerabilities(db, getattr(row, "organization_id", None)) if pushes_findings(filters) else []
     )
+    # #4645: a source purged from this destination leaves the run, so the Vulnerabilities it pushed are deleted.
+    findings = [f for f in findings if keep_finding(f, filters)]
     plan_opencti_findings(plan, findings, selected, current, ids, filters)
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan

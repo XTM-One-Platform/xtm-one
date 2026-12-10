@@ -24037,5 +24037,15 @@
   "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.": "Esta integración se comparte sin la clave de API de su propietario: introduzca la suya. Sus conversaciones y asignaciones actúan con la suya, nunca con la de otra persona.",
   "Your API key": "Su clave de API",
   "Paste your API key": "Pegue su clave de API",
-  "Remove my API key": "Eliminar mi clave de API"
+  "Remove my API key": "Eliminar mi clave de API",
+  "Findings destination failing": "Destino de hallazgos con fallos",
+  "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Abra el destino en la configuración de señales CTEM, lea su último error, corrija la conexión con el módulo o los permisos del usuario de ejecución y vuelva a ejecutar la sincronización.",
+  "Destination": "Destino",
+  "Last good push": "Último envío correcto",
+  "Findings pushed": "Hallazgos enviados",
+  "Findings rejected": "Hallazgos rechazados",
+  "Findings withdrawn": "Hallazgos retirados",
+  "Never pushed": "Nunca enviado",
+  "No good push in time": "Ningún envío correcto a tiempo",
+  "Module does not support this push yet": "El módulo aún no admite este envío"
 }
