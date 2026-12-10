@@ -14,9 +14,13 @@ family (``ctem_case_loop.finding_family_fix``); this repair brings the open case
 2. **Close.** A case whose every member is a note, a passive, an orphan or an unlinked finding closes
    ``not_relevant`` with the class named, its gate, validation and loop cards cancelled; a case whose
    gate waits for a person gets the close proposed in its history instead (#3802).
-3. **Fold.** A case whose members are weakness findings of one family takes the family key, so the
+3. **Set aside.** A case whose weakness members share one family and whose other members are notes,
+   passive, orphan or unlinked findings closes those other members on the case (issue closed, signal
+   re-decided by its class) and keeps the weaknesses (``4557-2``).
+4. **Fold.** A case whose members are weakness findings of one family takes the family key (the
+   weakness tag or TLS-PQC id, never the host: ``ctem_case_loop.finding_family_of_value``), so the
    duplicate merge folds the per-host cases of one family into the oldest, titled from facts
-   (``Weak TLS key on 12 hosts``).
+   (``Key below transition floor on 12 hosts``).
 
 A case with a member from another source, an unread finding or a weakness of several families is left
 as is. Idempotent: a closed case leaves the selection, a folded case holds its family key already.
@@ -40,7 +44,7 @@ from app.models.ctem_signal import CtemSignal
 logger = logging.getLogger(__name__)
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4644"
+UPGRADE_REPAIR_VERSION = "4557-2"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:openaev-finding-class-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-openaev-finding-class-repair"
@@ -63,6 +67,7 @@ COUNTS: tuple[str, ...] = (
     "unread",
     "closed",
     "proposed",
+    "set_aside",
     "folded_keys",
     "merged",
     "retitled",
@@ -97,14 +102,23 @@ def signal_class(row: Any) -> str:
 
 def case_verdict(classes: list[str]) -> str | None:
     """``close`` when every member is a class that opens no case, ``fold`` when every member is a weakness,
-    else ``None`` (pure). An empty case, an unread member or a mix is left as is."""
+    ``set_aside`` when the members are weaknesses plus classes that open no case (the latter leave the
+    case, then it folds), else ``None`` (pure). An empty case or an unread member is left as is."""
     if not classes or "unread" in classes or "" in classes:
         return None
     if all(c in CLOSING_CLASSES for c in classes):
         return "close"
     if all(c == "weakness" for c in classes):
         return "fold"
+    if all(c == "weakness" or c in CLOSING_CLASSES for c in classes):
+        return "set_aside"
     return None
+
+
+def is_set_aside(row: Any) -> bool:
+    """Whether a stored signal was already taken off its case by this repair (pure)."""
+    evidence = row.evidence if isinstance(getattr(row, "evidence", None), dict) else {}
+    return evidence.get("rescoped") == REASON_CODE
 
 
 def close_reason(classes: list[str]) -> str:
@@ -177,19 +191,14 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
     """Close *case* ``not_relevant`` (or propose it when its gate waits); answers ``closed``, ``proposed`` or ``kept``."""
     from app.services import ctem_case_asset_retire as retire
     from app.services import ctem_case_loop as loop
-    from app.services import ctem_case_rescope as rescope
     from app.services import ctem_cases as rules
-    from app.services import ctem_scope_gate as gate
     from app.services.ctem_case_delete import cancel_case_work
     from app.services.ctem_cases_store import answer_open_evidence_requests
     from app.services.ctem_scope_gate_backfill import _open_members
 
     why = close_reason(classes)
     if await retire._gate_holds(db, case):
-        # #4644: the close goes on the open decision as its recommended option, not only in the history.
-        await retire.propose_close(
-            db, case, reason=f"{LEAD}: {why}"[:300], evidence=LEAD, resolution=rules.NOT_RELEVANT, now=at
-        )
+        await retire._propose_close(db, case, reason=f"{LEAD}: {why}"[:300], evidence=LEAD, now=at)
         return "proposed"
     locked = await loop.locked_case(db, case.id)
     if locked is None or locked.state not in REPAIR_STATES:
@@ -226,6 +235,15 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
         count_decision=True,
     )
     await answer_open_evidence_requests(db, locked, now=at)
+    _redecide(rows, classes, at)
+    return "closed"
+
+
+def _redecide(rows: list[CtemSignal], classes: list[str], at: datetime) -> None:
+    """Free each signal's key and record the class it was taken off its case for."""
+    from app.services import ctem_case_rescope as rescope
+    from app.services import ctem_scope_gate as gate
+
     for row, found in zip(rows, classes, strict=True):
         old = str(row.dedupe_key)
         row.dedupe_key = rescope._rekeyed(old, at)
@@ -237,7 +255,40 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
             "backfill": {"by": REASON_CODE, "finding_class": found},
         }
         row.updated_at = at
-    return "closed"
+
+
+async def _set_aside(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], classes: list[str], at: datetime) -> bool:
+    """Close on *case* the members of *rows* (notes, passive, orphan, unlinked) and re-decide them by class.
+
+    The case itself stays open with its weakness members. Answers whether anything was set aside.
+    """
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_cases as rules
+    from app.services.ctem_scope_gate_backfill import _open_members
+
+    if not rows:
+        return False
+    locked = await loop.locked_case(db, case.id)
+    if locked is None or locked.state not in REPAIR_STATES:
+        return False
+    why = close_reason(classes)
+    mine = {str(r.id) for r in rows}
+    for member in await _open_members(db, case.id):
+        if member.source == loop.SIGNAL_SOURCE and member.external_id in mine:
+            member.open = False
+            db.add(
+                loop._event(
+                    locked.id,
+                    rules.SYSTEM_ACTOR,
+                    "issue_closed",
+                    at,
+                    issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
+                    evidence=LEAD,
+                    reason=f"Set aside: {why}"[:300],
+                )
+            )
+    _redecide(rows, classes, at)
+    return True
 
 
 async def _fold_key(db: AsyncSession, case: CtemCase, rows: list[CtemSignal]) -> bool:
@@ -281,7 +332,7 @@ async def repair_organization(
         after = cases[-1].id
         members = await _members(db, [c.id for c in cases])
         for case in cases:
-            rows = members.get(case.id, [])
+            rows = [r for r in members.get(case.id, []) if not is_set_aside(r)]
             if not rows or not all(is_finding_signal(r) for r in rows):
                 continue
             counts["cases_read"] += 1
@@ -310,6 +361,16 @@ async def repair_organization(
                             pending.frame(case, "state", at)
                         elif done == "proposed":
                             counts["proposed"] += 1
+                    elif verdict == "set_aside":
+                        weak = [r for r, c in zip(rows, classes, strict=True) if c == "weakness"]
+                        aside = [(r, c) for r, c in zip(rows, classes, strict=True) if c != "weakness"]
+                        if family_key_of(weak) is not None and await _set_aside(
+                            db, case, [r for r, _ in aside], [c for _, c in aside], at
+                        ):
+                            counts["set_aside"] += len(aside)
+                            if await _fold_key(db, case, weak):
+                                counts["folded_keys"] += 1
+                            verticals.add(case.vertical)
                     elif verdict == "fold" and await _fold_key(db, case, rows):
                         counts["folded_keys"] += 1
                         verticals.add(case.vertical)
@@ -430,6 +491,7 @@ __all__ = [
     "case_verdict",
     "close_reason",
     "family_key_of",
+    "is_set_aside",
     "needs_read",
     "repair_complete",
     "repair_organization",
