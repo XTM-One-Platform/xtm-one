@@ -665,7 +665,9 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
 
           {/* Stored credentials never come back: the placeholder says whether
               one is stored, typing replaces it, leaving it keeps it. */}
-          {(editAuthType === "oauth" || editAuthType === "client_credentials" || editAuthType === "oauth_password") && (
+          {/* A provider whose own app signs each person in with a code has no
+              OAuth client: nothing to paste here. */}
+          {((editAuthType === "oauth" && !catalogEntry?.device_sign_in) || editAuthType === "client_credentials" || editAuthType === "oauth_password") && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label className="block text-default-primary">{t_i18n("Client ID")}</Label>
