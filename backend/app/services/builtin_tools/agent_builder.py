@@ -5934,11 +5934,12 @@ def build_agent_builder_tool(
             # autoflush the agent UPDATE and wait on another writer of the row
             # with no lock_timeout, past the bounded versioning lock.
             # The owner may change the grants whatever its role: no read.
-            _share_caller = (
-                None
-                if _canonical_owner_is(agent, uid)
-                else await _load_caller_user_for_builder(_db, uid)
-            )
+            # A company-managed agent passed the writable gate only for an
+            # admin (gate 2 of writable_agent_error): no read either.
+            _share_caller_is_admin = bool(getattr(agent, "is_company_managed", False))
+            if not _share_caller_is_admin and not _canonical_owner_is(agent, uid):
+                _share_caller = await _load_caller_user_for_builder(_db, uid)
+                _share_caller_is_admin = bool(getattr(_share_caller, "is_admin", False))
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -7613,7 +7614,7 @@ def build_agent_builder_tool(
 
             _share_refusal = share_grants_change_refusal(
                 uid,
-                bool(getattr(_share_caller, "is_admin", False)),
+                _share_caller_is_admin,
                 agent,
                 share_grants_before,
             )
