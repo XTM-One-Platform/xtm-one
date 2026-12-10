@@ -36,11 +36,14 @@ import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { SourceBadge, SourceMark, sourceKeys } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { useAuth } from "@/hooks/useAuth";
-import { useCompactToolbar } from "@/hooks/useCompactToolbar";
+import { useCompactToolbar, useMediaQuery } from "@/hooks/useCompactToolbar";
+import { Tip } from "@/components/ui/tooltip";
 import {
   CTEM_SIGNAL_FILTER_STATES,
+  isSignalStageView,
   readEverySignal,
   signalCountsTotal,
+  signalFilterMembers,
   signalShownState,
   useAddCtemSignalsToInventory,
   useCtemSignalPage,
@@ -52,6 +55,7 @@ import {
   type CtemSignalFilterState,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -62,7 +66,8 @@ import { CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
 import { LoopTraceSheet } from "./ctem/loop/LoopTraceSheet";
 import { SignalsSummaryStrip } from "./ctem/loop/SignalsSummaryStrip";
-import { connectedCount, PATH_ICON } from "./ctem/loop/signal-sources";
+import { connectedCount, LENS_ICON, PATH_ICON } from "./ctem/loop/signal-sources";
+import { SIGNALS_NARROW_QUERY, SIGNALS_WIDE_QUERY, signalLensLabel, signalPathColumnWidth, signalSubjectText } from "./ctem/loop/signal-row-subject";
 import { readSignalsView, SIGNAL_SOURCES_PATH, SIGNALS_PARAMS, SIGNALS_PATH, SIGNALS_TABLE_URL_KEY, selectAllScope } from "./ctem/loop/signals-route";
 
 type StateFilter = CtemSignalFilterState | "all";
@@ -76,8 +81,9 @@ const DEFAULT_SORT = { key: "first_seen", direction: "desc" } as const;
  * Column widths of the fixed layout (UX r1 B2 on #1272): the six columns fit the table's
  * 844 px at a 1080 px window, en and fr, without a sideways scroll; "Signal" takes what is
  * left. "Case" steps aside under the 6xl container width (back from the Columns pill).
+ * "Signal type" follows the window (signalPathColumnWidth, #4439).
  */
-const COLUMN_WIDTH = { path: 160, source: 130, state: 220, firstSeen: 140, case: 104 } as const;
+const COLUMN_WIDTH = { lens: 104, source: 130, state: 220, firstSeen: 140, case: 104 } as const;
 
 export default function CtemSignals() {
   const { tab } = useParams();
@@ -151,8 +157,11 @@ function SignalSourcesPage() {
  */
 const BULK_BUTTON_TYPE = "px-2 font-content-compact text-content-compact leading-content-compact tracking-content-compact font-medium";
 
+/** The home funnel stage a Signals link may name (#4492). @i18n-keys */
+const STAGE_VIEW_LABEL = { in_scope: "In scope", validated: "Validated" } as const;
+
 function SignalsTab() {
-  const { t_i18n } = useFormatter();
+  const { t_i18n, intl } = useFormatter();
   const [params, setParams] = useSearchParams();
   const view = readSignalsView(params);
   const { data: pathData } = useCtemSignalPaths();
@@ -163,6 +172,7 @@ function SignalsTab() {
   const table = readTableState(params, SIGNALS_TABLE_URL_KEY, { sort: DEFAULT_SORT, pageSize: storedPageSize(STORAGE_KEY, PAGE_SIZE) });
   const pageQuery = {
     state: view.state,
+    recordedSince: view.recordedSince,
     triggerPaths: table.filters.path ?? [],
     sources: table.filters.source ?? [],
     q: table.search,
@@ -194,11 +204,13 @@ function SignalsTab() {
   // Under that scope the server's total is every signal "select all" reaches (the state and one path).
   const stateTotal = view.state && data && scope ? data.total : 0;
   // A signal of a case (open or closed, #4241) is never triaged, so the case_closed view offers no "select all".
-  const matchingFilter = view.state && view.state !== "case_closed" && scope ? { state: view.state, ...scope } : null;
+  // A funnel stage view or a recorded-since window (#4492) is no triage filter either: the selection stays by row.
+  const triageState = view.state && view.state !== "case_closed" && !isSignalStageView(view.state) && !view.recordedSince ? view.state : null;
+  const matchingFilter = triageState && scope ? { state: triageState, ...scope } : null;
   useEffect(() => {
     setSelected([]);
     setAllMatching(false);
-  }, [view.state, scopeKey]);
+  }, [view.state, view.recordedSince, scopeKey]);
   const selectedRows = signals.filter((s) => selected.includes(s.id));
   const anyDismissed = selectedRows.some((s) => s.decision?.reason_code === "dismissed_by_user");
   const anyOpen = allMatching ? view.state !== "discarded" : selectedRows.some((s) => s.decision?.reason_code !== "dismissed_by_user");
@@ -227,6 +239,11 @@ function SignalsTab() {
   };
   // Add to inventory (#1505, administrators): only an unmatched signal has a subject to declare.
   const compactToolbar = useCompactToolbar();
+  // #4439 (UX r1 on #4449): under the 4xl table width the Lens column steps aside, so the Signal
+  // cell carries the lens icon (B1) and Signal type gives width up; a wide table lets it grow (B2).
+  const narrowTable = useMediaQuery(SIGNALS_NARROW_QUERY);
+  const wideTable = useMediaQuery(SIGNALS_WIDE_QUERY);
+  const lensIcon = (lens: string) => (LENS_ICON[lens as keyof typeof LENS_ICON] ?? "activity") as IconName;
   const anyUnmatched = allMatching ? view.state === "to_validate" : selectedRows.some((s) => s.state === "to_validate");
   const runAddToInventory = () => {
     const body = allMatching && matchingFilter ? { filter: matchingFilter } : { ids: selected };
@@ -304,18 +321,41 @@ function SignalsTab() {
       key: "subject",
       header: "Signal",
       cell: (s) => (
-        <span className="block min-w-0" data-signal-open={s.id === view.signal ? "" : undefined}>
-          <TruncatedText text={s.subject.label || s.subject.ref} className="font-medium" />
+        <span className="flex min-w-0 items-center gap-1.5" data-signal-open={s.id === view.signal ? "" : undefined}>
+          {narrowTable && (
+            <Tip content={t_i18n(signalLensLabel(s.lens))}>
+              <span role="img" aria-label={t_i18n(signalLensLabel(s.lens))} className="inline-flex shrink-0" data-testid="ctem-signal-lens-cue" data-lens={s.lens}>
+                <Icon name={lensIcon(s.lens)} size={16} className="text-default-secondary" aria-hidden />
+              </span>
+            </Tip>
+          )}
+          <TruncatedText text={signalSubjectText(s)} className="font-medium" />
         </span>
       ),
       sortValue: (s) => (s.subject.label || s.subject.ref).toLowerCase(),
-      csv: (s) => s.subject.label || s.subject.ref,
+      csv: (s) => signalSubjectText(s),
+    },
+    {
+      // #4439: the lens the signal was seen through, so a CVE's world and inside signals differ at a glance.
+      key: "lens",
+      header: "Lens",
+      hideable: true,
+      hideBelow: "4xl",
+      width: COLUMN_WIDTH.lens,
+      cell: (s) => (
+        <span className="flex min-w-0 items-center gap-1.5" data-testid="ctem-signal-lens-cell" data-lens={s.lens}>
+          <Icon name={lensIcon(s.lens)} size={16} className="shrink-0 text-default-secondary" aria-hidden />
+          <TruncatedText text={t_i18n(signalLensLabel(s.lens))} />
+        </span>
+      ),
+      sortValue: (s) => s.lens,
+      csv: (s) => t_i18n(signalLensLabel(s.lens)),
     },
     {
       key: "path",
       header: "Signal type",
       hideable: true,
-      width: COLUMN_WIDTH.path,
+      width: signalPathColumnWidth(narrowTable, wideTable),
       cell: (s) => <TruncatedText text={t_i18n(s.trigger_path_label || s.trigger_path)} />,
       sortValue: (s) => s.trigger_path_label || s.trigger_path,
       csv: (s) => s.trigger_path,
@@ -346,6 +386,9 @@ function SignalsTab() {
       key: "first_seen",
       header: "First seen",
       hideable: true,
+      // Under the 4xl table width it steps aside with Lens (back from the Columns pill), so Signal
+      // type reads whole in en/fr/es/ja at a 1080 px window (lab render of #4449 on 1ad89f18).
+      hideBelow: "4xl",
       width: COLUMN_WIDTH.firstSeen,
       className: "whitespace-nowrap",
       cell: (s) => <DateTimeCell value={s.first_seen_at} />,
@@ -396,7 +439,8 @@ function SignalsTab() {
         selection="radio"
         overflow="menu"
         ariaLabel={t_i18n("Filter by state")}
-        value={view.state ?? "all"}
+        // A funnel stage view (#4492) is several states at once: no single tab is selected, the line below names it.
+        value={isSignalStageView(view.state) ? ("" as StateFilter) : (view.state ?? "all")}
         onChange={(next) => setParam(SIGNALS_PARAMS.state, next === "all" ? null : next)}
         options={[
           { key: "all", label: "All", count: all, countPending: all === undefined },
@@ -411,6 +455,31 @@ function SignalsTab() {
       {/* The trace opens in the side sheet, out of the page flow: the table stays the page's last
           block, keeps its fit-to-viewport scroller and the open row in view, and the page never
           scrolls (UX r2 B1 on #1272; an inline card above the table dropped it out of its fit mode). */}
+      {/* #4492: a home figure opens the rows it counts; the view it names is said here and cleared in one click. */}
+      {(isSignalStageView(view.state) || view.recordedSince) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 content-compact text-default-secondary" data-testid="ctem-signals-funnel-view">
+          {isSignalStageView(view.state) && <span>{t_i18n("Exposure funnel stage: {stage}", { stage: t_i18n(STAGE_VIEW_LABEL[view.state]) })}</span>}
+          {view.recordedSince && (
+            <span>{t_i18n("Recorded since {time}", { time: intl.formatDate(new Date(view.recordedSince), { dateStyle: "medium", timeStyle: "short" }) })}</span>
+          )}
+          <FilterClearButton
+            data-testid="ctem-signals-funnel-view-clear"
+            onClick={() =>
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  if (isSignalStageView(next.get(SIGNALS_PARAMS.state))) next.delete(SIGNALS_PARAMS.state);
+                  next.delete(SIGNALS_PARAMS.recordedSince);
+                  return next;
+                },
+                { replace: true },
+              )
+            }
+          >
+            {t_i18n("Clear")}
+          </FilterClearButton>
+        </div>
+      )}
       <LoopTraceSheet signalId={view.signal} onClose={() => setParam(SIGNALS_PARAMS.signal, null)} />
       <DataTable
         rows={signals}
@@ -423,7 +492,7 @@ function SignalsTab() {
         defaultPageSize={PAGE_SIZE}
         rowLines={2}
         server={{ total: data?.total ?? 0 }}
-        totalAll={view.state ? counts?.[view.state] : all}
+        totalAll={view.state ? (counts ? signalFilterMembers(view.state).reduce((sum, s) => sum + (counts[s] ?? 0), 0) : undefined) : all}
         searchPlaceholder={t_i18n("Search signal, type or source")}
         filtersInPill
         // Each option with its icon (the Sources view's) and how many signals it keeps under the

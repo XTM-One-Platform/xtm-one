@@ -550,3 +550,113 @@ async def test_sync_swallows_clickhouse_failures(monkeypatch: pytest.MonkeyPatch
 
     assert await sync_clickhouse_trace_retention(30, client_factory=lambda: client) == []
     assert client.closed
+
+
+@pytest.mark.asyncio
+async def test_sweep_archives_the_window_before_the_row_deletion(
+    _clickhouse_provider, _captured_object_deletes, monkeypatch: pytest.MonkeyPatch
+):
+    """#1535: archiving on, the window is archived first; a failed archive deletes nothing."""
+    from app.services import trace_storage
+    from app.services.tracing.trace_archive import ArchiveConfig
+
+    cutoff = purge_cutoff(90)
+    archive = ArchiveConfig(prefix="trace-archive/", retention_days=30)
+    seen: list[int] = []
+
+    def _client():
+        return _SweepClient(
+            earliest=(cutoff - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S.000"),
+            object_names=["traces/abc/trace/input.json"],
+        )
+
+    ok_client = _client()
+
+    async def _archive(client, _before, config):
+        assert config is archive
+        seen.append(len(client.statements))
+
+    monkeypatch.setattr(trace_storage, "_archive_clickhouse_window", _archive)
+    await purge_expired_clickhouse_traces(90, client_factory=lambda: ok_client, archive=archive)
+    assert seen == [0]
+    assert len(ok_client.statements) == 2
+
+    failing_client = _client()
+
+    async def _refused(*_args):
+        raise RuntimeError("bucket refused")
+
+    monkeypatch.setattr(trace_storage, "_archive_clickhouse_window", _refused)
+    _captured_object_deletes.clear()
+    await purge_expired_clickhouse_traces(90, client_factory=lambda: failing_client, archive=archive)
+    assert failing_client.statements == []
+    assert _captured_object_deletes == []
+
+
+@pytest.mark.asyncio
+async def test_the_archive_pages_sort_the_way_the_cursor_compares(monkeypatch: pytest.MonkeyPatch):
+    """#1535: ids are UUIDs, whose order is not their string order; the page
+    sort and the keyset cursor must both use the string, or rows are skipped."""
+    from app.services import trace_storage
+    from app.services.tracing.trace_archive import ArchiveConfig
+
+    queries: list[str] = []
+    page = [
+        {"id": f"00000000-0000-0000-0000-{i:012d}", "started_at": "2026-01-01 00:00:00.000"}
+        for i in range(trace_storage._ARCHIVE_PAGE_SIZE)
+    ]
+
+    class _Client:
+        async def query_json_rows(self, query: str):
+            queries.append(query)
+            if query.startswith("SELECT * FROM llm_traces"):
+                return page if len(queries) == 1 else []
+            return []
+
+    async def _archive(_batch, _config):
+        return None
+
+    monkeypatch.setattr(trace_storage, "archive_batch", _archive)
+    await trace_storage._archive_clickhouse_window(_Client(), "now()", ArchiveConfig("trace-archive/", 30))
+
+    trace_queries = [q for q in queries if q.startswith("SELECT * FROM llm_traces")]
+    assert len(trace_queries) == 2
+    assert all("ORDER BY started_at, toString(id)" in q for q in trace_queries)
+    assert f"LIMIT {trace_storage._ARCHIVE_PAGE_SIZE}" in trace_queries[0]
+    assert trace_storage._ARCHIVE_PAGE_SIZE <= 100
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"id": "x\\' OR 1=1 --", "started_at": "2026-01-01 00:00:00.000"},
+        {"id": "00000000-0000-0000-0000-000000000001", "started_at": "2026-01-01') OR (1=1"},
+    ],
+)
+async def test_the_archive_refuses_a_row_it_cannot_read_as_a_uuid_and_a_timestamp(
+    monkeypatch: pytest.MonkeyPatch, row: dict
+):
+    """#1535: ids and timestamps read back from ClickHouse go into the next
+    queries, so anything that is not a UUID or a timestamp stops the archive."""
+    from app.services import trace_storage
+    from app.services.tracing.trace_archive import ArchiveConfig
+
+    queries: list[str] = []
+    page = [row] + [
+        {"id": f"00000000-0000-0000-0000-{i:012d}", "started_at": "2026-01-01 00:00:00.000"}
+        for i in range(2, trace_storage._ARCHIVE_PAGE_SIZE + 1)
+    ]
+    page.reverse()
+
+    class _Client:
+        async def query_json_rows(self, query: str):
+            queries.append(query)
+            return page if query.startswith("SELECT * FROM llm_traces") and len(queries) == 1 else []
+
+    async def _archive(_batch, _config):
+        return None
+
+    monkeypatch.setattr(trace_storage, "archive_batch", _archive)
+    with pytest.raises(ValueError):
+        await trace_storage._archive_clickhouse_window(_Client(), "now()", ArchiveConfig("trace-archive/", 30))
+    assert len(queries) == 1

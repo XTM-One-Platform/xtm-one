@@ -102,6 +102,9 @@ KIND_PHASE: dict[str, str] = {
     "applied_change": STAGE_REMEDIATION,
     # A detection gap the detection desk proposed on the case, or its answer (#2393).
     "detection_gap": STAGE_REMEDIATION,
+    # A control a person accepted as unmet, and a gap seen again on it with no card (#4384).
+    "accepted_control": STAGE_REMEDIATION,
+    "accepted_residual": STAGE_REMEDIATION,
 }
 
 #: The phase a gate of the CTEM catalog (``builtin_fleet_docs.CTEM_GATE_KEYS``) belongs to.
@@ -117,7 +120,10 @@ GATE_PHASE: dict[str, str] = {
 }
 
 #: Kinds that happen in whatever phase the case is in (state, owner, due, SLA, a note).
-CARRY_KINDS: frozenset[str] = frozenset({"state", "owner", "due", "note", "sla_breached", "owner_requested", "stalled"})
+CARRY_KINDS: frozenset[str] = frozenset(
+    # loop_requested: a person or a supervising run asked the loop to run again (#4353).
+    {"state", "owner", "due", "note", "sla_breached", "owner_requested", "stalled", "loop_requested"}
+)
 
 #: Kinds that record a change of the case (rendered with from -> to).
 CHANGE_KINDS: frozenset[str] = frozenset(
@@ -232,6 +238,7 @@ def headline(event: Mapping[str, Any]) -> str | None:
     """One sentence that says what the event did; a note's first sentence, never its whole body.
 
     ``None`` when the event's own label says it all (the UI words it from kind, from and to).
+    A note is markdown (#4361): its headline is plain text, the markup stripped.
     """
     kind = event.get("kind") or ""
     reason = (event.get("reason") or "").strip()
@@ -239,10 +246,218 @@ def headline(event: Mapping[str, Any]) -> str | None:
         return ANNOUNCED_HEADLINE.get(reason.lower(), ANNOUNCED_DEFAULT)
     if kind != "note" or not reason:
         return None
-    first = re.split(r"(?<=[.!?])\s+|\n", reason, maxsplit=1)[0].strip()
+    line = next((plain_text(raw) for raw in reason.splitlines() if plain_text(raw)), "")
+    first = re.split(r"(?<=[.!?])\s+", line, maxsplit=1)[0].strip()
     if len(first) > HEADLINE_MAX:
         first = first[: HEADLINE_MAX - 1].rstrip() + "\u2026"
-    return first
+    return first or None
+
+
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MD_LEAD = re.compile(r"^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*)+")
+_MD_MARK = re.compile(r"(\*\*|__|`|~~|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w))")
+
+
+def plain_text(line: str) -> str:
+    """One markdown line as plain text: a link by its words, no emphasis, code ticks or list mark (#4361)."""
+    text = _MD_LINK.sub(r"\1", line or "")
+    text = _MD_LEAD.sub("", text)
+    return _MD_MARK.sub("", text).strip()
+
+
+# --- Readable case notes (#4361) --------------------------------------------
+# A case note is read by a person on the case page: what in the prose is an id,
+# a key or a tool name moves to a trailing References line (never dropped), and
+# the first line is a headline of at most NOTE_HEADLINE_MAX characters. The same
+# things a decision card keeps out (``decision_ask.unreadable_reasons``).
+
+#: The first line of a note: one headline a person reads in the History row.
+NOTE_HEADLINE_MAX = 120
+#: The line the moved ids are listed on.
+REFERENCES_HEAD = "References:"
+
+_ADDRESS = re.compile(r"\bhttps?://\S+|[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE)
+#: The word that names a reference (``run``, ``work item``): kept in the prose before the marker
+#: and repeated on the References line, so ``refs`` still reads ``run <id>`` there.
+_QUALIFIER = r"(?P<qualifier>(?:the\s+)?(?:decision\s+item|work\s+item|item|task|run|gate|key|tool|via)\s+)?"
+_REFERENCE_TOKENS = (
+    # A UUID, then a hexadecimal id of 8 characters or more (one digit and one letter at least).
+    _UUID,
+    r"(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?:\.{2,3}|\u2026)?",
+    # A work item or correlation key (``office:x``, ``ctem:remediation:<id>``), never a time (``10:30``).
+    r"[a-z][a-z0-9_-]*:[a-z0-9](?:[a-z0-9_.:-]*[a-z0-9_])?",
+    # A gate key of the CTEM catalog (``ctem.remediation.decision``).
+    r"ctem(?:\.[a-z0-9_]+){1,4}",
+    # A tool or option key (``find_assets_running``, ``act_now``): moved only when the note names it as
+    # one (see :func:`_is_key`), so a plain snake_case word (``tls_findings``) stays in the prose (#4581).
+    r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+",
+)
+_SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", re.IGNORECASE)
+#: The verbs a tool name opens with (``find_assets_running``): a bare snake_case word led by one is a
+#: tool; any other bare snake_case word is prose (#4581).
+_TOOL_VERB = re.compile(
+    r"(?:get|list|search|lookup|query|check|create|add|update|delete|manage|run|submit|scan|count|find|"
+    r"enrich|download|export|import|promote|merge|upload|remove|resolve|publish|validate|request|apply|"
+    r"dispatch|generate|render|fetch|load|store|complete|claim|schedule|cancel|reschedule|spawn|consult|"
+    r"inspect|record|dispose|send|reply|forward|read|write|edit|attach|detach|archive|approve|start|stop)_",
+    re.IGNORECASE,
+)
+#: One entry of an existing References line: ``[2] run <id>``.
+_REFERENCE_ENTRY = re.compile(r"^\[(\d+)\]\s*(.+?)\s*$")
+_REFERENCE = re.compile(
+    r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-])",
+    re.IGNORECASE,
+)
+_RUNNING_VERSION = re.compile(r"\brunning\b[^\n]{0,80}?\b\d+\.\d+(?:\.\d+)+\b", re.IGNORECASE)
+_AS_OF = re.compile(r"\bas of\b", re.IGNORECASE)
+
+
+def _tidy(line: str) -> str:
+    line = re.sub(r"\(\s*[,;]?\s*\)", "", line)
+    line = re.sub(r"[ \t]{2,}", " ", line)
+    line = re.sub(r"\s+([,.;:!?)])", r"\1", line)
+    line = re.sub(r"([,;:])(?=[,;:.])", "", line)
+    return line.rstrip(" ,;:").rstrip() if line.strip() else ""
+
+
+def _headline_split(line: str) -> list[str]:
+    """A first line longer than the headline width, split after its first sentence or a word."""
+    if len(line) <= NOTE_HEADLINE_MAX:
+        return [line]
+    end = re.search(r"[.!?](?=\s)", line[: NOTE_HEADLINE_MAX + 1])
+    cut = end.end() if end else line.rfind(" ", 0, NOTE_HEADLINE_MAX)
+    if cut <= 0:
+        cut = NOTE_HEADLINE_MAX
+    return [line[:cut].rstrip(), line[cut:].strip()]
+
+
+def readable_note(text: str, *, now: datetime | None = None) -> str:
+    """*text* as a person reads it on the case page (#4361). Pure.
+
+    Ids, work item keys, gate keys and tool names in the prose move to a trailing
+    ``References:`` line (each once, numbered, with the word that named it, so ``refs``
+    still reads ``run <id>``); the prose keeps a numbered marker in its place
+    (``run [1]``), so no sentence is left with a dangling word (UX round 1 on #4375,
+    B1). A URL or an email address stays. The first line is a
+    headline of at most :data:`NOTE_HEADLINE_MAX` characters (a longer one is split
+    after its first sentence). A note quoting running versions without a read
+    time gets ``as of`` *now*. Code blocks are left as written.
+
+    A note that already carries a References line keeps one (#4581): its entries
+    keep their numbers, an id it lists is cited by its number, and a new entry is
+    numbered after its highest ``[n]`` and added to that same line. A bare
+    snake_case word is moved only when it reads as a tool or option key (named
+    ``tool``, ``via`` or ``key``, backticked, or led by a tool verb).
+    """
+    lines = (text or "").strip().splitlines()
+    found = _References(lines)
+    out: list[str] = []
+    fenced = False
+    references_at: int | None = None
+    for raw in lines:
+        if raw.lstrip().startswith("```"):
+            fenced = not fenced
+            out.append(raw)
+            continue
+        if fenced or raw.strip().startswith(REFERENCES_HEAD):
+            if not fenced and references_at is None:
+                references_at = len(out)
+            out.append(raw)
+            continue
+        kept: list[str] = []
+        last = 0
+        for address in _ADDRESS.finditer(raw):
+            kept.append(_move(raw[last : address.start()], found))
+            kept.append(address.group(0))
+            last = address.end()
+        kept.append(_move(raw[last:], found))
+        line = "".join(kept)
+        out.append(_tidy(line) if line != raw else raw)
+    while out and not out[0].strip():
+        out.pop(0)
+        if references_at is not None:
+            references_at -= 1
+    if found.added and references_at is not None:
+        # One References line, never two (#4581): the new entries join the note's own line.
+        out[references_at] = out[references_at].rstrip().rstrip(";") + "; " + found.line()
+    if out and references_at != 0:
+        out[:1] = _headline_split(out[0])
+    body = "\n".join(out).rstrip()
+    if now is not None and _RUNNING_VERSION.search(body) and not _AS_OF.search(body):
+        body += f"\n\nRunning versions as of {now.astimezone(UTC):%Y-%m-%d %H:%M} UTC."
+    if found.added and references_at is None:
+        body += f"\n\n{REFERENCES_HEAD} " + found.line()
+    return body.strip()
+
+
+class _References:
+    """The references of one note: those its own References line lists, then the ones moved out of its prose."""
+
+    def __init__(self, lines: list[str]) -> None:
+        #: A reference or a listed id (lower case) -> its number.
+        self.numbers: dict[str, int] = {}
+        #: The entries moved out of the prose, in order, with their numbers.
+        self.added: list[tuple[int, str]] = []
+        last = 0
+        fenced = False
+        for raw in lines:
+            if raw.lstrip().startswith("```"):
+                fenced = not fenced
+            if fenced or not raw.strip().startswith(REFERENCES_HEAD):
+                continue
+            for entry in raw.strip()[len(REFERENCES_HEAD) :].split(";"):
+                marked = _REFERENCE_ENTRY.match(entry.strip())
+                if not marked:
+                    continue
+                n, ref = int(marked.group(1)), marked.group(2).rstrip(".").strip()
+                last = max(last, n)
+                self.numbers.setdefault(ref.lower(), n)
+                # The id itself (the last word of ``run <id>``) is cited by the same number.
+                self.numbers.setdefault(ref.split()[-1].lower(), n)
+        self.next = last + 1
+
+    def number(self, ref: str, token: str) -> int:
+        for key in (ref.lower(), token.lower()):
+            if key in self.numbers:
+                return self.numbers[key]
+        n = self.next
+        self.next += 1
+        self.added.append((n, ref))
+        self.numbers[ref.lower()] = n
+        return n
+
+    def line(self) -> str:
+        return "; ".join(f"[{n}] {ref}" for n, ref in self.added)
+
+
+def _is_key(match: re.Match[str]) -> bool:
+    """Whether a matched token is a reference: a bare snake_case word is one only when it reads as a key."""
+    token = match.group("token")
+    if not _SNAKE.fullmatch(token):
+        return True
+    qualifier = (match.group("qualifier") or "").strip().lower()
+    if re.search(r"\b(?:tool|via|key)$", qualifier) or "`" in match.group(0):
+        return True
+    return _TOOL_VERB.match(token) is not None
+
+
+def _move(prose: str, found: _References) -> str:
+    """*prose* with each reference token replaced by its marker ``[n]``, each numbered once in *found*.
+
+    The word that named the token stays in the prose (``run [1]``, ``via [2]``); the
+    References line repeats it without ``the`` or ``via`` (``[1] run <id>``). A plain
+    snake_case word is left in the prose (#4581).
+    """
+
+    def _out(match: re.Match[str]) -> str:
+        if not _is_key(match):
+            return match.group(0)
+        qualifier = match.group("qualifier") or ""
+        named = re.sub(r"^(?:the\s+)?(?:via\b\s*)?", "", qualifier.strip(), flags=re.IGNORECASE)
+        ref = re.sub(r"\s+", " ", f"{named} {match.group('token')}").strip()
+        return f"{qualifier}[{found.number(ref, match.group('token'))}]"
+
+    return _REFERENCE.sub(_out, prose)
 
 
 def refs(event: Mapping[str, Any]) -> list[dict[str, Any]]:

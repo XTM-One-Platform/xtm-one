@@ -114,6 +114,7 @@ from app.api.v1 import (
     learning,
     llm_proxy,
     lmstudio,
+    login_history,
     mcp_endpoint,
     mcp_oauth,
     mcp_platform,
@@ -154,6 +155,7 @@ from app.api.v1 import (
     search,
     secret_vaults,
     security_audit,
+    settings_sso,
     shared_state,
     supabase_console,
     tasks,
@@ -174,6 +176,7 @@ from app.api.v1 import (
     xtm_hub_registration,
 )
 from app.api.v1 import settings as settings_api
+from app.api.v1.agent_adoption import router as agent_adoption_router
 from app.api.v1.agent_chats import router as agent_chat_router
 from app.api.v1.agent_memory import router as agent_memory_router
 from app.api.v1.agent_skills import router as agent_skill_router
@@ -2299,6 +2302,85 @@ async def _do_all_startup_work() -> None:
     _BACKGROUND_ONE_OFFS.add(_boot_handoff_task)
     _boot_handoff_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
 
+    # #4367: the (CVE, family) signals a commit id or a placeholder version split, merged once per
+    # repair version (a Redis marker, one replica under an advisory lock); held signals untouched.
+    from app.services.ctem_family_key_repair import run_upgrade_repair
+
+    _family_repair_task = asyncio.create_task(run_upgrade_repair(), name="ctem-family-key-repair")
+    _BACKGROUND_ONE_OFFS.add(_family_repair_task)
+    _family_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4418: the OpenAEV finding signals whose subject was the finding id get their asset, and the
+    # pseudo exposure key of their case is replaced, once per repair version, one replica.
+    from app.services.ctem_finding_subject_repair import run_upgrade_repair as run_finding_subject_repair
+
+    _finding_subject_task = asyncio.create_task(run_finding_subject_repair(), name="ctem-finding-subject-repair")
+    _BACKGROUND_ONE_OFFS.add(_finding_subject_task)
+    _finding_subject_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4380: the detection desk's duplicate gap items (one per inject before, one per asset x
+    # technique x root cause now) merged into the oldest, once per merge version, one replica.
+    from app.services.ctem_detection_gap_merge import run_upgrade_merge
+
+    _gap_merge_task = asyncio.create_task(run_upgrade_merge(), name="ctem-detection-gap-merge")
+    _BACKGROUND_ONE_OFFS.add(_gap_merge_task)
+    _gap_merge_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4383: the past_due cards and case-keyed items a case close left open, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock); held items untouched.
+    from app.services.ctem_past_due_repair import run_upgrade_repair as run_past_due_repair
+
+    _past_due_repair_task = asyncio.create_task(run_past_due_repair(), name="ctem-past-due-repair")
+    _BACKGROUND_ONE_OFFS.add(_past_due_repair_task)
+    _past_due_repair_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4566: the OpenAEV signals whose source link was the OpenAEV home, linked to their object
+    # once per repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.ctem_openaev_link_repair import run_upgrade_repair as run_openaev_link_repair
+
+    _openaev_link_task = asyncio.create_task(run_openaev_link_repair(), name="ctem-openaev-link-repair")
+    _BACKGROUND_ONE_OFFS.add(_openaev_link_task)
+    _openaev_link_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4444: the open code_flaw / new_vulnerability cases opened before #4125 re-decided under the
+    # vulnerability policy of today, once per repair version (a Redis marker, one replica).
+    from app.services.ctem_scope_gate_backfill import run_upgrade_repair as run_vulnerability_backfill
+
+    _vuln_backfill_task = asyncio.create_task(run_vulnerability_backfill(), name="ctem-vulnerability-backfill")
+    _BACKGROUND_ONE_OFFS.add(_vuln_backfill_task)
+    _vuln_backfill_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4377: the open desk gap items of copy simulations of a closed case's scenario, cancelled once.
+    from app.services.ctem_copy_simulation import run_upgrade_sweep
+
+    _copy_gap_task = asyncio.create_task(run_upgrade_sweep(), name="ctem-copy-simulation-gap-sweep")
+    _BACKGROUND_ONE_OFFS.add(_copy_gap_task)
+    _copy_gap_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4379: the open items and armed timers of cases merged away before the merge ended them,
+    # cancelled once (a Redis marker, one replica under an advisory lock); idempotent.
+    from app.services.ctem_cases_store import run_merged_work_cleanup
+
+    _merged_work_task = asyncio.create_task(run_merged_work_cleanup(), name="ctem-merged-work-cleanup")
+    _BACKGROUND_ONE_OFFS.add(_merged_work_task)
+    _merged_work_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4388: the cards filed before one person, one open decision per CTEM case, ended once per
+    # repair version (a Redis marker, one replica under an advisory lock).
+    from app.services.work_item_case_decision_fold import run_upgrade_repair as run_case_decision_repair
+
+    _case_decision_task = asyncio.create_task(run_case_decision_repair(), name="ctem-case-decision-fold")
+    _BACKGROUND_ONE_OFFS.add(_case_decision_task)
+    _case_decision_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
+    # #4435: the cases whose flagged agent-based decision the loop cancelled before its replacement
+    # could be filed get one loop run, once per repair version (a Redis marker, one replica).
+    from app.services.ctem_decision_executor import run_upgrade_repair as run_executor_refile_repair
+
+    _executor_refile_task = asyncio.create_task(run_executor_refile_repair(), name="ctem-executor-refile-repair")
+    _BACKGROUND_ONE_OFFS.add(_executor_refile_task)
+    _executor_refile_task.add_done_callback(_BACKGROUND_ONE_OFFS.discard)
+
     # Start the Discord gateway bot (if configured).  Like the S3 / branding /
     # telemetry blocks around it, the gateway is OPTIONAL: a failure here
     # (DB hiccup loading the bot row, credential decrypt error, missing
@@ -2998,6 +3080,11 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "name": "groups",
         "description": "Group management (admin only). Create groups and manage "
         "memberships for entity sharing.",
+    },
+    {
+        "name": "login-history",
+        "description": "A person's own last successful sign-ins, and the number "
+        "shown platform-wide (Enterprise Edition).",
     },
     {
         "name": "audit-logs",
@@ -4431,6 +4518,9 @@ application.include_router(
     settings_api.router, prefix="/api/v1/settings", tags=["settings"]
 )
 application.include_router(
+    settings_sso.router, prefix="/api/v1/settings", tags=["settings"]
+)
+application.include_router(
     file_retention_router, prefix="/api/v1/settings/file-retention", tags=["settings"]
 )
 application.include_router(
@@ -4527,6 +4617,7 @@ application.include_router(
 application.include_router(memory_consolidations_agent_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(memory_consolidations_me_router, prefix="/api/v1/settings", tags=["settings"])
 application.include_router(agent_chat_router, prefix="/api/v1/agents", tags=["agents"])
+application.include_router(agent_adoption_router, prefix="/api/v1/agents", tags=["agents"])
 application.include_router(agent_skill_router, prefix="/api/v1/skills", tags=["skills"])
 application.include_router(agents.router, prefix="/api/v1/agents", tags=["agents"])
 # Platform Health (#101 S1): served under /api/v1/health; the former
@@ -4823,6 +4914,9 @@ application.include_router(scim.tokens_router, prefix="/api/v1/scim/tokens", tag
 application.include_router(insights.router, prefix="/api/v1/insights", tags=["insights"])
 application.include_router(
     audit_logs.router, prefix="/api/v1/audit-logs", tags=["audit-logs"]
+)
+application.include_router(
+    login_history.router, prefix="/api/v1/login-history", tags=["login-history"]
 )
 application.include_router(
     admin_objects.router, prefix="/api/v1/admin/objects", tags=["admin-objects"]

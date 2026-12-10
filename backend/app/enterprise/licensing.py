@@ -58,6 +58,10 @@ LICENSE_LEGACY_OID_CREATOR = ObjectIdentifier("2.14521.4.4.30")
 
 LICENSE_TYPES = ("standard", "lts", "trial", "nfr", "ci")
 GLOBAL_LICENSE = "global"
+# What a license past its expiry keeps validating, unless trial or CI.
+LICENSE_GRACE = timedelta(days=90)
+# Types with no grace and no expiry warning.
+_SHORT_LIVED_TYPES = ("trial", "ci")
 GRACE_PERIOD_MONTHS = 3
 CACHE_TTL_SECONDS = 300  # 5 minutes
 
@@ -146,6 +150,14 @@ class XTMLicenseInfo(LicenseInfo):
     def covers_every_module(self) -> bool:
         """Whether the licence grants every module by design (model 2 or later)."""
         return self.license_model >= FILIGRAN_LICENSE_MODEL_EE_EVERYWHERE
+
+
+def license_end(info: LicenseInfo) -> datetime:
+    """When *info* stops validating: its expiry, plus :data:`LICENSE_GRACE`
+    unless it is a trial or CI license."""
+    if info.license_type in _SHORT_LIVED_TYPES:
+        return info.license_expiration_date
+    return info.license_expiration_date + LICENSE_GRACE
 
 
 def _extract_string_from_der(data: bytes) -> str:
@@ -445,7 +457,7 @@ def decode_license_pem(
         )
 
         # Expiration prevention warning (< 3 months left)
-        if info.license_type not in ("trial", "ci"):
+        if info.license_type not in _SHORT_LIVED_TYPES:
             remaining = info.license_expiration_date - now
             info.license_expiration_prevention = remaining < timedelta(days=90)
 
@@ -453,10 +465,10 @@ def decode_license_pem(
         info.license_validated = info.license_valid_cert and info.license_platform_match
 
         if info.license_validated and info.license_expired:
-            if info.license_type in ("trial", "ci"):
+            if info.license_type in _SHORT_LIVED_TYPES:
                 info.license_validated = False
             else:
-                grace_end = info.license_expiration_date + timedelta(days=90)
+                grace_end = license_end(info)
                 info.license_extra_expiration = now < grace_end
                 info.license_extra_expiration_days = max(
                     0, int((grace_end - now).total_seconds() / 86400)

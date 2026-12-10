@@ -573,7 +573,10 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         ),
         ToolDefinition(
             name="list_opencti_background_tasks",
-            description="Read-only: the newest OpenCTI background tasks with progress, completion and errors.",
+            description=(
+                "Read-only: the newest OpenCTI background tasks with progress, completion and errors "
+                "(create one with create_opencti_background_task)."
+            ),
             input_schema={"type": "object", "properties": {}, "required": []},
             source=_SOURCE,
         ),

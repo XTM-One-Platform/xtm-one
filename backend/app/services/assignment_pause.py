@@ -81,9 +81,9 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import ColumnElement, exists, or_, select
@@ -272,6 +272,7 @@ def pause_assignment(
     actor_user_id: uuid.UUID | str | None = None,
     actor_label: str,
     now: datetime | None = None,
+    event_extra: Mapping[str, Any] | None = None,
 ) -> None:
     """Flip *assignment* to paused and stamp WHO/WHAT/WHEN/WHY on it.
 
@@ -291,6 +292,11 @@ def pause_assignment(
         acted as). ``None`` for autonomous system pauses.
     actor_label
         Display label — a user's email, an agent name, or a component name.
+    event_extra
+        What the caller knows of the cause for the ``assignment.paused``
+        platform event (#4416): ``provider``, ``integration_id``,
+        ``consecutive_failures``, ``run_id``. The event is raised once the
+        caller's transaction commits (:func:`queue_paused_event`).
     """
     if reason not in PAUSE_REASONS:
         logger.warning(
@@ -344,6 +350,109 @@ def pause_assignment(
         actor_user_id or "-",
         details,
     )
+    queue_paused_event(assignment, event_extra)
+
+
+# -- The assignment.paused platform event (#4416) ---------------------------------
+#
+# A fleet orchestrator watches its members through platform_event listeners;
+# a pause the platform decides by itself (auth_quarantine, stale_reference,
+# invalid_schedule) used to reach only the owner's Activity feed, so the next
+# scheduled slots were skipped unseen. Every pause goes through
+# pause_assignment, so the event is queued there, on the session that carries
+# the assignment, and raised after that session's root commit: a rollback
+# drops it with the pause, and a publish failure never undoes a committed pause.
+
+#: ``session.info`` key of the ``assignment.paused`` payloads waiting for the commit.
+_PENDING_PAUSED_EVENTS = "assignment_paused_events_pending"
+#: The publish tasks in flight (a task with no reference may be collected).
+_publish_tasks: set[Any] = set()
+
+
+def paused_event_data(assignment: Assignment, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The ``assignment.paused`` payload of a just-paused *assignment*, read now (never after the commit)."""
+    from app.services.platform_events import assignment_paused_data
+
+    extra = dict(extra or {})
+    reason = str(assignment.paused_reason or "")
+    return assignment_paused_data(
+        assignment_id=assignment.id,
+        assignment_name=assignment.name,
+        agent_id=assignment.agent_id,
+        reason=reason,
+        system=reason in SYSTEM_REASONS,
+        details=assignment.paused_details,
+        paused_by_label=assignment.paused_by_label,
+        owner_user_id=assignment.user_id,
+        is_company_managed=bool(assignment.is_company_managed),
+        provider=extra.get("provider"),
+        integration_id=extra.get("integration_id"),
+        consecutive_failures=extra.get("consecutive_failures"),
+        run_id=extra.get("run_id"),
+    )
+
+
+def queue_paused_event(assignment: Assignment, extra: Mapping[str, Any] | None = None) -> None:
+    """Raise ``assignment.paused`` for *assignment* once its session's transaction commits.
+
+    Nothing for a routine stamp (:data:`EXPECTED_REASONS`: a copy born switched
+    off, a seeded row) or a row not saved yet (no id: those are the same copy
+    paths), nor for an assignment attached to no session (nobody commits it
+    here). Never raises: the event is a side channel of the pause.
+    """
+    try:
+        if assignment.paused_reason in EXPECTED_REASONS or assignment.id is None:
+            return
+        from sqlalchemy.orm import object_session
+
+        session = object_session(assignment)
+        if session is None:
+            logger.debug("Assignment '%s' paused outside a session: no assignment.paused", assignment.name)
+            return
+        register_paused_event_listeners()
+        session.info.setdefault(_PENDING_PAUSED_EVENTS, []).append(paused_event_data(assignment, extra))
+    except Exception:
+        logger.warning("assignment.paused not queued for '%s'", getattr(assignment, "name", "?"), exc_info=True)
+
+
+def _after_commit(session: Any) -> None:
+    """Publish the queued ``assignment.paused`` events once the root transaction commits."""
+    try:
+        if session.in_nested_transaction():
+            return  # a SAVEPOINT release, not the durable commit
+    except Exception:  # an inspection error must not cost the queued events
+        logger.debug("assignment.paused: nested transaction state unreadable", exc_info=True)
+    pending = session.info.pop(_PENDING_PAUSED_EVENTS, None)
+    if not pending:
+        return
+    try:
+        import asyncio
+
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        logger.warning("%d assignment pause(s) committed outside an event loop: not published", len(pending))
+        return
+    from app.services.platform_events import publish_many
+
+    task = loop.create_task(publish_many(("assignment.paused", data) for data in pending))
+    _publish_tasks.add(task)
+    task.add_done_callback(_publish_tasks.discard)
+
+
+def _after_soft_rollback(session: Any, previous_transaction: Any) -> None:
+    """An outer rollback drops the pauses its transaction carried, and their events."""
+    if previous_transaction.parent is None:
+        session.info.pop(_PENDING_PAUSED_EVENTS, None)
+
+
+def register_paused_event_listeners() -> None:
+    """Install the commit and rollback listeners on every session (idempotent)."""
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    for name, fn in (("after_commit", _after_commit), ("after_soft_rollback", _after_soft_rollback)):
+        if not event.contains(Session, name, fn):
+            event.listen(Session, name, fn)
 
 
 def clear_pause_provenance(assignment: Assignment) -> None:

@@ -212,9 +212,10 @@ async def test_recompute_merges_and_resolves_only_what_the_reader_confirms_close
     monkeypatch.setattr("app.services.ctem_cases_view.forget_view", forget)
     answer = await source.recompute_for_user(db, organization_id=uuid.uuid4(), user_id="u-1", vertical="cyber")
     assert answer["applied"] is True and answer["created"] == 1 and answer["issues"] == 1
-    assert db.commits == 1 and forgotten == ["u-1"]
-    # #1953: the write phase fails fast on a held row instead of waiting until the statement timeout.
-    assert [p for s, p in db.executed if "lock_timeout" in s] == [{"timeout": source.WRITE_LOCK_TIMEOUT}]
+    # #4592: the remap commits before the first case, the last case's write at the end; every write
+    # transaction (the first and the one after each commit) fails fast on a held row (#1953).
+    assert db.commits == 2 and forgotten == ["u-1"]
+    assert [p for s, p in db.executed if "lock_timeout" in s] == [{"timeout": source.WRITE_LOCK_TIMEOUT}] * 2
     assert asked == [["opencti:v-1", "opencti:v-9"]]
     assert applied == [["opencti:v-9"] if complete else []]
 
@@ -280,7 +281,7 @@ async def test_recompute_applies_when_opencti_and_openaev_answer(monkeypatch):
     async def stack(db):
         return STACK
 
-    async def creds(db, user_id, provider):
+    async def creds(db, user_id, provider, **_kw):
         return (f"https://{provider}", {})
 
     async def read_opencti(client, base_url, headers, stack):

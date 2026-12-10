@@ -27,6 +27,7 @@ import {
   gateReason,
   latestGate,
   parseRemediationOption,
+  remediationDecidedLabel,
   remediationDecisionKey,
   remediationOptionLines,
 } from "./case-gates";
@@ -65,7 +66,12 @@ export function CaseRemediationDecision({
   const decided = record ? record.status === "answered" || record.status === "passed_automatically" : gate?.to === "answered" || gate?.to === "passed_automatically";
   const chosenRaw = record?.option?.key ?? (decided ? gate?.evidence : null) ?? null;
   const chosenKey = chosenRaw && !freeTextAnswer(chosenRaw) ? chosenRaw : null;
-  const chosenLabel = chosenKey ? options.find((o) => o.key.toLowerCase() === chosenKey.toLowerCase())?.label ?? null : null;
+  // By the option line's key, else (the markdown note writes no key, #4361) the record's label or the note's headline.
+  const chosenLabel = chosenKey
+    ? options.find((o) => o.key.toLowerCase() === chosenKey.toLowerCase())?.label ??
+      record?.option?.label ??
+      (decided ? remediationDecidedLabel(history) : null)
+    : null;
   // Who answered: their directory name, else "a person", never the raw id.
   const who = gate?.to === "answered" ? ((gate.reason && personName?.(gate.reason)) || t_i18n("a person")) : null;
   const why = gate ? gateReason(gate.reason, gate.to) : null;
@@ -136,7 +142,7 @@ export function CaseRemediationDecision({
         )}
         {/* While a person can answer, the decision card lists the options; otherwise they read as cards, the chosen one marked. */}
         {options.length > 0 && !(waiting && item && !applying.applying) && (
-          <RemediationOptionCards options={options} chosenKey={chosenKey} decided={decided} />
+          <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided={decided} />
         )}
       </CardContent>
     </Card>

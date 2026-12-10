@@ -207,25 +207,22 @@ async def test_store_knowledge_zero_chunks_no_auto_retry_when_disabled():
 
 
 @pytest.mark.asyncio
-async def test_store_knowledge_no_extractable_text_marks_error_without_blaming_provider():
-    """All chunks filtered as too short -> doc.status='error' with a
-    no-extractable-text reason; the agent-facing message must NOT blame the
-    embedding provider and no auto-retry is scheduled (structural failure)."""
+async def test_store_knowledge_no_extractable_text_is_refused_without_a_row():
+    """All chunks too short (#4387): the write is refused before any row is
+    created, so no document stays in error for good; the answer names the
+    minimum and does not blame the embedding provider."""
     content, doc, session = await _run_store_knowledge(
         embed_side_effect=AssertionError("embed must not be called"),
         chunks=["short", "tiny"],
     )
 
-    assert doc.status == "error"
-    assert "no extractable text" in (doc.error_message or "")
-    assert doc.chunk_count == 0
-    assert session.committed is True
+    assert doc is None
+    assert session.committed is False
     assert content.startswith("Error:")
-    assert "no extractable text" in content
+    assert "was NOT stored" in content
+    assert "at least 10 characters" in content
+    assert "No document was created" in content
     assert "provider" not in content.lower()
-    # Structural failure: never auto-retried (mirrors document_processor).
-    assert doc.embedding_next_retry_at is None
-    assert session.kb.chunk_count == 0
 
 
 @pytest.mark.asyncio

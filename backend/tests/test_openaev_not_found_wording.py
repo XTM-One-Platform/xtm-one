@@ -43,7 +43,7 @@ def test_the_formatted_404_carries_no_digits_and_is_still_recognised():
 
 def test_openaev_annotations_apply_to_the_formatted_404():
     err = _real_404("get asset")
-    assert "three different things" in _annotate_not_found(err)
+    assert "four different things" in _annotate_not_found(err)
     scoped = _annotate_cross_tenant_404(err, "/api/tenants/t1/assets/a1")
     assert scoped is not None and "tenant t1" in scoped
 

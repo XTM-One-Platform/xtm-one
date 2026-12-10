@@ -10,6 +10,7 @@ scheduling, tool approval, and the time to first token on Full Loop.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -854,9 +855,12 @@ async def _run_transfer_turn(
     target_seconds: float = 0.0,
     clock: _FakePerfClock | None = None,
     source_seconds: float = 0.0,
+    target_degraded: list[dict] | None = None,
     **run_kwargs,
 ) -> dict:
     """Run a source turn that hands over to a specialist.
+
+    ``target_degraded`` are the transient states the specialist answers in.
 
     With ``clock`` the turn's ``perf_counter`` is that fake: the source's call
     takes ``source_seconds`` and the target's run ``target_seconds`` of it,
@@ -910,6 +914,7 @@ async def _run_transfer_turn(
                 "calls": [{"kind": "model", "name": "llm_call", "model": "fake-model", "duration_ms": 9.0, "outcome": "success", "usage": {"input": 60, "output": 12}}],
                 "spawned_task_ids": [],
             }
+            kwargs["loop_outcome_out"]["degraded"] = list(target_degraded or [])
             return "the specialist's answer", None
         return await real_run_agent_chat(*args, **kwargs)
 
@@ -1612,11 +1617,19 @@ async def test_a_turn_runs_the_prompt_guard_unless_its_evaluation_turned_it_off(
     assert result["text"] == (MODEL_OUTPUT_WITHHELD_MESSAGE if checked else "the answer")
 
 
-async def _run_consult_turn(*, peer_holds: str | None = None, source_holds: str | None = None, **run_kwargs) -> dict:
+async def _run_consult_turn(
+    *,
+    peer_holds: str | None = None,
+    source_holds: str | None = None,
+    peer_degraded: list[dict] | None = None,
+    **run_kwargs,
+) -> dict:
     """An evaluated turn that consults one peer: the arguments the consult's helper turn was given.
 
     ``peer_holds`` names a tool whose call the peer reports held; ``source_holds``
     one whose call the source holds after the consult.
+    ``peer_degraded`` are the transient states the peer answers in, handed
+    back as ``_run_helper_turn`` does.
     """
     from app.llm.base import ChatResponse
     from app.tools.base import HumanInputRequestedError, ToolCall
@@ -1641,6 +1654,8 @@ async def _run_consult_turn(*, peer_holds: str | None = None, source_holds: str 
         helper_kwargs.append(kwargs)
         if peer_holds and kwargs.get("approvals_out") is not None:
             kwargs["approvals_out"].append({"tool_call_id": "p1", "tool_name": peer_holds, "arguments": {}})
+        if peer_degraded and kwargs.get("degraded_out") is not None:
+            kwargs["degraded_out"].extend(peer_degraded)
         return "the specialist's answer", None
 
     async def _source_loop(**kwargs):
@@ -2700,3 +2715,270 @@ async def test_a_no_person_turn_outside_an_ownerless_sandbox_case_gets_no_trace_
     session = None if ownerless else _sandbox_case([])
     offered, _answers = await _evaluated_turn("anonymous", ownerless=ownerless, session=session)
     assert not {"inspect_my_traces", "get_trace_payload"} & offered
+
+
+# --- The transient states an evaluated turn answered in (#689) --------
+
+
+def _answering(content: str = "the answer", stop_reason: str = "end_turn"):
+    from app.llm.base import ChatResponse
+
+    async def _loop(**kwargs):
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        return ChatResponse(content=content, model="fake-model", stop_reason=stop_reason)
+
+    return _loop
+
+
+def _mcp_manager(*, failed: list[str] | None = None, unreachable: list[str] | None = None) -> SimpleNamespace:
+    """What the MCP loader hands the turn: servers down at load, or at their first call."""
+    return SimpleNamespace(
+        failed_servers=failed or [],
+        unreachable_servers=unreachable or [],
+        failed_server_durations={},
+        auth_broken_servers=AsyncMock(return_value=[]),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_turn_in_no_degraded_state_records_none():
+    _text, eval_out = await _run_eval_turn(_answering())
+
+    assert eval_out["degraded"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_the_run_budget_cut_short_is_recorded():
+    from app.tools.agent_loop import BUDGET_EXHAUSTED_STOP_REASON
+
+    _text, eval_out = await _run_eval_turn(_answering("a partial answer", BUDGET_EXHAUSTED_STOP_REASON))
+
+    assert eval_out["degraded"] == [{"kind": "budget_cut"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_reason", ["timeout", "deadline"])
+async def test_an_answer_the_turn_ran_out_of_time_for_is_recorded(stop_reason):
+    """A model call that never answered, retries included, ends on the loop's
+    apology; the wall clock ends on its notice: neither is reused."""
+    _text, eval_out = await _run_eval_turn(
+        _answering("I'm sorry, the AI model took too long to respond. Please try again.", stop_reason)
+    )
+
+    assert eval_out["degraded"] == [{"kind": "timed_out", "stop_reason": stop_reason}]
+
+
+@pytest.mark.asyncio
+async def test_an_apology_for_a_turn_its_own_timeout_stopped_is_recorded():
+    """The turn's outer timeout cancels the loop and answers with an apology
+    whose stop reason is a plain ``end_turn``: it is still not an answer."""
+
+    async def _stuck(**kwargs):
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        await asyncio.sleep(5)
+
+    with patch.object(agent_chat_mod, "chat_loop_timeout_within", new=lambda *_a, **_kw: 0.05):
+        text, eval_out = await _run_eval_turn(_stuck)
+
+    assert "took too long" in text
+    assert eval_out["degraded"] == [{"kind": "timed_out", "stop_reason": "loop_timeout"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stopped", [True, False], ids=["budget_stopped_the_tools", "budget_never_stopped"])
+async def test_an_answer_given_after_the_budget_stopped_tool_use_is_recorded(stopped):
+    """The budget refused an iteration mid-loop: the forced answer ends on
+    ``end_turn``, from partial work, and is recorded all the same."""
+    from app.llm.base import ChatResponse
+    from app.tools.run_budget import BudgetDimension, BudgetViolation, RunBudget
+
+    budget = RunBudget(max_tool_calls=5)
+
+    async def _build_budget(_db, **_kwargs):
+        return budget
+
+    async def _loop(**kwargs):
+        assert kwargs["budget"] is budget
+        await kwargs["on_event"]({"status": "thinking", "iteration": 1})
+        if stopped:
+            kwargs["budget"].record_stop(
+                BudgetViolation(dimension=BudgetDimension.TOOL_CALLS, spent=2, projected=2, limit=2, gate=2)
+            )
+        return ChatResponse(content="an answer from partial results", model="fake-model", stop_reason="end_turn")
+
+    agent = _loop_agent()
+    agent.budget_config = {"max_tool_calls": 2}
+    with patch("app.tools.run_budget.build_run_budget_for_run", new=_build_budget):
+        _text, eval_out = await _run_eval_turn(_loop, agent)
+
+    assert eval_out["degraded"] == ([{"kind": "budget_cut"}] if stopped else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("manager", "servers"),
+    [
+        pytest.param(_mcp_manager(failed=["Shodan"]), ["Shodan"], id="one_server_down"),
+        # Registered from its cached tools, it failed to connect at its first call.
+        pytest.param(_mcp_manager(unreachable=["Shodan"]), ["Shodan"], id="down_at_first_call"),
+        # The whole MCP loader failed: every server's tools are missing.
+        pytest.param(None, None, id="loader_failed"),
+    ],
+)
+async def test_an_mcp_server_that_could_not_be_reached_is_recorded(manager, servers):
+    agent = _loop_agent()
+    agent.mcp_server_ids = ["mcp-1"]
+    with patch("app.services.builtin_tools.load_custom_and_mcp_tools", new=AsyncMock(return_value=manager)):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == [{"kind": "mcp_unavailable", "servers": servers}]
+
+
+@pytest.mark.asyncio
+async def test_an_agent_bound_only_to_disabled_mcp_servers_is_not_degraded():
+    """Nothing enabled to load is not an outage: the loader's empty manager
+    leaves the answer reusable, turn after turn."""
+    agent = _loop_agent()
+    agent.mcp_server_ids = ["mcp-disabled"]
+    with patch("app.services.builtin_tools.load_custom_and_mcp_tools", new=AsyncMock(return_value=_mcp_manager())):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["prepare", "finalize"])
+@pytest.mark.parametrize("loaded", [True, False], ids=["tool_failed", "tool_not_loaded"])
+async def test_a_failed_pipeline_step_of_an_llm_agent_is_recorded(stage, loaded):
+    """The turn goes on without the step, as in chat; the evaluation is told."""
+    agent = _loop_agent()
+    setattr(agent, f"{stage}_tool_ref", {"tool_name": "step_tool"})
+    failing = _pipeline_exec(ToolResult(tool_call_id="s", content="upstream down", is_error=True))
+    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+
+    async def _load(*_args, **_kwargs):
+        return (step_defs, failing) if loaded else None
+
+    with patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=_load):
+        _text, eval_out = await _run_eval_turn(_answering(), agent)
+
+    assert eval_out["degraded"] == [{"kind": "pipeline_step_failed", "stage": stage, "tool": "step_tool"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "failure"),
+    [
+        ("prepare", "not_loaded"),
+        ("finalize", "not_loaded"),
+        ("finalize", "raised"),
+    ],
+)
+async def test_a_pipeline_step_a_skip_llm_agent_went_on_without_is_recorded(stage, failure):
+    """The fast path answers without the step (the user's text, or PREPARE's
+    output unfinalized): scored, but never reused."""
+    step_defs = [ToolDefinition(name="step_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})]
+    other = _pipeline_exec(ToolResult(tool_call_id="o", content="prepared"))
+
+    async def _load(_db, ref, *_args, **_kwargs):
+        if ref.get("tool_name") != "step_tool":
+            return step_defs, other
+        if failure == "raised":
+            raise RuntimeError("the custom tool's sandbox is down")
+        return None
+
+    refs = {"prepare_tool_ref": {"tool_name": "other_tool"}, f"{stage}_tool_ref": {"tool_name": "step_tool"}}
+    eval_out: dict = {}
+    outcome: dict = {}
+    with (
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=_load),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch("app.llm.router.get_llm_for_user", new=AsyncMock()),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=object(),  # type: ignore[arg-type]
+            user_id=USER_ID,
+            agent=_agent(skip_llm=True, **refs),  # type: ignore[arg-type]
+            history=[],
+            user_message="raw input",
+            evaluation_mode=True,
+            eval_result_out=eval_out,
+            loop_outcome_out=outcome,
+        )
+
+    expected = [{"kind": "pipeline_step_failed", "stage": stage, "tool": "step_tool"}]
+    assert eval_out["degraded"] == expected
+    # Handed on to whatever consulted or transferred to it.
+    assert outcome["degraded"] == expected
+
+
+@pytest.mark.asyncio
+async def test_a_skip_llm_turn_whose_steps_all_ran_records_no_degraded_state():
+    eval_out: dict = {}
+    with (
+        patch.object(agent_chat_mod, "_load_pipeline_tool_standalone", new=AsyncMock(return_value=(
+            [ToolDefinition(name="prep_tool", description="", input_schema={"type": "object", "properties": {"input": {"type": "string"}}})],
+            _pipeline_exec(ToolResult(tool_call_id="p", content="prepared")),
+        ))),
+        patch("app.core.redis.redis_client", new=AsyncMock(return_value=_FakeRedis())),
+        patch("app.llm.router.get_llm_for_user", new=AsyncMock()),
+    ):
+        await agent_chat_mod.run_agent_chat(
+            db=object(),  # type: ignore[arg-type]
+            user_id=USER_ID,
+            agent=_agent(skip_llm=True, prepare_tool_ref={"tool_name": "prep_tool"}),  # type: ignore[arg-type]
+            history=[],
+            user_message="raw input",
+            evaluation_mode=True,
+            eval_result_out=eval_out,
+        )
+
+    assert eval_out["degraded"] == []
+
+
+# --- A helper's transient states are the answer's (#689) -------------
+
+_SHODAN_DOWN = {"kind": "mcp_unavailable", "servers": ["Shodan"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True], ids=["answered", "failed_part_way"])
+async def test_a_helpers_degraded_states_join_the_callers(raises):
+    async def _helper(*_args, **kwargs):
+        kwargs["loop_outcome_out"]["degraded"] = [_SHODAN_DOWN]
+        if raises:
+            raise RuntimeError("the helper failed part-way")
+        return "the helper's answer", None
+
+    caller_states: list[dict] = [{"kind": "budget_cut"}]
+    with patch.object(agent_chat_mod, "run_agent_chat", new=_helper), contextlib.suppress(RuntimeError):
+        await agent_chat_mod._run_helper_turn(object(), "user", object(), [], "question?", degraded_out=caller_states)
+
+    assert caller_states == [{"kind": "budget_cut"}, _SHODAN_DOWN]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mandatory", [False, True], ids=["transfer", "mandatory_transfer"])
+async def test_a_transferred_answer_carries_the_targets_degraded_states(mandatory):
+    """The source publishes before the target runs; the target writes the answer."""
+    turn = await _run_transfer_turn(mandatory=mandatory, target_degraded=[_SHODAN_DOWN])
+
+    assert turn["text"] == "the specialist's answer"
+    assert turn["eval_out"]["degraded"] == [_SHODAN_DOWN]
+    # Handed on to whatever consulted or transferred to the source in turn.
+    assert turn["outcome"]["degraded"] == [_SHODAN_DOWN]
+
+
+@pytest.mark.asyncio
+async def test_a_healthy_transfer_records_no_degraded_state():
+    turn = await _run_transfer_turn(mandatory=False)
+
+    assert turn["eval_out"]["degraded"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_built_on_a_degraded_consult_is_recorded():
+    eval_out: dict = {}
+    await _run_consult_turn(peer_degraded=[_SHODAN_DOWN], evaluation_mode=True, eval_result_out=eval_out)
+
+    assert eval_out["degraded"] == [_SHODAN_DOWN]

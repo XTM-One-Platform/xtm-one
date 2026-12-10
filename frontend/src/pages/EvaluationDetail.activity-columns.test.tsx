@@ -8,6 +8,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
+import { launchPageOf } from "@/testing/evaluation-launches";
 import type { EvaluationRun } from "@/types";
 import EvaluationDetail from "./EvaluationDetail";
 
@@ -129,6 +130,7 @@ beforeEach(() => {
     if (path === "/evaluations/e-1") return Promise.resolve(evaluation);
     if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
     if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+    if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf([RUN]));
     if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
     return Promise.resolve([]);
   }) as typeof api.get);
@@ -158,7 +160,7 @@ describe("EvaluationDetail's Activity columns", () => {
     expect(headers()).not.toContain("Overall Quality");
     // The runs are asked for the two parts Bundle F1 adds up.
     expect(get).toHaveBeenCalledWith(
-      expect.stringMatching(/\/runs\?limit=20&offset=0&metric_keys=stix\.entity_prf&metric_keys=stix\.relationship_prf$/),
+      expect.stringMatching(/\/launches\?limit=10&offset=0&metric_keys=stix\.entity_prf&metric_keys=stix\.relationship_prf$/),
     );
   });
 
@@ -214,6 +216,7 @@ describe("EvaluationDetail's Activity columns", () => {
       }
       if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
       if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf([RUN]));
       if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
       return Promise.resolve([]);
     }) as typeof api.get);
@@ -250,6 +253,7 @@ describe("EvaluationDetail's Activity columns", () => {
       if (path === "/evaluations/e-1") return Promise.resolve(evaluation);
       if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
       if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf([{ ...RUN, llm_cost: llmCost }]));
       if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([{ ...RUN, llm_cost: llmCost }]);
       return Promise.resolve([]);
     }) as typeof api.get);
@@ -261,7 +265,7 @@ describe("EvaluationDetail's Activity columns", () => {
     for (const text of shown) expect(row.textContent).toContain(text);
     expect(row.textContent).not.toContain("$0.00");
     expect(headers()).toContain("Cost");
-    expect(get).toHaveBeenCalledWith(expect.stringMatching(/\/runs\?limit=20&offset=0&include_cost=true$/));
+    expect(get).toHaveBeenCalledWith(expect.stringMatching(/\/launches\?limit=10&offset=0&include_cost=true$/));
   });
 
   it("masks a run's cost where the deployment hides cost data", async () => {
@@ -271,6 +275,7 @@ describe("EvaluationDetail's Activity columns", () => {
       if (path === "/evaluations/e-1") return Promise.resolve(evaluation);
       if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
       if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf([{ ...RUN, llm_cost: { total: 0.42, priced_entries: 2, entries: 2 } }]));
       if (path.startsWith("/evaluations/e-1/runs"))
         return Promise.resolve([{ ...RUN, llm_cost: { total: 0.42, priced_entries: 2, entries: 2 } }]);
       return Promise.resolve([]);
@@ -315,6 +320,7 @@ describe("EvaluationDetail's Activity columns", () => {
       if (path === "/evaluations/e-1") return Promise.resolve({ ...EVALUATION, family, activity_columns: null });
       if (path === "/evaluations/metric-catalog?family=STIX_BUNDLE") return Promise.resolve(CATALOG);
       if (path.startsWith("/evaluations/e-1/runs/count")) return Promise.resolve({ count: 1 });
+      if (path.startsWith("/evaluations/e-1/launches")) return Promise.resolve(launchPageOf([RUN]));
       if (path.startsWith("/evaluations/e-1/runs")) return Promise.resolve([RUN]);
       return Promise.resolve([]);
     }) as typeof api.get);

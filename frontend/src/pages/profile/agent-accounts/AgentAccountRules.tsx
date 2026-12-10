@@ -57,6 +57,7 @@ import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type {
   AgentAccountConversationType,
+  AgentAccountOwnerInstructionDestination,
   AgentAccountResponseMode,
   AgentAccountRule,
   AgentAccountRuleAccess,
@@ -65,16 +66,21 @@ import type {
 import {
   ACCESS_LIST_LABELS,
   CONVERSATION_TYPES,
+  OWNER_INSTRUCTION_DESTINATION_HINTS,
+  OWNER_INSTRUCTION_DESTINATION_LABELS,
+  OWNER_INSTRUCTION_DESTINATION_SHORT,
   RESPONSE_MODE_LABELS,
   type AccessListKey,
   accessAllows,
   accessSummary,
   agentCapabilities,
+  hearsOwnerInstructions,
   moveItem,
   newRule,
   providerConversationTypes,
   ruleScope,
   ruleTemplate,
+  ruleTriggers,
   toggleAccess,
   withMemory,
   wording,
@@ -103,6 +109,7 @@ export function AgentAccountRules({ rules, onChange, provider, integrationId, ag
   const words = wording(info?.kind);
   const types = providerConversationTypes(info);
   const channels = types.includes("channel");
+  const ownerInstructions = hearsOwnerInstructions(info);
 
   const update = (index: number, rule: AgentAccountRule) => onChange(rules.map((r, i) => (i === index ? rule : r)));
   const add = (rule: AgentAccountRule, first = false) => {
@@ -142,6 +149,8 @@ export function AgentAccountRules({ rules, onChange, provider, integrationId, ag
           readOnly={readOnly}
           types={types}
           words={words}
+          triggers={ruleTriggers(rule, info)}
+          providerLabel={info?.label ?? provider}
           pickConversations={info?.capabilities.conversations !== false}
         />
       ))}
@@ -175,6 +184,16 @@ export function AgentAccountRules({ rules, onChange, provider, integrationId, ag
             <Crown className="h-3.5 w-3.5" />
             {t_i18n("Leadership groups, full access")}
           </Button>
+          {ownerInstructions && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => add({ ...ruleTemplate("owner_instruction"), conversation_types: types })}
+            >
+              <AtSign className="h-3.5 w-3.5" />
+              {t_i18n("Listen and act on my @me instructions")}
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -197,13 +216,17 @@ interface RuleCardProps {
   /** The kinds of conversation the provider has, and how it names them. */
   types: AgentAccountConversationType[];
   words: Wording;
+  /** The triggers this rule may take on this provider. */
+  triggers: AgentAccountRule["trigger"][];
+  /** The provider's name, for what it cannot hide. */
+  providerLabel: string;
   /** Whether a rule can name specific conversations on this provider. */
   pickConversations: boolean;
 }
 
 function RuleCard({
   rule, index, total, expanded, onToggle, onChange, onMove, onRemove, provider, integrationId, agentId, readOnly,
-  types, words, pickConversations,
+  types, words, triggers, providerLabel, pickConversations,
 }: RuleCardProps) {
   const { t_i18n } = useFormatter();
   const scope = ruleScope(rule, types);
@@ -215,6 +238,10 @@ function RuleCard({
     set("conversation_types", CONVERSATION_TYPES.filter((t) => next.includes(t)));
   };
   const ignores = rule.action === "ignore";
+  // Acts on the owner's @me only: who is answered and whether is not the agent's to judge.
+  const instructed = rule.trigger === "owner_instruction";
+  // A rule stored before the setting existed reads as the engine's default.
+  const destination = rule.owner_instruction_destination ?? "agent";
 
   return (
     <div className={cn("rounded-sm border layer-1 bg-elevation-default", rule.enabled ? "border-elevation-subtle" : "border-elevation-subtle-soft opacity-70")}>
@@ -231,7 +258,13 @@ function RuleCard({
             {rule.name || t_i18n("Untitled rule")}
           </span>
           <Badge variant={ignores ? "secondary" : "cyan"} className="content-caption">
-            {ignores ? t_i18n("Ignore") : rule.reply === "decide" ? t_i18n("AI decides") : t_i18n("Always reply")}
+            {ignores
+              ? t_i18n("Ignore")
+              : instructed
+                ? t_i18n(OWNER_INSTRUCTION_DESTINATION_SHORT[destination])
+                : rule.reply === "decide"
+                  ? t_i18n("AI decides")
+                  : t_i18n("Always reply")}
           </Badge>
           {!ignores && limited && (
             <Badge variant="warning" className="gap-1 content-caption">
@@ -340,16 +373,32 @@ function RuleCard({
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
-            <Field label={t_i18n("Trigger")} hint={t_i18n(words.hint)}>
+            <Field label={t_i18n("Trigger")} hint={t_i18n(instructed ? words.ownerInstructionHint : words.hint)}>
               <Select value={rule.trigger} onValueChange={(v) => set("trigger", v as AgentAccountRule["trigger"])}>
                 <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="mention">{t_i18n(words.trigger.mention)}</SelectItem>
-                  <SelectItem value="any">{t_i18n(words.trigger.any)}</SelectItem>
+                  {triggers.map((trigger) => (
+                    <SelectItem key={trigger} value={trigger}>{t_i18n(words.trigger[trigger])}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </Field>
-            {!ignores && (
+            {!ignores && instructed && (
+              <Field label={t_i18n("Where the result goes")} hint={t_i18n(OWNER_INSTRUCTION_DESTINATION_HINTS[destination])}>
+                <Select
+                  value={destination}
+                  onValueChange={(v) => set("owner_instruction_destination", v as AgentAccountOwnerInstructionDestination)}
+                >
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(OWNER_INSTRUCTION_DESTINATION_LABELS) as AgentAccountOwnerInstructionDestination[]).map((key) => (
+                      <SelectItem key={key} value={key}>{t_i18n(OWNER_INSTRUCTION_DESTINATION_LABELS[key])}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+            {!ignores && !instructed && (
               <Field label={t_i18n("Reply")} hint={t_i18n("AI decides: the agent reads every message and only speaks when it should, from its persona.")}>
                 <Select value={rule.reply} onValueChange={(v) => set("reply", v as AgentAccountRule["reply"])}>
                   <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
@@ -362,19 +411,39 @@ function RuleCard({
             )}
           </div>
 
+          {!ignores && instructed && (
+            <Field label={t_i18n("Instruction marker")} hint={t_i18n("Type it in your own message, with your instruction. In a channel, the agent hears it only where another rule answers every message.")}>
+              <Input
+                aria-label={t_i18n("Instruction marker")}
+                value={rule.owner_instruction_marker ?? "@me"}
+                maxLength={40}
+                placeholder="@me"
+                onChange={(e) => set("owner_instruction_marker", e.target.value.replace(/\s/g, ""))}
+              />
+            </Field>
+          )}
+
+          {!ignores && instructed && (
+            <p className="content-compact text-default-secondary">
+              {t_i18n("The other participants still see your own @me message and its instruction: {provider} cannot hide them.", { provider: providerLabel })}
+            </p>
+          )}
+
           {!ignores && (
             <>
-              <label className="flex items-center justify-between gap-3 rounded-sm border border-elevation-subtle px-3 py-2">
-                <span className="content-base">
-                  {t_i18n("Follow the thread")}
-                  <span className="block content-compact text-default-secondary">
-                    {types.includes("channel")
-                      ? t_i18n("Once the agent answered in a thread, later messages there count as addressed and the agent decides. In a channel heard for mentions only, the thread is checked every minute for a day.")
-                      : t_i18n("Once the agent answered in an email thread, later emails there count as addressed, even with the account only in Cc, and the agent decides.")}
+              {!instructed && (
+                <label className="flex items-center justify-between gap-3 rounded-sm border border-elevation-subtle px-3 py-2">
+                  <span className="content-base">
+                    {t_i18n("Follow the thread")}
+                    <span className="block content-compact text-default-secondary">
+                      {types.includes("channel")
+                        ? t_i18n("Once the agent answered in a thread, later messages there count as addressed and the agent decides. In a channel heard for mentions only, the thread is checked every minute for a day.")
+                        : t_i18n("Once the agent answered in an email thread, later emails there count as addressed, even with the account only in Cc, and the agent decides.")}
+                    </span>
                   </span>
-                </span>
-                <Switch checked={rule.continue_threads} onCheckedChange={(c) => set("continue_threads", c)} />
-              </label>
+                  <Switch checked={rule.continue_threads} onCheckedChange={(c) => set("continue_threads", c)} />
+                </label>
+              )}
 
               <div className="grid gap-3 md:grid-cols-3">
                 <Field label={t_i18n("Response mode")}>
@@ -404,18 +473,21 @@ function RuleCard({
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label={t_i18n("Grace period (seconds)")}>
-                  <Input aria-label={t_i18n("Grace period (seconds)")}
-                    type="number"
-                    min={0}
-                    max={3600}
-                    value={rule.grace_period_seconds ?? ""}
-                    placeholder={t_i18n("Account default")}
-                    onChange={(e) =>
-                      set("grace_period_seconds", e.target.value === "" ? null : Math.max(0, Math.min(3600, Number(e.target.value))))
-                    }
-                  />
-                </Field>
+                {/* An instruction is the owner asking: it never waits a grace period. */}
+                {!instructed && (
+                  <Field label={t_i18n("Grace period (seconds)")}>
+                    <Input aria-label={t_i18n("Grace period (seconds)")}
+                      type="number"
+                      min={0}
+                      max={3600}
+                      value={rule.grace_period_seconds ?? ""}
+                      placeholder={t_i18n("Account default")}
+                      onChange={(e) =>
+                        set("grace_period_seconds", e.target.value === "" ? null : Math.max(0, Math.min(3600, Number(e.target.value))))
+                      }
+                    />
+                  </Field>
+                )}
               </div>
 
               <AccessEditor

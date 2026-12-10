@@ -10,7 +10,6 @@ import { eventStatus, mergeActivity, signalActivity, type ActivityEvent } from "
 import { ActivityFeed } from "../ActivityFeed";
 import { currentStage, LOOP_STAGES, signalLoop } from "./loop-stages";
 import { DecisionReason, decisionSentence, nextStepSentence } from "./DecisionReason";
-import { SignalCounter } from "./SignalCounter";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const t = (id: string) => id;
@@ -61,31 +60,78 @@ describe("signalLoop", () => {
   });
 });
 
-describe("SignalCounter", () => {
-  it("shows every state with its count, zeros included, and opens the state clicked", () => {
-    const onOpen = vi.fn();
-    renderWithProviders(<SignalCounter counts={{ new: 2, to_validate: 1, watchlist: 0, discarded: 3, case_opened: 0, confirmed: 1 }} onOpen={onOpen} />);
-    const counter = screen.getByTestId("ctem-signal-counter");
-    expect(counter.querySelectorAll("[data-state]")).toHaveLength(6);
-    expect(counter.querySelector('[data-state="watchlist"]')?.textContent).toContain("0");
-    fireEvent.click(counter.querySelector('[data-state="to_validate"]') as Element);
-    expect(onOpen).toHaveBeenCalledWith("to_validate");
-    fireEvent.click(screen.getByRole("button", { name: "Open all signals" }));
-    expect(onOpen).toHaveBeenLastCalledWith(null);
-    // All counts every state, confirmed included.
-    expect(screen.getByRole("button", { name: "Open all signals" }).textContent).toContain("7");
+// #4447: the stages after "Case opened" follow the signal's case, read with the signal.
+describe("signalLoop with the case's progress", () => {
+  const opened = (progress: CtemSignal["case_progress"]) =>
+    signal({ state: "case_opened", case_id: "case-1", decision: { outcome: "case", decided_at: "2026-11-21T08:06:00Z" }, case_progress: progress });
+  const statuses = (stages: ReturnType<typeof signalLoop>) => Object.fromEntries(stages.map((s) => [s.key, s.status]));
+
+  it("a case waiting on a decision passed Prioritize and Validate and waits at Decide", () => {
+    const stages = signalLoop(
+      opened({
+        stage: "decide",
+        status: "current",
+        case_state: "waiting_decision",
+        resolution_kind: null,
+        reached: { prioritize: "2026-11-21T08:07:00Z", validate: "2026-11-22T08:00:00Z", decide: "2026-11-23T08:00:00Z" },
+      }),
+    );
+    expect(statuses(stages)).toMatchObject({ case: "passed", prioritize: "passed", validate: "passed", decide: "current", mobilize: "not_reached", close: "not_reached" });
+    expect(currentStage(stages)).toMatchObject({ key: "decide", at: "2026-11-23T08:00:00Z" });
+    expect(stages.find((s) => s.key === "validate")?.at).toBe("2026-11-22T08:00:00Z");
   });
 
-  it("counts the signals of a closed case apart, so the states add up to All (#4241, UX r1 B1 on #4262)", () => {
-    const onOpen = vi.fn();
-    renderWithProviders(<SignalCounter counts={{ new: 1, watchlist: 2, case_opened: 5, case_closed: 4 }} onOpen={onOpen} />);
-    const counter = screen.getByTestId("ctem-signal-counter");
-    const closed = counter.querySelector('[data-state="case_closed"]') as Element;
-    expect(closed.textContent).toContain("4");
-    expect(closed.textContent).toContain("Case closed");
-    expect(screen.getByRole("button", { name: "Open all signals" }).textContent).toContain("12");
-    fireEvent.click(closed);
-    expect(onOpen).toHaveBeenCalledWith("case_closed");
+  it("a case resolved by a fix passed every stage through Close and feed back", () => {
+    const stages = signalLoop(
+      opened({
+        stage: "close",
+        status: "passed",
+        case_state: "resolved",
+        resolution_kind: "fixed",
+        reached: {
+          prioritize: null,
+          validate: "2026-11-22T08:00:00Z",
+          decide: "2026-11-23T08:00:00Z",
+          mobilize: "2026-11-24T08:00:00Z",
+          retest: "2026-11-24T20:00:00Z",
+          close: "2026-11-25T08:00:00Z",
+        },
+      }),
+    );
+    expect(stages.every((s) => s.status === "passed")).toBe(true);
+    expect(currentStage(stages)).toBeUndefined();
+    expect(stages[9]).toMatchObject({ key: "close", at: "2026-11-25T08:00:00Z" });
+  });
+
+  it("a stage the case went past without entering is skipped, never passed (UX round 1 B1)", () => {
+    const stages = signalLoop(
+      opened({
+        stage: "close",
+        status: "stopped",
+        case_state: "resolved",
+        resolution_kind: "not_relevant",
+        reached: { prioritize: "2026-11-21T08:07:00Z", decide: "2026-11-23T08:00:00Z", close: "2026-11-25T08:00:00Z" },
+      }),
+    );
+    expect(statuses(stages)).toMatchObject({
+      prioritize: "passed",
+      validate: "skipped",
+      decide: "passed",
+      mobilize: "skipped",
+      retest: "skipped",
+      close: "stopped",
+    });
+    expect(stages.filter((s) => s.status === "skipped").every((s) => s.at === null)).toBe(true);
+    expect(currentStage(stages)).toMatchObject({ key: "close", status: "stopped" });
+  });
+
+  it("a case closed as accepted risk stops at Close and feed back", () => {
+    const stages = signalLoop(opened({ stage: "close", status: "stopped", case_state: "accepted_risk", resolution_kind: "accepted_risk", reached: {} }));
+    expect(currentStage(stages)).toMatchObject({ key: "close", status: "stopped" });
+  });
+
+  it("without the case's progress the signal waits at Prioritize as before", () => {
+    expect(currentStage(signalLoop(signal({ state: "case_opened", case_progress: null })))).toMatchObject({ key: "prioritize", status: "current" });
   });
 });
 

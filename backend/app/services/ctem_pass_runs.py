@@ -12,7 +12,8 @@ Each pass named in :data:`PASS_NAMES` now goes through :func:`track`:
   (``schedule``, ``run_ctem_pass`` or ``purge_resync``, :func:`triggered_by`); a heartbeat
   key is kept alive while it runs;
 - on end, the record is rewritten with ``finished_at``, ``duration_s`` and ``state``
-  ``completed``, ``skipped`` (the pass answered why it raised nothing) or ``failed``
+  ``completed``, ``skipped`` (the pass answered why it raised nothing), ``partial``
+  (it stopped itself at its limit and kept what it committed, #4293) or ``failed``
   (an error, or a cancellation past its budget), and its ``outcome`` (the counts).
 
 :func:`read` answers a ``running`` record whose heartbeat expired as ``interrupted``: its
@@ -54,6 +55,8 @@ PASS_NAMES: tuple[str, ...] = (
 TRIGGERS: tuple[str, ...] = ("schedule", "run_ctem_pass", "purge_resync")
 #: The end states; ``running`` while it works, ``interrupted`` when read after its process died.
 RUNNING, COMPLETED, SKIPPED, FAILED, INTERRUPTED = "running", "completed", "skipped", "failed", "interrupted"
+#: #4293 reopen: a pass that stopped itself at its limit, what it committed kept (its outcome says ``stopped``).
+PARTIAL = "partial"
 INTERRUPTED_NOTE = "cut by a restart: its process ended mid-pass, rolled back to the last committed batch"
 
 _KEY = "ctem:pass-run:{name}"
@@ -78,6 +81,35 @@ HISTORY_FIELDS: tuple[str, ...] = (
 HEARTBEAT_SECONDS = 60
 
 _trigger: ContextVar[str] = ContextVar("ctem_pass_trigger", default="schedule")
+#: #4524 slice 3: the monotonic time past which the running pass is cancelled for its budget (``None``: no limit).
+_hard_limit: ContextVar[float | None] = ContextVar("ctem_pass_hard_limit", default=None)
+#: The slack under the hard limit within which a cancellation is read as the budget's own.
+HARD_LIMIT_SLACK_SECONDS = 0.5
+CANCELLED_PAST_BUDGET = "cancelled past its budget; what it did not reach waits for its next due run"
+CANCELLED_EARLY = "cancelled before its budget (process shutdown or caller); what it did not reach waits for its next due run"
+
+
+@contextlib.contextmanager
+def hard_limit(at: float) -> Iterator[None]:
+    """#4524 slice 3: the passes run inside the block are cancelled at monotonic time *at* for their budget."""
+    token = _hard_limit.set(at)
+    try:
+        yield
+    finally:
+        _hard_limit.reset(token)
+
+
+def cancel_error() -> str:
+    """#4524 slice 3: why a pass was cancelled: past its budget only when its hard limit was reached.
+
+    A shutdown (a rollout's SIGTERM) also cancels a running pass; it was recorded "cancelled past its
+    budget" after 45 s of a 70 s limit. Without a known limit (a pass run outside the background loop)
+    the cancellation is not the budget's either.
+    """
+    limit = _hard_limit.get()
+    if limit is not None and time.monotonic() >= limit - HARD_LIMIT_SLACK_SECONDS:
+        return CANCELLED_PAST_BUDGET
+    return CANCELLED_EARLY
 
 
 @contextlib.contextmanager
@@ -153,9 +185,12 @@ async def _heartbeat(name: str, started_at: str) -> None:
 
 
 def state_of(outcome: Any) -> str:
-    """``skipped`` for an outcome that says why the pass raised nothing (``None`` or ``skipped``), else ``completed``."""
+    """``skipped`` for an outcome that says why the pass raised nothing (``None`` or ``skipped``), ``partial``
+    for one that stopped itself at its limit (``stopped``, #4293 reopen), else ``completed``."""
     if outcome is None or (isinstance(outcome, dict) and outcome.get("skipped")):
         return SKIPPED
+    if isinstance(outcome, dict) and outcome.get("stopped"):
+        return PARTIAL
     return COMPLETED
 
 
@@ -200,7 +235,7 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     try:
         result = await work
     except asyncio.CancelledError:
-        await _end(FAILED, error="cancelled past its budget; what it did not reach waits for its next due run")
+        await _end(FAILED, error=cancel_error())
         raise
     except Exception as exc:
         await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
@@ -258,6 +293,48 @@ async def history(
     return runs[:limit], len(runs) > limit
 
 
+#: #4349: the decide passes whose consecutive empty runs are a fleet-health finding (``ctem_pass_stalled``).
+DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry")
+#: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
+STALL_RUNS = 5
+#: #4349: outcome keys that are not decided rows.
+_NOT_DECIDED = frozenset({"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped"})
+
+
+def decided_rows(run: dict[str, Any]) -> int:
+    """#4349: the rows a finished run of a decide pass decided (its outcome's counts by state)."""
+    outcome = run.get("outcome")
+    if not isinstance(outcome, dict):
+        return 0
+    return sum(int(v) for k, v in outcome.items() if k not in _NOT_DECIDED and isinstance(v, int | float))
+
+
+def _left_waiting(run: dict[str, Any]) -> bool:
+    """#4349: a run that left rows for the next one: cancelled or failed, rows deferred, or its reads not ready."""
+    if run.get("state") == FAILED:
+        return True
+    outcome = run.get("outcome")
+    return isinstance(outcome, dict) and bool(outcome.get("deferred") or outcome.get("gate_reads_pending"))
+
+
+async def stalled_passes(names: tuple[str, ...] = DECIDE_PASSES, runs: int = STALL_RUNS) -> dict[str, dict[str, Any]]:
+    """#4349: each decide pass whose *runs* newest runs all decided 0 rows while leaving rows waiting.
+
+    ``{name: {runs, deferred, last_at}}``: ``deferred`` the rows the newest run left. Empty without
+    Redis or with fewer than *runs* runs kept. Today only cancellations were reported, so a pass that
+    ended every run ``deferred: 500`` within its grace was silent while its backlog grew.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for name in names:
+        kept, _more = await history(name, limit=runs)
+        if len(kept) < runs or any(decided_rows(run) or not _left_waiting(run) for run in kept):
+            continue
+        outcome = kept[0].get("outcome")
+        deferred = int(outcome.get("deferred") or 0) if isinstance(outcome, dict) else 0
+        out[name] = {"runs": len(kept), "deferred": deferred, "last_at": kept[0].get("started_at")}
+    return out
+
+
 # ── the settings each pass runs with ────────────────────────────────────
 
 
@@ -313,8 +390,13 @@ def new_signal_recheck_settings() -> dict[str, Any]:
     return {
         "batch": store.RECHECK_NEW_BATCH,
         "grace_minutes": int(store.UNDECIDED_GRACE.total_seconds() // 60),
-        "cadence_seconds": store.RECHECK_NEW_SECONDS,
-        "budget_seconds": min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS),
+        "cadence_seconds": store.new_recheck_cadence(),
+        "budget_seconds": store.new_recheck_budget(min(store.RECHECK_NEW_BUDGET_SECONDS, passes.PASS_BUDGET_SECONDS)),
+        # #4524: the backlog the drain last counted (capped at the threshold + 1), the threshold, and
+        # whether it runs on its backlog cadence.
+        "backlog_rows": store.new_backlog_count(),
+        "backlog_threshold": store.RECHECK_NEW_BACKLOG_ROWS,
+        "backlog_high": store.new_backlog_high(),
     }
 
 
@@ -328,6 +410,10 @@ def signal_inbox_settings() -> dict[str, Any]:
         "record_timeout_seconds": inbox.RECORD_TIMEOUT_SECONDS,
         "attempts_max": inbox.MAX_ATTEMPTS,
         "slow_attempts_max": inbox.MAX_SLOW_ATTEMPTS,
+        "claim_lease_seconds": inbox.CLAIM_LEASE_SECONDS,
+        "fresh_window_seconds": inbox.FRESH_WINDOW_SECONDS,
+        "fresh_share": inbox.FRESH_SHARE,
+        "workers": inbox.drain_workers(),
         "budget_seconds": passes.PASS_BUDGET_SECONDS,
     }
 
@@ -366,6 +452,7 @@ __all__ = [
     "COMPLETED",
     "FAILED",
     "INTERRUPTED",
+    "PARTIAL",
     "PASS_NAMES",
     "RUNNING",
     "SKIPPED",
@@ -373,6 +460,7 @@ __all__ = [
     "pass_settings",
     "read",
     "read_all",
+    "stalled_passes",
     "state_of",
     "track",
     "triggered_by",

@@ -94,6 +94,15 @@ describe("sourceLabel", () => {
     expect(sourceLabel(tEn, "custom_feed")).toBe("custom_feed");
   });
 
+  // UX round 1 on #4314, B1: a sync source outside the inventory names reads with its product name, never its key.
+  it("names every other import source by its product", () => {
+    for (const t of [tEn, tFr]) {
+      expect(sourceLabel(t, "github")).toBe("GitHub");
+      expect(sourceLabel(t, "gitlab")).toBe("GitLab");
+    }
+    for (const key of Object.keys(IMPORT_SOURCE_NAMES)) expect(sourceLabel(tEn, key)).toBe(IMPORT_SOURCE_NAMES[key]);
+  });
+
   // UX round 6 on #1254, B12: the Sources tab chip and the list it lands on name a source the same way.
   it("names each hand and agent kind as the Sources and syncs table does", () => {
     for (const kind of ["manual", "csv", "api"] as const) expect(sourceLabel(tEn, kind)).toBe(SOURCE_KIND_LABELS[kind]);

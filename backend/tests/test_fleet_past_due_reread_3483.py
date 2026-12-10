@@ -124,7 +124,7 @@ async def test_the_trigger_and_the_stale_branch_hold_together_for_a_gate_item_35
     assert fleet_past_due_trigger() == {
         "event": PAST_DUE_EVENT,
         "scope": "fleet",
-        "filter": {"needs_human": False},
+        "filter": {"needs_human": False, "waits_on_case_decision": {"ne": True}},
     }
     prompt = _prompt()
     start = prompt.index("When the CTEM case it references is in a terminal state")

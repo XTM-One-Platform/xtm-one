@@ -167,6 +167,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "signal_sources",
     # Validation sample groups (#3023): read by the CTEM orchestrators by category, never dumped into the always-on block.
     "validation_sample_groups",
+    # Reachability controls (#4305): read by the CTEM orchestrators by category, never dumped into the always-on block.
+    "validation_reachability_controls",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -811,6 +813,11 @@ class TicketingSync(BaseModel):
     labels: list[str] = Field(default_factory=list, max_length=20)
     #: Case severity to the system's priority value (Jira priority name, ServiceNow urgency 1-3).
     priority_map: dict[str, str] = Field(default_factory=dict)
+    #: Jira only (#4483): a project field id (``customfield_NNNNN``) to its value per case severity,
+    #: e.g. the project's own Severity field, so a P1 ticket never keeps the field's default.
+    field_map: dict[str, dict[str, str]] = Field(default_factory=dict, max_length=10)
+    #: Jira only (#4483): the accountId every new ticket is assigned to, checked assignable at save.
+    assignee: str = Field(default="", max_length=128)
     #: The ticket's own status name to a case ticket status (open, in_progress, done, cancelled),
     #: read before the system's default categories.
     status_map: dict[str, str] = Field(default_factory=dict)
@@ -822,6 +829,23 @@ class TicketingSync(BaseModel):
     due_date_from_sla: bool = True
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
+
+    @field_validator("field_map")
+    @classmethod
+    def _field_map_shape(cls, value: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+        """Each key a Jira custom field id, each value a map of case severities to a non-empty value."""
+        cleaned: dict[str, dict[str, str]] = {}
+        for field_id, by_severity in value.items():
+            key = str(field_id).strip()
+            if not re.fullmatch(r"customfield_\d{1,9}", key):
+                raise ValueError(f"field_map key {key!r} is not a Jira custom field id (customfield_NNNNN)")
+            unknown = sorted(set(by_severity) - {"P1", "P2", "P3"})
+            if unknown:
+                raise ValueError(f"field_map.{key} keys are P1, P2, P3, not {', '.join(unknown)}")
+            kept = {s: str(v).strip()[:255] for s, v in by_severity.items() if str(v or "").strip()}
+            if kept:
+                cleaned[key] = kept
+        return cleaned
 
 
 class AttackSurfacePass(BaseModel):
@@ -845,6 +869,9 @@ class AttackSurfacePass(BaseModel):
     cadence_hours: int = Field(default=24, ge=1, le=24 * 30)
     #: A host unseen for this many days is a stale asset (path 6).
     stale_after_days: int = Field(default=14, ge=1, le=365)
+    #: A passive sighting older than this many days neither keeps a declared host's drift case open nor
+    #: reopens it (#4300): its exposure is judged on newer evidence, else it is no longer current.
+    drift_exposure_max_age_days: int = Field(default=14, ge=1, le=365)
     #: Host patterns (shell wildcards, matched on the whole lower-case name) the baseline re-raise never
     #: raises: ephemeral review hosts and hosted tenants (#3097). Each excluded host is counted with its pattern.
     excluded_hosts: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
@@ -1048,6 +1075,25 @@ class ValidationSampleGroup(BaseModel):
     name: str = Field(default="", max_length=200)
 
 
+class ReachabilityControl(BaseModel):
+    """A known-reachable endpoint a port or service exposure check scans with its target (#4305).
+
+    The control answers: an all closed or filtered target is a conclusive not exposed. It does not:
+    the scanner's egress is broken, the result proves nothing (``services/ctem_reachability_control.py``).
+    """
+
+    model_config = _Strict
+
+    #: The host name or address, e.g. the organization's public web host.
+    host: str = Field(min_length=1, max_length=200)
+    #: The ports it answers on.
+    ports: list[Annotated[int, Field(ge=1, le=65535)]] = Field(
+        default_factory=lambda: [443], min_length=1, max_length=10
+    )
+    #: What it is, shown in the case note.
+    label: str = Field(default="", max_length=200)
+
+
 class AssetIdentity(BaseModel):
     """How the asset store matches one asset across sources and which source a field shows (#1178).
 
@@ -1173,6 +1219,9 @@ class OrganizationProfile(BaseModel):
     case_attention: CaseAttentionWeights = Field(default_factory=CaseAttentionWeights)
     #: The OpenAEV asset group each platform's validation sample launches on (#3023), one per platform.
     validation_sample_groups: list[ValidationSampleGroup] = Field(default_factory=list, max_length=4)
+    #: The known-reachable endpoints a port exposure check scans with its target (#4305); empty: none declared,
+    #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
+    validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.

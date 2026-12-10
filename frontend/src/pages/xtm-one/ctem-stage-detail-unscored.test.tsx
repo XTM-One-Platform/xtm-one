@@ -55,22 +55,24 @@ function page() {
   );
 }
 
-describe("CtemStageDetail hero connection state (UX round 9 of #11549, B1)", () => {
-  it("reads OpenAEV as connected from posture.products, not from the stage's products_present", () => {
+describe("CtemStageDetail layout (#4492)", () => {
+  it("draws the two metric widgets, the assessment beside the phase cases, and no link out to a module", () => {
     state.score = 64;
     state.products = { opencti: { present: true }, openaev: { present: true, url: "https://aev.example.com" } };
     page();
-    expect(screen.queryByTestId("ctem-area-needs-aev")).toBeNull();
-    expect(screen.getByTestId("ctem-area-no-data")).toBeTruthy();
-    expect(screen.getByTestId("ctem-area-source-openaev").getAttribute("title")).not.toBe("Not connected");
+    expect(screen.getByTestId("ctem-phase-metrics").children).toHaveLength(2);
+    expect(screen.getByTestId("ctem-phase-metric-threat-coverage")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /in OpenAEV|in OpenCTI/ })).toBeNull();
+    expect(screen.queryByTestId("ctem-metrics-score")).toBeNull();
     state.products = undefined;
   });
 
-  it("asks to connect OpenAEV only when posture.products says it is absent", () => {
+  it("asks to connect OpenAEV in the widget it feeds when posture.products says it is absent", () => {
     state.score = 64;
     state.products = { opencti: { present: true }, openaev: { present: false } };
     page();
-    expect(screen.getByTestId("ctem-area-needs-aev")).toBeTruthy();
+    const widget = screen.getByTestId("ctem-phase-metric-threat-coverage");
+    expect(within(widget).getByTestId("ctem-phase-metric-action").textContent).toContain("OpenAEV");
     state.products = undefined;
   });
 });
@@ -114,23 +116,7 @@ describe("CtemStageDetail header", () => {
     expect(screen.getByTestId("ctem-score-needs-module").textContent).toBe("--");
     expect(screen.getByText("Not scored: needs OpenAEV")).toBeTruthy();
     expect(screen.queryByTestId("ctem-score-quantitative")).toBeNull();
-    expect(screen.getByTestId("ctem-discovery-gap-openaev")).toBeTruthy();
-    // The Metrics header says the same: no 0 in a band colour (UX round 1 of #12027, B2).
-    const metrics = screen.getByTestId("ctem-metrics-score");
-    expect(metrics.textContent).toBe("--");
-    expect(metrics.getAttribute("data-band")).toBe("none");
     state.products = undefined;
-  });
-
-  it("never offers a module twice: one with a gap filler is left out of the bottom card (UX r1 of #12142, B2)", () => {
-    state.score = 64;
-    state.products = { opencti: { present: true }, openaev: { present: false } };
-    state.missing = ["openaev"];
-    page();
-    expect(screen.getByTestId("ctem-discovery-gap-openaev")).toBeTruthy();
-    expect(screen.queryByText(/This stage is strengthened by/)).toBeNull();
-    state.products = undefined;
-    state.missing = [];
   });
 
   it("keeps a detection coverage score above 0 without OpenAEV", () => {

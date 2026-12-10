@@ -103,7 +103,7 @@ from app.llm.tei_embedding_provider import TEIEmbeddingProvider
 from app.llm.vertex_ai_provider import VertexAIProvider
 from app.llm.xai_provider import XAIProvider
 from app.models.llm_config import LLMProviderConfig
-from app.services.failure_causes import exception_status_code
+from app.services.failure_causes import ACCOUNT_EXHAUSTED_KEYWORDS, exception_status_code
 from app.services.vault import get_resolver, reveal_field, stored_reference_providers
 from app.tools.base import tool_retention_key
 
@@ -872,8 +872,9 @@ _PROVIDER_REFUSED_KEYWORDS: tuple[str, ...] = (
     "error code: 401",
     # The account behind the credential has run dry. Persistent and
     # self-inflicted: every run fails the same way until someone tops it up.
-    "insufficient_quota",
-    "credit balance",
+    *ACCOUNT_EXHAUSTED_KEYWORDS,
+    # Only where the status already says the account refused: in a 4xx's
+    # message it may be a name the provider echoes back (``get_billing_info``).
     "billing",
 )
 

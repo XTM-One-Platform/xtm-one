@@ -11,6 +11,10 @@ import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
 import type { AuditRow } from "@/lib/ctem-case-audit";
 import { CaseEventDialog } from "./CaseEventDialog";
+import { splitNoteReferences } from "./note-references";
+
+const LOOP_REFERENCES =
+  "Escalated.\n\nReferences: Loop Orchestrator run f257be7d-18da-4683-8692-fcc90866c166; Remediation Coordinator run ab2b54d3-38de-4818-905c-b7a92784b45b; decision 8a0f340e; case bce3ec3a, decision c53130c8.";
 
 function ev(over: Partial<CtemCaseEvent>): CtemCaseEvent {
   return { at: "2026-11-23T12:41:00Z", actor: "system", kind: "note", issue: null, from: null, to: null, reason: null, evidence: null, ...over };
@@ -77,6 +81,76 @@ describe("CaseEventDialog", () => {
     expect(within(dialog).getAllByText(text)).toHaveLength(1);
     expect(within(dialog).getByTestId("ctem-case-event-note").textContent).toBe(text);
     expect(within(dialog).queryByTestId("ctem-case-event-what")).toBeNull();
+  });
+
+  it("renders a note as markdown and never runs its HTML (#4361)", () => {
+    const dialog = open(row(ev({ kind: "note", reason: "**Done**\n- a\n- b\n\n<script>alert(1)</script>" })), "Added a note");
+    const note = within(dialog).getByTestId("ctem-case-event-note");
+    expect(note.querySelector("strong")?.textContent).toBe("Done");
+    expect(note.querySelectorAll("li")).toHaveLength(2);
+    expect(note.querySelector("script")).toBeNull();
+  });
+
+  it("shows typed HTML as text, never runs or drops it (UX round 1 on #4375, B3)", () => {
+    const dialog = open(row(ev({ kind: "note", reason: "Upgrade to <fixed version> now.\n\n<script>alert(1)</script>" })), "Added a note");
+    const note = within(dialog).getByTestId("ctem-case-event-note");
+    expect(note.textContent).toContain("<fixed version>");
+    expect(note.textContent).toContain("<script>alert(1)</script>");
+    expect(note.querySelector("script")).toBeNull();
+  });
+
+  it("draws the References line by name, no id in visible text (UX round 1 on #4375, B2)", () => {
+    const runId = "1b2c3d4e-0000-4a4a-8b8b-1234567890ab";
+    const reason = `Read with [1] in run [2].\n\nReferences: [1] find_assets_running; [2] run ${runId}; [3] gate ctem.remediation.decision; [4] work item ctem:remediation:8697dab6`;
+    const dialog = open(row(ev({ kind: "note", reason })), "Added a note");
+    const refs = within(dialog).getByTestId("ctem-case-event-references");
+    expect(within(dialog).getByTestId("ctem-case-event-note").textContent).not.toContain("References:");
+    expect(dialog.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(dialog.textContent).not.toContain("ctem.remediation.decision");
+    expect(dialog.textContent).not.toContain("ctem:remediation:8697dab6");
+    expect(refs.textContent).toContain("Decide: choose the remediation option");
+    expect(within(refs).getByRole("link", { name: "Run" }).getAttribute("href")).toBe(`/operations/executions/${runId}`);
+    expect(refs.querySelectorAll("li")).toHaveLength(4);
+  });
+
+  it("reads a legacy 'via <tool>' entry as the tool by name (UX round 2 on #4375, B4)", () => {
+    const reason = "Checked again via [5].\n\nReferences: [5] via find_assets_running";
+    const dialog = open(row(ev({ kind: "note", reason })), "Added a note");
+    const refs = within(dialog).getByTestId("ctem-case-event-references");
+    expect(refs.textContent).toContain("Find assets running");
+    expect(refs.textContent).not.toMatch(/Reference(?!s)/);
+  });
+
+  it("reads every entry of a Loop References line, agent names and compound entries included (#4437)", () => {
+    const { prose, references } = splitNoteReferences(LOOP_REFERENCES);
+    expect(prose).toBe("Escalated.");
+    expect(references.map((r) => [r.kind, r.id, r.by])).toEqual([
+      ["run", "f257be7d-18da-4683-8692-fcc90866c166", "Loop Orchestrator"],
+      ["run", "ab2b54d3-38de-4818-905c-b7a92784b45b", "Remediation Coordinator"],
+      ["decision", "8a0f340e", null],
+      ["case", "bce3ec3a", null],
+      ["decision", "c53130c8", null],
+    ]);
+  });
+
+  it("never draws a reference as a bare 'Reference' label (#4437)", () => {
+    const dialog = open(row(ev({ kind: "note", reason: LOOP_REFERENCES })), "Added a note");
+    const rows = Array.from(within(dialog).getByTestId("ctem-case-event-references").querySelectorAll("li"));
+    expect(rows).toHaveLength(5);
+    for (const li of rows) expect(li.textContent?.trim()).not.toBe("Reference");
+    expect(rows[0].textContent).toContain("Loop Orchestrator");
+    expect(within(rows[0]).getByRole("link", { name: "Run" }).getAttribute("href")).toBe("/operations/executions/f257be7d-18da-4683-8692-fcc90866c166");
+    expect(rows[1].textContent).toContain("Remediation Coordinator");
+    expect(rows[2].textContent).toContain("8a0f340e");
+    expect(rows[3].textContent).toContain("bce3ec3a");
+    expect(rows[4].textContent).toContain("c53130c8");
+  });
+
+  it("keeps the text of an entry it cannot classify (#4437)", () => {
+    const dialog = open(row(ev({ kind: "note", reason: "Done.\n\nReferences: [1] the vendor advisory of March." })), "Added a note");
+    const refs = within(dialog).getByTestId("ctem-case-event-references");
+    expect(refs.textContent).toContain("the vendor advisory of March");
+    expect(refs.textContent).not.toMatch(/Reference(?!s)/);
   });
 
   it("never prints an applied change's evidence JSON (UX round 1 on #2076, B2)", () => {

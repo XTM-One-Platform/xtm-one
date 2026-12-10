@@ -54,6 +54,8 @@ const CTEM_RESOLVED_CLOSE_LINE: Readonly<Record<string, string>> = {
   dismissed: "Case dismissed by a person",
   mitigated: "Case closed as mitigated",
   accepted_risk: "Case closed, risk accepted",
+  closed_at_source: "Case closed at source",
+  retired: "Case closed, every member retired",
 };
 
 /**
@@ -68,6 +70,9 @@ export function ctemCaseClosedLine(state: string | null | undefined, resolutionK
   return null;
 }
 export type CtemCasePriority = "critical" | "high" | "medium" | "low";
+
+/** The severity words an advisory gives (#4362), lowest first. */
+export type CtemAdvisorySeverity = "low" | "medium" | "high" | "critical";
 
 /** A case as one list row (`summary` in backend/app/services/ctem_cases_view.py). */
 export interface CtemCaseSummary {
@@ -106,7 +111,14 @@ export interface CtemCaseSummary {
   opened_on?: string[];
   kev_count: number | null;
   max_cvss: number | null;
+  /** The CVSS version ("3" / "4") and source of the member giving `max_cvss` (#4442); null when unknown. */
+  max_cvss_version?: string | null;
+  max_cvss_source?: "opencti" | "advisory" | null;
   max_epss: number | null;
+  /** The highest advisory severity of the members (#4362), shown when no CVSS is known; null when none or restricted. */
+  max_severity?: CtemAdvisorySeverity | null;
+  /** Every member is a development dependency (#4362). */
+  development_only?: boolean;
   first_seen_at: string | null;
   /** When the case was opened and last changed (#1176). */
   created_at?: string | null;
@@ -126,6 +138,8 @@ export interface CtemCaseSummary {
   severity?: CtemCaseSeverity | null;
   sla_due_at?: string | null;
   sla_breached_at?: string | null;
+  /** The newest scoping verdict is unproven: the SLA date is indicative, no countdown (#4312). */
+  sla_provisional?: boolean;
   validations?: CtemCaseValidation[];
   resolution_kind?: string | null;
   /** Ticket references (#891); the one with `sync` is the ticket the sync manages (#917). */
@@ -136,6 +150,12 @@ export interface CtemCaseSummary {
   waiting_on?: { gate: string | null; by: string | null; since: string | null } | null;
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
+  /**
+   * The armed loop reminder of an open case (#4309): when the loop looks again and the step it
+   * deferred (`action`, capped; null when the reminder names none). `after_sla`: due after the
+   * SLA due date. Absent when no reminder is armed.
+   */
+  next_check?: { kind: "time"; due_at: string; action: string | null; after_sla: boolean } | null;
   /** Its place in the catch-up backlog, on an open case still waiting for the loop's ask (#2345, #2811); absent otherwise. */
   catch_up?: CtemCaseCatchUp | null;
   /** True when the loop asked its owner the most times it asks, with no run and no open case item (#2811): an orphan. */
@@ -235,6 +255,10 @@ export interface CtemCaseVisibleIssue {
   name?: string;
   cve?: string | null;
   cvss?: number | null;
+  /** #4442: the CVSS version ("2", "3", "4") of `cvss`, absent when unknown or with no score. */
+  cvss_version?: string;
+  /** #4442: where `cvss` was read (OpenCTI or the advisory), absent when unknown or with no score. */
+  cvss_source?: "opencti" | "advisory";
   epss?: number | null;
   kev?: boolean;
   assets?: string[];
@@ -518,8 +542,12 @@ export interface CtemCaseRunningVersion {
   asset_count: number;
   /** The sources that report it: an integration (intune, defender), a product (openaev), sbom, csv, manual, api, validation (a conclusive validation read it, #2980). Read as possibly absent (#3316). */
   sources?: string[];
-  /** Against the fixed version, when one is known. */
-  status?: "below_fixed" | "fixed" | "not_comparable";
+  /** Against the fixed version, when one is known; not_affected: outside every vulnerable range of the case's advisories (#4360). */
+  status?: "below_fixed" | "fixed" | "not_comparable" | "not_affected";
+  /** The manifests (path and dependency scope) the version is declared in: its advisories' for a vulnerable version (#4360), else those of the case (#4441). */
+  manifests?: { manifest_path?: string; scope?: string }[];
+  /** The advisories (CVE id, else GHSA id) whose vulnerable range holds this version (#4441). */
+  advisories?: string[];
   /** The asset's os_family (#1572); null when the inventory does not know it. */
   platform?: string | null;
   /** The first asset ids of the row; more_asset_ids counts the rest (#1572). */
@@ -545,6 +573,12 @@ export interface CtemCaseRunningVersions {
   assets_below_fixed?: number;
   assets_on_fixed?: number;
   assets_not_comparable?: number;
+  /** Package cases with advisory ranges (#4360): assets outside every vulnerable range. */
+  assets_not_affected?: number;
+  /** Package cases (#4360): one entry per advisory, its vulnerable range and fix, its manifest and scope. */
+  fixed_ranges?: { range: string; fixed_version?: string; manifest_path?: string; scope?: string; advisory?: string }[];
+  /** Package cases (#4441): the highest fix of the ranges, the version a row must reach to read "Fixed or later". */
+  upgrade_target?: string;
   /** With no fixed version: the sources the fixed version was looked for in. */
   fixed_version_checked?: string[];
   /** {platform: version} when the remediation names platforms (#1572). */
@@ -564,18 +598,34 @@ export interface CtemCaseAffectedAsset {
   open_issue_count: number;
   kev: boolean;
   max_cvss: number | null;
+  /** #4442: the CVSS version of `max_cvss`, absent when unknown. */
+  max_cvss_version?: string;
   /** Whether the inventory holds an asset of that name (#4039: resolved by name, exactly one match, whatever it runs). */
   in_inventory?: boolean;
+  /** #4417: set when several inventory assets carry this name; none is guessed, so the row opens nothing. */
+  ambiguous?: boolean;
+  /** #4417: how many inventory assets carry this name, with `ambiguous`. */
+  inventory_matches?: number;
   /** Upgrade and patch cases: whether the inventory reads the case's product on the asset (#4039). Absent on an older API. */
   product_read?: boolean;
+  /** The other names the issues give this inventory asset (hostname, FQDN, IP), folded to this one row (#4295). */
+  aliases?: string[];
   asset_id?: string;
   versions?: string[];
   sources?: string[];
-  status?: "below_fixed" | "fixed" | "not_comparable";
+  status?: "below_fixed" | "fixed" | "not_comparable" | "not_affected";
   /** Patch cases (#3885): the newest inventory reading the versions come from, its sources and sync date. */
   version_reading?: { sources: string[]; synced_at: string } | null;
   /** Patch cases (#3885): set when the issues do not name the asset and the inventory runs it below the fix. */
   joined_from?: "inventory";
+  /** Patch cases (#4331): false for a member no affected product runs on, or one on the fix. Absent on an older API. */
+  affected?: boolean;
+  /** Patch cases (#4331): why the member is set apart: the inventory reads none of the case's products on it. */
+  apart_reason?: "product_not_seen";
+  /** Patch cases (#4331): the older readings the newest one won over, newest first. */
+  older_readings?: { sources: string[]; synced_at: string; versions: string[] }[];
+  /** Patch cases (#4331): with no product reading, when each source last saw the asset, newest first. */
+  asset_seen?: { source: string; seen_at: string }[];
 }
 
 /** The assets of a case and where their versions come from: the asset inventory, or none yet. */
@@ -589,6 +639,8 @@ export interface CtemCaseAffectedAssets {
   fixed_count?: number;
   /** Patch cases (#3885): inventory assets the issues do not name that joined the case. */
   joined_count?: number;
+  /** Patch cases (#4331): members no affected product runs on, listed apart and out of exposed_count. */
+  not_affected_count?: number;
 }
 
 export interface CtemCaseDetail extends CtemCaseSummary {

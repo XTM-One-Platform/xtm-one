@@ -409,6 +409,27 @@ async def test_a_kept_view_is_decoded_once_per_worker(
     assert "opencti:z" not in third.open_ids and not third.stale
 
 
+@pytest.mark.asyncio
+async def test_the_worker_that_builds_a_view_seeds_its_decode_memo(
+    redis: Any, judged: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4152: the first list read after a build on the building worker is a memo hit, never a decode."""
+    view_of._decoded.clear()
+    await view_of.viewer_view(None, "u-1", "cyber")
+    assert judged == ["u-1"] and len(view_of._decoded) == 1
+    decodes: list[int] = []
+    original = view_of.ViewerView.from_json
+
+    def counting(raw: Any) -> view_of.ViewerView:
+        decodes.append(1)
+        return original(raw)
+
+    monkeypatch.setattr(view_of.ViewerView, "from_json", staticmethod(counting))
+    phases = view_of.start_timing()
+    read = await view_of.viewer_view(None, "u-1", "cyber")
+    assert decodes == [] and "decode-memo" in phases and read.sees("opencti:a")
+
+
 def test_the_decoded_views_stay_bounded() -> None:
     view_of._decoded.clear()
     for n in range(view_of.DECODED_VIEWS_MAX + 5):

@@ -43,6 +43,7 @@ from app.services import ctem_case_audit_view as case_audit_view
 from app.services import ctem_case_gate_records_view as case_gates_view
 from app.services import ctem_case_loop as case_loop
 from app.services import ctem_case_routing as case_routing
+from app.services import ctem_case_stall as case_stall
 from app.services import ctem_case_version_history as version_history
 from app.services import ctem_case_versions as case_versions
 from app.services import ctem_cases as rules
@@ -91,6 +92,10 @@ class CaseValidation(BaseModel):
     #: #1500: remediation (a version inventory) or validation (a test); a patch or upgrade case resolves
     #: only on remediation evidence. #2118: exposure, a passive read confirming the case affected (failed only).
     evidence_type: Literal["remediation", "validation", "exposure"] | None = None
+    #: #4303: how the evidence was read (an active scan or a passive third-party lookup) and when the
+    #: source itself observed it; a stale or undated passive exposure read is stored not conclusive.
+    source_mode: Literal["active", "passive"] | None = None
+    observed_at: datetime | None = None
 
 
 class CaseUpdate(BaseModel):
@@ -202,7 +207,7 @@ async def visible_case(
         if not store.is_lock_wait(exc):
             raise
         await db.rollback()
-        raise HTTPException(status_code=409, detail=store.busy_answer(case_id)) from exc
+        raise HTTPException(status_code=409, detail=await store.busy_answer_now(case_id)) from exc
     if found is None:
         return None
     case, rows, events = found
@@ -330,6 +335,9 @@ async def list_ctem_cases(
     # A New case's place in the catch-up backlog, or its spent asks (#2811): the Waits on column.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, rows)
+    # When the loop looks again at a deferred case, and for what (#4309): its armed loop reminder.
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, rows)
     visibility = read.visibility
     async with view_of.timed("extras"):
         target = await ticketing.ticketing_target(db)
@@ -636,6 +644,8 @@ async def merge_ctem_cases(
             actor=str(user.id),
             reason=(body.reason or "").strip() or None,
             audit_user=user,
+            # #4379: a person's merge ends the merged-away case's work, held items included.
+            actor_kind="user",
         )
     except rules.CaseRuleError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -723,6 +733,9 @@ class CaseRescope(BaseModel):
     #: when the filter takes ``stale_asset`` and names no case; ``signal_cursor`` continues that walk.
     include_caseless_signals: bool = True
     signal_cursor: str | None = Field(default=None, max_length=64)
+    #: #4308: also relabel the signals an earlier re-scope withdrew or released with the old day count
+    #: and threshold (one-shot, follows ``dry_run``).
+    relabel_withdrawn: bool = False
 
 
 @router.post("/rescope")
@@ -758,6 +771,11 @@ async def rescope_ctem_cases(
             if body.include_caseless_signals and caseless.wanted(body.trigger_path, body.case_ids)
             else None
         )
+        relabelled = (
+            await caseless.relabel_withdrawn(db, organization_id=organization_id, dry_run=body.dry_run)
+            if body.relabel_withdrawn
+            else None
+        )
         result = await rescope.rescope(
             db,
             organization_id=organization_id,
@@ -779,6 +797,8 @@ async def rescope_ctem_cases(
         await case_loop.publish_pending(pending)
     if signals is not None:
         result["caseless_signals"] = signals
+    if relabelled is not None:
+        result["relabelled_withdrawn"] = relabelled
     return result
 
 
@@ -1126,6 +1146,9 @@ async def get_ctem_case(
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.
     async with view_of.timed("catch-up"):
         await case_routing.with_catch_up(db, [body])
+    # Its armed loop reminder: what a deferred case waits for and when the loop looks again (#4309).
+    async with view_of.timed("next-check"):
+        await case_stall.with_next_check(db, [body])
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
 
@@ -1183,11 +1206,21 @@ async def _inventory_of(case: Any, rendered: dict[str, Any], events: list[Any]) 
         )
         # An affected asset the inventory holds opens it, even when it does not run the case's product (#4039).
         case_assets.mark_inventory_rows(affected.get("assets"))
+        # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
+        not_held = await case_assets.drop_ambiguous_names(
+            db, getattr(case, "organization_id", None), rendered.get("assets_not_in_inventory")
+        )
+        if getattr(case, "remediation_kind", None) == "patch":
+            # #4331: a member no affected product runs on is set apart, out of the exposed count;
+            # a row with no product reading says when each source last saw the asset.
+            case_versions.set_apart_unaffected(affected)
+            await case_versions.with_asset_last_seen(db, affected.get("assets") or [])
         crypto = await _crypto_of(db, case, assets, rendered)
         return {
             # The cryptographic components the inventories stored on a post-quantum case's assets (#3976).
             "crypto": crypto,
             "assets": assets,
+            "assets_not_in_inventory": not_held,
             # The versions the case's product runs on the assets (#1252), never a typed software version.
             # With what a conclusive check read on the hosts (#2980), as the agent read serves it.
             "running_versions": _with_history(version_match.with_validated_versions(running, case.validations), events),
@@ -1370,6 +1403,8 @@ async def record_ctem_case_validation(
             note=body.note,
             run_order=body.run_order,
             evidence_type=body.evidence_type,
+            source_mode=body.source_mode,
+            observed_at=body.observed_at,
             actor=str(user.id),
             actor_kind="user",
             events=pending,

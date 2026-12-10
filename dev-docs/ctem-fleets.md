@@ -180,9 +180,12 @@ Common rules:
   reopened" automation (platform_event, scope all, seeded off) hears
   `ctem_case.opened`, `ctem_case.reopened`, `ctem_case.sla_breached`,
   `ctem_case.validation_finished`, `ctem_case.retest_requested`,
-  `ctem_case.stalled` and `ctem_case.retargeted` (#3882: an upgrade case moved
+  `ctem_case.stalled`, `ctem_case.retargeted` (#3882: an upgrade case moved
   to a higher fixed version flagged open decisions filed for the old one; the
-  run cancels each and files it again for the new version). A case never waits
+  run cancels each and files it again for the new version),
+  `ctem_case.deadline_at_risk` and `ctem_case.rescope_requested` (#4353: a
+  person or a supervising run asked the loop to run again on one open case with
+  `update_ctem_case` `request_loop` and a reason, e.g. an approved re-scope). A case never waits
   on nobody: the hourly case sweep raises `ctem_case.stalled` on an open case
   with no open needs_human `ctem:` item of the case (a decision flagged stale
   by a retarget does not count), no armed `ctem-loop-reminder:` timer and no case event for
@@ -2534,7 +2537,16 @@ the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a
 draft gone with no live case clears both ids, names the loss in
 `missing_context` and files one `opencti:pir-desk:approval:lost:<draft id>`
-item (`LOST_CASE_PREFIX`) instead of a silent rebuild. Both prefixes sit under
+item (`LOST_CASE_PREFIX`) instead of a silent rebuild. A draft deleted or
+validated in OpenCTI closes the cards that ask about it (#4382,
+`_DRAFT_CARDS_CHECK`): every run lists the open `approval:draft:` cards, reads
+each draft, and for a draft that answers not found closes its approval card and
+every other open `opencti:pir-desk:` item naming its id (a marking card, a
+follow-up; never a `lost:` card), `done` with `DRAFT_VALIDATED_RESULT` when the
+case is live, else `cancelled` with `DRAFT_GONE_RESULT`. An error or a timeout
+is not a not found. Because the check reads every open card, the orphans left
+before the fix are closed by the first run after the upgrade, with no
+migration. Both prefixes sit under
 `APPROVAL_PREFIX`, so `Gate answered` applies the answer (validate the draft
 with `apply_opencti_draft` when the run offers it, else say it must be
 validated in OpenCTI; discard; rebuild or leave a lost case).
@@ -2595,6 +2607,30 @@ simulation and, when the simulation validates a CTEM case, the case
 (`case_id`, `ctem_case_id`), so its card opens the case. **Gate answered**
 hears that prefix and records the decision; it files no re-test. Coverage
 rates are unchanged.
+
+One fault, one decision (#4334): the CTEM loop and the desk both hear the
+same `simulation_finished`, so one injector fault used to raise two unlinked
+cards, the case's re-run gate `ctem:validation:<case id>` and the desk's
+execution-failure item, and a re-run approved before the fix timed out again.
+The loop now records a result whose injects ended `ERROR` or `TIMEOUT` as
+not executed (`result pending`, `conclusive false`, `CTEM_EXECUTION_FAILURE_RULE`),
+and the platform links the two items where they are written
+(`services/ctem_execution_failure_link.py`, called from `create_work_item`),
+whichever comes first: a re-run gate filed while an execution-failure item of
+the case is open (`payload.case_id` or `ctem_case_id`) is filed blocked on it
+with no card (`blocked_reason` opening with `PARKED_REASON_LEAD`); an
+execution-failure item filed while the gate waits for a person parks that
+gate the same way. Each payload names the other (`execution_failure_item_ids`
+on the gate, `ctem_validation_gate_id` on the fault). The fault's options are
+`fixed` and `accept` (`EXECUTION_FAILURE_FIXED`, `EXECUTION_FAILURE_ACCEPT`):
+either answer gives the gate its card back (`release_on_answer`, in
+`answer_work_item`), and `accept` adds the injector to the gate's
+`excluded_injectors`, which the loop's **Gate answered** run leaves out of the
+re-run's `inject_ids`. A fault finished another way (done or cancelled
+unanswered) gives the card back through the dependency sweep
+(`restore_parked`). The stall sweep and `open_gate_item_keys` count a parked
+gate as a decision the case waits on, like a grouped one. Tests:
+`tests/test_ctem_execution_failure_link.py`.
 
 The weekly report checks each open gap against its live work items (#3764):
 the Coverage Reporter holds the work-item reads only (`builtin_allowed_tools`

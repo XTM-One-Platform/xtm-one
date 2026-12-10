@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -151,10 +151,23 @@ async def _members(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUI
 
 
 async def member_ids(db: AsyncSession, *, organization_id: uuid.UUID, vertical: str) -> list[str]:
-    """Every member id of the organization's cases (what a source read looks up by id)."""
-    cases = await _scope_cases(db, organization_id, vertical)
-    members = await _members(db, [c.id for c in cases])
-    return sorted({f"{r.source}:{r.external_id}" for rows in members.values() for r in rows})
+    """Every member id of the organization's cases (what a source read looks up by id).
+
+    One query of the two member columns (#4152): the read loaded every case of the vertical whole
+    (its JSON columns included) and then every member row, 0.2 to 3.1 s on ctem.one (1,939 members).
+    A demo case is left out, as :func:`_scope_cases` leaves it out.
+    """
+    query = (
+        select(CtemCaseIssue.source, CtemCaseIssue.external_id)
+        .join(CtemCase, CtemCase.id == CtemCaseIssue.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.vertical == vertical,
+            CtemCase.demo.is_(False),
+        )
+        .distinct()
+    )
+    return sorted({f"{source}:{external_id}" for source, external_id in (await db.execute(query)).all()})
 
 
 async def apply_recompute(
@@ -167,8 +180,13 @@ async def apply_recompute(
     actor: str = rules.SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, int]:
     """Merge one user's view into the shared cases of one vertical.
+
+    *checkpoint* (#4592), when given, is awaited after each case's write: the caller commits there,
+    so a case row is locked for its own write only, never for the whole pass (an agent's write of a
+    case the pass already wrote, or has not reached, no longer waits minutes and answers Busy).
 
     *issues* are the open issues that user sees, *closed* the member ids their
     read confirmed closed. Answers the counts written: created, updated,
@@ -207,7 +225,8 @@ async def apply_recompute(
         running_of[c.id] = (
             ctem_case_versions.every_running_version(running) if c.remediation_kind == "upgrade" else None
         )
-        await version_history.record(db, c, running, history.get(c.id, []), at=now)
+        if await version_history.record(db, c, running, history.get(c.id, []), at=now) and checkpoint:
+            await checkpoint()  # its versions event inserted: the case row is held until this commit
         # A patch case is fixed in the inventory once every asset runs its product's fix or later (#3885).
         known_fix = bool(c.fixed_version) or bool(ctem_case_versions.patch_products(c))
         if (
@@ -268,8 +287,15 @@ async def apply_recompute(
                     source, external_id = _split_member(member_id)
                     db.add(CtemCaseIssue(case_id=case.id, source=source, external_id=external_id, open=True))
                     db.add(_event(case.id, actor, "issue_added", issue=member_id, at=now))
+                if checkpoint:
+                    await checkpoint()
             continue
         case = by_id[plan.case_id]
+        planned_from = case.state
+        if checkpoint:
+            # Committed per case (#4592): an agent may have written this case since the pass read it. Its row is
+            # locked and re-read now, and a state the plan read is no longer the case's is left to that write.
+            await db.refresh(case, with_for_update=True)
         rows = {f"{r.source}:{r.external_id}": r for r in members[case.id]}
         if plan.add_keys:
             # The folded upgrade target moved: the case keeps its members and takes the new key (CTEM-11).
@@ -327,7 +353,7 @@ async def apply_recompute(
             db.add(_event(case.id, actor, "issue_closed", issue=member_id, evidence=evidence, at=now))
         if plan.add or plan.reopen or plan.resolve or plan.add_keys:
             counts["updated"] += 1
-        if plan.new_state:
+        if plan.new_state and case.state == planned_from:
             db.add(
                 _event(
                     case.id,
@@ -367,6 +393,8 @@ async def apply_recompute(
             _rerank(case, still_open, now)
         else:
             _rank(case, still_open, now)
+        if checkpoint:
+            await checkpoint()
     grouping = rules.group_issues(issues)
     counts["no_known_fix"] = len(grouping.no_known_fix)
     counts["not_affected"] = len(grouping.not_affected)
@@ -703,7 +731,17 @@ async def update_case(
         )
         case.due_at = due_at
     if note and note.strip():
-        db.add(_event(case.id, actor, "note", reason=note.strip(), at=now))
+        text_ = note.strip()
+        if actor_kind == "agent":
+            from app.services.ctem_case_audit import readable_note
+
+            # Written for a person (#4361): ids, keys and tool names to the References line, a headline first.
+            text_ = readable_note(text_, now=now) or text_
+        db.add(_event(case.id, actor, "note", reason=text_, at=now))
+        from app.services import ctem_case_loop as loop
+
+        # The SLA follows the newest scoping verdict (#4312): unproven keeps it indicative.
+        loop.apply_scoping_verdict(case, loop.scoping_verdict(note))
     if state is not None:
         closing = case.state in OPEN_STATES and state in CLOSED_STATES
         reopening = case.state in CLOSED_STATES and state in OPEN_STATES
@@ -726,6 +764,11 @@ async def update_case(
                 at=now,
             )
         )
+        if rules.ends_validation_plan(bool(getattr(case, "validation_plan", False)), state, resolution_kind):
+            # A scoping close owes no re-test (#4466): the plan ends, named in the history.
+            case.validation_plan = False
+            ended = f"{rules.VALIDATION_PLAN_ENDED}: {evidence_text}" if evidence_text else rules.VALIDATION_PLAN_ENDED
+            db.add(_event(case.id, actor, "note", reason=ended[:2000], at=now))
         case.state = state
         case.state_since = now
         if resolution_kind is not None:
@@ -768,6 +811,13 @@ async def update_case(
 CLOSED_ITEM_RESULT = "Cancelled: CTEM case {case_id} moved to {state} by {who}: nothing is left to decide."
 #: The outcome written on a timer a close cancelled (#2494).
 CLOSED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} moved to {state}"
+#: The result written on a work item of a case a merge folded away (#4379).
+MERGED_ITEM_RESULT = (
+    "Cancelled: CTEM case {case_id} was merged into {survivor_id}: this item ended with it; "
+    "the survivor's own loop decides again."
+)
+#: The outcome written on a timer of a case a merge folded away (#4379).
+MERGED_TIMER_OUTCOME = "cancelled: CTEM case {case_id} merged into {survivor_id}"
 
 
 async def cancel_on_close(
@@ -1119,11 +1169,18 @@ async def merge_cases(
     reason: str | None = None,
     now: datetime | None = None,
     audit_user: Any = None,
+    actor_kind: str = "system",
 ) -> CtemCase:
     """Merge cases into *target_id* (``dev-docs/ctem-cases.md`` section 5, manual merge).
 
     *audit_user*, the person the merge is made for (a ``User``), gets one audit row per
     merged-away case (#2880): its id, title, path, the survivor, the actor and the reason.
+
+    #4379: each merged-away case's work ends with it (:func:`_cancel_merged_work`): its open
+    items (decision cards included), the items waiting on them and its armed timers are
+    cancelled with a result naming the survivor, whose own loop decides again. *actor_kind*
+    ``user`` (a person's merge) cancels an item a run holds too; an agent's or the loop's
+    merge leaves a held item to its run.
 
     The surviving case keeps its state, owner and due date; it takes every key,
     pinned issue, member and history event of the merged cases, so a recompute
@@ -1206,11 +1263,133 @@ async def merge_cases(
                     "merged_at": now.isoformat(),
                 },
             )
+        await _cancel_merged_work(db, source, target, now=now, keep_held=actor_kind != "user")
         await db.delete(source)
     target.keys = keys
     target.pinned_issues = pinned
     target.tickets = tickets[-20:]
     return target
+
+
+def _merged_view(source: Any, target: Any) -> Any:
+    """*source* as the work cleanup reads it: its id, and only the simulations *target* does not record (#4379).
+
+    A simulation both cases record names the survivor's work too: its items stay.
+    """
+    from types import SimpleNamespace
+
+    from app.services.ctem_case_delete import case_simulations
+
+    kept = set(case_simulations(target))
+    own = [{"ref": sim} for sim in case_simulations(source) if sim not in kept]
+    return SimpleNamespace(id=source.id, demo=getattr(source, "demo", False), validations=own, attack_path=None)
+
+
+async def _cancel_merged_work(
+    db: AsyncSession, source: Any, target: Any, *, now: datetime, keep_held: bool
+) -> tuple[list[Any], list[Any]]:
+    """Cancel the open items and armed timers of *source*, merged into *target* (#4379); answers both lists.
+
+    No decision is counted: a merge is not a close.
+    """
+    from app.services.ctem_case_delete import cancel_case_work
+
+    names = {"case_id": source.id, "survivor_id": target.id}
+    return await cancel_case_work(
+        db,
+        _merged_view(source, target),
+        item_result=MERGED_ITEM_RESULT.format(**names),
+        timer_outcome=MERGED_TIMER_OUTCOME.format(**names),
+        now=now,
+        keep_held=keep_held,
+    )
+
+
+async def cancel_merged_away_work(db: AsyncSession, *, now: datetime | None = None) -> dict[str, int]:
+    """#4379: cancel the open items and armed timers left on cases merged away before the fix; the counts.
+
+    Every case a ``merge`` event names as merged away and that no longer exists has its
+    open work cancelled with :data:`MERGED_ITEM_RESULT` (the survivor read from the
+    event, a survivor merged in turn followed). An item a run holds is left to its run.
+    Idempotent: a second pass finds nothing. The caller commits.
+    """
+    from types import SimpleNamespace
+
+    now = now or datetime.now(UTC)
+    survivors: dict[uuid.UUID, uuid.UUID] = {}
+    for row in (await db.execute(_merge_lookup(None))).all():
+        try:
+            merged_id = uuid.UUID(str(row.from_value))
+        except (TypeError, ValueError):
+            continue
+        survivors.setdefault(merged_id, row.case_id)
+    out = {"cases": 0, "items": 0, "timers": 0}
+    if not survivors:
+        return out
+    ids = list(survivors)
+    live: set[uuid.UUID] = set()
+    for start in range(0, len(ids), 500):
+        chunk = ids[start : start + 500]
+        live.update((await db.execute(select(CtemCase.id).where(CtemCase.id.in_(chunk)))).scalars())
+    for merged_id, survivor_id in survivors.items():
+        if merged_id in live:
+            continue
+        source = SimpleNamespace(id=merged_id, demo=False, validations=None, attack_path=None)
+        items, timers = await _cancel_merged_work(
+            db, source, SimpleNamespace(id=survivor_id, validations=None, attack_path=None), now=now, keep_held=True
+        )
+        if items or timers:
+            out["cases"] += 1
+            out["items"] += len(items)
+            out["timers"] += len(timers)
+    return out
+
+
+#: #4379: the Redis key that records the boot cleanup of merged-away work ran.
+MERGED_WORK_MARKER_KEY = "ctem:merged-work-cleanup:4379"
+_MERGED_WORK_LOCK_KEY = "ctem-merged-work-cleanup"
+
+
+async def run_merged_work_cleanup() -> dict[str, int]:
+    """#4379: :func:`cancel_merged_away_work` once, at boot, one replica at a time; never raises.
+
+    A Redis marker skips it on the next boots; a marker Redis cannot read only costs a pass
+    that finds nothing (the cleanup is idempotent).
+    """
+    import logging
+
+    from app.core.database import async_session
+    from app.core.redis import redis_client
+    from app.core.utils import format_exception_message
+
+    logger = logging.getLogger(__name__)
+    totals = {"cases": 0, "items": 0, "timers": 0}
+    try:
+        client: Any = None
+        try:
+            client = await redis_client()
+            if await client.exists(MERGED_WORK_MARKER_KEY):
+                return totals
+        except Exception as exc:
+            logger.warning("CTEM merged work cleanup: marker not read (%s)", format_exception_message(exc))
+        async with async_session() as lock_db:
+            taken = await lock_db.scalar(
+                text("SELECT pg_try_advisory_lock(hashtext(:key))"), {"key": _MERGED_WORK_LOCK_KEY}
+            )
+            if not taken:
+                return totals
+            try:
+                async with async_session() as db:
+                    totals = await cancel_merged_away_work(db)
+                    await db.commit()
+                if client is not None:
+                    await client.set(MERGED_WORK_MARKER_KEY, datetime.now(UTC).isoformat())
+            finally:
+                await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _MERGED_WORK_LOCK_KEY})
+        logger.warning("CTEM #4379 merged work cleanup at upgrade: %s", totals)
+    except Exception as exc:
+        logger.error("CTEM merged work cleanup at upgrade not run: %s", format_exception_message(exc))
+    return totals
 
 
 async def list_cases(
@@ -1279,6 +1458,31 @@ async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict
     for case_id, kind, to_value, at in rows.all():
         out.setdefault(case_id, []).append(SimpleNamespace(case_id=case_id, kind=kind, to_value=to_value, at=at))
     return out
+
+
+async def accepted_control_events(
+    db: AsyncSession, *, organization_id: uuid.UUID, keys: Iterable[str]
+) -> list[CtemCaseEvent]:
+    """The ``accepted_control`` events of the organization's cases on *keys* (#4384), oldest first.
+
+    A simulation that validates no open case (a copy or a re-run after the case resolved)
+    still honours a control a case accepted as unmet on the same asset and technique.
+    """
+    wanted = sorted({str(k) for k in keys if str(k).strip()})
+    if not wanted:
+        return []
+    rows = await db.execute(
+        select(CtemCaseEvent)
+        .join(CtemCase, CtemCase.id == CtemCaseEvent.case_id)
+        .where(
+            CtemCase.organization_id == organization_id,
+            CtemCase.demo.is_(False),
+            CtemCaseEvent.kind == "accepted_control",
+            CtemCaseEvent.from_value.in_(wanted),
+        )
+        .order_by(CtemCaseEvent.at.asc())
+    )
+    return list(rows.scalars())
 
 
 async def case_ids_with_prefix(
@@ -1434,12 +1638,32 @@ def is_lock_wait(exc: BaseException) -> bool:
     return False
 
 
-def busy_answer(case_id: object) -> str:
-    """What a write of a case answers when another transaction held its row past :data:`CASE_LOCK_TIMEOUT`."""
+#: The retry delay a Busy answer gives when the source recompute is running (#4592).
+RECOMPUTE_RETRY_SECONDS = 30
+
+
+def busy_answer(case_id: object, *, recompute: bool = False) -> str:
+    """What a write of a case answers when another transaction held its row past :data:`CASE_LOCK_TIMEOUT`.
+
+    *recompute*: the source recompute of the cases is running (#4592), so the answer names it and
+    gives a delay it can keep; otherwise the holder is unknown and the answer stays generic.
+    """
+    if recompute:
+        return (
+            f"Busy: case {case_id} is being written by the scheduled case recompute; nothing was changed. "
+            f"Retry this call in about {RECOMPUTE_RETRY_SECONDS} seconds."
+        )
     return (
         f"Busy: case {case_id} is being written by another process; nothing was changed. "
         "Retry this call in a few seconds."
     )
+
+
+async def busy_answer_now(case_id: object) -> str:
+    """:func:`busy_answer`, naming the source recompute when one holds its lock now (#4592)."""
+    from app.services.ctem_cases_refresh import recompute_running
+
+    return busy_answer(case_id, recompute=await recompute_running())
 
 
 async def _bound_case_lock_wait(db: AsyncSession) -> None:

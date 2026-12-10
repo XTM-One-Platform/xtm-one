@@ -21,8 +21,8 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * `[numerator, denominator]`, the LLM cost and the agent's seconds. A run's figure adds
  * its entries' counts up and divides once, as its own headline does (`pooled`).
  *
- * - A launch is the runs started together: the same minute and the same trigger, as the
- *   Activity tab groups them.
+ * - A launch is the runs one action created together (`launchKey`), as the Activity tab
+ *   groups them.
  * - A configuration is an agent (or flow) on a model; it may have run in several launches.
  * - A configuration's figure over several runs pools them all; its 95% interval resamples
  *   the runs, then the entries of each drawn run (fixed seed), so a configuration run
@@ -54,12 +54,26 @@ export interface Launch {
   runs: ComparedRun[];
 }
 
-/** The runs grouped by launch (same minute, same trigger), oldest launch first. */
+/**
+ * The launch a run belongs to: the one that created it (`launch_id`). A run stored
+ * before launches were recorded falls back on its placebo comparison, then on the minute
+ * it was created and its trigger: the order of the backend's `launch_key`
+ * (`services/evaluation/launch_key.py`), which pages the Activity tab.
+ */
+export function launchKey(
+  run: Pick<ComparedRun, "created_at" | "trigger_reason" | "launch_id" | "placebo_comparison_id">,
+): string {
+  if (run.launch_id) return `launch:${run.launch_id}`;
+  if (run.placebo_comparison_id) return `comparison:${run.placebo_comparison_id}`;
+  return `minute:${(run.created_at ?? "").slice(0, 16)}|${run.trigger_reason ?? ""}`;
+}
+
+/** The runs grouped by launch (`launchKey`), oldest launch first. */
 export function launchesOf(runs: readonly ComparedRun[]): Launch[] {
   const byKey = new Map<string, Launch>();
   const ordered = [...runs].sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
   for (const run of ordered) {
-    const key = `${(run.created_at ?? "").slice(0, 16)}|${run.trigger_reason ?? ""}`;
+    const key = launchKey(run);
     const launch = byKey.get(key);
     if (launch) launch.runs.push(run);
     else byKey.set(key, { key, time: run.created_at ?? "", trigger: run.trigger_reason ?? null, runs: [run] });

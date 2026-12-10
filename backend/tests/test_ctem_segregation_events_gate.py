@@ -238,7 +238,7 @@ async def test_an_admin_evaluation_writes_no_admin_scenario_into_a_user_signal(m
     system_signal = _signal("system")
     read_for: list = []
 
-    async def read(db, *, user_id):
+    async def read(db, *, user_id, **_kw):
         read_for.append(user_id)
         if user_id == admin:
             index = gate.ScenarioIndex(connected=True, note="")

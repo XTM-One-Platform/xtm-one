@@ -61,6 +61,7 @@ def test_every_pass_of_the_former_segment_is_listed_in_order() -> None:
         "attack surface",
         "wiz findings",
         "evidence health",
+        "exposure rescan plans",
         "inventory evaluation",
         "dependabot deleted alerts",
         "ticketing sync",
@@ -112,6 +113,7 @@ class _Redis:
     def __init__(self, held: bool = False) -> None:
         self.held = held
         self.released: list[str] = []
+        self.extended: list[int] = []
 
     async def set(self, key: str, token: str, *, nx: bool, ex: int) -> bool:
         assert key == passes.LOCK_KEY and nx and ex == passes.LOCK_SECONDS
@@ -120,7 +122,10 @@ class _Redis:
         self.held = True
         return True
 
-    async def eval(self, _script: str, _n: int, key: str, token: str) -> int:
+    async def eval(self, script: str, _n: int, key: str, token: str, *args: Any) -> int:
+        if script == passes._EXTEND_SCRIPT:
+            self.extended.append(int(args[0]))
+            return 1
         self.released.append(key)
         self.held = False
         return 1
@@ -146,6 +151,37 @@ async def test_one_replica_runs_a_cycle_at_a_time(monkeypatch: Any, held: bool) 
     assert await passes.run_cycle() is (not held)
     assert ran == ([] if held else [True])
     assert redis.released == ([] if held else [passes.LOCK_KEY])
+
+
+async def test_a_long_cycle_keeps_its_short_lock_alive(monkeypatch: Any) -> None:
+    # #4524 slice 6: a replica killed mid-cycle frees the lock within LOCK_SECONDS, while a live cycle keeps it.
+    from app.core import redis as redis_module
+
+    assert passes.LOCK_REFRESH_SECONDS < passes.LOCK_SECONDS <= 120
+    redis = _Redis()
+
+    async def client() -> _Redis:
+        return redis
+
+    monkeypatch.setattr(redis_module, "redis_client", client)
+    monkeypatch.setattr(passes, "LOCK_REFRESH_SECONDS", 0.0)
+    beats = asyncio.Event()
+
+    async def run_passes(*_a: Any, **_kw: Any) -> dict[str, float]:
+        while len(redis.extended) < 2:
+            await asyncio.sleep(0)
+        beats.set()
+        return {}
+
+    monkeypatch.setattr(passes, "run_passes", run_passes)
+    assert await passes.run_cycle() is True
+    assert beats.is_set()
+    assert set(redis.extended) == {passes.LOCK_SECONDS}
+    assert redis.released == [passes.LOCK_KEY]
+    count = len(redis.extended)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert len(redis.extended) == count, "the refresh outlived its cycle"
 
 
 async def test_the_tick_stays_in_its_window_with_a_slow_ctem_backlog(monkeypatch: Any) -> None:

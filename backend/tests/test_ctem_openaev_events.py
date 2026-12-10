@@ -169,7 +169,8 @@ def test_a_critical_asset_reached_is_a_path_4_signal() -> None:
     assert row.trigger_path == "proven_exploitable" and row.lens == "inside"
     assert signal["external_id"] == "sim-1"
     assert signal["evidence"]["event"] == "critical_asset_reached"
-    assert signal["evidence"]["platform_url"] == "https://aev.example"
+    # #4566: the simulation's own page, never the OpenAEV home.
+    assert signal["evidence"]["platform_url"] == "https://aev.example/admin/simulations/sim-1"
     assert "proven_exploitable" in listeners.paths_with_listener()
     # The same event on another resource records nothing.
     assert (
@@ -202,7 +203,7 @@ def test_a_stale_asset_is_a_path_6_signal() -> None:
     assert (row.trigger_path, row.lens, row.subject_kind) == ("stale_asset", "outside", "asset")
     assert signal["external_id"] == "a1"
     assert signal["evidence"]["event"] == "asset_stale"
-    assert signal["evidence"]["platform_url"] == "https://aev.example"
+    assert signal["evidence"]["platform_url"] == "https://aev.example/admin/assets/a1"
     assert "stale_asset" in listeners.paths_with_listener()
 
 
@@ -272,7 +273,7 @@ class _Db:
 async def test_route_raises_one_event_per_waiting_case(monkeypatch: pytest.MonkeyPatch) -> None:
     waiting = _case(validations=[{"provider": "openaev", "ref": "sim-1"}])
 
-    async def _matching(_db: Any, resource_id: str) -> list[Any]:
+    async def _matching(_db: Any, resource_id: str, _scenario: Any = None) -> list[Any]:
         return [waiting] if resource_id == "sim-1" else []
 
     monkeypatch.setattr(aev, "matching_cases", _matching)
@@ -350,7 +351,7 @@ async def test_route_names_the_live_demo_copies_it_moved(monkeypatch: pytest.Mon
     copy.demo = True
     prod = _case(validations=[{"provider": "openaev", "ref": "sim-1"}])
 
-    async def _matching(_db: Any, _resource_id: str) -> list[Any]:
+    async def _matching(_db: Any, _resource_id: str, _scenario: Any = None) -> list[Any]:
         return [copy, prod]
 
     monkeypatch.setattr(aev, "matching_cases", _matching)

@@ -21,6 +21,7 @@ role and source), the decision record's evidence.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Iterable, Sequence
@@ -68,13 +69,26 @@ def decision_primary_assets(decision: Any) -> list[dict[str, str]]:
     return [{"name": n, "basis": b} for n, b in out.items()]
 
 
+def proven_hop(hop: Any) -> bool:
+    """Whether a chain hop proves its asset is exposed (#4420): a running version verified, or a
+    link a person or OpenCRQ recorded (``manual``, ``opencrq``, :data:`PROVEN_SOURCES`).
+
+    A ``rule`` link with no version verified (a name, a CPE or a family met in the inventory, a
+    hop recorded before ``version_verified`` existed) is a possible exposure: it stays in the
+    decision record as context and is never one of the case's assets.
+    """
+    return isinstance(hop, dict) and (
+        bool(hop.get("version_verified")) or str(hop.get("source") or "") in PROVEN_SOURCES
+    )
+
+
 def decision_assets(decision: Any) -> list[str]:
     """The inventory assets a gate decision matched, each name once, in order (#2635).
 
-    The assets the reconcile resolved the subject to (``reconcile.assets``), then the
-    assets of the chains that reached a primary asset (``reconcile.primary_assets``
-    and each scope source's kept ``chain``): the assets a case opened from the
-    signal is about, so the case counts them instead of an empty list.
+    The assets the reconcile resolved the subject to (``reconcile.assets``, the hosts the
+    evidence names), then the assets of the chains that reached a primary asset
+    (``reconcile.primary_assets`` and each scope source's kept ``chain``) whose hop proves
+    the exposure (:func:`proven_hop`): the assets a case opened from the signal is about.
     """
     if not isinstance(decision, dict):
         return []
@@ -91,20 +105,18 @@ def decision_assets(decision: Any) -> list[str]:
     for entry in sources:
         if isinstance(entry, dict) and isinstance(entry.get("chain"), list):
             hops += entry["chain"]
-    # #3198: a threat case's assets come from the hops that set its criticality; a name-only hop
-    # (no version verified, matched by a software name alone, #2780) stays a possible exposure in
-    # the record and is never one of the case's assets.
-    # #3949: a vulnerability case likewise: ``Python`` met inside ``python-hyper brotlicffi`` proves no exposure.
-    raw_inputs = decision.get("inputs")
-    name_proof_paths = ("relevant_threat", "new_vulnerability")
-    threat = isinstance(raw_inputs, dict) and raw_inputs.get("trigger_path") in name_proof_paths
-    names += [
-        hop.get("asset")
-        for hop in hops
-        if isinstance(hop, dict)
-        and not (threat and not hop.get("version_verified") and hop.get("reference") and hop.get("match") == "name")
-    ]
-    return list(dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip()))
+    # #3198, #3949, #4420: on every trigger path, a rule-only hop with no version verified (a name
+    # match, ``Python`` met inside ``python-hyper brotlicffi``, an OpenAEV signal's group of
+    # workstations) is a possible exposure in the record, never one of the case's assets. Read at
+    # each view build, so the cases built before this change are cleaned with no backfill.
+    names += [hop.get("asset") for hop in hops if proven_hop(hop)]
+    from app.services.ctem_signals import finding_ref_id
+
+    # #4418: an OpenAEV finding id (``openaev finding <id>``) an older decision matched as an inventory
+    # row is never an asset of the case; read at each view build, so the stored decisions need no backfill.
+    return list(
+        dict.fromkeys(str(n).strip() for n in names if isinstance(n, str) and n.strip() and not finding_ref_id(n))
+    )
 
 
 def decision_unmatched_assets(decision: Any) -> list[str]:
@@ -384,12 +396,22 @@ _RANGE_BOUND = re.compile(r"(<=|>=|==|!=|<|>|=)\s*(v?\d[0-9a-z.+~:_-]*)")
 
 
 def _name_part(value: str) -> str:
-    """*value* without the version range that closes it: ``hermes-agent`` of ``hermes-agent >= 0.21.6, < 0.23.2``."""
+    """*value* without the version range that closes it: ``hermes-agent`` of ``hermes-agent >= 0.21.6, < 0.23.2``.
+
+    #4282: a range opened inside a bracket (OpenCTI's ``Windows Server 2019 10.0.17763.0 (<10.0.17763.9487)``)
+    is cut at the bracket, never inside it, so no stray ``(`` stays in the name and splits the family.
+    """
     text = str(value or "")
     if text.strip().lower().startswith("cpe:"):
         return text
     match = _RANGE_START.search(text)
-    return text[: match.start()].rstrip(" ,;") if match else text
+    if not match:
+        return text
+    cut = match.start()
+    opened = max(text.rfind("(", 0, cut), text.rfind("[", 0, cut))
+    if opened >= 0 and not any(ch in text[opened:cut] for ch in ")]"):
+        cut = opened
+    return text[:cut].rstrip(" ,;")
 
 
 def _version_core(token: str) -> str:
@@ -404,6 +426,79 @@ def _version_core(token: str) -> str:
     return core
 
 
+#: #4367: a commit id OpenCTI names a version by (``linux bbe7bd722bfa...``): 7 to 40 hex characters.
+_COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
+#: #4367: the values a source writes for "no version" (``libexpat 0 (<=2.8.3)``), never a release number.
+PLACEHOLDER_VERSIONS: frozenset[str] = frozenset({"0", "0.0", "*", "-"})
+#: #4438: a bracketed servicing branch OpenCTI names a Microsoft release by (``(gdr)``, ``(cu28)``, ``(sp3)``).
+_SERVICING_BRANCH = re.compile(r"[(\[](?:gdr|rtm|qfe|esu|cu\d+|sp\d+)[)\]]")
+#: #4438: the architecture a reference names after its product words (``for x64-based systems``, ``x86``).
+_ARCHITECTURE = re.compile(
+    r"\s+for\s+(?:x64|x86|32-bit|64-bit|arm64|itanium)(?:[- ]based)?\s+systems\b"
+    r"|\s+[(\[]?(?:x64|x86|arm64)[)\]]?(?=\s|$)"
+)
+#: #4549: the bracketed installation type OpenCTI names a Windows release by (``(server core installation)``).
+_INSTALLATION_TYPE = re.compile(r"\s*[(\[][a-z -]*\binstallation[)\]]")
+#: #4549: the edition phrase that closes a Windows Server name (``, 23h2 edition``); the comma is required,
+#: so a product named by its edition year (``office 2016 edition``) keeps it.
+_EDITION_PHRASE = re.compile(r",\s*v?\d[0-9a-z.]*\s+edition\b")
+#: #4549: a release id written after the word ``version`` (``version 1607``, ``version 22h2``).
+_RELEASE_ID = re.compile(r"\d+(?:h\d+)?")
+
+
+def _commit_id(token: str) -> bool:
+    """Whether *token* is a hex commit id: 7 to 40 hex characters, digits and letters both (#4367).
+
+    Both are required so a long release integer (``1234567``) or a product word written in hex
+    letters alone is never read as a commit.
+    """
+    return (
+        bool(_COMMIT_ID.fullmatch(token))
+        and any(ch.isdigit() for ch in token)
+        and any("a" <= ch <= "f" for ch in token)
+    )
+
+
+def _family_drops(token: str) -> bool:
+    """Whether :func:`software_family` drops *token*, the last word of a reference (#3162, #4367).
+
+    A version (``4.0.249.14``, ``(105.0.5176.1)``), a commit id with or without a range operator or a
+    bracket around it (``bbe7bd72...``, ``(<c741433f...)``, ``(b8c56a3f11)``) and a placeholder version
+    (``0``, ``0.0``, ``*``, ``-``) are dropped; a bare release integer (``2019``, ``11``) is kept.
+    #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``, ``(sp3)``, ``(rtm)``) is dropped too.
+    """
+    core = _version_core(token)
+    if core in PLACEHOLDER_VERSIONS or _SERVICING_BRANCH.fullmatch(token.rstrip(",")):
+        return True
+    bound = core.lstrip("<>=!~^").strip()
+    if _commit_id(bound):
+        return True
+    return bool(_VERSION_TOKEN.fullmatch(core)) and not core.isdigit()
+
+
+#: #4514: the words a source writes for "no product" (``n/a n/a (n/a)`` from a CVE record whose vendor,
+#: product and version are unknown), never a product name.
+PLACEHOLDER_SOFTWARE_WORDS: frozenset[str] = frozenset({"n/a", "na", "unknown", "unspecified", "none", "-", "*"})
+
+
+def is_placeholder_software(name: str) -> bool:
+    """Whether a software reference names no product at all (#4514).
+
+    True when every word, its brackets and trailing commas removed, is a placeholder word
+    (:data:`PLACEHOLDER_SOFTWARE_WORDS`) or a placeholder version (:data:`PLACEHOLDER_VERSIONS`), and
+    for an empty reference: ``n/a n/a (n/a)``, ``N/A``, ``unknown``, ``unspecified (*)`` and ``""`` are
+    placeholders; ``google chrome 4.0.249.14`` is not. A CPE is a placeholder when its vendor and product
+    parts are.
+    """
+    text = str(name or "").strip().lower()
+    if text.startswith("cpe:"):
+        parts = text.split(":")
+        start = 3 if text.startswith("cpe:2.3:") else 2
+        text = " ".join(parts[start : start + 2])
+    words = [w.strip("()[]{},;") for w in text.split()]
+    return all(not w or w in PLACEHOLDER_SOFTWARE_WORDS or w in PLACEHOLDER_VERSIONS for w in words)
+
+
 def software_family(ref: str) -> str:
     """The product family a software reference names, its version left out, case-folded (#3162).
 
@@ -411,18 +506,46 @@ def software_family(ref: str) -> str:
     ``vendor product`` pair. ``""`` when *ref* names nothing. A bare release number stays part of the
     family (``sharepoint server 2019``, ``windows 11``): it names another product, not a version of one,
     and the reference keeps it so :func:`version_basis` still reads it as ``release_named``.
+
+    #4367: a commit id (``linux bbe7bd72...``), a range bound or bracket that is one
+    (``linux 42f0d3d8aa (<c741433faa)``) and a placeholder version (``libexpat 0 (<=2.8.3)``) are
+    dropped too, so one CVE and product are one family whatever version form the source wrote.
+
+    #4438: a bracketed servicing branch (``(gdr)``, ``(cu28)``) and an architecture phrase
+    (``for x64-based systems``, ``x64``) are dropped as well, the release integer kept:
+    ``Microsoft SQL Server 2022 for x64-based systems (CU28) 16.0.0`` is ``microsoft sql server 2022``.
+
+    #4514: a placeholder reference (``n/a n/a (n/a)``, :func:`is_placeholder_software`) names no family: ``""``.
+
+    #4549: a Windows release id after the word ``version`` (``version 1607``, ``version 22h2``), the word
+    itself, a bracketed installation type (``(server core installation)``) and an edition phrase
+    (``, 23h2 edition``) are dropped: ``Windows 10 Version 1607`` and ``Windows 10 Version 22H2`` are
+    ``windows 10``. A bare release integer not after ``version`` stays (``windows server 2019``).
     """
     text = str(ref or "").strip()
+    if is_placeholder_software(text):
+        return ""
     if text.lower().startswith("cpe:"):
         parts = text.lower().split(":")
         start = 3 if text.lower().startswith("cpe:2.3:") else 2
         return " ".join(p.replace("_", " ") for p in parts[start : start + 2] if p not in {"", "*", "-"})
-    tokens = _name_part(text).strip().lower().split()
+    name = _name_part(text).strip().lower()
+    head, _, rest = name.partition(" ")
+    if rest:
+        rest = _EDITION_PHRASE.sub("", _INSTALLATION_TYPE.sub("", " " + rest))
+        rest = _ARCHITECTURE.sub("", rest).strip().rstrip(",;")
+    tokens = (head + " " + rest).split() if rest else [head]
     while len(tokens) > 1:
-        last = _version_core(tokens[-1])
-        if not _VERSION_TOKEN.fullmatch(last) or last.isdigit():
+        if _family_drops(tokens[-1]):
+            tokens.pop()
+        elif len(tokens) > 2 and tokens[-2] == "version" and _RELEASE_ID.fullmatch(tokens[-1].rstrip(",")):
+            # #4549: ``version 1607`` is a release id, never the bare release integer #3162 keeps.
+            del tokens[-2:]
+        elif tokens[-1] == "version":
+            # #4549: the word left once its release id is dropped (``windows 10 version``).
+            tokens.pop()
+        else:
             break
-        tokens.pop()
     return " ".join(tokens)
 
 
@@ -568,8 +691,26 @@ def tail_refs(software: Iterable[str]) -> frozenset[str]:
     ``Gateway`` beside ``Panabit Smart Application Gateway`` is the generic last word OpenCTI keeps as
     a second Software name: it reaches nothing on its own (``JetBrains Gateway``, a ``Gateway`` app).
     """
+    # #4409 sixth reopen: linear, never a pair scan: a CVE OpenCTI relates to a thousand Software read
+    # 2 million pairs per resolve (seconds), and the prefetch resolves a row up to three times.
     refs = [str(r) for r in software if str(r or "").strip()]
-    return frozenset(ref for ref in refs if any(other != ref and tail_word_only(ref, other) for other in refs))
+    words_of: dict[str, str] = {}
+    for ref in refs:
+        word = _TOKEN.findall(_needle(ref))
+        if len(word) == 1 and word[0] in GENERIC_PRODUCT_WORDS:
+            words_of[ref] = word[0]
+    if not words_of:
+        return frozenset()
+    closers: dict[str, set[str]] = {}
+    for other in dict.fromkeys(refs):
+        text = other.strip()
+        if text.lower().startswith("cpe:"):
+            text = _haystack(text)
+        words = [w for w in _name_words(text)[0] if not w.isdigit()]
+        if len(words) >= 2 and words[0] != words[-1]:
+            closers.setdefault(words[-1], set()).add(other)
+    # The same answer as a scan of every pair with :func:`tail_word_only`: another reference closes it.
+    return frozenset(ref for ref, word in words_of.items() if closers.get(word, set()) - {ref})
 
 
 def product_matches(product: str, ref: str, *, family_exact: bool = True, ref_exact: bool = True) -> bool:
@@ -768,6 +909,36 @@ class ProductIndex:
             for token in set(_TOKEN.findall(_haystack(value))):
                 self._by_token.setdefault(token, []).append(i)
 
+    def sharing(self, text: Any) -> list[str]:
+        """#4409 sixth reopen: the values that may be named by *text*, the untokened ones and the generic CPEs.
+
+        In insertion order. *text* is the product side of the match (``product_matches(text, value)``,
+        the gate's ``_product_matches(text, value)``): every such match keeps each name word of *text*
+        a word of the value (whole word, full name, or a title run), so only the values holding all of
+        them are read: the posting lists of those words are intersected, rarest first, and a word the
+        whole list shares (``windows``, ``tool``) no longer brings every value back. A CPE *text*, or
+        one with no name word, keeps the values sharing any of its words (a generic CPE: every value).
+        """
+        text = str(text or "")
+        if not text.strip():
+            return []
+        if _generic_cpe(text) is not None:
+            return list(self.values)
+        words = set() if text.strip().lower().startswith("cpe:") else set(_name_words(text)[0])
+        if words:
+            postings = sorted((self._by_token.get(word, ()) for word in words), key=len)
+            found = set(postings[0])
+            for posting in postings[1:]:
+                if not found:
+                    break
+                found.intersection_update(posting)
+            found.update(self._untokened)
+            return [self.values[i] for i in sorted(found)]
+        found = set(self._untokened)
+        for token in set(_TOKEN.findall(_haystack(text))) | set(_TOKEN.findall(_needle(text))):
+            found.update(self._by_token.get(token, ()))
+        return [self.values[i] for i in sorted(found)]
+
     def matching(self, ref: Any) -> list[str]:
         """The values matching *ref* in either direction, in insertion order."""
         text = str(ref or "")
@@ -825,6 +996,9 @@ class Reacher:
     #: #2711 reopened: label -> the versions its installed rows report, so a hop is verified only when one
     #: of them is the version or in the range the reference names. A label absent here has no version read.
     versions: dict[str, set[str]] = field(default_factory=dict)
+    #: #4282: the full OS builds the device reports (``10.0.17763.9000``: Intune ``osVersion``, an endpoint's
+    #: ``os_build``), so a bare family reference (``Windows``) is compared with the CVE's fix of its release line.
+    os_builds: set[str] = field(default_factory=set)
     #: #2680 / #2685: a code repository record: a bare family reference never reaches it, and its
     #: SBOM dependencies never run a bare generic word (``client``).
     repository: bool = False
@@ -842,6 +1016,59 @@ class PrimaryAssetIndex:
     _cache: dict[str, frozenset[int]] = field(default_factory=dict, repr=False)
     _labels: tuple[ProductIndex, dict[str, set[int]]] | None = field(default=None, repr=False)
     _label_cache: dict[str, frozenset[str]] = field(default_factory=dict, repr=False)
+    #: #4409 fifth reopen: subject key -> indexes of the reachers holding it, built once (the reachers are set once).
+    _by_key: dict[str, list[int]] | None = field(default=None, repr=False)
+    _all_keys: frozenset[str] | None = field(default=None, repr=False)
+    #: #4152: (profile names, software, asset keys) -> what a case member reaches, kept with the index so a
+    #: view build that reads an unchanged index answers its members from the last build's matching.
+    member_reach: dict[Any, tuple[tuple[str, ...], tuple[str, ...]]] = field(default_factory=dict, repr=False)
+
+    def fingerprint(self) -> str:
+        """#4152: a digest of what the index holds, in no read order, so two reads of unchanged links,
+        records and installed software answer the same one (the matching caches stay valid across them)."""
+        rows = sorted(
+            repr(
+                (
+                    r.name,
+                    sorted(r.keys),
+                    sorted(r.products.items()),
+                    r.os_family,
+                    sorted(r.versioned),
+                    sorted((label, sorted(found)) for label, found in r.versions.items()),
+                    sorted(r.os_builds),
+                    r.repository,
+                    sorted(
+                        (link.primary_asset_key, link.source, link.roles, link.via, kind, through)
+                        for link, kind, through in r.links
+                    ),
+                )
+            )
+            for r in self.reachers
+        )
+        digest = hashlib.blake2b(digest_size=16)
+        digest.update(repr((self.loaded, self.truncated)).encode())
+        for row in rows:
+            digest.update(row.encode())
+            digest.update(b"\x00")
+        return digest.hexdigest()
+
+    def all_keys(self) -> frozenset[str]:
+        """#4409 fifth reopen: every key of every reacher, built once: the resolve read the union per signal."""
+        if self._all_keys is None:
+            self._all_keys = frozenset(k for r in self.reachers for k in r.keys)
+        return self._all_keys
+
+    def _holding(self, keys: set[str]) -> set[int]:
+        """#4409 fifth reopen: the indexes of the reachers holding one of *keys*."""
+        if not keys:
+            return set()
+        if self._by_key is None:
+            by_key: dict[str, list[int]] = {}
+            for i, r in enumerate(self.reachers):
+                for k in r.keys:
+                    by_key.setdefault(k, []).append(i)
+            self._by_key = by_key
+        return {i for k in keys for i in self._by_key.get(k, ())}
 
     def _running(self, ref: str, *, titles_by_word: bool = True) -> frozenset[int]:
         """Indexes of the reachers running software *ref*, cached per reference.
@@ -905,7 +1132,14 @@ class PrimaryAssetIndex:
         tails = tail_refs(software)
         refs = [(ref, is_family_word(ref)) for ref in software if ref and ref not in tails]
         out: list[tuple[Reacher, str]] = []
-        for i, reacher in enumerate(self.reachers):
+        # #4409 fifth reopen: only the reachers a reference runs or a key names can match; the loop read
+        # every reacher of the inventory per reference, twice per resolve, seconds a signal on a large one.
+        candidates = self._holding(wanted)
+        if not keys_only:
+            for ref, _is_family in refs:
+                candidates |= self._running(ref, titles_by_word=titles_by_word)
+        for i in sorted(candidates):
+            reacher = self.reachers[i]
             if keys_only and not wanted & reacher.keys:
                 continue
             named = family = ""
@@ -954,10 +1188,20 @@ class PrimaryAssetIndex:
         # The specific references first, so a device matched by both reports the specific one.
         ordered = [r for r in software if r not in generic] + [r for r in software if r in generic]
         found: dict[tuple[str, str, str], dict[str, Any]] = {}
+        named_keys = {k for k in (keys or []) if k}
         for reacher, matched in self._matching(ordered, keys, keys_only=keys_only, titles_by_word=titles_by_word):
+            family = bool(matched) and is_family_word(matched)
+            if (
+                family
+                and not named_keys & reacher.keys
+                and family_build_basis(reacher, matched, fixed_version=fixed_version) == BUILD_FIXED
+            ):
+                # #4282: the device reports an OS build at or above the CVE's fix of its line: not affected.
+                continue
             basis = "" if matched in generic else running_version_basis(reacher, matched, fixed_version=fixed_version)
             verified = bool(basis)
-            family_only = bool(matched) and is_family_word(matched)
+            # #4282: a family reference the device's OS build verified below the fix is a running product.
+            family_only = family and not verified
             label = self._label(reacher, matched, titles_by_word=titles_by_word) or matched
             for link, kind, through in reacher.links:
                 key = (link.primary_asset_key, through, link.source)
@@ -1040,6 +1284,7 @@ class PrimaryAssetIndex:
         *,
         keys_only: bool = False,
         titles_by_word: bool = True,
+        fixed_version: str | Sequence[str] | None = None,
     ) -> dict[str, dict[str, int]]:
         """Per primary asset key, how many inventory assets reach it: ``{assets, direct, via_group}``.
 
@@ -1047,10 +1292,17 @@ class PrimaryAssetIndex:
         reached by 10,000 workstations reads 10,000, never the five chains kept (#1979).
         An asset reached only by a bare OS family reference is counted apart, in
         ``family_only``, never in ``assets`` (#2680): it inflates no scope.
+        #4282: with *fixed_version*, a device whose OS build is at or above the fix of its line is not
+        counted, and one below it counts in ``assets`` as :meth:`reach` reports it.
         """
         out: dict[str, dict[str, int]] = {}
         for reacher, matched in self._matching(software, keys, keys_only=keys_only, titles_by_word=titles_by_word):
             family_only = bool(matched) and is_family_word(matched)
+            if family_only and fixed_version and not {k for k in (keys or []) if k} & reacher.keys:
+                build = family_build_basis(reacher, matched, fixed_version=fixed_version)
+                if build == BUILD_FIXED:
+                    continue
+                family_only = build != "below_fix"
             kinds: dict[str, set[str]] = {}
             for link, kind, _through in reacher.links:
                 kinds.setdefault(link.primary_asset_key, set()).add(kind)
@@ -1099,17 +1351,28 @@ def generic_refs(software: list[str]) -> frozenset[str]:
     CVE record repeats, not an affected product, so a match through it alone is never version-verified.
     """
     refs = [str(r) for r in software if str(r or "").strip()]
-    return frozenset(
-        ref for ref in refs if any(_needle(other) != _needle(ref) and product_matches(ref, other) for other in refs)
-    )
+    if len(refs) < 2:
+        return frozenset()
+    # #4409 sixth reopen: only the references sharing a word with *ref* are read (ProductIndex), never every
+    # pair: a CVE with a thousand Software names cost a million product matches per resolve.
+    index = ProductIndex(refs)
+    out: set[str] = set()
+    for ref in dict.fromkeys(refs):
+        needle = _needle(ref)
+        for other in index.sharing(ref):
+            if _needle(other) != needle and product_matches(ref, other):
+                out.add(ref)
+                break
+    return frozenset(out)
 
 
 def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> bool:
     """Whether *reacher* runs software *ref* from an installed row that reports its version (#2628).
 
-    A bare family reference (``Windows``) is never verified: it names no product to version,
-    nor is a bare generic word (``Client``, #2685). A reference with no version is compared
-    with *fixed_version* (#2747).
+    A bare family reference (``Windows``) names no product to version: it is verified only by
+    the device's reported OS build below the CVE's fix of the same release line (#4282); a bare
+    generic word (``Client``, #2685) never is. A reference with no version is compared with
+    *fixed_version* (#2747).
     """
     return bool(running_version_basis(reacher, ref, fixed_version=fixed_version))
 
@@ -1118,9 +1381,71 @@ def runs_versioned(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[
 _BASIS_RANK = {basis: n for n, basis in enumerate(("exact", "range", "release_named", "below_fix", "unread"))}
 
 
+#: #4282: a full OS build (``10.0.17763.9000``): four dotted numbers, so its revision is known.
+_OS_BUILD = re.compile(r"(?<![\d.])\d+\.\d+\.\d+\.\d+(?![\d.])")
+#: #4282: the fields of an inventory record that carry the OS build (Intune ``osVersion``, an endpoint's build).
+_OS_BUILD_FIELDS: tuple[str, ...] = ("os_version", "os_build")
+#: #4282: what :func:`family_build_basis` answers for a device whose build is at or above the fix of its line.
+BUILD_FIXED = "fixed"
+
+
+def os_builds_of(fields: dict[str, Any]) -> set[str]:
+    """The full OS builds an inventory record reports (#4282), ``set()`` when none is a full build.
+
+    A bare build number (Defender's ``osBuild`` ``17763``) or a release name (``1809``) carries no
+    revision, so it is never compared with a fix such as ``10.0.17763.9487``.
+    """
+    out: set[str] = set()
+    for name in _OS_BUILD_FIELDS:
+        value = fields.get(name)
+        if isinstance(value, dict):
+            value = value.get("value")
+        if value not in (None, ""):
+            out.update(_OS_BUILD.findall(str(value)))
+    return out
+
+
+def _release_line(version: str) -> tuple[str, ...]:
+    """The release line of an OS build: its first three numbers (``10.0.17763`` of ``10.0.17763.9487``)."""
+    return tuple(_release_tokens(version)[:3])
+
+
+def family_build_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
+    """How a bare OS family reference (``Windows``) stands on *reacher*'s reported OS build (#4282).
+
+    Each full build the device reports is compared with the CVE's fix of the same release line
+    (``10.0.17763.9000`` with ``10.0.17763.9487``, never with ``10.0.20348.5870``): ``below_fix``
+    when one is below it, :data:`BUILD_FIXED` when every build on a fixed line is at or above its fix,
+    ``""`` when nothing is known (no build reported, no fix of its line).
+    """
+    from app.services.ctem_fixed_version import compare_versions
+
+    if not ref or not is_family_word(ref) or not reacher.os_builds:
+        return ""
+    fixes = _fix_list(fixed_version)
+    compared = False
+    for build in sorted(reacher.os_builds):
+        line = _release_line(build)
+        same = [f for f in fixes if len(line) == 3 and _release_line(f) == line]
+        for fix in same:
+            cmp = compare_versions(build, fix)
+            if cmp is None:
+                continue
+            if cmp < 0:
+                return "below_fix"
+            compared = True
+    return BUILD_FIXED if compared else ""
+
+
 def running_version_basis(reacher: Reacher, ref: str, *, fixed_version: str | Sequence[str] | None = None) -> str:
-    """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162)."""
-    if not ref or is_family_word(ref) or is_generic_word(ref):
+    """How :func:`runs_versioned` verified *ref* on *reacher* (:data:`VERSION_BASES`), ``""`` when it did not (#3162).
+
+    #4282: a bare OS family reference is verified only by the device's OS build below the fix of its line.
+    """
+    if ref and is_family_word(ref):
+        basis = family_build_basis(reacher, ref, fixed_version=fixed_version)
+        return basis if basis == "below_fix" else ""
+    if not ref or is_generic_word(ref):
         return ""
     bases = [
         basis
@@ -1401,6 +1726,7 @@ async def load_index(
             holder.repository = True
         elif not holder.os_family:
             holder.os_family = str((fields or {}).get("os_family") or "").strip()
+        holder.os_builds |= os_builds_of(dict(fields or {}))
         for item, kind, through in record_links.get(record_id, []):
             entry = (item, kind, through or str(name))
             if entry not in holder.links:

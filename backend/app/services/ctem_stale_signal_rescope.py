@@ -189,14 +189,7 @@ async def rescope_signals(
         if verdict.holds:
             kept_by_reason[verdict.reason] += 1
             if not dry_run:
-                evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
-                label = rules._refreshed_label(
-                    signal, records.get(str(evidence.get("record_id") or "")), at, stale_days
-                )
-                if label:
-                    signal.subject_label = label
-                    signal.updated_at = at
-                    labels_refreshed += 1
+                labels_refreshed += rules._relabel([signal], records, at, stale_days)
             continue
         by_reason[verdict.reason] += 1
         by_state[str(signal.state)] += 1
@@ -204,6 +197,8 @@ async def rescope_signals(
         if dry_run:
             continue
         old = _withdraw(signal, verdict, at=at, stale_days=stale_days, version=version_no)
+        # #4308: a withdrawn signal loses the old day count and threshold too (a gone record keeps its label).
+        labels_refreshed += rules._relabel([signal], records, at, stale_days)
         host = rules._surface_host(old)
         if host:
             freed[host].append(old)
@@ -233,6 +228,66 @@ async def rescope_signals(
     if not dry_run:
         out["labels_refreshed"] = labels_refreshed
     return out
+
+
+#: The label a ``stale_asset`` signal carried before #4210, as SQL ``LIKE``.
+_OLD_LABEL = "%: not seen by its source for % days (threshold %)"
+#: Pages :func:`relabel_withdrawn` walks at most in one call.
+RELABEL_PAGES = 40
+
+
+async def relabel_withdrawn(db: AsyncSession, *, organization_id: uuid.UUID, dry_run: bool = True) -> dict[str, Any]:
+    """#4308 point 3: one-shot relabel of the signals a re-scope withdrew or released before #4308.
+
+    A ``stale_asset`` signal whose decision carries ``threshold_rescoped`` (withdrawn) or the case
+    re-scope's code (released with its closed case) and whose label still holds
+    the old day count and threshold gets the label without them (:func:`rules.refreshed_title`, the
+    form a kept signal has); one withdrawn because its record is gone keeps it. Dedupe keys, states
+    and decisions are untouched. ``dry_run`` (the default) writes nothing; the caller commits.
+    """
+    after: uuid.UUID | None = None
+    ids: list[str] = []
+    read = pages = 0
+    at = datetime.now(UTC)
+    while pages < RELABEL_PAGES:
+        statement = select(CtemSignal).where(
+            CtemSignal.organization_id == organization_id,
+            CtemSignal.trigger_path == "stale_asset",
+            CtemSignal.subject_label.like(_OLD_LABEL),
+        )
+        if after is not None:
+            statement = statement.where(CtemSignal.id > after)
+        rows = list((await db.execute(statement.order_by(CtemSignal.id).limit(PAGE))).scalars())
+        pages += 1
+        for signal in rows:
+            read += 1
+            decision = signal.decision if isinstance(signal.decision, dict) else {}
+            raw = decision.get("reason_params")
+            params: dict[str, Any] = raw if isinstance(raw, dict) else {}
+            if decision.get("reason_code") not in (REASON_CODE, rules.REASON_CODE) or params.get("why") == RECORD_GONE:
+                continue
+            label = rules.refreshed_title(str(signal.subject_label or ""))
+            if not label:
+                continue
+            ids.append(str(signal.id))
+            if not dry_run:
+                signal.subject_label = label
+                signal.updated_at = at
+        if len(rows) < PAGE:
+            after = None
+            break
+        after = rows[-1].id
+    if dry_run:
+        await db.rollback()
+    else:
+        await db.flush()
+    return {
+        "dry_run": dry_run,
+        "signals_read": read,
+        "would_relabel" if dry_run else "relabelled": len(ids),
+        "signal_ids": ids[:ID_CAP],
+        "truncated": after is not None,
+    }
 
 
 def threshold_changed(before: dict[str, Any] | None, after: dict[str, Any]) -> tuple[int, int] | None:

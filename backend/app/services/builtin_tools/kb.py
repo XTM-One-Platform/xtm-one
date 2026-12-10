@@ -48,6 +48,29 @@ if TYPE_CHECKING:
     from app.tools.base import FileContext
 
 
+#: The shortest chunk the embedding pass keeps (characters, whitespace
+#: stripped). Content with no chunk this long can never embed.
+MIN_EMBEDDABLE_CHUNK_CHARS = 10
+
+
+def has_embeddable_text(text: str) -> bool:
+    """Whether *text* holds at least one chunk the embedding pass keeps.
+
+    A text shorter than the minimum is one chunk shorter than the minimum,
+    so the stripped length decides before any provider call.
+    """
+    return len((text or "").strip()) >= MIN_EMBEDDABLE_CHUNK_CHARS
+
+
+def _unembeddable_refusal(title: str) -> str:
+    return (
+        f"Error: '{title}' was NOT stored: its content holds no text a knowledge "
+        f"base can embed (at least {MIN_EMBEDDABLE_CHUNK_CHARS} characters "
+        "other than whitespace are needed). No document was created; provide "
+        "the real content and store it again."
+    )
+
+
 # ── Shared KB argument resolution ────────────────────────────────────────────
 
 
@@ -340,7 +363,7 @@ def build_kb_store_tool(
                 format_exception_message(exc),
             )
             text = ""
-        if not text or len(text.strip()) < 10:
+        if not has_embeddable_text(text):
             return (
                 f"Error: '{ref.filename}' holds no text a knowledge base can index "
                 "(a binary or empty file). Nothing was stored."
@@ -467,13 +490,18 @@ def build_kb_store_tool(
                 chunk_size=kb_chunk_size,
                 chunk_overlap=kb_chunk_overlap,
             )
+            if not any(len(chunk.strip()) >= MIN_EMBEDDABLE_CHUNK_CHARS for chunk in chunks):
+                # Content that can never embed is refused before any row is
+                # written: a stored copy would stay in error for good and
+                # raise the knowledge base health notice.
+                return _unembeddable_refusal(title)
             embedded_chunks: list[tuple[str, list[float]]] = []
             failed_count = 0
             # What the failed calls raised: a document with no embedded chunk
             # records their cause, as the document processor does.
             embed_failures: list[Exception] = []
             for chunk_index, chunk in enumerate(chunks, start=1):
-                if len(chunk.strip()) < 10:
+                if len(chunk.strip()) < MIN_EMBEDDABLE_CHUNK_CHARS:
                     continue
                 try:
                     embedding_vector = await embedding_provider.embed(
@@ -2067,6 +2095,16 @@ def build_kb_document_update_tool(
                     )
                 new_content = new_source
                 new_length = len(new_content)
+                if not has_embeddable_text(new_content):
+                    # Refused before the reset: the previous version and its
+                    # vectors stay, instead of a source that never embeds.
+                    return (
+                        f"Error: '{doc.filename}' was NOT changed: the new "
+                        "content holds no text a knowledge base can embed (at "
+                        f"least {MIN_EMBEDDABLE_CHUNK_CHARS} characters other "
+                        "than whitespace are needed). The previous version is "
+                        "kept."
+                    )
 
                 if new_content == previous and doc.status == "ready":
                     # Identical content already fully indexed: re-embedding would
@@ -2162,8 +2200,88 @@ def build_kb_document_update_tool(
             "the user if they are relying on search."
         )
 
+    async def _delete_knowledge_document(
+        document_id: str | None = None,
+        title: str | None = None,
+        knowledge_base: str | None = None,
+    ) -> str:
+        if not document_id and not title:
+            return (
+                "Error: provide either 'document_id' (preferred) or 'title' to "
+                "identify the document to delete."
+            )
+        scope = resolver.resolve_scope(knowledge_base)
+        if scope is None:
+            return (
+                f"Error: '{knowledge_base}' is not a writable knowledge base "
+                "(or its name is ambiguous - use the id). "
+                f"Choose one of: {resolver.options}."
+            )
+        try:
+            from sqlalchemy import delete as sql_delete
+
+            from app.core.database import async_session
+            from app.models.embedding import Embedding
+            from app.services.kb_helpers import (
+                bump_kb_revision,
+                cancel_document_jobs_after_commit,
+                log_kb_activity,
+            )
+
+            async with async_session() as write_db:
+                doc, kb, error = await _fetch_kb_document(
+                    write_db, scope, document_id=document_id, title=title
+                )
+                if error or doc is None or kb is None:
+                    return error or "Error: document not found."
+                # The write gate store_knowledge and update_knowledge_document
+                # run: package-installed, built-in and read-only KBs refuse.
+                if lock_err := await _agent_write_lock_error(write_db, kb):
+                    return lock_err
+                doc_id_str = str(doc.id)
+                doc_filename = doc.filename
+                doc_chunks = doc.chunk_count or 0
+                kb_name = kb.name
+                await log_kb_activity(
+                    write_db,
+                    kb.id,
+                    "document_deleted",
+                    details=f"Agent deleted document '{doc_filename}'",
+                    source_type=doc.source_type,
+                )
+                cancel_document_jobs_after_commit(write_db, [doc.id])
+                # Chunks are keyed by source_id (no FK): delete them with the row.
+                await write_db.execute(
+                    sql_delete(Embedding).where(
+                        Embedding.knowledge_base_id == kb.id,
+                        Embedding.source_type == "document",
+                        Embedding.source_id == doc_id_str,
+                    )
+                )
+                await write_db.delete(doc)
+                kb.document_count = max(0, (kb.document_count or 0) - 1)
+                if doc_chunks:
+                    kb.chunk_count = max(0, (kb.chunk_count or 0) - doc_chunks)
+                await bump_kb_revision(write_db, kb.id)
+                await write_db.commit()
+        except Exception as e:
+            logger.error(
+                "delete_knowledge_document failed: %s",
+                format_exception_message(e),
+                exc_info=True,
+            )
+            return (
+                "Error: delete_knowledge_document failed "
+                f"({type(e).__name__}). Nothing was deleted; retry once."
+            )
+        return (
+            f"Deleted '{doc_filename}' (id: {doc_id_str}) from knowledge base "
+            f"'{kb_name}', with its {doc_chunks} indexed chunk(s)."
+        )
+
     executor = CallableToolExecutor()
     executor.register("update_knowledge_document", _update_knowledge_document)
+    executor.register("delete_knowledge_document", _delete_knowledge_document)
 
     properties: dict[str, object] = {
         "content": {
@@ -2280,8 +2398,25 @@ def build_kb_document_update_tool(
         source="builtin:knowledge",
     )
 
+    delete_properties: dict[str, object] = {
+        "document_id": properties["document_id"],
+        "title": properties["title"],
+    }
+    if multi:
+        delete_properties["knowledge_base"] = properties["knowledge_base"]
+    delete_definition = ToolDefinition(
+        name="delete_knowledge_document",
+        description=(
+            "Delete (WRITE) one document, with its indexed chunks, from one of "
+            "the agent's writable knowledge bases: a placeholder, a probe or a "
+            "document in error that can never embed. Permanent."
+        ),
+        input_schema={"type": "object", "properties": delete_properties},
+        source="builtin:knowledge",
+    )
+
     del db  # writes use an independent session
-    return [definition], executor
+    return [definition, delete_definition], executor
 
 
 def format_knowledge_base_prompt(

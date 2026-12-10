@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
 
@@ -125,10 +125,13 @@ class TicketingError(Exception):
         message: str,
         fix: str = "check the ticketing integration in Settings",
         fix_code: str = "check_integration",
+        fields: Sequence[str] = (),
     ):
         super().__init__(message)
         self.fix = fix
         self.fix_code = fix_code if fix_code in FIX_CODES else "check_integration"
+        #: The fields the system refused, when it named them (a Jira 400 ``errors``), #4483.
+        self.fields = tuple(fields)
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,10 @@ class TicketDraft:
     #: The case severity the priority was mapped from (``P1``..``P3``), so an
     #: adapter can map it again onto the scheme the target accepts.
     severity: str = ""
+    #: Jira project fields set for this severity (``TicketingSync.field_map``, #4483): (field id, value).
+    fields: tuple[tuple[str, str], ...] = ()
+    #: The Jira accountId a new ticket is assigned to (``TicketingSync.assignee``, #4483).
+    assignee: str = ""
 
 
 @dataclass(frozen=True)
@@ -159,6 +166,8 @@ class RemoteTicket:
     external_status: str = ""
     #: The ticket's priority as the system names it (Jira priority, ServiceNow urgency), #3079.
     priority: str = ""
+    #: The mapped fields (or ``assignee``) the system refused, the ticket written without them (#4483).
+    refused: tuple[str, ...] = ()
 
 
 class TicketingAdapter(Protocol):
@@ -347,11 +356,14 @@ def draft_of(
     base_url: str = "",
     provider: str = "jira",
     preconditions: Sequence[str] = (),
+    assets: tuple[Sequence[str], int] | None = None,
 ) -> TicketDraft:
     """The ticket of *case*: mapped title, description, priority, due date, labels and the link back.
 
     *preconditions* are the owner checks of the remediation option chosen (#2947), written
-    before the fix line so whoever works the ticket reads them first.
+    before the fix line so whoever works the ticket reads them first. *assets* (#4331) are the
+    affected asset names of a patch case and how many more, the case page's affected set
+    (``ctem_case_versions.ticket_assets``): a member no affected product runs on is never listed.
     """
     link = f"{base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id}" if base_url else ""
     severity = case.severity or ""
@@ -371,10 +383,23 @@ def draft_of(
     ]
     if due:
         lines.append(f"Due (SLA): {due}")
+    if assets is not None and assets[0]:
+        names, more = assets
+        lines.append("Affected assets: " + ", ".join(names) + (f" (+{more} more)" if more else ""))
     if link:
         lines.append(f"Case and loop trace: {link}")
     lines.append(f"Correlation: {correlation_of(case)} (keep it: XTM One finds this ticket by it)")
     labels = tuple(dict.fromkeys([*(getattr(sync, "labels", []) or []), "xtm-ctem"]))
+    fields: tuple[tuple[str, str], ...] = ()
+    assignee = ""
+    if provider == "jira":
+        field_map = dict(getattr(sync, "field_map", {}) or {})
+        fields = tuple(
+            (field_id, str(values[severity]))
+            for field_id, values in sorted(field_map.items())
+            if severity and str((values or {}).get(severity) or "").strip()
+        )
+        assignee = str(getattr(sync, "assignee", "") or "").strip()
     return TicketDraft(
         title=f"[{severity}] {case.title}"[:250] if severity else case.title[:250],
         description="\n".join(lines),
@@ -385,6 +410,8 @@ def draft_of(
         record_type=getattr(sync, "record_type", "") or "",
         link=link,
         severity=severity,
+        fields=fields,
+        assignee=assignee,
     )
 
 
@@ -682,7 +709,13 @@ async def ensure_ticket(
     if managed_ticket(case) is not None or adopt_recorded_ticket(case, adapter, integration=integration, now=now):
         outcome.notes.append("already linked")
         return outcome
-    draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions)
+    from app.services import ctem_case_versions
+
+    # #4331: the ticket lists the same affected set as the case page.
+    assets = await ctem_case_versions.ticket_assets(db, case)
+    draft = draft_of(
+        case, sync, base_url=base_url, provider=adapter.provider, preconditions=preconditions, assets=assets
+    )
     try:
         remote = await adapter.find(draft.correlation)
         if remote is None:
@@ -706,7 +739,46 @@ async def ensure_ticket(
             "in_sync", now, adapter, draft.correlation, external_status=remote.external_status, priority=remote.priority
         ),
     )
+    if outcome.created:
+        await _note_refused_fields(db, case, adapter, remote, now, comment=True)
     return outcome
+
+
+async def _note_refused_fields(
+    db: AsyncSession, case: CtemCase, adapter: Any, remote: RemoteTicket, now: datetime, *, comment: bool
+) -> None:
+    """A ticket written without some mapped fields (#4483): said on the case sync status and, at create, on the ticket.
+
+    Never a silent half-filled ticket: the sync status names the fields and the fix
+    (``fix_ticketing_field``); the first comment of a new ticket says the same.
+    """
+    refused = tuple(getattr(remote, "refused", ()) or ())
+    if not refused:
+        return
+    names = ", ".join(refused)
+    error = f"{adapter.provider} refused the mapped field(s) {names}: the ticket was written without them"
+    if comment:
+        try:
+            await adapter.comment(
+                remote.key,
+                f"XTM One could not set {names} on this ticket (the project refused it): set it by hand, "
+                "and fix the ticketing sync settings in XTM One.",
+            )
+        except TicketingError as exc:
+            logger.warning("CTEM ticket %s: refused-field comment not written: %s", remote.key, exc)
+    ticket = managed_ticket(case)
+    if ticket is not None:
+        _mark(
+            db,
+            case,
+            ticket,
+            adapter,
+            "error",
+            now,
+            error=error,
+            fix=f"fix the Jira field {names} in the ticketing sync settings",
+            fix_code="fix_ticketing_field",
+        )
 
 
 async def push_case_state(
@@ -749,6 +821,7 @@ async def push_case_state(
                     priority=linked.priority,
                 ),
             )
+            await _note_refused_fields(db, case, adapter, linked, now, comment=True)
             outcome.created = True
             return outcome
         remote = await adapter.update(str(ticket["key"]), draft, status="open" if reopen else wanted)
@@ -774,6 +847,7 @@ async def push_case_state(
             closed_by_case=bool(wanted) and not reopen,
         ),
     )
+    await _note_refused_fields(db, case, adapter, remote, now, comment=False)
     outcome.updated = True
     return outcome
 
@@ -899,6 +973,35 @@ def _jira_field_errors(resp: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in errors.items()} if isinstance(errors, dict) else {}
 
 
+def _field_id(row: dict[str, Any]) -> str:
+    """The id of a create-metadata field row (``fieldId`` on the paged API, ``key`` on older answers)."""
+    return str(row.get("fieldId") or row.get("key") or "")
+
+
+def _option_names(row: dict[str, Any] | None) -> list[str] | None:
+    """The values an option field offers (``value`` or ``name`` of ``allowedValues``), ``None`` for a free field."""
+    if not row or not row.get("allowedValues"):
+        return None
+    names = [str(v.get("value") or v.get("name") or "") for v in row.get("allowedValues") or [] if isinstance(v, dict)]
+    return [name for name in names if name]
+
+
+def _field_value(row: dict[str, Any] | None, value: str) -> Any:
+    """*value* in the shape the Jira field *row* takes (#4483): an option, a list of one, a number, or text."""
+    schema = (row or {}).get("schema") or {}
+    offered = _option_names(row)
+    if offered is not None:
+        # The project's own spelling of the value (the save checked it case-insensitively).
+        option = {"value": next((name for name in offered if name.casefold() == value.casefold()), value)}
+        return [option] if schema.get("type") == "array" else option
+    if schema.get("type") == "number":
+        try:
+            return float(value) if "." in value else int(value)
+        except ValueError:
+            return value
+    return value
+
+
 class JiraAdapter:
     """Jira Cloud on the provider's REST v3 helpers (``integrations/providers/jira/_common.py``)."""
 
@@ -920,9 +1023,9 @@ class JiraAdapter:
         self.headers = headers
         self.project = project
         self.status_map = status_map or {}
-        #: The priority names the project offers, per issue type, read once per
-        #: adapter (one sync pass); ``None`` when the scheme could not be read.
-        self._priorities: dict[str, list[str] | None] = {}
+        #: The create-screen fields of the project, per issue type, read once per
+        #: adapter (one sync pass); ``None`` when the metadata could not be read.
+        self._create_fields: dict[str, list[dict[str, Any]] | None] = {}
 
     def _browse(self, key: str) -> str:
         """The ticket link a person opens, on the site (#3924), never the API gateway; ``""`` without a site."""
@@ -947,6 +1050,7 @@ class JiraAdapter:
                     err or f"Jira refused {action}: {names}",
                     fix=f"fix the Jira field {names} in the ticketing sync settings",
                     fix_code="fix_ticketing_field",
+                    fields=sorted(fields),
                 )
             message = err or f"Jira did not answer to {action}"
             if "project" in refused:
@@ -984,16 +1088,15 @@ class JiraAdapter:
             )
         return TargetCheck(ok=True)
 
-    async def allowed_priorities(self, issue_type: str) -> list[str] | None:
-        """The priority names the project accepts on *issue_type*, highest first.
+    async def create_fields(self, issue_type: str) -> list[dict[str, Any]] | None:
+        """The fields of the project's create screen for *issue_type* (create metadata), read once.
 
-        Read from the create metadata of the project; ``[]`` when the create
-        screen has no priority field, ``None`` when the metadata cannot be read.
+        ``[]`` when the issue type is not offered, ``None`` when the metadata cannot be read.
         """
         name = issue_type or "Task"
-        if name in self._priorities:
-            return self._priorities[name]
-        allowed: list[str] | None = None
+        if name in self._create_fields:
+            return self._create_fields[name]
+        found: list[dict[str, Any]] | None = None
         try:
             types = await self._call(
                 "get",
@@ -1016,15 +1119,78 @@ class JiraAdapter:
                     f"read the fields of {name} in {self.project}",
                     params={"maxResults": 200},
                 )
-                allowed = []
-                for row in meta.get("fields") or meta.get("results") or meta.get("values") or []:
-                    if row.get("fieldId") == "priority" or row.get("key") == "priority":
-                        allowed = [str(v.get("name")) for v in row.get("allowedValues") or [] if v.get("name")]
-                        break
+                found = [
+                    row
+                    for row in meta.get("fields") or meta.get("results") or meta.get("values") or []
+                    if isinstance(row, dict)
+                ]
+            else:
+                found = []
         except TicketingError as exc:
-            logger.warning("Jira priority scheme of %s not read: %s", self.project, exc)
-        self._priorities[name] = allowed
-        return allowed
+            logger.warning("Jira create metadata of %s not read: %s", self.project, exc)
+        self._create_fields[name] = found
+        return found
+
+    async def allowed_priorities(self, issue_type: str) -> list[str] | None:
+        """The priority names the project accepts on *issue_type*, highest first.
+
+        Read from the create metadata of the project; ``[]`` when the create
+        screen has no priority field, ``None`` when the metadata cannot be read.
+        """
+        rows = await self.create_fields(issue_type)
+        if rows is None:
+            return None
+        for row in rows:
+            if _field_id(row) == "priority":
+                return [str(v.get("name")) for v in row.get("allowedValues") or [] if v.get("name")]
+        return []
+
+    async def field_options(self, issue_type: str, field_ids: Sequence[str] = ()) -> dict[str, Any] | None:
+        """The custom fields of the create screen with their offered values (#4483), ``None`` when not read.
+
+        ``{field id: {name, values}}``; ``values`` is ``None`` for a free field (text, number).
+        *field_ids* narrows the answer to those fields (a missing one is absent).
+        """
+        rows = await self.create_fields(issue_type)
+        if rows is None:
+            return None
+        wanted = set(field_ids)
+        answer: dict[str, Any] = {}
+        for row in rows:
+            field_id = _field_id(row)
+            if not field_id.startswith("customfield_") or (wanted and field_id not in wanted):
+                continue
+            values = _option_names(row)
+            answer[field_id] = {"name": str(row.get("name") or field_id), "values": values}
+        return answer
+
+    async def _mapped_fields(self, draft: TicketDraft) -> dict[str, Any]:
+        """The ``field_map`` values of *draft* in the shape each field takes (#4483).
+
+        An option field takes ``{"value": ...}`` (a list of it for a multi-select), a number
+        field a number, any other field the text. A field the screen does not carry is still
+        sent as text: Jira's refusal names it and the create is retried without it.
+        """
+        if not draft.fields:
+            return {}
+        rows = await self.create_fields(draft.record_type) or []
+        by_id = {_field_id(row): row for row in rows}
+        sent: dict[str, Any] = {}
+        for field_id, value in draft.fields:
+            sent[field_id] = _field_value(by_id.get(field_id), value)
+        return sent
+
+    async def _write(self, action: str, send: Any, fields: dict[str, Any], optional: set[str]) -> tuple[Any, tuple[str, ...]]:
+        """Send *fields*; a refusal naming only *optional* fields is retried once without them (#4483)."""
+        try:
+            return await send(fields), ()
+        except TicketingError as exc:
+            refused = set(exc.fields) & optional
+            if exc.fix_code != "fix_ticketing_field" or not refused or set(exc.fields) - optional:
+                raise
+            logger.warning("CTEM ticket in %s: Jira refused %s on %s, written without", self.project, sorted(refused), action)
+            kept = {name: value for name, value in fields.items() if name not in refused}
+            return await send(kept), tuple(sorted(refused))
 
     async def resolve_priority(self, draft: TicketDraft) -> str:
         """The priority to send for *draft*: a name the project offers, or ``""`` (none sent).
@@ -1095,25 +1261,58 @@ class JiraAdapter:
             fields["priority"] = {"name": priority}
         if draft.due_date:
             fields["duedate"] = draft.due_date
-        created = await self._call(
-            "post", "issue", f"create the CTEM ticket in {self.project}", json={"fields": fields}
-        )
+        mapped = await self._mapped_fields(draft)
+        fields.update(mapped)
+        optional = set(mapped)
+        if draft.assignee:
+            fields["assignee"] = {"accountId": draft.assignee}
+            optional.add("assignee")
+        action = f"create the CTEM ticket in {self.project}"
+
+        async def _send(body: dict[str, Any]) -> Any:
+            return await self._call("post", "issue", action, json={"fields": body})
+
+        created, refused = await self._write(action, _send, fields, optional)
         key = str(created.get("key") or "")
         if not key:
             raise TicketingError("Jira created no issue key")
-        return RemoteTicket(key=key, url=self._browse(key), status="open", external_status="", priority=priority)
+        return RemoteTicket(
+            key=key, url=self._browse(key), status="open", external_status="", priority=priority, refused=refused
+        )
 
     async def update(self, key: str, draft: TicketDraft, *, status: str | None = None) -> RemoteTicket:
+        # The assignee is set at create only: a person who reassigns the ticket keeps it (#4483).
         fields: dict[str, Any] = {"summary": draft.title}
         priority = await self.resolve_priority(draft)
         if priority:
             fields["priority"] = {"name": priority}
         if draft.due_date:
             fields["duedate"] = draft.due_date
-        await self._issue_call(key, "put", f"issue/{key}", f"update {key}", json={"fields": fields})
+        mapped = await self._mapped_fields(draft)
+        fields.update(mapped)
+
+        async def _send(body: dict[str, Any]) -> Any:
+            return await self._issue_call(key, "put", f"issue/{key}", f"update {key}", json={"fields": body})
+
+        _done, refused = await self._write(f"update {key}", _send, fields, set(mapped))
         if status:
             await self._transition(key, status)
-        return await self.read_status(key)
+        remote = await self.read_status(key)
+        return replace(remote, refused=refused) if refused else remote
+
+    async def assignable(self, account_id: str) -> bool | None:
+        """Whether *account_id* can be assigned issues of the project (#4483); ``None`` when not read."""
+        try:
+            rows = await self._call(
+                "get",
+                "user/assignable/search",
+                f"read the assignable users of {self.project}",
+                params={"project": self.project, "accountId": account_id, "maxResults": 1},
+            )
+        except TicketingError as exc:
+            logger.warning("Jira assignable users of %s not read: %s", self.project, exc)
+            return None
+        return any(str((row or {}).get("accountId") or "") == account_id for row in rows or [])
 
     async def _issue_call(self, key: str, method: str, path: str, action: str, **kwargs: Any) -> Any:
         """A call on the issue *key* (#3174): a 404 there is the issue gone when the project still reads.
@@ -1682,7 +1881,7 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
     ``decide_ctem_case_remediation`` writes them on the case whoever decided; the
     ticket the Mobilize step opens carries them. Empty when none was chosen or none given.
     """
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from app.models.ctem_case import CtemCaseEvent
     from app.services import ctem_remediation_decision as decision_rules
@@ -1693,7 +1892,8 @@ async def remediation_preconditions(db: AsyncSession, case_id: Any) -> list[str]
             .where(
                 CtemCaseEvent.case_id == case_id,
                 CtemCaseEvent.kind == "note",
-                CtemCaseEvent.reason.like("Remediation option %"),
+                # The markdown note (#4361) and the older plain one read the same.
+                or_(*(CtemCaseEvent.reason.like(p) for p in decision_rules.DECIDED_NOTE_LIKE)),
             )
             .order_by(CtemCaseEvent.at.desc())
             .limit(1)
@@ -2113,6 +2313,9 @@ async def target_problem(db: AsyncSession, profile: Any) -> dict[str, str] | Non
         priority = await _jira_priority_problem(db, profile)
         if priority:
             return priority
+        mapped = await _jira_field_problem(db, profile)
+        if mapped:
+            return mapped
     if not project or integration.provider not in ADAPTERS:
         return None
     checked = await check_target(db, profile)
@@ -2157,6 +2360,10 @@ async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
         answer["allowed"] = await adapter.allowed_priorities(record_type)
         if answer["allowed"] is None:
             answer["allowed_note"] = "the project's priority scheme could not be read"
+        # #4483: the project's own fields a field_map can set, with the values each offers.
+        answer["fields"] = await adapter.field_options(record_type)
+        answer["field_map"] = dict(getattr(sync, "field_map", {}) or {})
+        answer["assignee"] = getattr(sync, "assignee", "") or ""
     else:
         answer["defaults"] = dict(DEFAULT_SERVICENOW_URGENCY)
     return answer
@@ -2190,4 +2397,61 @@ async def _jira_priority_problem(db: AsyncSession, profile: Any) -> dict[str, st
                     f"{custom[severity]!r}; use one of {', '.join(allowed)}"
                 ),
             }
+    return None
+
+
+async def _jira_field_problem(db: AsyncSession, profile: Any) -> dict[str, str] | None:
+    """The first ``field_map`` field or value, or the ``assignee``, the Jira project refuses (#4483).
+
+    A field the create screen does not carry, or an option value it does not offer, is
+    refused with what the project offers named; an accountId the project cannot assign
+    is refused too. Metadata that cannot be read (network, credential) never refuses a save.
+    """
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
+    field_map = dict(getattr(sync, "field_map", {}) or {})
+    assignee = str(getattr(sync, "assignee", "") or "").strip()
+    if not field_map and not assignee:
+        return None
+    adapter = await adapter_for(db, profile)
+    if not isinstance(adapter, JiraAdapter):
+        return None
+    if field_map:
+        options = await adapter.field_options(getattr(sync, "record_type", "") or "")
+        if options is None:
+            logger.warning("Jira field map of %s not checked: no create metadata read", adapter.project)
+        else:
+            for field_id in sorted(field_map):
+                if field_id not in options:
+                    offered = ", ".join(f"{fid} ({row['name']})" for fid, row in sorted(options.items())) or "none"
+                    return {
+                        "field": f"ticketing.sync.field_map.{field_id}",
+                        "code": "unsupported_field",
+                        "message": (
+                            f"ticketing.sync.field_map.{field_id}: the Jira project {adapter.project} has no field "
+                            f"{field_id} on its create screen; its custom fields are {offered}"
+                        ),
+                    }
+                values = options[field_id]["values"]
+                if values is None:
+                    continue
+                offered_values = {value.casefold() for value in values}
+                for severity, value in sorted(field_map[field_id].items()):
+                    if value.casefold() not in offered_values:
+                        return {
+                            "field": f"ticketing.sync.field_map.{field_id}.{severity}",
+                            "code": "unsupported_field_value",
+                            "message": (
+                                f"ticketing.sync.field_map.{field_id}.{severity}: the Jira field "
+                                f"{options[field_id]['name']} has no value {value!r}; use one of {', '.join(values)}"
+                            ),
+                        }
+    if assignee and await adapter.assignable(assignee) is False:
+        return {
+            "field": "ticketing.sync.assignee",
+            "code": "unassignable_assignee",
+            "message": (
+                f"ticketing.sync.assignee: the Jira account {assignee} cannot be assigned issues of the project "
+                f"{adapter.project}; use the accountId of a user with the Assignable User permission"
+            ),
+        }
     return None

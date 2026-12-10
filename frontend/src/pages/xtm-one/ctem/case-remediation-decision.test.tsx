@@ -186,6 +186,15 @@ describe("case gates", () => {
   it("reads the option lines of the newest remediation note only", () => {
     expect(remediationOptionLines([ev({ kind: "note", reason: "Something else\nA. x" }), NOTE])).toHaveLength(2);
     expect(remediationOptionLines([])).toEqual([]);
+    // The markdown note (#4361): the bullets after the headline, reason and preconditions.
+    const md = ev({
+      kind: "note",
+      reason: "**Remediation decision waits for a person**\nThe expected loss is unknown.\n\n- **Upgrade nginx to 1.27.4:** residual risk low\n- **Accept the risk:** no figures given",
+    });
+    const lines = remediationOptionLines([md]);
+    expect(lines).toHaveLength(2);
+    expect(parseRemediationOption(lines[0])).toEqual({ key: "", label: "Upgrade nginx to 1.27.4", facts: [{ kind: "residual_risk", value: "low" }] });
+    expect(parseRemediationOption(lines[1])).toEqual({ key: "", label: "Accept the risk", facts: [] });
   });
 
   it("reads an option line as its key, label and facts", () => {

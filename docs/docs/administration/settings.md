@@ -704,6 +704,9 @@ Each change asks for confirmation and is recorded in the audit log. Each agent's
 - SAML 2.0
 - SAML group mapping
 - allowed email domains
+- login history (Enterprise Edition): how many of their own sign-ins people see on their profile, 5 by default, up to 50, 0 hiding the history
+
+OpenID Connect and SAML 2.0 are Enterprise Edition (see [SSO without a license](../deployment/authentication.md#sso-without-a-license)).
 
 See [Authentication](../deployment/authentication.md) for every setting.
 
@@ -763,7 +766,7 @@ The observability setup, edited with `Configure`:
 - `Enable local trace storage`: whether LLM traces are stored at all. Traces are kept in PostgreSQL, or in ClickHouse when the deployment configures one (see [Configuration](../deployment/configuration.md#observability)); the card says which, and whether the store answers.
 - `Store full payloads`: whether a trace keeps what was said (prompts, answers, tool arguments and tool results) or only its timings, token counts, cost, model, tool names and status
 - `Trace retention (days)`: how long stored traces are kept
-- `Audit log retention (days)`: how long audit log entries are kept, 90 days by default, from 30 to 3650 days. An hourly job deletes the older entries in batches, and keeps each user's most recent sign-in so their last login stays known. See [Logs](introduction.md#logs).
+- `Audit log retention (days)`: how long audit log entries are kept, 90 days by default, from 30 to 3650 days. An hourly job deletes the older entries in batches, and keeps each user's most recent sign-in so their last login stays known, and the sign-ins their [login history](../deployment/authentication.md#login-history) shows. See [Logs](introduction.md#logs).
 - `Coordination retention`: how long the coordination records are kept, each from 0 to 3650 days, 0 keeping them forever:
     - `Closed work items (days)`: done and cancelled work items are deleted this many days after their last update, 90 by default (`WORK_ITEM_RESOLVED_RETENTION_DAYS`).
     - `Resolved shared state (days)`: resolved shared state entries are deleted this many days after their last update, 90 by default (`SHARED_STATE_RESOLVED_RETENTION_DAYS`).

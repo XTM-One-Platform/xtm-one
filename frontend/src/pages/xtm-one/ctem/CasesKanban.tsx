@@ -4,11 +4,11 @@
  * The Kanban view of the CTEM Cases list (#1503, dev-docs/ctem-cases.md section 7.2):
  * the list's rows (its quick filters, search and filters applied) as columns, by
  * status in lifecycle order or by CTEM phase. Each card: title, urgency,
- * owner, SLA or due, and what a case waiting for decision waits on and since
- * when. In the status layout a card is dragged to another column to change its
- * status; a move the rules refuse (cases-kanban.kanbanDropRefusal) is refused
- * before any request with its reason, and the API's own refusal is shown the
- * same way. The columns scroll sideways inside the view, never the page.
+ * owner, SLA or due, what a case waiting for decision waits on and since
+ * when, and the next check of a case the loop deferred (#4309). In the status
+ * layout a card is dragged to another column to change its status; a move the
+ * rules refuse (cases-kanban.kanbanDropRefusal) is refused before any request
+ * with its reason, and the API's own refusal is shown the same way. The columns scroll sideways inside the view, never the page.
  */
 import { Link } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
@@ -23,6 +23,7 @@ import { kanbanColumns, kanbanDropRefusal, kanbanDropUpdate, type KanbanColumnsB
 import { CaseLoopLine, CaseUrgencyChip } from "./case-loop";
 import { CaseOwner, CaseStateChip } from "./cases-shared";
 import { caseWaitWho } from "./case-wait";
+import { CaseNextCheckLine } from "./case-next-check";
 
 interface CasesKanbanProps {
   cases: CtemCaseSummary[];
@@ -78,6 +79,8 @@ function KanbanCard({ c, by, now, ownerName }: { c: CtemCaseSummary; by: KanbanC
           />
         </span>
       )}
+      {/* When the loop looks again at a deferred case, and for what (#4309), on any open state. */}
+      <CaseNextCheckLine c={c} />
       <CaseLoopLine c={c} now={now} />
     </Link>
   );

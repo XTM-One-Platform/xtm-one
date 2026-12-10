@@ -15,6 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useRouteClick } from "@/hooks/useRouteClick";
 import {
   Plus, Bot, MessageSquare, Sparkles,
   Zap, Power, PowerOff, Upload, Loader2, X,
@@ -446,11 +447,11 @@ export function AgentActions({ agent, isAdmin, userId, chatEnabled, isLinkedGA }
 
 export function AgentCard({ agent, isAdmin, userId, isRunning, chatEnabled = true, isLinkedGA = false, isFavorite, onToggleFavorite }: { agent: Agent; isAdmin: boolean; userId?: string; isRunning?: boolean; chatEnabled?: boolean; isLinkedGA?: boolean; isFavorite: boolean; onToggleFavorite: () => void }) {
   const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
   const Icon = ICON_MAP[agent.icon] ?? Bot;
   const isShared = isEntityShared(agent, userId);
 
   const href = `/agents/${agent.id}`;
+  const routeClick = useRouteClick();
 
   return (
     <Card
@@ -459,7 +460,7 @@ export function AgentCard({ agent, isAdmin, userId, isRunning, chatEnabled = tru
         "transition-all h-full cursor-pointer hover:bg-elevation-hover",
         agent.enabled ? "border-elevation-subtle" : "border-elevation-subtle-soft opacity-60",
       )}
-      onClick={() => navigate(href)}
+      {...routeClick(href)}
     >
       <CardContent className="p-4 flex flex-col h-full">
         <div className="flex items-center gap-3">

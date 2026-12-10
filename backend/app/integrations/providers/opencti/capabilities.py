@@ -1,4 +1,4 @@
-"""Capability pre-check for unattended OpenCTI runs.
+"""Capability pre-check for OpenCTI runs that act as a person's own account.
 
 OpenCTI records every request refused with ``FORBIDDEN_ACCESS`` as an
 ``event_scope: 'unauthorized'`` activity event attributed to the calling user
@@ -13,6 +13,13 @@ In an unattended run the provider therefore reads the acting user's
 capabilities once (``me`` and ``about`` need no capability, so the probe itself
 is never refused) and does not send a call the user's role cannot pass. Users
 who hold the capabilities are queried exactly as before.
+
+An interactive chat on the person's OWN credential (a per-user binding, or a
+platform-minted JWT for that person) is gated the same way (#4464): the person
+asks for a goal ("an inventory"), the model chooses the calls, and an admin call
+their role can never pass is not a record of anything they asked for; it is a
+wasted call and audit noise that reads like a probing account. A shared service
+account stays ungated in chat, and a probe that cannot be read gates nothing.
 
 A requirement is a tuple of groups that must ALL hold, a group holding when the
 user has ANY one of its capabilities: OpenCTI's ``@auth(for: [...])`` is an
@@ -70,6 +77,9 @@ TOOL_CAPABILITIES: dict[str, Requirement] = {
     "query_opencti_pir_relationships": _all("PIRAPI"),
     # securityCoverage / securityCoverages: KNOWLEDGE
     "manage_opencti_security_coverage": _all("KNOWLEDGE"),
+    # queryTaskAdd / listTaskAdd of scope KNOWLEDGE: checkActionValidity
+    # requires KNOWLEDGE_KNUPDATE (and KNDELETE for a deletion, checked there).
+    "create_opencti_background_task": _all("KNOWLEDGE_KNUPDATE"),
     # audits / auditsNumber, whatever stream; the stream check is added by
     # ``_audit_stream_requirement``.
     "query_opencti_activity": (
@@ -79,6 +89,20 @@ TOOL_CAPABILITIES: dict[str, Requirement] = {
             "VIRTUAL_ORGANIZATION_ADMIN",
         ),
     ),
+    # users / user and the user mutations: SETTINGS_SETACCESSES or
+    # VIRTUAL_ORGANIZATION_ADMIN
+    "manage_opencti_user": (("SETTINGS_SETACCESSES", "VIRTUAL_ORGANIZATION_ADMIN"),),
+    # groups / group: SETTINGS_SETACCESSES, SETTINGS_SECURITYACTIVITY or
+    # VIRTUAL_ORGANIZATION_ADMIN; its writes are stricter (ACTION_CAPABILITIES)
+    "manage_opencti_group": (
+        (
+            "SETTINGS_SETACCESSES",
+            "SETTINGS_SECURITYACTIVITY",
+            "VIRTUAL_ORGANIZATION_ADMIN",
+        ),
+    ),
+    # roles / role and the role mutations: SETTINGS_SETACCESSES
+    "manage_opencti_role": _all("SETTINGS_SETACCESSES"),
 }
 
 #: Per-action overrides for the consolidated ``manage_*`` tools, whose actions
@@ -112,6 +136,11 @@ ACTION_CAPABILITIES: dict[str, dict[str, Requirement]] = {
         # pirFlagElement / pirUnflagElement
         "flag": _all(_BYPASS),
         "unflag": _all(_BYPASS),
+    },
+    "manage_opencti_group": {
+        # groupAdd / groupEdit: SETTINGS_SETACCESSES
+        action: _all("SETTINGS_SETACCESSES")
+        for action in ("create", "update", "delete", "add_role", "remove_role")
     },
     "manage_opencti_security_coverage": {
         # securityCoverageAdd / securityCoverageFieldPatch: KNOWLEDGE_KNUPDATE
@@ -454,8 +483,8 @@ def install_capability_gate(
     """Wrap the capability-gated tools registered on *executor*, and check
     every GraphQL document the run's tools send (:func:`unsent_reason`).
 
-    Meant for unattended runs only: in interactive chat the user asked for the
-    action, and a refusal (with its audit entry) is an accurate record of it.
+    Installed for unattended runs and for interactive runs on the person's own
+    credential (#4464); a chat on a shared service account is left ungated.
     """
     probe = CapabilityProbe(base_url, headers)
     # A plain dict cannot carry it: the tool gate below still applies.

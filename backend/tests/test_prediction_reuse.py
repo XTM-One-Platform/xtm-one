@@ -300,6 +300,23 @@ def _details(**over):
             True,
             id="a_pipeline_answer",
         ),
+        pytest.param(
+            "an answer",
+            _details(degraded=[{"kind": "mcp_unavailable", "servers": ["Shodan"]}]),
+            "completed",
+            {},
+            False,
+            id="answered_in_a_degraded_state",
+        ),
+        pytest.param(
+            "an answer",
+            _details(approval_required_tools=["send_email"]),
+            "completed",
+            {},
+            False,
+            id="ended_on_a_call_held_for_approval",
+        ),
+        pytest.param("an answer", _details(degraded=[]), "completed", {}, True, id="no_degraded_state"),
     ],
 )
 def test_when_a_stored_result_is_reusable(output, details, status, kwargs, reusable):
@@ -379,8 +396,17 @@ _REUSE_TABLES = [
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_source_behind_them():
-    """Fallbacks are excluded in SQL, not only in Python: five newer ones would fill the five-row window."""
+@pytest.mark.parametrize(
+    "newer",
+    [
+        pytest.param({"execution_mode": FALLBACK_MODE}, id="fallbacks"),
+        pytest.param({"degraded": [{"kind": "budget_cut"}]}, id="degraded"),
+        pytest.param({"approval_required_tools": ["send_email"]}, id="held_for_approval"),
+    ],
+)
+async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_source_behind_them(newer):
+    """Rows that are never a source are excluded in SQL, not only in Python:
+    five newer ones would fill the five-row window."""
     async with scratch_database("reusefallback", tables=_REUSE_TABLES) as db, db.sessions() as s:
         user = User(email=f"u-{uuid.uuid4().hex[:8]}@x.io", full_name="A", hashed_password="x", role="admin")
         s.add(user)
@@ -399,20 +425,20 @@ async def test_the_lookup_skips_fallbacks_in_its_query_and_returns_the_valid_sou
         await s.flush()
         start = datetime.now(UTC) - timedelta(hours=1)
 
-        def _result(run, minutes, mode):
+        def _result(run, minutes, details):
             return EvaluationResult(
                 run_id=run.id,
                 agent_output="An answer",
                 score=90.0,
-                execution_details={"traces": [], "execution_mode": mode},
+                execution_details={"traces": [], "execution_mode": "full_loop", **details},
                 input_fingerprint="fp",
                 created_at=start + timedelta(minutes=minutes),
             )
 
-        valid = _result(runs[0], 0, "full_loop")
-        fallbacks = [_result(runs[1], 1 + i, FALLBACK_MODE) for i in range(5)]
-        unreadable = _result(runs[1], 10, FALLBACK_MODE)
-        s.add_all([valid, *fallbacks, unreadable])
+        valid = _result(runs[0], 0, {})
+        refused = [_result(runs[1], 1 + i, newer) for i in range(5)]
+        unreadable = _result(runs[1], 10, {"execution_mode": FALLBACK_MODE})
+        s.add_all([valid, *refused, unreadable])
         await s.commit()
         # Written around the ORM, whose serializer would repair the lone surrogate:
         # PostgreSQL cannot read this row's mode, so Python decides it.
@@ -1055,3 +1081,125 @@ async def test_get_avg_sub_scores_counts_reused_and_judge_failed_entries(rows, e
 
 def test_evaluation_create_defaults_reuse_on():
     assert CreateEvaluationRequest(name="demo").reuse_default == "on"
+
+
+# ── An answer produced in a degraded state is never reused (#689) ─────────────
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("degraded", "held", "recorded"),
+    [
+        pytest.param(
+            [{"kind": "mcp_unavailable", "servers": ["Shodan"]}],
+            [],
+            {"degraded": [{"kind": "mcp_unavailable", "servers": ["Shodan"]}]},
+            id="mcp_server_down",
+        ),
+        pytest.param(
+            [{"kind": "pipeline_step_failed", "stage": "finalize", "tool": "format_report"}],
+            [],
+            {"degraded": [{"kind": "pipeline_step_failed", "stage": "finalize", "tool": "format_report"}]},
+            id="pipeline_step_failed",
+        ),
+        pytest.param(
+            [{"kind": "budget_cut"}],
+            [],
+            {"degraded": [{"kind": "budget_cut"}]},
+            id="budget_cut",
+        ),
+        pytest.param(
+            [],
+            [{"tool_name": "send_email"}],
+            {"approval_required_tools": ["send_email"]},
+            id="call_held_for_approval",
+        ),
+    ],
+)
+async def test_an_answer_produced_in_a_degraded_state_is_scored_and_never_reused(monkeypatch, degraded, held, recorded):
+    """Scored in its run with the state recorded; the next run executes the entry
+    again, and that clean answer is the one a third run reuses."""
+    from sqlalchemy import select
+
+    from app.models.dataset import EvaluationDataset
+    from tests.evaluation_helpers import seed_provider
+    from tests.scratch_database import ALL_TABLES
+
+    agent_calls: list[str] = []
+
+    async def _agent(_db, _agent, _model_id, input_prompt, *_args, degraded_out=None, approvals_out=None, **_kwargs):
+        agent_calls.append(input_prompt)
+        if len(agent_calls) == 1:
+            degraded_out.extend(degraded)
+            approvals_out.extend(held)
+        return "an answer", [], None, [], []
+
+    async def _judge(*_args, **_kwargs):
+        return {
+            "score": 80.0,
+            "sub_scores": {k: 80 for k in ee.SUB_SCORE_WEIGHTS},
+            "evaluator_reasoning": "ok",
+            "is_judge_failure": False,
+        }
+
+    async def _no_price_rows(_db, _model_id):
+        return []
+
+    async def _no_tools(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(ee, "_execute_agent_full_loop", _agent)
+    monkeypatch.setattr(ee, "_build_evaluation_integration_tools", _no_tools)
+    monkeypatch.setattr(ee, "score_result", _judge)
+    monkeypatch.setattr(ee, "_build_run_price_rows", _no_price_rows)
+
+    async with scratch_database("reusedegraded", tables=ALL_TABLES, extensions=("vector",)) as db:
+        sm = db.sessions
+        async with sm() as s:
+            agent = Agent(name="Agent", slug=f"a-{uuid.uuid4().hex[:6]}")
+            evaluation = Evaluation(name="Eval", execution_mode="full_loop", reuse_default="on")
+            dataset = Dataset(name="ds")
+            s.add_all([agent, evaluation, dataset])
+            await s.flush()
+            await seed_provider(s, ["gpt-4o"])
+            s.add(EvaluationDataset(evaluation_id=evaluation.id, dataset_id=dataset.id))
+            s.add(DatasetEntry(dataset_id=dataset.id, position=0, input_prompt="Question", expected_answer="a"))
+            await s.commit()
+            agent_id, evaluation_id = agent.id, evaluation.id
+
+        async def _run() -> tuple[EvaluationRun, EvaluationResult]:
+            async with sm() as s:
+                run = EvaluationRun(
+                    evaluation_id=evaluation_id,
+                    agent_id=agent_id,
+                    model_id="gpt-4o",
+                    trigger_reason="manual",
+                    status="pending",
+                )
+                s.add(run)
+                await s.commit()
+                run_id = run.id
+            async with sm() as s:
+                await ee.execute_evaluation_run(s, str(run_id))
+            async with sm() as s:
+                return (
+                    await s.get(EvaluationRun, run_id),
+                    (await s.execute(select(EvaluationResult).where(EvaluationResult.run_id == run_id))).scalar_one(),
+                )
+
+        degraded_run, degraded_result = await _run()
+        retried_run, retried = await _run()
+        _reusing_run, reusing = await _run()
+
+    # Scored in its own run, the state recorded.
+    assert degraded_run.status == "completed"
+    assert degraded_result.score == 80.0
+    assert {key: degraded_result.execution_details.get(key) for key in recorded} == recorded
+    # The next run executed the entry again instead of reusing it...
+    assert not retried.is_reused
+    assert retried_run.status == "completed"
+    assert "degraded" not in retried.execution_details
+    assert "approval_required_tools" not in retried.execution_details
+    # ...and its clean answer stays reusable.
+    assert reusing.is_reused
+    assert agent_calls == ["Question", "Question"]

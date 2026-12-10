@@ -20,11 +20,14 @@ from typing import Any
 
 import pytest
 
+from app.services import ctem_background_passes as passes
 from app.services import ctem_cve_software, ctem_threat_software
 from app.services import ctem_scope_gate as gate
 from app.services import ctem_scope_gate_store as store
 
 NOW = datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
+#: The real OpenCRQ read, kept before the ``no_io`` fixture stubs it.
+_REAL_READ_SCENARIOS = store.read_scenarios
 
 
 def _facts() -> gate.SignalFacts:
@@ -88,7 +91,7 @@ def no_io(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _none(*_a: Any, **_kw: Any) -> None:
         return None
 
-    async def _scenarios(_db: Any, *, user_id: Any) -> gate.ScenarioIndex:
+    async def _scenarios(_db: Any, *, user_id: Any, **_kw: Any) -> gate.ScenarioIndex:
         return gate.ScenarioIndex()
 
     monkeypatch.setattr(store, "_profile", _none)
@@ -215,8 +218,8 @@ async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
     async def _creds(*_a: Any, **_kw: Any) -> Any:
         return "http://opencti.invalid", {}
 
-    async def _hang(*_a: Any, **_kw: Any) -> Any:
-        await asyncio.sleep(60)
+    hangs: list[str] = []
+    _hang = _marked_hang(hangs)
 
     async def _remote(db: Any, _row: Any, *_a: Any, **_kw: Any) -> None:
         await ctem_cve_software.cve_software(db, uuid.uuid4(), ["CVE-2023-38646"])
@@ -229,11 +232,226 @@ async def test_hanging_reads_never_carry_the_pass_past_its_deadline(
     db = _Db(rows)
     monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))
 
-    started = time.monotonic()
-    deadline = started + 0.6
+    deadline = time.monotonic() + 0.6
     counts = await asyncio.wait_for(
         store.recheck_lookup_failed(db, now=NOW, batch=50, deadline=deadline),  # type: ignore[arg-type]
-        timeout=5.0,
+        timeout=_HANG_GUARD_SECONDS,
     )
-    assert time.monotonic() - started < 0.6 + 0.3
+    # The deadline cut every hanging read it started (#4543: no wall-clock bound, a loaded worker stretches it).
+    assert "completed" not in hangs and hangs.count("cancelled") == hangs.count("entered")
     assert counts.get("deferred", 0) > 0
+
+
+# ── #4293 reopen: the OpenCRQ read, the pass's own stop ────────────────────
+
+
+async def test_the_risk_scenarios_are_read_once_per_session_across_chunks(
+    no_io: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Any] = []
+
+    async def _scenarios(_db: Any, *, user_id: Any, **kw: Any) -> gate.ScenarioIndex:
+        calls.append(kw.get("timeout"))
+        return gate.ScenarioIndex()
+
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(store, "read_scenarios", _scenarios)
+    _slow_reads(monkeypatch, clock, 0.01)
+    rows = [_row(n) for n in range(store.LOOKUP_RETRY_CHUNK * 2 + 1)]
+    db = _Db(rows)
+    monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))
+
+    counts = await store.recheck_lookup_failed(db, now=NOW, batch=len(rows), deadline=20.0)  # type: ignore[arg-type]
+    assert sum(counts.values()) == len(rows)
+    # Three chunks, one OpenCRQ read, bounded by the time left in the pass.
+    assert len(calls) == 1 and calls[0] is not None and 0 < calls[0] <= 20.0
+
+
+async def test_a_hanging_opencrq_read_defers_the_rows_by_the_deadline(
+    no_io: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import organization_context_opencrq
+
+    async def _connection(*_a: Any, **_kw: Any) -> Any:
+        return "http://opencrq.invalid", {}
+
+    hangs: list[str] = []
+    _hang = _marked_hang(hangs)
+
+    async def _no_remote(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    # The real OpenCRQ read (no_io's stub undone), each call hanging.
+    monkeypatch.setattr(store, "read_scenarios", _REAL_READ_SCENARIOS)
+    monkeypatch.setattr(organization_context_opencrq, "_opencrq_connection", _connection)
+    monkeypatch.setattr(store, "_scenario_index", _hang)
+    monkeypatch.setattr(store, "scenario_reader", lambda _row, _fallback: uuid.UUID(int=7))
+    monkeypatch.setattr(store, "_with_remote_software", _no_remote)
+    monkeypatch.setattr(store, "DECIDE_RESERVE_SECONDS", 0.1)
+    # #4409: the OpenCRQ read ends by the decision bound (the pass deadline, or the decide floor past
+    # the prefetch when that is later): a floor under the deadline keeps the bound on the deadline here.
+    monkeypatch.setattr(store, "DECIDE_FLOOR_SECONDS", 0.1)
+    rows = [_row(n) for n in range(10)]
+    db = _Db(rows)
+    monkeypatch.setattr(store, "evaluate", _deciding(db, [0]))
+
+    counts = await asyncio.wait_for(
+        store.recheck_lookup_failed(db, now=NOW, batch=10, deadline=time.monotonic() + 0.3),  # type: ignore[arg-type]
+        timeout=_HANG_GUARD_SECONDS,
+    )
+    # The deadline cut the OpenCRQ read, or came before it started (#4543: no wall-clock bound; 3.00 s in
+    # merge_group run 48423631711).
+    assert "completed" not in hangs
+    assert hangs.count("cancelled") == hangs.count("entered")
+    # Never decided without the risk scenarios: every row waits for the next pass.
+    assert counts == {"deferred": len(rows)} and db.decided == []
+
+
+class _Session:
+    def __init__(self) -> None:
+        self.rolled_back = False
+
+    async def __aenter__(self) -> _Session:
+        return self
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        self.rolled_back = True
+
+
+async def test_the_pass_stops_itself_within_the_grace_and_keeps_a_partial_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.core.database as database
+    from app.services import ctem_pass_runs, ctem_signal_inbox
+
+    kept: list[Any] = []
+    cancelled: list[str] = []
+
+    async def _not_paused() -> bool:
+        return False
+
+    async def _reads_ready(_deadline: float) -> bool:
+        return True
+
+    async def _stuck(_db: Any, *, deadline: float, progress: Any, **_kw: Any) -> dict[str, int]:
+        # Two chunks committed, then a read that never answers.
+        progress.selected = 50
+        progress.committed = {"to_validate": 20, "discarded": 5}
+        await asyncio.sleep(60)
+        raise AssertionError("unreachable")
+
+    async def _track(_name: str, _settings: Any, work: Any) -> Any:
+        result = await work
+        kept.append((ctem_pass_runs.state_of(result), result))
+        return result
+
+    async def _record_cancel(name: str) -> None:
+        cancelled.append(name)
+
+    monkeypatch.setattr(passes, "_paused", _not_paused)
+    monkeypatch.setattr(ctem_signal_inbox, "gate_reads_ready", _reads_ready)
+    monkeypatch.setattr(database, "async_session", _Session)
+    monkeypatch.setattr(store, "recheck_lookup_failed", _stuck)
+    monkeypatch.setattr(ctem_pass_runs, "track", _track)
+    monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
+    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.1)
+    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.1)
+
+    await passes.run_pass("lookup retry", passes._lookup_retry)
+    # Stopped by its own stop, never cut at the hard limit: the timers fire in order, so a loaded worker
+    # that stalls the loop delays both alike and no wall-clock bound is asserted (#4543).
+    assert cancelled == []
+    ((state, outcome),) = kept
+    assert state == ctem_pass_runs.PARTIAL
+    # #4349: the outcome carries the seconds of each step it reached.
+    assert set(outcome.pop("phases")) == {"gate_reads"}
+    assert outcome == {"to_validate": 20, "discarded": 5, "deferred": 25, "stopped": 1}
+
+
+def _marked_hang(hangs: list[str]) -> Any:
+    """A remote read that never answers, marking ``entered`` then ``cancelled`` (cut) or ``completed`` (60 s)."""
+
+    async def _hang(*_a: Any, **_kw: Any) -> Any:
+        hangs.append("entered")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            hangs.append("cancelled")
+            raise
+        hangs.append("completed")
+
+    return _hang
+
+
+def _hanging_session(hangs: list[str]) -> type:
+    """A session whose every read hangs: what a pass meets when its remote reads never answer.
+
+    Each read writes ``entered``, then ``cancelled`` when the pass's limit cuts it, or ``completed`` when it
+    ran its whole 60 s: the test asserts on these marks, never on a wall clock a loaded worker stretches.
+    """
+
+    class _HangingSession:
+        async def __aenter__(self) -> _HangingSession:
+            return self
+
+        async def __aexit__(self, *exc: object) -> bool:
+            return False
+
+        async def _hang(self, *_a: Any, **_kw: Any) -> Any:
+            hangs.append("entered")
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                hangs.append("cancelled")
+                raise
+            hangs.append("completed")
+
+        execute = scalar = scalars = get = commit = rollback = flush = _hang
+
+    return _HangingSession
+
+
+#: A guard against a pass that is not bounded (each read hangs 60 s), never the asserted bound.
+_HANG_GUARD_SECONDS = 30.0
+
+
+@pytest.mark.parametrize(("name", "call"), passes.PASSES, ids=[name for name, _ in passes.PASSES])
+async def test_no_pass_of_passes_runs_past_budget_and_grace_when_every_read_hangs(
+    name: str, call: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.core.database as database
+    from app.core import redis as redis_module
+
+    hangs: list[str] = []
+
+    async def _record_cancel(_name: str) -> None:
+        return None
+
+    async def _not_paused() -> bool:
+        return False
+
+    async def _no_redis() -> Any:
+        raise ConnectionError("no Redis in this test")
+
+    monkeypatch.setattr(database, "async_session", _hanging_session(hangs))
+    monkeypatch.setattr(redis_module, "redis_client", _no_redis)
+    monkeypatch.setattr(passes, "_paused", _not_paused)
+    monkeypatch.setattr(passes, "_record_cancel", _record_cancel)
+    monkeypatch.setattr(passes, "PASS_BUDGET_SECONDS", 0.05)
+    monkeypatch.setattr(passes, "PASS_GRACE_SECONDS", 0.1)
+    monkeypatch.setattr(passes, "LOOKUP_RETRY_STOP_SECONDS", 0.05)
+    # The pass itself, as the loop runs it: whatever it reads hangs, it returns. Its duration is not
+    # asserted: a loaded xdist worker stalls the event loop for seconds (6.66 s on a 0.15 s limit in
+    # merge_group run 48417547877), which delays every timer alike, so a wall-clock bound was flaky.
+    await asyncio.wait_for(passes.run_pass(name, call), timeout=_HANG_GUARD_SECONDS)
+    # It returned because its own limit cut every read it started, never because a read ran its 60 s.
+    assert "completed" not in hangs
+    assert hangs.count("cancelled") == hangs.count("entered")

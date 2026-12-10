@@ -15,6 +15,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { controlRouteClick, useRouteClick } from "@/hooks/useRouteClick";
 import { workItemPath } from "@/lib/task-routes";
 import {
   ListTodo, AlertTriangle, CheckCircle2, XCircle, Trash2, Eye,
@@ -586,6 +587,13 @@ export default function WorkItemsTab({
     (item: WorkItem) => (itemInPath ? navigate(workItemPath(item.id, searchParams)) : updateParam("item", item.id)),
     [itemInPath, navigate, searchParams, updateParam],
   );
+  // On Tasks an item has its own page: the row is a link to it (Ctrl/Cmd or middle click opens a
+  // new tab, #4319); on a host page it opens the dialog of `?item=` in place.
+  const itemHref = useCallback(
+    (item: WorkItem) => (itemInPath ? workItemPath(item.id, searchParams) : undefined),
+    [itemInPath, searchParams],
+  );
+  const routeClick = useRouteClick();
   const handleBulkDelete = async () => {
     const title = allMatchingSelected
       ? t_i18n("Delete {count, plural, one {# work item} other {# work items}} matching current filters?", { count: deletableMatchingCount })
@@ -826,12 +834,16 @@ export default function WorkItemsTab({
     // join the single "+N", never a second counter beside it.
     const hiddenPullRequests = !item.correlation_key && pullRequests.length > 1 ? pullRequests.length - 1 : 0;
     const hiddenFacts = Math.max(0, facts.length - shownFacts) + hiddenPullRequests;
+    // The item page when items open as a page (Ctrl/Cmd and middle click in a new tab, #4319);
+    // else the details drawer on a plain click.
+    const itemRoute = itemInPath ? routeClick(workItemPath(item.id, searchParams)) : undefined;
+    const openItem = () => openDetails(item);
     return (
       <Card
         key={item.id}
         data-testid="work-item-row"
         data-work-item-id={item.id}
-        onClick={() => openDetails(item)}
+        {...(itemRoute ?? { onClick: openItem })}
         className={cn(
           OPS_ROW_CARD,
           OPS_ROW_HEIGHT,
@@ -877,10 +889,7 @@ export default function WorkItemsTab({
                     type="button"
                     className="min-w-[4rem] shrink truncate text-left font-medium hover:text-accent focus-visible:outline-none focus-visible:underline"
                     data-testid="work-item-title"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openDetails(item);
-                    }}
+                    {...controlRouteClick(itemRoute, openItem)}
                   >
                     {item.title}
                   </button>
@@ -1026,10 +1035,7 @@ export default function WorkItemsTab({
                     <OpsHoverCard title={item.title} facts={facts}>
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openDetails(item);
-                        }}
+                        {...controlRouteClick(itemRoute, openItem)}
                         className={cn("shrink-0 rounded-sm px-1 content-compact text-default-secondary hover:text-accent", BUTTON_ROLE_FOCUS_RING)}
                         aria-label={t_i18n("{count, plural, one {# more detail} other {# more details}}", { count: hiddenFacts })}
                         data-testid="work-item-more"
@@ -1376,6 +1382,7 @@ export default function WorkItemsTab({
           ),
         }}
         rowTestId="work-items-table-row"
+        rowHref={itemHref}
         onRowClick={openDetails}
         rowActions={(item) => <OverflowMenu items={menuItems(item)} label={t_i18n("Work item actions")} />}
         rowActionsWidth={48}

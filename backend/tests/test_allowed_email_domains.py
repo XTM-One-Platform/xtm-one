@@ -315,7 +315,7 @@ async def test_oidc_refuses_a_new_account_outside_the_allowed_domains(oidc, capl
     db = _FakeDb()
 
     with caplog.at_level(logging.WARNING, logger="app.api.auth_sso"):
-        response = await oidc_callback(code="x", db=db)
+        response = await oidc_callback(request=None, code="x", db=db)
 
     _assert_refused(response, status_code=307)
     assert db.added == []  # no account, no audit row claiming a sign-in
@@ -328,7 +328,7 @@ async def test_oidc_creates_an_account_at_an_allowed_domain(oidc, email):
     oidc.claims["email"] = email
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert "#token=" in response.headers["location"]
     assert [u.email.lower() for u in db.created_users] == [email.lower()]
@@ -339,7 +339,7 @@ async def test_oidc_without_allowed_domains_creates_an_account_at_any_domain(oid
     oidc.cfg.allowed_domains = ""
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert "#token=" in response.headers["location"]
     assert [u.email for u in db.created_users] == [OUTSIDER]
@@ -354,7 +354,7 @@ async def test_oidc_signs_in_an_existing_account_outside_the_allowed_domains(oid
         existing = _account(sso_provider=None, sso_subject=None)
         db = _FakeDb(by_email=existing)
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     assert "#token=" in response.headers["location"]
     assert db.created_users == []
@@ -369,7 +369,7 @@ async def test_an_identity_the_xtm_hub_entitles_gets_no_account_outside_the_allo
     oidc.claims["xtmone-admin_groups"] = ["Admin"]
     db = _FakeDb()
 
-    response = await oidc_callback(code="x", db=db)
+    response = await oidc_callback(request=None, code="x", db=db)
 
     _assert_refused(response, status_code=307)
     assert db.added == []

@@ -243,6 +243,31 @@ async def test_one_evaluation_compares_its_models_on_all_its_entries():
     assert sorted(v for (rid, _), v in cells.items() if rid == str(m2.id)) == [[1.0, 2.0], [2.0, 2.0]]
 
 
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_compared_run_names_its_placebo_comparison():
+    """A placebo comparison's real-arm run stored before launches were recorded
+    names its comparison: the Leaderboard groups it with it, never with an
+    ordinary launch of the same minute."""
+    sessionmaker, cleanup = await _make_db()
+    try:
+        async with sessionmaker() as session:
+            admin = await _admin(session)
+            a, agent, entries = await _evaluation(session, "A", "CLASSIFICATION", ['["x"]'], "Grounded")
+            ordinary = await _run(session, a, agent, "m1", entries, [(1, 2)])
+            real_arm = await _run(session, a, agent, "m2", entries, [(1, 2)])
+            real_arm.placebo_comparison_id = uuid.uuid4()
+            await session.commit()
+            served = EvaluationComparisonResponse.model_validate(
+                await compare_evaluations_route(ids=str(a.id), user=admin, db=session)
+            )
+    finally:
+        await cleanup()
+
+    named = {r.id: r.placebo_comparison_id for r in served.evaluations[0].run_choices}
+    assert named == {str(ordinary.id): None, str(real_arm.id): str(real_arm.placebo_comparison_id)}
+
+
 # ── GET /evaluations/bundle-review ──
 
 

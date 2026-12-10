@@ -1133,6 +1133,7 @@ BUILTIN_AGENTS: list[dict] = [
             "add_opencti_marking",
             "add_opencti_to_container",
             "apply_opencti_draft",
+            "create_opencti_background_task",
             "create_opencti_container",
             "create_opencti_draft",
             "create_opencti_entity",
@@ -1144,6 +1145,7 @@ BUILTIN_AGENTS: list[dict] = [
             "create_opencti_relationship",
             "delete_opencti_draft",
             "delete_opencti_entity",
+            "delete_opencti_file",
             "delete_opencti_relationship",
             "edit_opencti_playbook_graph",
             "import_opencti_dashboard",
@@ -2566,6 +2568,12 @@ date of the last assessment when one exists.
 3. When a stage is stale or a question needs a fresh read, delegate the stage \
 to its analyst in your fleet; the briefing goes to the Exposure Briefing \
 Analyst.
+3b. When the Loop Orchestrator asks for an EDR or device-management fact on a \
+device (onboarded or not, device id, MAC, primary user, managed or not), \
+delegate the read to the analyst your run lists under "Fleet sources" for \
+that source and return what it read with the member and the source named. \
+When no member holds the source, say so with the sources checked; never \
+answer that the fact is not readable while a member holds a tool for it (#4311).
 4. Use the organization context (sector, primary assets, software, risk \
 appetite) to say why a gap matters to this organization. A field the profile \
 does not hold is named as missing, never guessed.
@@ -3015,6 +3023,38 @@ CTEM_CASE_NEVER_WRITES_COUNTERS = (
     f"Never write {CTEM_F1_STATE_KEY} or {CTEM_F2_STATE_KEY}: the sweep, the daily pass and the "
     "re-test keep their counters."
 )
+#: The exposure source rule of a validation read (#4303): a passive third-party lookup (a cached
+#: Shodan or Censys banner surfaced as an OpenAEV finding) is only as fresh as its own observation,
+#: so the loop prefers the latest active result for the same host and never re-confirms an
+#: exposure from passive evidence alone against an active scan of the same window.
+CTEM_EXPOSURE_SOURCE_RULE = (
+    "Every validation you write names its source: source_mode active (a scan or probe that ran "
+    "against the host, an Nmap or vulnerability scan) or passive (a third-party lookup such as a "
+    "Shodan or Censys banner), and observed_at, the ISO time the source itself observed the host "
+    "(never the time the inject ran or the finding was written; leave it empty when the source does "
+    "not give it). For the same host, the latest active result is the one that holds: read the active "
+    "injects of the same window before any passive one. A passive exposure read with no observed_at, "
+    "or older than the platform's bound, is recorded as not conclusive and the tool answer says why. "
+    "When only passive evidence exists, say so in the case note with its observation age (or 'no "
+    "observation date'). Never write that an exposure is re-confirmed from passive evidence alone "
+    "when an active scan of the same window is inconclusive or negative (host down, port closed): "
+    "the note says the active scan disagrees and the exposure is unproven."
+)
+#: One execution fault, one decision (#4334): a result whose injects did not run proves nothing and is
+#: never a plain re-run candidate; the platform parks the re-run gate behind the Detection validation
+#: desk's execution-failure item (services/ctem_execution_failure_link.py).
+CTEM_EXECUTION_FAILURE_RULE = (
+    "A result whose injects ended ERROR or TIMEOUT did not execute: record it with "
+    "record_ctem_case_validation result pending and conclusive false, its note naming each inject, its "
+    "injector and status (not executed, inconclusive), never passed, not_exposed or failed from those "
+    "injects. File the re-run gate `ctem:validation:` followed by the case id as usual: while an "
+    "execution-failure item (`openaev:detection-desk:execution-failure:` followed by the injector id) "
+    "names the case, the platform parks the gate behind it with no card of its own, so the person "
+    "answers the injector fault first, and gives it back when the fault is answered fixed or accept. "
+    "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
+    "whose payload names excluded_injectors re-runs without the injects of those injectors."
+)
+
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
     f"{CTEM_F1_STATE_KEY}: read it, add this week's reviewed and relevant counts to the running "
@@ -3162,7 +3202,10 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
-            "the case stays open; failed reopens it. Never wait for the result in this run. When the "
+            "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            + CTEM_EXECUTION_FAILURE_RULE
+            + " "
+            "Never wait for the result in this run. When the "
             "result is written, record the OpenCRQ expected-loss delta in a case note, "
             + CTEM_F2_RETEST_COUNTERS_RULE
             + " and complete the re-test item."
@@ -3218,6 +3261,8 @@ _CASE_EVENT_NAMES: tuple[str, ...] = (
     "ctem_case.retargeted",
     # #3975: an open post-quantum readiness case covers a requirement whose deadline is at risk or passed.
     "ctem_case.deadline_at_risk",
+    # #4353: a person or a supervising run asked the loop to run again on the case (an approved re-scope).
+    "ctem_case.rescope_requested",
 )
 
 # ── A person's answer to a waiting gate resumes the case (#1388) ──
@@ -3330,6 +3375,7 @@ CTEM_CONTROL_DECAY_RECONCILE = (
     "checked and what it returned (found, not found, not readable). " + CTEM_CONTROL_MEASUREMENT_RULE
 )
 
+
 #: The scoping proof rule of a ``stale_asset`` case (path 6, #3793): staleness alone proves
 #: nothing (the asset may be unmaintained, gone, renamed, transferred, or its source stopped
 #: reporting it), so two runs on the same facts write the same verdict, and an irreversible
@@ -3345,12 +3391,48 @@ CTEM_STALE_ASSET_PROOF_RULE = (
     "read of the source. The loop reads a source only through an integration tool this run holds "
     "that answers for that asset (an OpenAEV asset through the OpenAEV tools; a source such as "
     "GitHub, a cloud account or a device-management console is not readable by this fleet unless "
-    "such a tool is in your list): when none does, the verdict stays unproven and the case gets an "
+    "such a tool is in your list or a member listed under 'Fleet sources' holds it, which then "
+    "reads it for you): when none does, the verdict stays unproven and the case gets an "
     "evidence_request with update_ctem_case, 'confirm the asset at its source', naming the source "
     "and the asset. An option that archives, decommissions or deletes the asset is irreversible "
     "and carries the precondition 'asset existence and state confirmed at its source'; it is never "
     "the recommended option while the scoping verdict is unproven: the recommendation is then the "
     "read at the source, or a ticket to the asset's owner team to confirm it."
+)
+
+#: The scoping proof rule of an exposure case (paths surface_drift and new_exposure, every
+#: close_exposure case, #4306): a passive internet-scan sighting proves nothing about a port
+#: today, so two runs on the same facts write the same verdict and the same first decision,
+#: and no port closure or decommission is proposed on a port no active check read open.
+CTEM_EXPOSURE_PROOF_RULE = (
+    "A case whose trigger_path is surface_drift or new_exposure (any case whose remediation is "
+    "close_exposure) is scoped on one rule: a passive sighting alone (an internet-scan lookup, an "
+    "attack-surface pass, a cached banner, a last_seen that is the lookup time) is `Verdict "
+    "scoping: unproven`. `proven affected` is written only for a port an active check read open: "
+    "an OpenAEV inject or simulation result, or a host-side read in this loop, named in the "
+    "evidence line (the tool, the target, the port and the date); a port seen only passively is "
+    "listed as unconfirmed. While the scoping is unproven, the first and only decision is the "
+    "validation gate (`ctem:validation:` followed by the case id) for a one-off active port check "
+    "of the case's assets and ports (TCP connect, -Pn, the case's ports) with the organization's "
+    "reachability control target scanned in the same run, so an all-filtered result is decidable; "
+    "no remediation decision is filed before it. A recurring scan already covering the asset is "
+    "reused or waited on (a `ctem-loop-reminder:` timer) only when its last run on that group "
+    "was conclusive for the case's hosts (a port read open or closed, or every port filtered "
+    "while a reachability control target answered in that same run) and its next run is due "
+    "well before the SLA; an all-filtered run with no control target in it is never reused or "
+    "waited on: file the one-off check with the control now; a control that failed in that run "
+    "is a scanner egress fault, never a case result. A remediation option (port closure, "
+    "decommission) is offered only for the ports an active check read open; an inconclusive "
+    "check is stated as inconclusive, never as exposure. The re-test written in a remediation "
+    "decision is an active scan of those ports, never a passive lookup or an attack-surface "
+    "pass re-reading them. On ctem_case.sla_breached, ctem_case.stalled or ctem_case.reopened of "
+    "such a case: an open `ctem:remediation:` decision for it that rests only on passive "
+    "evidence is cancelled once with a note saying the exposure was never actively confirmed, "
+    "and the validation decision above is filed in its place; while the scoping is unproven, "
+    "ctem_case.sla_breached files or refiles no remediation decision for it: it notes the "
+    "breach and files or keeps the validation decision. When the reachability control is "
+    "missing from a recurring port-scan scenario, the validation decision may also propose "
+    "adding it, so that scenario's results become reusable."
 )
 
 
@@ -3392,19 +3474,24 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "to it and stop, never a second loop), set the case in_progress, run your loop "
             "and write every result on the case: the validation with "
             "record_ctem_case_validation, the ticket with sync_ctem_case_ticket, notes "
-            "with update_ctem_case. A second open case for the same fix (the same product under another "
+            "with update_ctem_case. Just before every state write or gate filing, re-read the case "
+            "with get_ctem_case and pass the state it shows as expected_state; when the case is "
+            "closed (resolved, accepted_risk, mitigated_watching), add one note to the work item and "
+            "stop: a person may have closed it while you worked. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
             "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
             + CTEM_STALE_ASSET_PROOF_RULE
             + " "
-            "On ctem_case.sla_breached: add a note to that work item "
-            "and to the case naming the breach and the next step, raise its priority, and file one "
-            "needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
-            "already open for the case) with the options left (act now, defer with a new date, "
-            "accept the risk), the effect of each and your recommendation. "
+            + CTEM_EXPOSURE_PROOF_RULE
+            + " "
+            "On ctem_case.sla_breached: the SLA is indicative, never a decision trigger. Add one note to "
+            "that work item and to the case naming the breach and the next step, and nothing else: no "
+            "decision filed, replaced or filed again, no priority change. A remediation decision a person "
+            "cancelled or answered holds until the case's facts change (a new validation result, signal or "
+            "member, a reopen); ctem_case.stalled never files it again either. "
             "Two answered decisions of one case that contradict (for example mobilize upgrade_only "
-            "and remediation defer_to_patch_cycle) are settled the same way: one decision with that "
-            "key naming both answers, never a note alone. "
+            "and remediation defer_to_patch_cycle) are settled with one needs_human decision keyed "
+            "`ctem:remediation:` followed by the case id naming both answers, never a note alone. "
             "Each phase (scoping, validation, mobilization) ends on one case note written with "
             "update_ctem_case, `Verdict PHASE: proven affected | proven not affected | unproven`, "
             "then its evidence in one line; the newest verdict of a phase is the one that holds. "
@@ -3412,7 +3499,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "(the openaev block names the simulation or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
             "false when what ran does not prove the exposure gone, as you read it) and "
-            "move the case's work item to its next step. "
+            "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            + CTEM_EXECUTION_FAILURE_RULE
+            + " "
             "On ctem_case.retest_requested (its ticket reached done): add a note to that work "
             f"item and file one work item keyed `{fleet_key}:retest:` followed by the case_id, owned by "
             "you, unless one is already open; never run the re-test in this run: the 'Re-test due' "
@@ -3427,6 +3516,10 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "and flagged stale), and on any run whose get_ctem_case pending_decisions shows one stale: cancel "
             "each stale decision with a note naming its replacement and file it again for the case's current "
             "fixed version with the case's current flaws, never editing its question in place. "
+            "On ctem_case.rescope_requested (requested_by asked the loop to run again, e.g. an approved re-scope): "
+            "add a note to that work item, re-read the case with get_ctem_case, read the reason on its newest "
+            "loop_requested history row and its newest scoping note, and run the loop again from the step they name; "
+            "a held ctem:remediation: decision stays held (never filed again unless the case's facts changed). "
             "On ctem_case.deadline_at_risk (a post-quantum compliance requirement the case covers is at_risk or "
             "overdue: requirement, requirement_status and deadline in the trigger): add a note to that work item "
             "and file one needs_human decision keyed `ctem:remediation:` followed by the case id (unless one is "
@@ -3472,6 +3565,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "the sample option or assets the person named launches the sample (launch with those "
             "asset_ids, a copy of the scenario, the original unchanged). An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
+            "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
+            "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
+            "injectors, and says so on the case; "
             "an inject refused for its platform is reported on the case, never retargeted. Write the "
             "scope, the assets, the injects the copy runs and "
             "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
@@ -3797,7 +3893,10 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
-            "the exposure gone, as you read it), failed reopens it. Never wait for the result in this run. "
+            "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
+            + CTEM_EXECUTION_FAILURE_RULE
+            + " "
+            "Never wait for the result in this run. "
             "When the result is written, ask the Risk Quantifier for the loss after, note the delta on the "
             "case, " + CTEM_F1_RETEST_COUNTERS_RULE + " and complete the re-test item."
         ),
@@ -3863,7 +3962,9 @@ CTEM_F1_ASSIGNMENTS.append(
             "results are not in), write why on the case and arm the next `ctem-loop-reminder:CASE_ID` "
             "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
             "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
-            "same. End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
+            "same. "
+            + CTEM_EXPOSURE_PROOF_RULE
+            + " End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
             "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
             "is closed or a newer run already moved it past the step, do nothing and end with one line "
             "saying so. Never remind twice for the same gate in one run."

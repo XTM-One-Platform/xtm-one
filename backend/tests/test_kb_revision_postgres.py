@@ -271,7 +271,9 @@ async def _agent_store_file(scratch: ScratchDatabase, world: World, monkeypatch)
 
 async def _agent_update(scratch: ScratchDatabase, world: World, monkeypatch) -> None:
     _, executor = build_kb_document_update_tool(None, str(world.user.id), _writable(world))
-    await _tool(executor, "update_knowledge_document", document_id=str(world.document.id), content="30 days.")
+    # At least MIN_EMBEDDABLE_CHUNK_CHARS: a shorter update is refused at write.
+    content = "Rotate the signing keys every 30 days."
+    await _tool(executor, "update_knowledge_document", document_id=str(world.document.id), content=content)
 
 
 async def _builder_add(scratch: ScratchDatabase, world: World, monkeypatch) -> None:

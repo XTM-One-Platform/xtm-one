@@ -106,6 +106,7 @@ def sweep_world(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis) -> dict[str, 
         ctem_case_routing,
         ctem_cases_store,
         ctem_decision_groups,
+        ctem_retest_launches,
         ctem_scope_gate_store,
     )
 
@@ -147,6 +148,7 @@ def sweep_world(monkeypatch: pytest.MonkeyPatch, redis: FakeRedis) -> dict[str, 
     monkeypatch.setattr(ctem_cases_store, "answer_orphaned_evidence_requests", zero)
     monkeypatch.setattr(ctem_decision_groups, "consolidate", zero)
     monkeypatch.setattr(ctem_decision_groups, "prune_open_groups", zero)
+    monkeypatch.setattr(ctem_retest_launches, "fold_open_launches", zero)
     return world
 
 

@@ -754,9 +754,10 @@ class AssignmentAdapter(OrchestrationAdapter):
             return
         if engine.expired_before_start(execution):
             # Its queue-wait bound passed before any worker started it: nothing
-            # ran, nothing was charged, no partner was started. Failed with its
-            # own cause and the wait it spent, and NO ``run.failed``: observers
-            # of that event must not add work to the queue that starved it.
+            # ran, nothing was charged, no partner was started. Ended with its
+            # own cause and the wait it spent. A schedule fire publishes no
+            # ``run.failed`` (its next fire runs instead); an event run is
+            # replayed once, else announced (#4347).
             await _fail_expired_before_start(ctx, run, execution)
             return
         run.status = "failed"
@@ -895,9 +896,17 @@ async def _fail_expired_before_start(
     ``skipped`` with ``stop_reason`` :data:`EXPIRED_NOT_STARTED_STOP_REASON`,
     the cause ``deadline_exceeded_before_start`` kept for the capacity
     accounting. The run record carries ``queue_wait_seconds`` and
-    ``started: false`` under ``trigger_context['queue']``. No ``run.failed`` is
-    published.
+    ``started: false`` under ``trigger_context['queue']``.
+
+    An event-triggered run carries an event nobody re-sends (#4347): it is
+    replayed once with a fresh queue bound (``requeued_after_expiry``), or,
+    when the assignment turns the replay off or the run is already a replay,
+    ``run.failed`` is published with ``expired_before_start`` true so a
+    fleet's listener can act. Any other run (a schedule fire, a manual run, a
+    work item, whose next fire or inbox pass runs it again) publishes nothing.
     """
+    from app.services import assignment_engine
+
     waited = engine.queue_wait_seconds(execution)
     run.status = "skipped"
     run.stop_reason = EXPIRED_NOT_STARTED_STOP_REASON
@@ -909,14 +918,20 @@ async def _fail_expired_before_start(
         "queue": {"queue_wait_seconds": waited, "started": False},
     }
     run.completed_at = datetime.now(UTC)
+    replayed_as = None
+    if assignment_engine.is_event_run(run):
+        replayed_as = await assignment_engine.requeue_after_expiry(ctx.db, run)
     await ctx.db.commit()
     logger.warning(
-        "Assignment run %s never started: its queue-wait bound passed after %s s; expired, not started (%s), "
-        "no run.failed",
+        "Assignment run %s never started: its queue-wait bound passed after %s s; expired, not started (%s)%s",
         run.id,
         waited,
         FailureCause.DEADLINE_EXCEEDED_BEFORE_START.value,
+        f", replayed as run {replayed_as}" if replayed_as else "",
     )
+    if replayed_as is None and assignment_engine.is_event_run(run):
+        # Its event is lost: said on run.failed (expired_before_start true), never silently.
+        await assignment_engine._publish_run_failed(run, run.error)  # never raises
 
 
 class AssignmentRunWakeSweepAdapter(OrchestrationAdapter):

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** LLM provider, general assistant, SSO, Langfuse, OAuth defaults, and tags hooks. */
+/** LLM provider, general assistant, Langfuse, OAuth defaults, and tags hooks. */
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { invalidateMyMemory } from "@/hooks/api/useMemoryConsolidationsApi";
@@ -26,14 +26,12 @@ import type {
   AvailableDecisionModels,
   GeneralAssistantConfig,
   SpeechVoicesResponse,
-  SSOConfig,
-  SSOOIDCTestResult,
-  UpdateSSOConfigRequest,
   LangfuseConfig,
   SecurityOptionsResponse,
   ScannableToolsResponse,
   UpdateSecurityOptionsRequest,
   ObservabilityConfig,
+  TraceStoreSize,
   OAuthDefault,
   EmbeddingModelTestResult,
   ProviderModelsResponse,
@@ -561,33 +559,6 @@ export function useSaveEnterpriseLicense() {
   });
 }
 
-// --- SSO Configuration (admin) ---
-export function useSSOConfig() {
-  return useQuery<SSOConfig>({
-    queryKey: ["sso-config"],
-    queryFn: () => api.get("/settings/sso"),
-  });
-}
-
-export function useUpdateSSOConfig() {
-  const qc = useQueryClient();
-  return useMutation<SSOConfig, Error, UpdateSSOConfigRequest>({
-    mutationFn: (body) => api.put("/settings/sso", body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["sso-config"] });
-      qc.invalidateQueries({ queryKey: ["auth-config"] });
-    },
-  });
-}
-
-// Tries the URL typed in the form, saved or not.
-export function useTestOidcDiscovery() {
-  return useMutation<SSOOIDCTestResult, Error, string>({
-    mutationFn: (oidc_discovery_url) =>
-      api.post("/settings/sso/test-oidc", { oidc_discovery_url }),
-  });
-}
-
 // --- Langfuse Configuration (admin) ---
 // `GET /settings/langfuse` is gated by `require_admin` on the backend, so this
 // query 403s for non-admin users. Callers that render on non-admin surfaces
@@ -673,6 +644,15 @@ export function useObservabilityConfig() {
   });
 }
 
+/** Admin only: render it behind an admin check. */
+export function useTraceStoreSize() {
+  return useQuery<TraceStoreSize>({
+    queryKey: ["observability-config", "storage"],
+    queryFn: () => api.get("/settings/observability/storage"),
+    refetchInterval: REFETCH_INTERVAL_SLOW,
+  });
+}
+
 export function useUpdateObservabilityConfig() {
   const qc = useQueryClient();
   return useMutation<
@@ -682,6 +662,9 @@ export function useUpdateObservabilityConfig() {
       trace_storage_enabled: boolean;
       trace_retention_days: number;
       trace_store_payloads: boolean;
+      trace_archive_enabled?: boolean;
+      trace_archive_prefix?: string;
+      trace_archive_retention_days?: number;
       audit_log_retention_days?: number;
       coordination_retention?: NonNullable<ObservabilityConfig["coordination_retention"]>;
     }

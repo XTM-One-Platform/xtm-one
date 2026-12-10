@@ -131,7 +131,7 @@ class MemoryState:
         async def mark_owner_active(account_id, conversation_id, minutes):
             self.owner_active.append((conversation_id, minutes))
 
-        async def mark_replied(account_id, *, conversation_id, thread_id, message_id):
+        async def mark_replied(account_id, *, conversation_id, thread_id, message_id, continue_thread=True):
             self.replied.append(thread_id)
 
         async def park(account_id, event, due):

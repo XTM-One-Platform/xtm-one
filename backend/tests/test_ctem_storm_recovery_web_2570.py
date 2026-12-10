@@ -33,11 +33,20 @@ def test_the_signal_source_webhook_queues_instead_of_recording() -> None:
 
     from app.api.v1 import webhooks
 
-    source = inspect.getsource(webhooks.receive_signal_source_webhook)
-    assert "ctem_signal_inbox.accept" in source
-    # OpenCTI never retries a webhook: nothing on this path records inline, nothing answers 429/503.
-    assert "ctem_signal_listeners.note_event" not in source.split('"""', 2)[2]
-    assert "status_code=429" not in source and "status_code=503" not in source
+    # #4354: the admitted delivery runs in its own function, behind the admission bound.
+    receiver = inspect.getsource(webhooks.receive_signal_source_webhook)
+    delivery = inspect.getsource(webhooks._receive_signal_source_delivery)
+    assert "await ADMISSION.enter()" in receiver
+    assert "ctem_signal_inbox.accept" in delivery
+    # OpenCTI never retries a webhook: nothing on this path records inline, nothing answers
+    # 429/503, the admission of #4354 included (a burst waits, never refused).
+    from app.services import ctem_signal_source_admission
+
+    admission = inspect.getsource(ctem_signal_source_admission)
+    assert "ctem_signal_listeners.note_event" not in receiver.split('"""', 2)[2] + delivery
+    for code in (receiver + delivery, admission):
+        assert "status_code=429" not in code and "status_code=503" not in code
+        assert "HTTP_429" not in code and "HTTP_503" not in code
 
 
 @pytest.mark.asyncio
@@ -64,7 +73,8 @@ async def test_record_hands_a_delivery_to_its_recorders(monkeypatch: pytest.Monk
         calls.append("mark")
         return []
 
-    async def aev_note(event_key, payload, *, verified):
+    async def aev_note(event_key, payload, *, verified, integration_id=None):
+        assert integration_id == "i"  # #4301: the delivery's integration reads the simulation's scenario
         calls.append("aev")
         return 0
 
@@ -101,7 +111,7 @@ class _Row:
 
 
 @pytest.mark.asyncio
-async def test_drain_records_deletes_retries_and_drops(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_drain_records_deletes_retries_and_dead_letters(monkeypatch: pytest.MonkeyPatch) -> None:
     ok, failing, last = _Row("opencti"), _Row("bad"), _Row("bad", attempts=inbox.MAX_ATTEMPTS - 1)
     deleted: list[Any] = []
 
@@ -137,12 +147,34 @@ async def test_drain_records_deletes_retries_and_drops(monkeypatch: pytest.Monke
     async def delete(row_id):
         deleted.append(row_id)
 
+    dead: list[Any] = []
+    retried: list[Any] = []
+
+    async def dead_letter(row_id, _error):
+        dead.append(row_id)
+
+    async def retry(row_id, _error):
+        retried.append(row_id)
+
     monkeypatch.setattr(inbox, "record", record)
+    # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
     monkeypatch.setattr(inbox, "_delete", delete)
+    monkeypatch.setattr(inbox, "_dead_letter", dead_letter)
+    monkeypatch.setattr(inbox, "_retry", retry)
 
     counts = await inbox.drain()
-    assert counts == {"recorded": 1, "retried": 1, "dropped": 1, "coalesced": 0, "deferred": 0}
-    assert deleted == [ok.id, last.id]  # the retried one stays for the next tick
+    assert counts == {
+        "recorded": 1,
+        "recorded_noop": 0,
+        "retried": 1,
+        "dead_lettered": 1,
+        "coalesced": 0,
+        "deferred": 0,
+    }
+    # #4280: only the recorded row is deleted; the failing one stays for a retry, the last is dead-lettered.
+    assert deleted == [ok.id]
+    assert retried == [failing.id] and dead == [last.id]
 
 
 @pytest.mark.asyncio

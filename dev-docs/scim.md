@@ -5,7 +5,21 @@ creates, updates, deactivates and deprovisions XTM One accounts and groups on
 `/api/v1/scim/v2`. Code: `backend/app/api/v1/scim.py` (routes, auth, writes),
 `backend/app/services/scim.py` (resource shapes, filters, PATCH parsing; pure),
 `backend/app/models/scim_token.py`. Tests: `tests/test_scim_service.py`,
-`tests/test_scim_postgres.py`.
+`tests/test_scim_postgres.py`, `tests/test_sso_edition.py` (the licence).
+
+Enterprise Edition (`dev-docs/reference/editions.md`, Exceptions), on the one
+gate `is_agentic_ai_licensed()`: `require_scim_token` answers a valid token with
+a SCIM `403` when the platform is unlicensed (an unknown token still gets the
+`401`, before the licence is read), and `POST /tokens` takes
+`require_agentic_ai_licensed`. Listing, activity and revoking stay open.
+Deprovisioning never stops on a lapsed licence: `GET /Users`, `GET /Users/{id}`,
+`PUT` and `PATCH /Users/{id}` and `DELETE /Users/{id}` take
+`require_scim_deprovisioning_token` (a valid token, licensed or not), and
+unlicensed, a `PUT` or `PATCH` is applied only when it sets `active` false, and
+then whole (Entra sends every pending change in one PATCH: refusing them would
+refuse the deactivation); any other write is a `403`. The licence is read after
+the rate limit and the token's `last_used_at`, so a refused call still counts
+(`tests/test_sso_edition.py` pins the routes).
 
 ## Tokens
 

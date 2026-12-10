@@ -49,6 +49,8 @@ _NOT_TOOLS = {
     "update_json",
     # A ``manage_openaev_scenario`` action (the CTEM orchestrators set the repeat with it).
     "schedule_recurrence",
+    # A CTEM background decide pass (``ctem_background_passes``), named by the ``ctem_pass_stalled`` finding.
+    "lookup_retry",
 }
 
 

@@ -33,11 +33,13 @@ A card whose item still waits on the same blocker is left alone.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -65,6 +67,85 @@ def is_past_due_card_key(key: object, item_id: object) -> bool:
         and key.startswith(FLEET_HEALTH_PREFIX)
         and key.endswith(f"{PAST_DUE_CARD_SEGMENT}{item_id}")
     )
+
+
+def is_past_due_card(key: object) -> bool:
+    """Whether *key* is a fleet health ``past_due`` card about any item."""
+    return isinstance(key, str) and key.startswith(FLEET_HEALTH_PREFIX) and PAST_DUE_CARD_SEGMENT in key
+
+
+#: Days an answer may push a due date ahead by, at most.
+MAX_DUE_DAYS = 365
+#: ``+7 days`` / ``7 days`` in an option label or an answer text.
+_DAYS = re.compile(r"\+?\s*(\d{1,3})\s*days?\b", re.IGNORECASE)
+#: An ISO date, with an optional time, written in an answer text.
+_ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?")
+
+
+def _date_in(text: str) -> datetime | None:
+    match = _ISO_DATE.search(text)
+    if match is None:
+        return None
+    try:
+        day = datetime.fromisoformat(match.group(1))
+        clock = time.fromisoformat(match.group(2)) if match.group(2) else time(23, 59, 59)
+    except ValueError:
+        return None
+    return datetime.combine(day.date(), clock, tzinfo=UTC)
+
+
+def past_due_answer_due_at(label: str | None, text: str | None, *, answered_at: datetime) -> datetime | None:
+    """The due date a ``past_due`` card's answer sets, or ``None`` when it names none (#4304).
+
+    The option carries its value: ``New due date: +7 days`` is seven days after
+    *answered_at*. A free text is read too: a number of days, or an ISO date
+    (``2026-12-20``, the end of that day UTC, or ``2026-12-20 09:00``). A date
+    that is not after *answered_at*, or more than :data:`MAX_DUE_DAYS` ahead,
+    is no answer: the card goes back to its owner.
+    """
+    answered = _aware(answered_at) or datetime.now(UTC)
+    for source in (label, text):
+        if not source:
+            continue
+        due = _date_in(source)
+        if due is None:
+            days = _DAYS.search(source)
+            due = answered + timedelta(days=int(days.group(1))) if days else None
+        if due is not None:
+            if answered < due <= answered + timedelta(days=MAX_DUE_DAYS):
+                return due
+            return None
+    return None
+
+
+#: Words of an option or a text that ask for a new due date.
+_NEW_DUE = re.compile(r"\b(due date|days?|deadline)\b", re.IGNORECASE)
+
+
+def past_due_answer_fields(
+    key: object, label: str | None, text: str | None, *, answered_at: datetime
+) -> dict[str, Any]:
+    """The resolved value an answer to the ``past_due`` card *key* carries, stored on ``payload.answer`` (#4304).
+
+    ``due_at`` (ISO) when the option or the text names a new due date;
+    ``missing`` (``"due date"``) when the answer asks for one but names none,
+    so "Fleet health answered" puts the card back to its owner instead of
+    completing it done. Empty for any other card or answer.
+
+    The text is read for a date only when the chosen option is the new due
+    date one, or when no option label is given: a new owner or a cancellation
+    whose text mentions days or a deadline carries nothing.
+    """
+    if not is_past_due_card(key):
+        return {}
+    if label and not _NEW_DUE.search(label):
+        return {}
+    due = past_due_answer_due_at(label, text, answered_at=answered_at)
+    if due is not None:
+        return {"due_at": due.isoformat()}
+    if any(_NEW_DUE.search(source) for source in (label, text) if source):
+        return {"missing": "due date"}
+    return {}
 
 
 def _ids(values: Iterable[object] | None) -> list[str]:
@@ -217,14 +298,155 @@ async def supersede_past_due_cards(item_id: object, result: str) -> list[uuid.UU
     return list(previous)
 
 
+#: Most item ids one ``LIKE`` read of :func:`cancel_past_due_cards_about` names (#4383).
+PAST_DUE_READ_BATCH = 100
+
+
+def _cancel_card(card: Any, result: str, now: datetime) -> None:
+    card.status = "cancelled"
+    card.needs_human = False
+    card.ask = None
+    card.result = result
+    card.completed_at = now
+    card.claimed_by_agent_id = None
+    card.claimed_by_run_id = None
+    card.claimed_at = None
+    card.last_activity_at = now
+
+
+async def cancel_past_due_cards_about(
+    db: Any, item_ids: Iterable[object], result: str, *, now: datetime, skip: Iterable[object] = ()
+) -> dict[uuid.UUID, str]:
+    """Cancel, on the caller's session, the open ``past_due`` cards about *item_ids*; ``{card id: previous status}`` (#4383).
+
+    The bulk writer of an item (a CTEM case close cancelling its work) never goes
+    through the work item service, so :func:`supersede_past_due_cards` never runs for
+    it. This is its twin in the caller's transaction: each card is cancelled with
+    *result*, ``needs_human`` and its ask cleared. A card in hand (answered, or claimed
+    by a run) is left to its run; a card another write holds locked is left for it;
+    the ids in *skip* (cards the caller already cancelled) are not read again. The
+    caller commits, then raises the status events (:func:`publish_after_commit`).
+    """
+    from sqlalchemy import or_
+
+    from app.models.work_item import WorkItem
+
+    ids = sorted({str(wid) for wid in (safe_uuid(str(i)) for i in item_ids if i) if wid})
+    skipped = {str(s) for s in skip if s}
+    previous: dict[uuid.UUID, str] = {}
+    for start in range(0, len(ids), PAST_DUE_READ_BATCH):
+        chunk = ids[start : start + PAST_DUE_READ_BATCH]
+        rows = await db.execute(
+            select(WorkItem)
+            .where(
+                or_(*(WorkItem.correlation_key.like(past_due_card_key_pattern(i)) for i in chunk)),
+                WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+            )
+            .with_for_update(skip_locked=True)
+        )
+        for card in rows.scalars():
+            key = getattr(card, "correlation_key", None)
+            if not any(is_past_due_card_key(key, i) for i in chunk) or card_in_hand(card):
+                continue
+            if str(card.id) in skipped or card.id in previous:
+                continue
+            if getattr(card, "status", None) not in WORK_ITEM_OPEN_STATUSES:
+                continue
+            previous[card.id] = card.status
+            _cancel_card(card, result, now)
+    return previous
+
+
+def publish_after_commit(db: Any, previous: Mapping[uuid.UUID, str]) -> None:
+    """Raise the status events of the cards in *previous* once the caller's commit lands (#4383)."""
+    if not previous:
+        return
+    session = getattr(db, "sync_session", None)
+    if session is None:
+        return
+    from sqlalchemy import event
+
+    pending = dict(previous)
+
+    async def _publish() -> None:
+        from app.services.work_item import publish_transition
+
+        for card_id, status in pending.items():
+            await publish_transition(card_id, previous_status=status)
+
+    def _after_commit(_session: Any) -> None:
+        try:
+            asyncio.get_running_loop().create_task(_publish())
+        except RuntimeError:  # no loop: the cards are cancelled, only their events are lost
+            logger.debug("Fleet health card events not raised: no running loop")
+
+    event.listen(session, "after_commit", _after_commit, once=True)
+
+
+#: The result of a card the upgrade repair cancelled (#4383).
+ORPHAN_CARD_RESULT = "Superseded at upgrade (#4383): the item this card is about is {status}."
+
+
+async def cancel_orphaned_past_due_cards(db: Any, *, now: datetime | None = None) -> dict[uuid.UUID, str]:
+    """Cancel the open ``past_due`` cards whose item is done or cancelled (#4383); ``{card id: previous status}``.
+
+    The one-off repair of the cards a bulk cancellation left open before #4383. A card
+    about an open item, a card about an item that no longer exists and a card in hand
+    stay. Idempotent: a second call finds nothing. The caller commits.
+    """
+    from app.models.work_item import WorkItem
+
+    now = now or datetime.now(UTC)
+    cards = list(
+        (
+            await db.execute(
+                select(WorkItem)
+                .where(
+                    WorkItem.correlation_key.like(f"{FLEET_HEALTH_PREFIX}%{PAST_DUE_CARD_SEGMENT}%"),
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                )
+                .with_for_update(skip_locked=True)
+            )
+        ).scalars()
+    )
+    about: dict[uuid.UUID, uuid.UUID] = {}
+    for card in cards:
+        key = getattr(card, "correlation_key", None)
+        if not isinstance(key, str) or not is_past_due_card(key) or card_in_hand(card):
+            continue
+        item_id = safe_uuid(key.rsplit(PAST_DUE_CARD_SEGMENT, 1)[-1])
+        if item_id is not None:
+            about[card.id] = item_id
+    if not about:
+        return {}
+    statuses = dict(
+        (await db.execute(select(WorkItem.id, WorkItem.status).where(WorkItem.id.in_(set(about.values()))))).all()
+    )
+    previous: dict[uuid.UUID, str] = {}
+    for card in cards:
+        target = about.get(card.id)
+        status = statuses.get(target) if target is not None else None
+        if status in WORK_ITEM_TERMINAL_STATUSES:
+            previous[card.id] = card.status
+            _cancel_card(card, ORPHAN_CARD_RESULT.format(status=status), now)
+    return previous
+
+
 __all__ = [
     "FLEET_HEALTH_PREFIX",
+    "ORPHAN_CARD_RESULT",
     "PAST_DUE_CARD_SEGMENT",
     "blockers_changed",
+    "cancel_orphaned_past_due_cards",
+    "cancel_past_due_cards_about",
     "card_in_hand",
+    "is_past_due_card",
     "is_past_due_card_key",
     "lost_blockers_result",
+    "past_due_answer_due_at",
+    "past_due_answer_fields",
     "past_due_card_key_pattern",
+    "publish_after_commit",
     "supersede_past_due_cards",
     "supersession_result",
 ]

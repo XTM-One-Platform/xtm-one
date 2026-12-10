@@ -132,6 +132,10 @@ def build_tools(
     # The knowledge draft gate uses this to auto-provision a draft on the first
     # mutation instead of instructing the agent to ask the user.
     autonomous: bool = bool(_kwargs.get("autonomous"))
+    # The credential is the acting person's own OpenCTI account (a per-user
+    # binding, or a platform-minted JWT for that person), never a service
+    # account shared by everyone: its role is readable and authoritative.
+    user_credentials: bool = bool(_kwargs.get("user_credentials"))
 
     # Direct mutations = bypass the draft gate entirely: knowledge mutations
     # write straight to the live graph (no draft staging, no gate messaging).
@@ -197,8 +201,11 @@ def build_tools(
     tools += register_health_reads(base_url, headers, executor)
     # Unattended runs act for a user who did not ask for anything (a per-user
     # fan-out runs as every user in turn): never send a query the user's role
-    # cannot pass, or OpenCTI records it as their unauthorized access.
-    if autonomous:
+    # cannot pass, or OpenCTI records it as their unauthorized access. A chat
+    # on the person's own account is gated too: they ask for a goal, the model
+    # picks the calls, and an admin call their role never passes is noise in
+    # their audit log, not a record of something they asked for (#4464).
+    if autonomous or user_credentials:
         install_capability_gate(executor, base_url, headers)
     # An 8-hex id prefix is answered by OpenCTI as a missing object: refuse it by
     # name before any request, the capability gate's probe included

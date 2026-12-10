@@ -61,10 +61,23 @@ FLEET_NAME = "Detection validation desk"
 
 #: Shared state of the fleet: the open gaps, their root cause, rule and re-test.
 STATE_KEY = "openaev:detection-desk:state"
+#: Where the history list trimmed from STATE_KEY rolls (#4338).
+STATE_ARCHIVE_KEY = f"{STATE_KEY}:history-archive"
+#: The archive's own retention: max_chars under the soft limit (32,768), so fleet health never flags it
+#: and an archive write drops its oldest items instead of growing (#4338).
+STATE_ARCHIVE_RETENTION: dict[str, int] = {"max_chars": 24000}
+#: The terminal condition the desk writes on its archive.
+STATE_ARCHIVE_TERMINAL = "the desk is removed"
 #: Work-item key prefix of the re-tests the fleet schedules for itself.
 RETEST_PREFIX = "openaev:detection-desk:retest:"
 #: Work-item key prefix of the remediation items (one per gap).
 REMEDIATION_PREFIX = "openaev:detection-desk:gap:"
+#: The key of one gap (#4380): what a person fixes, one detection on one host for one technique and
+#: root cause; the inject and the simulation are evidence, so a new simulation never files a new card.
+GAP_KEY_SHAPE = (
+    f"{REMEDIATION_PREFIX} followed by the asset id, the ATT&CK technique id (T1059.001, upper case) "
+    "and the root cause, colon-separated"
+)
 #: The work-item functions the Coverage Reporter holds (#3764): reads only, so the weekly report
 #: checks each open gap against its live remediation and re-test items and never writes one.
 REPORTER_WORK_ITEM_READS: tuple[str, ...] = ("list_work_items", "get_work_item")
@@ -117,6 +130,14 @@ EXECUTION_FAILURE_STATUSES: tuple[str, ...] = ("ERROR", "TIMEOUT")
 #: Work-item key prefix of the one execution-failure item per injector (#3987), followed by the
 #: injector id: a failure that recurs in a later simulation adds to the same item.
 EXECUTION_FAILURE_PREFIX = "openaev:detection-desk:execution-failure:"
+#: The option keys of an execution-failure card (#4334): the platform releases the CTEM re-run gate
+#: parked behind the item on either (``services/ctem_execution_failure_link.py``); accept narrows it.
+EXECUTION_FAILURE_FIXED = "fixed"
+EXECUTION_FAILURE_ACCEPT = "accept"
+#: The third option (#4591): the repair goes to the owner of the implant or EDR integration and the
+#: card keeps waiting (``keeps_waiting``), the re-run gate parked, until the answer is fixed. It is the
+#: recommendation at filing: the fault was just seen, so it is never fixed yet.
+EXECUTION_FAILURE_ROUTE = "route"
 
 _TARGETS = ["xtm_one", "dev"]
 
@@ -435,11 +456,18 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Run one analysis of the detection desk loop: delegate the sorting of its results to the "
             "Coverage Gap Analyst, draft a detection rule for each gap whose root cause is a missing "
             "rule, and propose each gap on the CTEM case the simulation validates with "
-            "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, decision_key "
-            f"{REMEDIATION_PREFIX} followed by the inject and asset ids): it lists the gap on the case and "
-            "files its decision with payload.ctem_case_id. A simulation with no case: raise one "
-            f"remediation work item per gap (keyed {REMEDIATION_PREFIX}, owned by you, "
-            "needs_human with an ask card: a person makes the fix), except a no_platform gap. A "
+            "record_ctem_case_detection_gap (validation_provider openaev, the simulation id, the inject, "
+            f"asset and technique, the gap's missing controls as missing, decision_key {GAP_KEY_SHAPE}): "
+            "it lists the gap on the case and files its decision with payload.ctem_case_id; a gap already "
+            "open (the answer says deduplicated) gets this simulation as evidence on its one item, never a "
+            "second one; an answer recorded accepted_residual (a person accepted every missing control as "
+            "unmet) files nothing for that gap. A copy of a case's validation scenario counts as that "
+            "case: the answer names it; an answer saying the case is closed files no item. A simulation "
+            "with no case: propose it the same way first (it answers accepted_residual or No case), then "
+            f"on No case raise one remediation work item per gap, keyed {GAP_KEY_SHAPE} (create_work_item "
+            "dedupe true, dedupe_by key; a deduplicated answer gets a note naming this simulation, the "
+            "inject and the evidence, never a second item), owned by you, needs_human with an ask card: a "
+            "person makes the fix, except a no_platform gap. A "
             "no_platform gap is a configuration gap, never a per-host remediation: group them into at "
             "most one configuration item per expected platform type, keyed "
             f"{CONFIGURATION_PREFIX} followed by the platform type (dedupe on that key, so a later "
@@ -450,11 +478,22 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
             f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
-            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card (fix the injector, or "
-            "accept the failure), carrying each inject name, its status and the execution trace message. "
+            "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
+            f"{EXECUTION_FAILURE_ROUTE} (keeps_waiting true: the repair goes to the owner of the implant "
+            "or EDR integration; this card stays open and the case's re-run stays parked until the answer "
+            f"is {EXECUTION_FAILURE_FIXED}), {EXECUTION_FAILURE_FIXED} (answer only once the repair is "
+            "done: the case re-runs as planned) and "
+            f"{EXECUTION_FAILURE_ACCEPT} (the re-run excludes this injector's injects, and the controls "
+            "they measure stay unmeasured for this case's validation), carrying each inject name, its "
+            "status and the execution trace message. The fault was just seen, so it is not repaired: "
+            f"recommend {EXECUTION_FAILURE_ROUTE}, never {EXECUTION_FAILURE_FIXED} (the platform rewrites "
+            f"a {EXECUTION_FAILURE_FIXED} recommendation at filing). "
             "A failure already filed (the answer says deduplicated) gets a note naming this simulation, "
             "the inject, its status and its trace, never a second item. When the simulation validates a "
-            "CTEM case, the item's payload also names it as case_id, so its card opens the case. No "
+            "CTEM case, the item's payload also names it as case_id, so its card opens the case, and "
+            "the platform links it to the case's re-run gate: the gate waits on this item, and the item's "
+            "payload names the gate id as ctem_validation_gate_id; say in its context that the case's "
+            "re-run waits on this answer. No "
             f"inject failed: no execution-failure item. {CASE_LINK_RULE} Answer with the run JSON."
         ),
     },
@@ -499,7 +538,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "prompt": (
             "A re-test is due for the gap in the work item below. Propose the re-run of the "
             "simulation (or the atomic test) that found it as an approval keyed "
-            f"{LAUNCH_PREFIX} followed by the scenario id: a launch waits for a person. Record the "
+            f"{LAUNCH_PREFIX} followed by the scenario id, a colon and the asset id, with "
+            "dedupe_by key and the re-test item id and gap key in its payload as retest_ids and "
+            "gap_keys: a launch waits for a person, and one approval covers every gap of that "
+            "scenario and asset (a re-test filed while it waits joins it; the answer says so). Record the "
             f"re-test in shared state {STATE_KEY}; the gap closes only when the "
             "re-run result shows the control. Answer with the run JSON."
         ),
@@ -513,8 +555,10 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation or schedule the re-test, or record the decision."
         ),
         apply=(
-            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, and "
-            f"record it in shared state {STATE_KEY}; its results come back through Simulation finished. "
+            f"A launch ({LAUNCH_PREFIX}) approved: launch exactly the simulation the approval named, once, and "
+            f"record it in shared state {STATE_KEY} with every re-test its payload lists (retest_ids, gap_keys); "
+            "its results come back through Simulation finished, which closes or keeps open each gap it covers. "
+            "Declined: record the decline on every re-test it lists. "
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
             "the answer on the case with record_ctem_case_detection_gap (action answer). Answered done: "
             "create the re-test work item keyed "
@@ -523,7 +567,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"A configuration item ({CONFIGURATION_PREFIX}) answered: record the decision in {STATE_KEY}; "
             "it files no re-test, the next simulation measures the control once the platform is registered. "
             f"An execution failure ({EXECUTION_FAILURE_PREFIX}) answered: record the decision in {STATE_KEY}; "
-            "it files no re-test, the next simulation shows whether the inject runs. "
+            "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
+            "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed on "
+            f"{EXECUTION_FAILURE_ACCEPT}. "
             f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}. "
             "Answer with the run JSON."
         ),

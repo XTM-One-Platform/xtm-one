@@ -149,6 +149,50 @@ async def test_one_page_of_compact_rows_with_several_values_search_and_sort() ->
     assert {r.source_provider for r in by_name} == {"tenable"}
 
 
+async def test_a_cves_world_and_inside_signals_read_as_two_rows_with_lens_and_product() -> None:
+    """#4439: the world signal reads "published", the inside one names its product family."""
+    async with _database() as sessions, sessions() as session:
+        org = Organization(id=uuid.uuid4(), name="A", role="primary", relationship=None)
+        session.add(org)
+        await session.flush()
+        for lens, evidence, key in (
+            ("world", {"cve": "CVE-2026-1"}, "new_vulnerability:opencti:v1"),
+            ("inside", {"cve": "CVE-2026-1", "software": ["dcs for windows"]}, "CVE-2026-1|dcs for windows"),
+        ):
+            await signals.record_signal(
+                session,
+                organization_id=org.id,
+                signal=signals.SignalInput(
+                    "new_vulnerability",
+                    "opencti",
+                    "vulnerability",
+                    "CVE-2026-1",
+                    lens=lens,
+                    evidence=evidence,
+                    dedupe_key=key,
+                ),
+                recorded_via="api",
+                recorded_by="u1",
+                now=T0,
+            )
+        await session.commit()
+        page, total, _ = await signals.list_signals(session, organization_id=org.id, recorded_by=None, compact=True)
+    assert total == 2
+    by_lens = {r["lens"]: r for r in page}
+    assert by_lens["world"]["trigger_path_label"] == "New vulnerability published"
+    assert by_lens["world"]["evidence"] == {}
+    # #4475: not reconciled yet, so the inside signal does not claim a running version.
+    assert by_lens["inside"]["trigger_path_label"] == signals.INSIDE_VULNERABILITY_UNRECONCILED
+    assert by_lens["inside"]["evidence"] == {"software": ["dcs for windows"]}
+
+
+def test_the_path_label_follows_the_lens_and_falls_back_to_the_catalog() -> None:
+    assert signals.signal_path_label("new_vulnerability", "world") == "New vulnerability published"
+    assert signals.signal_path_label("new_vulnerability", "inside") == "New vulnerability on a running version"
+    assert signals.signal_path_label("new_exposure", "world") == "New exposure"
+    assert signals.signal_path_label("bogus", None) == ""
+
+
 async def test_an_unknown_path_in_a_list_is_refused() -> None:
     async with _database() as sessions, sessions() as session:
         org = await _seeded(session)

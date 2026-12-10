@@ -172,7 +172,7 @@ In both modes, a run measures the model it names: every model call of the evalua
 
 ### Prediction reuse
 
-With `Prediction Reuse` on, the default, a run copies a stored answer instead of running the agent again when nothing that shapes the answer changed: the agent, model, execution mode, persona, prompt and setting versions, the entry and its files, and the knowledge bases. Only successful answers are copied, and scores are always recomputed. A copied entry is marked `Reused`: its performance metrics are its source run's.
+With `Prediction Reuse` on, the default, a run copies a stored answer instead of running the agent again when nothing that shapes the answer changed: the agent, model, execution mode, persona, prompt and setting versions, the entry and its files, and the knowledge bases. Only successful answers are copied, and scores are always recomputed. An answer produced in a degraded state is scored in its own run but never copied, so a later run asks the agent again: an MCP server could not be reached, a `Prepare tool` or `Finalize tool` failed, the run budget cut the answer short or stopped the agent's work before it answered, the model did not answer in time, or the answer ended on a tool call held for approval. A copied entry is marked `Reused`: its performance metrics are its source run's.
 
 ### Prompt guards
 
@@ -205,7 +205,7 @@ The evaluation's `Overview` ranks its agents and models on each score: the `Lead
 
 ### Activity
 
-`Activity` lists the runs in groups, newest first, with each run's scores, versions and status. Select runs to re-run, re-score, compare or delete them.
+`Activity` lists the runs grouped by the launch that started them (a click on `Run`, a schedule, a placebo comparison, a re-run, an import), newest first, with each run's scores, versions and status. Runs recorded before launches were tracked are grouped by the minute they started and their reason. Each page holds whole launches, so a launch's card shows all its runs, and its actions apply to all of them. A launch of more than 100 runs lists its 100 newest, and its card says so: its actions apply to those. Select runs to re-run, re-score, compare or delete them.
 
 `Columns` picks the columns shown: the three overall scores, `Cost` and every quality metric of the evaluation's family. A `STIX Bundle` evaluation shows `Bundle F1`, `Entity F1` and `Relationship F1` until you pick, with `Judge Quality` when its judge is on and `Overall Performance`; another family shows the three overall scores. A metric shows the run's own figure over the entries its scores count, before the consistency penalty `Overall Quality` applies. `Bundle F1` counts the objects and the relationships together, as the comparison does. The pick is kept on the evaluation, the same for everyone who opens it; only the people who can edit the evaluation change it, and changing its family brings back the family's columns.
 

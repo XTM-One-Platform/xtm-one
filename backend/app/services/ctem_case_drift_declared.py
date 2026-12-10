@@ -30,6 +30,15 @@ that guard, one of whose closed members records an exposure, is reopened once wi
 (:func:`reopen_exposed_declared_cases`). Only a drift with no recorded port, service or CVE closes
 on "host declared since", as before.
 
+Still exposed is judged on the latest observation, never on the drift's first one (#4300):
+:func:`current_exposure` reads, in order, a validation of the case newer than the drift (a
+conclusive pass: the exposure is gone; a conclusive fail: it is confirmed), then the host's
+attack-surface baseline row when it is newer than the drift (its current ports and
+``last_seen_at``), then the drift evidence. A passive sighting older than
+``attack_surface.drift_exposure_max_age_days`` (14 by default) neither keeps a declared case open
+nor reopens one; newer evidence that no longer shows the exposure resolves the case ``fixed``
+with that evidence named (the gate rule of #3802 unchanged: a held gate gets the close proposed).
+
 The caller commits and publishes the pending events.
 
 The sweep step is bounded (#4084): with a *deadline* it stops before the next inventory read
@@ -44,11 +53,12 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import String, and_, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseIssue
 from app.models.ctem_signal import CtemSignal
@@ -78,6 +88,20 @@ REOPEN_REASON = "reopened: closed as host declared since while its drift records
 HEAL_BATCH = 200
 #: The evidence keys a drift signal records an exposure under.
 _CVE_KEYS = ("cves", "cve_ids", "vulns", "vulnerabilities")
+#: Days a passive sighting keeps a declared host's exposure current (#4300), unless the profile sets
+#: ``attack_surface.drift_exposure_max_age_days``.
+DEFAULT_MAX_AGE_DAYS = 14
+#: What :func:`current_exposure` answers (#4300): still exposed, gone on newer evidence, only an old
+#: passive sighting, or nothing recorded.
+EXPOSED = "exposed"
+GONE = "gone"
+AGED = "aged"
+QUIET = "quiet"
+#: The evidence and the resolution of a case whose exposure newer evidence no longer shows (#4300).
+GONE_EVIDENCE = "exposure gone since the drift"
+FIXED = "fixed"
+#: The note written once on a declared close left resolved because its exposure is not current (#4300).
+NOT_REOPENED = "declared close kept: exposure not current"
 
 
 def is_new_host_drift(signal: Any) -> bool:
@@ -122,6 +146,196 @@ def exposure_of(evidence: Any) -> list[str]:
     return [v for v in dict.fromkeys(found) if v]
 
 
+@dataclass(frozen=True)
+class Exposure:
+    """The current exposure of a drift signal (#4300): its state, what still answers, the evidence read."""
+
+    state: str
+    exposure: tuple[str, ...] = ()
+    source: str = ""
+    at: datetime | None = None
+    line: str = ""
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _baseline_ports(row: Any) -> set[str] | None:
+    """The ``port/transport`` keys a baseline row lists, ``None`` when it carries no readable port list."""
+    ports = getattr(row, "ports", None)
+    if not isinstance(ports, list):
+        return None
+    out: set[str] = set()
+    for port in ports:
+        if isinstance(port, dict) and str(port.get("port") or "").strip():
+            out.add(f"{port.get('port')}/{port.get('transport') or 'tcp'}".lower())
+        elif isinstance(port, (str, int)) and str(port).strip():
+            out.add(str(port).strip().lower())
+    return out
+
+
+def _still_open(entry: str, ports: set[str]) -> bool:
+    """Whether a recorded exposure *entry* still answers among the baseline *ports*.
+
+    A port (``22/tcp``, ``443/tcp nginx``, ``22``) is matched on its port; a CVE holds while
+    the host still answers on any port.
+    """
+    key = entry.split(" ", 1)[0].strip().lower()
+    if "/" in key:
+        return key in ports
+    if key.isdigit():
+        return any(p.split("/", 1)[0] == key for p in ports)
+    return bool(ports)
+
+
+def _shown(values: Any) -> str:
+    values = list(values)
+    return ", ".join(values[:8]) + (f" (+{len(values) - 8})" if len(values) > 8 else "")
+
+
+def current_exposure(
+    evidence: Any,
+    *,
+    seen_at: Any,
+    now: datetime,
+    baseline: Any = None,
+    validations: Any = None,
+    max_age_days: int = DEFAULT_MAX_AGE_DAYS,
+) -> Exposure:
+    """Whether a drift's recorded exposure is current, from the latest observation (#4300); pure.
+
+    *seen_at* is the drift signal's last sighting, *baseline* the host's attack-surface row,
+    *validations* the case's validation references. Order: a validation newer than the drift (a
+    conclusive pass answers ``gone``, a conclusive fail ``exposed``), then a baseline row newer
+    than the drift (no recorded port left answers ``gone``; a row older than *max_age_days*
+    answers ``aged``), then the drift itself (older than *max_age_days*: ``aged``). An unknown
+    sighting time is never aged: doubt keeps the case.
+    """
+    from app.services import ctem_cases as rules
+
+    recorded = exposure_of(evidence)
+    if not recorded:
+        return Exposure(QUIET)
+    drift_at = _aware(seen_at)
+    newest: tuple[datetime, dict[str, Any]] | None = None
+    for item in validations or []:
+        if not isinstance(item, dict):
+            continue
+        at = _aware(item.get("at"))
+        if at is None or (drift_at is not None and at <= drift_at):
+            continue
+        if newest is None or at >= newest[0]:
+            newest = (at, item)
+    if newest is not None:
+        at, item = newest
+        ref = str(item.get("ref") or item.get("provider") or "validation")[:120]
+        if rules.passing(item):
+            return Exposure(
+                GONE, (), "validation", at, f"validation {ref} of {at.isoformat()} shows {_shown(recorded)} closed"
+            )
+        if item.get("result") == "failed" and item.get("conclusive") is not False:
+            return Exposure(
+                EXPOSED, tuple(recorded), "validation", at, f"validation {ref} of {at.isoformat()} confirms it"
+            )
+    limit = now - timedelta(days=max_age_days)
+    ports = _baseline_ports(baseline) if baseline is not None else None
+    row_at = _aware(getattr(baseline, "last_seen_at", None)) if baseline is not None else None
+    if ports is not None and row_at is not None and (drift_at is None or row_at > drift_at):
+        still = tuple(e for e in recorded if _still_open(e, ports))
+        if not still:
+            return Exposure(
+                GONE,
+                (),
+                "baseline",
+                row_at,
+                f"attack-surface pass of {row_at.isoformat()} no longer sees {_shown(recorded)}",
+            )
+        if row_at < limit:
+            return Exposure(
+                AGED,
+                still,
+                "baseline",
+                row_at,
+                f"last seen on {_shown(still)} on {row_at.isoformat()}, older than {max_age_days} days",
+            )
+        return Exposure(EXPOSED, still, "baseline", row_at, f"attack-surface pass of {row_at.isoformat()}")
+    if drift_at is not None and drift_at < limit:
+        return Exposure(
+            AGED,
+            tuple(recorded),
+            "drift",
+            drift_at,
+            f"drift sighting of {drift_at.isoformat()} older than {max_age_days} days, no newer evidence",
+        )
+    return Exposure(EXPOSED, tuple(recorded), "drift", drift_at)
+
+
+def drift_host(signal: Any) -> str:
+    """The attack-surface host a ``new_host`` drift names (its baseline row's key), ``""`` for another drift."""
+    from app.services.ctem_attack_surface import SOURCE
+
+    if not is_new_host_drift(signal):
+        return ""
+    key = str(getattr(signal, "dedupe_key", "") or "")
+    return key[len(f"{DRIFT_PATH}:{SOURCE}:") : -len(f":{NEW_HOST}")]
+
+
+def signal_exposure(
+    signal: Any, *, rows: dict[str, Any], validations: Any, now: datetime, max_age_days: int
+) -> Exposure:
+    """:func:`current_exposure` of *signal* with its baseline row among *rows* (#4300)."""
+    return current_exposure(
+        getattr(signal, "evidence", None),
+        seen_at=getattr(signal, "last_seen_at", None) or getattr(signal, "first_seen_at", None),
+        now=now,
+        baseline=rows.get(drift_host(signal)),
+        validations=validations,
+        max_age_days=max_age_days,
+    )
+
+
+async def exposure_window(db: AsyncSession, organization_id: uuid.UUID) -> int:
+    """``attack_surface.drift_exposure_max_age_days`` of *organization_id*, once per session (#4300)."""
+    from app.services import organization_context as org_context
+    from app.services.ctem_scope_gate_store import _session_cached
+
+    async def load() -> int:
+        try:
+            _row, profile = await org_context.current_profile(db, organization_id)
+        except Exception:
+            logger.warning(
+                "CTEM drift: the profile of %s is unreadable, default window", organization_id, exc_info=True
+            )
+            return DEFAULT_MAX_AGE_DAYS
+        surface = getattr(profile, "attack_surface", None)
+        return int(getattr(surface, "drift_exposure_max_age_days", None) or DEFAULT_MAX_AGE_DAYS)
+
+    return int(await _session_cached(db, ("drift-exposure-window", organization_id), load))
+
+
+async def baseline_rows(db: AsyncSession, organization_id: uuid.UUID, signals: list[Any]) -> dict[str, Any]:
+    """The attack-surface baseline rows of the hosts *signals* name, by host (#4300)."""
+    from app.models.ctem_surface_observation import CtemSurfaceObservation
+
+    hosts = sorted({h for h in (drift_host(s) for s in signals) if h})
+    if not hosts:
+        return {}
+    rows = await db.execute(
+        select(CtemSurfaceObservation).where(
+            CtemSurfaceObservation.organization_id == organization_id, CtemSurfaceObservation.host.in_(hosts)
+        )
+    )
+    return {r.host: r for r in rows.scalars()}
+
+
 def exposed_title(host: str, record: dict[str, str], exposure: list[str]) -> str:
     """The title of a drift case kept open on a declared host that still answers (#4235)."""
     shown = ", ".join(exposure[:8]) + (f" (+{len(exposure) - 8})" if len(exposure) > 8 else "")
@@ -147,7 +361,59 @@ class DeclaredIndex:
     inventory: Any = None
 
 
-def declared_asset(declared: Any, value: str, ip: str = "") -> tuple[Any, str]:
+#: What a match on an address alone is named (#4371): never proof enough to propose a close.
+IP_MATCHES = frozenset({"ip", "inventory ip"})
+#: The matches a proposed close stays recommended on (#4371): the host's own name or an asset id.
+STRONG_MATCHES = frozenset(
+    {
+        "name",
+        "external_id",
+        "fqdn",
+        "hostname",
+        "inventory name",
+        "inventory fqdn",
+        "inventory hostname",
+    }
+)
+
+
+def openaev_asset_id(signal: Any) -> str:
+    """The OpenAEV asset id an ``asset_created`` drift was raised for, ``""`` for any other signal (#4371)."""
+    if not is_openaev_drift(signal):
+        return ""
+    return str(getattr(signal, "dedupe_key", "") or "")[len(OPENAEV_DRIFT) :].split(":", 1)[0]
+
+
+def _own_record(asset: Any, own: tuple[str, str] | None) -> bool:
+    """Whether *asset* is only the source record that raised the drift (#4371): never proof it is declared.
+
+    An inventory asset is its own record when every source record it merges is *own*; a profile row
+    when it names *own* as its source and external id.
+    """
+    if not own or asset is None:
+        return False
+    refs = getattr(asset, "refs", None)
+    if refs:
+        return set(refs) <= {own}
+    source = str(getattr(asset, "source", "") or "").casefold()
+    return (source, str(getattr(asset, "external_id", "") or "")) == own
+
+
+def _ip_holders(profile: Any, value: str) -> int:
+    from app.services.ctem_attack_surface import _ip_keys
+
+    holders = getattr(profile, "ip_holders", {}) or {}
+    return max((holders.get(key, 0) for key in _ip_keys(value)), default=0)
+
+
+def declared_asset(
+    declared: Any,
+    value: str,
+    ip: str = "",
+    *,
+    unique_ip: bool = False,
+    own: tuple[str, str] | None = None,
+) -> tuple[Any, str]:
     """The declared asset an observed *value* (and its *ip*) is, with what matched; ``(None, "")`` when none (#4233).
 
     The profile index first (:func:`app.services.ctem_attack_surface.declared_match`), then the merged
@@ -155,47 +421,71 @@ def declared_asset(declared: Any, value: str, ip: str = "") -> tuple[Any, str]:
     so a host the agents and the case page call declared is declared here too. The #2840 guard holds
     on both: an address matches only the address itself or a name under an owned domain, never another
     name a provider reports on that address.
+
+    #4371: with *unique_ip* an address declares the host only when exactly one asset holds it (a
+    shared hosting address names none of its hundreds of records), and the record *own*
+    (``(source, external_id)``, the record that raised the drift) is never the declared asset.
     """
     from app.services.ctem_attack_surface import _ip_keys, _owned_domain, declared_match, host_key
 
     profile = getattr(declared, "profile", declared)
     inventory = getattr(declared, "inventory", None)
     asset, by = declared_match(profile, value, ip)
+    if asset is not None and unique_ip and by == "ip" and _ip_holders(profile, ip or value) > 1:
+        asset, by = None, ""
+    if _own_record(asset, own):
+        asset, by = None, ""
     if asset is not None or inventory is None:
         return asset, by
     key = host_key(value)
     if not key:
         return None, ""
+
+    def pick(kind: str, found: list[Any]) -> tuple[Any, str]:
+        # An address several assets hold is ambiguous, the drift's own record counted among them.
+        if unique_ip and kind == "ip" and len(found) != 1:
+            return None, ""
+        found = [a for a in found if not _own_record(a, own)]
+        return (found[0], f"inventory {kind}") if found else (None, "")
+
     kind, found = inventory.match(value)
     if kind == "ip" and key not in _ip_keys(value):
         kind, found = "", []
     if found:
-        return found[0], f"inventory {kind}"
+        return pick(kind, found)
     domains = getattr(profile, "domains", []) or []
     if ip and (key in _ip_keys(ip) or _owned_domain(key, domains)):
         kind, found = inventory.match(ip)
         if found:
-            return found[0], f"inventory {kind}"
+            return pick(kind, found)
     return None, ""
 
 
-def _observed(signal: Any) -> list[tuple[str, str]]:
-    """The ``(value, ip)`` pairs a drift signal names its host by: the host, or an OpenAEV asset's keys."""
+def _observed(signal: Any) -> list[tuple[str, str, bool]]:
+    """The ``(value, ip, unique_ip)`` a drift signal names its host by: the host, or an OpenAEV asset's keys.
+
+    #4371: an OpenAEV asset's address comes last and declares it only when one asset holds it.
+    """
     if not is_openaev_drift(signal):
-        return [(getattr(signal, "subject_ref", "") or "", _ip_of(signal))]
+        return [(getattr(signal, "subject_ref", "") or "", _ip_of(signal), False)]
     evidence = getattr(signal, "evidence", None) or {}
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, bool]] = []
     for name in ("external_references", "hostnames", "assets"):
-        out.extend((str(v), "") for v in _listed(evidence.get(name)) if str(v or "").strip())
-    out.extend((str(v), str(v)) for v in _listed(evidence.get("ips")) if str(v or "").strip())
+        out.extend((str(v), "", True) for v in _listed(evidence.get(name)) if str(v or "").strip())
+    out.extend((str(v), str(v), True) for v in _listed(evidence.get("ips")) if str(v or "").strip())
     return out
 
 
 def declared_record(declared: Any, signal: Any) -> dict[str, str] | None:
-    """The declared asset *signal*'s host is, as evidence (name, source, owner, matched on); ``None`` when none."""
+    """The declared asset *signal*'s host is, as evidence (name, source, owner, matched on); ``None`` when none.
+
+    #4371: an OpenAEV drift is never declared by its own record, nor by an address several assets share.
+    """
+    asset_id = openaev_asset_id(signal)
+    own = ("openaev", asset_id) if asset_id else None
     asset, by = None, ""
-    for value, ip in _observed(signal):
-        asset, by = declared_asset(declared, value, ip)
+    for value, ip, unique_ip in _observed(signal):
+        asset, by = declared_asset(declared, value, ip, unique_ip=unique_ip, own=own)
         if asset is not None:
             break
     if asset is None:
@@ -357,6 +647,7 @@ async def close_declared_drift_cases(
         if record is not None:
             declared_signal[str(signal.id)] = (record, signal.subject_ref)
     case_ids = list(dict.fromkeys(s.case_id for s in signals if str(s.id) in declared_signal and s.case_id))
+    rows, windows = await _observations(db, [s for s in signals if str(s.id) in declared_signal])
     resolved = 0
     skipped_locked = 0
     for case_id in case_ids:
@@ -381,28 +672,52 @@ async def close_declared_drift_cases(
         if case.state not in OPEN_STATES:
             continue
         found = [declared_signal[m.external_id] for m in members]
+        # #4300: the exposure is judged on the latest observation, never on the drift's first one.
+        current = [
+            signal_exposure(
+                by_id[m.external_id],
+                rows=rows.get(case.organization_id, {}),
+                validations=case.validations,
+                now=now,
+                max_age_days=windows.get(case.organization_id, DEFAULT_MAX_AGE_DAYS),
+            )
+            for m in members
+        ]
         exposed = [
-            (by_id[m.external_id], record, host, exposure)
-            for m, (record, host) in zip(members, found, strict=True)
-            if (exposure := exposure_of(by_id[m.external_id].evidence))
+            (by_id[m.external_id], record, host, list(seen.exposure))
+            for m, (record, host), seen in zip(members, found, current, strict=True)
+            if seen.state == EXPOSED
         ]
         if exposed:
             # #4235: declared is not safe: the case keeps its exposure, retitled, never closed nor proposed.
             await keep_exposed_case(db, case, exposed, now=now)
             continue
-        reason = "; ".join(dict.fromkeys(f"{host} is {describe(record)}" for record, host in found))
-        reason = f"{DECLARED_SINCE}: {reason}"[:300]
+        gone = any(seen.state == GONE for seen in current)
+        evidence = GONE_EVIDENCE if gone else DECLARED_SINCE
+        resolution = FIXED if gone else RESOLUTION
+        lines = [
+            f"{host} is {describe(record)}" + (f", {seen.line}" if seen.line else "")
+            for (record, host), seen in zip(found, current, strict=True)
+        ]
+        reason = f"{evidence}: {'; '.join(dict.fromkeys(lines))}"[:300]
         # #4233: the title names the declared record, never "a host neither declared nor seen" any more.
         record0, host0 = found[0]
         case.title = declared_title(host0, record0)
         if await retire._gate_holds(db, case):
             # A gate that waits for a person is never bypassed: the close is proposed, the person decides.
+            matches = {str(record.get("matched_on") or "") for record, _ in found}
+            if matches & IP_MATCHES:
+                # #4371: an address alone is never proof enough to put a close before a person.
+                logger.info("CTEM case %s: no close proposed, matched on an address only (%s)", case.id, reason)
+                continue
+            # #4371: the gate owner's recommendation stays unless the host's own name or id matched.
+            recommend = matches <= STRONG_MATCHES
             if await retire.propose_close(
-                db, case, reason=reason, evidence=DECLARED_SINCE, resolution=RESOLUTION, now=now
+                db, case, reason=reason, evidence=evidence, resolution=resolution, now=now, recommend=recommend
             ):
                 logger.info("CTEM case %s: close proposed to its gate (%s)", case.id, reason)
             continue
-        for member, (record, host) in zip(members, found, strict=True):
+        for member, line in zip(members, lines, strict=True):
             member.open = False
             db.add(
                 loop._event(
@@ -411,14 +726,14 @@ async def close_declared_drift_cases(
                     "issue_closed",
                     now,
                     issue=f"{loop.SIGNAL_SOURCE}:{member.external_id}",
-                    evidence=DECLARED_SINCE,
-                    reason=f"{DECLARED_SINCE}: {host} is {describe(record)}"[:300],
+                    evidence=evidence,
+                    reason=f"{evidence}: {line}"[:300],
                 )
             )
-        db.add(loop._transition(case, "resolved", now, reason=reason, evidence=DECLARED_SINCE))
-        case.resolution_kind = RESOLUTION
+        db.add(loop._transition(case, "resolved", now, reason=reason, evidence=evidence))
+        case.resolution_kind = resolution
         cancelled = await retire._cancel_decisions(
-            db, case, evidence=DECLARED_SINCE, subject=", ".join(h for _, h in found), now=now
+            db, case, evidence=evidence, subject=", ".join(h for _, h in found), now=now
         )
         resolved += 1
         logger.info("CTEM case %s resolved: %s, %d decision(s) cancelled", case.id, reason, cancelled)
@@ -534,6 +849,26 @@ def _signal_id(issue: str | None) -> uuid.UUID | None:
         return None
 
 
+async def _observations(db: AsyncSession, signals: list[Any]) -> tuple[dict[Any, dict[str, Any]], dict[Any, int]]:
+    """The baseline rows and the exposure window of each organization *signals* belong to (#4300).
+
+    An unreadable baseline leaves that organization without rows: the drift evidence decides.
+    """
+    by_org: dict[Any, list[Any]] = {}
+    for signal in signals:
+        by_org.setdefault(signal.organization_id, []).append(signal)
+    rows: dict[Any, dict[str, Any]] = {}
+    windows: dict[Any, int] = {}
+    for org, mine in by_org.items():
+        try:
+            rows[org] = await baseline_rows(db, org, mine)
+        except Exception:
+            logger.warning("CTEM drift: the attack-surface baseline of %s is unreadable", org, exc_info=True)
+            rows[org] = {}
+        windows[org] = await exposure_window(db, org)
+    return rows, windows
+
+
 async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None, now: datetime | None = None) -> int:
     """Reopen, once, the cases closed "host declared since" over a recorded exposure (#4235); how many.
 
@@ -560,6 +895,9 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
             _records_exposure(),
         )
     )
+    # #4300: a case whose declared close was kept on current evidence is never read again.
+    noted = aliased(CtemCaseEvent)
+    kept = select(noted.id).where(noted.case_id == CtemCase.id, noted.evidence == NOT_REOPENED)
     ids = [
         row[0]
         for row in (
@@ -575,6 +913,7 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
                     CtemCase.resolution_kind == RESOLUTION,
                     CtemCase.demo.is_(False),
                     member.exists(),
+                    ~kept.exists(),
                 )
                 .distinct()
                 .order_by(CtemCaseEvent.case_id)
@@ -610,11 +949,34 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
         if not closed:
             continue
         signals = list((await db.execute(select(CtemSignal).where(CtemSignal.id.in_(closed)))).scalars().all())
-        wanted = {str(s.id) for s in signals if exposure_of(s.evidence)}
-        if not wanted:
+        if not any(exposure_of(s.evidence) for s in signals):
             continue
         case = await _skip_locked_case(db, case_id)
         if case is None or case.state != "resolved":
+            continue
+        # #4300: only an exposure still current reopens; an old passive sighting or newer evidence
+        # that no longer shows it leaves the declared close standing.
+        rows, windows = await _observations(db, signals)
+        wanted = {
+            str(s.id)
+            for s in signals
+            if signal_exposure(
+                s,
+                rows=rows.get(s.organization_id, {}),
+                validations=case.validations,
+                now=now,
+                max_age_days=windows.get(s.organization_id, DEFAULT_MAX_AGE_DAYS),
+            ).state
+            == EXPOSED
+        }
+        if not wanted:
+            # Once, so the case leaves the heal batch: the declared close stands on current evidence.
+            db.add(
+                loop._event(
+                    case.id, rules.SYSTEM_ACTOR, "note", now, reason=f"{NOT_REOPENED} (#4300)", evidence=NOT_REOPENED
+                )
+            )
+            await db.flush()
             continue
         db.add(loop._transition(case, case_status.reopen_target(case), now, reason=REOPEN_REASON))
         case.resolution_kind = None
@@ -660,10 +1022,15 @@ async def reopen_exposed_declared_cases(db: AsyncSession, *, events: Any = None,
 __all__ = [
     "DECLARED_BUT_EXPOSED",
     "DECLARED_SINCE",
+    "DEFAULT_MAX_AGE_DAYS",
+    "FIXED",
+    "GONE_EVIDENCE",
     "REASON_CODE",
     "RESOLUTION",
     "DeclaredIndex",
+    "Exposure",
     "close_declared_drift_cases",
+    "current_exposure",
     "declared_asset",
     "declared_record",
     "declared_title",
@@ -672,5 +1039,7 @@ __all__ = [
     "is_new_host_drift",
     "is_openaev_drift",
     "keep_exposed_case",
+    "openaev_asset_id",
     "reopen_exposed_declared_cases",
+    "signal_exposure",
 ]

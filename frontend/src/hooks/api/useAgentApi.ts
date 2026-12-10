@@ -24,6 +24,8 @@ import { dropFromFlowNodeCatalog, syncFlowNodeCatalog } from "@/lib/flow-node-ca
 import { saveBlobAs } from "@/lib/utils";
 import { invalidateApprovalUsage } from "@/hooks/api/useToolApprovals";
 import type {
+  AgentAdoption,
+  AgentAdoptionPeriod,
   Agent,
   VariableNeedingValue,
   AgentTemplate,
@@ -882,5 +884,21 @@ export function useAgentFeedbackComments(
     refetchInterval: options.refetchInterval,
     // Spread so an absent option keeps the app's default `throwOnError: true`.
     ...(options.throwOnError === false ? { throwOnError: false as const } : {}),
+  });
+}
+
+/** Who uses the agent over `period` (the Adoption view of its Observability tab). */
+export function useAgentAdoption(
+  agentId: string | undefined,
+  period: AgentAdoptionPeriod,
+  options: { enabled?: boolean; refetchInterval?: number } = {},
+) {
+  return useQuery<AgentAdoption>({
+    queryKey: ["agent-adoption", agentId, period],
+    queryFn: () => api.get(`/agents/${agentId}/adoption?period=${period}`),
+    enabled: (options.enabled ?? true) && !!agentId,
+    refetchInterval: options.refetchInterval,
+    // A new window keeps the figures on screen while it loads.
+    placeholderData: keepPreviousData,
   });
 }

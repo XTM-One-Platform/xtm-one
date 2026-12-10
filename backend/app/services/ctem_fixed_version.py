@@ -129,6 +129,53 @@ def smallest_fix_above(versions: Iterable[str | None], installed: str | None) ->
     return min(known, key=lambda v: parse_version(v) or ())
 
 
+_RANGE_TERM = re.compile(r"(>=|<=|==|!=|>|<|=)?\s*(v?\d[^\s,|]*)")
+_RANGE_OPS = {
+    ">=": lambda c: c >= 0,
+    "<=": lambda c: c <= 0,
+    ">": lambda c: c > 0,
+    "<": lambda c: c < 0,
+    "=": lambda c: c == 0,
+    "==": lambda c: c == 0,
+    "!=": lambda c: c != 0,
+}
+
+
+def parse_range(text: str | None) -> list[list[tuple[str, str]]] | None:
+    """An advisory's vulnerable range as alternatives of ``(operator, version)`` terms, ``None`` when unreadable (#4360).
+
+    Reads the forms Dependabot, the GitHub advisory database and GitLab write: terms joined by a
+    comma or a space (``>= 10.0.0, < 10.2.7``, ``>=1.0 <1.2``), alternatives joined by ``||``. A
+    bare version is an exact match. Any other form (a Maven ``[1.0,1.2)`` interval) is ``None``,
+    so the caller keeps its comparison with the fixed version instead of guessing.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    out: list[list[tuple[str, str]]] = []
+    for part in raw.split("||"):
+        terms: list[tuple[str, str]] = []
+        for op, version in _RANGE_TERM.findall(part):
+            if parse_version(version) is None:
+                return None
+            terms.append((op or "=", version))
+        if not terms or _RANGE_TERM.sub("", part).replace(",", "").strip():
+            return None
+        out.append(terms)
+    return out
+
+
+def in_range(version: str | None, text: str | None) -> bool | None:
+    """Whether *version* falls in the vulnerable range *text*; ``None`` when either cannot be read (pure, #4360)."""
+    alternatives = parse_range(text)
+    if alternatives is None or parse_version(version) is None:
+        return None
+    for terms in alternatives:
+        if all(_RANGE_OPS[op](compare_versions(version or "", bound) or 0) for op, bound in terms):
+            return True
+    return False
+
+
 def version_from_course_of_action(name: str | None) -> str | None:
     """The version a course of action names when it is a plain upgrade, else ``None``."""
     match = _UPGRADE_COA.match(name or "")

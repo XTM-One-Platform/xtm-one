@@ -390,6 +390,34 @@ async def test_counts_by_reason_code(world: SimpleNamespace, monkeypatch: pytest
     assert (await _handler(admin, COUNT_TOOL)(since="yesterday")).startswith("since must be an ISO-8601")
 
 
+async def test_counts_take_a_recorded_window_and_name_each_time_basis(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4500: recorded_since reads created_at, the time recorded_hour buckets on."""
+    from datetime import UTC, datetime
+
+    admin = _admin()
+    world.db = _Db(admin)
+    asked: list[dict[str, Any]] = []
+
+    async def _count(_db: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs)
+        return 1, [{"recorded_hour": "2026-12-08T09:00:00+00:00", "count": 1}]
+
+    monkeypatch.setattr(signals, "count_signals", _count)
+    handler = _handler(admin, COUNT_TOOL)
+    answer = json.loads(await handler(group_by=["recorded_hour"], recorded_since="2026-12-08T08:00:00Z"))
+    assert asked[0]["recorded_since"] == datetime(2026, 12, 8, 8, tzinfo=UTC)
+    assert asked[0]["since"] is None
+    basis = answer["time_basis"]
+    assert basis["since"].startswith("last_seen_at")
+    assert basis["recorded_since, recorded_hour, recorded_day"].startswith("created_at")
+    assert (await handler(recorded_since="today")).startswith("recorded_since must be an ISO-8601")
+    defs, _executor = build_ctem_admin_tools(user_id="")
+    properties = next(d for d in defs if d.name == COUNT_TOOL).input_schema["properties"]
+    assert "recorded_since" in properties
+
+
 def test_the_reason_code_is_read_as_text_from_the_decision() -> None:
     from sqlalchemy.dialects import postgresql
 

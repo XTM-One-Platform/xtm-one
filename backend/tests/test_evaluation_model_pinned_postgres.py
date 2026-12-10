@@ -59,6 +59,17 @@ class _OutOfCreditsError(Exception):
         super().__init__("Error code: 402 - Retry after in-flight requests settle, or add credits")
 
 
+class _CreditBalanceError(Exception):
+    """An account out of credit reported as a 400 ``invalid_request_error``."""
+
+    status_code = 400
+
+    def __init__(self, model: str | None) -> None:
+        super().__init__(
+            "Error code: 400 - invalid_request_error: Your credit balance is too low to access the API."
+        )
+
+
 class _SpyProvider(BaseLLMProvider):
     """One provider config's instance: records the model each call runs on, denies or answers.
 
@@ -228,10 +239,12 @@ async def test_a_denied_model_is_never_answered_by_another_model(monkeypatch):
     assert [r.agent_output.startswith("Error: Error code: 403") for r in results] == [True] * _ENTRIES
 
 
-async def test_a_model_whose_provider_account_is_out_of_credits_scores_no_zero(monkeypatch):
-    """A 402 is the provider account's, not the model's: every entry is left out
-    as a platform error, never judged 0, so the model is not ranked at 0."""
-    run, results, _spies = await _run_on_a_denied_model(monkeypatch, error=_OutOfCreditsError)
+@pytest.mark.parametrize("error", [_OutOfCreditsError, _CreditBalanceError], ids=["402", "400_credit_balance"])
+async def test_a_model_whose_provider_account_is_out_of_credits_scores_no_zero(monkeypatch, error):
+    """An account out of credit (a 402, or a 400 naming the balance) is the provider
+    account's, not the model's: every entry is left out as a platform error, never
+    judged 0, so the model is not ranked at 0."""
+    run, results, _spies = await _run_on_a_denied_model(monkeypatch, error=error)
 
     assert run.status == "failed"
     assert run.error == ee.NOTHING_COUNTED_ERROR

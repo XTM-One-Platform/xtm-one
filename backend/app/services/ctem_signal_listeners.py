@@ -39,6 +39,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from app.integrations.providers.opencti.cvss import opencti_cvss
+
 logger = logging.getLogger(__name__)
 
 
@@ -98,6 +100,17 @@ CODE_SCANNING_OPEN_EVENTS: tuple[str, ...] = (
     "code_scanning_alert.reopened_by_user",
 )
 CODE_SCANNING_CLOSING_EVENTS: tuple[str, ...] = ("code_scanning_alert.fixed", "code_scanning_alert.closed_by_user")
+#: #4363: the GitHub deliveries that reopen an alert a closing delivery closed: its closed members reopen.
+DEPENDABOT_REOPENING_EVENTS: tuple[str, ...] = (
+    "dependabot_alert.reopened",
+    "dependabot_alert.auto_reopened",
+    "dependabot_alert.reintroduced",
+)
+SCANNING_REOPENING_EVENTS: tuple[str, ...] = (
+    "secret_scanning_alert.reopened",
+    "code_scanning_alert.reopened",
+    "code_scanning_alert.reopened_by_user",
+)
 
 #: #3925: the Wiz Automation Rule deliveries that record (or re-sight) a signal, by object
 #: (``integrations/providers/wiz_webhooks.event_key``). A resolved, rejected or deleted one closes.
@@ -320,9 +333,14 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["target_ref"] = target
         if cve:
             evidence["cve"] = cve
-    for key in ("x_opencti_cvss_base_score", "x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
+    for key in ("x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
         if data.get(key) not in (None, ""):
             evidence[key.removeprefix("x_opencti_")] = data[key]
+    # #4442: the effective CVSS of the vulnerability (v4, then v3, then v2; 0 is no score) and its version.
+    cvss = opencti_cvss(data)
+    if cvss.score is not None:
+        evidence["cvss_base_score"] = cvss.score
+        evidence["cvss_version"] = cvss.version
     cpes = _cpes_of(data)
     if cpes:
         # #1432: the CPEs a vulnerability names, so the scope gate resolves it to a shipped product.
@@ -330,10 +348,25 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     if kind.startswith("relationship:"):
         # CTEM-08: the software or asset the relationship starts from, so the scope
         # gate resolves the signal to the software product it names.
+        from app.services.ctem_primary_assets import is_placeholder_software
         from app.services.ctem_trigger_rules import source_name
 
         source = source_name(payload)
-        if source:
+        if source and is_placeholder_software(source):
+            # #4514: a Software named ``n/a n/a (n/a)`` (a CVE record with no vendor, product or version)
+            # names no product: no software evidence, and one signal per CVE, never grouped through the
+            # placeholder Software every such relationship starts from (its STIX id is dropped too).
+            evidence.pop("source_ref", None)
+            subject = cve.upper() if cve else target
+            if subject:
+                from app.services.ctem_signals import default_dedupe_key
+
+                dedupe = default_dedupe_key(row.trigger_path, "opencti", subject, "", "")
+                pirs = _pir_matches(data, payload)
+                if pirs:
+                    evidence["pir"] = pirs
+                return _relationship_fields(external_id, ref, label, evidence, data, payload, dedupe)
+        elif source:
             evidence["software"] = [source]
             # #3162: OpenCTI relates a CVE to one Software entity per affected version (``google chrome
             # 4.0.249.14 has CVE-...``, 1,900 of them for one CVE): one signal per (CVE, product family),
@@ -548,6 +581,18 @@ def _aikido_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] 
 _HOST_FINDING_TYPES = frozenset({"text", "ipv4", "ipv6", "port", "portscan", "computer", "asset"})
 #: #3208: the OpenAEV finding types whose value is a secret: never stored, never named in a label.
 _SECRET_FINDING_TYPES = frozenset({"credentials"})
+#: #4557: the finding types whose value the evidence keeps: a host type, or a weakness described in words.
+_VALUE_FINDING_TYPES = _HOST_FINDING_TYPES | frozenset({"vulnerability", "weakness"})
+#: #4557: the facts of a finding's class the gate reads (``ctem_scope_gate.finding_class``).
+FINDING_CLASS_KEYS: tuple[str, ...] = (
+    "finding_observation",
+    "finding_tags",
+    "finding_severity",
+    "finding_location_name",
+    "finding_orphan",
+    "finding_unlinked",
+    "finding_source",
+)
 #: #3208: a DNS record type prefixing one part of a composite value (``host | A: 10.0.0.1``).
 _RECORD_PREFIX = re.compile(r"^(?:a|aaaa|cname|mx|ns|ptr|txt|srv|soa)\s*:\s*", re.IGNORECASE)
 _HOSTNAME = re.compile(r"^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_-]{1,63})+$", re.IGNORECASE)
@@ -563,10 +608,33 @@ def finding_meta(finding: Any) -> dict[str, Any]:
     meta: dict[str, Any] = {}
     if finding.type:
         meta["finding_type"] = finding.type
-    if finding.value and str(finding.type or "").strip().lower() in _HOST_FINDING_TYPES:
+    if finding.value and str(finding.type or "").strip().lower() in _VALUE_FINDING_TYPES:
         meta["finding_value"] = finding.value
+    # #4557: what the gate classifies the finding on: passive or active, its tags, its own severity,
+    # the host its location names, and whether it is linked to nothing (no asset, no inject).
+    # A passive-source finding (Censys, Shodan) OpenAEV stamped no observation for is PASSIVE too.
+    passive = getattr(finding, "passive", False)
+    meta["finding_observation"] = (
+        "PASSIVE" if passive is True else str(getattr(finding, "observation", "") or "ACTIVE").upper()
+    )
+    if getattr(finding, "source", ""):
+        meta["finding_source"] = finding.source
+    if getattr(finding, "tags", ()):
+        meta["finding_tags"] = list(finding.tags)
+    if getattr(finding, "severity", ""):
+        meta["finding_severity"] = finding.severity
+    if getattr(finding, "location_name", ""):
+        meta["finding_location_name"] = finding.location_name
+    if getattr(finding, "orphan", False):
+        meta["finding_orphan"] = True
+    elif getattr(finding, "unlinked", False):
+        meta["finding_unlinked"] = True
     if finding.asset_labels:
         meta["finding_assets"] = list(finding.asset_labels)
+    # #4418: the assets of its location OpenAEV named (a GET answers their ids alone).
+    named = [n for _i, n in getattr(finding, "assets", ()) if n]
+    if named:
+        meta["finding_asset_names"] = list(dict.fromkeys(named))
     # #4292: what a text finding is about (``discovered_hosts``), the first word of its label.
     name = str(getattr(finding, "name", "") or "").strip()
     if name:
@@ -660,6 +728,31 @@ def finding_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return {k: list(dict.fromkeys(v)) for k, v in out.items()}
 
 
+#: #4418: the evidence keys of a finding that name its asset, in the order the subject is taken from
+#: after the named assets of its location: the host, IP or URL its value names, then its assets (an
+#: OpenAEV asset id when OpenAEV answered no name).
+FINDING_SUBJECT_KEYS: tuple[str, ...] = ("hostnames", "ips", "urls", "assets")
+
+
+def finding_subject(evidence: Mapping[str, Any], named: Any = ()) -> str | None:
+    """#4418: the asset an OpenAEV finding signal is about (pure).
+
+    The first *named* asset of the finding's location, else the first host, IP or URL its value
+    names, else the first asset of its evidence; ``None`` when it names none (the signal then keeps
+    the finding id, which is never an asset).
+    """
+    for value in named if isinstance(named, list | tuple) else []:
+        if _text(value):
+            return _text(value)[:300]
+    for key in FINDING_SUBJECT_KEYS:
+        values = evidence.get(key)
+        for value in values if isinstance(values, list) else []:
+            text = _text(value)[:300]
+            if text:
+                return text
+    return None
+
+
 def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     """#3509: the scope gate's asset keys of a normalized OpenAEV asset delivery (pure).
 
@@ -684,6 +777,125 @@ def asset_evidence(meta: Mapping[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+#: #4307: the OpenAEV categories that are never attack-surface drift when created: code-platform
+#: objects, identities, SaaS tenants, AI targets, security platforms, container workloads, phones.
+ASSET_NOT_SURFACE: frozenset[str] = frozenset(
+    {
+        "SOURCE_CODE",
+        "IDENTITY",
+        "SAAS_APPLICATION",
+        "AI_TARGET",
+        "SECURITY_PLATFORM",
+        "CONTAINER_WORKLOAD",
+        "MOBILE_DEVICE",
+        "GENERIC_ASSET",
+    }
+)
+#: #4307: the network-reachable categories, and the noun a label names each with.
+ASSET_REACHABLE: dict[str, str] = {
+    "HOST": "host",
+    "WEB_APPLICATION": "web application",
+    "NETWORK_DEVICE": "network device",
+    "CLOUD_RESOURCE": "cloud resource",
+    "IOT_OT_DEVICE": "device",
+}
+#: #4307: addresses a label names at most.
+ASSET_LABEL_IPS = 3
+
+
+def _public_ips(values: object) -> list[str]:
+    import ipaddress
+
+    out: list[str] = []
+    for value in values if isinstance(values, list) else []:
+        try:
+            address = ipaddress.ip_address(_text(value).strip("[]"))
+        except ValueError:
+            continue
+        if address.is_global:
+            out.append(str(address))
+    return list(dict.fromkeys(out))
+
+
+def asset_exposure(meta: Mapping[str, Any]) -> dict[str, Any] | None:
+    """#4307: the exposure facts of a created OpenAEV asset, ``None`` when it is no attack-surface drift (pure).
+
+    Drift needs a network-reachable asset with an exposure fact: OpenAEV's internet-facing flag,
+    or (an asset no agent enrolled, of a reachable category) a public address of its own. The
+    address an agent reported from (``asset_seen_ip``) is its egress, never an exposure. A
+    delivery whose kind was not read (no category) is not drift: no case on missing evidence.
+    """
+    category = _text(meta.get("asset_category")).upper()
+    if not category or category in ASSET_NOT_SURFACE:
+        return None
+    facing = meta.get("asset_internet_facing") is True
+    ips = _public_ips(meta.get("asset_ips"))
+    if not facing:
+        if meta.get("asset_internet_facing") is False or meta.get("asset_agent_enrolled") is True:
+            return None
+        if category not in ASSET_REACHABLE or not ips:
+            return None
+    out: dict[str, Any] = {"asset_category": category, "internet_facing": facing}
+    if ips:
+        out["ips"] = ips
+    url = _text(meta.get("asset_url"))
+    if url:
+        out["urls"] = [url[:300]]
+    source = _text(meta.get("asset_last_seen_source"))
+    if source:
+        out["seen_by"] = source[:100]
+    created = _text(meta.get("asset_created_at"))
+    if created:
+        out["created_at"] = created[:40]
+    return out
+
+
+def asset_drift_label(meta: Mapping[str, Any], exposure: Mapping[str, Any]) -> str:
+    """#4307: the label of an exposed created asset, composed from what was observed (pure).
+
+    ``New internet-facing host <hostname> (<ip>) seen by OpenAEV <source>, <date>``; never
+    OpenAEV's ``[asset] <name> created`` line, which the evidence keeps as ``openaev_message``.
+    """
+    noun = ASSET_REACHABLE.get(str(exposure.get("asset_category") or ""), "asset")
+    lead = "New internet-facing" if exposure.get("internet_facing") else "New publicly addressed"
+    name = _text(meta.get("asset_hostname")) or _text(meta.get("asset_name")) or _text(meta.get("resource_id"))
+    label = f"{lead} {noun} {name}"
+    ips = list(exposure.get("ips") or [])
+    where = ", ".join(ips[:ASSET_LABEL_IPS]) or ", ".join(exposure.get("urls") or [])
+    if where:
+        label += f" ({where})"
+    label += " seen by OpenAEV"
+    if exposure.get("seen_by"):
+        label += f" {exposure['seen_by']}"
+    created = str(exposure.get("created_at") or "")[:10]
+    if created:
+        label += f", {created}"
+    return label[:300]
+
+
+#: #4566: an OpenAEV delivery's ``resource_type`` (lower case) as the entity type of its UI route.
+_OPENAEV_UI_ENTITY = {"simulation": "exercise"}
+
+
+def openaev_object_url(base_url: object, kind: object, resource_id: object) -> str:
+    """#4566: the OpenAEV page of the object a delivery names, ``""`` when it has none (pure).
+
+    OpenAEV posts its instance base as ``platform_url``, never the object: the object's page is
+    built from the resource type and id (``aev_ui_url``, the legacy route without a tenant
+    segment, which OpenAEV serves on the caller's default tenant). A type with no verified detail
+    route has no link, never the home. A base that already names an object is kept as it is.
+    """
+    from app.integrations.providers.openaev._common import aev_ui_url
+
+    base = _text(base_url).rstrip("/")
+    if not base.lower().startswith(("https://", "http://")):
+        return ""
+    if "/admin/" in base:
+        return base
+    entity = _text(kind).lower()
+    return aev_ui_url(base, _OPENAEV_UI_ENTITY.get(entity, entity), _text(resource_id))
+
+
 def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A provisioned OpenAEV delivery, normalized by the route into ``_openaev_event``."""
     meta = payload.get("_openaev_event")
@@ -702,18 +914,32 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         evidence["reachability_assertion"] = True
     if message:
         evidence["message"] = message
-    url = _text(meta.get("platform_url"))
+    # #4566: the delivery's ``platform_url`` is OpenAEV's base; the link is the object's own page.
+    url = openaev_object_url(meta.get("platform_url"), kind, external_id)
     if url:
         evidence["platform_url"] = url
+    ref = f"openaev {kind or 'object'} {external_id}"
     if kind == "finding":
-        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on;
-        # the reference and the dedupe key stay the finding id.
+        # #3208: the finding's host, IP and assets are the keys the scope gate resolves it on.
+        # #4418: the subject is the asset the finding is on, the dedupe key stays the finding id.
         finding_type = _text(meta.get("finding_type"))
         if finding_type:
             evidence["finding_type"] = finding_type[:300]
-        # The value only for a host, IP or URL type: a credential's value is the secret.
-        if finding_type.lower() in _HOST_FINDING_TYPES and _text(meta.get("finding_value")):
+        # The value only for a host, IP or URL type (#4557: or a weakness in words): never a secret.
+        if finding_type.lower() in _VALUE_FINDING_TYPES and _text(meta.get("finding_value")):
             evidence["finding_value"] = _text(meta.get("finding_value"))[:300]
+        # #4557: the class facts the gate reads (observation, tags, severity, location, orphan).
+        for key in FINDING_CLASS_KEYS:
+            value = meta.get(key)
+            if isinstance(value, list):
+                kept = [_text(v)[:100] for v in value if _text(v)][:20]
+                if kept:
+                    evidence[key] = kept
+            elif isinstance(value, bool):
+                if value:
+                    evidence[key] = True
+            elif _text(value):
+                evidence[key] = _text(value)[:300]
         # #4211: OpenAEV's generic event line, kept for the evidence; the label is composed.
         if _text(meta.get("openaev_message")):
             evidence["openaev_message"] = _text(meta.get("openaev_message"))[:300]
@@ -721,13 +947,27 @@ def _openaev_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
         if _text(meta.get("finding_name")):
             evidence["finding_name"] = _text(meta.get("finding_name"))[:300]
         evidence.update(finding_evidence(meta))
+        ref = finding_subject(evidence, meta.get("finding_asset_names")) or ref
     if kind == "asset":
         # #3509: the asset's name, hostname, MACs and external reference, so the scope gate matches
         # the inventory row another source holds for the same machine; the dedupe key stays the id.
         evidence.update(asset_evidence(meta))
+    if kind == "asset" and row.trigger_path == "surface_drift":
+        # #4307: a created asset is attack-surface drift only when it is exposed; any other new
+        # record (a repository, a workflow, an agent-enrolled laptop, an image) records nothing:
+        # the next OpenAEV asset sync brings it into the inventory.
+        exposure = asset_exposure(meta)
+        if exposure is None:
+            return None
+        evidence.update(exposure)
+        message = asset_drift_label(meta, exposure)
+        if _text(meta.get("message")):
+            evidence["openaev_message"] = _text(meta.get("message"))[:300]
+        evidence["message"] = message
+        evidence[DISPLAY_LABEL] = True
     return {
         "external_id": external_id,
-        "ref": f"openaev {kind or 'object'} {external_id}",
+        "ref": ref,
         "label": message or None,
         "evidence": evidence,
     }
@@ -777,6 +1017,78 @@ def dependabot_signal_name(package: object, repository: object, *, cve_id: objec
     return f"{advisory}: {name}" if advisory else name
 
 
+def _score_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if number > 0 else None
+
+
+def _vector_version(entry: Mapping[str, Any]) -> str | None:
+    """The CVSS major version a ``vector_string`` names (``CVSS:3.1/...`` is ``3``), else ``None``."""
+    vector = _text(entry.get("vector_string"))
+    if vector.upper().startswith("CVSS:"):
+        major = vector[5:].split(".", 1)[0].split("/", 1)[0].strip()
+        return major if major.isdigit() else None
+    return None
+
+
+def dependabot_cvss_scored(advisory: Mapping[str, Any]) -> tuple[float, str | None] | None:
+    """The CVSS base score of an advisory and its major version (``4``, ``3``), ``None`` when unscored (#4442, pure).
+
+    ``cvss_severities`` v4 first, then v3, then the legacy ``cvss`` (its version read from its vector);
+    GitHub writes a score of 0 when the advisory is not scored in a version, read as none.
+    """
+    severities = _dict(advisory.get("cvss_severities"))
+    for entry, version in (
+        (_dict(severities.get("cvss_v4")), "4"),
+        (_dict(severities.get("cvss_v3")), "3"),
+        (_dict(advisory.get("cvss")), None),
+    ):
+        score = _score_number(entry.get("score"))
+        if score is not None:
+            return score, version or _vector_version(entry)
+    return None
+
+
+def dependabot_cvss(advisory: Mapping[str, Any]) -> float | None:
+    """The CVSS base score of a Dependabot alert's advisory, ``None`` when it gives none (#4362, pure)."""
+    scored = dependabot_cvss_scored(advisory)
+    return scored[0] if scored else None
+
+
+def dependabot_epss(advisory: Mapping[str, Any]) -> float | None:
+    """The EPSS probability (0 to 1) of a Dependabot alert's advisory, ``None`` when GitHub gives none (#4362, pure)."""
+    raw = advisory.get("epss")
+    entries = raw if isinstance(raw, list) else [raw]
+    for entry in entries:
+        score = _score_number(_dict(entry).get("percentage"))
+        if score is not None and score <= 1:
+            return score
+    return None
+
+
+def advisory_score_evidence(advisory: Mapping[str, Any]) -> dict[str, Any]:
+    """The evidence score keys an advisory gives (#4362, #4442, pure): CVSS, its version, EPSS.
+
+    Read from a Dependabot alert's ``security_advisory`` or from GitHub's global advisory
+    (``GET /advisories/{ghsa_id}``), which share these fields; a score it does not give is left out.
+    """
+    out: dict[str, Any] = {}
+    scored = dependabot_cvss_scored(advisory)
+    if scored is not None:
+        out["cvss_base_score"] = scored[0]
+        if scored[1]:
+            out["cvss_version"] = scored[1]
+    epss = dependabot_epss(advisory)
+    if epss is not None:
+        out["epss"] = epss
+    return out
+
+
 def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """A GitHub Dependabot alert as a path 3 signal on its repository (#1331, slice 2).
 
@@ -813,6 +1125,9 @@ def _dependabot_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, A
         "alert_url": _text(alert.get("html_url")),
     }
     evidence.update({k: v for k, v in facts.items() if v})
+    # #4362: the advisory's own scores, read by the case when OpenCTI holds none for the CVE; #4442: with
+    # the CVSS version the score comes from.
+    evidence.update(advisory_score_evidence(advisory))
     fixed = _text(patched.get("identifier"))[:100]
     if fixed:
         evidence["fixed_version"] = fixed
@@ -1173,6 +1488,19 @@ async def note_event(
         # #2436: a resolved secret or a fixed code alert closes the members its signal holds.
         await _close_at_source(provider, scanning_alert_id(payload))
         return False
+    if provider == "github" and event_key in (*DEPENDABOT_REOPENING_EVENTS, *SCANNING_REOPENING_EVENTS) and not replay:
+        # #4363: the re-sighting below raises nothing on a signal that holds a case (#1409): the
+        # members a closing delivery closed reopen here, then the signal is re-sighted as before.
+        # A resync replay (#3193) never reopens: the delivery may predate a later close.
+        reopened_id = (
+            dependabot_alert_id(payload) if event_key in DEPENDABOT_REOPENING_EVENTS else scanning_alert_id(payload)
+        )
+        await _reopen_at_source(
+            provider,
+            reopened_id,
+            note=f"reopened at source: {event_key} {reopened_id}",
+            session_factory=session_factory,
+        )
     if provider == "wiz":
         from app.integrations.providers.wiz_webhooks import is_closing
 
@@ -1516,6 +1844,38 @@ async def _contradict_at_source(provider: str, external_id: str, reason: str, fa
             return written
     except Exception:
         logger.warning("CTEM source contradiction of %s %s not recorded", provider, external_id, exc_info=True)
+        return 0
+
+
+async def _reopen_at_source(
+    provider: str, external_id: str, *, note: str | None = None, session_factory: Any = None
+) -> int:
+    """Reopen the closed case members of the signals *provider* recorded for *external_id*; never raises (#4363)."""
+    if not external_id:
+        return 0
+    from app.core.database import async_session
+    from app.services import ctem_case_loop
+    from app.services.organizations import get_primary
+
+    try:
+        async with (session_factory or async_session)() as db:
+            primary = await get_primary(db)
+            if primary is None:
+                return 0
+            pending = ctem_case_loop.PendingEvents()
+            reopened = await ctem_case_loop.reopen_signal_members(
+                db,
+                organization_id=primary.id,
+                provider=provider,
+                external_id=external_id,
+                events=pending,
+                note=note,
+            )
+            await db.commit()
+            await ctem_case_loop.publish_pending(pending)
+            return reopened
+    except Exception:
+        logger.warning("CTEM case members of %s %s not reopened", provider, external_id, exc_info=True)
         return 0
 
 

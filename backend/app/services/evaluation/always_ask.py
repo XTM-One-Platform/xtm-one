@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 
 # Tools a turn adds from an agent's columns rather than from a suite id.
 _KNOWLEDGE_TOOLS = ("search_knowledge", "list_knowledge_documents", "get_knowledge_document")
-_KNOWLEDGE_WRITE_TOOLS = ("store_knowledge", "update_knowledge_document")
+_KNOWLEDGE_WRITE_TOOLS = ("store_knowledge", "update_knowledge_document", "delete_knowledge_document")
 _MEMORY_TOOLS = ("store_memory", "search_memory")
 _HANDOVER_TOOLS = (
     "consult_agent",

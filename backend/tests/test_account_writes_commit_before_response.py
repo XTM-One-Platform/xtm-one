@@ -47,6 +47,7 @@ from app.api.v1 import groups as groups_module
 from app.api.v1 import invitations as invitations_module
 from app.api.v1 import platform as platform_module
 from app.api.v1 import settings as settings_module
+from app.api.v1 import settings_sso as settings_sso_module
 from app.api.v1 import users as users_module
 from tests.memory_redis_double import MemoryRedis, summarizer, use_memory_redis
 
@@ -750,6 +751,8 @@ async def test_register_commits_before_handing_back_the_token(monkeypatch):
     )
 
     _assert_committed_last(session, "add", "flush", "audit")
+    # The account's creation, then its sign-in.
+    assert session.calls.count("audit") == 2
     assert response.access_token
 
 
@@ -799,6 +802,61 @@ async def test_reset_password_commits_before_handing_back_the_session(
     _assert_committed_last(session, "flush", "audit")
     assert response.access_token
     assert target.hashed_password == f"hashed:{_PASSWORD}"
+
+
+def _captured_sign_ins(monkeypatch) -> list[dict]:
+    entries: list[dict] = []
+
+    async def _capture(_db, **kwargs):
+        if kwargs["action"] == "login":
+            entries.append(kwargs["details"])
+
+    monkeypatch.setattr(auth_module, "log_audit", _capture)
+    monkeypatch.setattr(auth_module, "enforce_rate_limit", _noop)
+    monkeypatch.setattr(auth_module, "hash_password_async", _fast_hash)
+    return entries
+
+
+@pytest.mark.parametrize(("enrolled", "recorded"), [(False, [{"login_method": "local"}]), (True, [])])
+async def test_a_password_reset_records_a_sign_in_only_where_it_opens_a_session(monkeypatch, target, enrolled, recorded):
+    async def _consume(_token):
+        return {"user_id": str(target.id)}
+
+    entries = _captured_sign_ins(monkeypatch)
+    monkeypatch.setattr(auth_module.token_store, "consume_password_reset", _consume)
+    target.mfa_enabled, target.mfa_secret = enrolled, "stored-secret"
+
+    await auth_module.reset_password(
+        body=auth_module.ResetPasswordRequest(token="raw-token", new_password=_PASSWORD),
+        request=_request(),
+        db=_RecordingSession(target),
+    )
+
+    assert entries == recorded
+
+
+async def test_registering_with_an_invitation_records_the_sign_in(monkeypatch):
+    import app.services.ctem_groups as ctem_groups
+
+    async def _invitation(_token):
+        return {"email": "invited@example.com", "role": "user"}
+
+    async def _no_destination(_db, _destination):
+        return None
+
+    entries = _captured_sign_ins(monkeypatch)
+    monkeypatch.setattr(auth_module.token_store, "get_invitation", _invitation)
+    monkeypatch.setattr(auth_module.token_store, "consume_invitation", _invitation)
+    monkeypatch.setattr(auth_module, "registered_destination", _no_destination)
+    monkeypatch.setattr(ctem_groups, "join_viewers_at_creation", _noop)
+
+    await auth_module.register_with_invitation(
+        body=auth_module.RegisterWithInvitationRequest(token="raw-token", password=_PASSWORD, full_name="Invited"),
+        request=_request(),
+        db=_RecordingSession(),
+    )
+
+    assert entries == [{"login_method": "local"}]
 
 
 # -- groups.py (authorization) ------------------------------------------------
@@ -1182,6 +1240,7 @@ def test_every_after_commit_runs_before_the_response_is_sent():
 #: credentials that act for them.
 _ACCOUNT_ROUTERS = {
     "auth": auth_module.router,
+    "settings_sso": settings_sso_module.router,
     "users": users_module.router,
     "groups": groups_module.router,
     "api_keys": api_keys_module.router,
@@ -1193,6 +1252,7 @@ _ACCOUNT_ROUTERS = {
 #: reads is in this transaction.
 _NO_COMMIT_IN_ROUTE = {
     "auth.forgot_password": "writes nothing; a background task mints the reset token in Redis",
+    "settings_sso.test_sso_oidc": "writes nothing; reads the provider's discovery document",
     "users.reset_user_quotas": "reset_user_quota_usage commits the reset with the audit row written first",
 }
 

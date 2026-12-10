@@ -332,7 +332,12 @@ def size_warning(value: object) -> str | None:
     )
 
 
-def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted: list[Any] | None = None) -> int:
+def _trim_to_hard_limit(
+    value: dict[str, Any],
+    appended: dict[str, int],
+    evicted: list[Any] | None = None,
+    limit: int | None = None,
+) -> int:
     """Drop the oldest items an archive already held until *value* fits the hard limit.
 
     Used on an archive write, so an archive never outgrows the limit. Every
@@ -345,10 +350,11 @@ def _trim_to_hard_limit(value: dict[str, Any], appended: dict[str, int], evicted
     when the archive cannot fit without dropping what this write archives, so
     the archive write, and the write of the source behind it, are refused.
     *evicted*, when given, receives every item dropped (#2859), so the caller
-    can refuse the eviction or report it.
+    can refuse the eviction or report it. *limit*, when given, replaces the
+    hard limit (an archive's own ``max_chars``, :func:`archive_size_bound`).
     """
     trimmed = _trim_archive_lists(value, appended, evicted)
-    hard = settings.shared_state_value_hard_limit_chars
+    hard = limit if limit is not None else settings.shared_state_value_hard_limit_chars
     if not hard or hard <= 0:
         return trimmed
     excess = value_size(value) - hard
@@ -1196,25 +1202,49 @@ def roll_lists(
     return rolled
 
 
-def fit_archive(value: dict, appended: dict[str, int]) -> int:
-    """Fit an archive receiving rolled items under the hard limit; answer the count dropped.
+def archive_size_bound(policy: dict[str, Any] | None) -> int:
+    """The size an archive is kept under: the hard limit, or its own ``max_chars`` when lower (#4338).
 
-    The oldest items the archive already held go first (:func:`_trim_to_hard_limit`);
-    when the rolled items alone do not fit, the oldest of them go too: an
-    archive at its cap drops its oldest entries, it never refuses a roll.
+    0 means unbounded (no hard limit configured and no ``max_chars``).
     """
+    hard = settings.shared_state_value_hard_limit_chars or 0
+    own = (policy or {}).get("max_chars") or 0
+    bounds = [b for b in (hard, own) if b and b > 0]
+    return min(bounds) if bounds else 0
+
+
+def fit_archive(value: dict, appended: dict[str, int], policy: dict[str, Any] | None = None) -> int:
+    """Fit an archive receiving rolled items under its bound; answer the count dropped.
+
+    The bound is the hard limit, or the archive's own retention when it declares
+    one (#4338): ``keep_last`` items per list and ``max_chars`` characters
+    (:func:`archive_size_bound`), so a desk keeps its archive under the soft
+    limit and fleet health never flags it. The oldest items the archive
+    already held go first (:func:`_trim_to_hard_limit`); when the rolled items
+    alone do not fit, the oldest of them go too: an archive at its cap drops
+    its oldest entries, it never refuses a roll.
+    """
+    dropped = 0
+    keep_last = (policy or {}).get("keep_last") or 0
+    if keep_last > 0:
+        for name, items in list(value.items()):
+            if not isinstance(items, list) or len(items) <= keep_last:
+                continue
+            keep = max(keep_last, min(len(items), appended.get(name, 0)))
+            dropped += len(items) - keep
+            value[name] = items[len(items) - keep :]
+    bound = archive_size_bound(policy)
     try:
-        return _trim_to_hard_limit(value, appended)
+        return dropped + _trim_to_hard_limit(value, appended, limit=bound)
     except ValueError:
         pass
-    dropped = 0
     for name, items in list(value.items()):
         if not isinstance(items, list):
             continue
         keep = min(len(items), appended.get(name, 0))
         dropped += len(items) - keep
         value[name] = items[len(items) - keep :]
-    hard = settings.shared_state_value_hard_limit_chars
+    hard = bound
     while hard and hard > 0 and value_size(value) > hard:
         lists = [n for n, items in value.items() if isinstance(items, list) and items]
         if not lists:
@@ -2954,7 +2984,7 @@ async def upsert_state(
             if archive and append:
                 appended_counts = {name: len(items) for name, items in append.items()}
                 if archive_fit:
-                    archive_trimmed.append(fit_archive(new_value, appended_counts))
+                    archive_trimmed.append(fit_archive(new_value, appended_counts, policy))
                 else:
                     archive_trimmed.append(_trim_to_hard_limit(new_value, appended_counts, archive_evicted))
                     if archive_evicted and not archive_evict:
@@ -3892,8 +3922,12 @@ SHARED_STATE_HYGIENE_REPORTED: tuple[str, ...] = ("oversize", "stale")
 SHARED_STATE_HYGIENE_KEY_PREFIX = "shared-state-hygiene:"
 
 
-def _hygiene_count_columns(now: datetime) -> list:
-    """One ``SUM(CASE ...)`` per field of :data:`SHARED_STATE_HYGIENE_FIELDS`."""
+#: How many keys of each reported field the sweep's item names (#4562).
+SHARED_STATE_HYGIENE_KEYS_LIMIT = 20
+
+
+def _hygiene_clauses(now: datetime) -> dict[str, Any]:
+    """The SQL clause of each field of :data:`SHARED_STATE_HYGIENE_FIELDS`."""
     from sqlalchemy import String, cast, exists
 
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
@@ -3912,9 +3946,14 @@ def _hygiene_count_columns(now: datetime) -> list:
     )
     terminal_linked = and_(active, SharedState.linked_work_item_id.is_not(None), not_(live_item))
     clauses = (oversize, stale if stale is not None else false(), orphaned, terminal_linked)
+    return dict(zip(SHARED_STATE_HYGIENE_FIELDS, clauses, strict=True))
+
+
+def _hygiene_count_columns(now: datetime) -> list[Any]:
+    """One ``SUM(CASE ...)`` per field of :data:`SHARED_STATE_HYGIENE_FIELDS`."""
     return [
         func.coalesce(func.sum(sa_case((clause, 1), else_=0)), 0).label(name)
-        for name, clause in zip(SHARED_STATE_HYGIENE_FIELDS, clauses, strict=True)
+        for name, clause in _hygiene_clauses(now).items()
     ]
 
 
@@ -3931,25 +3970,71 @@ async def shared_state_hygiene_counts(db: AsyncSession, scope, *, now: datetime 
     return {name: int(values[i] or 0) if i < len(values) else 0 for i, name in enumerate(SHARED_STATE_HYGIENE_FIELDS)}
 
 
-async def visible_shared_state_hygiene_counts(db: AsyncSession, *, user_id: str | None, scope) -> dict[str, int]:
-    """The hygiene counts of *scope* limited to what *user_id* may read (the fleet health strip)."""
+async def _readable_scope(
+    db: AsyncSession, *, user_id: str | None, scope: Any, reader: CompanyManagedWriter | None = None
+) -> Any:
+    """*scope* limited to what ``list_states`` returns to *user_id* and *reader*."""
     uid = safe_uuid(user_id) if user_id else None
     readable, _writable = await _workspace_tiers(db, user_id)
-    return await shared_state_hygiene_counts(db, and_(_visible_clause(uid, readable), scope))
+    clause = and_(_visible_clause(uid, readable), scope)
+    if reader is not None and _narrows(reader):
+        clause = and_(clause, not_(_narrowed_clause(reader, READ)))
+    return clause
 
 
-def hygiene_report_description(fleet_name: str, counts: dict[str, int]) -> str:
+async def visible_shared_state_hygiene_counts(db: AsyncSession, *, user_id: str | None, scope: Any) -> dict[str, int]:
+    """The hygiene counts of *scope* limited to what *user_id* may read (the fleet health strip)."""
+    return await shared_state_hygiene_counts(db, await _readable_scope(db, user_id=user_id, scope=scope))
+
+
+async def shared_state_hygiene_keys(
+    db: AsyncSession, scope: Any, *, now: datetime | None = None, limit: int = SHARED_STATE_HYGIENE_KEYS_LIMIT
+) -> dict[str, list[str]]:
+    """``{stale_keys, oversize_keys}``: the first *limit* keys of each reported field in *scope*.
+
+    Stale keys come most-neglected first (the ``list_shared_state(stale_only=true)``
+    order), oversize keys longest first; the item the sweep files names them so
+    its orchestrator acts on the entries counted, not on a number (#4562).
+    """
+    from sqlalchemy import String, cast
+
+    clauses = _hygiene_clauses(now or datetime.now(UTC))
+    orders = {
+        "stale": (SharedState.updated_at.asc(), SharedState.id.asc()),
+        "oversize": (func.length(cast(SharedState.value, String)).desc(), SharedState.id.asc()),
+    }
+    out: dict[str, list[str]] = {}
+    for name in SHARED_STATE_HYGIENE_REPORTED:
+        rows = (
+            await db.execute(
+                select(SharedState.key).where(scope, clauses[name]).order_by(*orders[name]).limit(max(limit, 1))
+            )
+        ).all()
+        out[f"{name}_keys"] = [row[0] for row in rows]
+    return out
+
+
+def hygiene_report_description(
+    fleet_name: str, counts: dict[str, int], keys: dict[str, list[str]] | None = None
+) -> str:
     """The body of the item the sweep files on a fleet's orchestrator."""
     soft = settings.shared_state_value_soft_limit_chars
     window = settings.shared_state_stale_after_days
+    named = "".join(
+        f"{label} keys (first {SHARED_STATE_HYGIENE_KEYS_LIMIT}): {', '.join(keys[field])}\n"
+        for label, field in (("Oversize", "oversize_keys"), ("Stale", "stale_keys"))
+        if keys and keys.get(field)
+    )
     return (
         f"Shared-state hygiene of the fleet '{fleet_name}', counted by the platform's hourly sweep.\n"
         f"- Oversize (value over {soft} characters): {counts.get('oversize', 0)}. Bound the longest list "
         "(keep_last_json with archive_key, or remove_json the terminal items) or split the entry.\n"
         f"- Stale (value unchanged for {window} days, or past its expires_at): {counts.get('stale', 0)}. "
         "Resolve what has concluded, or link it to its work item (work_item_id) or a date (expires_at).\n"
+        f"{named}"
         "Orphaned leases and entries whose linked work item ended are resolved by the platform itself.\n"
-        "list_shared_state(stale_only=true) lists the stale ones; the size flag shows on each entry. "
+        "Counted with the orchestrator's visibility: list_shared_state(stale_only=true) lists the same "
+        "stale entries; the size flag shows on each entry. "
         "This item is refreshed, never duplicated, while it stays open."
     )
 
@@ -3963,11 +4048,19 @@ async def report_shared_state_hygiene(*, now: datetime | None = None) -> int:
     open the sweep files nothing new. A refusal for one fleet (its workspace
     no longer writable) is logged and the others still run. Answers how many
     items were filed.
+
+    The entries are counted with the orchestrator's visibility (#4562): what
+    ``list_shared_state`` returns to it, acting for the fleet's owner (else the
+    orchestrator's own owner), narrowed by the governors that keep it out. An
+    entry it cannot read is never reported to it; the payload names the keys
+    (``stale_keys``, ``oversize_keys``, at most
+    :data:`SHARED_STATE_HYGIENE_KEYS_LIMIT` each). A fleet and an orchestrator
+    with no owner keep the fleet's whole population.
     """
     from app.core.database import async_session
     from app.models.agent import Agent
     from app.models.fleet import Fleet
-    from app.services.company_managed_writes import PLATFORM_WRITER
+    from app.services.company_managed_writes import PLATFORM_WRITER, agent_writer
     from app.services.coordination_scope import fleet_shared_states_clause
     from app.services.work_item import create_work_item
 
@@ -3975,29 +4068,43 @@ async def report_shared_state_hygiene(*, now: datetime | None = None) -> int:
     async with async_session() as db:
         fleets = (
             await db.execute(
-                select(Fleet.id, Fleet.name, Fleet.user_id, Fleet.workspace_id, Fleet.orchestrator_agent_id)
+                select(
+                    Fleet.id,
+                    Fleet.name,
+                    Fleet.user_id,
+                    Fleet.workspace_id,
+                    Fleet.orchestrator_agent_id,
+                    Agent.user_id,
+                    Agent.is_company_managed,
+                )
                 .join(Agent, Agent.id == Fleet.orchestrator_agent_id)
                 .where(Fleet.is_archived.is_(False), Agent.enabled.is_(True))
             )
         ).all()
         counted = []
-        for fleet_id, name, owner, workspace_id, orchestrator in fleets:
-            counts = await shared_state_hygiene_counts(db, fleet_shared_states_clause(fleet_id), now=now)
+        for fleet_id, name, owner, workspace_id, orchestrator, agent_owner, agent_company in fleets:
+            scope = fleet_shared_states_clause(fleet_id)
+            acting_user = owner or agent_owner
+            if acting_user is not None:
+                reader = agent_writer(is_company_managed=bool(agent_company), agent_id=orchestrator)
+                scope = await _readable_scope(db, user_id=str(acting_user), scope=scope, reader=reader)
+            counts = await shared_state_hygiene_counts(db, scope, now=now)
             if any(counts.get(f, 0) for f in SHARED_STATE_HYGIENE_REPORTED):
-                counted.append((fleet_id, name, owner, workspace_id, orchestrator, counts))
+                keys = await shared_state_hygiene_keys(db, scope, now=now)
+                counted.append((fleet_id, name, owner, workspace_id, orchestrator, counts, keys))
     filed = 0
-    for fleet_id, name, owner, workspace_id, orchestrator, counts in counted:
+    for fleet_id, name, owner, workspace_id, orchestrator, counts, keys in counted:
         try:
             item = await create_work_item(
                 user_id=str(owner) if owner else None,
                 is_company_managed=owner is None,
                 title=f"Shared-state hygiene: {counts['oversize']} oversize, {counts['stale']} stale",
-                description=hygiene_report_description(name, counts),
+                description=hygiene_report_description(name, counts, keys),
                 owner_agent_id=str(orchestrator),
                 priority="low",
                 correlation_key=f"{SHARED_STATE_HYGIENE_KEY_PREFIX}{fleet_id}",
                 workspace_id=workspace_id,
-                payload={"shared_state_hygiene": {"fleet_id": str(fleet_id), **counts}},
+                payload={"shared_state_hygiene": {"fleet_id": str(fleet_id), **counts, **keys}},
                 dedupe=True,
                 dedupe_by="key",
                 writer=PLATFORM_WRITER,

@@ -72,6 +72,19 @@ export function KBHealthWarnings() {
     0
   );
   const nonRetryableErrors = Math.max(0, totalErrors - totalRetryable);
+  // Content failures (no content, no extractable text) fail the same way on
+  // every re-embed: they are named permanent and sent to a delete, never to
+  // the re-embed advice the other failures get (#4387).
+  const permanentErrors = Math.min(
+    nonRetryableErrors,
+    errorKbs.reduce((sum, kb) => sum + (kb.permanent_error_count ?? 0), 0),
+  );
+  const manualErrors = nonRetryableErrors - permanentErrors;
+  const recoverableErrors = totalErrors - permanentErrors;
+  const permanentNote =
+    permanentErrors > 0
+      ? t_i18n("{count, plural, one {# document holds} other {# documents hold}} no text that can ever be embedded, so a re-embed fails again: delete {count, plural, one {it} other {them}} from the document list.", { count: permanentErrors })
+      : null;
   // Failures confined to KBs a skill package installed cannot be re-embedded
   // by hand (their reprocess routes refuse it): the notice names the
   // package as the remedy instead of a re-embed.
@@ -336,11 +349,13 @@ export function KBHealthWarnings() {
           )}
           {packageOnlyErrors ? (
             t_i18n("{count, plural, one {This knowledge base was} other {These knowledge bases were}} installed by a skill package: update or remove the skill package to rebuild {count, plural, one {it} other {them}}.", { count: errorKbs.length })
+          ) : recoverableErrors === 0 ? (
+            permanentNote
           ) : (
             <>
               {t_i18n("Open the impacted KB to inspect the error and retry re-embedding.")}{" "}
               {nextAutoRetryAt ? (
-                nonRetryableErrors === 0 ? (
+                manualErrors === 0 ? (
                   totalRetryable === 1 ? (
                     <>
                       {t_i18n("An automatic retry is scheduled")}{" "}
@@ -356,14 +371,15 @@ export function KBHealthWarnings() {
                   )
                 ) : (
                   <>
-                    {t_i18n("{retryable} of {total, plural, one {# failed document} other {# failed documents}} will retry automatically (next retry", { retryable: totalRetryable, total: totalErrors })}{" "}
+                    {t_i18n("{retryable} of {total, plural, one {# failed document} other {# failed documents}} will retry automatically (next retry", { retryable: totalRetryable, total: recoverableErrors })}{" "}
                     <span className="font-medium">{timeUntil(nextAutoRetryAt, locale)}</span>
-                    {t_i18n("); {count, plural, one {the other one needs} other {the other # need}} a manual re-embed.", { count: nonRetryableErrors })}
+                    {t_i18n("); {count, plural, one {the other one needs} other {the other # need}} a manual re-embed.", { count: manualErrors })}
                   </>
                 )
               ) : (
                 t_i18n("No automatic retry is scheduled for these documents. Check the document list for details, then re-embed them manually.")
               )}
+              {permanentNote && <> {permanentNote}</>}
             </>
           )}
         </DashboardNotice>

@@ -390,7 +390,9 @@ def test_load_mcp_tools_skips_an_entry_that_is_not_a_server_id(monkeypatch):
 
     assert manager is not None
     assert [[t.name for t in tools] for tools in add_calls] == [["fetch_url"], ["read_mcp_resource"]]
-    assert asyncio.run(load_mcp_tools(_FakeDB([]), ["mcp-0"], FakeComposite())) is None
+    # Only entries that name no server: nothing to load, which is no failure.
+    alone = asyncio.run(load_mcp_tools(_FakeDB([]), ["mcp-0"], FakeComposite()))
+    assert alone is not None and alone.failed_servers == []
 
 
 def test_invalid_task_id_message_truncates_very_long_input():
