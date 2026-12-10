@@ -1679,6 +1679,15 @@ async def test_provider_connectivity(
             f"{CENSYS_API}/v3/accounts/users/credits",
             build_censys_headers(censys_secret),
         )
+    elif provider == "flow":
+        from app.integrations.providers.flow import FLOW_APP_URL, flow_headers
+
+        # The Flow app: the signed-in person's bearer; GET /api/v1/me says who it acts as.
+        flow_token = (token or "").strip()
+        if not flow_token:
+            return {"status": "error", "message": "Not signed in: click Authorize"}
+        flow_base = str(extra.get("base_url") or "").strip().rstrip("/") or FLOW_APP_URL
+        checks["flow"] = (f"{flow_base}/api/v1/me", flow_headers(flow_token))
     elif provider == "cloudflare":
         from app.integrations.providers.cloudflare import (
             CLOUDFLARE_API,

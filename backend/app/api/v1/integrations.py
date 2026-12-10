@@ -1056,6 +1056,7 @@ async def list_provider_catalog(
                 is_certified=not val.get("is_custom") and is_certified_provider(key),
                 settings_schema=val.get("settings_schema"),
                 spec_import=val.get("spec_import"),
+                device_sign_in=isinstance(val.get("device_sign_in"), dict),
                 is_disabled=provider_disabled,
                 is_registration_only=is_registration_only_provider(key),
                 registration_editable_extra_fields=sorted(
@@ -3244,6 +3245,15 @@ async def start_oauth(
                 )
             ),
         )
+
+    # A provider whose catalog declares its own device sign-in (an app of
+    # ours, no OAuth client: app/integrations/app_device_sign_in.py) answers
+    # the code the person enters on its page; the dialog polls for the token.
+    from app.integrations.app_device_sign_in import device_sign_in_of
+
+    if device_sign_in_of(integration.provider) is not None:
+        device = await _start_device_sign_in(integration, user)
+        return {"device_authorization": device.model_dump()}
 
     # A provider whose clients register themselves (catalog
     # ``oauth_registration``) gets its client now when it has none yet.

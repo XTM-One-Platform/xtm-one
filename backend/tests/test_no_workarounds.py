@@ -96,9 +96,10 @@ VENDOR_CHANNEL_MODULES = frozenset({"slack", "teams", "discord", "telegram", "wh
 GENERIC_CHANNEL_MODULES = frozenset({"__init__", "base", "router"})
 VENDOR_CHANNEL_ADAPTERS = frozenset(path.stem for path in (APP / "channels").glob("*.py")) - GENERIC_CHANNEL_MODULES
 
-#: Provider slugs too short to tell from an ordinary literal; their catalog
-#: display names are still matched.
-COMMON_WORD_PROVIDERS = frozenset({"x"})
+#: Provider slugs too short or too common to tell from an ordinary literal
+#: ("flow" is also the platform's own Flows); their catalog display names are
+#: still matched.
+COMMON_WORD_PROVIDERS = frozenset({"x", "flow"})
 
 #: Vendor imports of a generic module, still open.
 KNOWN_VENDOR_IMPORTS: dict[str, frozenset[str]] = {
