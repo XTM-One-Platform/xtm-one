@@ -2925,6 +2925,12 @@ class Settings(BaseSettings):
     disable_code_interpreter: bool | None = None
     disable_custom_tools: bool | None = None
     disable_custom_variables: bool | None = None
+    # Refuses to start any stdio MCP server, the saved ones included. On by
+    # default; a deployment that runs stdio servers sets it to false. Read from
+    # the environment only: the deployment decides, not Settings > Access and
+    # security. Checked where the process starts (``tools/mcp_client.py``),
+    # whatever path asked.
+    disable_stdio_mcp_servers: bool = True
     # Opt-out for per-user sandbox usage quota counting (usage_type="sandbox"
     # rows in quota_usage). False by default — sandbox calls are metered like
     # llm_proxy/agentic usage out of the box. Set True for self-hosted/on-prem

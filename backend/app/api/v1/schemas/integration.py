@@ -427,6 +427,8 @@ class UserCredentialStatus(BaseModel):
 
     status: str
     has_access_token: bool = False
+    #: An API key integration (#4714): whether the person saved a key of their own.
+    has_api_key: bool = False
     token_expires_at: datetime | None = None
     connected_at: datetime | None = None
     updated_at: datetime | None = None
@@ -487,6 +489,20 @@ class CreateIntegrationRequest(BaseModel):
     _fit_columns = column_length_validator(Integration, "provider", *_INTEGRATION_COLUMN_FIELDS)
     _vault_references = vault_reference_validator("client_secret", "api_key")
     _no_vault_references = no_vault_reference_validator("client_id", "extra_config")
+
+
+class MyCredentialRequest(BaseModel):
+    """A person's own API key on a ``per_user`` API key integration (#4714)."""
+
+    api_key: str = Field(min_length=1, max_length=8192)
+
+    @field_validator("api_key")
+    @classmethod
+    def _stripped(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("The API key is empty.")
+        return value
 
 
 class UpdateIntegrationRequest(BaseModel):

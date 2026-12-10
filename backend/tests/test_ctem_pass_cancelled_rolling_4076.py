@@ -129,7 +129,7 @@ async def test_the_finding_names_the_last_cancellation_time(redis: FakeRedis, cl
     clock.at(55)
     [finding] = await signals._cancelled_pass_findings()
     assert finding.kind == "ctem_pass_cancelled"
-    assert finding.evidence == ["case sweep:2"]
+    assert finding.evidence == ["case_sweep:2"]
     assert "in the last hour" in finding.summary
     assert "'case sweep' x2, last at 12:50Z (" in finding.summary
     assert (await passes.cancelled_passes(("case sweep",)))["case sweep"] == {

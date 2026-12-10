@@ -11419,7 +11419,7 @@ def build_agent_builder_tool(
 
     async def _create_mcp_server(
         name: str,
-        transport: str = "stdio",
+        transport: str = "streamable_http",
         command: str = "",
         args: str = "",
         url: str = "",
@@ -11430,6 +11430,7 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.mcp_server import MCPServer
+        from app.tools.mcp_client import stdio_server_refusal
 
         try:
             uid = uuid.UUID(user_id)
@@ -11441,6 +11442,8 @@ def build_agent_builder_tool(
         valid_transports = ("stdio", "sse", "streamable_http")
         if transport not in valid_transports:
             return f"Invalid transport: must be one of {', '.join(valid_transports)}"
+        if refusal := stdio_server_refusal(transport):
+            return f"MCP server not created - {refusal}"
         # Canonicalise the free-text transport fields up front so a
         # whitespace-only value (e.g. ``url=" "``) can't slip past the
         # truthiness checks below and persist a blank, unusable server — the
@@ -11542,6 +11545,7 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.mcp_server import MCPServer
+        from app.tools.mcp_client import stdio_server_refusal
 
         try:
             uid = uuid.UUID(user_id)
@@ -11680,6 +11684,8 @@ def build_agent_builder_tool(
                 return f"MCP server not updated - {problem}."
 
             updated: list[str] = []
+            if transport and transport != srv.transport and (refusal := stdio_server_refusal(transport)):
+                return f"MCP server not updated - {refusal}"
             if (name or "").strip():
                 srv.name = (name or "").strip()
                 updated.append("name")
@@ -11783,7 +11789,7 @@ def build_agent_builder_tool(
 
         from app.api.v1.helpers import build_mcp_runtime
         from app.services.mcp_user_credentials import credential_for_runtime
-        from app.tools.mcp_client import MCPManager
+        from app.tools.mcp_client import STDIO_DISABLED, MCPManager
 
         try:
             runtime = await build_mcp_runtime(srv, await credential_for_runtime(_db, srv, uid))
@@ -11792,6 +11798,8 @@ def build_agent_builder_tool(
             logger.warning("Tool rediscovery failed for MCP server %s", srv.id, exc_info=True)
             return " Its tools were not rediscovered: the connection failed."
         tools = result.get("tools") or []
+        if result.get("error_code") == STDIO_DISABLED:
+            return f" Its tools were not rediscovered: {result.get('message')}"
         if result.get("status") not in ("ok", "auth_required") or not tools:
             return " Its tools were not rediscovered: the server did not list any."
         srv.discovered_tools = tools
@@ -16845,8 +16853,8 @@ def build_agent_builder_tool(
             name="create_mcp_server",
             description=(
                 "Create an MCP (Model Context Protocol) server connection. For "
-                "'stdio' provide command + args; for 'sse'/'streamable_http' "
-                "provide a url (+ optional headers). Secrets in env/headers are "
+                "'sse'/'streamable_http' give a url (+ optional headers); for "
+                "'stdio' command + args. Secrets in env/headers are "
                 "stored encrypted. Attach it to an agent with update_agent "
                 "(mcp_server_ids)."
             ),
@@ -16857,9 +16865,9 @@ def build_agent_builder_tool(
                     "transport": {
                         "type": "string",
                         "description": (
-                            "'stdio' (default), 'sse', or 'streamable_http'"
+                            "'streamable_http' (default), 'sse', or 'stdio'"
                         ),
-                        "default": "stdio",
+                        "default": "streamable_http",
                     },
                     "command": {
                         "type": "string",

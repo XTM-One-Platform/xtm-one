@@ -63,6 +63,7 @@ from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamablehttp_client
 
+import app.core.config as _config
 from app.core.cancellation import uncancel_during_cleanup
 from app.core.egress import EgressRoute, egress_client, egress_route
 from app.core.utils import format_exception_message
@@ -982,6 +983,61 @@ def _build_mcp_env(user_env: dict[str, str] | None) -> dict[str, str]:
     return safe
 
 
+class MCPStdioDisabledError(ConnectionError):
+    """The deployment turned stdio MCP servers off (``DISABLE_STDIO_MCP_SERVERS``).
+
+    A :class:`ConnectionError` like the other refusals of this module, so the
+    callers that skip an unreachable server skip this one too.
+    """
+
+
+#: ``error_code`` of a :meth:`MCPManager.test_connection` result refused by
+#: ``DISABLE_STDIO_MCP_SERVERS``: its ``message`` is shown as is.
+STDIO_DISABLED = "stdio_disabled"
+
+
+#: Why a stdio MCP server is refused while ``DISABLE_STDIO_MCP_SERVERS`` is set.
+STDIO_DISABLED_MESSAGE = (
+    "stdio MCP servers are disabled on this platform. Use a Streamable HTTP or SSE server instead."
+)
+
+
+def stdio_mcp_servers_disabled() -> bool:
+    """Whether the deployment turns stdio MCP servers off (``DISABLE_STDIO_MCP_SERVERS``)."""
+    return bool(_config.settings.disable_stdio_mcp_servers)
+
+
+def stdio_server_refusal(transport: object) -> str | None:
+    """Why a server of *transport* may not be created now, or ``None``.
+
+    The one check of every path that writes an MCP server (form, imports,
+    catalog copies, the agent builder): a stdio server saved while the
+    deployment turns them off could never start.
+    """
+    if transport == "stdio" and stdio_mcp_servers_disabled():
+        return STDIO_DISABLED_MESSAGE
+    return None
+
+
+def _refuse_disabled_stdio(config: MCPServerRuntime) -> None:
+    """Refuse to start the stdio server *config* when the deployment turns them off.
+
+    :meth:`MCPConnection.connect` calls it before anything starts: the one
+    place an MCP server process is spawned, whatever path asked for it
+    (``tests/test_mcp_stdio_launch_switch.py`` keeps it so). A WARNING, so a
+    platform logging at that level still records each refused start.
+    """
+    if not stdio_mcp_servers_disabled():
+        return
+    logger.warning(
+        "Refused to start stdio MCP server '%s' (id %s): stdio MCP servers are "
+        "disabled on this platform (DISABLE_STDIO_MCP_SERVERS)",
+        config.name,
+        config.server_id,
+    )
+    raise MCPStdioDisabledError(f"Cannot start MCP server: {STDIO_DISABLED_MESSAGE}")
+
+
 def _resolve_stdio_command(command: str, args: list[Any]) -> tuple[str, list[str]]:
     """Resolve stdio command with compatibility fallbacks.
 
@@ -1701,6 +1757,14 @@ class MCPConnection:
         """
         if self._connected:
             return
+        if self.config.transport == "stdio":
+            # Before the circuit breaker and the try below: a refusal is
+            # neither a failure of the server nor a code fault.
+            try:
+                _refuse_disabled_stdio(self.config)
+            except MCPStdioDisabledError:
+                self.unreachable = True
+                raise
         # ── Circuit-breaker guard ────────────────────────────────────────
         # When the server has been persistently unreachable the circuit is
         # "open" and we skip the connection attempt immediately — no
@@ -1733,6 +1797,9 @@ class MCPConnection:
             # context managers require (see the CancelledError note below).
             async with asyncio.timeout(_MCP_CONNECT_TIMEOUT_SECS):
                 route = await runtime_egress_route(self.config)
+                # Same key as the check at the top of connect(), which
+                # refuses this branch when DISABLE_STDIO_MCP_SERVERS is set:
+                # a transport normalised here must be normalised there too.
                 if self.config.transport == "stdio":
                     if route is not None:
                         raise ValueError(
@@ -2442,10 +2509,13 @@ class MCPManager(ToolExecutor):
         self._connections: list[MCPConnection] = []
         self._failed_servers: list[str] = []
         self._failed_server_durations: dict[str, int] = {}
+        self._disabled_servers: list[str] = []
 
     # -- failed-server tracking ----------------------------------------------
 
-    def record_failed_server(self, name: str, *, hours: int | None = None) -> None:
+    def record_failed_server(
+        self, name: str, *, hours: int | None = None, disabled: bool = False
+    ) -> None:
         """Record a server name that failed its eager connect attempt.
 
         Called by ``load_mcp_tools`` when a connect attempt raises so the
@@ -2465,11 +2535,20 @@ class MCPManager(ToolExecutor):
             self._failed_servers.append(name)
         if hours is not None:
             self._failed_server_durations[name] = hours
+        if disabled and name not in self._disabled_servers:
+            # Left out by DISABLE_STDIO_MCP_SERVERS: not a failure of the
+            # server, and the notice says so.
+            self._disabled_servers.append(name)
 
     @property
     def failed_servers(self) -> list[str]:
         """Names of MCP servers that failed to connect during this run."""
         return list(self._failed_servers)
+
+    @property
+    def disabled_servers(self) -> list[str]:
+        """Those of :attr:`failed_servers` left out because stdio MCP servers are disabled."""
+        return list(self._disabled_servers)
 
     @property
     def unreachable_servers(self) -> list[str]:
@@ -2707,6 +2786,9 @@ class MCPManager(ToolExecutor):
                 "message": str(exc),
                 "redirect_location": exc.location,
             }
+        except MCPStdioDisabledError as exc:
+            # Nothing was started: no endpoint to probe either.
+            return {"status": "error", "message": str(exc), "error_code": STDIO_DISABLED}
         except BaseException as exc:
             # Deliberately broad, and deliberately catching BaseException: the
             # MCP SDK can report an unauthorized endpoint as a *CancelledError*

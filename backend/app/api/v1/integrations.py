@@ -118,6 +118,7 @@ from app.api.v1.schemas.integration import (
     IntegrationSignatureSetting,
     IntegrationTypeItem,
     IntegrationUserCredentialItem,
+    MyCredentialRequest,
     PerUserProviderReadiness,
     PerUserReadinessResponse,
     ProviderCatalogItem,
@@ -191,10 +192,12 @@ from app.services.integration_state import (
 )
 from app.services.integration_status import current_reason
 from app.services.integration_user_credentials import (
+    acts_with_own_credential,
     apply_share_choice,
     connected_user_counts,
     credential_connected,
     delete_user_credentials,
+    enters_own_api_key,
     holder_ref,
     integration_of,
     is_per_user,
@@ -202,6 +205,8 @@ from app.services.integration_user_credentials import (
     may_connect_own_account,
     prune_unreachable_user_credentials,
     signs_in_own_account,
+    store_api_key,
+    upsert_user_credential,
     usable_credential_holder,
     user_credentials_by_integration,
     visible_per_user_integration,
@@ -3328,6 +3333,47 @@ async def _own_account_integration(db: AsyncSession, user: User, integration_id:
     return integration
 
 
+@router.put("/{integration_id}/my-credential", status_code=status.HTTP_204_NO_CONTENT)
+async def put_my_credential(
+    integration_id: str,
+    body: MyCredentialRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Save the caller's own API key on a ``per_user`` API key integration (#4714).
+
+    The key is the caller's: stored on their credential, never readable back,
+    used only by their own runs. The holder of the integration's own key edits
+    it on the integration, as before.
+    """
+    integration = await _own_account_integration(db, user, integration_id)
+    if integration.auth_type != "api_key":
+        raise HTTPException(
+            status_code=400,
+            detail="This integration connects with a sign-in: use Connect your account.",
+        )
+    if not enters_own_api_key(user, integration):
+        raise HTTPException(
+            status_code=400,
+            detail="This integration's key is yours: change it in its configuration.",
+        )
+    credential = await upsert_user_credential(db, integration, user.id)
+    store_api_key(credential, body.api_key)
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="integration",
+        entity_id=integration.id,
+        entity_name=integration.name,
+        summary=f"Saved their own API key on '{integration.name}'",
+        request=request,
+        details={"credential": "own_account"},
+    )
+    await db.commit()
+
+
 @router.delete("/{integration_id}/my-credential", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_my_credential(
     integration_id: str,
@@ -5208,6 +5254,7 @@ def _credential_status(credential: Any) -> UserCredentialStatus:
     return UserCredentialStatus(
         status=credential.status,
         has_access_token=bool(credential.access_token_enc),
+        has_api_key=bool(getattr(credential, "api_key_enc", None)),
         token_expires_at=credential.token_expires_at,
         connected_at=credential.created_at,
         updated_at=credential.updated_at,
@@ -5243,7 +5290,7 @@ async def _own_credential_fields(
         key = str(r.id)
         credential = own.get(key)
         fields[key] = {
-            "uses_own_credential": signs_in_own_account(user, r) and key in seen,
+            "uses_own_credential": acts_with_own_credential(user, r) and key in seen,
             "my_credential": _credential_status(credential) if credential is not None else None,
             "own_account_status": _own_account_status(credential),
             "connected_user_count": counts.get(key, 0) if key in managed else None,

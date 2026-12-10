@@ -24,6 +24,14 @@ _REAL_GET_MCP_FAILURE_HOURS = mcp_client.get_mcp_failure_hours
 
 
 @pytest.fixture(autouse=True)
+def _allow_stdio_servers(monkeypatch):
+    """These tests drive the connection plumbing with stdio servers: the
+    ``DISABLE_STDIO_MCP_SERVERS`` switch, on by default, is covered by
+    ``tests/test_mcp_stdio_launch_switch.py``."""
+    monkeypatch.setattr(mcp_client._config.settings, "disable_stdio_mcp_servers", False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_circuit_state(monkeypatch):
     """Keep Redis-backed helpers out of every test by default.
 

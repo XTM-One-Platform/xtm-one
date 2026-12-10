@@ -83,6 +83,7 @@ from app.services.custom_tool_versioning import record_custom_tool_version
 from app.services.element_scope import normalize_scope_enforcement
 from app.services.skill_versioning import version_skill_if_changed
 from app.services.variable_resolver import rewrite_variable_ids
+from app.tools.mcp_client import stdio_server_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -761,6 +762,8 @@ async def create_agent_from_bundle(
         # server by; a missing or null ``ref`` leaves it unnamed.
         srv_ref = _entry_text(srv_data, "ref", "", section="MCP server")
         srv_transport = srv_data.get("transport", "stdio")
+        if refusal := stdio_server_refusal(srv_transport):
+            raise HTTPException(status_code=422, detail=f"MCP server: {refusal}")
         srv_url = srv_data.get("url")  # a string or null: the bundle's validation
         # A server the bundle names is one this platform will connect to: the
         # MCP server URL policy of the form applies.

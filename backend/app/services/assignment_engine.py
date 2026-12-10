@@ -6460,6 +6460,7 @@ async def execute_assignment_run(
                     else format_mcp_unavailable_prompt(
                         mcp_manager.failed_servers,
                         server_durations=mcp_manager.failed_server_durations,
+                        disabled_servers=mcp_manager.disabled_servers,
                     )
                 )
                 if _mcp_note:
@@ -9124,6 +9125,12 @@ async def execute_assignment_run(
                 _preload_groups = assignment_dispatch.preload_tool_groups(
                     assignment.trigger_config
                 )
+                # A filled Search engine slot of the member's role too (#4699).
+                from app.services.fleet_runs import member_slot_preload_groups
+
+                for _slot_group in await member_slot_preload_groups(db, agent):
+                    if _slot_group not in _preload_groups:
+                        _preload_groups.append(_slot_group)
                 if _preload_groups:
                     loop_kwargs["preload_tool_groups"] = _preload_groups
                 # An event-driven run works in a bounded window (#2430).

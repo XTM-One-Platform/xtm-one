@@ -45,6 +45,8 @@ logger = logging.getLogger(__name__)
 #: The passes whose runs are kept, as ``get_ctem_pass_outcomes`` names them.
 PASS_NAMES: tuple[str, ...] = (
     "attack_surface",
+    # #4703: the case sweep, the pass ``get_fleet_health`` most often reports cancelled.
+    "case_sweep",
     "evidence_health",
     "inventory_staleness",
     "lookup_retry",
@@ -407,6 +409,21 @@ def new_signal_recheck_settings() -> dict[str, Any]:
     }
 
 
+def case_sweep_settings() -> dict[str, Any]:
+    """#4703: what the case sweep runs with: its budget and grace, the recheck's share, the step floor, the cadence."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_case_loop as loop
+
+    return {
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "grace_seconds": passes.PASS_GRACE_SECONDS,
+        "recheck_budget_share": passes.RECHECK_BUDGET_SHARE,
+        "min_steps": 1,
+        "steps": len(loop.SWEEP_STEPS),
+        "cadence_seconds": loop.sweep_seconds(),
+    }
+
+
 def signal_inbox_settings() -> dict[str, Any]:
     """#4172: the constants the signal inbox pass drains with."""
     from app.services import ctem_background_passes as passes
@@ -437,6 +454,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return new_signal_recheck_settings()
     if name == "signal_inbox":
         return signal_inbox_settings()
+    if name == "case_sweep":
+        return case_sweep_settings()
     primary = await get_primary(db)
     if primary is None:
         return {}
@@ -464,6 +483,7 @@ __all__ = [
     "RUNNING",
     "SKIPPED",
     "TRIGGERS",
+    "case_sweep_settings",
     "pass_settings",
     "read",
     "read_all",
