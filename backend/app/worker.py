@@ -246,6 +246,12 @@ async def startup(ctx: dict) -> None:
 
     start_loop_watchdog("worker")
 
+    # Garbage collection pauses bounded by what is new, not by the size of the
+    # heap (#4152); the startup heap is frozen at the end of this hook.
+    from app.core.gc_policy import freeze_startup_heap, install_gc_policy
+
+    install_gc_policy("worker")
+
     # Only the platform migrates, and a deploy starts both images together:
     # every read below and every job would run these models against the
     # previous schema until the platform has migrated (a new
@@ -429,6 +435,8 @@ async def startup(ctx: dict) -> None:
             app_settings.worker_job_timeout,
             effective_doc_concurrency,
         )
+
+    freeze_startup_heap()
 
 
 async def shutdown(ctx: dict) -> None:
@@ -623,6 +631,9 @@ async def shutdown(ctx: dict) -> None:
         shutdown_nova_matching_worker()
     except Exception:
         logger.debug("Nova matching worker shutdown error on worker stop", exc_info=True)
+    from app.core.gc_policy import stop_gc_policy
+
+    stop_gc_policy()
     try:
         from app.core.loop_watchdog import stop_loop_watchdog
 

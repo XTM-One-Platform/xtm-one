@@ -2481,6 +2481,11 @@ async def _run_startup_tasks() -> None:
     watchdog = asyncio.create_task(watch_startup(_startup_settled, task=asyncio.current_task()))
     try:
         await _do_all_startup_work()
+        # What startup built lives as long as the process: collected once, then
+        # no collection walks it again (#4152).
+        from app.core.gc_policy import freeze_startup_heap
+
+        freeze_startup_heap()
     except Exception as exc:
         _startup_error = f"{type(exc).__name__}: {exc}"
         logger.error(
@@ -2616,6 +2621,13 @@ async def lifespan(app: FastAPI):
     from app.core.loop_watchdog import start_loop_watchdog
 
     start_loop_watchdog("web")
+
+    # Garbage collection pauses bounded by what is new, not by the size of the
+    # heap (#4152): installed before the startup work, whose heap is frozen once
+    # it is done (_run_startup_tasks).
+    from app.core.gc_policy import install_gc_policy
+
+    install_gc_policy("web")
 
     # What stops this worker, said by every turn it cuts: a stop
     # signal is recorded before uvicorn's handler sees it, a recycle waits for
@@ -2968,6 +2980,10 @@ async def lifespan(app: FastAPI):
         shutdown_teams_graph_worker()
     except Exception:
         logger.debug("Teams Graph notification worker shutdown error", exc_info=True)
+
+    from app.core.gc_policy import stop_gc_policy
+
+    stop_gc_policy()
 
     # Stop the event-loop watchdog last so it observes the whole shutdown.
     try:

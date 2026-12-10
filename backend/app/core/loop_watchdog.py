@@ -58,6 +58,13 @@ SLOW_COLLECTION_SECONDS = 0.5
 #: The collection in progress, if any: its start (monotonic) and generation.
 #: One collection runs at a time per interpreter, under the GIL.
 _collection: dict[str, Any] = {"started": None, "generation": None}
+#: The last collection that ended: when (monotonic), how long, its generation and thread.
+#: The sampler thread cannot run while a collection holds the GIL, so the stall dump of
+#: a loop a collection blocked is written just after it ended.
+_last_collection: dict[str, Any] = {"ended": None, "seconds": 0.0, "generation": None, "thread": None}
+#: A collection that ended this recently, and took this long, is named in a stall dump.
+_RECENT_COLLECTION_SECONDS = 2.0
+_NOTABLE_COLLECTION_SECONDS = 0.2
 #: The clock of the collection timer (a test sets its own).
 _clock = time.monotonic
 
@@ -98,7 +105,15 @@ def _time_collection(phase: str, info: dict[str, Any]) -> None:
     _collection["started"] = None
     if started is None:
         return
-    seconds = _clock() - started
+    ended = _clock()
+    seconds = ended - started
+    if seconds >= _NOTABLE_COLLECTION_SECONDS:
+        _last_collection.update(
+            ended=ended,
+            seconds=seconds,
+            generation=info.get("generation"),
+            thread=threading.current_thread().name,
+        )
     if seconds >= SLOW_COLLECTION_SECONDS:
         logger.warning(
             "Garbage collection of generation %s took %.1fs on thread '%s' (%s collected, %s uncollectable)",
@@ -119,9 +134,16 @@ def _register_collection_timer() -> bool:
 
 
 def _collection_note() -> str:
-    """Whether a garbage collection is running now, for a stack dump (#4152)."""
+    """Whether a garbage collection is running now or just ended, for a stack dump (#4152)."""
     started = _collection["started"]
     if started is None:
+        ended = _last_collection["ended"]
+        if ended is not None and _clock() - ended <= _RECENT_COLLECTION_SECONDS:
+            return (
+                f"A garbage collection of generation {_last_collection['generation']} ended "
+                f"{_clock() - ended:.1f}s ago after {_last_collection['seconds']:.1f}s "
+                f"on thread '{_last_collection['thread']}'."
+            )
         return "No garbage collection running."
     return (
         f"A garbage collection of generation {_collection['generation']} "
