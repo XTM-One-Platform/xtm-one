@@ -7391,12 +7391,35 @@ _REFETCHABLE_STUB_TEMPLATE = (
     "longer shown and it is re-fetchable. Re-call the tool before stating "
     "anything about it.]"
 )
+#: The same stub when the call is still in the dedup cache (#4596): a re-call
+#: is answered from it without running the tool, so the stub says the
+#: content is unchanged and that ONE re-call returns it whole - never a
+#: series of re-reads. Matched by :data:`_REFETCHABLE_STUB_RE` like the plain
+#: one (the breaker forgives the re-call it invites).
+_REFETCHABLE_STUB_CACHED_TEMPLATE = (
+    "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
+    "working context focused; the result was not empty and is unchanged: ONE "
+    "re-call returns it whole from the cache, without running the tool again. "
+    "Re-call the tool before stating anything about it.]"
+)
+
+
+def _refetchable_stub_pattern(template: str) -> str:
+    return (
+        re.escape(template)
+        .replace(re.escape("{tool}"), r"[^\n]+?")
+        .replace(re.escape("{target}"), r"(?: for [^\n\]]+?)?")
+        .replace(re.escape("{chars}"), r"\d{1,3}(?:,\d{3})*")
+        .replace(re.escape("{digest}"), r"(?:, [^\n\]]+?)?")
+    )
+
+
 _REFETCHABLE_STUB_RE = re.compile(
-    re.escape(_REFETCHABLE_STUB_TEMPLATE)
-    .replace(re.escape("{tool}"), r"[^\n]+?")
-    .replace(re.escape("{target}"), r"(?: for [^\n\]]+?)?")
-    .replace(re.escape("{chars}"), r"\d{1,3}(?:,\d{3})*")
-    .replace(re.escape("{digest}"), r"(?:, [^\n\]]+?)?")
+    "(?:"
+    + _refetchable_stub_pattern(_REFETCHABLE_STUB_TEMPLATE)
+    + "|"
+    + _refetchable_stub_pattern(_REFETCHABLE_STUB_CACHED_TEMPLATE)
+    + ")"
 )
 
 #: Ceiling on the digest a re-fetchable stub keeps of the body it replaced.
@@ -8052,15 +8075,62 @@ def _turn_protection_budget(context_window: int, working_window_tokens: int | No
     )
 
 
+#: Under a working window, the share of the window's compaction target the
+#: turn's protected results may hold in all (#4596): past the single live
+#: budget, a current-turn result no larger than one live budget stays
+#: protected while the protected total is within this gate. Half the target,
+#: so the rest of the transcript keeps the other half and the window gate
+#: (compaction, then the overflow guard) is not what a tool-call-only turn
+#: of a few reads runs into. Stubbing such a result only bought a re-call:
+#: the stub asked for it, the cache replayed it, and the replay pushed the
+#: next sibling out (2.47M input tokens for a run of ~230k).
+_TURN_PROTECTION_GATE_SHARE = 0.5
+
+#: Ceiling on that gate, in live budgets of the working window: the bound
+#: #2430 pins on an event run's steady request (one live budget protected,
+#: one the ordinary pass keeps). A share of a large working window alone
+#: (134,400 chars at 128k tokens) let a long tool-call-only loop of small
+#: reads keep ~150k chars on every request.
+_TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS = 2
+
+
+def _turn_protection_gate_chars(context_window: int, working_window_tokens: int | None) -> int | None:
+    """Characters the turn protection may hold past its budget, or ``None``.
+
+    Only under a working window smaller than the model's (the protection on
+    the model's own window already holds four live budgets):
+    :data:`_TURN_PROTECTION_GATE_SHARE` of the working window's compaction
+    target, at most :data:`_TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS` live
+    budgets of that window.
+    """
+    window = _working_window(context_window, working_window_tokens)
+    if window >= context_window:
+        return None
+    return min(
+        int(window * _COMPACTION_TARGET_UTILIZATION * _CHARS_PER_TOKEN * _TURN_PROTECTION_GATE_SHARE),
+        _TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS * _compute_live_tool_result_budget(window),
+    )
+
+
 def _unwritten_turn_results(
     messages: list[ChatMessage],
     *,
     is_history: Callable[[ChatMessage], bool],
     budget_chars: int | None = None,
+    exclude: Callable[[ChatMessage], bool] | None = None,
+    gate_chars: int | None = None,
 ) -> set[int]:
     """``id()`` of the current-turn tool results no substantive assistant
     message follows - the results the model has not written a word since -
-    newest first up to *budget_chars* (``None``: all of them)."""
+    newest first up to *budget_chars* (``None``: all of them).
+
+    *exclude* names results protected by another rule (a re-fetch pinned for
+    the turn, #4596): they are neither returned nor counted, so they never
+    spend the budget the others need. Past *budget_chars*, a result no larger
+    than *budget_chars* is still protected while the protected total stays
+    within *gate_chars* (``None``: no such extension); a larger one, or one
+    past the gate, ends the walk as before.
+    """
     last_substantive = -1
     for index in range(len(messages) - 1, -1, -1):
         msg = messages[index]
@@ -8073,14 +8143,16 @@ def _unwritten_turn_results(
     candidates = [
         msg
         for msg in messages[last_substantive + 1 :]
-        if msg.role == "tool" and not is_history(msg)
+        if msg.role == "tool" and not is_history(msg) and not (exclude is not None and exclude(msg))
     ]
     protected: set[int] = set()
     used = 0
     for msg in reversed(candidates):
         size = message_payload_chars(msg)
         if budget_chars is not None and used + size > budget_chars:
-            break
+            within_gate = gate_chars is not None and size <= budget_chars and used + size <= gate_chars
+            if not within_gate:
+                break
         used += size
         protected.add(id(msg))
     return protected
@@ -8329,6 +8401,7 @@ def _clear_stale_tool_results(
     live_budget_chars: int,
     *,
     is_unseen: UnseenPredicate | None = None,
+    is_cached_call: Callable[[str, object], bool] | None = None,
 ) -> int:
     """Keep the most-recent tool-result bytes; stub older, re-fetchable ones.
 
@@ -8359,6 +8432,10 @@ def _clear_stale_tool_results(
     trace 722375f1 turned one missing image into 84 identical downloads. That
     stub names the file ids and points at ``read_file_content`` instead, and
     never says "re-fetchable" or "re-call the tool".
+
+    *is_cached_call(tool name, arguments)* says whether a re-call of the
+    cleared result is answered from the dedup cache: its stub is then
+    :data:`_REFETCHABLE_STUB_CACHED_TEMPLATE` (unchanged, one re-call).
     """
     tool_indices = [i for i, m in enumerate(messages) if m.role == "tool"]
     if len(tool_indices) <= 1:
@@ -8409,9 +8486,15 @@ def _clear_stale_tool_results(
             # It keeps a digest of the body, so it never reads as empty (#2722).
             if call_arguments is None:
                 call_arguments = _tool_call_arguments_by_result(messages)
-            stub = _REFETCHABLE_STUB_TEMPLATE.format(
+            _arguments = call_arguments.get(idx)
+            _template = (
+                _REFETCHABLE_STUB_CACHED_TEMPLATE
+                if is_cached_call is not None and _arguments is not None and is_cached_call(msg.name or "", _arguments)
+                else _REFETCHABLE_STUB_TEMPLATE
+            )
+            stub = _template.format(
                 tool=msg.name or "tool",
-                target=_tool_call_target(call_arguments.get(idx)),
+                target=_tool_call_target(_arguments),
                 chars=f"{body_len:,}",
                 digest=_tool_result_digest(body),
             )
@@ -12094,6 +12177,32 @@ async def run_agent_loop(
     # passes run: a new batch joins the set, a substantive message empties it.
     _entry_tool_results: dict[int, LLMMessage] = dict(consumed_tool_results)
     _turn_protected_ids: set[int] = set()
+    # ── Re-fetch pins (#4596) ──
+    # The FIRST dedup-cache replay of a call key in this turn is pinned: no
+    # body-clearing pass stubs it again this turn, and it is held OUT of the
+    # turn protection's budget (it takes the slot of the original it
+    # replaces, which is already a stub), so a re-call never pushes its
+    # siblings out and never re-opens the clear / re-call cycle. Held strongly
+    # by identity like the maps above. The window gate (the overflow guard
+    # and the emergency prune) still bounds a pinned message.
+    # One pin per call key: a later replay of the same key (its copy collapsed
+    # into a pointer at the newer one) takes the pin over, so the data the
+    # pointer names is never the copy that gets stubbed.
+    _refetch_pin_by_key: dict[tuple[str, str], LLMMessage] = {}
+    _refetch_pins: dict[int, LLMMessage] = {}
+
+    def _pin_refetch(key: tuple[str, str] | None, msg: LLMMessage) -> None:
+        """Pin *msg*, a dedup-cache replay of *key*, for the rest of the turn."""
+        if key is None:
+            return
+        previous = _refetch_pin_by_key.get(key)
+        if previous is not None:
+            _refetch_pins.pop(id(previous), None)
+        _refetch_pin_by_key[key] = msg
+        _refetch_pins[id(msg)] = msg
+
+    def _is_refetch_pinned(msg: LLMMessage) -> bool:
+        return _refetch_pins.get(id(msg)) is msg
 
     def _is_history_tool_result(msg: LLMMessage) -> bool:
         return _entry_tool_results.get(id(msg)) is msg
@@ -12191,18 +12300,32 @@ async def run_agent_loop(
 
     def _refresh_turn_protection() -> None:
         _turn_protected_ids.clear()
+        _ctx = _resolve_ctx_window()
         _turn_protected_ids.update(
             _unwritten_turn_results(
                 messages,
                 is_history=_is_history_tool_result,
-                budget_chars=_turn_protection_budget(_resolve_ctx_window(), working_window_tokens),
+                budget_chars=_turn_protection_budget(_ctx, working_window_tokens),
+                # A pinned re-fetch holds the slot of the original it
+                # replaces: it never spends the budget its siblings need.
+                exclude=_is_refetch_pinned,
+                gate_chars=_turn_protection_gate_chars(_ctx, working_window_tokens),
             )
         )
 
     def _is_protected_tool_body(msg: LLMMessage) -> bool:
-        """The predicate the BODY-clearing passes take: unseen, pinned, or a
-        current-turn result no substantive assistant text has followed yet."""
-        return _is_unseen_tool_result(msg) or id(msg) in _turn_protected_ids
+        """The predicate the BODY-clearing passes take: unseen, pinned, a
+        re-fetch already served once this turn (#4596), or a current-turn
+        result no substantive assistant text has followed yet."""
+        return _is_unseen_tool_result(msg) or _is_refetch_pinned(msg) or id(msg) in _turn_protected_ids
+
+    def _stub_call_is_cached(name: str, arguments: object) -> bool:
+        """Whether a re-call of the tool *name* with *arguments* is served
+        from the dedup cache now: the stub then says one re-call is enough."""
+        orig = _tool_name_map.get(name, name)
+        if _is_dedup_exempt(orig, _live_state_tools) or not isinstance(arguments, dict):
+            return False
+        return _cached_read(_dedup_key(orig, arguments, _cosmetic_arguments)) is not None
 
     def _consume_transcript(
         iter_outcome: dict[str, Any] | None = None, *, phase: str = "iteration"
@@ -13614,6 +13737,7 @@ async def run_agent_loop(
                 messages,
                 live_budget_chars=_compute_live_tool_result_budget(_work_window),
                 is_unseen=_is_protected_tool_body,
+                is_cached_call=_stub_call_is_cached,
             )
             _clear_stale_tool_result_files(
                 messages,
@@ -17693,6 +17817,8 @@ async def run_agent_loop(
                             files=list(_cached_hit.files) if _cached_hit.files else None,
                         )
                     )
+                    # A re-fetch is never re-stubbed this turn (#4596).
+                    _pin_refetch(_tc_cache_key, messages[-1])
                     _record_breaker_answer(tc)
                     # A replay crosses the same vision boundary as the call
                     # it replays: an image the model has already been
@@ -18648,6 +18774,9 @@ async def run_agent_loop(
                             ),
                         )
                     )
+                    if _ri in _cache_hit_indices:
+                        # A re-fetch is never re-stubbed this turn (#4596).
+                        _pin_refetch(_call_keys[_ri], messages[-1])
                     _record_breaker_answer(tc)
                     if not isinstance(result, BaseException):
                         _admit_tool_result_images(messages[-1])
