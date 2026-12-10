@@ -46,7 +46,7 @@ import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
-import { SignalSourcesPanel } from "./SignalSourcesPanel";
+import { SignalPathsTab } from "./SignalPathsTab";
 import {
   CONFIGURATION_TABS,
   configurationHref,
@@ -102,7 +102,7 @@ export default function SignalsConfiguration() {
       {tab === "sources" && <SourcesTab />}
       {tab === "paths" && (
         <div data-testid="ctem-signal-sources-page">
-          <SignalSourcesPanel />
+          <SignalPathsTab />
         </div>
       )}
       {tab === "destinations" && <DestinationsTab />}
@@ -191,9 +191,11 @@ function SourcesTab() {
     {
       key: "name",
       header: "Source",
+      // The primary name column takes the free width: the table spans its card like every other table (Sam, 10 Dec 2026,
+      // #4686 "Column widths"); the secondary columns step aside below 56rem (hideBelow), so 1080 never scrolls (B5 on #4736).
+      fill: true,
       cell: (r) => (
-        // Capped at 12rem in a card under 72rem (the 852 px card at 1080: fr was 902/852 with a 24rem cap), 24rem above (B5 on #4736).
-        <span className="flex min-w-[10rem] max-w-[12rem] items-center gap-2 @6xl:max-w-[24rem]">
+        <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
             <TruncatedText text={nameOf(r)} className="block" />
@@ -209,7 +211,7 @@ function SourcesTab() {
     {
       key: "kinds",
       header: "Produces",
-      // Capped with an ellipsis and the full list in its tooltip: the table keeps its natural width (B1, B4 on #4736).
+      // Capped with an ellipsis and the full list in its tooltip, so the free width goes to Source (B1, B4 on #4736).
       cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[12rem]" />,
       sortValue: (r) => kindsText(r),
       csv: (r) => kindsText(r),
@@ -295,9 +297,6 @@ function SourcesTab() {
         columns={columns}
         rowKey={addedSourceKey}
         server={{ total: sources.data?.total ?? 0 }}
-        // No column takes the free width: the table stops at its natural width (Sam, 10 Dec 2026, #4686
-        // "Column widths"; B1 on #4736).
-        naturalWidth
         searchPlaceholder={t_i18n("Search sources")}
         filters={[
           {

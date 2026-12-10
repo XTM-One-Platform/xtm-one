@@ -23,6 +23,11 @@ export function configurationHref(tab: ConfigurationTab = "sources", search = ""
   return `${SIGNALS_CONFIGURATION_PATH}/${tab}${query === "?" ? "" : query}`;
 }
 
+/** The page of one trigger path (#4686 slice 3a): its integrations, added and removed there. */
+export function signalPathHref(pathId: string): string {
+  return `${SIGNALS_CONFIGURATION_PATH}/paths/${encodeURIComponent(pathId)}`;
+}
+
 /** The tab a URL segment names; anything else reads as Sources. */
 export function readConfigurationTab(segment: string | undefined): ConfigurationTab {
   return CONFIGURATION_TABS.find((t) => t === segment) ?? "sources";

@@ -24071,5 +24071,22 @@
   "No signal source added. Add the integrations you want signals from, then route them to trigger paths.": "Aucune source de signaux ajoutée. Ajoutez les intégrations dont vous voulez les signaux, puis routez-les vers des chemins de déclenchement.",
   "{count, plural, =0 {No source paused} one {Source paused} other {# sources paused}}": "{count, plural, =0 {Aucune source mise en pause} one {Source mise en pause} other {# sources mises en pause}}",
   "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}": "{count, plural, =0 {Aucune source reprise} one {Source reprise} other {# sources reprises}}",
-  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {Aucune source retirée} one {Source retirée} other {# sources retirées}}"
+  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {Aucune source retirée} one {Source retirée} other {# sources retirées}}",
+  "Back to Paths": "Retour aux chemins",
+  "Built in": "Intégré",
+  "Add integrations": "Ajouter des intégrations",
+  "Add a new source": "Ajouter une nouvelle source",
+  "Path settings": "Paramètres du chemin",
+  "Add integrations to {path}": "Ajouter des intégrations à {path}",
+  "Pick the added sources to route to this path. The suggested ones feed it by default.": "Choisissez les sources ajoutées à router vers ce chemin. Les sources suggérées l’alimentent par défaut.",
+  "No compatible source is added yet. Add a new source to route it here.": "Aucune source compatible n’est encore ajoutée. Ajoutez une nouvelle source pour la router ici.",
+  "{count, plural, =0 {No integration added} one {Integration added} other {# integrations added}}": "{count, plural, =0 {Aucune intégration ajoutée} one {Intégration ajoutée} other {# intégrations ajoutées}}",
+  "{count, plural, =0 {No integration} one {# integration} other {# integrations}}": "{count, plural, =0 {Aucune intégration} one {# intégration} other {# intégrations}}",
+  "The routes were not changed": "Les routes n’ont pas été modifiées",
+  "This trigger path does not exist.": "Ce chemin de déclenchement n’existe pas.",
+  "Remove {name} from this path?": "Retirer {name} de ce chemin ?",
+  "Its signals to this path stop. The signals already recorded stay.": "Ses signaux vers ce chemin s’arrêtent. Les signaux déjà enregistrés restent.",
+  "Integration removed": "Intégration retirée",
+  "Integrations routed to this path": "Intégrations routées vers ce chemin",
+  "No source routes signals to this path yet.": "Aucune source ne route encore de signaux vers ce chemin."
 }

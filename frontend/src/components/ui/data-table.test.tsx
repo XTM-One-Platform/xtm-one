@@ -113,19 +113,6 @@ describe("DataTable", () => {
     expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
   });
 
-  // Sam, 10 Dec 2026 (#4686 "Column widths"): a natural-width table gives no column the free width.
-  it("stops at its natural width: no fill column, the table marked for the lab render", () => {
-    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
-    renderTable({ columns: filled, naturalWidth: true });
-    expect(screen.getByRole("table")).toHaveAttribute("data-natural-width", "true");
-    expect(screen.getByText("12").closest("td")).not.toHaveAttribute("data-fill");
-  });
-
-  it("keeps the full width without naturalWidth", () => {
-    renderTable();
-    expect(screen.getByRole("table")).not.toHaveAttribute("data-natural-width");
-  });
-
   it("filters by a column value, counts the filter and clears it", () => {
     renderTable();
     const pill = screen.getAllByRole("button", { name: /Status/ }).find((button) => button.hasAttribute("aria-expanded"));
@@ -301,29 +288,6 @@ describe("DataTable", () => {
       // overflowed by the scrollbar's width (UX round 1 on #1356, B1).
       expect(content.style.width).toBe("792px");
       expect(within(content).getByRole("button", { name: "Clear all filters" })).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-      width.mockRestore();
-      globalThis.ResizeObserver = original;
-    }
-  });
-
-  it("keeps the no-results row inside the table's own frame at natural width (UX round 2 on #4736, B5 class)", () => {
-    const original = globalThis.ResizeObserver;
-    // The Sources tab at 1080: an 852 px scroll area, the frame drawn on the table itself (2 px of border).
-    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(852);
-    globalThis.ResizeObserver = class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    } as unknown as typeof ResizeObserver;
-    vi.useFakeTimers();
-    try {
-      renderTable({ naturalWidth: true });
-      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zulu" } });
-      act(() => vi.advanceTimersByTime(300));
-      // 852 drew the table 854/852: the row is the scroll area less the table's border.
-      expect(screen.getByTestId("data-table-no-results").style.width).toBe("850px");
     } finally {
       vi.useRealTimers();
       width.mockRestore();
