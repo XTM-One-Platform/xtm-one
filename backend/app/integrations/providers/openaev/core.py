@@ -1182,7 +1182,8 @@ def register_core(
         """Add an inject (action step) to a scenario.
 
         An action whose payload runs a destructive command (a service, task,
-        account or registry change) and carries no cleanup command is created
+        account or registry change, a file written outside temp, #4652) and
+        carries no cleanup command is created
         disabled and the answer says so (xtm-one #4108), unless
         *allow_destructive_without_cleanup* is true.
 
