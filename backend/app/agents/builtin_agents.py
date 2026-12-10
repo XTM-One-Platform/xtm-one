@@ -1133,6 +1133,7 @@ BUILTIN_AGENTS: list[dict] = [
             "add_opencti_marking",
             "add_opencti_to_container",
             "apply_opencti_draft",
+            "create_opencti_background_task",
             "create_opencti_container",
             "create_opencti_draft",
             "create_opencti_entity",
@@ -1144,6 +1145,7 @@ BUILTIN_AGENTS: list[dict] = [
             "create_opencti_relationship",
             "delete_opencti_draft",
             "delete_opencti_entity",
+            "delete_opencti_file",
             "delete_opencti_relationship",
             "edit_opencti_playbook_graph",
             "import_opencti_dashboard",
@@ -3472,7 +3474,10 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "to it and stop, never a second loop), set the case in_progress, run your loop "
             "and write every result on the case: the validation with "
             "record_ctem_case_validation, the ticket with sync_ctem_case_ticket, notes "
-            "with update_ctem_case. A second open case for the same fix (the same product under another "
+            "with update_ctem_case. Just before every state write or gate filing, re-read the case "
+            "with get_ctem_case and pass the state it shows as expected_state; when the case is "
+            "closed (resolved, accepted_risk, mitigated_watching), add one note to the work item and "
+            "stop: a person may have closed it while you worked. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
             "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
             + CTEM_STALE_ASSET_PROOF_RULE

@@ -342,11 +342,13 @@ async def test_a_stopped_pass_with_a_slow_decide_still_commits_rows(
     db = _db(rows)
     counts = await store.recheck_new(db, now=NOW, batch=500, deadline=BUDGET, progress=progress)
     decided = counts.get("to_validate", 0)
-    assert decided == 2 and counts["deferred"] == 498
+    # #4524 slice 5: a 500-row batch keeps half the 20 s left for its decisions (decide_reserve), not 5 s:
+    # the prefetch stops at 10 s and four slow rows are decided instead of two.
+    assert decided == 4 and counts["deferred"] == 496
     # Before the second reopen nothing was committed below DECIDE_CHECKPOINT_ROWS rows: each slow row is now
     # committed after it, before the pass's own stop, and counted in the outcome a stopped pass reports.
-    assert db.commits == 2
-    assert progress.outcome() == {"to_validate": 2, "deferred": 498}
+    assert db.commits == 4
+    assert progress.outcome() == {"to_validate": 4, "deferred": 496}
 
 
 async def test_the_same_facts_are_resolved_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -420,6 +422,7 @@ async def test_drain_new_selects_fewer_rows_after_a_pass_that_decided_nothing(
     progress = store.LookupRetryProgress()
     await store.drain_new(_db(rows), now=NOW, batch=500, deadline=BUDGET, progress=progress, budget_seconds=0.0)
     assert progress.selected == store.DECIDE_CHECKPOINT_ROWS
-    # Its own outcome sizes the next pass: all decided, the whole batch again.
+    # Its own outcome sizes the next pass: all decided, twice its batch (#4524: never straight back to 500).
     assert store._previous_new_pass is progress
-    assert store._adaptive_batch(500, progress) == 500
+    assert progress.batch == store.DECIDE_CHECKPOINT_ROWS
+    assert store._adaptive_batch(500, progress) == 2 * store.DECIDE_CHECKPOINT_ROWS

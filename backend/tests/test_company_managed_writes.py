@@ -231,6 +231,8 @@ _NOT_WRITER_GATED = {
         "sweep_shared_state_lifecycle",
         "shared_state_hygiene_counts",
         "visible_shared_state_hygiene_counts",
+        # The keys the sweep's item names (#4562): a read of the same scope.
+        "shared_state_hygiene_keys",
         "report_shared_state_hygiene",
     },
     wi_service: {

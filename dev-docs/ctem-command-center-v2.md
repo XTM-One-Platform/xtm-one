@@ -352,6 +352,25 @@ person may read); the runs, findings and hours saved of the page follow it.
   | Model, embedding and knowledge base health (`ModelConfigWarnings`, `KBHealthWarnings`) | no | a broken platform state that stops the analysis; it goes when fixed |
   | Enterprise upsell (Community Edition) | no | the edition locks the page's AI; it goes with an Enterprise licence |
 
+### 4.9 Home and phase pages reorganised (#4492, Sam, 9 Dec 2026)
+
+The default home, top to bottom: the header (posture and organization cells; the Top risk cell is gone; the Organization cell opens the posture dialog), the **exposure funnel**, Act now and Cases side by side (50/50), the Exposure briefing, the **four number tiles**, the lifecycle band (no signals counter; the ring key on its left edge). Stats and coverage, Done for you, the fleets row and the compact prioritization funnel are in the catalog (Customize); a layout saved before keeps drawing as saved, the new widgets in its catalog.
+
+**Exposure funnel** (`ctem/exposure-funnel.ts`, `ExposureFunnelCard.tsx`), read from `GET /ctem-signals/counts?group_by=state&group_by=<breakdown>`. Each stage is a set of signal states, so each nests in the one before it and each drop is the difference:
+
+| Stage | Signal states | Drops before it |
+|---|---|---|
+| Signals | every state | |
+| In scope | `to_validate`, `watchlist`, `confirmed`, `case_opened`, `case_closed` | `new`, `discarded` |
+| Validated | `confirmed`, `case_opened`, `case_closed` | `to_validate`, `watchlist` |
+| In an open case | `case_opened` | `confirmed` (no case yet), `case_closed` |
+
+The branch counts **cases**, not signals (several signals share a case): open cases (`GET /ctem-cases/overview` `counts` over `CTEM_OPEN_CASE_STATES`) = waiting for decision + in work (every other open state); resolved, mitigated and watching, accepted risk beside. Every band splits on the same lines: by source (default), by lens (`inside`, `outside`, `world`) or by signal type (trigger path); past six lines the rest sum into Other.
+
+**Number tiles** (`ctem/number-tiles.ts`, `NumberTilesCard.tsx`), each opening the list it counts: waiting for your decision (overview `waiting`), cases past their SLA (the Cases list's `overdue` flag, by state), new signals in scope over 72 h against the 72 h before (signal counts by `recorded_day`, the In scope states), cases resolved since yesterday against the day before (`state_since` of resolved cases). Certificates and internet-facing services are not read by the loop: no tile shows them.
+
+**Phase pages** (`CtemStageDetail.tsx`), one layout: the header band with no link out to a module; row 1, two metric widgets 50/50 (`ctem/phase-metrics.ts`: the stage facts by label, a percentage drawn as a bar, a fact not computed as `--`, one action: connect the product that feeds the widget, or the gap the facts show with its link); row 2, the AI assessment (3/5) and Cases opened in this phase (2/5); row 3, the history. The Prioritization funnel, the stage heroes, the mixes and the Metrics card leave the phase pages.
+
 ## 5. States
 
 | State | Value band | Act now | Done for you | Lifecycle | Stats | Fleets row |
@@ -397,7 +416,7 @@ from Customize (the widget stays in the registry and in saved layouts).
 | X2 | Vertical switcher (cyber, FIMI, fraud) | Value band top line | n/a |
 | X3 | `DashboardNotices` region | Kept above the value band | n/a |
 | X4 | Auto-generation of a missing briefing on first open | Kept, unchanged | n/a |
-| X5 | Deep links: `/ctem/:stage`, `/briefing`, `/agents/:id`, `/agents/new`, `/operations/executions`, `/operations/executions?filter=digests`, `/operations/executions/:id`, `/integrations`, `/integrations/new?provider=`, `/settings/platform#xtm-hub`, `/chat`, `/flows/fleets`, module deep links (`ctemDeepLink`, `ctemBestDeepLink`) | All kept; added `/value`, `/value/methodology`, `/operations/work-items` | n/a |
+| X5 | Deep links: `/ctem/:stage`, `/briefing`, `/agents/:id`, `/agents/new`, `/operations/executions`, `/operations/executions?filter=digests`, `/operations/executions/:id`, `/integrations`, `/integrations/new?provider=`, the registration card (`/settings/platform#xtm-hub`, or `/filigran-experience#xtm-hub` with the `FILIGRAN_EXPERIENCE` flag on: `xtmHubConnectPath()`, see [the flag's doc](filigran-experience-feature-flag.md)), `/chat`, `/flows/fleets`, module deep links (`ctemDeepLink`, `ctemBestDeepLink`) | All kept; added `/value`, `/value/methodology`, `/operations/work-items` | n/a |
 
 Stage page parity rows (what the v1 stage card shows, kept on `/ctem/:stage`;
 most already exist on the page, V4 adds the missing ones):

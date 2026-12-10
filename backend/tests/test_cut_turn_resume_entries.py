@@ -449,7 +449,15 @@ async def test_an_account_turn_cut_while_handing_too_many_recipients_to_the_owne
         conversation_name="Hello all",
         reply_recipients=3,
     )
-    decision = SimpleNamespace(must_reply=False, instructions="", rule_name="Everyone", ai_label=False, access=None)
+    decision = SimpleNamespace(
+        must_reply=False,
+        instructions="",
+        rule_name="Everyone",
+        ai_label=False,
+        access=None,
+        owner_instruction=False,
+        destination=None,
+    )
 
     with pytest.raises(asyncio.CancelledError):
         await pipeline._answer(SimpleNamespace(get=_db_get), account, event, decision, after_grace=False)

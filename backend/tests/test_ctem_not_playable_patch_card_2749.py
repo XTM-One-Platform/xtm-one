@@ -150,7 +150,7 @@ def test_a_non_closing_agent_option_that_is_neither_manual_nor_cleanup_is_kept()
     assert _by_label(out)["Validate manually"]["key"] == out["recommendation"]
 
 
-def test_six_agent_options_are_never_cut_for_stock_ones_and_the_card_names_what_it_left_out() -> None:
+def test_six_agent_options_are_never_cut_for_stock_ones_and_the_card_names_no_internal_cap() -> None:
     ask = {
         **_ASK,
         "options": [
@@ -162,7 +162,8 @@ def test_six_agent_options_are_never_cut_for_stock_ones_and_the_card_names_what_
     out = _complete(ask)
     assert [o["label"] for o in out["options"]] == [o["label"] for o in ask["options"]]
     assert out["recommendation"] == "C"
-    assert "Not shown for room:" in str(out["context"])
+    # The cap is no reader's business (#4587): nothing about it reaches the context.
+    assert "Not shown for room" not in str(out["context"])
     assert normalize_ask(out) is not None
 
 

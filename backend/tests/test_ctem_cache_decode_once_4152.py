@@ -10,6 +10,7 @@ until the marker changes and decodes off the loop.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -50,6 +51,10 @@ async def test_a_stored_stack_is_decoded_once_until_it_is_written_again() -> Non
     assert first is not second  # each caller gets a list of its own
 
     await source._store_stack(redis, key, [{"label": "Firefox"}])
+    await source._cached_stack(redis, key)  # the held stack answers, the new one decodes behind
+    task = source._DECODING.get(key)
+    assert task is not None
+    await task
     assert await source._cached_stack(redis, key) == [{"label": "Firefox"}]
     assert redis.value_reads[key] == 2
 
@@ -120,3 +125,64 @@ async def test_the_decoded_cache_is_bounded(monkeypatch: pytest.MonkeyPatch) -> 
         await source._cached_stack(redis, f"ctem:cases:matcher-stack:v2:test-bound:{n}")
     assert len(source._DECODED) == source._DECODED_MAX
     assert "ctem:cases:matcher-stack:v2:test-bound:0" not in source._DECODED
+
+
+@pytest.mark.asyncio
+async def test_a_new_stack_marker_is_decoded_in_the_background_while_the_held_stack_answers() -> None:
+    # ctem.one 74215c3: every stack rebuild (a new marker every 5.5 min) made the next view of
+    # each pod decode the 7,686-entry stack on the request path, 1.0 to 3.3 s of its stack step.
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-serve-held:1"
+    await source._store_stack(redis, key, [{"label": "Chrome"}])
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]
+
+    await source._store_stack(redis, key, [{"label": "Firefox"}])
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]  # the held one answers
+    task = source._DECODING.get(key)
+    assert task is not None
+    await task
+    assert await source._cached_stack(redis, key) == [{"label": "Firefox"}]
+    assert redis.value_reads[key] == 2  # the background decode alone read the new value
+
+
+@pytest.mark.asyncio
+async def test_one_background_decode_per_key() -> None:
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-one-decode:1"
+    await source._store_stack(redis, key, [{"label": "Chrome"}])
+    await source._cached_stack(redis, key)
+    await source._store_stack(redis, key, [{"label": "Firefox"}])
+
+    await source._cached_stack(redis, key)
+    first = source._DECODING.get(key)
+    await source._cached_stack(redis, key)
+    assert source._DECODING.get(key) is first
+    assert first is not None
+    await first
+    await asyncio.sleep(0)  # the done callback runs on the next loop turn
+    assert key not in source._DECODING
+
+
+@pytest.mark.asyncio
+async def test_a_first_read_without_a_held_stack_decodes_inline() -> None:
+    redis = _CountingRedis()
+    key = "ctem:cases:matcher-stack:v2:test-first-inline:1"
+    await source._store_stack(redis, key, [{"label": "Chrome"}])
+    source._DECODED.pop(key, None)
+
+    assert await source._cached_stack(redis, key) == [{"label": "Chrome"}]
+    assert key not in source._DECODING
+
+
+@pytest.mark.asyncio
+async def test_an_opencti_read_with_a_new_marker_is_decoded_inline() -> None:
+    # The OpenCTI read keeps its own stale rules: a new marker is never answered by the old value.
+    redis = _CountingRedis()
+    key = "ctem:cases:opencti-read:test-inline-new-marker"
+    await source._store_opencti_read(redis, key, source.OpenCtiRead([], True))
+    await source._cached_opencti_read(redis, key)
+    await source._store_opencti_read(redis, key, source.OpenCtiRead([], False))
+
+    found = await source._cached_opencti_read(redis, key)
+    assert found is not None and found.complete is False
+    assert key not in source._DECODING

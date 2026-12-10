@@ -1108,6 +1108,26 @@ async def _undrained_item_state(item: dict[str, Any]) -> str | None:
     return state if state in UNDRAINED_PICKUP_STATES else None
 
 
+#: The classes and the disposition that would file a not-found on an id the run never saw as the
+#: module's behaviour: the agent's own error left friction review that way (#4559).
+UNSEEN_ID_REFUSED_CLASSES: tuple[str, ...] = ("knowledge", "platform_acceptable")
+
+
+def _refuse_hiding_an_unseen_id(row: AgentFriction, friction_class: str, disposition: str) -> None:
+    """Refuse to accept a tool error whose id the run never saw (``app/tools/id_provenance.py``)."""
+    from app.tools.id_provenance import ID_NOT_SEEN_MARKER
+
+    if row.kind != "tool_error" or ID_NOT_SEEN_MARKER not in (row.evidence or ""):
+        return
+    if disposition == "accepted" or friction_class in UNSEEN_ID_REFUSED_CLASSES:
+        raise ValueError(
+            "this not-found answered an id that appears in no source of the run (the friction carries "
+            f"'{ID_NOT_SEEN_MARKER}'): it is the agent's own error, not the module's answer. Read the id "
+            "again from its source, then dispose it procedure with the skill or prompt section that carries "
+            "the fix (or work_item / shared_state); the friction stays undisposed"
+        )
+
+
 def _undrained_item_message(item_id: str, state: str) -> str:
     why = (
         "its owner has no work-item inbox"
@@ -1186,6 +1206,7 @@ async def dispose_friction(
             or row.agent_id in supervised
         ):
             raise FrictionNotFoundError(friction_id)
+        _refuse_hiding_an_unseen_id(row, friction_class, disposition)
         row.friction_class = friction_class
         row.disposition_kind = disposition
         row.disposition_ref = ref or None

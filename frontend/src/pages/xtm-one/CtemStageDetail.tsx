@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * CTEM stage overview - the full, actionable per-phase page (one per card).
+ * CTEM phase page: one layout for the five phases (#4492, Sam, 9 Dec 2026).
  *
- * Deep-dive for a single CTEM stage in the user's active vertical: the score +
- * band, the AI analyst's assessment (headline, narrative, the metrics that
- * matter, and a concrete recommended action), the full KPI set + visualizations,
- * the scoring methodology, the owning analyst, the products that feed the stage
- * (with connect / enrich CTAs), and the organization context notice of
- * Settings (the only company context, #11464): missing, partial (fields
- * named) or a quiet confirmation. Two scores, labelled: Quantitative (the
- * metrics) and Qualitative (read against the organization context).
+ * The header band (score, organization score, period; no link out to a
+ * module), then three rows and nothing else: two metric widgets 50/50 that
+ * measure how well the phase runs and say what is missing (`phase-metrics.ts`),
+ * the AI assessment (60%) beside the cases opened in this phase (40%), and the
+ * history of the phase at full width. The organization context notice of
+ * Settings (the only company context, #11464) sits under the header when the
+ * context is missing or partial.
  */
 import { useEffect, useRef, useState } from "react";
 import { useNow } from "@/hooks/useTick";
 import { useParams, useNavigate } from "react-router-dom";
-import {
-  Sparkles, RefreshCw, Lightbulb, Bot, ExternalLink, Plus, ShieldCheck,
-  Lock, Radar, TrendingUp,
-} from "lucide-react";
+import { Sparkles, RefreshCw, Lightbulb, Bot, ShieldCheck, Lock, Radar, TrendingUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -30,20 +26,19 @@ import { useAiActionDisabled } from "@/hooks/useAiDisabled";
 import { NotFoundState } from "@/components/ui/not-found-state";
 import { Tip } from "@/components/ui/tooltip";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
-import { cn, safeExternalUrl, exactMetricValue, formatMetricValue } from "@/lib/utils";
+import { cn, exactMetricValue, formatMetricValue } from "@/lib/utils";
+import { MetricInfo } from "@/components/ui/metric-info";
 import {
-  CTEM_BAND_CONFIG, CTEM_PRODUCT_INFO, CTEM_VERTICAL_CONFIG, CTEM_STAGE_KEYS,
-  CTEM_EXPECTATION_BUCKETS, ctemExpectationLabel, ctemExpectationOrder, ctemBestDeepLink,
-  type CtemVerticalKey,
+  CTEM_BAND_CONFIG, CTEM_VERTICAL_CONFIG, CTEM_STAGE_KEYS,
+  type CtemStageKey, type CtemVerticalKey,
 } from "@/lib/constants";
 import { useFormatter } from "@/i18n";
 import { useMe } from "@/hooks/api/useAuthApi";
 import {
   useCtemPosture, useCtemPostureHistory, useCtemStageAssessment, useRefreshStageAssessment,
 } from "@/hooks/api/useCtemMetricsApi";
-import type { CtemStage, CtemVertical } from "@/types";
-import { MetricInfo } from "@/components/ui/metric-info";
-import { signedDelta, SeverityBars, ValidationDonut, MiniMeter, LegendDot, TrendChart, type TrendSeries } from "./ctem/ctem-viz";
+import type { CtemVertical } from "@/types";
+import { signedDelta, TrendChart, type TrendSeries } from "./ctem/ctem-viz";
 import { CompanyContextNotice, ContextScoredLine } from "./ctem/CompanyContextNotice";
 import { demoStageByKey } from "./ctem/ctem-demo";
 import { TREND_PERIODS, formatTrendDay, historyWindow, seriesChange, type TrendPeriod } from "./ctem/trend-window";
@@ -52,162 +47,10 @@ import { AssessmentFreshness, shouldAutoGenerate } from "./ctem/assessment-fresh
 import { postureBusy } from "./ctem/landing-refresh";
 import { StageSignInHint } from "./ctem/stage-sign-in-hint";
 import { Spinner } from "@filigran/design-system";
-import { ScopingRing, DiscoveryArea, ValidationMatrix, type DiscoveryPoint } from "./ctem/stage-heroes";
-import { DiscoveryMix } from "./ctem/DiscoveryMix";
-import { TriggerPathsCard } from "./ctem/loop/TriggerPathsCard";
-import { ScopingMix } from "./ctem/ScopingMix";
-import { ValidationMix } from "./ctem/ValidationMix";
-import { PrioritizationMix } from "./ctem/PrioritizationMix";
-import { MobilizationMix } from "./ctem/MobilizationMix";
-import { savedLayoutFramework } from "./ctem/dashboard-context";
 import { CtemPageHeader } from "./ctem/CtemPageHeader";
-import type { CtemFact } from "@/types";
-
-/** A fact's numeric value by its label, or null. */
-function factNumber(facts: CtemFact[] | undefined, label: string): number | null {
-  const v = facts?.find((f) => f.label === label)?.value;
-  return typeof v === "number" ? v : null;
-}
-
-/**
- * The hero viz of a stage page (dev-docs/ctem-stage-viz.md section 3, S1):
- * drawn only from the live posture, never the sample; a missing source draws
- * the not-configured state. Prioritization (item A) and Remediation (item C)
- * have their own heroes; Governance comes with S2.
- */
-function StageHero({
-  stage,
-  live,
-  history,
-  labelOf,
-  aevBaseUrl,
-  connected,
-  framework = null,
-}: {
-  stage: string;
-  live: CtemStage | undefined;
-  /**
-   * Which products are connected, from posture.products.<p>.present (UX round 9, B1):
-   * a stage's products_present only lists the products that fed THAT stage, so it
-   * cannot say whether a product is connected.
-   */
-  connected: { opencti: boolean; openaev: boolean };
-  /** The connected OpenAEV's base URL (validated), for the no-data actions. */
-  aevBaseUrl?: string;
-  history: { date: string; stage_metrics?: Record<string, Record<string, number | null>> }[];
-  labelOf: (date: string) => string;
-  /** The command center's context framework (8.2): the Validation matrix opens on it. */
-  framework?: string | null;
-}) {
-  const { t_i18n } = useFormatter();
-  const navigate = useNavigate();
-  const hasAev = connected.openaev;
-  const hasCti = connected.opencti;
-  const connect = () => navigate("/");
-  const aevScenarios = aevBaseUrl ? safeExternalUrl(`${aevBaseUrl.replace(/\/+$/, "")}/admin/scenarios`) : undefined;
-  const delta = (key: string) => {
-    const vals = history.map((h) => h.stage_metrics?.[stage]?.[key]).filter((v): v is number => typeof v === "number");
-    return vals.length >= 2 ? Math.round(vals[vals.length - 1] - vals[vals.length - 2]) : null;
-  };
-  if (stage === "scoping") {
-    const domains = live?.viz.attack_domains ?? [];
-    return (
-      <ScopingRing
-        domains={domains}
-        hasAev={hasAev}
-        aevUrl={aevBaseUrl}
-        breadthPct={factNumber(live?.facts, "Scope breadth")}
-        breadthDelta={delta("scope_breadth_pct")}
-        figures={[
-          { label: t_i18n("Endpoints in scope"), value: factNumber(live?.facts, "Endpoints in scope") },
-          { label: t_i18n("Asset groups"), value: factNumber(live?.facts, "Asset groups") },
-          { label: t_i18n("Security platforms"), value: factNumber(live?.facts, "Security platforms") },
-        ]}
-        onConnect={connect}
-      />
-    );
-  }
-  if (stage === "discovery") {
-    const points: DiscoveryPoint[] = history.map((h) => ({
-      date: h.date,
-      label: labelOf(h.date),
-      threat: h.stage_metrics?.discovery?.threat_techniques ?? null,
-      tested: h.stage_metrics?.discovery?.exercised_techniques ?? null,
-    }));
-    return (
-      <DiscoveryArea
-        points={points}
-        headlinePct={factNumber(live?.facts, "Threat-informed coverage")}
-        headlineDelta={delta("threat_informed_coverage_pct")}
-        threatTracked={factNumber(live?.facts, "Threat techniques")}
-        hasCti={hasCti}
-        hasAev={hasAev}
-        aevUrl={aevBaseUrl}
-        onConnect={connect}
-      />
-    );
-  }
-  if (stage === "validation") {
-    return (
-      <ValidationMatrix
-        key={framework ?? "default"}
-        matrix={live?.viz.outcome_matrix}
-        initialChain={framework}
-        preventionPct={factNumber(live?.facts, "Prevention success")}
-        detectionPct={factNumber(live?.facts, "Detection success")}
-        hasAev={hasAev}
-        scenariosUrl={aevScenarios}
-        onConnect={connect}
-      />
-    );
-  }
-  return null;
-}
-import {
-  PrioritizationFunnel,
-  PrioritizationFunnelPlaceholder,
-  PrioritizationFunnelWithCases,
-} from "./ctem/PrioritizationFunnel";
-import { CasesBoard } from "./ctem/CasesBoard";
 import { CasesInPhaseCard } from "./ctem/CasesInPhaseCard";
-import { SAMPLE_FUNNEL, funnelDisplay } from "./ctem/prioritization-funnel";
-
-function StageViz({ stage }: { stage: CtemStage }) {
-  const { t_i18n } = useFormatter();
-  if (stage.key === "prioritization" && (stage.viz.severity_distribution?.length ?? 0) > 0) {
-    return (
-      <div>
-        <p className="text-[11px] text-default-secondary mb-2">{t_i18n("CVSS severity distribution")}</p>
-        <SeverityBars buckets={stage.viz.severity_distribution ?? []} />
-      </div>
-    );
-  }
-  if (stage.key === "validation" && stage.viz.expectation_buckets) {
-    const buckets = stage.viz.expectation_buckets;
-    const types = Object.keys(buckets)
-      .filter((t) => Object.values(buckets[t] ?? {}).some((v) => (v ?? 0) > 0))
-      .sort((a, b) => ctemExpectationOrder(a) - ctemExpectationOrder(b));
-    if (types.length === 0) return null;
-    return (
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-5">
-          {types.map((t) => (
-            <div key={t} className="flex flex-col items-center gap-1.5">
-              <ValidationDonut buckets={buckets[t]} size={92} />
-              <span className="text-[11px] text-default-secondary">{ctemExpectationLabel(t)}</span>
-            </div>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-          {CTEM_EXPECTATION_BUCKETS.map((b) => (
-            <LegendDot key={b.id} color={b.color} label={b.label} />
-          ))}
-        </div>
-      </div>
-    );
-  }
-  return null;
-}
+import { PhaseMetricCard } from "./ctem/PhaseMetricCard";
+import { PHASE_METRICS } from "./ctem/phase-metrics";
 
 export default function CtemStageDetail() {
   const { t_i18n, intl } = useFormatter();
@@ -265,11 +108,13 @@ export default function CtemStageDetail() {
   if (isLoading && !posture) return <PageSkeleton cards={3} />;
 
   const live = posture?.stages.find((s) => s.key === stage);
-  // Deep-link to the DEDICATED resource page of the platform that DRIVES this
-  // stage (owner-first: OpenAEV for Scoping / Validation, OpenCTI for the rest),
-  // validated + built from the integration base_url, not always OpenCTI.
-  const deep = ctemBestDeepLink(posture?.products, vertical, stage, live?.products_present);
-  const stageProductUrl = deep ? safeExternalUrl(deep.url) : undefined;
+  // The two metric widgets of the phase (#4492): the cyber vertical's own facts.
+  const phaseMetrics = validStage && vertical === "cyber" ? PHASE_METRICS[stage as CtemStageKey] : null;
+  const connectedProducts = {
+    opencti: Boolean(posture?.products?.opencti?.present),
+    openaev: Boolean(posture?.products?.openaev?.present),
+    opencrq: Boolean(posture?.products?.opencrq?.present),
+  };
   const hasReal = live?.covered ?? false;
   const demoByKey = demoStageByKey(vertical);
   const data = hasReal ? live! : demoByKey[stage] ?? live!;
@@ -286,36 +131,6 @@ export default function CtemStageDetail() {
     vertical === "cyber" &&
     !posture?.products?.openaev?.present &&
     !(Number(live?.score) > 0);
-
-  // Always render the full fact set + viz with greyed placeholders for the gaps
-  // (identical whether one product or both are connected), like the dashboard
-  // cards. Merge the real facts over the sample's complete set.
-  const sampleStage = demoByKey[stage];
-  const realByLabel = new Map((live?.facts ?? []).map((f) => [f.label, f]));
-  const sampleLabels = new Set((sampleStage?.facts ?? []).map((f) => f.label));
-  const mergedFacts = [
-    ...(sampleStage?.facts ?? []).map((sf) => {
-      const real = realByLabel.get(sf.label);
-      return real ? { ...real, placeholder: false } : { ...sf, placeholder: true };
-    }),
-    ...(live?.facts ?? [])
-      .filter((f) => !sampleLabels.has(f.label))
-      .map((f) => ({ ...f, placeholder: false })),
-  ];
-  const realHasViz =
-    !!live &&
-    (stage === "prioritization"
-      ? (live.viz.severity_distribution?.length ?? 0) > 0
-      : stage === "validation"
-        ? Object.values(live.viz.expectation_buckets ?? {}).some((b) =>
-            Object.values(b ?? {}).some((v) => (v ?? 0) > 0),
-          )
-        : false);
-  const vizStage = realHasViz ? live! : sampleStage ?? data;
-  const vizPlaceholder = !realHasViz;
-  const meterFact = mergedFacts.find(
-    (f) => f.kind === "derived" && f.unit === "%" && typeof f.value === "number",
-  );
 
   const assessment = assessmentResp?.assessment ?? null;
   const status = assessmentResp?.status;
@@ -336,14 +151,6 @@ export default function CtemStageDetail() {
     score: hasReal ? live?.qualitative_score ?? null : null,
     band: hasReal ? live?.qualitative_band ?? "unknown" : "unknown",
   } as const;
-  // A module a gap filler of the stage's mixed views already offers is never offered
-  // again in the bottom card (UX round 1 of #12142, B2): the mixes draw a gap filler for
-  // every module posture.products says is absent.
-  const hasGapFillers = hasReal && vertical === "cyber" && ["discovery", "prioritization", "validation", "scoping", "remediation"].includes(stage);
-  const missing = (live?.missing_products ?? []).filter(
-    (m) => !hasGapFillers || Boolean(posture?.products?.[m as "opencti" | "openaev" | "opencrq"]?.present),
-  );
-
   // Historical evolution of THIS stage's readiness metrics: the stage score plus
   // every percentage metric snapshotted over time (one point per recorded day).
   const history = historyWindow(histResp?.history ?? [], period, today);
@@ -494,18 +301,6 @@ export default function CtemStageDetail() {
                 onChange={(key) => setPeriod(Number(key) as TrendPeriod)}
               />
             )}
-            {deep && stageProductUrl && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5 h-8 content-compact border-accent/30 text-accent hover:bg-accent/10 shrink-0"
-                asChild
-              >
-                <a href={stageProductUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="h-3.5 w-3.5" /> {deep.label}
-                </a>
-              </Button>
-            )}
           </>
         }
       />
@@ -514,125 +309,51 @@ export default function CtemStageDetail() {
           a missing or partial context only; a complete one sits on the breadcrumb line. */}
       <CompanyContextNotice context={posture?.context} placement="brief" />
 
-      {/* The signature viz of Prioritization (#11546): the funnel from the raw
-          volume to what needs action, above the AI assessment and the facts.
-          No OpenCTI connected: the sample funnel, badged Sample. OpenCTI connected
-          and no funnel yet: a placeholder, never the sample (#11662). */}
-      {stage === "prioritization" && vertical === "cyber" && (
-        <Card className="overflow-hidden">
-          <CardContent className="p-5">
-            {/* A live funnel ends on the open cases (#11545 S5b); the sample reads nothing. */}
-            {(() => {
-              const openctiUrl = posture?.products?.opencti?.url;
-              const display = funnelDisplay({
-                funnel: live?.viz.funnel,
-                openctiPresent: Boolean(posture?.products?.opencti?.present),
-                shape: posture?.shape,
-              });
-              if (display === "live" && live?.viz.funnel) {
-                return <PrioritizationFunnelWithCases funnel={live.viz.funnel} openctiUrl={openctiUrl} readAt={posture?.generated_at} />;
-              }
-              if (display === "pending" || display === "unavailable") {
-                return <PrioritizationFunnelPlaceholder display={display} variant="stage" openctiUrl={openctiUrl} />;
-              }
-              return <PrioritizationFunnel variant="stage" funnel={SAMPLE_FUNNEL} sample openctiUrl={openctiUrl} />;
-            })()}
+      {/* Row 1 (#4492, Sam, 9 Dec 2026): two metric widgets, 50/50, how well the phase runs, each
+          saying what is missing and where to fix it. The same layout on every phase. */}
+      {phaseMetrics && (
+        <div className="grid gap-5 lg:grid-cols-2" data-testid="ctem-phase-metrics">
+          {phaseMetrics.map((spec) => (
+            <PhaseMetricCard
+              key={spec.id}
+              spec={spec}
+              facts={live?.facts ?? []}
+              connected={connectedProducts}
+              context={posture?.context}
+              onConnect={() => navigate("/")}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* The other verticals (FIMI, Fraud) have no phase widgets yet: their stage facts stay listed, so the
+          vertical switcher never opens an empty phase (review on #4501). */}
+      {validStage && !phaseMetrics && (data.facts ?? []).length > 0 && (
+        <Card data-testid="ctem-stage-facts">
+          <CardContent className="p-5 space-y-3">
+            <h2 className="font-semibold">{t_i18n("Metrics")}</h2>
+            <ul className={cn("grid gap-x-6 gap-y-2 sm:grid-cols-2", dim && "opacity-60")}>
+              {(data.facts ?? []).map((fact) => (
+                <li key={fact.label} className="flex items-baseline justify-between gap-3">
+                  <span className="flex min-w-0 items-center gap-1 truncate content-compact text-default-secondary">
+                    {t_i18n(fact.label)}
+                    <MetricInfo label={fact.label} />
+                  </span>
+                  <span className="font-semibold tabular-nums" title={exactMetricValue(fact.value)}>
+                    {formatMetricValue(fact.value)}
+                    {fact.unit === "%" && typeof fact.value === "number" ? "%" : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </CardContent>
         </Card>
       )}
 
-      {/* The signature viz of Mobilization (dev-docs/ctem-cases.md 7.1, S5c of #11545):
-          the Cases board, drawn from the cases the caller sees. */}
-      {stage === "remediation" && vertical === "cyber" && <CasesBoard />}
-
-      {/* Hero first (dev-docs/ctem-stage-viz.md rule 1): the stage's signature viz. */}
-      {/* Without OpenAEV the Validation hero would be an empty matrix frame: ValidationMix's OpenAEV gap filler says it instead (#11998). */}
-      {hasReal && !(stage === "validation" && vertical === "cyber" && !posture?.products?.openaev?.present) && (
-        <StageHero
-          stage={stage}
-          live={live}
-          history={historyWindow(histResp?.history ?? [], period, today)}
-          labelOf={(d) => formatTrendDay(intl, d)}
-          aevBaseUrl={safeExternalUrl(posture?.products?.openaev?.url ?? undefined)}
-          connected={{
-            opencti: Boolean(posture?.products?.opencti?.present),
-            openaev: Boolean(posture?.products?.openaev?.present),
-          }}
-          framework={savedLayoutFramework(user?.ctem_dashboard_layouts?.[vertical], live?.viz.outcome_matrix)}
-        />
-      )}
-
-      {/* Discovery's mixed views and gap fillers (#11998): no module combination is an empty page. */}
-      {hasReal && stage === "discovery" && vertical === "cyber" && (
-        <DiscoveryMix
-          viz={live?.viz}
-          connected={{
-            opencti: Boolean(posture?.products?.opencti?.present),
-            openaev: Boolean(posture?.products?.openaev?.present),
-            opencrq: Boolean(posture?.products?.opencrq?.present),
-          }}
-          onConnect={() => navigate("/")}
-        />
-      )}
-      {/* The loop's signals by trigger path and lens (CTEM-30, #937): each path's status and Connect are the Signal sources page's (#1263). */}
-      {stage === "discovery" && vertical === "cyber" && <TriggerPathsCard />}
-      {/* Prioritization's mixed views and gap fillers (#11998), under the funnel. */}
-      {hasReal && stage === "prioritization" && vertical === "cyber" && (
-        <PrioritizationMix
-          viz={live?.viz}
-          connected={{
-            opencti: Boolean(posture?.products?.opencti?.present),
-            openaev: Boolean(posture?.products?.openaev?.present),
-            opencrq: Boolean(posture?.products?.opencrq?.present),
-          }}
-          onConnect={() => navigate("/")}
-          openctiUrl={posture?.products?.opencti?.present ? posture.products.opencti.url : null}
-        />
-      )}
-      {/* Validation's mixed views and gap fillers (#11998), under the outcome matrix. */}
-      {hasReal && stage === "validation" && vertical === "cyber" && (
-        <ValidationMix
-          viz={live?.viz}
-          connected={{
-            opencti: Boolean(posture?.products?.opencti?.present),
-            openaev: Boolean(posture?.products?.openaev?.present),
-            opencrq: Boolean(posture?.products?.opencrq?.present),
-          }}
-          onConnect={() => navigate("/")}
-        />
-      )}
-      {/* Mobilization's mixed views and gap fillers (#11998), under the Cases board. */}
-      {hasReal && stage === "remediation" && vertical === "cyber" && (
-        <MobilizationMix
-          viz={live?.viz}
-          connected={{
-            opencti: Boolean(posture?.products?.opencti?.present),
-            openaev: Boolean(posture?.products?.openaev?.present),
-            opencrq: Boolean(posture?.products?.opencrq?.present),
-          }}
-          onConnect={() => navigate("/")}
-        />
-      )}
-      {/* Scoping's mixed views and gap fillers (#11998). */}
-      {hasReal && stage === "scoping" && vertical === "cyber" && (
-        <ScopingMix
-          viz={live?.viz}
-          connected={{
-            opencti: Boolean(posture?.products?.opencti?.present),
-            openaev: Boolean(posture?.products?.openaev?.present),
-            opencrq: Boolean(posture?.products?.opencrq?.present),
-          }}
-          onConnect={() => navigate("/")}
-        />
-      )}
-
-      {/* The cases in this phase (#1621): its own full-width row, so the AI assessment and
-          Metrics row below keeps its equal heights. */}
-      {validStage && vertical === "cyber" && <CasesInPhaseCard stage={stage as (typeof CTEM_STAGE_KEYS)[number]} backTo={`/ctem/${stage}`} />}
-
-      <div className="grid gap-5 lg:grid-cols-3">
+      {/* Row 2: the AI assessment (60%) and the cases opened in this phase (40%), stretched to one height. */}
+      <div className="grid gap-5 lg:grid-cols-5">
         {/* AI assessment - the actionable centerpiece */}
-        <Card className="lg:col-span-2 overflow-hidden border-accent/20">
+        <Card className="lg:col-span-3 h-full overflow-hidden border-accent/20">
           <CardContent className="p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 space-y-0.5">
@@ -750,46 +471,15 @@ export default function CtemStageDetail() {
           </CardContent>
         </Card>
 
-        {/* KPIs + viz */}
-        <Card className="overflow-hidden">
-          <CardContent className="p-5 space-y-4">
-            <h2 className="content-base font-semibold flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-accent" /> {t_i18n("Metrics")}
-              <span
-                className={cn("ml-auto text-2xl font-bold tabular-nums", scoreNeedsOpenAev ? "text-default-secondary" : band.color)}
-                data-testid="ctem-metrics-score"
-                data-band={scoreNeedsOpenAev ? "none" : "score"}
-              >
-                {scoreNeedsOpenAev ? "--" : (data.score ?? "--")}
-              </span>
-            </h2>
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                {mergedFacts.map((f) => (
-                  <div key={f.label} className={cn("min-w-0", f.placeholder && "opacity-50")}>
-                    <div className="flex items-center gap-1 min-w-0">
-                      <p className="content-caption text-default-secondary truncate">{f.label}</p>
-                      <MetricInfo label={f.label} />
-                    </div>
-                    <p className="content-base font-semibold tabular-nums" title={exactMetricValue(f.value)}>
-                      {formatMetricValue(f.value)}
-                      {f.unit && <span className="text-[11px] text-default-secondary ml-0.5">{f.unit}</span>}
-                    </p>
-                  </div>
-                ))}
-              </div>
-              {meterFact && (
-                <div className={cn(meterFact.placeholder && "opacity-50 grayscale")}>
-                  <MiniMeter label={meterFact.label} value={meterFact.value as number} color={band.ring} />
-                </div>
-              )}
-              <div className={cn(vizPlaceholder && "opacity-50 grayscale")}>
-                <StageViz stage={vizStage} />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        {/* The cases opened in this phase (#1621), 40% of the row. */}
+        {validStage && vertical === "cyber" && (
+          <div className="lg:col-span-2 flex min-w-0 flex-col [&>*]:flex-1">
+            <CasesInPhaseCard stage={stage as (typeof CTEM_STAGE_KEYS)[number]} backTo={`/ctem/${stage}`} />
+          </div>
+        )}
       </div>
+
+      {/* Row 3: the history of the phase, full width. */}
 
       {/* Historical evolution of this stage's readiness metrics: deterministic,
           so it shows in Community Edition and with AI off as well. */}
@@ -816,30 +506,6 @@ export default function CtemStageDetail() {
         </Card>
       )}
 
-      {/* Products feeding this stage + blind-spot CTAs */}
-      {missing.length > 0 && (
-        <Card className="overflow-hidden border-dashed border-elevation-subtle-soft">
-          <CardContent className="p-4 flex items-center gap-3 flex-wrap">
-            <p className="content-compact text-default-secondary flex-1 min-w-0">
-              {t_i18n(
-                "This stage is strengthened by {products}. Connect {count, plural, one {it} other {them}} to unlock the full assessment.",
-                { products: missing.map((m) => CTEM_PRODUCT_INFO[m]?.name ?? m).join(", "), count: missing.length },
-              )}
-            </p>
-            {missing.map((m) => (
-              <Button
-                key={m}
-                size="sm"
-                variant="outline"
-                className="gap-1.5 h-8 content-compact border-accent/30 text-accent hover:bg-accent/10"
-                onClick={() => navigate("/")}
-              >
-                <Plus className="h-3 w-3" /> {t_i18n("Connect {name}", { name: CTEM_PRODUCT_INFO[m]?.name ?? m })}
-              </Button>
-            ))}
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

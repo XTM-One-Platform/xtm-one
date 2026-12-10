@@ -97,8 +97,9 @@ def test_two_servicing_branches_of_one_release_are_one_signal_with_both_versions
 
 
 def test_the_repair_version_is_bumped_for_the_new_rule() -> None:
-    assert repair.UPGRADE_REPAIR_VERSION == "4438"
-    assert repair.UPGRADE_MARKER_KEY.endswith(":4438")
+    # #4549 bumped it again; the rule of #4438 must never fall back to an older marker.
+    assert repair.UPGRADE_REPAIR_VERSION not in ("4367", "4282")
+    assert repair.UPGRADE_MARKER_KEY.endswith(f":{repair.UPGRADE_REPAIR_VERSION}")
 
 
 def _split(org: uuid.UUID, family: str, source: str, n: int) -> CtemSignal:

@@ -16,8 +16,6 @@ Who can see, edit or administer what is not a bug. It decides how the organisati
 
 Administrators keep full oversight of every object on the platform, integrations included. An administrator can see, open, edit, fix over-sharing, transfer ownership, disable and delete any object, whoever owns it.
 
-A change to who can see, edit or administer what is a governance change, never a bug fix. The issue proposes options and asks Samuel Hassine for the decision before any code. No label, no CI check.
-
 ## Rationale
 
 - Governance: the organisation answers for every object on its platform, its credentials included. Someone must be able to see and act on all of it.
@@ -30,7 +28,7 @@ The administrator's reading of another person's private rows by role alone stays
 
 ## Consequences
 
-- Changing this rule is itself a governance change: Samuel Hassine decides it before any code.
+- A change to who can see, edit or administer what follows the normal flow (issue, pull request, review) and updates this record and the Visibility section of `AGENTS.md` in the same change.
 
 ## Alternatives Considered
 

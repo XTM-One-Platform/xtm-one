@@ -53,11 +53,12 @@ def _decide(fields: dict[str, Any]) -> gate.Decision:
     return gate.decide(_profile(), facts, today=TODAY)
 
 
-def test_a_hostname_in_the_inventory_is_in_scope_with_the_asset_in_reach() -> None:
+def test_a_hostname_in_the_inventory_resolves_with_the_asset_in_reach() -> None:
     fields = _signal({"finding_id": "f-1", "finding_type": "text", "finding_value": "Portal.Example.com"})
     assert fields["evidence"]["hostnames"] == ["portal.example.com"]
     decision = _decide(fields)
-    assert decision.outcome == "case"
+    # #4557: a text finding is a note: resolved on its host, watched, never a case on its own.
+    assert decision.outcome == "watchlist" and decision.record["reason_code"] == "finding_note"
     assert decision.record["reconcile"]["assets"] == ["portal.example.com"]
     assert "portal.example.com" in decision.record["reconcile"]["keys"]
 
@@ -68,7 +69,7 @@ def test_a_composite_host_and_record_value_gives_both_keys() -> None:
     )
     assert fields["evidence"]["hostnames"] == ["portal.example.com"]
     assert fields["evidence"]["ips"] == ["203.0.113.7"]
-    assert _decide(fields).outcome == "case"
+    assert _decide(fields).record["reconcile"]["assets"] == ["portal.example.com"]
 
 
 def test_an_ip_absent_from_the_inventory_stays_unresolved() -> None:

@@ -113,7 +113,10 @@ describe("signals routes", () => {
   it("puts the state, the path and the open signal in the URL", () => {
     expect(signalsHref()).toBe("/ctem/signals");
     expect(signalsHref({ state: "watchlist", path: "code_flaw" })).toBe("/ctem/signals?state=watchlist&s_f_path=code_flaw");
-    expect(readSignalsView(new URLSearchParams("state=bogus&s_f_path=code_flaw&signal=abc"))).toEqual({ state: null, path: "code_flaw", signal: "abc" });
+    expect(readSignalsView(new URLSearchParams("state=bogus&s_f_path=code_flaw&signal=abc"))).toEqual({ state: null, path: "code_flaw", signal: "abc", recordedSince: null });
+    // #4492: a home funnel stage view and the 72 h tile's window read back; an unreadable time reads as none.
+    expect(signalsHref({ state: "in_scope", recordedSince: "2026-12-06T18:00:00.000Z" })).toBe("/ctem/signals?state=in_scope&recorded_since=2026-12-06T18%3A00%3A00.000Z");
+    expect(readSignalsView(new URLSearchParams("state=validated&recorded_since=nope"))).toMatchObject({ state: "validated", recordedSince: null });
     // #4241: the signals of a closed case are a view of their own, so the tab's count opens its rows.
     expect(readSignalsView(new URLSearchParams("state=case_closed")).state).toBe("case_closed");
   });

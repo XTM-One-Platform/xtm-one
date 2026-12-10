@@ -207,7 +207,7 @@ async def visible_case(
         if not store.is_lock_wait(exc):
             raise
         await db.rollback()
-        raise HTTPException(status_code=409, detail=store.busy_answer(case_id)) from exc
+        raise HTTPException(status_code=409, detail=await store.busy_answer_now(case_id)) from exc
     if found is None:
         return None
     case, rows, events = found

@@ -22,13 +22,13 @@ const kpi = (x: number): WidgetSpec => ({ x, y: 12, w: 2, h: 4, minW: 2, minH: 3
 const stage = (x: number, y: number): WidgetSpec => ({ x, y, w: 4, h: 14, minW: 3, minH: 8, hidden: true });
 
 /** Every widget of the command center, with its default place. The default
- *  layout reads top to bottom (focus sweep, #10721; lifecycle on top, #11464):
- *  the animated hero (posture), the Exposure lifecycle band (the stages, shown
- *  once: the hero carries no stage ribbon any more), the Exposure briefing
- *  (what happened, what to do), Act now (the top five), stats and coverage,
- *  Done for you and the fleets row. No ROI on this page: the value band waits
- *  in the catalog, the Value page carries the figures. A saved layout draws as
- *  it was saved. */
+ *  layout reads top to bottom (Sam, 9 Dec 2026, #4492): the header (posture
+ *  and organization), the exposure funnel (every signal down to the open
+ *  cases), Act now and Cases side by side, the Exposure briefing, the four
+ *  number tiles, then the Exposure lifecycle. Stats and coverage, Done for
+ *  you, the fleets row and the compact prioritization funnel wait in the
+ *  catalog (Customize). A saved layout draws as it was saved, the new
+ *  widgets in its catalog. */
 export const CTEM_WIDGETS: Record<CtemWidgetId, WidgetSpec> = {
   // The posture hero: orbit with the integration logos, the greeting, one row
   // of score cells, product pills and sync (11 rows: the orbit beside the text).
@@ -39,8 +39,8 @@ export const CTEM_WIDGETS: Record<CtemWidgetId, WidgetSpec> = {
   kpi_exposure_3: kpi(6),
   kpi_agents: kpi(8),
   kpi_executions: kpi(10),
-  // The Exposure briefing, under the lifecycle band, drawn at its content height.
-  briefing: { x: 0, y: 28, w: 12, h: 14, minW: 4, minH: 3 },
+  // The Exposure briefing, under Act now and Cases, drawn at its content height.
+  briefing: { x: 0, y: 31, w: 12, h: 14, minW: 4, minH: 3 },
   // The title line of the stage cards, with its Export CSV button (#9477). Two
   // rows (56 px), never one: a 32 px button does not fit a 20 px row and was
   // clipped (UX round 1 on #9478, B1). minH 2 raises a layout saved at one row.
@@ -66,29 +66,30 @@ export const CTEM_WIDGETS: Record<CtemWidgetId, WidgetSpec> = {
   // The value band (C2 V1): posture, risk, value and actions. Off the default
   // layout since #10721 (no ROI on the CTEM page); a saved layout keeps it.
   value_band: { x: 0, y: 0, w: 12, h: 10, minW: 6, minH: 8, hidden: true },
-  // The Act now queue (C2 V2): five rows and Show all, drawn at its rows' height.
-  act_now: { x: 0, y: 42, w: 12, h: 8, minW: 4, minH: 5 },
-  // The lifecycle band (C2 V4): six stage chips under the Export CSV title
-  // line, each opening its stage page; right under the hero (#11464).
-  lifecycle_band: { x: 0, y: 11, w: 12, h: 8, minW: 6, minH: 6 },
-  // Stats and coverage (C2 V5): heat map, deltas, findings, ATT&CK tested vs untested.
-  stats_coverage: { x: 0, y: 50, w: 12, h: 8, minW: 6, minH: 6 },
-  // The Done for you timeline (C2 V3): lanes on a 7 or 30 day axis.
-  done_for_you: { x: 0, y: 58, w: 12, h: 10, minW: 6, minH: 6 },
-  // The fleets row (C2 V6): one line per fleet the person chose, or the setup
-  // invitation when every fleet is off; drawn at its content height.
-  fleets_row: { x: 0, y: 68, w: 12, h: 5, minW: 6, minH: 3 },
-  // The prioritization funnel (#11546): the raw volume narrowed to what needs
-  // action, compact, linking to the Prioritization stage page that carries the
-  // full funnel. One compact full-width row under the lifecycle band, above the
-  // briefing and Act now (UX r1 decision on #11557); a layout saved before it
-  // keeps drawing exactly as saved, the funnel in its catalog.
-  prioritization_funnel: { x: 0, y: 23, w: 12, h: 5, minW: 6, minH: 4, catalogWhenSkipped: true },
-  // The CTEM Cases row (#11545 slice S5a, dev-docs/ctem-cases.md 7.4, UX Q1): a
-  // compact full-width row, right under the lifecycle band and above the funnel
-  // since #1621, so the page reads lifecycle, cases in motion, funnel; a layout
-  // saved before it keeps drawing exactly as saved, the row in its catalog.
-  cases: { x: 0, y: 19, w: 12, h: 4, minW: 6, minH: 3, catalogWhenSkipped: true },
+  // The exposure funnel (#4492): every signal down to the open cases, the
+  // branch into waiting for a decision and in work; right under the header.
+  // 11 rows (380 px): the thin flow and its drop labels (Sam, 9 Dec 2026), so
+  // the hero and the whole funnel hold in the first screen at 1440x900.
+  exposure_funnel: { x: 0, y: 11, w: 12, h: 11, minW: 6, minH: 10, catalogWhenSkipped: true },
+  // The Act now queue (C2 V2): its rows and Show all, drawn at its rows' height;
+  // the left half of the row it shares with Cases (#4492).
+  act_now: { x: 0, y: 22, w: 6, h: 9, minW: 4, minH: 5 },
+  // The CTEM Cases counts by state (#11545 S5a), the right half beside Act now
+  // (#4492); a layout saved before keeps drawing as saved.
+  cases: { x: 6, y: 22, w: 6, h: 9, minW: 4, minH: 3, catalogWhenSkipped: true },
+  // The four number tiles (#4492): one figure each, opening its filtered list.
+  number_tiles: { x: 0, y: 45, w: 12, h: 6, minW: 6, minH: 5, catalogWhenSkipped: true },
+  // The lifecycle band (C2 V4): six stage chips, the ring key on the left.
+  lifecycle_band: { x: 0, y: 51, w: 12, h: 8, minW: 6, minH: 6 },
+  // Stats and coverage (C2 V5): off the default layout since #4492, in Customize.
+  stats_coverage: { x: 0, y: 62, w: 12, h: 8, minW: 6, minH: 6, hidden: true },
+  // The Done for you timeline (C2 V3): off the default layout since #4492.
+  done_for_you: { x: 0, y: 70, w: 12, h: 10, minW: 6, minH: 6, hidden: true },
+  // The fleets row (C2 V6): off the default layout since #4492.
+  fleets_row: { x: 0, y: 80, w: 12, h: 5, minW: 6, minH: 3, hidden: true },
+  // The compact prioritization funnel (#11546): replaced by the exposure
+  // funnel on the default layout (#4492); a saved layout keeps it.
+  prioritization_funnel: { x: 0, y: 85, w: 12, h: 5, minW: 6, minH: 4, hidden: true },
 };
 
 /** Rows of the Fleet activity card once every CTEM fleet is off and the
@@ -181,4 +182,33 @@ export function withContentHeight<W extends string = CtemWidgetId>(
       return item.y >= end && overlaps(item) ? { ...item, y: item.y + delta } : item;
     }),
   };
+}
+
+/**
+ * The layout drawn with every widget of a row as tall as the tallest one
+ * (Sam, 9 Dec 2026: cards side by side are always the same height and
+ * stretched; an empty or short card never ends above its neighbour). A row is
+ * the widgets that start on the same grid line; after the stretch, a widget a
+ * taller one now covers moves down under it, as the grid's own compaction
+ * would. Never saved; run after the content sizing.
+ */
+export function withEqualRowHeights<W extends string = CtemWidgetId>(layout: DashboardLayout<W>): DashboardLayout<W> {
+  const tallest = new Map<number, number>();
+  for (const item of layout.items) tallest.set(item.y, Math.max(tallest.get(item.y) ?? 0, item.h));
+  const stretched = layout.items.map((item) => ({ ...item, h: tallest.get(item.y) ?? item.h }));
+  if (stretched.every((item, i) => item.h === layout.items[i].h)) return layout;
+  // Place in reading order, each below whatever placed widget it overlaps.
+  const order = [...stretched].sort((a, b) => a.y - b.y || a.x - b.x);
+  const placed: (typeof stretched)[number][] = [];
+  for (const item of order) {
+    let y = item.y;
+    for (;;) {
+      const hit = placed.find((p) => p.x < item.x + item.w && item.x < p.x + p.w && p.y < y + item.h && y < p.y + p.h);
+      if (!hit) break;
+      y = hit.y + hit.h;
+    }
+    item.y = y;
+    placed.push(item);
+  }
+  return { ...layout, items: stretched };
 }

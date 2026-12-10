@@ -61,8 +61,8 @@ def test_a_finding_on_an_asset_has_that_asset_as_subject(finding_type: str, valu
     assert fields["external_id"] == "f-1"
     assert fields["ref"] == "mac-endpoint-1"
     assert not fields["ref"].startswith("openaev finding")
-    # The finding link stays on the signal's evidence.
-    assert fields["evidence"]["platform_url"] == "https://aev.example"
+    # The finding link stays on the signal's evidence: the finding's page (#4566).
+    assert fields["evidence"]["platform_url"] == "https://aev.example/admin/findings/f-1"
     fix = loop.fix_of(_signal(fields))
     assert fix.key == "close_exposure:asset/mac-endpoint-1"
     assert view.signal_detail(

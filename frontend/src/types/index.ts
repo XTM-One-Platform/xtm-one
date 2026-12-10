@@ -5831,7 +5831,9 @@ export type CtemWidgetId =
   | "stats_coverage"
   | "fleets_row"
   | "prioritization_funnel"
-  | "cases";
+  | "cases"
+  | "exposure_funnel"
+  | "number_tiles";
 
 /** Where a widget sits on a dashboard grid, in grid units
  *  (`components/dashboard-grid`). */
@@ -15169,7 +15171,7 @@ export interface BrandAssetSource extends BrandAssetSourceConfig {
   sync: BrandAssetSourceSync | null;
 }
 
-// --- XTM Hub registration (Settings > Platform, home dashboard pill) ---
+// --- XTM Hub registration (its card on Settings > Platform or the Filigran Experience page, `xtmHubRegistrationPath`; home dashboard pill) ---
 
 export type XtmHubRegistrationStatus =
   | "unregistered"
@@ -15245,7 +15247,17 @@ export interface AgentAccountRule {
   /** XTM One groups whose members this rule answers, besides the people named. */
   groups: AgentAccountTarget[];
   exclude_senders: AgentAccountTarget[];
-  trigger: "mention" | "any";
+  /**
+   * `owner_instruction`: the agent only listens to the conversations the rule
+   * scopes, and acts when the account's owner writes the rule's marker
+   * (`@me` by default) with an instruction (providers with the
+   * `owner_instructions` capability).
+   */
+  trigger: AgentAccountRuleTrigger;
+  /** Where the result of an owner instruction goes; read with `trigger: "owner_instruction"` only. */
+  owner_instruction_destination: AgentAccountOwnerInstructionDestination;
+  /** The plain-text word that makes the owner's message an instruction (`@me`): Teams refuses a mention of oneself. */
+  owner_instruction_marker: string;
   reply: "always" | "decide";
   continue_threads: boolean;
   response_mode: AgentAccountResponseMode | null;
@@ -15255,6 +15267,15 @@ export interface AgentAccountRule {
   /** What the agent may use for the messages this rule answers; null = everything it has. */
   access: AgentAccountRuleAccess | null;
 }
+
+export type AgentAccountRuleTrigger = "mention" | "any" | "owner_instruction";
+
+/**
+ * Where the result of an owner's @me instruction goes: `agent` lets the agent
+ * judge from the instruction's wording, `owner` always to the owner alone,
+ * `conversation` always posted in the conversation.
+ */
+export type AgentAccountOwnerInstructionDestination = "agent" | "owner" | "conversation";
 
 /** The capabilities a rule leaves the agent: each list a subset of the agent's own, null = all of them. */
 export interface AgentAccountRuleAccess {
@@ -15463,6 +15484,7 @@ export interface AgentAccountProviderInfo {
   label: string;
   integration_provider: string;
   kind: AgentAccountProviderKind;
+  /** What the provider supports, `owner_instructions` (the `owner_instruction` rule trigger) among them. */
   capabilities: Record<string, boolean>;
   push_reachable: boolean;
   /** The two modes' starting points on this provider. */
@@ -15687,7 +15709,8 @@ export interface AgentAccountReply {
   account_name: string | null;
   /** The account's provider, which says what its conversations are. */
   provider: string | null;
-  status: "pending" | "sent" | "rejected" | "expired" | "failed" | "shadow";
+  /** `to_owner`: the result of an owner's @me instruction, delivered to the owner alone, never posted. */
+  status: "pending" | "sent" | "rejected" | "expired" | "failed" | "shadow" | "to_owner";
   conversation_type: AgentAccountConversationType;
   conversation_name: string | null;
   sender_name: string | null;

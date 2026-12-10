@@ -10,10 +10,13 @@
  * row never counts a case the list would hide. No case and nothing to build
  * them from (no software inventory, no OpenAEV): one dismissible setup row.
  *
- * Cases in motion (#1621): each segment of the bar says its count and share on
- * hover, and the row ends with "Waiting for a decision: N, oldest X", a link
- * to the case that waits longest (`GET /ctem-cases/overview`), absent at 0. No
+ * Cases in motion (#1621): "Waiting for a decision: N, oldest X", a link to
+ * the case that waits longest (`GET /ctem-cases/overview`), absent at 0. No
  * inline approval: decisions stay in the unified decision system.
+ *
+ * Layout (Sam, 9 Dec 2026): vertical, beside Act now. The open states, then
+ * the closed ones, one row each: state chip, a thin bar of its share of every
+ * case, the exact count; the waiting, overdue and expiring links below.
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -21,8 +24,7 @@ import { Icon } from "@filigran/design-system";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Tip } from "@/components/ui/tooltip";
-import { CTEM_CASE_STATES, useCtemCases, useCtemCasesOverview, type CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { CTEM_CASE_STATES, CTEM_OPEN_CASE_STATES, useCtemCases, useCtemCasesOverview, type CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useNow } from "@/hooks/useTick";
 import { useFormatter } from "@/i18n";
 import { BUTTON_ROLE_FOCUS_RING } from "@/lib/button-role";
@@ -129,95 +131,100 @@ export function CasesCountsCard({ configured, onConnectOpenAev }: CasesCountsCar
       </p>
     );
   } else {
+    // One row per state, the open states then the closed ones, each with its count and its
+    // share of every case as a thin bar (Sam, 9 Dec 2026: a vertical layout beside Act now).
+    const groups: { key: string; title: string; states: readonly CtemCaseState[] }[] = [
+      { key: "open", title: t_i18n("Open cases"), states: CTEM_CASE_STATES.filter((s) => (CTEM_OPEN_CASE_STATES as readonly string[]).includes(s)) },
+      { key: "closed", title: t_i18n("Closed cases"), states: CTEM_CASE_STATES.filter((s) => !(CTEM_OPEN_CASE_STATES as readonly string[]).includes(s)) },
+    ];
     body = (
-      <div className="flex flex-col gap-2" aria-busy={isLoading && !data}>
-        {/* The chips carry every count for a screen reader; the segments add the share on hover. */}
-        <div className="flex h-2 overflow-hidden rounded-full bg-elevation-hover" aria-hidden="true" data-testid="ctem-cases-bar">
-          {total
-            ? CTEM_CASE_STATES.map((state) => {
-                const n = counts?.[state] ?? 0;
-                if (n <= 0) return null;
-                const share = Math.round((n / total) * 100);
-                return (
-                  <Tip
-                    key={state}
-                    content={t_i18n("{state}: {count, plural, one {# case} other {# cases}}, {share}%", {
-                      state: t_i18n(CASE_STATE_LABEL[state]),
-                      count: n,
-                      share,
-                    })}
-                  >
-                    <span
-                      className={cn("h-full", SEGMENT_FILL[state])}
-                      style={{ width: `${(n / total) * 100}%` }}
-                      data-testid={`ctem-cases-segment-${state}`}
-                    />
-                  </Tip>
-                );
-              })
-            : null}
+      <div className="flex h-full flex-col gap-3" aria-busy={isLoading && !data}>
+        <div className="grid flex-1 content-start gap-x-6 gap-y-3 @md:grid-cols-2">
+          {groups.map((group) => {
+            const groupTotal = counts ? group.states.reduce((sum, s) => sum + (counts[s] ?? 0), 0) : undefined;
+            return (
+              <section key={group.key} className="flex min-w-0 flex-col gap-1" data-testid={`ctem-cases-group-${group.key}`}>
+                <h4 className="flex items-baseline justify-between gap-2 content-caption font-medium text-default-secondary">
+                  <span>{group.title}</span>
+                  <span className="tabular-nums">{groupTotal === undefined ? "-" : formatCount(intl.locale, groupTotal)}</span>
+                </h4>
+                <ul className="flex flex-col divide-y divide-[var(--border-elevation-subtle-soft)]">
+                  {group.states.map((state) => {
+                    // A state the API leaves out holds no case: zero, never a dash.
+                    const count = counts ? (counts[state] ?? 0) : undefined;
+                    const label = t_i18n(CASE_STATE_LABEL[state]);
+                    const share = total && count ? (count / total) * 100 : 0;
+                    return (
+                      <li key={state}>
+                        <Link
+                          to={casesListHref({ state })}
+                          aria-label={count === undefined ? label : t_i18n("{state}: {count, plural, one {# case} other {# cases}}", { count, state: label })}
+                          className={cn("grid grid-cols-[minmax(0,1fr)_4rem_2.5rem] items-center gap-3 rounded-sm py-1.5", BUTTON_ROLE_FOCUS_RING)}
+                          data-testid={`ctem-cases-count-${state}`}
+                        >
+                          <span className="min-w-0">
+                            <CaseStateChip state={state} />
+                          </span>
+                          <span className="h-1.5 overflow-hidden rounded-full bg-elevation-hover" aria-hidden="true">
+                            {share > 0 && (
+                              <span
+                                className={cn("block h-full rounded-full", SEGMENT_FILL[state])}
+                                style={{ width: `${Math.max(share, 4)}%` }}
+                                data-testid={`ctem-cases-segment-${state}`}
+                              />
+                            )}
+                          </span>
+                          <span className="text-right content-compact font-semibold tabular-nums">
+                            {count === undefined ? "-" : formatCount(intl.locale, count)}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <ul className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {CTEM_CASE_STATES.map((state) => {
-              // A state the API leaves out holds no case: zero, never a dash.
-              const count = counts ? (counts[state] ?? 0) : undefined;
-              const label = t_i18n(CASE_STATE_LABEL[state]);
-              return (
-                <li key={state}>
-                  <Link
-                    to={casesListHref({ state })}
-                    aria-label={count === undefined ? label : t_i18n("{state}: {count, plural, one {# case} other {# cases}}", { count, state: label })}
-                    // A block-level flex row: an inline-flex link would sit on the <li>'s text baseline, which
-                    // follows its first item, so a chip with a leading icon rose above its siblings.
-                    className={cn("flex items-center gap-1.5 rounded-sm", BUTTON_ROLE_FOCUS_RING)}
-                    data-testid={`ctem-cases-count-${state}`}
-                  >
-                    <CaseStateChip state={state} />
-                    <span className="content-compact font-semibold tabular-nums">
-                      {count === undefined ? "-" : formatCount(intl.locale, count)}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-          {due.overdue > 0 && (
-            <Link to={casesListHref({ due: "overdue" })} className={LINK} data-testid="ctem-cases-overdue">
-              {t_i18n("{count, plural, one {# overdue} other {# overdue}}", { count: due.overdue })}
-            </Link>
-          )}
-          {due.expiring > 0 && (
-            <Link to={casesListHref({ due: "expiring" })} className={LINK} data-testid="ctem-cases-expiring">
-              {t_i18n("{count, plural, one {# accepted risk expires in {days} days} other {# accepted risks expire in {days} days}}", {
-                count: due.expiring,
-                days: EXPIRING_DAYS,
-              })}
-            </Link>
-          )}
-          {waiting && waiting.count > 0 && waiting.oldest && (
-            <Link
-              to={`/ctem/cases/${waiting.oldest.case_id}`}
-              state={{ backTo: "/", backLabel: "Back to Command Center" }}
-              className={cn(LINK, "ml-auto")}
-              data-testid="ctem-cases-waiting"
-            >
-              {(() => {
-                const age = waitingAge(waiting.oldest_hours);
-                return age
-                  ? t_i18n("Waiting for a decision: {count}, oldest {age}", { count: waiting.count, age })
-                  : t_i18n("Waiting for a decision: {count}", { count: waiting.count });
-              })()}
-            </Link>
-          )}
-        </div>
+        {(due.overdue > 0 || due.expiring > 0 || (waiting && waiting.count > 0 && waiting.oldest)) && (
+          <div className="flex flex-col gap-1 border-t border-[var(--border-elevation-subtle-soft)] pt-2">
+            {waiting && waiting.count > 0 && waiting.oldest && (
+              <Link
+                to={`/ctem/cases/${waiting.oldest.case_id}`}
+                state={{ backTo: "/", backLabel: "Back to Command Center" }}
+                className={LINK}
+                data-testid="ctem-cases-waiting"
+              >
+                {(() => {
+                  const age = waitingAge(waiting.oldest_hours);
+                  return age
+                    ? t_i18n("Waiting for a decision: {count}, oldest {age}", { count: waiting.count, age })
+                    : t_i18n("Waiting for a decision: {count}", { count: waiting.count });
+                })()}
+              </Link>
+            )}
+            {due.overdue > 0 && (
+              <Link to={casesListHref({ due: "overdue" })} className={LINK} data-testid="ctem-cases-overdue">
+                {t_i18n("{count, plural, one {# overdue} other {# overdue}}", { count: due.overdue })}
+              </Link>
+            )}
+            {due.expiring > 0 && (
+              <Link to={casesListHref({ due: "expiring" })} className={LINK} data-testid="ctem-cases-expiring">
+                {t_i18n("{count, plural, one {# accepted risk expires in {days} days} other {# accepted risks expire in {days} days}}", {
+                  count: due.expiring,
+                  days: EXPIRING_DAYS,
+                })}
+              </Link>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
   return (
     <Card className="flex h-full flex-col overflow-hidden" data-testid="ctem-cases-card">
-      <CardContent className="flex flex-1 flex-col gap-2 p-4">
+      <CardContent className="@container flex flex-1 flex-col gap-2 p-4">
         {header}
         <div className="min-h-0 flex-1">{body}</div>
       </CardContent>

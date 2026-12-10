@@ -136,6 +136,81 @@ async def test_a_write_waiting_on_a_held_case_row_answers_busy_fast_and_writes_n
             assert case is not None and case.state == "analyzing"
 
 
+async def test_a_busy_write_names_the_recompute_when_it_holds_its_lock(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4592: the scheduled recompute is the holder, so the answer names it and gives a delay it can keep."""
+    from app.services import ctem_cases_refresh as refresh
+
+    async def running() -> bool:
+        return True
+
+    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "300ms")
+    monkeypatch.setattr(refresh, "recompute_running", running)
+    async with _database() as sessions:
+        world.org, case_id = await _seed(sessions)
+        async with sessions() as holder:
+            await holder.execute(select(CtemCase).where(CtemCase.id == case_id).with_for_update())
+            answer = await _caller()(case_id=str(case_id), note="checked the advisory")
+            await holder.rollback()
+    assert answer.startswith(f"Busy: case {case_id} is being written by the scheduled case recompute"), answer
+    assert f"about {store.RECOMPUTE_RETRY_SECONDS} seconds" in answer and store.RECOMPUTE_RETRY_SECONDS >= 30
+
+
+async def test_a_recompute_committed_per_case_never_holds_a_case_an_agent_writes(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#4592: mid-pass, a case already written and a case not yet reached both take an agent's write at once."""
+    other = rules.SourceIssue(source="opencti", external_id="vuln--2", name="CVE-2026-2", cvss=9.8)
+
+    async def _viewer(_db: object, _user_id: object, _vertical: object, **_kw: object) -> view_of.ViewerView:
+        both = {ISSUE.member_id: ISSUE, other.member_id: other}
+        return view_of.ViewerView(issues=both, open_ids=set(both))
+
+    monkeypatch.setattr(view_of, "viewer_view", _viewer)
+    monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "500ms")
+    async with _database() as sessions:
+        world.org, first = await _seed(sessions)
+        async with sessions() as session:
+            case = CtemCase(
+                organization_id=world.org,
+                vertical="cyber",
+                title="Upgrade Apache Tomcat to 9.0.99",
+                remediation_kind="upgrade",
+                keys=["upgrade:apache/tomcat@9.0.99"],
+                pinned_issues=[],
+                state="analyzing",
+                state_since=datetime.now(UTC) - timedelta(days=1),
+            )
+            session.add(case)
+            await session.flush()
+            session.add(CtemCaseIssue(case_id=case.id, source="opencti", external_id="vuln--2", open=True))
+            await session.commit()
+            second = case.id
+        call = _caller()
+        answers: list[str] = []
+        async with sessions() as recompute:
+
+            async def checkpoint() -> None:
+                await recompute.commit()
+                if not answers:  # the first case is written and committed, the second not reached yet
+                    for case_id in (first, second):
+                        answers.append(await call(case_id=str(case_id), note="checked the advisory"))
+
+            await store.apply_recompute(
+                recompute,
+                organization_id=world.org,
+                vertical="cyber",
+                issues=[],
+                closed=[ISSUE.member_id, "opencti:vuln--2"],
+                checkpoint=checkpoint,
+            )
+            await recompute.commit()
+        assert len(answers) == 2 and all('"updated"' in a for a in answers), answers
+        assert await _notes(sessions, first) == ["checked the advisory"]
+        assert await _notes(sessions, second) == ["checked the advisory"]
+
+
 async def test_every_locked_write_path_answers_busy(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "CASE_LOCK_TIMEOUT", "300ms")
     async with _database() as sessions:

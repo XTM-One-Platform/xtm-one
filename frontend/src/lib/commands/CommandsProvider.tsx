@@ -55,6 +55,7 @@ export function CommandsProvider({ children }: { children: ReactNode }) {
   const flowBuilder = useFeatureFlag("FLOW_BUILDER");
   const deepInvestigation = useFeatureFlag("DEEP_INVESTIGATION");
   const evaluation = useFeatureFlag("EVALUATION");
+  const filigranExperienceFlag = useFeatureFlag("FILIGRAN_EXPERIENCE");
   const runnersEnabled = useRunnersEnabled();
   const arcadeEnabled = useArcade().enabled;
   const relaysEnabled = useRelaysEnabled();
@@ -86,9 +87,13 @@ export function CommandsProvider({ children }: { children: ReactNode }) {
     relaysEnabled: relaysEnabled === true,
     // Intents are XTM One domain content (#445): Browse intents is not offered in Copilot mode.
     intents: xtmOne,
+    // The Filigran Experience page is XTM One's, whatever the flag says (#3594).
+    filigranExperience: filigranExperienceFlag && xtmOne,
+    // The XTM Hub registration card is XTM One's (#3596).
+    xtmHubRegistration: xtmOne,
   }), [pathname, isAdmin, chatEnabled, chatSendEnabled, agenticAI, customVariables,
     xtmOne, platformConfig?.features.ai_adoption, catalogEnabled, flowBuilder, deepInvestigation, evaluation, runnersEnabled,
-    arcadeEnabled, relaysEnabled]);
+    arcadeEnabled, relaysEnabled, filigranExperienceFlag]);
 
   const clearPending = useCallback(() => {
     if (!pending.current) return;

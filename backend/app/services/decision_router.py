@@ -53,6 +53,8 @@ SURFACES: frozenset[str] = frozenset(
     | {"teams_chat", "teams_channel", "google_chat", "email"}
     # An agent an administrator delegated decision answering to (#2878).
     | {"delegate"}
+    # The recipient answering in a chat with the item's owning agent (#4519).
+    | {"chat"}
 )
 
 

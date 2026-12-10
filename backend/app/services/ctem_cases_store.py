@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -180,8 +180,13 @@ async def apply_recompute(
     actor: str = rules.SYSTEM_ACTOR,
     events: PendingEvents | None = None,
     now: datetime | None = None,
+    checkpoint: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, int]:
     """Merge one user's view into the shared cases of one vertical.
+
+    *checkpoint* (#4592), when given, is awaited after each case's write: the caller commits there,
+    so a case row is locked for its own write only, never for the whole pass (an agent's write of a
+    case the pass already wrote, or has not reached, no longer waits minutes and answers Busy).
 
     *issues* are the open issues that user sees, *closed* the member ids their
     read confirmed closed. Answers the counts written: created, updated,
@@ -220,7 +225,8 @@ async def apply_recompute(
         running_of[c.id] = (
             ctem_case_versions.every_running_version(running) if c.remediation_kind == "upgrade" else None
         )
-        await version_history.record(db, c, running, history.get(c.id, []), at=now)
+        if await version_history.record(db, c, running, history.get(c.id, []), at=now) and checkpoint:
+            await checkpoint()  # its versions event inserted: the case row is held until this commit
         # A patch case is fixed in the inventory once every asset runs its product's fix or later (#3885).
         known_fix = bool(c.fixed_version) or bool(ctem_case_versions.patch_products(c))
         if (
@@ -281,8 +287,15 @@ async def apply_recompute(
                     source, external_id = _split_member(member_id)
                     db.add(CtemCaseIssue(case_id=case.id, source=source, external_id=external_id, open=True))
                     db.add(_event(case.id, actor, "issue_added", issue=member_id, at=now))
+                if checkpoint:
+                    await checkpoint()
             continue
         case = by_id[plan.case_id]
+        planned_from = case.state
+        if checkpoint:
+            # Committed per case (#4592): an agent may have written this case since the pass read it. Its row is
+            # locked and re-read now, and a state the plan read is no longer the case's is left to that write.
+            await db.refresh(case, with_for_update=True)
         rows = {f"{r.source}:{r.external_id}": r for r in members[case.id]}
         if plan.add_keys:
             # The folded upgrade target moved: the case keeps its members and takes the new key (CTEM-11).
@@ -340,7 +353,7 @@ async def apply_recompute(
             db.add(_event(case.id, actor, "issue_closed", issue=member_id, evidence=evidence, at=now))
         if plan.add or plan.reopen or plan.resolve or plan.add_keys:
             counts["updated"] += 1
-        if plan.new_state:
+        if plan.new_state and case.state == planned_from:
             db.add(
                 _event(
                     case.id,
@@ -380,6 +393,8 @@ async def apply_recompute(
             _rerank(case, still_open, now)
         else:
             _rank(case, still_open, now)
+        if checkpoint:
+            await checkpoint()
     grouping = rules.group_issues(issues)
     counts["no_known_fix"] = len(grouping.no_known_fix)
     counts["not_affected"] = len(grouping.not_affected)
@@ -1623,12 +1638,32 @@ def is_lock_wait(exc: BaseException) -> bool:
     return False
 
 
-def busy_answer(case_id: object) -> str:
-    """What a write of a case answers when another transaction held its row past :data:`CASE_LOCK_TIMEOUT`."""
+#: The retry delay a Busy answer gives when the source recompute is running (#4592).
+RECOMPUTE_RETRY_SECONDS = 30
+
+
+def busy_answer(case_id: object, *, recompute: bool = False) -> str:
+    """What a write of a case answers when another transaction held its row past :data:`CASE_LOCK_TIMEOUT`.
+
+    *recompute*: the source recompute of the cases is running (#4592), so the answer names it and
+    gives a delay it can keep; otherwise the holder is unknown and the answer stays generic.
+    """
+    if recompute:
+        return (
+            f"Busy: case {case_id} is being written by the scheduled case recompute; nothing was changed. "
+            f"Retry this call in about {RECOMPUTE_RETRY_SECONDS} seconds."
+        )
     return (
         f"Busy: case {case_id} is being written by another process; nothing was changed. "
         "Retry this call in a few seconds."
     )
+
+
+async def busy_answer_now(case_id: object) -> str:
+    """:func:`busy_answer`, naming the source recompute when one holds its lock now (#4592)."""
+    from app.services.ctem_cases_refresh import recompute_running
+
+    return busy_answer(case_id, recompute=await recompute_running())
 
 
 async def _bound_case_lock_wait(db: AsyncSession) -> None:

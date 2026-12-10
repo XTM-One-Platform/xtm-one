@@ -89,7 +89,14 @@ open starvation episode as `worker_starvation` (#4347). Every
 `run.completed`, `run.failed` and cancelled run event carries `resumes`,
 `resumed` and `completed_calls` read off the run's resume history
 (`assignment_run_resume.prior_work`, #4266); a completed run that resumed is
-never `partial` nor `lost_to_restarts` for the resume alone. A
+never `partial` nor `lost_to_restarts` for the resume alone. `completed_calls`
+is the tool calls the run's earlier attempts completed (replayed on resume),
+or a cancelled run's calls: a run that never resumed says 0 whatever it did.
+The run's own work is `actions` (every tool call it made, its replayed calls
+included: `AssignmentRun.actions_taken`, or the calls of a delegated child
+run's stored log, `platform_events.actions_in_log`) and `acted` (`actions` >
+0), both filter keys of `run.completed` and `run.failed`, so a supervisor
+filters idle runs out without `get_run` (#4547). A
 background task whose parent run has ended is cancelled, not run again after
 a hand-back (`cancel_task_of_gone_parent`), and its linked child run ends
 `cancelled` with it (`_cancel_child_run`). A task cancelled once its turn had
@@ -112,7 +119,13 @@ completed, never "before it ran" (#3574): its ledger is kept (flagged
 true and the real `completed_calls` (`trigger_context['cancelled_after_work']`).
 "Ended" is any terminal status
 (`parent_gone_for_task`): a `completed` parent counts too, unless a
-conversation collects the task through its parent wake. A delegated run with
+conversation collects the task through its parent wake, or an open work item
+owned by the spawning agent names the task id in its description, payload or
+references (`adopting_work_item_ids`, #4555): the run handed its wait over to
+that item. Such a task is spared by both sweeps and, claimed again after a lost
+worker, resumes from its checkpoint (`task_collected_after_parent`); its end
+wakes the adopting item (`wake_on_background_task`). Once the item is `done` or
+`cancelled`, the task is cancelled as before. A delegated run with
 no assignment (a background task's own run, a chat handover) sweeps its
 waiting tasks at its end in `update_assignment_run`
 (`_sweep_delegated_run_tasks_after_commit`), as the engine does for an

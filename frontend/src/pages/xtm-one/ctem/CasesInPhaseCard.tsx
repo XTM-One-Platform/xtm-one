@@ -87,7 +87,7 @@ export function CasesInPhaseCard({ stage, backTo }: { stage: CtemStageKey | "gov
 
   if (isError) {
     return (
-      <Card data-testid="ctem-phase-cases">
+      <Card className="h-full" data-testid="ctem-phase-cases">
         <CardContent className="space-y-1 p-5">
           <h2 className="content-base font-semibold">{title}</h2>
           <p className="content-compact text-default-secondary">{t_i18n("The cases could not be read. Try again in a moment.")}</p>
@@ -97,7 +97,7 @@ export function CasesInPhaseCard({ stage, backTo }: { stage: CtemStageKey | "gov
   }
   if (!data) {
     return (
-      <Card data-testid="ctem-phase-cases" aria-busy>
+      <Card className="h-full" data-testid="ctem-phase-cases" aria-busy>
         <CardContent className="space-y-2 p-5">
           <h2 className="content-base font-semibold">{title}</h2>
           <div className="h-5 w-48 animate-pulse rounded-sm bg-elevation-hover" />
@@ -126,7 +126,7 @@ export function CasesInPhaseCard({ stage, backTo }: { stage: CtemStageKey | "gov
       : t_i18n("No open case in {stage}: every case is in another phase or resolved.", { stage: stageLabel });
 
   return (
-    <Card data-testid="ctem-phase-cases">
+    <Card className="h-full" data-testid="ctem-phase-cases">
       <CardContent className="space-y-3 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="content-base font-semibold">{title}</h2>

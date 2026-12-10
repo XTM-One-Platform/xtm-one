@@ -77,6 +77,9 @@ TOOL_CAPABILITIES: dict[str, Requirement] = {
     "query_opencti_pir_relationships": _all("PIRAPI"),
     # securityCoverage / securityCoverages: KNOWLEDGE
     "manage_opencti_security_coverage": _all("KNOWLEDGE"),
+    # queryTaskAdd / listTaskAdd of scope KNOWLEDGE: checkActionValidity
+    # requires KNOWLEDGE_KNUPDATE (and KNDELETE for a deletion, checked there).
+    "create_opencti_background_task": _all("KNOWLEDGE_KNUPDATE"),
     # audits / auditsNumber, whatever stream; the stream check is added by
     # ``_audit_stream_requirement``.
     "query_opencti_activity": (

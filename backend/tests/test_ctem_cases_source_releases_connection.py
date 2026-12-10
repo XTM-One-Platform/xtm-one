@@ -58,7 +58,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, db: FakeSession) -> None:
         db.open_during_read.append(db.open)
         return []
 
-    async def closed(out: Any, creds: Any, members: Any) -> None:
+    async def closed(out: Any, creds: Any, members: Any, **_: Any) -> None:
         return None
 
     monkeypatch.setattr(source, "_organization_software", stack)
