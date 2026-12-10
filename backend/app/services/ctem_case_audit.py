@@ -295,11 +295,12 @@ _REFERENCE_TOKENS = (
 _SNAKE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+", re.IGNORECASE)
 #: The verbs a tool name opens with (``find_assets_running``): a bare snake_case word led by one is a
 #: tool; any other bare snake_case word is prose (#4581).
-_TOOL_VERBS = frozenset(
-    "get list search lookup query check create add update delete manage run submit scan count find "
-    "enrich download export import promote merge upload remove resolve publish validate request apply "
-    "dispatch generate render fetch load store complete claim schedule cancel reschedule spawn consult "
-    "inspect record dispose send reply forward read write edit attach detach archive approve start stop".split()
+_TOOL_VERB = re.compile(
+    r"(?:get|list|search|lookup|query|check|create|add|update|delete|manage|run|submit|scan|count|find|"
+    r"enrich|download|export|import|promote|merge|upload|remove|resolve|publish|validate|request|apply|"
+    r"dispatch|generate|render|fetch|load|store|complete|claim|schedule|cancel|reschedule|spawn|consult|"
+    r"inspect|record|dispose|send|reply|forward|read|write|edit|attach|detach|archive|approve|start|stop)_",
+    re.IGNORECASE,
 )
 #: One entry of an existing References line: ``[2] run <id>``.
 _REFERENCE_ENTRY = re.compile(r"^\[(\d+)\]\s*(.+?)\s*$")
@@ -437,7 +438,7 @@ def _is_key(match: re.Match[str]) -> bool:
     qualifier = (match.group("qualifier") or "").strip().lower()
     if re.search(r"\b(?:tool|via|key)$", qualifier) or "`" in match.group(0):
         return True
-    return token.split("_", 1)[0].lower() in _TOOL_VERBS
+    return _TOOL_VERB.match(token) is not None
 
 
 def _move(prose: str, found: _References) -> str:
@@ -455,6 +456,8 @@ def _move(prose: str, found: _References) -> str:
         named = re.sub(r"^(?:the\s+)?(?:via\b\s*)?", "", qualifier.strip(), flags=re.IGNORECASE)
         ref = re.sub(r"\s+", " ", f"{named} {match.group('token')}").strip()
         return f"{qualifier}[{found.number(ref, match.group('token'))}]"
+
+    return _REFERENCE.sub(_out, prose)
 
 
 def refs(event: Mapping[str, Any]) -> list[dict[str, Any]]:
