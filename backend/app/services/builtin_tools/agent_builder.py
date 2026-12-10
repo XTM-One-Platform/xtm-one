@@ -5919,6 +5919,10 @@ def build_agent_builder_tool(
             from app.api.v1.helpers import share_grants_snapshot
 
             share_grants_before = share_grants_snapshot(agent)
+            # The caller is read before any edit: a read after them would
+            # autoflush the agent UPDATE and wait on another writer of the row
+            # with no lock_timeout, past the bounded versioning lock.
+            _share_caller = await _load_caller_user_for_builder(_db, uid)
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -7591,7 +7595,6 @@ def build_agent_builder_tool(
             # agent or with which tier (#4681): refused whole, nothing written.
             from app.api.v1.helpers import share_grants_change_refusal
 
-            _share_caller = await _load_caller_user_for_builder(_db, uid)
             _share_refusal = share_grants_change_refusal(
                 uid,
                 bool(getattr(_share_caller, "is_admin", False)),
