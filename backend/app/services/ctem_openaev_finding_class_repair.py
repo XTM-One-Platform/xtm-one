@@ -40,7 +40,7 @@ from app.models.ctem_signal import CtemSignal
 logger = logging.getLogger(__name__)
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4557-1"
+UPGRADE_REPAIR_VERSION = "4644"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:openaev-finding-class-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-openaev-finding-class-repair"
@@ -186,7 +186,10 @@ async def _close(db: AsyncSession, case: CtemCase, rows: list[CtemSignal], class
 
     why = close_reason(classes)
     if await retire._gate_holds(db, case):
-        await retire._propose_close(db, case, reason=f"{LEAD}: {why}"[:300], evidence=LEAD, now=at)
+        # #4644: the close goes on the open decision as its recommended option, not only in the history.
+        await retire.propose_close(
+            db, case, reason=f"{LEAD}: {why}"[:300], evidence=LEAD, resolution=rules.NOT_RELEVANT, now=at
+        )
         return "proposed"
     locked = await loop.locked_case(db, case.id)
     if locked is None or locked.state not in REPAIR_STATES:
