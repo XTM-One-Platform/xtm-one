@@ -267,6 +267,17 @@ keys. An object deleted in OpenCTI is forgotten and created again on the next ru
 select hold more than 5,000 installations, the run writes nothing and says so (only the selected
 assets' installations are counted, so narrowing the filters lowers the count).
 
+**No direct write (#4648).** The run never calls a knowledge mutation. XTM One registers itself on the OpenCTI
+as an `EXTERNAL_IMPORT` connector named `XTM One` (`registerConnector`, one connector id per XTM One instance,
+derived from the Instance ID), opens one work per run (`workAdd`) and sends STIX 2.1 bundles through
+`stixBundlePush(connectorId, bundle, work_id)`; OpenCTI's workers ingest them from the connector's queue. Every
+object carries the deterministic STIX id OpenCTI derives itself (System: name lower-cased and `identity_class`;
+Software: name lower-cased, cpe, swid, vendor, version; `uses`: type, source and target), so a re-sent object
+updates the one in place and a Software merges with the one a connector reports. A deletion is the object with
+OpenCTI's extension `opencti_operation: delete`, sent after the upserts. `outbound_ids` holds the STIX ids; an
+internal id an earlier run stored is replaced by its object's `standard_id` at the next read. An OpenCTI without
+the connector API answers "not supported".
+
 ## 9. One thing across sources (#1178)
 
 `backend/app/services/organization_asset_identity.py` is the pure rule (no I/O, no model call) that turns the
