@@ -196,12 +196,14 @@ async def test_deleting_an_agent_keeps_how_every_other_target_runs(ga_types):
         handover_agent_ids=[aid, A],
         handover_types={aid: "consult", A: "transfer"},
         handover_conditions=None,
+        deprecated_handover_agent_ids=None,
     )
     legacy = SimpleNamespace(
         id=uuid.uuid4(),
         handover_agent_ids=[aid, A],
         handover_types={},
         handover_conditions=None,
+        deprecated_handover_agent_ids=None,
     )
     ga = SimpleNamespace(handover_agent_ids=[aid, A], handover_types=dict(ga_types), linked_agent_id=None)
 

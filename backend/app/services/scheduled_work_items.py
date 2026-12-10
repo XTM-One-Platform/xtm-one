@@ -1020,8 +1020,8 @@ def change_authority(
     (``delegate`` or ``transfer``: an orchestrator tidying its desk's actions),
     or when the item is a leftover nobody will run - blocked or missed - so a
     platform restart never leaves a row only a human click clears. The caller
-    passes only the handovers that still grant their target
-    (``fleets.configured_handover_reach``).
+    passes no handover when the one to the item's agent is deprecated
+    (``fleets.deprecated_handover_ids``); the exposure rule does not apply.
     """
     if acting_agent_id is None:
         return AUTHORITY_PERSON

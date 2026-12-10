@@ -228,6 +228,7 @@ from app.services.fleets import (
     handover_audience,
     home_fleets_of,
     refresh_after_agent_write,
+    refresh_deprecated_handovers,
     refresh_handovers_of_agents,
     refused_cross_fleet_handovers,
 )
@@ -3989,7 +3990,7 @@ async def copy_agent_for_user(
 
     # The copy's handovers are judged for its own owner: none inherits the
     # source's mark, and one the copier does not reach is deprecated.
-    await refresh_handovers_of_agents(db, [new_agent.id])
+    await refresh_deprecated_handovers(db, holder_ids=[new_agent.id])
     return new_agent, wf_count, dropped
 
 

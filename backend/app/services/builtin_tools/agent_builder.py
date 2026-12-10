@@ -4093,10 +4093,10 @@ def build_agent_builder_tool(
 
             _db.add(clone)
             await _db.flush()
-            from app.services.fleets import refresh_handovers_of_agents
+            from app.services.fleets import refresh_deprecated_handovers
 
             # Judged for the clone's own owner: no mark is inherited.
-            await refresh_handovers_of_agents(_db, [clone.id])
+            await refresh_deprecated_handovers(_db, holder_ids=[clone.id])
             await seed_initial_agent_versions(_db, agent=clone, author_id=uid)
             memory_copied = (
                 await copy_agent_memories(_db, source=source, target_agent_id=clone.id, user=caller)

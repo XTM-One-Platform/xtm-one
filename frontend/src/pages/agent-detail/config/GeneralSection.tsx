@@ -1364,24 +1364,32 @@ export function GeneralSection({
                 </div>
               )}
               {(() => {
-                // A stored handover whose target is none of the agents listed
-                // above (one the editor may not open): kept by a save, and
-                // removed here.
-                const listed = new Set((allAgents ?? []).map((a) => a.id));
-                const unlisted = (agent.deprecated_handovers ?? []).filter((d) => handoverIds.includes(d.id) && !listed.has(d.id));
+                // A stored handover the grid above does not offer (a target the
+                // editor may not open, a disabled one, another person's agent
+                // under a company-managed holder): kept by a save, removed here.
+                const offered = new Set(
+                  (allAgents ?? [])
+                    .filter((a) => a.id !== agent.id && a.enabled && (!companyManaged || a.is_company_managed || a.user_id === currentUserId))
+                    .map((a) => a.id),
+                );
+                const unlisted = handoverIds.filter((id) => !offered.has(id));
                 if (unlisted.length === 0) return null;
                 return (
                   <div className="mt-3 space-y-1.5" data-testid="unlisted-handovers">
-                    {unlisted.map((d) => (
-                      <div key={d.id} className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2">
-                        <Bot className="h-4 w-4 text-default-secondary shrink-0" />
-                        <p className="content-base min-w-0 flex-1 truncate">{d.name ?? t_i18n("An agent you cannot open")}</p>
-                        <DeprecatedHandoverBadge reason={d.reason ?? "deprecated"} />
-                        <Button variant="outline" size="sm" onClick={() => onToggleHandover(d.id)}>
-                          {t_i18n("Remove handover")}
-                        </Button>
-                      </div>
-                    ))}
+                    {unlisted.map((id) => {
+                      const deprecated = agent.deprecated_handovers?.find((d) => d.id === id);
+                      const name = allAgents?.find((a) => a.id === id)?.name ?? deprecated?.name ?? t_i18n("An agent you cannot open");
+                      return (
+                        <div key={id} className="flex items-center gap-3 rounded-sm bg-elevation-hover px-3 py-2">
+                          <Bot className="h-4 w-4 text-default-secondary shrink-0" />
+                          <p className="content-base min-w-0 flex-1 truncate">{name}</p>
+                          {deprecated && <DeprecatedHandoverBadge reason={deprecated.reason ?? "deprecated"} />}
+                          <Button variant="outline" size="sm" onClick={() => onToggleHandover(id)}>
+                            {t_i18n("Remove handover")}
+                          </Button>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })()}
