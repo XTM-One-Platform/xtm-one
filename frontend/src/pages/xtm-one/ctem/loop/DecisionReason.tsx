@@ -196,7 +196,8 @@ const FINDING_CLASS_LABEL = {
   passive: "Passive observation",
   orphan: "Linked to nothing",
   unlinked: "Host to review",
-  unread: "Not read yet",
+  // UX r2 B2: its own key, never the shared "Not read yet" (feminine in fr/es).
+  unread: "Finding not read yet",
   weakness: "Weakness",
 } as const;
 const FINDING_CLASS_LABELS: Readonly<Record<string, string>> = FINDING_CLASS_LABEL;

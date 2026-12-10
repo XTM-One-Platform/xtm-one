@@ -48,13 +48,36 @@ describe("OpenAEV finding class in words (#4557 UX r1)", () => {
     expect(step).not.toHaveTextContent("finding_class");
   });
 
+  // UX r2 B1: only a note is "not a weakness"; an unread finding's check did not run, never "Failed".
+  it.each([
+    ["passive", "Passive observation", "Failed"],
+    ["orphan", "Linked to nothing", "Failed"],
+    ["unlinked", "Host to review", "Failed"],
+    ["unread", "Finding not read yet", "Not checked"],
+  ])("draws the %s class alone, never 'not a weakness'", async (value, label, status) => {
+    const decision = {
+      outcome: "watchlist",
+      reason_code: `finding_${value}`,
+      policy_checks: [{ rule: "finding_class", value, threshold: "weakness", passed: false }],
+    } as unknown as CtemSignal["decision"];
+    renderWithProviders(<PolicyFunnel state="watchlist" decision={decision} />);
+    const step = within(await screen.findByTestId("ctem-policy-funnel")).getAllByRole("listitem")[0];
+    expect(within(step).getByTestId("ctem-policy-funnel-value")).toHaveTextContent(new RegExp(`^${label}$`));
+    expect(step).not.toHaveTextContent("not a weakness");
+    expect(step).toHaveTextContent(status);
+    if (value === "unread") {
+      expect(step).not.toHaveTextContent("Failed");
+      expect(step).toHaveAttribute("data-passed", "not-run");
+    }
+  });
+
   it("names every class and translates the note's output type", () => {
     for (const [value, label] of [
       ["note", "Note"],
       ["passive", "Passive observation"],
       ["orphan", "Linked to nothing"],
       ["unlinked", "Host to review"],
-      ["unread", "Not read yet"],
+      ["unread", "Finding not read yet"],
       ["weakness", "Weakness"],
     ]) {
       expect(findingClassLabel(value, t)).toBe(label);
