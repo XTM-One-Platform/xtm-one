@@ -7466,6 +7466,8 @@
   "Datadog's managed server, shown for the US1 site. On another site swap the host: for example mcp.datadoghq.eu. Authenticate with OAuth after creating the server.": "Datadog のマネージドサーバーで、ここでは US1 サイト向けの設定です。別のサイトではホストを変更してください (例: mcp.datadoghq.eu)。サーバー作成後に OAuth で認証してください。",
   "Internet traffic trends, attack activity, URL scanning, and domain rankings.": "インターネットトラフィックの傾向、攻撃アクティビティ、URL スキャン、ドメインランキング。",
   "One of Cloudflare's hosted servers. Authenticate with OAuth after creating the server.": "Cloudflare がホストするサーバーの一つです。サーバー作成後に OAuth で認証してください。",
+  "Compensation plans, quotas, attainment and earnings.": "報酬プラン、クォータ、達成状況、報酬額。",
+  "QuotaPath's hosted MCP server. Authenticate with OAuth after creating the server, as a QuotaPath admin or API user. The plan builder tools (create, update, assign, publish) need the write scope and a QuotaPath admin. Leave Scopes empty to use read write, or set read for a read-only connection.": "QuotaPath がホストする MCP サーバーです。サーバー作成後に、QuotaPath の管理者または API ユーザーとして OAuth で認証してください。プランビルダーのツール (作成、更新、割り当て、公開) には write スコープと QuotaPath 管理者が必要です。Scopes を空のままにすると read write を使用し、読み取り専用で接続するには read を指定してください。",
   "Explore the Sentinel data lake: hunt across security logs and incidents.": "Sentinel データレイクを探索：セキュリティログとインシデントを横断してハンティングします。",
   "Microsoft's hosted server for the Sentinel data lake. Authenticate with OAuth after creating the server; the signed-in account needs read access to the workspace.": "Sentinel データレイク向けの Microsoft ホステッドサーバーです。サーバー作成後に OAuth で認証してください。サインインするアカウントにはワークスペースへの読み取り権限が必要です。",
   "Cases, alerts, and playbook actions in Google SecOps SOAR (Siemplify).": "Google SecOps SOAR (Siemplify) のケース、アラート、プレイブックアクション。",
