@@ -62,6 +62,7 @@ from app.services.sandbox_workspace import (
     audit,
     codemod,
     commands,
+    edit_hooks,
     editing,
     eviction,
     filediff,
@@ -393,6 +394,39 @@ def build_sandbox_workspace_tools(
     from app.core.utils import safe_uuid
 
     owner = safe_uuid(user_id) if user_id else None
+
+    async def _edit_hooks(event: str, tool: str, changes: list[tuple[str, dict[str, Any]]]) -> edit_hooks.HookReport:
+        """The repository's *event* edit hooks run on *changes* (#4650); an empty report when none applies."""
+        from app.core.config import settings
+
+        try:
+            return await edit_hooks.run_edit_hooks(
+                session,
+                event=event,
+                tool=tool,
+                changes=changes,
+                known_images=set(settings.opensandbox_images),
+                max_timeout=max(1, int(settings.code_interpreter_command_max_seconds)),
+                user_id=owner,
+                db=db,
+            )
+        except Exception as exc:
+            # Fail open: a hook layer that cannot run never stops an edit; the answer names it.
+            report = edit_hooks.HookReport()
+            report.failures.append((changes[0][0] if changes else "", "(hooks)", format_exception_message(exc)))
+            return report
+
+    async def _pre_edit(tool: str, changes: list[tuple[str, dict[str, Any]]]) -> ToolResult | None:
+        """A refusal by a pre-edit hook as the tool's error answer, ``None`` when the edit may go on."""
+        report = await _edit_hooks(edit_hooks.PRE_EDIT, tool, changes)
+        if report.refusals:
+            metrics.operation("edit_hook", "refused")
+            return _error(report.refusal_text())
+        return None
+
+    async def _post_edit(tool: str, changes: list[tuple[str, dict[str, Any]]]) -> str:
+        """The post-edit hooks' findings and the hooks that did not decide, as lines for the answer."""
+        return (await _edit_hooks(edit_hooks.POST_EDIT, tool, changes)).note()
 
     async def sandbox_put_file(file_id: str, path: str, file_context: FileContext | None = None) -> str | ToolResult:
         ref, refusal = await _resolve_put_ref(
@@ -1004,6 +1038,11 @@ def build_sandbox_workspace_tools(
             return _error(f"{display(entry.path)}: {exc}")
         if applied.text == before:
             return f"{display(entry.path)} is unchanged: every edit replaced text with itself. Nothing was written."
+        # The repository's own edit hooks (#4650), in Claude Code's terms: the whole file as one Edit.
+        hooked = [(entry.path, {"old_string": before, "new_string": applied.text})]
+        refused = await _pre_edit("sandbox_edit_file", hooked)
+        if refused is not None:
+            return refused
         try:
             new_entry, plan = await session.put_bytes(entry.path, applied.text.encode("utf-8"), operation="edit")
         except (QuotaExceededError, WorkspaceUnavailableError) as exc:
@@ -1014,6 +1053,7 @@ def build_sandbox_workspace_tools(
             return _error(f"the edited file could not be written to the workspace ({format_exception_message(exc)}).")
         added, removed = editing.summarize(before, applied.text)
         outside_note = await _outside_record_note([new_entry.path])
+        outside_note += await _post_edit("sandbox_edit_file", hooked)
         metrics.operation("edit", "ok")
         await audit.record(
             "workspace_edit",
@@ -1174,6 +1214,10 @@ def build_sandbox_workspace_tools(
         # (or sandbox_checkout_diff) is where the whole diff is read.
         stats, _diffs = replacing.report(planned.changes, display)
         changed = replacing.distinct_changes(planned.changes)
+        hooked = [(c.path, {"old_string": c.before, "new_string": c.after}) for c in planned.changes]
+        refused = await _pre_edit("sandbox_replace_in_files", hooked)
+        if refused is not None:
+            return refused
         try:
             plan = await session.put_tree(
                 ((c.path, c.after.encode("utf-8")) for c in planned.changes), operation="edit"
@@ -1193,6 +1237,7 @@ def build_sandbox_workspace_tools(
             details={"paths": [c.path for c in planned.changes], "replacements": planned.replacements},
         )
         outside_note = await _outside_record_note([c.path for c in planned.changes])
+        outside_note += await _post_edit("sandbox_replace_in_files", hooked)
         return (
             f"Replaced: {head}, in one write. Workspace {format_size(plan.size_bytes)} of "
             f"{format_size(session.limits.quota_bytes)}.{outside_note}{notes}\n{stats}\n\n{changed}"
@@ -1471,6 +1516,10 @@ def build_sandbox_workspace_tools(
             return f"Dry run, nothing written: {head}.\n" + "\n".join(lines) + excluded_note
         if not writes and not removals:
             return f"{head}: nothing to write.\n" + "\n".join(lines) + excluded_note
+        hooked = [(path, {"content": data.decode("utf-8", errors="replace")}) for path, data in sorted(writes.items())]
+        refused = await _pre_edit("sandbox_apply_patch", hooked)
+        if refused is not None:
+            return refused
         try:
             plan = await session.put_tree(writes.items(), remove=removals, operation="edit")
         except (QuotaExceededError, WorkspaceUnavailableError, WorkspacePathError) as exc:
@@ -1487,6 +1536,7 @@ def build_sandbox_workspace_tools(
             summary=f"Applied a patch to {len(writes) + len(removals)} file(s) of the sandbox workspace",
             details={"patch": patch_entry.path, "written": sorted(writes), "removed": removals, "excluded": left_out},
         )
+        excluded_note += await _post_edit("sandbox_apply_patch", hooked)
         return (
             f"Applied: {head}, in one write ({len(writes)} written, {len(removals)} removed). Workspace "
             f"{format_size(plan.size_bytes)} of {format_size(session.limits.quota_bytes)}. sandbox_checkout_diff reads the result.\n"
@@ -1532,6 +1582,10 @@ def build_sandbox_workspace_tools(
         if not create_dirs and parents and not any(p.startswith(parents[0] + "/") for p in current):
             metrics.operation("write", "refused")
             return _error(f"{display(parents[0])} does not exist and create_dirs is false. Nothing was written.")
+        hooked = [(rel, {"content": content})]
+        refused = await _pre_edit("sandbox_write_file", hooked)
+        if refused is not None:
+            return refused
         try:
             # put_bytes uploads the content and commits the manifest before it
             # returns: a sandbox_run_command or code_interpreter call made
@@ -1554,6 +1608,7 @@ def build_sandbox_workspace_tools(
         )
         lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
         outside_note = await _outside_record_note([entry.path])
+        outside_note += await _post_edit("sandbox_write_file", hooked)
         return (
             f"{verb} {display(entry.path)}: {lines} line(s), {format_size(entry.size)}, sha256 {entry.sha256}. "
             f"Workspace {format_size(plan.size_bytes)} of {format_size(session.limits.quota_bytes)}.{outside_note}"

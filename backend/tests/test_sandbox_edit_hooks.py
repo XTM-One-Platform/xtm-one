@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -171,7 +172,7 @@ def test_exit_2_refuses_a_pre_edit_and_hands_back_post_edit_findings() -> None:
         ({"exit_code": None, "stdout": "", "stderr": "", "error": "container gone"}, "container gone"),
     ],
 )
-def test_a_failing_hook_never_blocks(kwargs: dict, why: str) -> None:
+def test_a_failing_hook_never_blocks(kwargs: dict[str, Any], why: str) -> None:
     got = hooks.verdict(hooks.PRE_EDIT, **kwargs)
     assert not got.refused and why in got.failed
 
