@@ -2931,14 +2931,93 @@ def register_knowledge(
         stamp, entity_type = row.get("updated_at"), row.get("entity_type")
         return (str(stamp) if stamp else None), (str(entity_type) if entity_type else None)
 
-    def _patch_answer(key: str, target: str, before: str | None, result: dict[str, Any]) -> str:
-        """``Updated`` for a write that moved ``updated_at``, ``No change`` for one OpenCTI skipped."""
+    async def _stored_field(
+        client: Any, root: str, object_id: str, key: str, entity_type: str | None
+    ) -> tuple[bool, Any]:
+        """``(read, value)`` of a native scalar field as stored; ``read`` is False when it cannot be read."""
+        if key.startswith(_CUSTOM_FIELD_PREFIX) or not _FIELD_NAME.fullmatch(key):
+            return False, None
+        selection = f"stored: {key}"
+        if root == "stixCoreObject":
+            if not entity_type:
+                return False, None
+            selection = f"... on {entity_type.replace('-', '')} {{ {selection} }}"
+        data, err = await _graphql(
+            client,
+            base_url,
+            headers,
+            f"query FieldValue($id: String!) {{ {root}(id: $id) {{ {selection} }} }}",
+            {"id": object_id},
+        )
+        row = None if err else data.get(root)
+        if not row or "stored" not in row:
+            return False, None
+        return True, row["stored"]
+
+    def _same_value(stored: Any, requested: list[Any]) -> bool | None:
+        """Whether *stored* equals the *requested* edit values; None when the types cannot be compared."""
+
+        def norm(item: Any) -> str | None:
+            if isinstance(item, bool):
+                return str(item).lower()
+            if isinstance(item, (int, float)):
+                return repr(float(item))
+            if isinstance(item, str):
+                if item.strip().lower() in ("true", "false"):
+                    return item.strip().lower()
+                try:
+                    return repr(float(item))
+                except ValueError:
+                    return item
+            return None
+
+        items = stored if isinstance(stored, list) else ([] if stored is None else [stored])
+        have, want = [norm(i) for i in items], [norm(i) for i in requested]
+        if None in have or None in want:
+            return None
+        return sorted(have) == sorted(want)
+
+    async def _patch_answer(
+        client: Any,
+        root: str,
+        object_id: str,
+        entity_type: str | None,
+        edit: dict[str, Any],
+        key: str,
+        target: str,
+        before: str | None,
+        result: dict[str, Any],
+    ) -> str:
+        """``Updated`` for a write that moved ``updated_at``; for one that did not, why.
+
+        An ``updated_at`` that did not move is a write OpenCTI dropped: the
+        field may already hold the value, or the type's own rules may have
+        discarded the input (an indicator's patch drops a score equal to its
+        decay base score). The field is read back to tell the two apart, so
+        an ignored edit is never reported as a value already in place.
+        """
         after = result.get("updated_at")
-        if before and after and str(after) == before:
+        if not (before and after and str(after) == before):
+            return f"Updated '{key}' on {target}."
+        same: bool | None = None
+        stored: Any = None
+        if edit.get("key") == key:
+            read, stored = await _stored_field(client, root, object_id, key, entity_type)
+            if read:
+                same = _same_value(stored, list(edit.get("value") or []))
+        if same:
             return (
                 f"No change: '{key}' already holds this value on {target}. OpenCTI skipped the write; do not repeat it."
             )
-        return f"Updated '{key}' on {target}."
+        if same is False:
+            return (
+                f"Not applied: OpenCTI left '{key}' at {json.dumps(stored, default=str)} on {target} and "
+                "ignored the edit; its rules for this type dropped the value. Repeating the same write will not change it."
+            )
+        return (
+            f"No change: OpenCTI left {target} as it was. Either '{key}' already holds this value or OpenCTI's "
+            "rules for this type dropped the edit: read the object to know which. Do not repeat the same write."
+        )
 
     async def _edited_value(
         client: Any, root: str, object_id: str, key: str, raw_edits: Any, entity_type: str | None
@@ -3054,15 +3133,18 @@ def register_knowledge(
                     "input": [edit],
                 },
             )
-        if err:
-            return err
-        result = (
-            (data.get(typed[0]) or {})
-            if typed
-            else ((data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {})
-        )
-        target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
-        return _patch_answer(key, target, before, result) + summary
+            if err:
+                return err
+            result = (
+                (data.get(typed[0]) or {})
+                if typed
+                else ((data.get("stixDomainObjectEdit") or {}).get("fieldPatch") or {})
+            )
+            target = f"[{result.get('entity_type', '?')}] {result.get('id', entity_id)}"
+            answer = await _patch_answer(
+                client, "stixCoreObject", entity_id, entity_type, edit, key, target, before, result
+            )
+        return answer + summary
 
     # ── 11. Update relationship field(s) ─────────────────────────────
 
@@ -3107,10 +3189,14 @@ def register_knowledge(
                     "input": [edit],
                 },
             )
-        if err:
-            return err
-        result = (data.get("stixCoreRelationshipEdit") or {}).get("fieldPatch") or {}
-        return _patch_answer(key, f"relationship {result.get('id', relationship_id)}", before, result) + summary
+            if err:
+                return err
+            result = (data.get("stixCoreRelationshipEdit") or {}).get("fieldPatch") or {}
+            target = f"relationship {result.get('id', relationship_id)}"
+            answer = await _patch_answer(
+                client, "stixCoreRelationship", relationship_id, None, edit, key, target, before, result
+            )
+        return answer + summary
 
     # ── 12. Delete entity ────────────────────────────────────────────
 
