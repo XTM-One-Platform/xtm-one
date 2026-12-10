@@ -71,10 +71,12 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._shared import logger
 from .id_prefix import (
     MAX_CANDIDATES,
+    distinct_ids_by_prefix,
     id_prefix,
     id_prefix_clause,
     ids_by_prefix,
     resolved_or_refused,
+    unknown_prefix_text,
 )
 
 if TYPE_CHECKING:
@@ -2284,6 +2286,35 @@ def build_trace_tools(
             return None
         return sorted(await _readable_allowlist(_db, user, group_ids))
 
+    async def _target_agent_of_prefix(
+        _db: AsyncSession, user: User, group_ids: list[str], value: str, prefix: str
+    ) -> tuple[str | None, str | None]:
+        """The one agent an 8+ hex *prefix* of ``target_agent_id`` names, among
+        the agents this caller may supervise: every agent for an admin (a
+        deleted one found by its traces when no live agent matches), else the
+        calling agent and the readable allow-list. ``(None, refusal)`` for
+        several or none: a prefix is never dropped or widened."""
+        candidates: list[tuple[Any, str]]
+        if agent_tool_admin_bypass(user):
+            from app.models.agent import Agent
+
+            candidates = list(await ids_by_prefix(_db, Agent, prefix))
+            if not candidates:
+                from app.models.llm_trace import LLMTrace
+
+                candidates = list(await distinct_ids_by_prefix(_db, LLMTrace.agent_id, prefix))
+        else:
+            scope = set(await _readable_allowlist(_db, user, group_ids))
+            if own_agent_id is not None:
+                scope.add(own_agent_id)
+            candidates = [(agent, "") for agent in sorted(scope) if agent.startswith(prefix)]
+        resolved, refusal = resolved_or_refused(value, "agents", candidates)
+        if refusal is not None:
+            return None, refusal
+        if not candidates:
+            return None, unknown_prefix_text(value, "agent")
+        return str(uuid.UUID(str(resolved))), None
+
     async def _supervised_trace_of_run(
         _db: AsyncSession, user: User, group_ids: list[str], value: str
     ) -> tuple[uuid.UUID | None, str | None]:
@@ -2417,17 +2448,25 @@ def build_trace_tools(
 
         raw_target = (target_agent_id or "").strip()
         target_uuid: str | None = None
-        if raw_target:
+        target_prefix = id_prefix(raw_target) if raw_target else None
+        if raw_target and target_prefix is None:
             try:
                 target_uuid = str(uuid.UUID(raw_target))
             except Exception:
-                return "Error: target_agent_id must be a valid UUID."
+                return "Error: target_agent_id must be a valid UUID, or its first 8+ hexadecimal characters."
 
         try:
             async with async_session() as _db:
                 user, group_ids = await _load_user_context(_db, user_id)
                 if user is None:
                     return "Error: calling user not found."
+
+                if target_prefix is not None:
+                    target_uuid, refusal = await _target_agent_of_prefix(
+                        _db, user, group_ids, raw_target, target_prefix
+                    )
+                    if refusal is not None:
+                        return refusal
 
                 try:
                     agent_ids = _supervision_scope(
@@ -2843,7 +2882,7 @@ def build_trace_tools(
                     "target_agent_id": {
                         "type": "string",
                         "description": (
-                            "Target agent UUID, a deleted agent's included. Omit to list "
+                            "Target agent UUID or its 8+ hex prefix, a deleted agent's included. Omit to list "
                             "traces across every supervised agent (admins: the whole instance)."
                         ),
                     },
