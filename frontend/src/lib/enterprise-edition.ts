@@ -11,7 +11,7 @@
  * license of its own that is connected to an Enterprise Edition platform is
  * `edition: "enterprise"` with `agentic_source: "ee_platform"`, and reads as
  * Enterprise Edition, on the included allowance. A fact the backend does not
- * serve (a start date, why a stored license was refused) is not invented.
+ * serve (why a stored license was refused) is not invented.
  *
  * `ee_platform` is the same state as `useOnIncludedAllowance`
  * (`hooks/useEnterpriseUpsell.ts`: licensed, `agentic_source === "ee_platform"`,
@@ -29,6 +29,37 @@ interface LicenseFacts {
   extra_expiration: boolean;
   extra_expiration_days: number;
   license_source: "env_var" | "database" | "none";
+}
+
+/**
+ * The products that register with XTM One (the backend's `PRODUCT_PLATFORM_IDENTIFIERS`,
+ * legacy spellings included). XTM Hub is not one of them: it is where XTM One registers,
+ * so it never reads as a connected platform, whatever else the registrations list holds.
+ */
+const CONNECTED_PRODUCT_IDENTIFIERS: ReadonlySet<string> = new Set(["opencti", "openaev", "openbas", "opencrq", "opengrc"]);
+
+interface RegistrationFacts {
+  id: string;
+  platform_identifier: string;
+  platform_title: string;
+  contract: string;
+  healthy: boolean;
+}
+
+export interface ConnectedPlatform {
+  id: string;
+  title: string;
+  /** Its heartbeat is recent. */
+  healthy: boolean;
+  /** It is an Enterprise Edition platform. */
+  enterprise: boolean;
+}
+
+/** The platforms connected to XTM One, XTM Hub left out, in the order the registrations come. */
+export function connectedPlatforms(registrations: readonly RegistrationFacts[] | undefined): ConnectedPlatform[] {
+  return (registrations ?? [])
+    .filter((r) => CONNECTED_PRODUCT_IDENTIFIERS.has(r.platform_identifier))
+    .map((r) => ({ id: r.id, title: r.platform_title, healthy: r.healthy, enterprise: r.contract === "EE" }));
 }
 
 type EnterpriseEditionKind =

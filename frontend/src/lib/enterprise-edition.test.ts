@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { enterpriseEditionState, type EnterpriseEditionInput } from "./enterprise-edition.ts";
+import { connectedPlatforms, enterpriseEditionState, type EnterpriseEditionInput } from "./enterprise-edition.ts";
 
 const license = (overrides: Partial<NonNullable<EnterpriseEditionInput["license"]>> = {}) => ({
   valid: true,
@@ -125,4 +125,35 @@ test("ee_platform reads the same source as the included-allowance hook", () => {
   assert.match(hook, /source === "ee_platform"/, "useOnIncludedAllowance must keep keying on agentic_source ee_platform");
   const state = enterpriseEditionState(input({ license: null, agenticSource: "ee_platform", hasDbLicense: false }));
   assert.equal(state.kind, "ee_platform");
+});
+
+const registration = (overrides: Record<string, unknown> = {}) => ({
+  id: "r1",
+  platform_identifier: "opencti",
+  platform_title: "OpenCTI",
+  contract: "CE",
+  healthy: true,
+  ...overrides,
+});
+
+test("the connected platforms are the registered products, XTM Hub never among them", () => {
+  const platforms = connectedPlatforms([
+    registration(),
+    registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV", contract: "EE", healthy: false }),
+    registration({ id: "r3", platform_identifier: "opengrc", platform_title: "OpenCRQ (legacy)" }),
+    registration({ id: "r4", platform_identifier: "xtm_hub", platform_title: "XTM Hub" }),
+  ]);
+  assert.deepEqual(
+    platforms.map((p) => [p.title, p.healthy, p.enterprise]),
+    [
+      ["OpenCTI", true, false],
+      ["OpenAEV", false, true],
+      ["OpenCRQ (legacy)", true, false],
+    ],
+  );
+});
+
+test("no registrations, no connected platforms", () => {
+  assert.deepEqual(connectedPlatforms(undefined), []);
+  assert.deepEqual(connectedPlatforms([]), []);
 });

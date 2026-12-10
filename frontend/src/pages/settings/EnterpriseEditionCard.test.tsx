@@ -36,6 +36,8 @@ function license(overrides: Partial<XTMLicense> = {}): XTMLicense {
     valid: true,
     customer: "Acme Corp",
     license_type: "standard",
+    start: "2026-06-15T00:00:00Z",
+    license_global: true,
     expiration: "2027-06-15T00:00:00Z",
     expired: false,
     expiration_prevention: false,
@@ -54,8 +56,24 @@ function setEnterprise(overrides: Partial<XTMLicense> = {}) {
   state.source = "xtm_license";
 }
 
-function mockSettings(settings: { has_db_license?: boolean; has_env_license?: boolean }) {
-  get.mockImplementation((path: string) => (path === "/settings/platform" ? Promise.resolve(settings) : new Promise(() => {})));
+function registration(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "r1",
+    platform_identifier: "opencti",
+    platform_title: "OpenCTI Prod",
+    platform_version: "7.4.2",
+    contract: "CE",
+    healthy: true,
+    ...overrides,
+  };
+}
+
+function mockSettings(settings: { has_db_license?: boolean; has_env_license?: boolean }, registrations: unknown[] = []) {
+  get.mockImplementation((path: string) => {
+    if (path === "/settings/platform") return Promise.resolve(settings);
+    if (path === "/platform/registrations") return Promise.resolve(registrations);
+    return new Promise(() => {});
+  });
 }
 
 /** The card, once the settings have answered (the stored-license facts decide its actions). */
@@ -117,7 +135,7 @@ describe("EnterpriseEditionCard, Community Edition", () => {
 });
 
 describe("EnterpriseEditionCard, Enterprise Edition", () => {
-  it("shows an active license: edition, source, organization, type, expiration, and Update and Remove", async () => {
+  it("shows an active license: source, organization, scope, start, expiration, type, and Update and Remove", async () => {
     setEnterprise();
     mockSettings({ has_db_license: true });
     await renderCard();
@@ -125,20 +143,66 @@ describe("EnterpriseEditionCard, Enterprise Edition", () => {
     expect(screen.queryByText("Community Edition")).not.toBeInTheDocument();
     expect(screen.getByText("Database")).toBeInTheDocument();
     expect(screen.getByText("Acme Corp")).toBeInTheDocument();
-    expect(screen.getByText("standard")).toBeInTheDocument();
+    expect(screen.getByText("Scope")).toBeInTheDocument();
+    expect(screen.getByText("Global")).toBeInTheDocument();
+    expect(screen.getByText("Start date")).toBeInTheDocument();
+    expect(screen.getByText(/2026/)).toBeInTheDocument();
+    expect(screen.getByText("Expires")).toBeInTheDocument();
     expect(screen.getByText(/2027/)).toBeInTheDocument();
+    expect(screen.getByText("standard")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Update License" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove License" })).toBeInTheDocument();
   });
 
   it("never invents a row the platform does not serve", async () => {
-    setEnterprise({ customer: null, license_type: null, expiration: null });
+    setEnterprise({ customer: null, license_type: null, start: null, expiration: null });
     await renderCard();
     expect(screen.getByText("Source")).toBeInTheDocument();
+    expect(screen.queryByText("Start date")).not.toBeInTheDocument();
     expect(screen.queryByText("Organization")).not.toBeInTheDocument();
     expect(screen.queryByText("Type")).not.toBeInTheDocument();
     expect(screen.queryByText("Expires")).not.toBeInTheDocument();
+  });
+
+  it("says a license bound to this instance is for the current instance", async () => {
+    setEnterprise({ license_global: false });
+    await renderCard();
+    expect(screen.getByText("Current instance")).toBeInTheDocument();
+    expect(screen.queryByText("Global")).not.toBeInTheDocument();
+  });
+
+  it("lists the connected platforms by name, without their version and without XTM Hub", async () => {
+    setEnterprise();
+    mockSettings({}, [
+      registration(),
+      registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV Lab", platform_version: "2.9.0", healthy: false, contract: "EE" }),
+      registration({ id: "r3", platform_identifier: "xtm_hub", platform_title: "XTM Hub" }),
+    ]);
+    await renderCard();
+    expect(await screen.findByText("Connected platforms")).toBeInTheDocument();
+    expect(screen.getByText("OpenCTI Prod")).toBeInTheDocument();
+    expect(screen.getByText("OpenAEV Lab")).toBeInTheDocument();
+    expect(screen.queryByText("XTM Hub")).not.toBeInTheDocument();
+    expect(screen.queryByText(/7\.4\.2|2\.9\.0/)).not.toBeInTheDocument();
+    // Only the Enterprise Edition platform carries the EE mark.
+    const row = screen.getByText("Connected platforms").parentElement as HTMLElement;
+    expect(within(row).getAllByText("EE")).toHaveLength(1);
+  });
+
+  it("shows no connected platforms row while none is registered", async () => {
+    setEnterprise();
+    await renderCard();
+    expect(screen.queryByText("Connected platforms")).not.toBeInTheDocument();
+  });
+
+  it("shows the connected platforms where Enterprise Edition comes from one", async () => {
+    state.edition = "enterprise";
+    state.license = { ...license(), valid: false };
+    state.source = "ee_platform";
+    mockSettings({}, [registration({ contract: "EE" })]);
+    await renderCard();
+    expect(await screen.findByText("OpenCTI Prod")).toBeInTheDocument();
   });
 
   it("offers no Remove for a license that is not stored in the database", async () => {

@@ -56,7 +56,13 @@ shows the real license state from data XTM One already serves (`edition`,
 `agentic_source` and `xtm_license` of `GET /platform/config`, `has_db_license`
 and `has_env_license` of `GET /settings/platform`): the edition, a status tag
 (Community Edition, Activated, Expiring soon, Grace period, Not active), and
-for a license its source, organization, type and expiration. An expiring license,
+for a license its source, organization, scope (global or this instance), start date,
+expiration and type, each value a badge (the dates green while the license is in force,
+amber when it needs renewing, red once it is not active), and the platforms connected
+to XTM One (`Connected platforms`: OpenCTI, OpenAEV and OpenCRQ registrations by name,
+XTM Hub never among them, green when the heartbeat is recent, with an EE mark for an
+Enterprise Edition platform; the row is absent while none is registered, and it reads
+`GET /platform/registrations`). An expiring license,
 a license in its grace period and a stored license that is not active each carry
 their next step. With no license it explains what Enterprise Edition unlocks and
 offers `Install License` and the free trial (`EnterpriseCtaButtons`). An
@@ -69,7 +75,7 @@ Community Edition is shown only when the backend's `edition` says so, never from
 the absence of an uploaded license: a platform with no license of its own that
 is connected to an Enterprise Edition platform is Enterprise Edition on the
 included allowance (`lib/enterprise-edition.ts` derives the state, from those
-answers alone). What XTM One does not serve (a start date, the reason a stored
+answers alone). What XTM One does not serve (the reason a stored
 license was refused) is not shown. Copilot mode has no editions: the page is
 XTM One's and the card renders nothing without an edition.
 

@@ -42,6 +42,8 @@ function license(overrides: Partial<XTMLicense> = {}): XTMLicense {
     valid: true,
     customer: "Acme Corp",
     license_type: "standard",
+    start: "2026-06-15T00:00:00Z",
+    license_global: true,
     expiration: "2027-06-15T00:00:00Z",
     expired: false,
     expiration_prevention: false,

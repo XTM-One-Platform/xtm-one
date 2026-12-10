@@ -24001,5 +24001,7 @@
   "The license of this platform is not active": "La licence de cette plateforme n'est pas active",
   "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "Une licence enregistrée peut être expirée, invalide ou émise pour une autre plateforme. Installez une licence valide ou contactez Filigran.",
   "The stored license is not active": "La licence enregistrée n'est pas active",
-  "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.": "Enterprise Edition reste active grâce à votre plateforme connectée. Installez une licence valide pour disposer de votre propre capacité agentique."
+  "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.": "Enterprise Edition reste active grâce à votre plateforme connectée. Installez une licence valide pour disposer de votre propre capacité agentique.",
+  "Current instance": "Instance actuelle",
+  "Connected platforms": "Plateformes connectées"
 }

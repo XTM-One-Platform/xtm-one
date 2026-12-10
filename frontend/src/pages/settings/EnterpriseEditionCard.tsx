@@ -23,15 +23,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EnterpriseCtaButtons } from "@/components/ui/enterprise-upsell";
 import { usePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
+import { usePlatformRegistrations } from "@/hooks/api/usePlatformApi";
 import { useEdition, usePlatformConfig, useXTMLicense, useAgenticSource } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
 import { FILIGRAN_CONTACT_URL } from "@/lib/constants";
 import {
+  connectedPlatforms,
   enterpriseEditionState,
+  type ConnectedPlatform,
   type EnterpriseEditionSource,
   type EnterpriseEditionState,
 } from "@/lib/enterprise-edition";
-import { cn, formatDate } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
 import { useLicenseFlow } from "./license-flow";
 
 /** What Enterprise Edition unlocks, as the Community Edition body lists it (dev-docs/reference/editions.md). @i18n-keys */
@@ -56,12 +59,28 @@ const SOURCE_LABELS = {
   ee_platform: "Connected Enterprise Edition platform",
 } as const satisfies Record<EnterpriseEditionSource, string>;
 
-function DetailRow({ label, children, valueClassName }: { label: string; children: ReactNode; valueClassName?: string }) {
+function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-elevation-subtle-soft pb-2 last:border-b-0 last:pb-0">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-elevation-subtle-soft pb-2 last:border-b-0 last:pb-0">
       <dt className="content-compact text-default-secondary">{label}</dt>
-      <dd className={cn("content-base m-0 min-w-0 break-words text-right font-medium", valueClassName)}>{children}</dd>
+      <dd className="m-0 flex min-w-0 flex-wrap items-center justify-end gap-1.5 text-right">{children}</dd>
     </div>
+  );
+}
+
+/** The platforms connected to XTM One, XTM Hub left out: nothing at all while none is registered. */
+function ConnectedPlatformsRow({ platforms }: { platforms: ConnectedPlatform[] }) {
+  const { t_i18n } = useFormatter();
+  if (platforms.length === 0) return null;
+  return (
+    <DetailRow label={t_i18n("Connected platforms")}>
+      {platforms.map((platform) => (
+        <span key={platform.id} className="inline-flex items-center gap-1">
+          <Badge variant={platform.healthy ? "success" : "warning"}>{platform.title}</Badge>
+          {platform.enterprise && <Chip severity="ee" size="sm" label="EE" aria-label={t_i18n("Enterprise Edition")} />}
+        </span>
+      ))}
+    </DetailRow>
   );
 }
 
@@ -73,6 +92,8 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
   const config = usePlatformConfig();
   const agenticSource = useAgenticSource();
   const { data: settings } = usePlatformSettings();
+  const { data: registrations } = usePlatformRegistrations();
+  const platforms = connectedPlatforms(registrations);
   const hasDbLicense = settings?.has_db_license ?? false;
   const hasEnvLicense = settings?.has_env_license ?? false;
   const { openInstall, removeLicense, pending, LicenseDialogs } = useLicenseFlow({
@@ -91,6 +112,8 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
     </Link>
   );
   const envCode = <code className="text-feedback-warning-primary">ENTERPRISE_LICENSE</code>;
+  // The dates read like the status: green while the license is in force, amber when it needs renewing, red once it is not active.
+  const dateTone = state.health === "active" ? "success" : state.health === "not_active" ? "destructive" : "warning";
   const notActive = state.health === "not_active" && (state.storedButInactive || state.kind === "enterprise_license");
 
   return (
@@ -145,8 +168,13 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
           {state.kind === "ee_platform" && (
             <>
               <dl className="m-0 flex flex-col gap-2">
-                <DetailRow label={t_i18n("Edition")}>{t_i18n("Enterprise Edition")}</DetailRow>
-                <DetailRow label={t_i18n("Source")}>{t_i18n(SOURCE_LABELS.ee_platform)}</DetailRow>
+                <DetailRow label={t_i18n("Edition")}>
+                  <Badge variant="outline">{t_i18n("Enterprise Edition")}</Badge>
+                </DetailRow>
+                <DetailRow label={t_i18n("Source")}>
+                  <Badge variant="outline">{t_i18n(SOURCE_LABELS.ee_platform)}</Badge>
+                </DetailRow>
+                <ConnectedPlatformsRow platforms={platforms} />
               </dl>
               <Text as="p" variant="content-base" className="m-0 text-default-secondary">
                 {t_i18n("Enterprise Edition is active through your connected Enterprise Edition platform: every capability is on, under the included agentic allowance ({daily} per day, {monthly} per month, {yearly} per year, shared across the deployment).", {
@@ -163,21 +191,35 @@ export function EnterpriseEditionCard({ "data-testid": testId }: { "data-testid"
 
           {state.kind === "enterprise_license" && license && (
             <dl className="m-0 flex flex-col gap-2">
-              {state.source && <DetailRow label={t_i18n("Source")}>{t_i18n(SOURCE_LABELS[state.source])}</DetailRow>}
-              {license.customer && <DetailRow label={t_i18n("Organization")}>{license.customer}</DetailRow>}
-              {license.license_type && (
-                <DetailRow label={t_i18n("Type")} valueClassName="capitalize">
-                  {license.license_type}
+              {state.source && (
+                <DetailRow label={t_i18n("Source")}>
+                  <Badge variant="outline">{t_i18n(SOURCE_LABELS[state.source])}</Badge>
+                </DetailRow>
+              )}
+              {license.customer && (
+                <DetailRow label={t_i18n("Organization")}>
+                  <Badge variant="outline">{license.customer}</Badge>
+                </DetailRow>
+              )}
+              <DetailRow label={t_i18n("Scope")}>
+                <Badge variant="outline">{license.license_global ? t_i18n("Global") : t_i18n("Current instance")}</Badge>
+              </DetailRow>
+              {license.start && (
+                <DetailRow label={t_i18n("Start date")}>
+                  <Badge variant={dateTone}>{formatDate(license.start)}</Badge>
                 </DetailRow>
               )}
               {license.expiration && (
-                <DetailRow
-                  label={t_i18n("Expires")}
-                  valueClassName={state.health === "active" ? undefined : "text-feedback-warning-primary"}
-                >
-                  {formatDate(license.expiration)}
+                <DetailRow label={t_i18n("Expires")}>
+                  <Badge variant={dateTone}>{formatDate(license.expiration)}</Badge>
                 </DetailRow>
               )}
+              {license.license_type && (
+                <DetailRow label={t_i18n("Type")}>
+                  <Badge variant="outline" className="capitalize">{license.license_type}</Badge>
+                </DetailRow>
+              )}
+              <ConnectedPlatformsRow platforms={platforms} />
             </dl>
           )}
 

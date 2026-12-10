@@ -479,6 +479,11 @@ class XTMLicense(BaseModel):
     valid: bool = False
     customer: str | None = None
     license_type: str | None = None
+    # First day the certificate is valid (ISO 8601), and whether it covers every
+    # instance (``global``) or this one only: what the Filigran Experience card
+    # shows next to the expiration.
+    start: str | None = None
+    license_global: bool = False
     expiration: str | None = None
     expired: bool = False
     expiration_prevention: bool = False
@@ -1792,6 +1797,8 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
                 valid=True,
                 customer=xtm_info.license_customer,
                 license_type=xtm_info.license_type,
+                start=xtm_info.license_start_date.isoformat(),
+                license_global=xtm_info.license_global,
                 expiration=xtm_info.license_expiration_date.isoformat(),
                 expired=xtm_info.license_expired,
                 expiration_prevention=xtm_info.license_expiration_prevention,
@@ -1891,6 +1898,8 @@ async def get_platform_config(db: AsyncSession = Depends(get_db)):
             valid=True,
             customer=xtm_info.license_customer,
             license_type=xtm_info.license_type,
+            start=xtm_info.license_start_date.isoformat(),
+            license_global=xtm_info.license_global,
             expiration=xtm_info.license_expiration_date.isoformat(),
             expired=xtm_info.license_expired,
             expiration_prevention=xtm_info.license_expiration_prevention,

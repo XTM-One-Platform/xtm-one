@@ -24001,5 +24001,7 @@
   "The license of this platform is not active": "このプラットフォームのライセンスは有効ではありません",
   "A stored license can be expired, invalid or issued for another platform. Install a valid license, or contact Filigran.": "保存されているライセンスは、期限切れ、無効、または別のプラットフォーム向けの可能性があります。有効なライセンスをインストールするか、Filigran に問い合わせてください。",
   "The stored license is not active": "保存されているライセンスは有効ではありません",
-  "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.": "Enterprise Edition は接続済みのプラットフォームを通じて引き続き有効です。独自のエージェント容量を使うには、有効なライセンスをインストールしてください。"
+  "Enterprise Edition stays on through your connected platform. Install a valid license to carry your own agentic capacity.": "Enterprise Edition は接続済みのプラットフォームを通じて引き続き有効です。独自のエージェント容量を使うには、有効なライセンスをインストールしてください。",
+  "Current instance": "現在のインスタンス",
+  "Connected platforms": "接続済みプラットフォーム"
 }
