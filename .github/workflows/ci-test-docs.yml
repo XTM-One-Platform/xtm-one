@@ -27,8 +27,10 @@ env:
   UV_HTTP_RETRIES: "5"
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   docs-build:
     name: Build MkDocs documentation
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     # git-committers calls the GitHub API with no request timeout: a stalled
     # connection must not hold the check for the default six hours. The

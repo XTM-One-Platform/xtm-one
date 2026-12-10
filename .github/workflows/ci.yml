@@ -60,8 +60,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   backend-lint:
     name: Backend lint
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -113,6 +115,7 @@ jobs:
   # queue. Unit tests on a seeded fixture, no external service: about a minute.
   roi-invariants:
     name: ROI ledger invariants
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -145,6 +148,7 @@ jobs:
   # (#1625). Unit tests, no external service: under a minute.
   tool-schema-budget:
     name: Tool schema budget
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -170,6 +174,7 @@ jobs:
   # packages: these two jobs need their installs.
   frontend-lint:
     name: Frontend lint
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -213,6 +218,7 @@ jobs:
 
   office-addin-lint:
     name: Office add-in lint
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -235,6 +241,7 @@ jobs:
 
   secrets:
     name: Secret scan (betterleaks)
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -253,7 +260,8 @@ jobs:
   # Rules and that dependency: dev-docs/ci-test-selection.md.
   select:
     name: Test selection
-    if: github.event_name != 'pull_request'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     # actions: read fetches the shard weights the nightly runs published; write lets a red job cancel the run (.github/actions/fail-fast).
@@ -683,7 +691,8 @@ jobs:
   frontend:
     name: Frontend (TypeScript)
     needs: select
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.select.outputs.frontend-build == 'true') }}
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (!cancelled() && (github.event_name == 'pull_request' || needs.select.outputs.frontend-build == 'true'))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -791,6 +800,7 @@ jobs:
   # broke mode-split-guard.test.ts and only the merge group saw it.
   frontend-gates:
     name: Frontend gates
+    if: github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -1198,7 +1208,8 @@ jobs:
   shard-weights:
     name: Publish the shard weights
     needs: [backend, browser-tool]
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.backend.result == 'success' && needs.browser-tool.result == 'success'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.backend.result == 'success' && needs.browser-tool.result == 'success')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -1264,7 +1275,8 @@ jobs:
   # skips counts as passed.
   verdict:
     name: CI verdict
-    if: always()
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always())
     needs: [backend-lint, roi-invariants, tool-schema-budget, frontend-lint, frontend-gates, office-addin-lint, secrets, select, backend, browser-tool, frontend, frontend-unit, bootstrap, migrations, shard-weights]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -1288,7 +1300,8 @@ jobs:
   notify-on-failure:
     name: Open an issue when the nightly run fails
     needs: verdict
-    if: always() && github.event_name == 'schedule' && needs.verdict.result == 'failure'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always() && github.event_name == 'schedule' && needs.verdict.result == 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

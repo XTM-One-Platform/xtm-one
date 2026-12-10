@@ -40,14 +40,15 @@ env:
   REGISTRY_URL: https://registry.modelcontextprotocol.io
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   publish:
     name: Publish
     # A release tag only; LTS tags (-lts.N) republish nothing, the entries do
     # not change with them.
     if: >-
-      vars.MCP_REGISTRY_PUBLISH == 'true' &&
-      github.ref_type == 'tag' &&
-      !contains(github.ref_name, '-lts')
+      (github.repository == 'XTM-One-Platform/xtm-one') &&
+      (vars.MCP_REGISTRY_PUBLISH == 'true' && github.ref_type == 'tag' &&
+      !contains(github.ref_name, '-lts'))
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     environment: mcp-registry

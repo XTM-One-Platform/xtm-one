@@ -58,8 +58,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   target:
     name: Resolve the commit
+    if: github.repository == 'XTM-One-Platform/xtm-one'
     runs-on: ubuntu-26.04
     timeout-minutes: 2
     outputs:
@@ -276,7 +278,7 @@ jobs:
     name: Release
     needs: [target, backend-lint, frontend-check, bootstrap]
     # The checks are skipped on a feature branch deploy.
-    if: ${{ !cancelled() && needs.target.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: (github.repository == 'XTM-One-Platform/xtm-one') && (!cancelled() && needs.target.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     environment: deploy-trigger

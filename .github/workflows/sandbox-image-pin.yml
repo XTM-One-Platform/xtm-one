@@ -27,8 +27,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   pin:
     name: Published image pin
+    if: github.repository == 'XTM-One-Platform/xtm-one'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

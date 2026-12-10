@@ -31,9 +31,10 @@ permissions:
   contents: read
 
 jobs:
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   test:
     name: Test the sync rules
-    if: github.event_name == 'pull_request'
+    if: (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name == 'pull_request')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
@@ -54,13 +55,14 @@ jobs:
     # run. The label list is WATCHED_LABELS in the script, and a test fails
     # when the two differ.
     if: >-
-      github.event_name == 'schedule'
-      || github.event_name == 'workflow_dispatch'
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch') && (github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
       || (github.event_name == 'issues' && (
         contains(fromJSON('["opened", "reopened", "typed", "untyped"]'), github.event.action)
         || (github.event.action == 'edited' && github.event.changes.title)
         || contains(fromJSON('["feature", "bug", "documentation", "enhancement", "feature-request", "feature request", "improvement", "nice-to-have", "Aikido"]'), github.event.label.name)
-      ))
+      )))
     runs-on: ubuntu-26.04
     # A sweep stops by itself after 40 minutes and reports what it left.
     timeout-minutes: 60

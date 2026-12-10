@@ -94,9 +94,11 @@ jobs:
   # The projects the merge group's change reaches, as the shard job's matrix.
   # Core takes ten shards: about 4 minutes of each go to the image build and
   # the stack, so six left its slowest shard at 15 minutes.
+  # The repository guard keeps this job out of the private security mirror (tests/test_workflow_mirror_guard.py).
   select:
     name: E2E selection
-    if: github.event_name != 'pull_request'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     # actions: read fetches the shard weights the nightly runs published; write lets a red job cancel the run (.github/actions/fail-fast).
@@ -557,7 +559,8 @@ jobs:
   # no project, which passes; a failed selection fails.
   e2e:
     name: E2E (Playwright / Chromium)
-    if: always() && github.event_name != 'pull_request'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always() && github.event_name != 'pull_request')
     needs: [select, shard, shard-weights]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -597,7 +600,8 @@ jobs:
   shard-weights:
     name: Publish the shard weights
     needs: shard
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.shard.result == 'success'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.shard.result == 'success')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -653,7 +657,8 @@ jobs:
   notify-on-failure:
     name: Open an issue when the nightly run fails
     needs: e2e
-    if: always() && github.event_name == 'schedule' && needs.e2e.result == 'failure'
+    if: >-
+      (github.repository == 'XTM-One-Platform/xtm-one' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (always() && github.event_name == 'schedule' && needs.e2e.result == 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
