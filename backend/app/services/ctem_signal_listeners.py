@@ -1423,6 +1423,22 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
     }
 
 
+def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> bool:
+    """#4641: whether a module delivery is about an object XTM One wrote there (the loop guard).
+
+    OpenCTI: the delivered STIX object (``data``), a PIR playbook event included. OpenAEV: the
+    normalized event (``_openaev_event``, the finding or asset facts stamped on it). Other
+    providers are not destinations of XTM One: never skipped.
+    """
+    from app.services.xtm_one_authorship import OPENAEV, OPENCTI, is_xtm_one_authored
+
+    if provider == OPENCTI:
+        return is_xtm_one_authored(payload.get("data"), OPENCTI)
+    if provider == OPENAEV:
+        return is_xtm_one_authored(payload.get("_openaev_event"), OPENAEV)
+    return False
+
+
 _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | None]] = {
     "opencti": _opencti_signal,
     "aikido": _aikido_signal,
@@ -1433,9 +1449,15 @@ _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | 
 
 
 def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Listener, dict[str, Any]] | None:
-    """The listener row and the extracted signal fields of a delivery, ``None`` when it is not one."""
+    """The listener row and the extracted signal fields of a delivery, ``None`` when it is not one.
+
+    #4641: an object XTM One itself wrote to the module (``xtm_one_authorship``) is not one:
+    a pushed finding, asset or System that comes back through a listener records nothing.
+    """
     extract = _EXTRACTORS.get(provider)
     if extract is None:
+        return None
+    if delivery_is_xtm_one_authored(provider, payload):
         return None
     for row in LISTENERS:
         if row.provider != provider or ("*" not in row.event_keys and event_key not in row.event_keys):

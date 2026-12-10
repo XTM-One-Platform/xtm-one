@@ -132,8 +132,13 @@ def gaps_of(scenario: dict[str, Any], health: dict[str, Any]) -> list[Gap]:
     sname = str(scenario.get("name") or sid)[:200]
     out: list[Gap] = []
     assets = (health.get("assets") or []) if _unmarked(health) else []
+    from app.services.xtm_one_authorship import OPENCRQ, is_xtm_one_authored, opencrq_sources_all_xtm_one
+
     for asset in assets:
         if not _unmarked(asset):
+            continue
+        # #4641: an asset only XTM One reports (its own push coming back) raises no gap.
+        if is_xtm_one_authored(asset, OPENCRQ) or opencrq_sources_all_xtm_one(asset.get("sources")):
             continue
         state = str(asset.get("state") or "")
         event = STATE_EVENTS.get(state)

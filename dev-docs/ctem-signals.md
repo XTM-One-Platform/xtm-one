@@ -979,6 +979,18 @@ On the background loop the evaluation honours the pass deadline (#3578): records
 
 The last outcome is kept (`ctem:inventory-staleness:last`, 30 days). `GET /ctem-signals/paths` answers, on every path that is on with no signal in 30 days, `silent_reason` `{code, detail, evaluation?}`: `never_evaluated`, `no_asset_past_threshold`, `upstream_sync_failed` or `inventory_truncated` (the inventory holds more records than one evaluation reads, 100,000 in pages of 5,000 keyed on the record id; the outcome counts them as `truncated`) for path 6, `listener_never_fired` for a path no source ever fed.
 
+## 4quinquies. Loop guards: what XTM One wrote never comes back (#4641)
+
+XTM One distributes findings and inventory to OpenCTI, OpenAEV and OpenCRQ (#4639). Before any distributor writes, every reader of those modules skips what XTM One itself wrote there: `services/xtm_one_authorship.is_xtm_one_authored(obj, destination, author_ids=())` is the one test, pure and per destination. An object is XTM One's when it carries an external reference whose source is `xtm-one`, the source tag `xtm-one` among its labels or tags, an origin `xtm_one`, an external id prefixed `xtm-one:`, the author `XTM One` (OpenCTI `createdBy`) or one of the caller's known author ids (run-as user, connector id), or, for an OpenCTI System, the description the outbound inventory sync writes. A distributor writes at least one of these marks on every object it creates.
+
+Where it applies:
+
+- `ctem_signal_listeners.match`: an OpenCTI delivery (`data`, PIR playbook events and the resync's replays included) or an OpenAEV delivery (`_openaev_event`, the finding and asset facts stamped on it) about an object XTM One wrote matches no listener and records nothing;
+- `organization_context_import.opencti_system` and `openaev_asset`: a System or asset XTM One pushed is never imported back as an inventory row (the Systems query reads `description` and `externalReferences`);
+- `ctem_evidence_health.gaps_of`: an OpenCRQ asset XTM One wrote, or whose every evidence source is XTM One, raises no evidence or coverage gap; an asset with no source keeps its `no_source` gap.
+
+Tests: `tests/test_xtm_one_authorship_4641.py`.
+
 ## 5. Visibility
 
 Signals are organization data; their content is what the recorder chose to
