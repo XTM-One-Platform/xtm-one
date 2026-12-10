@@ -33,6 +33,8 @@ import {
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { SearchInput } from "@/components/ui/search-input";
+import { Tip, TIP_WRAP_FOCUS_RING } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { useFormatter } from "@/i18n";
 import { MCP_PRESETS, type MCPPreset } from "./presets";
 
@@ -64,6 +66,21 @@ function PresetIcon({ preset, className }: { preset: MCPPreset; className?: stri
   }
   const Icon = preset.iconName ? PRESET_ICON_MAP[preset.iconName] : Cog;
   return <Icon className={className ?? "h-5 w-5 text-accent"} />;
+}
+
+/**
+ * A preset's description on at most two lines; a longer one (French and
+ * Spanish often are) is cut by the clamp, so the whole text is a tooltip a
+ * keyboard reaches.
+ */
+export function PresetDescription({ text }: { text: string }) {
+  return (
+    <Tip content={text}>
+      <p tabIndex={0} className={cn("content-compact text-default-secondary line-clamp-2 break-words", TIP_WRAP_FOCUS_RING)} data-testid="preset-description">
+        {text}
+      </p>
+    </Tip>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +135,7 @@ export function PresetPicker({ onSelectPreset, onSelectCustom }: { onSelectPrese
                 </div>
                 <p className="content-base font-semibold">{preset.name}</p>
               </div>
-              <p className="content-compact text-default-secondary line-clamp-2">{t_i18n(preset.description)}</p>
+              <PresetDescription text={t_i18n(preset.description)} />
             </CardContent>
           </Card>
         ))}
