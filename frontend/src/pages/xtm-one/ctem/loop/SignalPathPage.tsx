@@ -229,7 +229,9 @@ export default function SignalPathPage() {
       cell: (r) => (
         <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
-          <span className="min-w-0">
+          {/* Zero intrinsic width: a long name never widens the table past its box, it truncates with the
+              shared tooltip in the free width the fill column takes (B4 of UX round 3 on #4753, fr at 1080). */}
+          <span className="w-0 min-w-0 flex-1" data-testid="ctem-signal-path-source-name">
             <TruncatedText text={addedSourceName(r)} className="block" />
             {r.integration_id ? (
               <TruncatedText text={providerDisplayName(r.provider)} className="block content-compact text-default-secondary" />
@@ -258,6 +260,8 @@ export default function SignalPathPage() {
       key: "last_seen",
       header: "Last finding",
       hideable: true,
+      // Steps aside under 56rem of table, as the other CTEM tables' secondary columns do.
+      hideBelow: "4xl",
       firstSort: "desc",
       sortValue: (r) => r.last_seen_at ?? "",
       csv: (r) => r.last_seen_at ?? "",
