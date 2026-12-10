@@ -263,8 +263,10 @@ async def build_placebo_snapshot(
     model, trial and replay. When the provider cannot be probed, the placebo is
     matched in characters and says so (``token_probe_failed``).
     """
+    from app.services.evaluation.overrides import EvaluationOverrides
+
     target = PlaceboTarget.model_validate(run.placebo_target)
-    persona = overrides.get("persona")
+    persona = EvaluationOverrides.of(overrides, evaluation_mode=True).get("persona")
     sources = await load_placebo_target_sources(
         db,
         agent,

@@ -1,0 +1,111 @@
+# Copyright (c) 2025-2026 Filigran SAS
+#
+# This file is part of the XTM One Enterprise Edition ("EE") and is
+# licensed under the XTM One Enterprise Edition License (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://github.com/XTM-One-Platform/xtm-one/blob/main/LICENSE
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+"""The one way an evaluated turn reads what a run changes in the agent.
+
+``evaluation_overrides`` carries what a run's version snapshot or its placebo arm
+sets in place of the agent's current configuration (``resolve_run_snapshot_overrides``,
+``control_arm_overrides``, a Platform Health sandbox run). Every reader goes through
+:class:`EvaluationOverrides`, which is empty outside evaluation mode, so no key can
+reach a chat turn or an assignment (``tests/test_evaluation_overrides_accessor.py``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+from app.models.agent_config_version import TRACKED_AGENT_CONFIG_FIELDS
+
+if TYPE_CHECKING:
+    from app.services.fleet_runs import FleetRunDefaults
+
+# Every key a run may set. A tracked config field is replayed from its version, so
+# each one is a key; the rest are the texts and skill choices a snapshot or a control
+# arm puts in place of the agent's.
+OVERRIDE_KEYS: frozenset[str] = frozenset(
+    {
+        *TRACKED_AGENT_CONFIG_FIELDS,
+        "persona",
+        "prompt_fragment",
+        "skill_versions",
+        "skill_ids_removed",
+        "skill_substitutes",
+    }
+)
+
+
+class EvaluationOverrides:
+    """A run's overrides, read key by key; empty outside evaluation mode.
+
+    ``has`` tells a key set to ``None`` (the field was unset when the run was
+    created: the turn takes the default path) from a key not set (the agent's
+    current value). A key outside :data:`OVERRIDE_KEYS` is a programming error.
+    A stored key outside the catalog is ignored, as it always was.
+    """
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: Mapping[str, object] | None = None) -> None:
+        self._values: dict[str, object] = {key: value for key, value in (values or {}).items() if key in OVERRIDE_KEYS}
+
+    @classmethod
+    def of(cls, raw: object, *, evaluation_mode: bool) -> EvaluationOverrides:
+        if not evaluation_mode or not isinstance(raw, Mapping):
+            return EMPTY_OVERRIDES
+        return cls(raw)
+
+    def has(self, key: str) -> bool:
+        return _known(key) in self._values
+
+    def get(self, key: str) -> object | None:
+        return self._values.get(_known(key))
+
+    def __bool__(self) -> bool:
+        return bool(self._values)
+
+    def __repr__(self) -> str:
+        return f"EvaluationOverrides({sorted(self._values)})"
+
+
+def _known(key: str) -> str:
+    if key not in OVERRIDE_KEYS:
+        raise KeyError(f"{key!r} is not an evaluation override")
+    return key
+
+
+EMPTY_OVERRIDES = EvaluationOverrides()
+
+
+def configured_turn_max_iterations(
+    agent_max_iterations: int | None,
+    fleet: FleetRunDefaults | None,
+    platform_max_iterations: int,
+    overrides: EvaluationOverrides = EMPTY_OVERRIDES,
+) -> int:
+    """A turn's iteration cap before the chat floor: the agent's, else its home
+    fleet's, else the platform's.
+
+    A replayed ``max_iterations`` stands in for the agent's own cap; one that is no
+    ``int`` (``None``: unset when the run was created, or ``True``) leaves the agent
+    without one, so the fleet's or the platform's applies. The one resolution
+    ``run_agent_chat`` and the reuse fingerprint share.
+    """
+    from app.models.general_assistant_config import configured_max_iterations
+    from app.services.fleet_runs import member_max_iterations
+
+    own = agent_max_iterations
+    if overrides.has("max_iterations"):
+        replayed = overrides.get("max_iterations")
+        own = replayed if isinstance(replayed, int) and not isinstance(replayed, bool) else None
+    return configured_max_iterations(member_max_iterations(own, fleet), platform_max_iterations)
