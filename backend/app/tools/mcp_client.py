@@ -996,9 +996,27 @@ class MCPStdioDisabledError(ConnectionError):
 STDIO_DISABLED = "stdio_disabled"
 
 
+#: Why a stdio MCP server is refused while ``DISABLE_STDIO_MCP_SERVERS`` is set.
+STDIO_DISABLED_MESSAGE = (
+    "stdio MCP servers are disabled on this platform. Use a Streamable HTTP or SSE server instead."
+)
+
+
 def stdio_mcp_servers_disabled() -> bool:
     """Whether the deployment turns stdio MCP servers off (``DISABLE_STDIO_MCP_SERVERS``)."""
     return bool(_config.settings.disable_stdio_mcp_servers)
+
+
+def stdio_server_refusal(transport: object) -> str | None:
+    """Why a server of *transport* may not be created now, or ``None``.
+
+    The one check of every path that writes an MCP server (form, imports,
+    catalog copies, the agent builder): a stdio server saved while the
+    deployment turns them off could never start.
+    """
+    if transport == "stdio" and stdio_mcp_servers_disabled():
+        return STDIO_DISABLED_MESSAGE
+    return None
 
 
 def _refuse_disabled_stdio(config: MCPServerRuntime) -> None:
@@ -1017,10 +1035,7 @@ def _refuse_disabled_stdio(config: MCPServerRuntime) -> None:
         config.name,
         config.server_id,
     )
-    raise MCPStdioDisabledError(
-        "Cannot start MCP server: stdio MCP servers are disabled on this "
-        "platform. Use a Streamable HTTP or SSE server instead."
-    )
+    raise MCPStdioDisabledError(f"Cannot start MCP server: {STDIO_DISABLED_MESSAGE}")
 
 
 def _resolve_stdio_command(command: str, args: list[Any]) -> tuple[str, list[str]]:

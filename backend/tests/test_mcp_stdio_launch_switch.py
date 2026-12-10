@@ -324,6 +324,156 @@ async def test_the_test_tool_button_shows_the_refusal_without_an_error_log(monke
     assert spawned == []
 
 
+# --- writing a stdio server while the switch is on ------------------------
+
+
+def test_the_shared_check_refuses_stdio_only_while_the_switch_is_on(monkeypatch):
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    assert mcp_client.stdio_server_refusal("stdio") == mcp_client.STDIO_DISABLED_MESSAGE
+    assert mcp_client.stdio_server_refusal("streamable_http") is None
+    assert mcp_client.stdio_server_refusal("sse") is None
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+    assert mcp_client.stdio_server_refusal("stdio") is None
+
+
+async def test_the_form_refuses_a_new_stdio_server(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1 import mcp_servers
+    from app.api.v1.schemas.mcp_server import MCPServerCreate
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    body = MCPServerCreate(name="Local", transport="stdio", command="node")
+
+    with pytest.raises(HTTPException) as refused:
+        await mcp_servers.create_mcp_server(
+            body, request=None, user=SimpleNamespace(id=uuid.uuid4(), is_admin=False), db=_DB([]), _agentic_gate=None
+        )
+
+    assert refused.value.status_code == 422
+    assert refused.value.detail == mcp_client.STDIO_DISABLED_MESSAGE
+
+
+async def test_the_form_refuses_switching_a_server_to_stdio(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1 import mcp_servers
+    from app.api.v1.schemas.mcp_server import MCPServerUpdate
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    srv = _server("streamable_http")
+
+    async def _entity(*_args: Any, **_kwargs: Any) -> Any:
+        return srv
+
+    async def _groups(*_args: Any, **_kwargs: Any) -> list[str]:
+        return []
+
+    monkeypatch.setattr(mcp_servers, "get_manageable_entity", _entity)
+    monkeypatch.setattr(mcp_servers, "get_user_group_ids", _groups)
+
+    with pytest.raises(HTTPException) as refused:
+        await mcp_servers.update_mcp_server(
+            str(srv.id),
+            MCPServerUpdate(transport="stdio", command="node"),
+            request=None,
+            user=SimpleNamespace(id=uuid.uuid4(), is_admin=False),
+            db=_DB([]),
+        )
+
+    assert refused.value.status_code == 422
+    assert srv.transport == "streamable_http"
+
+
+async def test_an_export_bundle_of_a_stdio_server_is_refused(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1 import mcp_servers
+    from app.api.v1.schemas.mcp_server import ImportMCPServerRequest
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", True)
+    body = ImportMCPServerRequest(version=1, mcp_server={"name": "Local", "transport": "stdio", "command": "node"})
+
+    with pytest.raises(HTTPException) as refused:
+        await mcp_servers.import_mcp_server(body, request=None, user=SimpleNamespace(id=uuid.uuid4()), db=_DB([]))
+
+    assert refused.value.status_code == 422
+
+
+_GUARDS = {"stdio_server_refusal", "_refuse_disabled_stdio"}
+
+
+def _innermost_functions(module: ast.Module) -> list[ast.AST]:
+    return [n for n in walk(module) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _names_called(node: ast.AST) -> set[str]:
+    called: set[str] = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call):
+            if isinstance(n.func, ast.Name):
+                called.add(n.func.id)
+            elif isinstance(n.func, ast.Attribute):
+                called.add(n.func.attr)
+    return called
+
+
+def _calls_of(fn: ast.AST, names: set[str]) -> list[ast.Call]:
+    """Calls to *names* in *fn* itself, not in a function nested in it, by line."""
+    nested = {
+        id(x)
+        for f in ast.walk(fn)
+        if f is not fn and isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for x in ast.walk(f)
+    }
+    found = []
+    for n in ast.walk(fn):
+        if id(n) in nested or not isinstance(n, ast.Call):
+            continue
+        name = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else None
+        if name in names:
+            found.append(n)
+    return sorted(found, key=lambda n: (n.lineno, n.col_offset))
+
+
+def test_every_mcp_server_built_is_checked_first():
+    # The bug class: a new path that saves an MCP server (an import, a copy,
+    # a builder tool) without the check would save stdio servers that can
+    # never start. Each MCPServer(...) is preceded, in its function and after
+    # the previous MCPServer(...), by a call to the check.
+    unguarded = []
+    for name, module in modules():
+        for fn in _innermost_functions(module):
+            builds = _calls_of(fn, {"MCPServer"})
+            guards = [g.lineno for g in _calls_of(fn, _GUARDS)]
+            previous = fn.lineno
+            for build in builds:
+                if not any(previous <= line < build.lineno for line in guards):
+                    unguarded.append(f"{name}:{build.lineno} {fn.name}")
+                previous = build.lineno
+    assert unguarded == [], f"MCPServer built without stdio_server_refusal before it: {unguarded}"
+
+
+def test_the_creation_scan_finds_the_known_writers():
+    # Guards the scan itself: it must see the writers it is meant to check.
+    found = set()
+    for name, module in modules():
+        for fn in _innermost_functions(module):
+            if any(
+                isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "MCPServer"
+                for n in ast.walk(fn)
+            ):
+                found.add(f"{name}:{fn.name}")
+    assert {
+        "api/v1/mcp_servers.py:create_mcp_server",
+        "api/v1/mcp_servers.py:import_mcp_config",
+        "api/v1/mcp_servers.py:import_mcp_server",
+        "services/builtin_tools/agent_builder.py:_create_mcp_server",
+        "api/v1/agent_import.py:create_agent_from_bundle",
+        "api/v1/public_catalog.py:add_catalog_item_to_account",
+    } <= found
+
+
 def test_the_switch_is_on_unless_the_environment_turns_it_off(monkeypatch):
     monkeypatch.delenv("DISABLE_STDIO_MCP_SERVERS", raising=False)
     assert Settings().disable_stdio_mcp_servers is True

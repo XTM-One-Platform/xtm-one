@@ -11379,7 +11379,7 @@ def build_agent_builder_tool(
 
     async def _create_mcp_server(
         name: str,
-        transport: str = "stdio",
+        transport: str = "streamable_http",
         command: str = "",
         args: str = "",
         url: str = "",
@@ -11390,6 +11390,7 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.mcp_server import MCPServer
+        from app.tools.mcp_client import stdio_server_refusal
 
         try:
             uid = uuid.UUID(user_id)
@@ -11401,6 +11402,8 @@ def build_agent_builder_tool(
         valid_transports = ("stdio", "sse", "streamable_http")
         if transport not in valid_transports:
             return f"Invalid transport: must be one of {', '.join(valid_transports)}"
+        if refusal := stdio_server_refusal(transport):
+            return f"MCP server not created - {refusal}"
         # Canonicalise the free-text transport fields up front so a
         # whitespace-only value (e.g. ``url=" "``) can't slip past the
         # truthiness checks below and persist a blank, unusable server — the
@@ -11502,6 +11505,7 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.mcp_server import MCPServer
+        from app.tools.mcp_client import stdio_server_refusal
 
         try:
             uid = uuid.UUID(user_id)
@@ -11640,6 +11644,8 @@ def build_agent_builder_tool(
                 return f"MCP server not updated - {problem}."
 
             updated: list[str] = []
+            if transport and transport != srv.transport and (refusal := stdio_server_refusal(transport)):
+                return f"MCP server not updated - {refusal}"
             if (name or "").strip():
                 srv.name = (name or "").strip()
                 updated.append("name")
@@ -16819,9 +16825,10 @@ def build_agent_builder_tool(
                     "transport": {
                         "type": "string",
                         "description": (
-                            "'stdio' (default), 'sse', or 'streamable_http'"
+                            "'streamable_http' (default), 'sse', or 'stdio' "
+                            "(refused while the platform disables stdio servers)"
                         ),
-                        "default": "stdio",
+                        "default": "streamable_http",
                     },
                     "command": {
                         "type": "string",

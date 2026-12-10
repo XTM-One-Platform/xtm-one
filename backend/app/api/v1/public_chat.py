@@ -32,7 +32,7 @@ import pathlib
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING
 
 import structlog
 from fastapi import APIRouter, HTTPException, Request
@@ -57,6 +57,11 @@ from app.services.branding import get_cached_branding
 from app.services.chat_turn_stream import slim_frame
 from app.services.content_safety import wrap_memory
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT, scan_user_input
+
+if TYPE_CHECKING:
+    from app.models.mcp_server import MCPServer
+    from app.tools.base import CompositeToolExecutor
+    from app.tools.mcp_client import MCPManager
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -2021,10 +2026,10 @@ async def _compact_public_history(
 
 
 async def _add_widget_mcp_servers(
-    servers: Iterable[Any],
+    servers: Iterable[MCPServer],
     *,
-    mcp_manager: Any,
-    composite: Any,
+    mcp_manager: MCPManager,
+    composite: CompositeToolExecutor,
     allow_tools: bool,
     allowed_tools: dict | None,
 ) -> None:
