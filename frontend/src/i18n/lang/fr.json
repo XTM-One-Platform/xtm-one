@@ -24022,5 +24022,8 @@
   "Last good push": "Dernier envoi réussi",
   "Findings pushed": "Constats envoyés",
   "Findings rejected": "Constats rejetés",
-  "Findings withdrawn": "Constats retirés"
+  "Findings withdrawn": "Constats retirés",
+  "Never pushed": "Jamais envoyé",
+  "No good push in time": "Aucun envoi réussi dans le délai",
+  "Module does not support this push yet": "Le module ne prend pas encore en charge cet envoi"
 }
