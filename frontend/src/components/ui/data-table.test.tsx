@@ -308,6 +308,29 @@ describe("DataTable", () => {
     }
   });
 
+  it("keeps the no-results row inside the table's own frame at natural width (UX round 2 on #4736, B5 class)", () => {
+    const original = globalThis.ResizeObserver;
+    // The Sources tab at 1080: an 852 px scroll area, the frame drawn on the table itself (2 px of border).
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(852);
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    vi.useFakeTimers();
+    try {
+      renderTable({ naturalWidth: true });
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zulu" } });
+      act(() => vi.advanceTimersByTime(300));
+      // 852 drew the table 854/852: the row is the scroll area less the table's border.
+      expect(screen.getByTestId("data-table-no-results").style.width).toBe("850px");
+    } finally {
+      vi.useRealTimers();
+      width.mockRestore();
+      globalThis.ResizeObserver = original;
+    }
+  });
+
   it("names the search with the full wording and shows a placeholder that never clips", () => {
     renderTable();
     const search = screen.getByRole("searchbox", { name: "Search agents..." });

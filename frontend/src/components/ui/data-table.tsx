@@ -975,8 +975,15 @@ function DataTableView<T>({
   // centred on the whole table, "Clear all filters" sat 41 px past the scroll edge of the
   // OpenRouter keys at 1080 (UX round 3 on #10601, A1). Sticky to the scroll area's left
   // edge, as wide as that area's client box (inside its border and its vertical scrollbar).
+  // At natural width the frame is the table's own border, inside the scroll box: the row stays inside it, else the
+  // 0-row state of the Sources tab drew 854/852 at 1080 (UX round 2 on #4736, B5 class).
+  const tableFrame = natural && framed ? 2 : 0;
   const visibleWidth =
-    scrollClientWidth !== null ? scrollClientWidth : boxWidth === null ? undefined : Math.max(0, boxWidth - (framed ? 2 : 0));
+    scrollClientWidth !== null
+      ? Math.max(0, scrollClientWidth - tableFrame)
+      : boxWidth === null
+        ? undefined
+        : Math.max(0, boxWidth - (framed ? 2 : 0));
   const fullWidth = (content: ReactNode, className: string, testId?: string) => (
     // maxWidth 100% clamps it to its cell (#2985): the measured width is a rounded integer read
     // after layout, so it can lag a resize (a row opened, the vertical scrollbar showing) or
