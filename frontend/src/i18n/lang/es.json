@@ -24015,5 +24015,12 @@
   "Vulnerabilities and observables on the assets of your inventory.": "Vulnerabilidades y observables sobre los activos de su inventario.",
   "Findings to validate, as simulation targets on the affected assets.": "Hallazgos que validar, como objetivos de simulación en los activos afectados.",
   "A source or a trigger path is in error": "Una fuente o una ruta de activación está en error",
-  "A webhook waits for its secret": "Un webhook espera su secreto"
+  "A webhook waits for its secret": "Un webhook espera su secreto",
+  "Findings destination failing": "Destino de hallazgos con fallos",
+  "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Abra el destino en la configuración de señales CTEM, lea su último error, corrija la conexión con el módulo o los permisos del usuario de ejecución y vuelva a ejecutar la sincronización.",
+  "Destination": "Destino",
+  "Last good push": "Último envío correcto",
+  "Findings pushed": "Hallazgos enviados",
+  "Findings rejected": "Hallazgos rechazados",
+  "Findings withdrawn": "Hallazgos retirados"
 }
