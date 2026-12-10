@@ -7078,7 +7078,7 @@ PROVIDER_CATALOG = {
         "registration_editable_extra_fields": ["webhook_secret", "live_writes"],
         "setup_guide": {
             "title": "OpenCTI Integration Setup",
-            "url": "https://docs.opencti.io/latest/deployment/integrations/#api-authentication",
+            "url": "https://filigran.io/docs/develop/apis/",
             "steps": [
                 "Log in to your OpenCTI instance as an administrator.",
                 "Go to Settings > Security > Users & Groups, and select your user (or create a dedicated API user).",
