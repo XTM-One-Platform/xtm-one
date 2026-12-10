@@ -48,6 +48,11 @@ _SOURCE = "integration:openaev"
 
 #: Target types OpenAEV resolves execution traces for (TargetType.hasExecutionTraces).
 _TRACE_TARGET_TYPES = ("ASSETS", "AGENT", "TEAMS", "PLAYERS", "AI_TARGETS", "MANUAL")
+#: Target types OpenAEV never writes a per-target trace for: a network injector
+#: reports one inject-level trace for all its manual targets, and
+#: /api/injects/execution-traces answers [] for them by design.
+_INJECT_LEVEL_TARGET_TYPES = frozenset({"MANUAL"})
+_INJECT_LEVEL_NOTE = "inject-level trace; network injectors write one trace for all manual targets"
 #: Page size of the per-type targets search, and the targets read per type at most.
 _TRACE_SEARCH_PAGE = 200
 _TRACE_TARGETS_MAX_PER_TYPE = 5000
@@ -180,8 +185,14 @@ def _expectation_window_line(inject: Any, sent: datetime | None) -> str:
     )
 
 
-async def _timing_lines(base_url: str, headers: dict[str, str], inject_id: str) -> list[str]:
-    """The execution timeout and the expectation window, two named facts."""
+async def _timing_lines(
+    base_url: str, headers: dict[str, str], inject_id: str
+) -> tuple[list[str], dict[str, Any] | None, str | None]:
+    """The execution timeout and the expectation window, two named facts.
+
+    Also answers the inject status body (its inject-level traces) and the
+    error that kept it from being read.
+    """
     status, inject, settings = await asyncio.gather(
         _api(base_url, headers, "get", "/api/injects/status", "inject status", params={"injectId": inject_id}),
         _api(base_url, headers, "get", f"/api/injects/{inject_id}", "get inject"),
@@ -202,7 +213,18 @@ async def _timing_lines(base_url: str, headers: dict[str, str], inject_id: str) 
         lines.append(f"expectation_window: inject not read ({inject[1]})")
     else:
         lines.append(_expectation_window_line(inject[0].json(), sent))
-    return lines
+    body = status_body if isinstance(status_body, dict) else None
+    return lines, body, status[1] or (None if body is not None else "no status answered")
+
+
+def _inject_level_terminal(status_body: dict[str, Any] | None) -> tuple[dict[str, Any] | None, list[Any]]:
+    """The inject-level COMPLETE trace of the status body, and its traces."""
+    traces = (status_body or {}).get("status_main_traces") or (status_body or {}).get("status_traces")
+    traces = traces if isinstance(traces, list) else []
+    complete = [t for t in traces if isinstance(t, dict) and t.get("execution_action") == "COMPLETE"]
+    if not complete:
+        return None, traces
+    return _terminal_trace(complete), traces
 
 
 def _target_label(target: dict[str, Any]) -> str:
@@ -277,8 +299,13 @@ async def _target_traces(
     totals and the per-status counts cover every target; the listed targets are
     a window (offset, limit) over the combined list, and a cut answer ends with
     a 'truncated' line naming the offset of the next call.
+
+    A MANUAL target never has a trace of its own (OpenAEV answers [] for it by
+    design): it is reported from the inject-level COMPLETE trace of the status,
+    and stays PENDING until that trace exists.
     """
-    timing = await _timing_lines(base_url, headers, inject_id)
+    timing, status_body, status_err = await _timing_lines(base_url, headers, inject_id)
+    inject_level, inject_traces = _inject_level_terminal(status_body)
     targets: list[dict[str, Any]] = []
     type_totals: list[str] = []
     notes: list[str] = []
@@ -312,7 +339,26 @@ async def _target_traces(
 
     gate = asyncio.Semaphore(_TRACE_READS_IN_FLIGHT)
 
+    def _covered_by_inject_level(target: dict[str, Any]) -> tuple[str, str]:
+        if inject_level is None:
+            why = f"inject status not read ({status_err})" if status_err else "no COMPLETE inject-level trace yet"
+            return "PENDING", (
+                f"- {_target_label(target)}: pending, {why}; wait for the inject-level trace "
+                f"(network injectors write one trace for all manual targets)"
+            )
+        line = (
+            f"- {_target_label(target)}: {inject_level.get('execution_status', '?')} "
+            f"{inject_level.get('execution_action', '?')} at {inject_level.get('execution_time', '?')} "
+            f"({_INJECT_LEVEL_NOTE})"
+        )
+        cause = _failure_cause(inject_traces, inject_level)
+        if cause is not None:
+            line += "\n" + _cause_line(cause)
+        return str(inject_level.get("execution_status") or "?"), line
+
     async def _one(target: dict[str, Any]) -> tuple[str, str]:
+        if target.get("target_type") in _INJECT_LEVEL_TARGET_TYPES:
+            return _covered_by_inject_level(target)
         async with gate:
             resp, err = await _api(
                 base_url,
