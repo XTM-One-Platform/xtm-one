@@ -277,15 +277,6 @@ BUILTIN_TOOL_GROUPS: tuple[BuiltinToolGroup, ...] = (
         agent_keyed=True,
     ),
     BuiltinToolGroup(
-        id="decision",
-        name="Decision Model",
-        tagline="Ask the decision model closed questions: a choice, a score or a yes/no probability",
-        detail="Asks the platform's decision model (Settings > AI and models > Models) choice, score and predicate questions about a text or a JSON object, several in one call, and returns each answer with its probabilities and confidence, in milliseconds and without generating text. Use it for narrow, repeated judgements inside the agent's work: route an alert, rate its urgency, check a statement.",
-        category="automation",
-        icon="Scale",
-        agent_keyed=True,
-    ),
-    BuiltinToolGroup(
         id="platform_insights",
         default_on=True,
         name="Platform Insights",

@@ -22849,8 +22849,6 @@
   "The label prefix is up to 32 letters, digits, _, ., : or -.": "ラベルの接頭辞は英字、数字、_、.、:、- の32文字以内です。",
   "Object type \"{type}\" is not valid: 1 to 64 lower-case letters, digits or -.": "オブジェクトタイプ「{type}」は無効です。小文字の英字、数字、- の1〜64文字で指定してください。",
   "Label at most {max} object types.": "ラベルを付けるオブジェクトタイプは最大 {max} 個です。",
-  "Ask the decision model closed questions: a choice, a score or a yes/no probability": "意思決定モデルにクローズドな質問をする：選択、スコア、またははい/いいえの確率",
-  "Asks the platform's decision model (Settings > AI and models > Models) choice, score and predicate questions about a text or a JSON object, several in one call, and returns each answer with its probabilities and confidence, in milliseconds and without generating text. Use it for narrow, repeated judgements inside the agent's work: route an alert, rate its urgency, check a statement.": "プラットフォームの意思決定モデル（Settings > AI and models > Models）に、テキストまたは JSON オブジェクトについての選択・スコア・述語の質問を 1 回の呼び出しで複数行い、各回答を確率と信頼度とともに、テキストを生成せずにミリ秒単位で返します。エージェントの作業の中で、限定的で繰り返される判断に使います：アラートの振り分け、緊急度の評価、記述の確認など。",
   "Enter an Abliteration Project API key (ak_...): the Admin API key does not run models.": "Abliteration のプロジェクト API キー（ak_...）を入力してください。管理 API キーではモデルを実行できません。",
   "Enter a MeraGPT API key (mg-live-...). Its small task models chat without tools; its decision model serves the flows' Classify nodes.": "MeraGPT の API キー（mg-live-...）を入力してください。小型のタスクモデルはツールなしでチャットし、判定モデルはフローの分類ノードで使われます。",
   "Abliteration": "Abliteration",
