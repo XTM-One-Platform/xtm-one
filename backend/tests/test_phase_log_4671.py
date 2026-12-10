@@ -33,8 +33,20 @@ def test_a_phase_log_names_each_phase_and_the_total(caplog: pytest.LogCaptureFix
 def test_the_activity_stats_read_logs_its_phases() -> None:
     source = inspect.getsource(activity.dashboard_stats)
     assert "PhaseLog(" in source and "_phases.log(logger)" in source
-    for phase in ("agents", "runs", "agent_summaries", "top_users", "top_channels"):
+    for phase in ("agents", "runs", "agent_list", "agent_counts", "agent_last_runs", "agent_chats"):
         assert f'_phases.lap("{phase}")' in source
+    for phase in ("agent_summaries", "top_users", "top_channels"):
+        assert f'_phases.lap("{phase}")' in source
+
+
+def test_the_last_run_per_agent_is_one_distinct_on_read_of_the_columns_shown() -> None:
+    """#4671 item 5: ``agent_summaries`` was 0.3 to 2.4 s on ctem.one, a window ranking every run
+    of every agent with its whole row. The last run is read with DISTINCT ON along the
+    ``(agent_id, created_at)`` index, the five columns the summary shows and nothing else."""
+    source = inspect.getsource(activity.dashboard_stats)
+    assert "row_number()" not in source
+    assert ".distinct(AssignmentRun.agent_id)" in source
+    assert "AssignmentRun.created_at.desc(), AssignmentRun.id.desc()" in source
 
 
 def test_the_roi_report_logs_its_phases() -> None:
