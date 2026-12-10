@@ -55,6 +55,7 @@ from ._common import (
     _without_providing_filter,
     json_answer,
 )
+from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, rename_copy
 
 logger = logging.getLogger(__name__)
 
@@ -617,6 +618,7 @@ def register(
         search: str = "",
         limit: int = 20,
         output_types: list[str] | None = None,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         from app.services.builtin_tools.filtering import (
@@ -1855,34 +1857,59 @@ def register(
                 # the ledger add ignores a missing id.
                 record_orchestrator_arsenal_authored()
                 record_orchestrator_session_action(new_id)
-                # Stamp the AI-provenance tag on the copy (best-effort). A bare
-                # duplicate otherwise inherits only the source's tags, leaving the
-                # copy without the 'ai generated' marker every authored action
-                # carries. Never blocks: a tagging failure still returns the copy.
+                # Stamp the AI-provenance tag on the copy and give it a clear name
+                # (#4584: never OpenAEV's '(duplicate)') in ONE full-body PUT
+                # (best-effort). A bare duplicate otherwise inherits only the
+                # source's tags and name. Never blocks: a failure still returns the copy.
                 ai_tag_id = await _ensure_ai_tag_id()
-                if ai_tag_id and new_id:
-                    cur_resp, gerr = await _api(
-                        base_url, headers, "get", f"{_ARSENAL}/{new_id}",
-                        "get duplicated action",
-                    )
-                    if not gerr:
-                        current = cur_resp.json()
+                copy_label = ""
+                name_err: str | None = "OpenAEV returned no id for the copy"
+                if new_id:
+                    new_ref = str(new_id)
+
+                    async def read_dup() -> tuple[object, str | None]:
+                        got, gerr = await _api(
+                            base_url, headers, "get", f"{_ARSENAL}/{new_ref}", "get duplicated action"
+                        )
+                        stored = json_of(got)
+                        if isinstance(stored, dict):
+                            # The name may live in the contract labels (_derive_action_name).
+                            stored = {**stored, "action_name": _derive_action_name(stored)}
+                        return stored, gerr
+
+                    async def write_dup(current: dict[str, Any], new_name: str) -> str | None:
+                        nonlocal dup
                         tags = [str(t) for t in (current.get("action_tags") or [])]
-                        if ai_tag_id not in tags:
-                            merged, merr = _merge_update_body(
-                                current, {"action_tags": [*tags, ai_tag_id]}
-                            )
-                            if not merr:
-                                put_resp, perr = await _api(
-                                    base_url, headers, "put",
-                                    f"{_ARSENAL}/{new_id}",
-                                    "tag duplicated action", json=merged,
-                                )
-                                if not perr:
-                                    dup = put_resp.json()
-                return "Duplicated threat arsenal action.\n" + _fmt_arsenal_action(
-                    dup, base_url
-                )
+                        if ai_tag_id and ai_tag_id not in tags:
+                            tags.append(ai_tag_id)
+                        merged, merr = _merge_update_body(current, {"action_tags": tags, "action_name": new_name})
+                        if merr:
+                            return merr
+                        put_resp, perr = await _api(
+                            base_url,
+                            headers,
+                            "put",
+                            f"{_ARSENAL}/{new_ref}",
+                            "name and tag duplicated action",
+                            json=merged,
+                        )
+                        if not perr:
+                            dup = json_of(put_resp) or dup
+                        return perr
+
+                    async def dup_siblings(text: str) -> set[str]:
+                        return {_derive_action_name(i) for i in await _search_arsenal_by_name(text)}
+
+                    copy_label, name_err = await rename_copy(
+                        read_dup,
+                        write_dup,
+                        "action_name",
+                        purpose=copy_purpose,
+                        ref=new_ref,
+                        siblings=dup_siblings,
+                    )
+                head = copy_answer("threat arsenal action", new_id, copy_label, name_err)
+                return head + "\n" + _fmt_arsenal_action(dup, base_url)
 
         if action == "delete":
             if not action_id:
@@ -2057,7 +2084,7 @@ def register(
                 "'(duplicate)', stamps 'ai generated', applies the findings, then "
                 "READS BACK and verifies the copy produces findings - and reuses "
                 "an existing fork of the same source instead of making a second "
-                "copy. Prefer 'fork' over the manual 'duplicate'+'update' dance. "
+                "copy. Prefer 'fork' over the manual 'duplicate'+'update' dance." + NAMING_RULE + " "
                 "NEVER update a shared catalog original in place; NEVER "
                 "fork/duplicate a native injector (no payload) - reuse its id. "
                 "'create' is only for genuinely new content when nothing reusable "
@@ -2202,6 +2229,7 @@ def register(
                             "Use action='get' to see a specific action's produced findings."
                         ),
                     },
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },
