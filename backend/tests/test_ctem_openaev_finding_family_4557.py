@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#4557 slice 2: one case per remediation for an OpenAEV weakness, and the boot repair's verdicts.
+
+A weakness OpenAEV finds on many hosts (``[key below transition floor]``, a TLS-PQC id) is one fix:
+its case keys on the family (``<kind>:finding/<family>``, ``migrate_cryptography:tls/<id>``), every
+host a member, titled from facts (``Weak key on 12 hosts``). The boot repair closes ``not_relevant``
+the open cases whose members are only notes, passive, orphan or unlinked findings, and folds the
+per-host weakness cases of one family into one.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.services import ctem_case_loop as loop
+from app.services import ctem_openaev_finding_class_repair as repair
+
+
+def _signal(
+    host: str = "tenant-7.example.com",
+    *,
+    kind: str = "vulnerability",
+    value: str = "[key below transition floor]",
+    provider: str = "openaev",
+    **extra: Any,
+) -> SimpleNamespace:
+    evidence: dict[str, Any] = {
+        "resource_type": "finding",
+        "finding_type": kind,
+        "finding_value": value,
+        "finding_observation": "ACTIVE",
+        **extra,
+    }
+    return SimpleNamespace(
+        trigger_path="new_exposure",
+        subject_kind="asset",
+        subject_ref=host,
+        subject_label=host,
+        source_provider=provider,
+        evidence=evidence,
+    )
+
+
+def test_a_weakness_keys_on_its_family_not_its_host() -> None:
+    one = loop.fix_of(_signal("a.example.com"))  # type: ignore[arg-type]
+    two = loop.fix_of(_signal("b.example.com"))  # type: ignore[arg-type]
+    assert one.key == two.key == "close_exposure:finding/[key below transition floor]"
+    assert one.kind == "close_exposure"
+    assert one.title == "Key below transition floor on a.example.com"
+
+
+def test_a_tls_pqc_id_is_one_migrate_cryptography_case() -> None:
+    fix = loop.fix_of(_signal(value="TLS-PQC-CLASSICAL-KEY-EXCHANGE"))  # type: ignore[arg-type]
+    assert fix.key == "migrate_cryptography:tls/tls-pqc-classical-key-exchange"
+    assert fix.kind == loop.MIGRATE_CRYPTOGRAPHY
+    assert fix.title == "Classical-only TLS key exchange on tenant-7.example.com"
+    other = loop.fix_of(_signal(value="TLS-PQC-LEGACY-TLS"))  # type: ignore[arg-type]
+    assert other.title.startswith("TLS legacy tls on ")
+
+
+def test_a_cve_a_note_or_another_source_keeps_its_own_fix() -> None:
+    assert loop.finding_family_fix(_signal(kind="cve", value="CVE-2024-1234")) is None
+    assert loop.finding_family_fix(_signal(kind="text", value="leaf key RSA 2048")) is None
+    assert loop.finding_family_fix(_signal(provider="opencti")) is None
+    assert loop.finding_family_fix(_signal(value="")) is None
+
+
+def test_the_family_title_counts_its_hosts() -> None:
+    assert loop.finding_family_title("Weak TLS key", 1, "a.example.com") == "Weak TLS key on a.example.com"
+    assert loop.finding_family_title("Weak TLS key", 12) == "Weak TLS key on 12 hosts"
+    assert loop.is_finding_family_key("close_exposure:finding/x")
+    assert loop.is_finding_family_key("migrate_cryptography:tls/tls-pqc-x")
+    assert not loop.is_finding_family_key("migrate_cryptography:pqc_readiness/group")
+    assert not loop.is_finding_family_key("close_exposure:asset/a.example.com")
+
+
+@pytest.mark.parametrize(
+    ("classes", "verdict"),
+    [
+        (["note", "note"], "close"),
+        (["passive", "orphan", "unlinked"], "close"),
+        (["weakness", "weakness"], "fold"),
+        (["note", "weakness"], None),
+        (["note", "unread"], None),
+        (["note", ""], None),
+        ([], None),
+    ],
+)
+def test_the_repair_verdict(classes: list[str], verdict: str | None) -> None:
+    assert repair.case_verdict(classes) == verdict
+
+
+def test_the_close_reason_names_each_class() -> None:
+    assert repair.close_reason(["note", "note", "orphan"]) == (
+        "OpenAEV findings that open no case on their own: 2 note, 1 orphan"
+    )
+
+
+def test_a_signal_lacking_its_type_or_observation_is_read_again() -> None:
+    assert repair.needs_read({"resource_type": "finding"})
+    assert repair.needs_read({"finding_type": "text"})
+    assert not repair.needs_read({"finding_type": "text", "finding_observation": "ACTIVE"})
+    assert not repair.needs_read({"finding_orphan": True})
+
+
+def test_the_family_key_of_a_case_is_shared_or_none() -> None:
+    rows = [_signal("a.example.com"), _signal("b.example.com")]
+    found = repair.family_key_of(rows)
+    assert found is not None and found[0] == "close_exposure:finding/[key below transition floor]"
+    mixed = [_signal("a.example.com"), _signal("b.example.com", value="other weakness")]
+    assert repair.family_key_of(mixed) is None
+    assert repair.family_key_of([_signal(kind="cve", value="CVE-2024-1")]) is None
+
+
+def test_the_repair_classifies_a_stored_note_as_note() -> None:
+    row = SimpleNamespace(
+        trigger_path="new_exposure",
+        lens="outside",
+        subject_kind="asset",
+        subject_ref="tenant-7.example.com",
+        source_provider="openaev",
+        source_external_id="f-1",
+        subject_label="tls_findings tenant-7.example.com",
+        evidence={"resource_type": "finding", "finding_type": "text", "finding_observation": "ACTIVE"},
+    )
+    assert repair.is_finding_signal(row)
+    assert repair.signal_class(row) == "note"
