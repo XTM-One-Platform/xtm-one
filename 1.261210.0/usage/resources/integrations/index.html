@@ -6101,9 +6101,9 @@
 </ul>
 <p>This works for every OAuth integration, OpenAPI ones included. Through the API, the choice stays <code>keep_oauth_credentials_on_share</code> (<code>false</code> shares the integration without the account); the integration reports it as <code>credential_mode</code> (<code>shared</code> or <code>per_user</code>). A person disconnects their own account with <code>DELETE /api/v1/integrations/{id}/my-credential</code>; the managers list the connected people with <code>GET /api/v1/integrations/{id}/credentials</code> and disconnect one with <code>DELETE /api/v1/integrations/{id}/credentials/{user_id}</code>.</p>
 <h2 id="lending-your-integrations-through-a-shared-agent">Lending your integrations through a shared agent</h2>
-<p>An agent you share with groups or people can be bound to your personal integrations. Sharing the agent lends them: the people it is shared with act with your connected accounts everywhere the agent runs for them - their chats, the assignments and flows they run, channels, scheduled work items and evaluations - under its persona, guardrails and tool scoping. The integration stays yours: it is not listed on their Integrations page, they cannot bind it to their own agents or use it in their own chats, and they never see the credential. In a chat it shows in their session tools as <code>&lt;owner&gt;'s &lt;provider&gt;, through this agent</code>, and they may pick their own integration of the provider instead. The share confirmation says what it lends. You choose, per agent and per integration:</p>
+<p>An agent can be bound to your personal integrations. An agent's integrations reach its runs by two paths only: a <strong>direct binding</strong> is used exactly as bound by every run that reaches the agent - its chats, the assignments and flows run with it, channels, scheduled work items, evaluations, and another agent consulting it or handing a request over to it on someone's behalf - whoever the run acts for, under its persona, guardrails, read-only marks and tool scoping; the agent decides whether a request justifies using it. A <strong>per-user binding</strong> uses the acting person's own connected integration of the provider, or none. Nothing else is ever swapped in: an agent never receives a person's own integration it is not bound to per user. The integration stays yours: it is not listed on their Integrations page, they cannot bind it to their own agents or use it in their own chats, and they never see the credential. In a chat it shows in their session tools as <code>&lt;owner&gt;'s &lt;provider&gt;, through this agent</code>. The share confirmation says what it lends. You choose, per agent and per integration:</p>
 <ul>
-<li><strong>Lent to the people this agent is shared with</strong> (the agent's settings, one switch per integration, on by default). Turn one off to withhold it: in their chats the people the agent is shared with then use their own connected integration of the same provider, and the assignment runs they start go without it, saying so; your account stays for your own runs and for what acts as you (the public link, anonymous channels, A2A partners). The share confirmation offers the same switch, <code>Don't lend it through this agent</code>. Anyone who can edit the agent may withhold an integration; only you lend it again.</li>
+<li><strong>Lent to the people this agent is shared with</strong> (the agent's settings, one switch per integration, on by default). Turn one off to withhold it: the runs for anyone else who cannot see it go without it, saying so, and nothing replaces it; your account stays for your own runs and for what acts as you (the public link, anonymous channels, A2A partners). The share confirmation offers the same switch, <code>Don't lend it through this agent</code>. Anyone who can edit the agent may withhold an integration; only you lend it again.</li>
 <li><strong>Switch to per-user.</strong> Every person, on every path, uses their own connected integration of the same provider. An imported OpenAPI integration cannot switch: each one is its own API.</li>
 <li><strong>Share the integration itself</strong> (from the integration's page, see above) is a different grant: it becomes theirs to use everywhere, not only through this agent.</li>
 </ul>
@@ -6216,7 +6216,7 @@
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 14:31:55 UTC"><span class="timeago" datetime="2026-12-09T14:31:55+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 14:31:55 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 14:23:26 UTC"><span class="timeago" datetime="2026-12-10T14:23:26+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 14:23:26 UTC">2026-12-10</span>
   </span>
 
     
@@ -6244,14 +6244,14 @@
     
     <nav>
       
-        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
-          
-          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
-        </a>
-      
         <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
           
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
+        </a>
+      
+        <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
+          
+          <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
         </a>
       
         <a href="https://github.com/antoinegaston" class="md-author" title="@antoinegaston">
