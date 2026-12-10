@@ -991,6 +991,10 @@ Where it applies:
 
 Tests: `tests/test_xtm_one_authorship_4641.py`.
 
+## 4sexies. Exposure findings: intake apart from the routing (#4642)
+
+Every reader writes what it read to `exposure_findings` before the routing of this page decides whether it also becomes a signal (`services/exposure_findings.record`, then the path check). Three switches, three meanings: the intake of an integration (`exposure_intake`, no row = on) decides whether it is read at all; the routing (`signal_sources.excluded`, `excluded_integrations`, unchanged) decides whether a finding becomes a signal on a path; the demand (`source_in_demand`) reads a polled source only when a path or a distribution destination uses it. A source off every path keeps its findings, so they can be distributed to OpenCRQ, OpenCTI and OpenAEV (#4639) without opening a CTEM case. A cut or failed read writes and closes nothing. The layer, its rows, retention and read API are in [exposure-findings.md](exposure-findings.md). Tests: `tests/test_exposure_findings.py`.
+
 ## 5. Visibility
 
 Signals are organization data; their content is what the recorder chose to
