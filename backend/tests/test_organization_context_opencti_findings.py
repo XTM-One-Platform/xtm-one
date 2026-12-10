@@ -103,7 +103,20 @@ def test_what_xtm_one_pushes_is_never_read_back_as_a_signal() -> None:
     plan, ids = _plan([_finding("web-01", "CVE-2024-1234")])
     upserts, _, _ = cti.build_bundle_objects(plan, ids, {})
     has = next(o for o in upserts if o.get("relationship_type") == "has")
+    vuln = next(o for o in upserts if o["type"] == "vulnerability")
     assert is_xtm_one_authored(has, OPENCTI)
+    # The Vulnerability carries no xtm-one reference (it is shared): its author is the mark.
+    assert is_xtm_one_authored(vuln, OPENCTI)
+    # As a stream event's ``data`` holds it, with no caller-given author ids.
+    assert is_xtm_one_authored(
+        {"type": "vulnerability", "name": "CVE-2024-1234", "created_by_ref": vuln["created_by_ref"]}, OPENCTI
+    )
+
+
+def test_a_vulnerability_of_another_author_is_still_read() -> None:
+    other = "identity--0f2a7e33-1b77-5a39-9c1c-1f1d0f6d5a10"
+    assert not is_xtm_one_authored({"type": "vulnerability", "name": "CVE-2024-1234", "created_by_ref": other}, OPENCTI)
+    assert not is_xtm_one_authored({"type": "vulnerability", "name": "CVE-2024-1234"}, OPENCTI)
 
 
 def test_the_vulnerability_id_is_the_one_opencti_derives_from_the_name() -> None:
