@@ -8086,6 +8086,13 @@ def _turn_protection_budget(context_window: int, working_window_tokens: int | No
 #: next sibling out (2.47M input tokens for a run of ~230k).
 _TURN_PROTECTION_GATE_SHARE = 0.5
 
+#: Ceiling on that gate, in live budgets of the working window: the bound
+#: #2430 pins on an event run's steady request (one live budget protected,
+#: one the ordinary pass keeps). A share of a large working window alone
+#: (134,400 chars at 128k tokens) let a long tool-call-only loop of small
+#: reads keep ~150k chars on every request.
+_TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS = 2
+
 
 def _turn_protection_gate_chars(context_window: int, working_window_tokens: int | None) -> int | None:
     """Characters the turn protection may hold past its budget, or ``None``.
@@ -8093,12 +8100,16 @@ def _turn_protection_gate_chars(context_window: int, working_window_tokens: int 
     Only under a working window smaller than the model's (the protection on
     the model's own window already holds four live budgets):
     :data:`_TURN_PROTECTION_GATE_SHARE` of the working window's compaction
-    target.
+    target, at most :data:`_TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS` live
+    budgets of that window.
     """
     window = _working_window(context_window, working_window_tokens)
     if window >= context_window:
         return None
-    return int(window * _COMPACTION_TARGET_UTILIZATION * _CHARS_PER_TOKEN * _TURN_PROTECTION_GATE_SHARE)
+    return min(
+        int(window * _COMPACTION_TARGET_UTILIZATION * _CHARS_PER_TOKEN * _TURN_PROTECTION_GATE_SHARE),
+        _TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS * _compute_live_tool_result_budget(window),
+    )
 
 
 def _unwritten_turn_results(

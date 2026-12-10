@@ -610,6 +610,8 @@ def test_the_gate_applies_under_a_working_window_only() -> None:
     assert al._turn_protection_gate_chars(100_000, 60_000) == int(
         60_000 * al._COMPACTION_TARGET_UTILIZATION * al._CHARS_PER_TOKEN * 0.5
     )
+    # Capped at two live budgets: the #2430 bound of an event run's request.
+    assert al._turn_protection_gate_chars(1_000_000, 128_000) == 2 * al._compute_live_tool_result_budget(128_000)
 
 
 def test_the_cached_stub_says_unchanged_and_one_re_call_and_is_still_refetchable() -> None:
