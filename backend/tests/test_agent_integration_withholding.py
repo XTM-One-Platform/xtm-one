@@ -29,7 +29,6 @@ from app.services.integration_credentials import (
     shared_agent_personal_integrations,
     withheld_integration_ids,
 )
-from app.services.integration_tools import shadow_invisible_bindings
 
 
 class _Row(NamedTuple):
@@ -182,75 +181,6 @@ def test_a_withheld_integration_is_not_lent():
     assert lent_integration_ids(agent) == {a}
     # An unbound id withholds nothing.
     assert withheld_integration_ids(agent) == {b}
-
-
-@pytest.mark.asyncio
-async def test_shared_agent_keeps_a_lent_binding_for_a_member():
-    """The member cannot see the owner's integration, yet the agent lends it:
-    the binding stays for this run, nothing falls back per user."""
-    owner = uuid.uuid4()
-    lent = str(uuid.uuid4())
-    effective = {"github": lent}
-    origin = {"github": "direct_agent_binding"}
-    # 1st query: nothing visible to the member; 2nd: the lent row is the owner's.
-    db = _SequencedDB([], [uuid.UUID(lent)])
-
-    shadowed = await shadow_invisible_bindings(
-        db,
-        effective,
-        origin,
-        acting_user_id=str(uuid.uuid4()),
-        user_group_ids=[],
-        lent_ids={lent},
-        lent_owner_id=owner,
-    )
-
-    assert shadowed == []
-    assert effective == {"github": lent}
-
-
-@pytest.mark.asyncio
-async def test_lent_binding_no_longer_owned_by_the_agent_owner_is_dropped():
-    """A lent id whose row is not (or no longer) the owner's is not kept."""
-    lent = str(uuid.uuid4())
-    effective = {"github": lent}
-    origin = {"github": "direct_agent_binding"}
-    db = _SequencedDB([], [])
-
-    shadowed = await shadow_invisible_bindings(
-        db,
-        effective,
-        origin,
-        acting_user_id=str(uuid.uuid4()),
-        lent_ids={lent},
-        lent_owner_id=uuid.uuid4(),
-    )
-
-    assert shadowed == ["github"]
-    assert effective == {}
-
-
-@pytest.mark.asyncio
-async def test_a_withheld_binding_is_still_dropped():
-    """Withholding one integration withholds that one only."""
-    owner = uuid.uuid4()
-    lent, withheld = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = _agent(owner, {"github": [lent], "microsoft": [withheld]}, [withheld])
-    effective = {"github": lent, "microsoft": withheld}
-    origin = dict.fromkeys(effective, "direct_agent_binding")
-    db = _SequencedDB([], [uuid.UUID(lent)])
-
-    shadowed = await shadow_invisible_bindings(
-        db,
-        effective,
-        origin,
-        acting_user_id=str(uuid.uuid4()),
-        lent_ids=lent_integration_ids(agent),
-        lent_owner_id=owner,
-    )
-
-    assert shadowed == ["microsoft"]
-    assert effective == {"github": lent}
 
 
 _NOW = "2026-11-05T12:00:00+00:00"
