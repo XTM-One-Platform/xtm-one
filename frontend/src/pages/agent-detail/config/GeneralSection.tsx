@@ -1566,6 +1566,11 @@ export function GeneralSection({
               isCompanyManaged={companyManaged}
               disabled={isPending || !canManage || !canChangeSharing}
               restrictionCopy={canManage ? undefined : READ_ONLY_RESTRICTION_COPY}
+              readOnlyReason={
+                canManage && !canChangeSharing
+                  ? t_i18n("Only the owner or an admin can change who this agent is shared with and their access level.")
+                  : undefined
+              }
             />
             {!companyManaged && (
               <PersonalIntegrationsBanner

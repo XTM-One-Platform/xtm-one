@@ -48,6 +48,7 @@ export function PrincipalSharingCard({
   withPermissions = true,
   restrictionCopy,
   sharingCopy,
+  readOnlyReason,
 }: {
   sharedGroupIds: string[] | null;
   onChange: (ids: string[] | null) => void;
@@ -81,6 +82,12 @@ export function PrincipalSharingCard({
    * "private" would be untrue (a work every administrator opens anyway).
    */
   sharingCopy?: { shared: string; private: string };
+  /**
+   * Why the card is read-only, already translated, shown under its description
+   * while `disabled`: a viewer who may edit the entity but not its grants (a
+   * "config" grantee, #4681) otherwise meets controls that do nothing.
+   */
+  readOnlyReason?: string;
 }) {
   const { t_i18n } = useFormatter();
   const { data: groups } = useGroups();
@@ -259,6 +266,9 @@ export function PrincipalSharingCard({
                 : t_i18n("Share with people and groups")}
             </p>
             <p className="content-compact text-default-secondary">{description}</p>
+            {disabled && readOnlyReason && (
+              <p className="content-compact text-default-secondary">{readOnlyReason}</p>
+            )}
           </div>
         </div>
         <Switch
@@ -325,7 +335,7 @@ export function PrincipalSharingCard({
                   )}
                   <button
                     aria-label={t_i18n("Remove user")}
-                    className="shrink-0 rounded-sm p-0.5 text-default-secondary hover:text-feedback-error-primary hover:bg-elevation-hover transition-colors"
+                    className="shrink-0 rounded-sm p-0.5 text-default-secondary hover:text-feedback-error-primary hover:bg-elevation-hover transition-colors disabled:pointer-events-none disabled:text-icon-disabled"
                     onClick={() => handleSelectUser(u.id, u.label)}
                     disabled={disabled}
                   >
@@ -375,7 +385,7 @@ export function PrincipalSharingCard({
                   )}
                   <button
                     aria-label={t_i18n("Remove group")}
-                    className="shrink-0 rounded-sm p-0.5 text-default-secondary hover:text-feedback-error-primary hover:bg-elevation-hover transition-colors"
+                    className="shrink-0 rounded-sm p-0.5 text-default-secondary hover:text-feedback-error-primary hover:bg-elevation-hover transition-colors disabled:pointer-events-none disabled:text-icon-disabled"
                     onClick={() => handleSelectGroup(g.id)}
                     disabled={disabled}
                   >
