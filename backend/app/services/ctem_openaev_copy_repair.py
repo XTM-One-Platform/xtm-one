@@ -12,7 +12,10 @@ and the entry records ``copy_scenario_id``. Nothing else changes, nothing is del
 
 Idempotent: a linked entry is never read again and a renamed copy no longer carries the suffix.
 :func:`run_upgrade_repair` runs it once per :data:`UPGRADE_REPAIR_VERSION`, at boot, on one
-replica at a time (an advisory lock), with a Redis marker.
+replica at a time (an advisory lock), with a Redis marker. An entry whose simulation or scenario
+could not be read (OpenAEV unreachable, 5xx) or whose rename was refused is counted ``pending``:
+the marker is written only when no entry is pending, so the next boot tries those again. An
+object OpenAEV answers 404 for (:data:`MISSING`) has nothing to repair and is not pending.
 """
 
 from __future__ import annotations
@@ -46,7 +49,15 @@ _PROVIDERS = ("openaev", "openbas")
 #: Cases one page reads.
 PAGE = 200
 
-#: ``path -> JSON body or None``: an OpenAEV read.
+
+class _Missing:
+    """The type of :data:`MISSING`."""
+
+
+#: What a read answers for an object OpenAEV no longer has (404): nothing to repair.
+MISSING = _Missing()
+
+#: ``path -> JSON body, MISSING (404) or None (not read)``: an OpenAEV read.
 Read = Callable[[str], Awaitable[Any]]
 #: ``(path, body) -> error or None``: an OpenAEV full-body PUT.
 Write = Callable[[str, dict[str, Any]], Awaitable[str | None]]
@@ -82,36 +93,48 @@ def _scenario_of(simulation: Any) -> str | None:
     return str(scenario).strip() or None if scenario else None
 
 
-async def repair_case(case: CtemCase, read: Read, write: Write, *, today: date | None = None) -> int:
-    """Name and link the ``(duplicate)`` copies *case*'s validations ran; how many entries were linked."""
+async def repair_case(case: CtemCase, read: Read, write: Write, *, today: date | None = None) -> tuple[int, int]:
+    """Name and link the ``(duplicate)`` copies *case*'s validations ran.
+
+    Answers ``(linked, pending)``: the entries linked, and the entries left for a later pass
+    because a read answered nothing (not :data:`MISSING`) or the rename was refused.
+    """
     entries = list(case.validations or [])
-    linked = 0
+    linked = pending = 0
     for index, entry in enumerate(entries):
         sim_id = simulation_ref(entry)
         if sim_id is None:
             continue
-        scenario_id = _scenario_of(await read(f"/api/exercises/{quote(sim_id, safe='')}"))
+        simulation = await read(f"/api/exercises/{quote(sim_id, safe='')}")
+        if simulation is None:
+            pending += 1
+            continue
+        scenario_id = _scenario_of(simulation)
         if not scenario_id:
             continue
         scenario = await read(f"/api/scenarios/{quote(scenario_id, safe='')}")
+        if scenario is None:
+            pending += 1
+            continue
         if not isinstance(scenario, dict) or not has_duplicate_suffix(scenario.get("scenario_name")):
             continue
         name = copy_name(scenario.get("scenario_name"), "validation", str(case.id), today=today)
         err = await write(f"/api/scenarios/{quote(scenario_id, safe='')}", renamed_body(scenario, name))
         if err:
             logger.warning("CTEM #4584 copy %s of case %s not renamed: %s", scenario_id, case.id, err)
+            pending += 1
             continue
         entries[index] = {**entry, COPY_FIELD: scenario_id}
         linked += 1
     if linked:
         case.validations = entries
         flag_modified(case, "validations")
-    return linked
+    return linked, pending
 
 
 async def repair(db: AsyncSession, read: Read, write: Write, *, today: date | None = None) -> dict[str, int]:
     """Repair every case of *db* with an OpenAEV simulation validation; the counts. The caller commits."""
-    out = {"scanned": 0, "linked": 0}
+    out = {"scanned": 0, "linked": 0, "pending": 0}
     after: uuid.UUID | None = None
     while True:
         query = select(CtemCase)
@@ -122,7 +145,9 @@ async def repair(db: AsyncSession, read: Read, write: Write, *, today: date | No
             if not any(simulation_ref(e) for e in case.validations or []):
                 continue
             out["scanned"] += 1
-            out["linked"] += await repair_case(case, read, write, today=today)
+            linked, pending = await repair_case(case, read, write, today=today)
+            out["linked"] += linked
+            out["pending"] += pending
         await db.flush()
         if len(rows) < PAGE:
             break
@@ -145,7 +170,7 @@ def _io(integration_id: str) -> tuple[Read, Write]:
 
     async def read(path: str) -> Any:
         found = await _read_object(integration_id, path)
-        return None if found is GONE else found
+        return MISSING if found is GONE else found
 
     async def write(path: str, body: dict[str, Any]) -> str | None:
         found = await _read_object(integration_id, path, method="put", body=body)
@@ -179,7 +204,7 @@ async def run_upgrade_repair() -> dict[str, int]:
     """#4584: run :func:`repair` once per repair version, at boot, one replica at a time. Never raises."""
     from app.core.database import async_session
 
-    totals = {"scanned": 0, "linked": 0}
+    totals = {"scanned": 0, "linked": 0, "pending": 0}
     try:
         if await _upgrade_done():
             return totals
@@ -196,7 +221,13 @@ async def run_upgrade_repair() -> dict[str, int]:
                         got = await repair(db, read, write)
                         totals = {k: totals[k] + got[k] for k in totals}
                     await db.commit()
-                await _mark_upgrade_done()
+                if totals["pending"]:
+                    logger.warning(
+                        "CTEM #4584 OpenAEV copy repair: %s entries not read or not renamed; the next boot retries",
+                        totals["pending"],
+                    )
+                else:
+                    await _mark_upgrade_done()
             finally:
                 await lock_db.execute(text("SELECT pg_advisory_unlock(hashtext(:key))"), {"key": _UPGRADE_LOCK_KEY})
         logger.info("CTEM #4584 OpenAEV copy repair at upgrade: %s", totals)
@@ -207,6 +238,7 @@ async def run_upgrade_repair() -> dict[str, int]:
 
 __all__ = [
     "COPY_FIELD",
+    "MISSING",
     "UPGRADE_REPAIR_VERSION",
     "renamed_body",
     "repair",

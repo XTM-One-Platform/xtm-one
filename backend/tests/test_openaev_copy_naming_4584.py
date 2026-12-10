@@ -370,10 +370,10 @@ async def test_the_boot_repair_names_and_links_a_duplicate_copy_once(monkeypatch
         return None
 
     case = _Case([{"provider": "openaev", "kind": "validation", "ref": "sim-1", "result": "pending"}])
-    assert await repair_mod.repair_case(case, read, write, today=date(2026, 12, 10)) == 1  # type: ignore[arg-type]
+    assert await repair_mod.repair_case(case, read, write, today=date(2026, 12, 10)) == (1, 0)  # type: ignore[arg-type]
     assert scenarios["copy-1"]["scenario_name"] == "Coverage - validation 12345678 2026-12-10"
     assert case.validations[0]["copy_scenario_id"] == "copy-1"
-    assert await repair_mod.repair_case(case, read, write, today=date(2026, 12, 10)) == 0  # type: ignore[arg-type]
+    assert await repair_mod.repair_case(case, read, write, today=date(2026, 12, 10)) == (0, 0)  # type: ignore[arg-type]
     assert len(writes) == 1
 
 
@@ -395,4 +395,81 @@ async def test_the_boot_repair_leaves_a_clean_scenario_and_a_scenario_ref_alone(
             {"provider": "tenable", "ref": "scan-1"},
         ]
     )
-    assert await repair_mod.repair_case(case, read, write) == 0  # type: ignore[arg-type]
+    assert await repair_mod.repair_case(case, read, write) == (0, 0)  # type: ignore[arg-type]
+
+
+async def test_the_boot_repair_counts_an_unread_or_refused_entry_pending_and_a_gone_one_not() -> None:
+    from app.services import ctem_openaev_copy_repair as repair_mod
+
+    async def read(path: str) -> Any:
+        if path == "/api/exercises/sim-unread":
+            return None
+        if path == "/api/exercises/sim-gone":
+            return repair_mod.MISSING
+        if path.startswith("/api/exercises/"):
+            return {"exercise_scenario": {"scenario_id": path.rsplit("-", 1)[-1]}}
+        if path.endswith("/unreadscn"):
+            return None
+        return {"scenario_id": "refused", "scenario_name": "Coverage (duplicate)"}
+
+    async def write(path: str, body: dict[str, Any]) -> str | None:
+        return "not written"
+
+    case = _Case(
+        [
+            {"provider": "openaev", "ref": "sim-unread"},
+            {"provider": "openaev", "ref": "sim-gone"},
+            {"provider": "openaev", "ref": "sim-unreadscn"},
+            {"provider": "openaev", "ref": "sim-refused"},
+        ]
+    )
+    assert await repair_mod.repair_case(case, read, write) == (0, 3)  # type: ignore[arg-type]
+    assert not any(repair_mod.COPY_FIELD in e for e in case.validations)
+
+
+class _Session:
+    async def __aenter__(self) -> _Session:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def scalar(self, *_: object, **__: object) -> bool:
+        return True
+
+    async def execute(self, *_: object, **__: object) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(("pending", "marked"), [(0, True), (2, False)])
+async def test_the_boot_repair_writes_its_marker_only_when_nothing_is_pending(
+    monkeypatch: pytest.MonkeyPatch, pending: int, marked: bool
+) -> None:
+    from app.core import database
+    from app.services import ctem_openaev_copy_repair as repair_mod
+
+    marks: list[bool] = []
+
+    async def not_done() -> bool:
+        return False
+
+    async def mark() -> None:
+        marks.append(True)
+
+    async def integrations(_db: Any) -> list[str]:
+        return ["int-1"]
+
+    async def fake_repair(*_: Any, **__: Any) -> dict[str, int]:
+        return {"scanned": 1, "linked": 0, "pending": pending}
+
+    monkeypatch.setattr(database, "async_session", _Session)
+    monkeypatch.setattr(repair_mod, "_upgrade_done", not_done)
+    monkeypatch.setattr(repair_mod, "_mark_upgrade_done", mark)
+    monkeypatch.setattr(repair_mod, "_connected_integrations", integrations)
+    monkeypatch.setattr(repair_mod, "repair", fake_repair)
+    totals = await repair_mod.run_upgrade_repair()
+    assert totals["pending"] == pending
+    assert bool(marks) is marked
