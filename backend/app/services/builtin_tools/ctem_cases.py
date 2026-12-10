@@ -66,6 +66,14 @@ CTEM_CASE_TOOL_NAMES: tuple[str, ...] = (
     "rescope_ctem_cases",
 )
 _SOURCE = "builtin:ctem_cases"
+#: Seconds one ``bulk_update_ctem_cases`` call spends on cases (#4579), below the agent tool limit:
+#: each case commits on its own, so the ids not reached are answered ``pending`` instead of the
+#: whole answer being lost with the cut. A close costs about a second (its items, timers, plan).
+_BULK_TIME_BUDGET_SECONDS = 150.0
+#: The clock the budget reads (monotonic; a test replaces it).
+_bulk_clock = time.monotonic
+#: ``ctem_cases.check_transition``'s refusal of a move to the state the case is in (#4579).
+_ALREADY_IN_STATE = "the case is already {state}"
 #: The built-in agents that carry the tools (design section 8): the two loop
 #: orchestrators run a case from ``ctem_case.opened`` to its proof (#891).
 CTEM_CASE_AGENT_SLUGS: frozenset[str] = frozenset(
@@ -380,12 +388,12 @@ def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
-def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
+async def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     """The answer of a case write that failed before its commit, by class of failure (#2517).
 
     A lock wait (another transaction held the case row past the lock timeout) is
-    busy and retryable; any other failure keeps the generic answer and names
-    whether the database or something else failed, so a caller never guesses a cause.
+    busy and retryable (naming the source recompute when it is the holder, #4592); any other
+    failure keeps the generic answer and names whether the database or something else failed, so a caller never guesses a cause.
     """
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -393,7 +401,7 @@ def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     from app.services import ctem_cases_store as store
 
     if store.is_lock_wait(exc):
-        return store.busy_answer(case_id)
+        return await store.busy_answer_now(case_id)
     # No pooled connection became free in time (#2561): busy too, never a failure.
     if is_pool_timeout(exc):
         return POOL_BUSY_WRITE_ANSWER
@@ -1042,13 +1050,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         evidence_request: dict[str, Any] | None = None,
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
+        expected_state: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_case_write_guard as write_guard
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
         from app.services import ctem_cases_view as view_of
 
+        if expected_state and expected_state not in _STATES:
+            return f"Unknown expected_state {expected_state!r}: one of {', '.join(_STATES)}."
         if request_loop and not reason.strip():
             return "Refused: request_loop needs a reason (what changed, e.g. an approved re-scope). Nothing was changed."
         bad_id = case_id_shape_error(case_id)
@@ -1094,6 +1106,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "Nothing was changed."
                     )
                 before = (await store.events_of(db, [case.id])).get(case.id, [])
+                # #4580: a write decided on a stale read never reverses a person's close.
+                target = str(state or "").strip()
+                people = await write_guard.people_among(db, before)
+                for guard_refusal in (
+                    write_guard.stale_state_refusal(expected_state, case.state, before, people),
+                    write_guard.person_close_refusal(case.state, target, before, people),
+                    write_guard.closed_gate_refusal(case.state, target, gate),
+                ):
+                    if guard_refusal:
+                        raise rules.CaseRuleError(guard_refusal)
                 known = {e.id for e in before}
                 unchanged: list[str] = []
                 if isinstance(gate, dict) and str(gate.get("outcome") or "") in ("waited", "passed_automatically"):
@@ -1296,7 +1318,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             if committed:
                 # The write is in (#2092): never report a failure for a committed change.
                 return _dump({"updated": {"id": str(wanted), "committed": True}})
-            return _write_failed(exc, wanted, "the case could not be changed")
+            return await _write_failed(exc, wanted, "the case could not be changed")
 
     async def _validation(
         case_id: str,
@@ -1432,7 +1454,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             if committed:
                 # The write is in (#2473): never report a failure for a committed validation.
                 return _dump({"updated": {"id": str(wanted), "committed": True}})
-            return _write_failed(exc, wanted, "the validation could not be recorded")
+            return await _write_failed(exc, wanted, "the validation could not be recorded")
 
     async def _ticket(case_id: str, integration: str = "", key: str = "", url: str = "", status: str = "open") -> str:
         from app.core.database import async_session
@@ -1485,7 +1507,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             if committed:
                 # The write is in (#2473): never report a failure for a committed ticket reference.
                 return _dump({"updated": {"id": str(wanted), "committed": True}})
-            return _write_failed(exc, wanted, "the ticket reference could not be recorded")
+            return await _write_failed(exc, wanted, "the ticket reference could not be recorded")
 
     async def _remediation(
         case_id: str = "",
@@ -1647,7 +1669,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f"Refused: {exc}. Nothing was changed."
         except Exception as exc:
             logger.warning("CTEM remediation decision failed", exc_info=True)
-            answer = _write_failed(exc, wanted, "the remediation decision could not be recorded")
+            answer = await _write_failed(exc, wanted, "the remediation decision could not be recorded")
             if seen_case is None or not answer.startswith("Error:"):
                 return answer  # no case read, or busy and retryable: nothing to trace
             noted = await _note_failed_remediation(seen_case, exc)
@@ -1892,19 +1914,33 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
         ``resolution_kind`` (#4200) goes to each case's update: an unknown kind fails per case
         with update_ctem_case's reason, none keeps the kind a resolve derives.
+
+        Each case commits on its own, so the answer must come back before the tool limit cuts the
+        call (#4579): past :data:`_BULK_TIME_BUDGET_SECONDS` the cases not reached are answered in
+        ``pending``, never started. A case already in the requested state is ``unchanged``: its
+        update is refused before any write (no second close), and a retry after a cut reads clean.
         """
         ids = list(dict.fromkeys(case_ids or []))
         if not 1 <= len(ids) <= 200:
             return "case_ids must hold 1 to 200 case ids."
+        already = f"Refused: {_ALREADY_IN_STATE.format(state=change['state'])}." if change.get("state") else None
         updated: list[str] = []
         failed: list[dict[str, str]] = []
-        for one in ids:
+        unchanged: list[str] = []
+        pending: list[str] = []
+        started = _bulk_clock()
+        for index, one in enumerate(ids):
+            if _bulk_clock() - started >= _BULK_TIME_BUDGET_SECONDS:
+                pending = ids[index:]
+                break
             answer = await _update(case_id=one, **change)
             if answer.startswith("{"):
                 updated.append(one)
+            elif already and answer.startswith(already):
+                unchanged.append(one)
             else:
                 failed.append({"id": one, "reason": answer})
-        return _dump({"updated": updated, "failed": failed})
+        return _dump({"updated": updated, "failed": failed, "unchanged": unchanged, "pending": pending})
 
     async def _merge(target_id: str = "", case_ids: list[str] | None = None, reason: str = "") -> str:
         """Fold duplicate cases into *target_id* on the rules of POST /ctem-cases/merge (#2037).
@@ -1964,7 +2000,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f"Refused: {exc}. Nothing was changed."
         except Exception as exc:
             logger.warning("CTEM case merge failed", exc_info=True)
-            return _write_failed(exc, target, "the cases could not be merged")
+            return await _write_failed(exc, target, "the cases could not be merged")
 
     async def _delete(
         case_ids: list[str] | None = None,
@@ -2379,7 +2415,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 return _dump(answer)
         except Exception as exc:
             logger.warning("CTEM case detection gap failed", exc_info=True)
-            answer = _write_failed(exc, wanted, "the detection gap could not be recorded")
+            answer = await _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
 
     def _gap_identity(asset: str, technique: str, root_cause: str) -> str:
@@ -2602,7 +2638,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
         except Exception as exc:
             logger.warning("CTEM case accepted control failed", exc_info=True)
-            return _write_failed(exc, wanted, "the accepted control could not be recorded")
+            return await _write_failed(exc, wanted, "the accepted control could not be recorded")
 
     async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str) -> str | None:
         """The scenario *simulation_id* copies when *case* ran it in its validation (#4377), else ``None``."""
@@ -2830,7 +2866,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per supporting asset, techniques in attack order. Replaces it.",
+                        "description": "Per asset, techniques in attack order. Replaces it.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2845,7 +2881,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "As get_opencrq_attack_path_reach answers it; replaces it.",
+                        "description": "From get_opencrq_attack_path_reach; replaces it.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -2858,7 +2894,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": ("A catalog gate outcome; by: level|pin when automatic."),
                         "properties": {
-                            "key": {"type": "string", "description": "e.g. ctem.mobilize."},
+                            "key": {"type": "string"},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
                             "by": {"type": "string"},
                             "option": {"type": "string"},
@@ -2876,7 +2912,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "threat_package": {
                         "type": "object",
-                        "description": "Drafted Grouping; refused until analyst review approves.",
+                        "description": "Grouping; refused until analyst review approves.",
                         "properties": {
                             "grouping_id": {"type": "string"},
                             "name": {"type": "string"},
@@ -2894,7 +2930,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": "A fix pushed through a bound integration.",
+                        "description": "A fix pushed via an integration.",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -2928,6 +2964,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "boolean",
                         "description": "Open case: rerun the loop; needs reason.",
                     },
+                    "expected_state": {"type": "string", "description": "State read; refused if moved"},
                 },
                 "required": ["case_id"],
             },
@@ -3084,8 +3121,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="bulk_update_ctem_cases",
             description=(
-                "Apply one change (state with reason, owner, due date, note) to 1-200 CTEM cases; each is "
-                "checked as update_ctem_case. Answers updated ids and failed {id, reason}."
+                "Apply one change (state with reason, owner, due date, note) to 1-200 CTEM cases as "
+                "update_ctem_case. Answers updated, failed {id, reason}, unchanged (already in that state), "
+                "pending (not reached in its 150 s budget: resend); close <=100 per call."
             ),
             input_schema={
                 "type": "object",

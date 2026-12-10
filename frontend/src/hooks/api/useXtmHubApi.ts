@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** This platform's registration with the XTM Hub (Settings > Platform, home dashboard pill). */
+/** This platform's registration with the XTM Hub (its card on Settings > Platform or the Filigran Experience page, see `xtmHubRegistrationPath`; the home dashboard pill). */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";

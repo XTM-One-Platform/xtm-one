@@ -222,3 +222,64 @@ def test_the_prompts_say_not_executed_and_name_the_link() -> None:
     assert "ctem_validation_gate_id" in finished
     assert openaev_detection_desk.EXECUTION_FAILURE_FIXED in finished
     assert openaev_detection_desk.EXECUTION_FAILURE_ACCEPT in finished
+
+
+def _fault_card(recommendation: str, *keys: str) -> dict[str, Any]:
+    return {
+        "question": "Repair the injector?",
+        "context": "2 injects TIMEOUT: the implant did not answer.",
+        "options": [{"key": k, "label": k} for k in keys],
+        "recommendation": recommendation,
+    }
+
+
+_FAULT_KEY = f"{link.EXECUTION_FAILURE_PREFIX}{INJECTOR}"
+
+
+def test_a_fault_card_filed_recommending_fixed_recommends_the_routing_instead() -> None:
+    # #4591: the trace shows the fault present, so following "fixed" re-runs onto the same failure.
+    ask, warning = link.recommendation_at_create(_FAULT_KEY, _fault_card("fixed", "route", "fixed", "accept"))
+    assert ask["recommendation"] == "route"
+    assert warning and "#4591" in warning and "not repaired" in warning
+    route = next(o for o in ask["options"] if o["key"] == "route")
+    assert route["keeps_waiting"] is True
+    # Every option is kept: fixed stays answerable once the repair is done.
+    assert [o["key"] for o in ask["options"]] == ["route", "fixed", "accept"]
+
+
+def test_a_legacy_two_option_card_recommending_fixed_recommends_accept() -> None:
+    ask, warning = link.recommendation_at_create(_FAULT_KEY, _fault_card("FIXED", "fixed", "accept"))
+    assert ask["recommendation"] == "accept" and warning
+    ask, warning = link.recommendation_at_create(_FAULT_KEY, _fault_card("fixed", "fixed"))
+    assert ask["recommendation"] is None and warning and "removed" in warning
+
+
+@pytest.mark.parametrize(
+    ("key", "recommendation"),
+    [(_FAULT_KEY, "route"), (_FAULT_KEY, "accept"), ("ctem:validation:" + CASE, "fixed")],
+    ids=["route", "accept", "not-a-fault"],
+)
+def test_any_other_recommendation_or_item_keeps_its_recommendation(key: str, recommendation: str) -> None:
+    card = _fault_card(recommendation, "route", "fixed", "accept")
+    ask, warning = link.recommendation_at_create(key, card)
+    assert warning is None and ask["recommendation"] == recommendation
+    assert link.recommendation_at_create(_FAULT_KEY, None) == (None, None)
+
+
+async def test_route_never_releases_the_gate_and_fixed_still_does() -> None:
+    failure = _failure()
+    gate = _parked_gate([str(failure.id)])
+    db = _Db([failure, gate])
+    assert openaev_detection_desk.EXECUTION_FAILURE_ROUTE not in link.RELEASING_ANSWERS
+    assert await link.release_on_answer(db, failure, option="route", now=NOW) == 0
+    assert gate.needs_human is None and link.is_parked(gate.blocked_reason)
+    assert await link.release_on_answer(db, failure, option="fixed", now=NOW) == 1
+
+
+def test_the_desk_prompt_recommends_routing_never_fixed() -> None:
+    finished = next(a for a in openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS if a["name"] == "Simulation finished")[
+        "prompt"
+    ]
+    assert openaev_detection_desk.EXECUTION_FAILURE_ROUTE in finished and "keeps_waiting true" in finished
+    assert "recommend route, never fixed" in finished
+    assert "stay unmeasured" in finished

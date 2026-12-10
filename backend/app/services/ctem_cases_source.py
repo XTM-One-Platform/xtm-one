@@ -3266,12 +3266,16 @@ async def recompute_for_user(
     from app.services import ctem_scope_gate_store as gate_store
 
     await gate_store.prepare_system_reads(db, organization_id)
-    await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": WRITE_LOCK_TIMEOUT})
-    # #2084: a case-opening drain pass writes the same signal rows; the vertical's writer lock keeps
-    # the two apart (under lock_timeout: a running drain fails this pass fast, the next one retries).
     from app.services.ctem_case_opening import hold_vertical_lock
 
-    await hold_vertical_lock(db, vertical)
+    async def write_phase() -> None:
+        """Open a write transaction: a bounded lock wait, then the vertical's writer lock."""
+        await db.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": WRITE_LOCK_TIMEOUT})
+        # #2084: a case-opening drain pass writes the same signal rows; the vertical's writer lock keeps
+        # the two apart (under lock_timeout: a running drain fails this pass fast, the next one retries).
+        await hold_vertical_lock(db, vertical)
+
+    await write_phase()
     # OpenAEV #9233 re-keyed every finding: the members it answers 404 for move onto their new
     # finding (or are retired) before the merge, so a case keeps its history and never holds the
     # old and the new id of one finding; a case left with no member resolves.
@@ -3285,6 +3289,14 @@ async def recompute_for_user(
         events=pending,
         now=now,
     )
+
+    async def checkpoint() -> None:
+        """Commit one case's write and publish its events (#4592): its row is held for its own write only."""
+        await db.commit()
+        await publish_pending(pending)
+        await write_phase()
+
+    await checkpoint()  # the remap, when any, is in before the first case is written
     counts = await store.apply_recompute(
         db,
         organization_id=organization_id,
@@ -3293,6 +3305,7 @@ async def recompute_for_user(
         closed=[i.member_id for i in read.closed] if read.complete else [],
         events=pending,
         now=now,
+        checkpoint=checkpoint,
     )
     await db.commit()
     await forget_view(str(user_id), vertical)
