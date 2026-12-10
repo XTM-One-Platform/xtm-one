@@ -125,7 +125,6 @@ from app.services.tool_surface_refresh import IntegrationSurfaceRefresher, rebui
 from app.tools.agent_loop import (
     CONTINUATION_COMPOSING_REASONS,
     DEADLINE_STOP_REASON,
-    HANDED_OFF_STOP_REASON,
     SLOW_TURN_WARN_SECONDS,
     TIMEOUT_STOP_REASON,
     OnEventCallback,
@@ -1936,10 +1935,6 @@ async def run_agent_chat(
     # Forwarded verbatim to ``run_agent_loop``: only the web chat
     # turns pass one, so their tool work survives a process that dies.
     on_checkpoint: Callable[[list[ChatMessage]], None] | None = None,
-    # A person's web chat turn (#4520): past its hand-off threshold the rest
-    # of the task moves to the agent's own work-item inbox when it has one
-    # (``services/chat_turn_handoff.py``). False for every other caller.
-    chat_handoff: bool = False,
     # Handed the turn's own scope dict once it is made: a caller that
     # checkpoints the turn keeps its write contexts with each snapshot (#4036).
     on_scope: Callable[[dict[str, str]], None] | None = None,
@@ -8539,24 +8534,6 @@ async def run_agent_chat(
             # the outer wait_for below can cancel the synthesis mid-flight
             # and discard everything the loop produced.
             loop_kwargs["wall_clock_deadline"] = time.monotonic() + chat_loop_timeout
-            # A long web chat turn moves to its agent's inbox (#4520).
-            _handoff = None
-            if chat_handoff and not _mandatory_transfer_targets:
-                from app.services.chat_turn_handoff import prepare_handoff
-
-                _handoff = await prepare_handoff(
-                    agent=agent,
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    user_message=user_message,
-                    files=files,
-                    run_id=parent_run_id,
-                    web_turn=True,
-                    delegation_depth=delegation_depth,
-                    evaluation_mode=evaluation_mode,
-                )
-                if _handoff is not None:
-                    loop_kwargs["should_yield"] = _handoff.should_yield
             # WS4 - proactive per-cycle context compaction: an autonomous
             # orchestrator cycle pins a session-char budget WELL below the
             # model's window so compaction fires early and every cycle, instead
@@ -8831,15 +8808,6 @@ async def run_agent_chat(
 
                     reset_arsenal_findings_required(_findings_required_token)
 
-            if _handoff is not None and response.stop_reason == HANDED_OFF_STOP_REASON:
-                from app.services.chat_turn_handoff import handoff_reply
-
-                # The reply names the item and links it; the stream's ``done``
-                # frame carries it like any answer.
-                response.content = handoff_reply(
-                    await _handoff.hand_off(messages[_pre_loop_message_count:])
-                )
-
             # Slow-turn completion trace: long-conversation turns can
             # legitimately run for tens of minutes but only ever logged at
             # INFO, so WARNING+ production captures showed nothing for the
@@ -8924,11 +8892,8 @@ async def run_agent_chat(
             # redundant message).  The frontend needs no change: the stream's
             # ``done`` frame carries this content and replaces the
             # streaming bubble with it.
-            if (
-                _effective_output_format != "json"
-                and not transfer_result.get("agent")
-                # A handed-off turn's reply names the item, never an earlier step.
-                and response.stop_reason != HANDED_OFF_STOP_REASON
+            if _effective_output_format != "json" and not transfer_result.get(
+                "agent"
             ):
                 from app.services.assignment_helpers import select_best_chat_reply
 

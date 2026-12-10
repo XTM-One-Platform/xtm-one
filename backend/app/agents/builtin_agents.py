@@ -1145,6 +1145,7 @@ BUILTIN_AGENTS: list[dict] = [
             "create_opencti_relationship",
             "delete_opencti_draft",
             "delete_opencti_entity",
+            "delete_opencti_file",
             "delete_opencti_relationship",
             "edit_opencti_playbook_graph",
             "import_opencti_dashboard",

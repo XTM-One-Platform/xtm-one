@@ -4206,12 +4206,12 @@ def test_native_duplicate_error_rewrites_payload_based_message_any_status():
     legacy = "Only threat arsenal items based on a payload can be duplicated"
     assert _native_duplicate_error(f"400: {legacy}") == _NATIVE_DUPLICATE_MSG
     annotated_404 = (
-        f"404: {legacy} In OpenAEV a 404 can mean three different things: the "
+        f"404: {legacy} In OpenAEV a 404 can mean four different things: the "
         "entity really does not exist"
     )
     assert _native_duplicate_error(annotated_404) == _NATIVE_DUPLICATE_MSG
     assert "RBAC" not in (_native_duplicate_error(annotated_404) or "")
-    assert "three different things" not in (_native_duplicate_error(annotated_404) or "")
+    assert "four different things" not in (_native_duplicate_error(annotated_404) or "")
     # Unrelated errors pass through untouched, whatever their status.
     assert _native_duplicate_error("404: action not found") is None
     assert _native_duplicate_error("400: bad request") is None
@@ -4242,7 +4242,7 @@ async def test_duplicate_native_injector_returns_structured_error(monkeypatch):
     )
     assert not result.is_error, result.content
     assert result.content == _NATIVE_DUPLICATE_MSG
-    assert "three different things" not in result.content
+    assert "four different things" not in result.content
 
 
 # ── Threat arsenal: atomic verified fork (one call: dup -> rename -> tag ->

@@ -388,12 +388,13 @@ def refused(err: str | None) -> bool:
 MAX_READERS = 5
 
 
-async def _read_object(integration_id: str, path: str) -> Any:
+async def _read_object(integration_id: str, path: str, *, method: str = "get", body: Any = None) -> Any:
     """One OpenAEV object read with the first identity OpenAEV accepts (:func:`reader_ids`).
 
     ``GONE`` when OpenAEV answers not found, ``None`` when unread for any other reason; an
     identity OpenAEV refuses (401, 403) hands the read to the next one. A read no identity
-    could make is logged with the integration and why (#4292: it was silent).
+    could make is logged with the integration and why (#4292: it was silent). *method* and
+    *body* make a search read (a ``post`` with its JSON body, #4558) go the same way.
     """
     from app.integrations.http import is_not_found_error
     from app.integrations.providers.openaev._common import _api
@@ -409,7 +410,7 @@ async def _read_object(integration_id: str, path: str) -> Any:
             continue
         tried += 1
         base_url, headers = connection
-        resp, err = await _api(base_url, headers, "get", path, f"GET {path}")
+        resp, err = await _api(base_url, headers, method, path, f"{method.upper()} {path}", json=body)
         if refused(err):
             refusals += 1
             continue

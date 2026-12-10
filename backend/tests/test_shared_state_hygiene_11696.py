@@ -457,14 +457,126 @@ class _FleetSession:
         return _Result(rows=self.fleets)
 
 
+def _scope_as_given(monkeypatch, readers=None):
+    """The visibility narrowing answers the scope it got; the keys name it."""
+
+    async def readable(_db, *, user_id, scope, reader=None):
+        if readers is not None:
+            readers.append((user_id, reader))
+        return scope
+
+    async def keys(_db, scope, **_kw):
+        return {"stale_keys": [f"stale:{scope}"], "oversize_keys": []}
+
+    monkeypatch.setattr(shared_state_service, "_readable_scope", readable)
+    monkeypatch.setattr(shared_state_service, "shared_state_hygiene_keys", keys)
+
+
+def _sql(clause) -> str:
+    from sqlalchemy.dialects import postgresql
+
+    return str(clause.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_counts_with_the_orchestrators_visibility_4562(monkeypatch):
+    """#4562: the fleet owner's visibility and the orchestrator's narrowing, as list_shared_state."""
+    fleet, owner, ws, orchestrator = (uuid.uuid4() for _ in range(4))
+    agent_owner = uuid.uuid4()
+    seeded, seeded_orchestrator = uuid.uuid4(), uuid.uuid4()
+    fleets = [
+        (fleet, "Custom", owner, ws, orchestrator, agent_owner, False),
+        (seeded, "Seeded", None, ws, seeded_orchestrator, None, True),
+    ]
+    monkeypatch.setattr("app.core.database.async_session", lambda: _FleetSession(fleets))
+
+    async def counts(_db, _scope, **_kw):
+        return {"oversize": 0, "stale": 1, "orphaned_leases": 0, "terminal_linked": 0}
+
+    monkeypatch.setattr(shared_state_service, "shared_state_hygiene_counts", counts)
+    monkeypatch.setattr("app.services.coordination_scope.fleet_shared_states_clause", lambda fid: fid)
+    readers = []
+    _scope_as_given(monkeypatch, readers)
+
+    async def fake_create(**kw):
+        return {"id": "x"}
+
+    monkeypatch.setattr("app.services.work_item.create_work_item", fake_create)
+    assert await shared_state_service.report_shared_state_hygiene() == 2
+    # The owned fleet is read as its owner, through its orchestrator; the
+    # ownerless seeded fleet keeps its whole population (no person to read as).
+    assert len(readers) == 1
+    user_id, reader = readers[0]
+    assert user_id == str(owner)
+    assert reader.agent_id == orchestrator and not reader.may_write
+
+
+@pytest.mark.asyncio
+async def test_an_entry_of_another_users_member_is_not_visible_to_the_orchestrator_4562(monkeypatch):
+    """#4562: the counted scope is list_shared_state's visibility: own, company-managed, readable workspaces."""
+    user_a, user_b, ws_a, ws_b = (uuid.uuid4() for _ in range(4))
+
+    async def tiers(_db, user_id):
+        assert user_id == str(user_a)
+        return [ws_a], []
+
+    monkeypatch.setattr(shared_state_service, "_workspace_tiers", tiers)
+    from app.services.company_managed_writes import agent_writer
+
+    reader = agent_writer(is_company_managed=False, agent_id=uuid.uuid4())
+    clause = await shared_state_service._readable_scope(
+        None, user_id=str(user_a), scope=shared_state_service.true(), reader=reader
+    )
+    sql = _sql(clause)
+    # User A's own entries and A's workspaces are readable; B's personal
+    # entries (unfiled, user B) and B's workspace never match.
+    assert str(user_a) in sql and str(ws_a) in sql
+    assert str(user_b) not in sql and str(ws_b) not in sql
+    assert "workspace_id IS NULL" in sql
+    # Same clause as the listing: list_shared_state reads _visible_clause too.
+    assert _sql(shared_state_service._visible_clause(user_a, [ws_a])) in sql
+
+
+@pytest.mark.asyncio
+async def test_the_hygiene_keys_are_bounded_and_read_in_the_counted_scope_4562(caps):
+    caps(soft=100)
+
+    class _KeysSession:
+        def __init__(self):
+            self.statements = []
+
+        async def execute(self, statement):
+            from tests.test_shared_state_hold_7519 import _Result
+
+            self.statements.append(statement)
+            return _Result(rows=[("dev:a",), ("dev:b",)])
+
+    session = _KeysSession()
+    scope = shared_state_service.SharedState.key == "scope-marker"
+    keys = await shared_state_service.shared_state_hygiene_keys(session, scope, limit=5)
+    assert keys == {"oversize_keys": ["dev:a", "dev:b"], "stale_keys": ["dev:a", "dev:b"]}
+    assert len(session.statements) == 2
+    for statement in session.statements:
+        sql = _sql(statement)
+        assert "scope-marker" in sql and "LIMIT 5" in sql
+
+
+def test_the_report_names_the_keys_4562(caps):
+    caps(soft=100)
+    text = shared_state_service.hygiene_report_description(
+        "Ops", {"oversize": 0, "stale": 2}, {"stale_keys": ["dev:a", "dev:b"], "oversize_keys": []}
+    )
+    assert "Stale keys (first 20): dev:a, dev:b" in text and "Oversize keys" not in text
+
+
 @pytest.mark.asyncio
 async def test_the_report_files_one_deduped_item_per_fleet_with_work_left(monkeypatch):
     dirty, clean, seeded = (uuid.uuid4() for _ in range(3))
     owner, orchestrator, ws = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     fleets = [
-        (dirty, "Custom", owner, ws, orchestrator),
-        (clean, "Clean", owner, ws, orchestrator),
-        (seeded, "Seeded", None, ws, orchestrator),
+        (dirty, "Custom", owner, ws, orchestrator, owner, False),
+        (clean, "Clean", owner, ws, orchestrator, owner, False),
+        (seeded, "Seeded", None, ws, orchestrator, None, True),
     ]
     monkeypatch.setattr("app.core.database.async_session", lambda: _FleetSession(fleets))
     by_fleet = {
@@ -478,6 +590,7 @@ async def test_the_report_files_one_deduped_item_per_fleet_with_work_left(monkey
 
     monkeypatch.setattr(shared_state_service, "shared_state_hygiene_counts", counts)
     monkeypatch.setattr("app.services.coordination_scope.fleet_shared_states_clause", lambda fid: fid)
+    _scope_as_given(monkeypatch)
     calls = []
 
     async def fake_create(**kw):
@@ -495,12 +608,17 @@ async def test_the_report_files_one_deduped_item_per_fleet_with_work_left(monkey
     assert first["user_id"] == str(owner) and not first["is_company_managed"]
     assert second["user_id"] is None and second["is_company_managed"]
     assert first["payload"]["shared_state_hygiene"]["stale"] == 2
+    assert first["payload"]["shared_state_hygiene"]["stale_keys"] == [f"stale:{dirty}"]
+    assert f"stale:{dirty}" in first["description"]
 
 
 @pytest.mark.asyncio
 async def test_one_fleets_refusal_never_stops_the_others(monkeypatch):
     a, b = uuid.uuid4(), uuid.uuid4()
-    fleets = [(a, "A", uuid.uuid4(), uuid.uuid4(), uuid.uuid4()), (b, "B", uuid.uuid4(), uuid.uuid4(), uuid.uuid4())]
+    fleets = [
+        (a, "A", uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), None, False),
+        (b, "B", uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), None, False),
+    ]
     monkeypatch.setattr("app.core.database.async_session", lambda: _FleetSession(fleets))
 
     async def counts(_db, _scope, **_kw):
@@ -508,6 +626,7 @@ async def test_one_fleets_refusal_never_stops_the_others(monkeypatch):
 
     monkeypatch.setattr(shared_state_service, "shared_state_hygiene_counts", counts)
     monkeypatch.setattr("app.services.coordination_scope.fleet_shared_states_clause", lambda fid: fid)
+    _scope_as_given(monkeypatch)
 
     async def fake_create(**kw):
         if kw["correlation_key"].endswith(str(a)):
