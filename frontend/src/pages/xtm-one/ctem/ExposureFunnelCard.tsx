@@ -192,7 +192,7 @@ export function ExposureFunnelCard() {
         ) : first === 0 && !counts.isLoading ? (
           <p className="content-compact text-default-secondary" data-testid="ctem-exposure-funnel-empty">
             {t_i18n("No signal yet: connect a signal source and the funnel fills as signals come in.")}{" "}
-            <Link to="/ctem/signals/sources" className={cn(LINK, "text-accent")}>
+            <Link to="/ctem/signals/configuration/sources" className={cn(LINK, "text-accent")}>
               {t_i18n("Signal sources")}
             </Link>
           </p>
