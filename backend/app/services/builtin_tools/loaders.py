@@ -131,6 +131,7 @@ def format_mcp_unavailable_prompt(
     *,
     all_failed: bool = False,
     server_durations: dict[str, int] | None = None,
+    disabled_servers: list[str] | None = None,
 ) -> str:
     """Build the Tool Availability Notice for unreachable MCP servers.
 
@@ -150,6 +151,10 @@ def format_mcp_unavailable_prompt(
     since first failure.  When a server has been unreachable for ≥ 24 hours
     the notice includes a human-readable duration (e.g. "unreachable for 3
     days") so the LLM can surface a more informative limitation message.
+
+    *disabled_servers*: those of *failed_servers* left out because the
+    deployment turns stdio MCP servers off (``MCPManager.disabled_servers``);
+    the notice says they are disabled, not unreachable.
     """
     if all_failed:
         # Context-neutral wording: this helper serves agent chat, the
@@ -172,18 +177,22 @@ def format_mcp_unavailable_prompt(
     # values, so quotes / newlines / control characters must not be able
     # to distort the notice or smuggle extra prompt lines.
     parts: list[str] = []
+    disabled = set(disabled_servers or ())
     for n in failed_servers:
         escaped = json.dumps(n)
         hours = (server_durations or {}).get(n)
-        if hours is not None and hours >= 24:
+        if n in disabled:
+            parts.append(f"{escaped} (disabled on this platform)")
+        elif hours is not None and hours >= 24:
             duration_str = format_failure_duration(hours)
             parts.append(f"{escaped} (unreachable for {duration_str})")
         else:
             parts.append(escaped)
     names = ", ".join(parts)
+    state = "unavailable" if disabled & set(failed_servers) else "unreachable"
     return (
         f"\n\n**Tool Availability Notice**: The following MCP "
-        f"server(s) are currently unreachable and their tools are "
+        f"server(s) are currently {state} and their tools are "
         f"unavailable for this run: {names}. If the task "
         f"requires those tools, acknowledge this limitation clearly "
         f"in your response."
@@ -237,7 +246,11 @@ async def load_mcp_tools(
         from app.api.v1.helpers import build_mcp_runtime
         from app.models.mcp_server import MCPServer
         from app.services.vault import SecretUnavailableError
-        from app.tools.mcp_client import MCPManager, get_mcp_failure_hours
+        from app.tools.mcp_client import (
+            MCPManager,
+            get_mcp_failure_hours,
+            stdio_mcp_servers_disabled,
+        )
 
         mcp_uuids: list[uuid.UUID] = []
         not_server_ids: list[str] = []
@@ -289,6 +302,12 @@ async def load_mcp_tools(
         for mcp_id in mcp_ids:
             srv = mcp_servers.get(str(mcp_id))
             if not srv:
+                continue
+            if srv.transport == "stdio" and stdio_mcp_servers_disabled():
+                # Left out before anything is offered: its saved tools would
+                # only fail when called. The notice names it as disabled.
+                logger.info("MCP server %s left out: stdio MCP servers are disabled", srv.id)
+                mcp_manager.record_failed_server(srv.name, disabled=True)
                 continue
             try:
                 runtime = await build_mcp_runtime(srv, own_credentials.get(srv.id))

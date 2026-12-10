@@ -30,7 +30,9 @@ import json
 import logging
 import pathlib
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import structlog
 from fastapi import APIRouter, HTTPException, Request
@@ -55,6 +57,11 @@ from app.services.branding import get_cached_branding
 from app.services.chat_turn_stream import slim_frame
 from app.services.content_safety import wrap_memory
 from app.services.prompt_guard import SAFETY_SYSTEM_PROMPT, scan_user_input
+
+if TYPE_CHECKING:
+    from app.models.mcp_server import MCPServer
+    from app.tools.base import CompositeToolExecutor
+    from app.tools.mcp_client import MCPManager
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -2018,6 +2025,46 @@ async def _compact_public_history(
     return history, recorder is not None and recorder.answered
 
 
+async def _add_widget_mcp_servers(
+    servers: Iterable[MCPServer],
+    *,
+    mcp_manager: MCPManager,
+    composite: CompositeToolExecutor,
+    allow_tools: bool,
+    allowed_tools: dict | None,
+) -> None:
+    """Connect each enabled server of *servers* and add its tools to *composite*.
+
+    A server that cannot be loaded (a vault secret it cannot read, an
+    unreachable endpoint, a stdio server the deployment turns off) is left
+    out; the others still load.
+    """
+    from app.api.v1.helpers import build_mcp_runtime
+    from app.services.builtin_tools.loaders import scoped_mcp_tools
+    from app.services.vault import SecretUnavailableError
+
+    for srv in servers:
+        if not srv.enabled:
+            continue
+        try:
+            runtime = await build_mcp_runtime(srv)
+        except SecretUnavailableError:
+            continue
+        if not allow_tools:
+            # A server allowed on the widget one by one is reached
+            # for a visitor with no account: public addresses only,
+            # judged on the address connected to; its failures are
+            # counted apart from the agent's other conversations.
+            runtime = dataclasses.replace(runtime, public_only=True, failure_scope="public-widget")
+        try:
+            tools = await mcp_manager.connect_server(runtime)
+        except ConnectionError as exc:
+            logger.info("MCP server %s left out of public chat: %s", srv.id, format_exception_message(exc))
+            continue
+        # The agent's own tool scope on this server holds here too.
+        composite.add_tools(scoped_mcp_tools(tools, allowed_tools, str(srv.id)), mcp_manager)
+
+
 async def _run_public_agent_turn(
     db: AsyncSession,
     agent: Agent,
@@ -2067,7 +2114,6 @@ async def _run_public_agent_turn(
         agent_id=str(agent.id),
     )
 
-    from app.api.v1.helpers import build_mcp_runtime
     from app.llm.agent_model import agent_model_selection
     from app.llm.base import (
         ChatMessage,
@@ -2078,8 +2124,6 @@ async def _run_public_agent_turn(
     from app.llm.router import get_llm_for_user
     from app.models.knowledge_base import KnowledgeBase
     from app.models.mcp_server import MCPServer
-    from app.services.builtin_tools.loaders import scoped_mcp_tools
-    from app.services.vault import SecretUnavailableError
     from app.services.widget_mcp_servers import widget_server_ids_to_load
     from app.tools.agent_loop import run_agent_loop
     from app.tools.base import (
@@ -2317,24 +2361,13 @@ async def _run_public_agent_turn(
             )
             mcp_uuids = [uuid.UUID(str(m)) for m in mcp_ids]
             r = await db.execute(select(MCPServer).where(MCPServer.id.in_(mcp_uuids)))
-            for srv in r.scalars():
-                if srv.enabled:
-                    try:
-                        runtime = await build_mcp_runtime(srv)
-                    except SecretUnavailableError:
-                        # A header or variable in a vault that cannot be read:
-                        # this server is left out, the others still load.
-                        continue
-                    if not allow_tools:
-                        # A server allowed on the widget one by one is reached
-                        # for a visitor with no account: public addresses only,
-                        # judged on the address connected to; its failures are
-                        # counted apart from the agent's other conversations.
-                        runtime = dataclasses.replace(runtime, public_only=True, failure_scope="public-widget")
-                    tools = await mcp_manager.connect_server(runtime)
-                    # The agent's own tool scope on this server holds here too.
-                    tools = scoped_mcp_tools(tools, agent.mcp_allowed_tools, str(srv.id))
-                    composite.add_tools(tools, mcp_manager)
+            await _add_widget_mcp_servers(
+                r.scalars(),
+                mcp_manager=mcp_manager,
+                composite=composite,
+                allow_tools=allow_tools,
+                allowed_tools=agent.mcp_allowed_tools,
+            )
             # Reads the resource links those tools return.
             composite.add_tools(mcp_manager.resource_tools(), mcp_manager)
         except Exception as e:

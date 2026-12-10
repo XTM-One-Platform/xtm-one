@@ -680,7 +680,9 @@ async def test_delete_variable_happy_path_commits(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_create_mcp_server_rejects_malformed_env_json():
+async def test_create_mcp_server_rejects_malformed_env_json(monkeypatch):
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(
         executor,
@@ -1142,9 +1144,11 @@ async def test_update_skill_url_with_whitespace_content_refetches(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_create_mcp_server_validates_transport_fields():
+async def test_create_mcp_server_validates_transport_fields(monkeypatch):
     """A transport/field mismatch must fail fast rather than persist a broken
     server the MCP runtime would later reject."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     stdio = await _call(executor, "create_mcp_server", name="srv", transport="stdio")
@@ -2174,11 +2178,13 @@ async def test_the_builder_saves_a_loopback_token_url_unless_strict(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_create_mcp_server_rejects_whitespace_only_required_field():
+async def test_create_mcp_server_rejects_whitespace_only_required_field(monkeypatch):
     """A whitespace-only command/url must be rejected up front (not persisted as
     a blank, unusable server) — the truthiness validation would otherwise let
     ``url=" "`` through. Mirrors the update_mcp_server whitespace hardening.
     """
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     stdio = await _call(
@@ -2201,6 +2207,8 @@ async def test_update_mcp_server_rejects_transport_switch_without_required_field
     must be rejected before commit, so a transport switch can't persist a
     server the MCP runtime would reject.
     """
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     # A stdio server (has a command, no url). Switching it to 'sse' without
     # also providing a url must be refused.
     srv = SimpleNamespace(
@@ -2619,6 +2627,8 @@ async def test_update_mcp_server_handles_null_transport_fields(monkeypatch):
 async def test_create_mcp_server_handles_null_command(monkeypatch):
     """``null`` command with the stdio transport must yield the friendly
     "requires a 'command'" validation message, not ``None.strip()`` crash."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
@@ -6318,3 +6328,47 @@ async def test_update_mcp_server_of_a_routed_server_judges_only_what_the_url_spe
 
     assert not result.is_error, result.content
     assert srv.url == "http://10.0.0.5:8080/sse"
+
+
+@pytest.mark.asyncio
+async def test_create_mcp_server_refuses_stdio_while_the_platform_disables_it(monkeypatch):
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", True)
+    created: list = []
+    monkeypatch.setattr(database, "async_session", _session_factory(created))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(executor, "create_mcp_server", name="srv", transport="stdio", command="node")
+
+    assert "stdio MCP servers are disabled on this platform" in result.content
+    assert created == [] or created[0].commits == 0
+
+
+@pytest.mark.asyncio
+async def test_create_mcp_server_defaults_to_streamable_http():
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(executor, "create_mcp_server", name="srv")
+
+    assert "the 'streamable_http' transport requires a 'url'" in result.content
+
+
+@pytest.mark.asyncio
+async def test_update_mcp_server_refuses_a_switch_to_stdio_while_the_platform_disables_it(monkeypatch):
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", True)
+    srv = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Remote MCP",
+        transport="streamable_http",
+        command=None,
+        url="https://mcp.example.com",
+    )
+    _stub_manageable_gate(monkeypatch, entity=srv)
+    created: list = []
+    monkeypatch.setattr(database, "async_session", _session_factory(created))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(executor, "update_mcp_server", server_id=str(srv.id), transport="stdio", command="node")
+
+    assert "stdio MCP servers are disabled on this platform" in result.content
+    assert srv.transport == "streamable_http"
+    assert created[0].commits == 0

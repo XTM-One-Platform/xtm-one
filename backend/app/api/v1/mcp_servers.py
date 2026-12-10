@@ -119,6 +119,7 @@ from app.services.vault import (
 )
 from app.services.vault.store import principal_from, vault_principal
 from app.services.widget_mcp_servers import widget_blocker
+from app.tools.mcp_client import stdio_server_refusal
 from app.tools.mcp_destinations import (
     REMOTE_TRANSPORTS,
     MCPServerURLRefusedError,
@@ -182,6 +183,12 @@ def _update_repoints_mcp_server(srv: MCPServer, body: MCPServerUpdate) -> bool:
         if value != getattr(srv, name, None):
             return True
     return False
+
+
+def _refuse_disabled_stdio(transport: object) -> None:
+    """A 422 when *transport* is stdio and the deployment turns stdio servers off."""
+    if refusal := stdio_server_refusal(transport):
+        raise HTTPException(status_code=422, detail=refusal)
 
 
 def _refuse_stdio_relay(transport: str | None, relay_group_id: object) -> None:
@@ -375,6 +382,7 @@ async def create_mcp_server(
     require_admin_for_company_managed(
         body, user, "Only admins can create company-managed MCP servers"
     )
+    _refuse_disabled_stdio(body.transport)
     _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     await require_allowed_token_url(body.token_url)
@@ -492,6 +500,9 @@ async def update_mcp_server(
         lock=True,
     )
     # Before anything is written, so a refusal leaves the server untouched.
+    if body.transport is not None and body.transport != srv.transport:
+        # A server switched to stdio; a saved stdio server can still be edited.
+        _refuse_disabled_stdio(body.transport)
     _refuse_invalid_headers(body.headers)
     await require_vault_writer(db, user, headers=body.headers, env=body.env, client_secret=body.client_secret)
     # The arguments and URLs are read masked (``_to_response``): a masked
@@ -974,7 +985,7 @@ async def test_mcp_server(
     )
 
     from app.services.mcp_user_credentials import credential_for_runtime
-    from app.tools.mcp_client import MCPManager
+    from app.tools.mcp_client import STDIO_DISABLED, MCPManager
 
     # On a per_user server the test acts as the caller, with their own account.
     runtime = await build_mcp_runtime(srv, await credential_for_runtime(db, srv, user.id))
@@ -1031,6 +1042,10 @@ async def test_mcp_server(
             f"{test_result['redirect_location']}, which the connection does not "
             "follow. If that is the intended server, save it with that URL."
         )
+    elif test_result.get("error_code") == STDIO_DISABLED:
+        # A deployment setting, not the server's configuration: the fixed
+        # sentence of _refuse_disabled_stdio says so.
+        safe_result["message"] = test_result["message"]
     elif status_value != "ok":
         safe_result["message"] = (
             "Connection test failed. Check the server configuration."
@@ -1052,7 +1067,7 @@ async def test_mcp_tool(
 
     from app.services.mcp_user_credentials import credential_for_runtime
     from app.tools.base import ToolCall
-    from app.tools.mcp_client import MCPArtifactScope, MCPManager
+    from app.tools.mcp_client import MCPArtifactScope, MCPManager, MCPStdioDisabledError
 
     runtime = await build_mcp_runtime(srv, await credential_for_runtime(db, srv, user.id))
     # A binary result is the tester's own file (listed in their Files), never
@@ -1075,6 +1090,10 @@ async def test_mcp_tool(
                 "duration_ms": duration_ms,
             }
         return {"status": "ok", "output": result.content, "duration_ms": duration_ms}
+    except MCPStdioDisabledError as exc:
+        # A deployment setting, already logged where the start was refused.
+        await manager.disconnect_all()
+        return {"status": "error", "message": str(exc)}
     except Exception as exc:
         await manager.disconnect_all()
         logger.error("MCP tool test failed: %s", format_exception_message(exc), exc_info=True)
@@ -1567,6 +1586,9 @@ async def import_mcp_config(
         if candidate.transport not in {"stdio", "sse", "streamable_http"}:
             failed.append({"name": name, "error": f"Unknown transport '{candidate.transport}'."})
             continue
+        if refusal := stdio_server_refusal(candidate.transport):
+            failed.append({"name": name, "error": refusal})
+            continue
         if candidate.transport == "stdio" and not (candidate.command or "").strip():
             failed.append({"name": name, "error": "A stdio server needs a command."})
             continue
@@ -1721,6 +1743,7 @@ async def import_mcp_server(
         raise HTTPException(
             status_code=422, detail="transport must be one of stdio, sse, streamable_http"
         )
+    _refuse_disabled_stdio(transport)
     if data.get("auth_mode") not in {None, "headers", "oauth"}:
         raise HTTPException(status_code=422, detail="auth_mode must be headers or oauth")
     url = data.get("url")
