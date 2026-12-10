@@ -66,58 +66,85 @@ class _Db:
 
 @pytest.fixture
 def guard(monkeypatch):
-    """The orphan drop and the visibility guard, recorded; the guard drops github."""
+    """The orphan drop, the owner's withholding and the per-user drop,
+    recorded; the withholding drops github (the owner withholds it)."""
     calls: dict[str, dict] = {}
 
     async def drop_orphaned(_db, _agent, bindings, origins, *, withheld=None):
         calls["orphans"] = {"bindings": dict(bindings)}
         return []
 
-    async def shadow(_db, bindings, origins, **kwargs):
-        calls["shadow"] = {"bindings": dict(bindings), **kwargs}
+    async def drop_withheld(_db, _agent, bindings, origins=None, *, acting_user_id, withheld=None, **_kw):
+        calls["withheld"] = {"bindings": dict(bindings), "acting_user_id": acting_user_id}
+        if acting_user_id == _OWNER:
+            # The owner's own run: nothing withheld (the real rule).
+            return []
         bindings.pop("github", None)
-        origins.pop("github", None)
-        kwargs["withheld"].append({"provider": "github", "reason": "invisible"})
+        if origins is not None:
+            origins.pop("github", None)
+        withheld.append({"provider": "github", "reason": "invisible"})
         return ["github"]
 
+    async def drop_per_user(_db, bindings, origins, *, acting_user_id, withheld=None):
+        calls["per_user"] = {"bindings": dict(bindings), "acting_user_id": acting_user_id}
+        return []
+
     monkeypatch.setattr(integration_credentials, "drop_orphaned_bindings", drop_orphaned)
-    monkeypatch.setattr(integration_tools, "shadow_invisible_bindings", shadow)
-    monkeypatch.setattr("app.api.v1.helpers.get_user_group_ids", AsyncMock(return_value=["g1"]))
+    monkeypatch.setattr(integration_credentials, "drop_withheld_bindings", drop_withheld)
+    monkeypatch.setattr(integration_tools, "drop_unconnected_per_user_bindings", drop_per_user)
     monkeypatch.setattr(integration_tools, "template_candidate_filter", AsyncMock(return_value=true()))
     return calls
 
 
-async def test_a_non_owner_gets_the_guard_with_what_the_agent_lends(guard):
+async def test_a_non_owner_uses_the_direct_bindings_as_bound_less_what_the_owner_withholds(guard):
     resolved = await integration_tools.resolve_agent_integration_bindings(_Db(), _agent(), str(_COLLEAGUE))
 
-    shadow = guard["shadow"]
-    assert shadow["acting_user_id"] == str(_COLLEAGUE)
-    assert shadow["user_group_ids"] == ["g1"]
-    assert shadow["lent_ids"] == {_LENT_ID}
-    assert shadow["lent_owner_id"] == _OWNER
+    assert guard["withheld"]["acting_user_id"] == _COLLEAGUE
+    assert guard["per_user"]["acting_user_id"] == _COLLEAGUE
     assert resolved.bindings == {"jira": _LENT_ID}
     # Nothing replaced github: the run says it was withheld.
     assert resolved.withheld == [{"provider": "github", "reason": "invisible"}]
 
 
-async def test_a_withheld_provider_falls_back_to_the_person_s_own_integration(guard, monkeypatch):
+async def test_a_dropped_direct_binding_is_never_replaced_by_the_person_s_own_integration(guard, monkeypatch):
     own = SimpleNamespace(id=uuid.uuid4(), provider="github")
-    monkeypatch.setattr(
-        integration_tools, "resolve_template_integration", AsyncMock(return_value=(own, "template_own"))
+    picker = AsyncMock(return_value=(own, "template_own"))
+    monkeypatch.setattr(integration_tools, "resolve_template_integration", picker)
+    db = _Db([own])
+
+    resolved = await integration_tools.resolve_agent_integration_bindings(db, _agent(), str(_COLLEAGUE))
+
+    # The agent declares no per-user binding: no candidate is even read.
+    assert db.statements == []
+    picker.assert_not_awaited()
+    assert resolved.bindings == {"jira": _LENT_ID}
+    assert "github" not in resolved.bindings
+
+
+async def test_a_direct_binding_the_person_cannot_see_is_kept_as_bound(guard, monkeypatch):
+    async def keep(_db, _agent, bindings, origins=None, *, acting_user_id, withheld=None, **_kw):
+        return []
+
+    monkeypatch.setattr(integration_credentials, "drop_withheld_bindings", keep)
+
+    resolved = await integration_tools.resolve_agent_integration_bindings(
+        _Db(), _agent(integration_withholding=None), str(_COLLEAGUE)
     )
 
-    resolved = await integration_tools.resolve_agent_integration_bindings(_Db([own]), _agent(), str(_COLLEAGUE))
-
-    assert resolved.bindings == {"jira": _LENT_ID, "github": str(own.id)}
-    assert resolved.origins["github"] == "template_own"
+    assert resolved.bindings == {"github": _OWN_ID, "jira": _LENT_ID}
+    assert resolved.origins == {
+        "github": integration_tools.DIRECT_BINDING_ORIGIN,
+        "jira": integration_tools.DIRECT_BINDING_ORIGIN,
+    }
     assert resolved.withheld == []
 
 
 @pytest.mark.parametrize("acting", [str(_OWNER), _OWNER.hex.upper()], ids=["canonical", "hex-upper"])
 async def test_the_owner_s_own_run_keeps_every_binding(guard, acting):
-    resolved = await integration_tools.resolve_agent_integration_bindings(_Db(), _agent(), acting)
+    resolved = await integration_tools.resolve_agent_integration_bindings(
+        _Db(), _agent(integration_withholding=None), acting
+    )
 
-    assert "shadow" not in guard
     assert resolved.bindings == {"github": _OWN_ID, "jira": _LENT_ID}
 
 
@@ -129,7 +156,8 @@ async def test_a_run_with_no_person_is_the_owner_s_and_resolves_no_template(guar
         db, _agent(integration_template_bindings=["slack"]), acting
     )
 
-    assert "shadow" not in guard
+    assert "withheld" not in guard
+    assert "per_user" not in guard
     assert "orphans" in guard
     assert db.statements == []
     assert resolved.bindings == {"github": _OWN_ID, "jira": _LENT_ID}

@@ -1197,7 +1197,7 @@ async def _execute_instruction_body(
     from app.llm.provider_access import acting_for
     from app.models.agent import Agent
     from app.services import assignment_run_resume
-    from app.services.agent_chat import QUOTA_STORE_OUTAGE_KEY, run_agent_chat
+    from app.services.agent_chat import run_agent_chat
     from app.services.builtin_tools import serialize_messages
     from app.services.failure_causes import FailureContext, classify_run_failure
     from app.services.langfuse_tracing import next_root_trace
@@ -1270,9 +1270,109 @@ async def _execute_instruction_body(
                 messages=serialize_messages(messages_out),
                 actions=_tool_calls_in(messages_out),
             )
-    if loop_outcome.get("stop_reason") == "cancelled" and worker_stopping():
+    return await _outcome_of_turn(
+        run_id,
+        text=text,
+        attempt=attempt,
+        place=place,
+        checkpoint=checkpoint,
+        cancel_event=cancel_event,
+        loop_outcome=loop_outcome,
+        error_out=error_out,
+        messages_out=messages_out,
+        stopping=worker_stopping(),
+    )
+
+
+#: Why an attempt's cancel event fired (:func:`cancel_origin_of`): a person or
+#: the platform stopped the run (an emergency stop, a cancel, a deletion)...
+STOPPED_FROM_OUTSIDE = "stopped"
+#: ...or the engine took the attempt away (its lease lost, a newer attempt
+#: fenced it, a sweep ended its execution): a restart, never a stop (#4688).
+TAKEN_AWAY = "taken_away"
+
+
+def cancel_origin_of(run_status: str | None, execution_state: str | None) -> str:
+    """Who cut a scheduled run's turn, from the rows a stop writes.
+
+    An emergency stop, a cancel by a person, a run deletion and an execution
+    cancel all write ``cancelled`` (or delete the run): those are stops. A
+    lost lease, a take-over by a newer attempt or a sweep that failed the run
+    write none of them: the attempt was taken away, which is a restart.
+    """
+    if run_status is None or run_status == "cancelled" or execution_state == "cancelled":
+        return STOPPED_FROM_OUTSIDE
+    return TAKEN_AWAY
+
+
+async def _cancel_origin(run_id: str) -> str:
+    """:func:`cancel_origin_of` read live for *run_id*; a stop when it cannot be read (the former reading)."""
+    from app.core.database import async_session
+    from app.services.orchestration_engine import get_execution_by_dedup_key
+
+    run_uuid = safe_uuid(run_id)
+    if run_uuid is None:
+        return STOPPED_FROM_OUTSIDE
+    try:
+        async with async_session() as db:
+            run_status = (
+                await db.execute(select(AssignmentRun.status).where(AssignmentRun.id == run_uuid))
+            ).scalar_one_or_none()
+            execution = await get_execution_by_dedup_key(db, f"assignment_run:{run_uuid}")
+            return cancel_origin_of(run_status, execution.state if execution is not None else None)
+    except Exception as exc:
+        logger.warning(
+            "Scheduled run %s: could not tell who cut its turn, read as a stop: %s",
+            run_id,
+            format_exception_message(exc),
+        )
+        return STOPPED_FROM_OUTSIDE
+
+
+async def _outcome_of_turn(
+    run_id: str,
+    *,
+    text: str | None,
+    attempt: int,
+    place: tuple[int, int] | None,
+    checkpoint: Any,
+    cancel_event: asyncio.Event | None,
+    loop_outcome: dict,
+    error_out: dict,
+    messages_out: list,
+    stopping: bool,
+) -> _Executed:
+    """What a finished instruction turn comes to.
+
+    A turn cut by its stopping worker, or cut because the engine took the
+    attempt away on a worker that is not stopping (a lost lease, a newer
+    attempt), is handed back and resumed from its checkpoint: a restart is
+    never settled as a stop and never blocks its item (#4688). A turn that
+    ran to its end while the attempt was taken away keeps its answer. Only a
+    real stop (an emergency stop, a cancel, a deletion) is ``interrupted``.
+    """
+    from app.services import assignment_run_resume
+    from app.services.agent_chat import QUOTA_STORE_OUTAGE_KEY
+    from app.services.builtin_tools import serialize_messages
+
+    cut = loop_outcome.get("stop_reason") == "cancelled"
+    if cut and stopping:
         # Cut mid call by its stopping worker (the engine took the execution
         # back from the draining worker): the same graceful stop, handed back.
+        await assignment_run_resume.hand_back(run_id, checkpoint=checkpoint, attempt=attempt, place=place)
+        return _Executed(HANDED_BACK, assignment_run_resume.HANDED_BACK_ERROR)
+    signalled = cancel_event is not None and cancel_event.is_set()
+    taken_away = (cut or signalled) and await _cancel_origin(run_id) == TAKEN_AWAY
+    if cut and taken_away:
+        # Cut because the engine took the attempt away on a worker that is not
+        # stopping: a restart, handed back; a newer attempt that owns the run
+        # keeps it (the hand-back writes nothing past the fence).
+        logger.warning(
+            "Scheduled run %s: its turn was cut because its attempt %s was taken away "
+            "(lease lost or taken over); handed back, not settled as a stop",
+            run_id,
+            attempt,
+        )
         await assignment_run_resume.hand_back(run_id, checkpoint=checkpoint, attempt=attempt, place=place)
         return _Executed(HANDED_BACK, assignment_run_resume.HANDED_BACK_ERROR)
     record = serialize_messages(messages_out)
@@ -1290,7 +1390,7 @@ async def _execute_instruction_body(
             messages=record,
             actions=actions,
         )
-    if cancel_event is not None and cancel_event.is_set():
+    if signalled and not taken_away:
         return _Executed(
             "blocked",
             "It was stopped while it ran (an emergency stop or a cancelled run).",

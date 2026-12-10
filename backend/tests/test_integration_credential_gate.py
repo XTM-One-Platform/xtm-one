@@ -71,8 +71,8 @@ GATED_READS: dict[str, str] = {
 
 #: Credentials an entity was bound to, used by its runs as bound. The write that
 #: binds one checks its writer (a 403 or a 422 on a token they may not use, or
-#: an integration they cannot see); a non-owner's chat turn still has its
-#: unshared OAuth bindings shadowed first (``shadow_invisible_bindings``).
+#: an integration they cannot see); a non-owner's run has only what the
+#: owner withholds dropped first (``drop_withheld_bindings``), nothing replaced.
 BOUND_READS: dict[str, str] = {
     # _get_token scopes the log fields of the resolution (#2197) and delegates the read here.
     "services/integration_tools.py:_resolve_token": (
