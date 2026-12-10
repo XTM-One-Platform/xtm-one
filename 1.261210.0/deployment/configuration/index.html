@@ -7283,6 +7283,12 @@ from redeeming a support code.</p>
 <td><code>https://hub.filigran.io</code></td>
 <td>The XTM Hub this platform registers with by default, like OpenCTI's <code>XTM__XTMHUB_URL</code> and OpenAEV's <code>OPENAEV_XTM_HUB_URL</code>. It is the XTM Hub URL proposed on the <a href="../../administration/settings/#xtm-hub-registration">XTM Hub registration card</a> (<code>Settings &gt; Parameters</code>, and <code>Administration &gt; Filigran Experience</code> when that page is on), the one automatic registration uses, the XTM Hub the product switcher and the home dashboard link to, and the address of an XTM Hub integration that names none. An absolute http(s) URL without credentials, query or fragment; anything else refuses to start. A registration token is only sent to it over <code>https</code>, or to an XTM Hub on this machine.</td>
 </tr>
+<tr>
+<td><code>XTM_HUB_API_URL</code></td>
+<td>No</td>
+<td>empty (the XTM Hub URL)</td>
+<td>The address XTM One's backend reaches the XTM Hub on, when it differs from the XTM Hub URL (an internal address), like <code>OPENCTI_API_URL</code> for OpenCTI. It replaces the XTM Hub URL for the calls XTM One makes itself: the reachability check (<code>HEAD /health</code>), the registration check and the verification of the platform token, including the automatic registration. The registration keeps the XTM Hub URL it was made with, which stays the address people and the product switcher use. It must be an absolute <code>https</code> URL, or an <code>http</code> one for an XTM Hub on this machine, without credentials, query or fragment, like a registration's XTM Hub URL: any other value is not called (the XTM Hub then reads as unreachable), does not fall back to the XTM Hub URL, and is logged as one fixed line, never its value. Never shown in the interface or returned by the API. The reachability check does not read the environment's proxy variables; the platform's outbound proxy rules apply to it as to the other outbound calls.</td>
+</tr>
 </tbody>
 </table>
 <p>An XTM One instance deployed in an XTM Platform trial is registered with the
@@ -7296,6 +7302,7 @@ answers <code>204</code> once the XTM Hub accepted the registration, <code>400</
 not an XTM Hub platform token, and <code>502</code> when the XTM Hub refused it or could not
 be reached; nothing is stored then. The registration is then checked every hour
 like one made from Settings.</p>
+<p>In XTM One mode, <code>GET /api/v1/xtm-hub/registration/status</code> also says whether the backend reaches the XTM Hub (<code>hub_reachable</code>: a <code>HEAD /health</code> with a 3 second timeout, answered <code>2xx</code>; the answer is reused for 30 seconds). It is <code>null</code> in Copilot mode, where XTM One sends nothing to check it, and <code>Check now</code> (<code>POST /api/v1/xtm-hub/registration/check</code>) does not ask the XTM Hub there either: it serves the stored registration as it is.</p>
 <h2 id="xtm-hub-sign-in-gate">XTM Hub sign-in gate</h2>
 <p>Restricts sign-in to people XTM Hub has entitled to <em>this</em> XTM One instance, and
 lets the Hub decide who is an administrator here. OIDC only — XTM Hub does not
@@ -8855,7 +8862,7 @@ call.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 09:06:07 UTC"><span class="timeago" datetime="2026-12-10T09:06:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 09:06:07 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 10:49:33 UTC"><span class="timeago" datetime="2026-12-10T10:49:33+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 10:49:33 UTC">2026-12-10</span>
   </span>
 
     
