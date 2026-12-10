@@ -150,6 +150,7 @@ from app.tools.base import (
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
+    from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext
@@ -2052,7 +2053,7 @@ async def run_agent_chat(
     # Presentation Studio: the deck this conversation is bound to, as
     # the calling user sees it. Guarantees the deck tools for the turn and
     # puts the deck's identity, outline and the slide in view in the prompt.
-    presentation_studio: "StudioContext | VideoStudioContext | DashboardStudioContext | FleetStudioContext | None" = None,
+    presentation_studio: "StudioContext | VideoStudioContext | DashboardStudioContext | FleetStudioContext | CaseChatContext | None" = None,
     # XTM One Desktop: the enrolled machine this turn was sent from,
     # as the calling user may target it. Guarantees the computer_use suite for
     # the turn, pins that machine as its default target and lets a held shell
@@ -5439,6 +5440,26 @@ async def run_agent_chat(
 
             if await holds_delegation(db, agent.id):
                 composite.add_tools(*build_decision_delegate_tools(str(agent.id)))
+            # The person a decision of this agent waits for may answer it here (#4519): only in their
+            # own conversation with the agent, never in a consult, an evaluation or an account's turn.
+            if (
+                conversation_id
+                and delegation_depth == 0
+                and not _evaluation_chain
+                and not identity_from_platform
+                and is_valid_uuid(user_id)
+            ):
+                from app.services.builtin_tools.decision_chat_answer import (
+                    build_decision_chat_answer_tools,
+                    offers_chat_answer,
+                )
+
+                if await offers_chat_answer(agent.id, user_id):
+                    composite.add_tools(
+                        *build_decision_chat_answer_tools(
+                            agent_id=str(agent.id), user_id=user_id, conversation_id=str(conversation_id)
+                        )
+                    )
 
         # --- Cross-run shared-state tools (built-in, opt-in) ---
         if "shared_state" in agent_builtin_tool_ids:

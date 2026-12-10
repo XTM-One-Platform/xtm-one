@@ -44,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 #: Seconds between two cycles of the CTEM passes on one process.
 LOOP_SECONDS = 60.0
+#: #4524 slice 3: on a new-signal backlog the loop sleeps what is left of :data:`LOOP_SECONDS` after a cycle,
+#: never less than this: a 60 s drain made the cycle ~90 s, and a whole :data:`LOOP_SECONDS` of sleep after it
+#: put the passes ~150 s apart (~2,400 decided an hour against a 4,500 target).
+BACKLOG_LOOP_MIN_SECONDS = 5.0
 #: Seconds one pass may work before it stops at its next row and commits.
 PASS_BUDGET_SECONDS = 20.0
 #: Past its budget, how long a pass is given to commit before it is cancelled.
@@ -53,8 +57,13 @@ PASS_GRACE_SECONDS = 10.0
 LOOKUP_RETRY_STOP_SECONDS = PASS_GRACE_SECONDS / 2
 #: The Redis lock that keeps the passes to one replica at a time.
 LOCK_KEY = "ctem:background-passes:lock"
-#: The lock's lifetime: longer than a whole cycle of cancelled passes, so it never expires under a live holder.
-LOCK_SECONDS = 900
+#: #4524 slice 6: the lock's lifetime without a refresh. A replica stopped mid-cycle (a rollout) never runs its
+#: release, so the next replica waits this long before its first cycle: 900 s held the passes for 15 minutes at
+#: every deploy while the signal inbox grew. A live holder keeps it with :func:`_keep_lock` (every
+#: :data:`LOCK_REFRESH_SECONDS`), so a cycle of any length never loses it.
+LOCK_SECONDS = 120
+#: How often the cycle holding the lock extends it to :data:`LOCK_SECONDS`, well inside it.
+LOCK_REFRESH_SECONDS = 30.0
 #: A cycle longer than this is logged once, naming its slowest pass.
 CYCLE_WARNING_SECONDS = 120.0
 #: #4049: the passes that give their cadence slot back when they do not complete (the next cycle runs them again).
@@ -73,6 +82,10 @@ def _now() -> float:
 
 
 _UNLOCK_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+#: Extends the lock only while this cycle's token still holds it, never a lock another replica took.
+_EXTEND_SCRIPT = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+)
 
 Pass = Callable[[float], Awaitable[Any]]
 
@@ -168,6 +181,9 @@ async def _lookup_retry(deadline: float) -> None:
     from app.services import ctem_scope_gate_store
 
     if await _paused():
+        return
+    # #4524 slice 5: on a ``new`` backlog, once per slot: its cycle time goes to the drain.
+    if not await ctem_scope_gate_store.lookup_retry_due():
         return
 
     async def _work() -> dict[str, Any]:
@@ -609,17 +625,29 @@ async def cancelled_passes(names: tuple[str, ...] | None = None) -> dict[str, di
     return out
 
 
+def pass_budget(name: str) -> float:
+    """#4524: the seconds pass *name* may work: :data:`PASS_BUDGET_SECONDS`, longer for the new-signal recheck
+    while its backlog is high (``ctem_scope_gate_store.new_recheck_budget``); every other pass keeps its own."""
+    if name != "new-signal recheck":
+        return PASS_BUDGET_SECONDS
+    from app.services import ctem_scope_gate_store
+
+    return ctem_scope_gate_store.new_recheck_budget(PASS_BUDGET_SECONDS)
+
+
 async def run_pass(name: str, call: Pass) -> float:
     """One pass within its deadline; its duration. A pass past the deadline and the grace is cancelled."""
     started = time.monotonic()
-    deadline = started + PASS_BUDGET_SECONDS
+    budget = pass_budget(name)
+    deadline = started + budget
     try:
-        await asyncio.wait_for(call(deadline), timeout=PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS)
+        with ctem_pass_runs.hard_limit(deadline + PASS_GRACE_SECONDS):
+            await asyncio.wait_for(call(deadline), timeout=budget + PASS_GRACE_SECONDS)
     except TimeoutError:
         logger.warning(
             "CTEM pass '%s' cancelled past its %ds budget: %s",
             name,
-            int(PASS_BUDGET_SECONDS + PASS_GRACE_SECONDS),
+            int(budget + PASS_GRACE_SECONDS),
             cancel_note(name),
         )
         await _record_cancel(name)
@@ -650,15 +678,33 @@ async def run_cycle() -> bool:
             return False
     except Exception:
         redis = None
+    keeper = asyncio.create_task(_keep_lock(redis, token)) if redis is not None else None
     try:
         await run_passes()
     finally:
+        if keeper is not None:
+            keeper.cancel()
+            await asyncio.wait([keeper])
         if redis is not None:
             try:
                 await redis.eval(_UNLOCK_SCRIPT, 1, LOCK_KEY, token)
             except Exception:
                 logger.debug("CTEM background passes: lock release failed; it expires by itself", exc_info=True)
     return True
+
+
+async def _keep_lock(redis: Any, token: str) -> None:
+    """#4524 slice 6: extend the cycle lock every :data:`LOCK_REFRESH_SECONDS` while the cycle runs.
+
+    Cancelled when the cycle ends. A failed refresh is logged and tried again at the next beat; a lock
+    no longer held by *token* is left alone.
+    """
+    while True:
+        await asyncio.sleep(LOCK_REFRESH_SECONDS)
+        try:
+            await redis.eval(_EXTEND_SCRIPT, 1, LOCK_KEY, token, LOCK_SECONDS)
+        except Exception as e:
+            logger.warning("CTEM background passes: lock refresh failed: %s", format_exception_message(e))
 
 
 async def run_loop(role: str = "web") -> None:
@@ -672,9 +718,27 @@ async def run_loop(role: str = "web") -> None:
     from app.services.background_role import web_runs_background_work
 
     while True:
+        started = time.monotonic()
+        ran = False
         try:
             if role == "worker" or await web_runs_background_work():
-                await run_cycle()
+                ran = await run_cycle()
         except Exception as e:
             logger.error("CTEM background passes error: %s", format_exception_message(e), exc_info=True)
-        await asyncio.sleep(LOOP_SECONDS)
+        await asyncio.sleep(loop_sleep(time.monotonic() - started, ran=ran))
+
+
+def loop_sleep(elapsed: float, *, ran: bool) -> float:
+    """#4524 slice 3: the seconds the loop sleeps after a cycle that took *elapsed* seconds.
+
+    :data:`LOOP_SECONDS`, except after a cycle this process ran while the new-signal backlog is high
+    (``ctem_scope_gate_store.new_backlog_high``): then what is left of :data:`LOOP_SECONDS`, never less than
+    :data:`BACKLOG_LOOP_MIN_SECONDS`, so a long drain cycle is not followed by a whole cadence of sleep.
+    """
+    if not ran:
+        return LOOP_SECONDS
+    from app.services import ctem_scope_gate_store
+
+    if not ctem_scope_gate_store.new_backlog_high():
+        return LOOP_SECONDS
+    return max(BACKLOG_LOOP_MIN_SECONDS, LOOP_SECONDS - max(0.0, elapsed))

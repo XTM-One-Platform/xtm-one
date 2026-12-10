@@ -88,6 +88,21 @@ describe("CasesCountsCard", () => {
     expect(screen.getAllByTestId(/^ctem-cases-count-/)).toHaveLength(8);
   });
 
+  it("lists the open states, then the closed ones, one row each with its share (vertical layout)", async () => {
+    get.mockResolvedValue({ vertical: "cyber", counts: { new: 3, waiting_decision: 1, resolved: 4 }, cases: [], details_unavailable: [] });
+    draw();
+    await screen.findByRole("link", { name: "New: 3 cases" });
+    const open = screen.getByTestId("ctem-cases-group-open");
+    const closed = screen.getByTestId("ctem-cases-group-closed");
+    expect(open.textContent).toContain("Open cases");
+    expect(open.querySelector('[data-testid="ctem-cases-count-waiting_decision"]')).not.toBeNull();
+    expect(closed.querySelector('[data-testid="ctem-cases-count-resolved"]')).not.toBeNull();
+    expect(closed.querySelector('[data-testid="ctem-cases-count-new"]')).toBeNull();
+    // A share bar only for a state holding cases.
+    expect(screen.getByTestId("ctem-cases-segment-resolved")).toBeTruthy();
+    expect(screen.queryByTestId("ctem-cases-segment-analyzing")).toBeNull();
+  });
+
   it("a state the API leaves out counts zero, never a dash", async () => {
     get.mockResolvedValue({ vertical: "cyber", counts: { new: 1 }, cases: [], details_unavailable: [] });
     draw();

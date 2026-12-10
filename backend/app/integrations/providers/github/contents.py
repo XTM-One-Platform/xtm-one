@@ -1776,8 +1776,39 @@ def register(
         )
         return narrowed.data, narrowed.left_out, narrowed.left_out_bytes
 
+    async def _history_file(repo: str, owner: str, name: str, ref: str) -> tuple[Any, str]:
+        """The git history of *repo* as one bundle file pinned at *ref* (``history.make_bundle``), with a line for
+        the answer; ``(None, why)`` when it could not be made. The token reaches git in its environment only; a
+        run routed through a relay group gets no history (git would leave from the platform, not the relay)."""
+        from app.core.egress import current_route
+        from app.llm.base import FileRef
+        from app.services.sandbox_workspace.history import BUNDLE_NAME, HistoryError, make_bundle
+
+        if current_route() is not None:
+            return None, " No history: this integration is routed through a relay group, which git cannot use."
+        async with egress_client(timeout=30) as client:
+            default_branch, _err = await _resolve_branch(client, headers, repo, owner, name, "")
+        try:
+            bundle = await make_bundle(
+                f"https://github.com/{owner}/{name}.git",
+                ref=ref,
+                default_branch=default_branch or "",
+                auth_header="Authorization: Basic "
+                + base64.b64encode(
+                    f"x-access-token:{headers.get('Authorization', '').removeprefix('Bearer ')}".encode()
+                ).decode("ascii"),
+            )
+        except HistoryError as exc:
+            return None, f" No history: {exc}."
+        ref_file = FileRef.from_bytes(data=bundle.data, filename=BUNDLE_NAME, content_type="application/octet-stream")
+        register_fetched_file(None, ref_file)
+        return ref_file, (
+            f" History: {bundle.branches} branch(es) and {bundle.tags} tag(s), {round(len(bundle.data) / 1024 / 1024, 1)} MB"
+            f" bundle, at {bundle.commit[:12]}" + (f" on {bundle.branch}" if bundle.branch else "") + "."
+        )
+
     async def download_github_repository_archive(
-        repo: str, ref: str = "", paths: list[str] | None = None
+        repo: str, ref: str = "", paths: list[str] | None = None, history: bool = False
     ) -> str | ToolResult:
         """A repository's tree at *ref* as one tar.gz archive (what ``materialize_repository`` reads).
 
@@ -1805,6 +1836,9 @@ def register(
             if isinstance(narrowed, str):
                 return narrowed
             data, left_out, left_out_bytes = narrowed
+            history_file, history_note = (
+                await _history_file(repo, owner, name, ref) if history and workspace_ingest_requested() else (None, "")
+            )
             note = (
                 f" The whole archive is over {_MAX_ARCHIVE_BYTES // 1024 // 1024} MB: narrowed to {', '.join(wanted)}; "
                 f"{len(left_out)} media, large or over-budget file(s) outside them left out "
@@ -1814,7 +1848,17 @@ def register(
                 if left_out
                 else ""
             )
-            return await _archive_result(data, repo, name, ref, FileRef, note=note, left_out=left_out)
+            return await _archive_result(
+                data,
+                repo,
+                name,
+                ref,
+                FileRef,
+                note=note + history_note,
+                left_out=left_out,
+                history_file=history_file,
+                history_note=history_note,
+            )
         async with egress_client(timeout=300) as client:
             ref, ref_err = await _resolve_branch(client, headers, repo, owner, name, ref)
             if ref_err:
@@ -1837,7 +1881,12 @@ def register(
                 f"{_MAX_ARCHIVE_BYTES // 1024 // 1024} MB limit: pass paths (materialize_repository: sub_paths) "
                 "to keep only the directories and files you need."
             )
-        return await _archive_result(data, repo, name, ref, FileRef)
+        history_file, history_note = (
+            await _history_file(repo, owner, name, ref) if history and workspace_ingest_requested() else (None, "")
+        )
+        return await _archive_result(
+            data, repo, name, ref, FileRef, note=history_note, history_file=history_file, history_note=history_note
+        )
 
     async def _archive_result(
         data: bytes,
@@ -1848,20 +1897,27 @@ def register(
         *,
         note: str = "",
         left_out: list[str] | None = None,
+        history_file: Any = None,
+        history_note: str = "",
     ) -> str | ToolResult:
         filename = f"{name}-{ref.replace('/', '-')}.tar.gz"
         if workspace_ingest_requested():
             # Read by ``materialize_repository`` (or written by
             # ``to_workspace_path``): kept in memory, never a conversation file.
             # ``structured.left_out`` names the files a narrowed archive dropped,
-            # so the checkout's answer lists them too.
+            # so the checkout's answer lists them too; ``structured.history`` says
+            # whether the git history bundle follows the archive in ``files``.
             ref_file = FileRef.from_bytes(data=data, filename=filename, content_type="application/gzip")
             register_fetched_file(None, ref_file)
             return ToolResult(
                 tool_call_id="",
                 content=f"Archive of {repo} at {ref}: {round(len(data) / 1024, 1)} KB.{note}",
-                files=[ref_file],
-                structured={"left_out": list(left_out or [])},
+                files=[ref_file, *([history_file] if history_file is not None else [])],
+                structured={
+                    "left_out": list(left_out or []),
+                    "history": history_file is not None,
+                    "history_note": history_note.strip(),
+                },
             )
         return await deliver_file(
             data=data,
@@ -3082,6 +3138,7 @@ def register(
                         "items": {"type": "string"},
                         "description": "Over 256 MB: keep only these paths (media outside them left out, named)",
                     },
+                    "history": {"type": "boolean", "description": "materialize_repository only: add the git history"},
                 },
                 "required": ["repo"],
             },

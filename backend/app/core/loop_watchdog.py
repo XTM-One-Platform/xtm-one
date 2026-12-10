@@ -25,6 +25,12 @@ This watchdog produces evidence from inside the hang:
 3. On POSIX, ``faulthandler.register(SIGUSR1)`` is installed once so an
    operator can ``kill -USR1 <pid>`` a wedged process and get all thread
    stacks on stderr even if logging itself is stuck.
+4. A **garbage collection timer** (``gc.callbacks``, installed once) says in
+   each stack dump whether a collection is running and since when, and logs
+   every collection of at least :data:`SLOW_COLLECTION_SECONDS` with its
+   generation (#4152): on ctem.one the 2.5 to 3.2 s web stalls were dumped
+   inside collection callbacks (weakref removals, ``_collection_gced``) on
+   top of whatever frame allocated last, which named the wrong culprit.
 
 The watchdog is intentionally cheap: one timestamp write per interval on
 the loop, and one comparison per interval on the sampler thread.
@@ -36,14 +42,31 @@ import asyncio
 import contextlib
 import faulthandler
 import functools
+import gc
 import logging
 import signal
 import sys
 import threading
 import time
 import traceback
+from typing import Any
 
 logger = logging.getLogger("app.loop_watchdog")
+
+#: A garbage collection at least this long is logged with its generation (#4152).
+SLOW_COLLECTION_SECONDS = 0.5
+#: The collection in progress, if any: its start (monotonic) and generation.
+#: One collection runs at a time per interpreter, under the GIL.
+_collection: dict[str, Any] = {"started": None, "generation": None}
+#: The last collection that ended: when (monotonic), how long, its generation and thread.
+#: The sampler thread cannot run while a collection holds the GIL, so the stall dump of
+#: a loop a collection blocked is written just after it ended.
+_last_collection: dict[str, Any] = {"ended": None, "seconds": 0.0, "generation": None, "thread": None}
+#: A collection that ended this recently, and took this long, is named in a stall dump.
+_RECENT_COLLECTION_SECONDS = 2.0
+_NOTABLE_COLLECTION_SECONDS = 0.2
+#: The clock of the collection timer (a test sets its own).
+_clock = time.monotonic
 
 # Bound the post-stall asyncio task report so a pathological task count can
 # never turn the diagnostic itself into a log bomb.
@@ -70,6 +93,62 @@ def _register_sigusr1_dump() -> bool:
     except (ValueError, RuntimeError, OSError):
         logger.debug("Could not register SIGUSR1 stack dump", exc_info=True)
         return False
+
+
+def _time_collection(phase: str, info: dict[str, Any]) -> None:
+    """``gc.callbacks`` hook: keep the running collection, log a slow one (#4152)."""
+    if phase == "start":
+        _collection["started"] = _clock()
+        _collection["generation"] = info.get("generation")
+        return
+    started = _collection["started"]
+    _collection["started"] = None
+    if started is None:
+        return
+    ended = _clock()
+    seconds = ended - started
+    if seconds >= _NOTABLE_COLLECTION_SECONDS:
+        _last_collection.update(
+            ended=ended,
+            seconds=seconds,
+            generation=info.get("generation"),
+            thread=threading.current_thread().name,
+        )
+    if seconds >= SLOW_COLLECTION_SECONDS:
+        logger.warning(
+            "Garbage collection of generation %s took %.1fs on thread '%s' (%s collected, %s uncollectable)",
+            info.get("generation"),
+            seconds,
+            threading.current_thread().name,
+            info.get("collected"),
+            info.get("uncollectable"),
+        )
+
+
+@functools.cache
+def _register_collection_timer() -> bool:
+    """Install :func:`_time_collection` once per process (same latch as the SIGUSR1 dump)."""
+    if _time_collection not in gc.callbacks:
+        gc.callbacks.append(_time_collection)
+    return True
+
+
+def _collection_note() -> str:
+    """Whether a garbage collection is running now or just ended, for a stack dump (#4152)."""
+    started = _collection["started"]
+    if started is None:
+        ended = _last_collection["ended"]
+        if ended is not None and _clock() - ended <= _RECENT_COLLECTION_SECONDS:
+            return (
+                f"A garbage collection of generation {_last_collection['generation']} ended "
+                f"{_clock() - ended:.1f}s ago after {_last_collection['seconds']:.1f}s "
+                f"on thread '{_last_collection['thread']}'."
+            )
+        return "No garbage collection running."
+    return (
+        f"A garbage collection of generation {_collection['generation']} "
+        f"has been running for {_clock() - started:.1f}s."
+    )
 
 
 def _format_loop_thread_stack(thread_id: int) -> str:
@@ -145,6 +224,7 @@ class EventLoopWatchdog:
         )
         self._sampler_thread.start()
         _register_sigusr1_dump()
+        _register_collection_timer()
         logger.info(
             "Event-loop watchdog started (name=%s, threshold=%.1fs, interval=%.2fs)",
             self.name,
@@ -232,10 +312,11 @@ class EventLoopWatchdog:
                 else "<loop thread unknown>"
             )
             logger.warning(
-                "Event loop '%s' has been BLOCKED for %.1fs (no heartbeat). "
+                "Event loop '%s' has been BLOCKED for %.1fs (no heartbeat). %s "
                 "Current stack of the event-loop thread:\n%s",
                 self.name,
                 staleness,
+                _collection_note(),
                 stack,
             )
 

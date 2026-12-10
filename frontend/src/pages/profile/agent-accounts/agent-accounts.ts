@@ -27,6 +27,7 @@ import type {
   AgentAccountConversationType,
   AgentAccountDecision,
   AgentAccountMode,
+  AgentAccountOwnerInstructionDestination,
   AgentAccountProviderInfo,
   AgentAccountProviderKind,
   AgentAccountReply,
@@ -34,6 +35,7 @@ import type {
   AgentAccountResponseMode,
   AgentAccountRule,
   AgentAccountRuleAccess,
+  AgentAccountRuleTrigger,
   AgentAccountSendOrigin,
   AgentAccountSenderMatch,
   AgentAccountSentKind,
@@ -60,6 +62,8 @@ export const DECISION_REASON_LABELS = {
   owner_takeover: "The account owner took over",
   rate_limited: "Hourly reply limit reached",
   account_rate_limited: "Hourly limit of the account reached",
+  // An owner_instruction rule heard someone else's message for the context only.
+  awaiting_owner_instruction: "Heard only: the rule waits for your @me instruction",
 } as const;
 
 /** Who the sender was found to be, read by `t_i18n(SENDER_MATCH_LABELS[key], values)`. @i18n-keys */
@@ -125,6 +129,8 @@ export const OUTCOME_LABELS = {
   // and one answered together with a later message of the same conversation.
   queued: "Queued",
   coalesced: "Answered together",
+  // The result of an owner's @me instruction, delivered to the owner alone.
+  to_owner: "Sent to you only",
 } as const;
 
 /** @i18n-keys */
@@ -193,6 +199,10 @@ export const ADDRESSING_LABELS = {
   short_any: "every message",
   short_mention_mailbox: "when in To",
   short_any_mailbox: "every email",
+  // Chat providers with the owner_instructions capability only: no mailbox wording.
+  trigger_owner_instruction: "Only when I instruct it with @me",
+  short_owner_instruction: "on my @me instruction",
+  hint_owner_instruction: "The agent reads these conversations without ever answering anyone. It acts only when you, from your own account, write the marker (@me by default) in a message with an instruction.",
   hint: "A direct message always counts as addressed to the account.",
   hint_mailbox: "An email to the account alone always counts as addressed to it; Cc alone does not.",
   test_mention: "The account is mentioned",
@@ -214,13 +224,62 @@ export function wording(kind: AgentAccountProviderKind | undefined) {
   return {
     types: mailbox ? MAILBOX_CONVERSATION_TYPE_LABELS : CONVERSATION_TYPE_LABELS,
     kinds: mailbox ? MAILBOX_CONVERSATION_KIND_LABELS : CONVERSATION_KIND_LABELS,
-    trigger: { mention: pick("trigger_mention"), any: pick("trigger_any") },
-    short: { mention: pick("short_mention"), any: pick("short_any") },
+    trigger: {
+      mention: pick("trigger_mention"),
+      any: pick("trigger_any"),
+      owner_instruction: ADDRESSING_LABELS.trigger_owner_instruction,
+    } satisfies Record<AgentAccountRuleTrigger, string>,
+    short: {
+      mention: pick("short_mention"),
+      any: pick("short_any"),
+      owner_instruction: ADDRESSING_LABELS.short_owner_instruction,
+    } satisfies Record<AgentAccountRuleTrigger, string>,
     hint: pick("hint"),
+    ownerInstructionHint: ADDRESSING_LABELS.hint_owner_instruction,
     testMention: pick("test_mention"),
     how: { direct: pick("how_direct"), mention: pick("how_mention"), none: pick("how_none") },
   };
 }
+
+/** Whether the provider hears its owner's @me instructions (the `owner_instruction` trigger). */
+export function hearsOwnerInstructions(provider: Pick<AgentAccountProviderInfo, "capabilities"> | undefined): boolean {
+  return provider?.capabilities.owner_instructions === true;
+}
+
+/**
+ * The triggers the editor offers a rule: `owner_instruction` where the provider
+ * hears its owner's instructions, and on a rule already stored with it, so it
+ * still reads as itself.
+ */
+export function ruleTriggers(
+  rule: Pick<AgentAccountRule, "trigger">,
+  provider: Pick<AgentAccountProviderInfo, "capabilities"> | undefined,
+): AgentAccountRuleTrigger[] {
+  return hearsOwnerInstructions(provider) || rule.trigger === "owner_instruction"
+    ? ["mention", "any", "owner_instruction"]
+    : ["mention", "any"];
+}
+
+/** Where the result of an owner's @me instruction goes, in the order the editor offers them. @i18n-keys */
+export const OWNER_INSTRUCTION_DESTINATION_LABELS = {
+  agent: "Where my instruction asks (the agent judges)",
+  owner: "To me only, never posted",
+  conversation: "Always in the conversation",
+} as const satisfies Record<AgentAccountOwnerInstructionDestination, string>;
+
+/** The same, short, for a rule's collapsed header. @i18n-keys */
+export const OWNER_INSTRUCTION_DESTINATION_SHORT = {
+  agent: "Where I ask",
+  owner: "To me only",
+  conversation: "In the conversation",
+} as const satisfies Record<AgentAccountOwnerInstructionDestination, string>;
+
+/** @i18n-keys */
+export const OWNER_INSTRUCTION_DESTINATION_HINTS = {
+  agent: "The result goes to you alone - a notification and the Messages sent tab - unless your instruction asks for it in the conversation, \"reply here\" for instance.",
+  owner: "The result always goes to you alone - a notification and the Messages sent tab - and is never posted. You can still post it from there.",
+  conversation: "The result is always posted in the conversation - in a channel, in the thread of your instruction - with the response mode and the AI label below.",
+} as const satisfies Record<AgentAccountOwnerInstructionDestination, string>;
 
 /** The kinds of conversation a provider has, in the engine's order. */
 export function providerConversationTypes(
@@ -447,6 +506,7 @@ export const SENT_STATUS_LABELS = {
   failed: "Failed",
   rejected: "Rejected",
   expired: "Expired",
+  to_owner: "Sent to you only",
 } as const satisfies Record<AgentAccountReply["status"], string>;
 
 /**
@@ -587,6 +647,8 @@ export function newRule(overrides: Partial<AgentAccountRule> = {}): AgentAccount
     groups: [],
     exclude_senders: [],
     trigger: "mention",
+    owner_instruction_destination: "agent",
+    owner_instruction_marker: "@me",
     reply: "always",
     continue_threads: true,
     response_mode: null,
@@ -604,7 +666,7 @@ const PUBLIC_CHANNEL_GUARDRAIL =
 
 /** Ready-made rules the editor offers, the engine's own defaults otherwise. */
 export function ruleTemplate(
-  kind: "monitor_channel" | "vip" | "mute" | "leadership" | "public_channel",
+  kind: "monitor_channel" | "vip" | "mute" | "leadership" | "public_channel" | "owner_instruction",
 ): AgentAccountRule {
   switch (kind) {
     case "monitor_channel":
@@ -624,6 +686,9 @@ export function ruleTemplate(
         instructions: PUBLIC_CHANNEL_GUARDRAIL,
         access: emptyAccess({ knowledge_base_ids: [], mcp_server_ids: [], integrations: [], memory: "off" }),
       });
+    case "owner_instruction":
+      // Listens everywhere, acts only on the owner's @me; the result goes where the instruction asks.
+      return newRule({ trigger: "owner_instruction", owner_instruction_destination: "agent" });
   }
 }
 
@@ -760,7 +825,7 @@ export type Tone = "success" | "warning" | "destructive" | "secondary" | "cyan" 
 
 /** The badge tone of a decision's outcome. */
 export function outcomeTone(outcome: string): Tone {
-  if (outcome === "sent") return "success";
+  if (outcome === "sent" || outcome === "to_owner") return "success";
   if (outcome === "pending" || outcome === "waiting" || outcome === "flagged" || outcome === "queued") return "warning";
   if (outcome === "failed") return "destructive";
   if (outcome === "shadow") return "cyan";

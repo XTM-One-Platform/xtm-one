@@ -237,6 +237,102 @@ async def test_default_mode_with_input_keeps_every_dangling_ref_a_warning():
     assert not any("already dangling" in warning for warning in ref_warnings)
 
 
+_STATEMENT = "marking-definition--2b5f3c1e-0000-4000-8000-000000000002"
+
+
+def _marked_report_bundle() -> dict:
+    """A report marked TLP:GREEN plus a statement marking whose definition is absent (#4546)."""
+    campaign_id = f"campaign--{uuid.uuid4()}"
+    bundle = _report_bundle([campaign_id], campaign_id)
+    bundle["objects"][1]["object_marking_refs"] = [_TLP_GREEN, _STATEMENT]
+    return bundle
+
+
+def _note(report_id: str, **extra) -> dict:
+    return {
+        "type": "note",
+        "spec_version": "2.1",
+        "id": f"note--{uuid.uuid4()}",
+        "content": "analyst note",
+        "created": _TS,
+        "modified": _TS,
+        "object_refs": [report_id],
+        **extra,
+    }
+
+
+@pytest.mark.asyncio
+async def test_strict_mode_accepts_a_dangling_input_marking_copied_onto_a_new_object():
+    original = _marked_report_bundle()
+    report_id = original["objects"][1]["id"]
+    note = _note(report_id, object_marking_refs=[_TLP_GREEN, _STATEMENT])
+    patch = [{"op": "add", "path": "/objects/-", "value": note}]
+    payload = await _validate({"patch": patch, "input_bundle": original}, strict_refs=True)
+
+    assert payload["valid"] is True, payload["errors"]
+    assert payload["error_count"] == 0
+    ref_warnings = [w for w in payload["warnings"] if _STATEMENT in w]
+    assert len(ref_warnings) == 2
+    (note_warning,) = [w for w in ref_warnings if "(note)" in w]
+    assert "marking already dangling in input_bundle" in note_warning
+    (report_warning,) = [w for w in ref_warnings if "(report)" in w]
+    assert "already dangling in input_bundle" in report_warning
+
+
+@pytest.mark.asyncio
+async def test_strict_mode_accepts_a_dangling_input_marking_in_granular_markings_of_a_new_object():
+    original = _marked_report_bundle()
+    note = _note(
+        original["objects"][1]["id"],
+        granular_markings=[{"marking_ref": _STATEMENT, "selectors": ["content"]}],
+    )
+    patch = [{"op": "add", "path": "/objects/-", "value": note}]
+    payload = await _validate({"patch": patch, "input_bundle": original}, strict_refs=True)
+
+    assert payload["valid"] is True, payload["errors"]
+    assert any("granular_markings" in w and "marking already dangling" in w for w in payload["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_strict_mode_refuses_a_marking_never_seen_in_the_input_on_a_new_object():
+    original = _marked_report_bundle()
+    unknown = f"marking-definition--{uuid.uuid4()}"
+    note = _note(original["objects"][1]["id"], object_marking_refs=[unknown])
+    patch = [{"op": "add", "path": "/objects/-", "value": note}]
+    payload = await _validate({"patch": patch, "input_bundle": original}, strict_refs=True)
+
+    assert payload["valid"] is False
+    (error,) = payload["errors"]
+    assert unknown in error
+    assert "(note)" in error
+
+
+@pytest.mark.asyncio
+async def test_strict_mode_refuses_a_new_relationship_to_an_absent_object_even_when_markings_dangle():
+    original = _marked_report_bundle()
+    campaign_id = original["objects"][0]["id"]
+    absent = f"malware--{uuid.uuid4()}"
+    relationship = {
+        "type": "relationship",
+        "spec_version": "2.1",
+        "id": f"relationship--{uuid.uuid4()}",
+        "relationship_type": "uses",
+        "source_ref": campaign_id,
+        "target_ref": absent,
+        "created": _TS,
+        "modified": _TS,
+        "object_marking_refs": [_STATEMENT],
+    }
+    patch = [{"op": "add", "path": "/objects/-", "value": relationship}]
+    payload = await _validate({"patch": patch, "input_bundle": original}, strict_refs=True)
+
+    assert payload["valid"] is False
+    (error,) = payload["errors"]
+    assert absent in error
+    assert "target_ref" in error
+    assert any("(relationship)" in w and "marking already dangling" in w for w in payload["warnings"])
+
+
 def test_strict_refs_follows_the_finalize_configuration():
     fast_path = SimpleNamespace(
         config={"finalize_on_builtin_tool": {"tool_name": "stix_bundle_validator"}},

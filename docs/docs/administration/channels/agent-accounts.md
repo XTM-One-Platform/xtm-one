@@ -57,7 +57,7 @@ Rules are read top to bottom; **the first rule that matches a message decides**.
 | **Only these people** | Focus the rule on some people (chosen from the directory, or typed as an email) |
 | **Members of these groups** | XTM One groups: the rule also covers a sender one of whose Microsoft addresses (mail address or sign-in name) is the email of an active member. With no people and no group, the rule covers anyone |
 | **Except these people** | People this rule never answers |
-| **Trigger** | `Only when the account is mentioned`, or `Every message (full monitoring)`. A direct message always counts as addressed to the account. In channels, a rule waiting for a mention hears the mentions only: the channel's other messages - alerts and bot posts included - never reach the account, unless another rule answers every message there |
+| **Trigger** | `Only when the account is mentioned`, or `Every message (full monitoring)`. A direct message always counts as addressed to the account. In channels, a rule waiting for a mention hears the mentions only: the channel's other messages - alerts and bot posts included - never reach the account, unless another rule answers every message there. On Microsoft Teams a third trigger, `Only when I instruct it with @me`, makes the agent listen without ever answering anyone: see [Instruct the agent with @me](#instruct-the-agent-with-me) |
 | **Action** | `Answer`, or `Ignore (stop here)` - an ignore rule placed first is how you exclude a conversation or a person entirely |
 | **Reply** | `Always reply`, or `AI decides whether to reply`: the agent reads the message and stays silent unless its persona says it should speak |
 | **Follow the thread** | Once the agent answered in a thread, later messages there count as addressed, and the agent decides whether to answer them. In a channel heard for mentions only, the platform checks that thread every minute for a day after the agent's last answer there, so a follow-up without a mention can take up to a minute to be seen |
@@ -81,6 +81,26 @@ Because the first matching rule decides, **order is the policy**: put channel ru
 3. Nothing else: anyone outside those groups messaging the account directly is left alone.
 
 The **Test** tab shows which rule applies and whether it limits access; type an email as the sender to test with the groups of the XTM One user it belongs to. When a rule names groups, it also says who the sender was found to be: `XTM One user ..., member of Board`, `in none of the groups the rules name` (add them to the group), or `No active XTM One user has the email ...` (their XTM One account uses another email, or is deactivated).
+
+### Instruct the agent with @me
+
+With the trigger `Only when I instruct it with @me` (Microsoft Teams: one-to-one chats, group chats and channels), the agent follows the conversations the rule covers but never answers anyone on its own: other people's messages are only read, as context, and show `Heard only: the rule waits for your @me instruction` in the decisions. It acts when **you**, from your own Teams account, write the rule's `Instruction marker` (`@me` by default) with an instruction in the conversation - for instance `@me draft a reply to this and put the figures in a table`. The marker is plain text you type, not a mention (Teams does not let you mention yourself); it counts as a word of its own, in any case, anywhere in the message, never inside an address (`someone@me.com`) or another word. The platform knows the message is yours from your own sign-in, never from its text, and a message the agent posted is never taken for one.
+
+**Where the result goes** (the rule's `Where the result goes` setting):
+
+- `Where my instruction asks (the agent judges)` - the default. The result goes **to you alone**: a notification in the bell and the reply in the account's **Messages sent** tab, marked `Sent to you only`; nothing is posted. The agent posts it in the conversation only when your instruction asks for it there ("reply here", "answer them in the thread"). Whether the wording asks for it is the agent's judgment.
+- `To me only, never posted` - always to you alone, whatever the wording.
+- `Always in the conversation` - always posted.
+
+A result posted in the conversation follows the rule's response mode (`Ask me first` puts it in your approval queue), its AI label and the account's limits; in a channel it goes into the thread of your instruction. A result meant for the conversation past the account's replies per hour there is given to you instead. A result given to you alone can still be posted from its card (`Post in the conversation`).
+
+What to know:
+
+- The other participants see your own @me message and its instruction: Teams cannot hide them.
+- An instruction is not you taking over: the agent is not paused for the next messages of the conversation. The other messages you write there still are, as before.
+- Neither the grace period nor the active hours hold an instruction - you are asking now; the account's agent turns per hour do.
+- In a channel, your @me is heard only where another rule of the account answers every message of that channel (trigger `Every message (full monitoring)`): Microsoft only notifies a channel's mentions otherwise, and plain text is not one. An @me rule subscribes to no channel by itself.
+- A rule after it in the list still answers the people it names: an @me rule first, then **Focus on some people** with your manager, listens to everyone and answers only your manager.
 
 ### Examples
 
@@ -140,6 +160,7 @@ The signature is looked up by the account's email address and kept for 10 minute
 |---------|--------------|
 | **Response mode** | `Send automatically`; `Ask me first` - replies wait in your approval queue; `Shadow (record only)` - nothing is posted, so you can see what the agent would have said while you tune the rules |
 | **AI label** | A line such as *Sent by an AI agent on behalf of Sam* added to every reply, before or after it. It is added by the platform, never left to the model. `{name}` stands for the account's name. A rule can turn it on or off |
+| **Reply color (Teams)** | Not a setting: on Teams, a delegate's reply is posted in blue, and a reply your @me instruction asked for in the conversation in green, so the conversation shows at a glance what the agent wrote and why. An AI user's replies keep Teams' own color. The color never replaces the AI label |
 | **Grace period** | Wait before answering. If the account's human answers meanwhile, the agent stays silent. A restart during the wait does not lose the message |
 | **Step back after the owner writes** | Once the human writes in a conversation, the agent stays out of it for this many minutes |
 | **Replies per conversation and hour** | A safety limit, for instance between two AI accounts. `0`: no limit |

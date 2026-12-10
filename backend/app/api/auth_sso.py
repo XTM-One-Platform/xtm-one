@@ -140,7 +140,7 @@ async def _determine_role(db: AsyncSession) -> str:
     return "user"
 
 
-def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> None:
+def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> bool:
     """Promote an SSO user to admin when auto-admin is enabled.
 
     Applied uniformly across every branch of ``_get_or_create_sso_user`` —
@@ -153,7 +153,7 @@ def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> None:
 
     This is **promote-only** — it never demotes — so manually-assigned admins
     and the platform admin are preserved, and disabling the toggle later does
-    not strip existing admins of their role.
+    not strip existing admins of their role. Returns whether it promoted.
     """
     if auto_admin and user.role != "admin":
         user.role = "admin"
@@ -162,6 +162,8 @@ def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> None:
             user.email,
             sso_provider,
         )
+        return True
+    return False
 
 
 class HubStatus(StrEnum):
@@ -426,7 +428,9 @@ async def _get_or_create_sso_user(
             user.full_name = full_name
         if title and title != user.title:
             user.title = title
-        _apply_auto_admin(user, auto_admin, sso_provider)
+        if _apply_auto_admin(user, auto_admin, sso_provider):
+            # An administrator reaches every agent: their handovers are judged again.
+            await refresh_handovers_of_members(db, [user.id])
         await db.flush()
         return user
 
@@ -442,7 +446,9 @@ async def _get_or_create_sso_user(
             user.full_name = full_name
         if title and title != user.title:
             user.title = title
-        _apply_auto_admin(user, auto_admin, sso_provider)
+        if _apply_auto_admin(user, auto_admin, sso_provider):
+            # An administrator reaches every agent: their handovers are judged again.
+            await refresh_handovers_of_members(db, [user.id])
         await db.flush()
         return user
 

@@ -1528,6 +1528,27 @@ carried by an open case; `resolved_recent`: cases resolved in the last
 cases, the viewer's view, the history of every visible case. No organization
 context: every figure 0.
 
+### Chat about a case
+
+The case header carries a **Chat** button (sparkles icon) whenever an active
+fleet runs the case, whatever its state. `GET /ctem-cases/{case_id}/chat`
+answers who the chat opens with for the caller: the owning fleet's
+orchestrator (`available`, `agent_id`, `agent_name`, `fleet_id`,
+`fleet_name`), or `reason`: `no_owner` (button hidden), `no_orchestrator`,
+`agent_unavailable` (not enabled or not visible to the caller) or
+`chat_disabled` (built for automations); the page shows the reason on the
+disabled button, and "AI is turned off" when agentic AI is off.
+`POST /ctem-cases/{case_id}/chat` starts the caller's own conversation with
+that agent, bound to the case by `conversations.ctem_case_id` (the twin of
+the studios' bindings, no foreign key, no index): 404 on a case the caller
+does not see, 409 with the reason, the chat gate's own refusal. The page then
+opens `/chat?c=<id>` with the composer ready; nothing is sent for the caller.
+Every turn of a bound conversation carries a `[CTEM case]` block
+(`services/ctem_case_chat.py`): the case as the caller sees it then (title,
+state, priority, due, open issues, assets, last change) and the pointer to
+`get_ctem_case`; a case gone or no longer visible to the caller drops the
+block and the conversation goes on as an ordinary chat. No tool is added.
+
 ## 8. Agent tools (new, no existing contract changed)
 
 | Tool | Does |
@@ -1768,7 +1789,7 @@ The scheduled CTEM passes never run on the assignment scheduler's tick: a signal
 - **Passes, in order.** Case expiry, the recheck of signals left `new` with the failed software reads, the signal inbox, the paced opening, the case sweep (catch-up first since #4049, then profile recheck, sweep, decision groups), the dropped case catch-up (#4021), the cases recompute, attack surface, evidence health, inventory evaluation, ticketing sync, then the matcher stack warm-up (#4152: starts the detached stack refresh when the stack is not fresh). Each keeps its own cadence slot (`recheck_new_due`, `paced_pass_due`, `sweep_due`, `sync_due`, the profile cadences) and its intake-paused rule (#2528).
 - **In the worker process, off the web event loop (#4191).** The SAQ worker runs the passes' loop and the due organization syncs (`services/background_role.py`, `run_worker_loops`) and renews the Redis key `xtm:background-work:worker` (every 10 s, 30 s TTL, cleared at its stop). A web process (`main.py`'s task, the scheduler tick's sync step) skips its cycle while that key lives and runs it as before without a live worker, with Redis unreadable or with `BACKGROUND_WORK_IN_WORKER=false`, so the profile builds and inventory writes no longer block the loop that serves HTTP.
 - **The hydrated profile, built once per state of the records (#4191 slice 3).** `organization_context.hydrated_profile` keeps its build (every asset record and group validated) per saved version, list cap (`whole`), stored `pir_names` and a records fingerprint: count, sum of `row_version` and newest `updated_at` of the records and of the groups, two aggregate reads. Any record or group write moves the fingerprint and the next read builds again; the PIR overlay is applied on every read to a copy. At most `_HYDRATED_MAX` (4) builds per process. The chat turn's summary (`organization_context_injection`), the exclusion reads of `ctem_signal_sources` and the case list's primary asset names read the version through `cached_profile` (parsed once per saved version), never `parse_profile` per call.
-- **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. Without Redis the cycle runs (every pass is idempotent).
+- **One replica at a time.** A cycle runs every `LOOP_SECONDS` (60 s) under the Redis lock `ctem:background-passes:lock`; a process that does not take it skips the cycle. The lock lives `LOCK_SECONDS` (120 s) and the cycle holding it extends it every `LOCK_REFRESH_SECONDS` (30 s), so a replica stopped mid-cycle by a rollout frees it within two minutes instead of blocking the next replica's passes (#4524 slice 6; it was a fixed 900 s). Without Redis the cycle runs (every pass is idempotent).
 - **A deadline per pass.** Each pass gets `PASS_BUDGET_SECONDS` (20 s) as a `time.monotonic()` deadline. The batch loops read it before every row (`ctem_scope_gate_store._decide_again`, `ctem_signal_inbox.drain`, `ctem_case_loop.open_waiting`): past it they stop, commit what was done and leave the rest (the inbox gives the attempt of an unreached row back and counts it `deferred`). A pass still running past the deadline and `PASS_GRACE_SECONDS` is cancelled, its open transaction rolled back, and the next pass runs.
 - **The decide passes stop themselves and keep their reads (#4293, #4349).** The new-signal recheck (`drain_new`) and the lookup retry (`recheck_lookup_failed`) run through `ctem_background_passes._decide_within`: the work is bounded by `asyncio.wait_for` at the deadline plus `LOOKUP_RETRY_STOP_SECONDS` (half the grace), so a slow read ends the pass `partial` (`stopped: 1`) with the batches it committed counted and the rest `deferred`, never a cancellation. Both decide on the gate reads the signal inbox keeps (`ctem_signal_inbox.shared_gate_reads`, `gate_reads_ready`: the organization's software profile, link index, fallback reader and OpenCRQ scenarios, rebuilt in a background task that outlives the pass), so a large profile is never rebuilt inside a pass's budget; while no usable copy exists the pass ends `partial` with `gate_reads_pending: 1` and selects nothing. Each outcome carries `phases`, the seconds spent per step (`gate_reads`, `profile`, `prefetch`, `scenarios`, `decide`), read by `get_ctem_pass_outcomes`. A decide pass whose `STALL_RUNS` (5) newest runs each decided 0 rows while leaving rows waiting is answered by `get_fleet_health` as the `ctem_pass_stalled` finding (`ctem_pass_runs.stalled_passes`, evidence `pass name:deferred`), for a fleet with a case automation.
 - **A cancelled case sweep keeps no slot (#4049).** The case sweep takes its cadence slot `ctem:cases:sweep` (`SET NX EX sweep_seconds()`, hourly) before any work; it runs `catch_up()` first, in its own session, so a recheck and sweep that spend the budget on a large backlog never starve it. A sweep cancelled past its budget or failing gives the slot back (`ctem_case_loop.release_sweep_slot`, a `DEL`), so the next cycle (60 s later) runs it again; only a completed sweep holds the slot for the cadence (`SLOT_RELEASING_PASSES`). Every other pass keeps its slot on a cancellation and resumes at its next due run.

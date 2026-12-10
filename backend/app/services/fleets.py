@@ -2009,29 +2009,41 @@ async def refresh_deprecated_handovers(
     holders_list = [h for h in holder_ids if h]
     targets_list = [str(t) for t in target_ids if t]
     owners_list = [o for o in owner_ids if o]
+    # One condition per chunk of ids, each its own statement: far under asyncpg's bind limit.
     conditions: list[Any] = []
-    if holders_list:
-        conditions.append(Agent.id.in_(holders_list))
-    if owners_list:
-        conditions.append(Agent.user_id.in_(owners_list))
-    conditions.extend(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list)
+    for start in range(0, len(holders_list), _REFRESH_CHUNK):
+        conditions.append(Agent.id.in_(holders_list[start : start + _REFRESH_CHUNK]))
+    for start in range(0, len(owners_list), _REFRESH_CHUNK):
+        conditions.append(Agent.user_id.in_(owners_list[start : start + _REFRESH_CHUNK]))
+    for start in range(0, len(targets_list), _REFRESH_CHUNK):
+        conditions.append(
+            or_(*(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list[start : start + _REFRESH_CHUNK]))
+        )
     if not conditions:
         return 0
     # The reach query below reads the access this request just wrote.
     await db.flush()
-    holders = (
-        await db.execute(
+    by_id: dict[uuid.UUID, Any] = {}
+    for condition in conditions:
+        rows = await db.execute(
             select(Agent.id, Agent.handover_agent_ids, Agent.deprecated_handover_agent_ids).where(
-                Agent.is_sandbox.isnot(True), or_(*conditions)
+                Agent.is_sandbox.isnot(True), condition
             )
         )
-    ).all()
+        by_id.update((row.id, row) for row in rows.all())
+    holders = list(by_id.values())
     configured = {row.id: [t for t in _as_uuids(row.handover_agent_ids) if t != row.id] for row in holders}
     every_target = {t for targets in configured.values() for t in targets}
     # A target that no longer exists is never marked: its agent's deletion
     # already took it out of the configuration.
-    existing = set((await db.execute(select(Agent.id).where(Agent.id.in_(every_target)))).scalars().all()) if every_target else set()
-    reached = await _handover_pairs_reached(db, list(configured), list(existing))
+    existing: set[uuid.UUID] = set()
+    targets_seq = list(every_target)
+    for start in range(0, len(targets_seq), _REFRESH_CHUNK):
+        chunk = targets_seq[start : start + _REFRESH_CHUNK]
+        existing.update((await db.execute(select(Agent.id).where(Agent.id.in_(chunk)))).scalars().all())
+    reached = await _handover_pairs_reached(
+        db, [(holder, t) for holder, targets in configured.items() for t in targets if t in existing]
+    )
     changed = 0
     for row in holders:
         deprecated = [str(t) for t in configured[row.id] if t in existing and (row.id, t) not in reached] or None
@@ -2052,8 +2064,8 @@ async def refresh_deprecated_handovers(
 
 
 async def refresh_handovers_of_agents(db: AsyncSession, agent_ids: Iterable[uuid.UUID]) -> int:
-    """Agents whose owner or audience changed, or that were just copied: their
-    own handovers and those naming them are judged again."""
+    """Agents whose owner or audience changed: their own handovers and those
+    naming them are judged again."""
     ids = [i for i in agent_ids if i]
     return await refresh_deprecated_handovers(db, holder_ids=ids, target_ids=ids) if ids else 0
 
@@ -2064,23 +2076,33 @@ async def refresh_handovers_of_members(db: AsyncSession, user_ids: Iterable[uuid
     return await refresh_deprecated_handovers(db, owner_ids=ids) if ids else 0
 
 
+#: Ids per statement of the handover refresh, far under asyncpg's bind limit.
+_REFRESH_CHUNK = 1000
+
+
 async def _handover_pairs_reached(
-    db: AsyncSession, holder_ids: Sequence[uuid.UUID], target_ids: Sequence[uuid.UUID]
+    db: AsyncSession, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
 ) -> set[tuple[uuid.UUID, uuid.UUID]]:
-    """The ``(holder, target)`` pairs, among *holder_ids* x *target_ids*, where
-    the holder reaches the target (:func:`handover_holder_reach_clause`), in one query."""
-    if not holder_ids or not target_ids:
-        return set()
+    """The ``(holder, target)`` *pairs* where the holder reaches the target
+    (:func:`handover_holder_reach_clause`): each holder joined with its own
+    targets only (a ``VALUES`` list), a chunk per statement."""
+    from sqlalchemy import Uuid, column, values
     from sqlalchemy.orm import aliased
 
-    source, target = aliased(Agent), aliased(Agent)
-    rows = await db.execute(
-        select(source.id, target.id)
-        .select_from(source)
-        .join(target, target.id.in_(list(target_ids)))
-        .where(source.id.in_(list(holder_ids)), handover_holder_reach_clause(source, target))
-    )
-    return {(holder, reached) for holder, reached in rows.all()}
+    reached: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for start in range(0, len(pairs), _REFRESH_CHUNK):
+        chunk = list(pairs[start : start + _REFRESH_CHUNK])
+        listed = values(column("holder", Uuid), column("target", Uuid), name="handover_pairs").data(chunk)
+        source, target = aliased(Agent), aliased(Agent)
+        rows = await db.execute(
+            select(listed.c.holder, listed.c.target)
+            .select_from(listed)
+            .join(source, source.id == listed.c.holder)
+            .join(target, target.id == listed.c.target)
+            .where(handover_holder_reach_clause(source, target))
+        )
+        reached.update((holder, t) for holder, t in rows.all())
+    return reached
 
 
 async def deprecated_handover_targets(

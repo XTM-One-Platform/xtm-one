@@ -2005,6 +2005,21 @@ def _session_reference_variable(value: str, session_vars: dict) -> str | None:
     return None
 
 
+def session_path_arguments(schema: Mapping[str, Any] | None) -> frozenset[str]:
+    """The arguments of a tool schema marked ``x-session-path`` (#4556).
+
+    Such an argument holds a session path by contract (``read_collected``'s
+    ``path``): the tool resolves it itself, so the loop never replaces it by
+    the value it points to.
+    """
+    props = (schema or {}).get("properties") or {}
+    if not isinstance(props, Mapping):
+        return frozenset()
+    return frozenset(
+        name for name, spec in props.items() if isinstance(spec, Mapping) and spec.get("x-session-path") is True
+    )
+
+
 def _resolve_session_reference(
     value: str, session_vars: dict
 ) -> tuple[bool, bool, Any]:
@@ -6070,6 +6085,59 @@ def _serialize_tool_arguments_full(arguments: dict[str, Any] | None) -> str:
         return str(arguments)
 
 
+def _dispatch_copy(tc: ToolCall) -> ToolCall:
+    """A dispatch-only copy of *tc* whose arguments the loop may rewrite (#4565).
+
+    The model's ``ToolCall`` stays in the assistant message of the history:
+    resolving ``$input`` / ``$collected`` in place on it would make every later
+    request re-send the expanded document. The copy owns a shallow copy of the
+    arguments, so a key rewritten or added on it never reaches the history.
+    """
+    arguments = dict(tc.arguments) if isinstance(tc.arguments, dict) else tc.arguments
+    return ToolCall(id=tc.id, name=tc.name, arguments=arguments)
+
+
+def _coerced_for_history(
+    literal: dict[str, Any] | None,
+    schema: dict[str, Any] | None,
+    reference_keys: Collection[str] | None,
+) -> dict[str, Any] | None:
+    """The model's *literal* arguments with its own values coerced, for the history (#4565).
+
+    The assistant message replayed to the model shows a call that validates
+    (``"1"`` coerced to ``1``, a refused ``null`` dropped), as before #4565.
+    A key resolved from a ``$input`` / ``$collected`` reference is skipped, so
+    it keeps its literal; a key the resolution added was never in *literal*:
+    the history never carries an expanded document.
+    """
+    return coerce_tool_arguments(literal, schema, skip_keys=reference_keys)
+
+
+def _arguments_for_trace(
+    arguments: dict[str, Any] | None,
+    literal: dict[str, Any] | None,
+    resolved_keys: set[str] | None,
+) -> dict[str, Any]:
+    """*arguments* as a trace or an event records them: a key resolved by reference shows its literal (#4565).
+
+    The dispatched value of such a key can be a whole document; the receipt
+    line appended to the result (path, length, sha256) already identifies it.
+    A key the resolution added (an ``x-collected-items`` target) has no literal
+    and is left out.
+    """
+    if not isinstance(arguments, dict):
+        return {}
+    if not resolved_keys:
+        return arguments
+    shown = dict(arguments)
+    for key in resolved_keys:
+        if isinstance(literal, dict) and key in literal:
+            shown[key] = literal[key]
+        else:
+            shown.pop(key, None)
+    return shown
+
+
 # ---------------------------------------------------------------------------
 # Pre-execution tool-argument validation (CORE-2)
 #
@@ -7002,6 +7070,19 @@ def _log_tool_result(tc: ToolCall, result: ToolResult, probe: str | None = None)
         )
 
 
+def _hint_unseen_id(tc: ToolCall, result: ToolResult, messages: list[ChatMessage]) -> None:
+    """Head a not-found error on an id the run never saw with the provenance hint (#4559).
+
+    Runs before :func:`_log_tool_result`, so the friction it records carries
+    the hint and the ledger refuses to dispose of it as accepted.
+    """
+    from app.tools.id_provenance import with_unseen_id_hint
+
+    if not isinstance(result.content, str):
+        return
+    result.content = with_unseen_id_hint(result.content, bool(result.is_error), tc.arguments, messages)
+
+
 def _strip_expect_error(tc: ToolCall, schema: dict[str, Any] | None) -> str | None:
     """Take the ``expect_error`` probe declaration off *tc*; return its reason, or ``None``.
 
@@ -7310,12 +7391,35 @@ _REFETCHABLE_STUB_TEMPLATE = (
     "longer shown and it is re-fetchable. Re-call the tool before stating "
     "anything about it.]"
 )
+#: The same stub when the call is still in the dedup cache (#4596): a re-call
+#: is answered from it without running the tool, so the stub says the
+#: content is unchanged and that ONE re-call returns it whole - never a
+#: series of re-reads. Matched by :data:`_REFETCHABLE_STUB_RE` like the plain
+#: one (the breaker forgives the re-call it invites).
+_REFETCHABLE_STUB_CACHED_TEMPLATE = (
+    "[Earlier {tool} result{target} ({chars} chars{digest}) cleared to keep the "
+    "working context focused; the result was not empty and is unchanged: ONE "
+    "re-call returns it whole from the cache, without running the tool again. "
+    "Re-call the tool before stating anything about it.]"
+)
+
+
+def _refetchable_stub_pattern(template: str) -> str:
+    return (
+        re.escape(template)
+        .replace(re.escape("{tool}"), r"[^\n]+?")
+        .replace(re.escape("{target}"), r"(?: for [^\n\]]+?)?")
+        .replace(re.escape("{chars}"), r"\d{1,3}(?:,\d{3})*")
+        .replace(re.escape("{digest}"), r"(?:, [^\n\]]+?)?")
+    )
+
+
 _REFETCHABLE_STUB_RE = re.compile(
-    re.escape(_REFETCHABLE_STUB_TEMPLATE)
-    .replace(re.escape("{tool}"), r"[^\n]+?")
-    .replace(re.escape("{target}"), r"(?: for [^\n\]]+?)?")
-    .replace(re.escape("{chars}"), r"\d{1,3}(?:,\d{3})*")
-    .replace(re.escape("{digest}"), r"(?:, [^\n\]]+?)?")
+    "(?:"
+    + _refetchable_stub_pattern(_REFETCHABLE_STUB_TEMPLATE)
+    + "|"
+    + _refetchable_stub_pattern(_REFETCHABLE_STUB_CACHED_TEMPLATE)
+    + ")"
 )
 
 #: Ceiling on the digest a re-fetchable stub keeps of the body it replaced.
@@ -7971,15 +8075,62 @@ def _turn_protection_budget(context_window: int, working_window_tokens: int | No
     )
 
 
+#: Under a working window, the share of the window's compaction target the
+#: turn's protected results may hold in all (#4596): past the single live
+#: budget, a current-turn result no larger than one live budget stays
+#: protected while the protected total is within this gate. Half the target,
+#: so the rest of the transcript keeps the other half and the window gate
+#: (compaction, then the overflow guard) is not what a tool-call-only turn
+#: of a few reads runs into. Stubbing such a result only bought a re-call:
+#: the stub asked for it, the cache replayed it, and the replay pushed the
+#: next sibling out (2.47M input tokens for a run of ~230k).
+_TURN_PROTECTION_GATE_SHARE = 0.5
+
+#: Ceiling on that gate, in live budgets of the working window: the bound
+#: #2430 pins on an event run's steady request (one live budget protected,
+#: one the ordinary pass keeps). A share of a large working window alone
+#: (134,400 chars at 128k tokens) let a long tool-call-only loop of small
+#: reads keep ~150k chars on every request.
+_TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS = 2
+
+
+def _turn_protection_gate_chars(context_window: int, working_window_tokens: int | None) -> int | None:
+    """Characters the turn protection may hold past its budget, or ``None``.
+
+    Only under a working window smaller than the model's (the protection on
+    the model's own window already holds four live budgets):
+    :data:`_TURN_PROTECTION_GATE_SHARE` of the working window's compaction
+    target, at most :data:`_TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS` live
+    budgets of that window.
+    """
+    window = _working_window(context_window, working_window_tokens)
+    if window >= context_window:
+        return None
+    return min(
+        int(window * _COMPACTION_TARGET_UTILIZATION * _CHARS_PER_TOKEN * _TURN_PROTECTION_GATE_SHARE),
+        _TURN_PROTECTION_GATE_MAX_LIVE_BUDGETS * _compute_live_tool_result_budget(window),
+    )
+
+
 def _unwritten_turn_results(
     messages: list[ChatMessage],
     *,
     is_history: Callable[[ChatMessage], bool],
     budget_chars: int | None = None,
+    exclude: Callable[[ChatMessage], bool] | None = None,
+    gate_chars: int | None = None,
 ) -> set[int]:
     """``id()`` of the current-turn tool results no substantive assistant
     message follows - the results the model has not written a word since -
-    newest first up to *budget_chars* (``None``: all of them)."""
+    newest first up to *budget_chars* (``None``: all of them).
+
+    *exclude* names results protected by another rule (a re-fetch pinned for
+    the turn, #4596): they are neither returned nor counted, so they never
+    spend the budget the others need. Past *budget_chars*, a result no larger
+    than *budget_chars* is still protected while the protected total stays
+    within *gate_chars* (``None``: no such extension); a larger one, or one
+    past the gate, ends the walk as before.
+    """
     last_substantive = -1
     for index in range(len(messages) - 1, -1, -1):
         msg = messages[index]
@@ -7992,14 +8143,16 @@ def _unwritten_turn_results(
     candidates = [
         msg
         for msg in messages[last_substantive + 1 :]
-        if msg.role == "tool" and not is_history(msg)
+        if msg.role == "tool" and not is_history(msg) and not (exclude is not None and exclude(msg))
     ]
     protected: set[int] = set()
     used = 0
     for msg in reversed(candidates):
         size = message_payload_chars(msg)
         if budget_chars is not None and used + size > budget_chars:
-            break
+            within_gate = gate_chars is not None and size <= budget_chars and used + size <= gate_chars
+            if not within_gate:
+                break
         used += size
         protected.add(id(msg))
     return protected
@@ -8248,6 +8401,7 @@ def _clear_stale_tool_results(
     live_budget_chars: int,
     *,
     is_unseen: UnseenPredicate | None = None,
+    is_cached_call: Callable[[str, object], bool] | None = None,
 ) -> int:
     """Keep the most-recent tool-result bytes; stub older, re-fetchable ones.
 
@@ -8278,6 +8432,10 @@ def _clear_stale_tool_results(
     trace 722375f1 turned one missing image into 84 identical downloads. That
     stub names the file ids and points at ``read_file_content`` instead, and
     never says "re-fetchable" or "re-call the tool".
+
+    *is_cached_call(tool name, arguments)* says whether a re-call of the
+    cleared result is answered from the dedup cache: its stub is then
+    :data:`_REFETCHABLE_STUB_CACHED_TEMPLATE` (unchanged, one re-call).
     """
     tool_indices = [i for i, m in enumerate(messages) if m.role == "tool"]
     if len(tool_indices) <= 1:
@@ -8328,9 +8486,15 @@ def _clear_stale_tool_results(
             # It keeps a digest of the body, so it never reads as empty (#2722).
             if call_arguments is None:
                 call_arguments = _tool_call_arguments_by_result(messages)
-            stub = _REFETCHABLE_STUB_TEMPLATE.format(
+            _arguments = call_arguments.get(idx)
+            _template = (
+                _REFETCHABLE_STUB_CACHED_TEMPLATE
+                if is_cached_call is not None and _arguments is not None and is_cached_call(msg.name or "", _arguments)
+                else _REFETCHABLE_STUB_TEMPLATE
+            )
+            stub = _template.format(
                 tool=msg.name or "tool",
-                target=_tool_call_target(call_arguments.get(idx)),
+                target=_tool_call_target(_arguments),
                 chars=f"{body_len:,}",
                 digest=_tool_result_digest(body),
             )
@@ -12013,6 +12177,32 @@ async def run_agent_loop(
     # passes run: a new batch joins the set, a substantive message empties it.
     _entry_tool_results: dict[int, LLMMessage] = dict(consumed_tool_results)
     _turn_protected_ids: set[int] = set()
+    # ── Re-fetch pins (#4596) ──
+    # The FIRST dedup-cache replay of a call key in this turn is pinned: no
+    # body-clearing pass stubs it again this turn, and it is held OUT of the
+    # turn protection's budget (it takes the slot of the original it
+    # replaces, which is already a stub), so a re-call never pushes its
+    # siblings out and never re-opens the clear / re-call cycle. Held strongly
+    # by identity like the maps above. The window gate (the overflow guard
+    # and the emergency prune) still bounds a pinned message.
+    # One pin per call key: a later replay of the same key (its copy collapsed
+    # into a pointer at the newer one) takes the pin over, so the data the
+    # pointer names is never the copy that gets stubbed.
+    _refetch_pin_by_key: dict[tuple[str, str], LLMMessage] = {}
+    _refetch_pins: dict[int, LLMMessage] = {}
+
+    def _pin_refetch(key: tuple[str, str] | None, msg: LLMMessage) -> None:
+        """Pin *msg*, a dedup-cache replay of *key*, for the rest of the turn."""
+        if key is None:
+            return
+        previous = _refetch_pin_by_key.get(key)
+        if previous is not None:
+            _refetch_pins.pop(id(previous), None)
+        _refetch_pin_by_key[key] = msg
+        _refetch_pins[id(msg)] = msg
+
+    def _is_refetch_pinned(msg: LLMMessage) -> bool:
+        return _refetch_pins.get(id(msg)) is msg
 
     def _is_history_tool_result(msg: LLMMessage) -> bool:
         return _entry_tool_results.get(id(msg)) is msg
@@ -12110,18 +12300,32 @@ async def run_agent_loop(
 
     def _refresh_turn_protection() -> None:
         _turn_protected_ids.clear()
+        _ctx = _resolve_ctx_window()
         _turn_protected_ids.update(
             _unwritten_turn_results(
                 messages,
                 is_history=_is_history_tool_result,
-                budget_chars=_turn_protection_budget(_resolve_ctx_window(), working_window_tokens),
+                budget_chars=_turn_protection_budget(_ctx, working_window_tokens),
+                # A pinned re-fetch holds the slot of the original it
+                # replaces: it never spends the budget its siblings need.
+                exclude=_is_refetch_pinned,
+                gate_chars=_turn_protection_gate_chars(_ctx, working_window_tokens),
             )
         )
 
     def _is_protected_tool_body(msg: LLMMessage) -> bool:
-        """The predicate the BODY-clearing passes take: unseen, pinned, or a
-        current-turn result no substantive assistant text has followed yet."""
-        return _is_unseen_tool_result(msg) or id(msg) in _turn_protected_ids
+        """The predicate the BODY-clearing passes take: unseen, pinned, a
+        re-fetch already served once this turn (#4596), or a current-turn
+        result no substantive assistant text has followed yet."""
+        return _is_unseen_tool_result(msg) or _is_refetch_pinned(msg) or id(msg) in _turn_protected_ids
+
+    def _stub_call_is_cached(name: str, arguments: object) -> bool:
+        """Whether a re-call of the tool *name* with *arguments* is served
+        from the dedup cache now: the stub then says one re-call is enough."""
+        orig = _tool_name_map.get(name, name)
+        if _is_dedup_exempt(orig, _live_state_tools) or not isinstance(arguments, dict):
+            return False
+        return _cached_read(_dedup_key(orig, arguments, _cosmetic_arguments)) is not None
 
     def _consume_transcript(
         iter_outcome: dict[str, Any] | None = None, *, phase: str = "iteration"
@@ -13533,6 +13737,7 @@ async def run_agent_loop(
                 messages,
                 live_budget_chars=_compute_live_tool_result_budget(_work_window),
                 is_unseen=_is_protected_tool_body,
+                is_cached_call=_stub_call_is_cached,
             )
             _clear_stale_tool_result_files(
                 messages,
@@ -15978,8 +16183,18 @@ async def run_agent_loop(
                 }
             )
 
-            # Execute tool calls — parallel when multiple, sequential for single
-            tool_calls = response.tool_calls
+            # Execute tool calls — parallel when multiple, sequential for single.
+            # Each call is dispatched from its own copy (#4565): the reference
+            # resolution, the probe strip and the coercion below write the
+            # dispatched arguments, never the ``ToolCall`` the assistant message
+            # above holds, so the history keeps the model's literal arguments
+            # (``"$input"``, ``"$collected.x"``) and the next request never
+            # carries an expanded document.
+            tool_calls = [_dispatch_copy(tc) for tc in response.tool_calls]
+            _literal_arguments = {tc.id: tc.arguments for tc in response.tool_calls}
+            # The model's calls, held by the assistant message above: only the
+            # coercion of their own values is written back (#4565).
+            _model_calls = {tc.id: tc for tc in response.tool_calls}
 
             # ── Progressive tool disclosure: intercept ``load_tools`` ─────
             # ``load_tools`` is a meta-tool handled entirely inside the loop:
@@ -16268,6 +16483,15 @@ async def run_agent_loop(
             # One receipt line per argument resolved from a path (#2686): the
             # path, the length and a sha256 prefix, appended to the result.
             _session_receipts: dict[str, list[str]] = {}
+
+            def _shown_arguments(
+                tc: ToolCall,
+                _literal: dict[str, Any] = _literal_arguments,
+                _resolved: dict[str, set[str]] = _session_resolved_keys,
+            ) -> dict[str, Any]:
+                """*tc*'s arguments for a trace or an event: a resolved key shows its literal (#4565)."""
+                return _arguments_for_trace(tc.arguments, _literal.get(tc.id), _resolved.get(tc.id))
+
             _ref_vars = {**(session_vars or {}), **_input_vars} if _input_vars is not None else session_vars
             # A ``$input`` placeholder on a run that does not expose the input
             # is refused with the opt-in named, before schema validation would
@@ -16277,7 +16501,14 @@ async def run_agent_loop(
                 for tc in tool_calls:
                     if not tc.arguments:
                         continue
+                    # An argument whose schema marks it ``x-session-path`` IS a
+                    # reference by contract (read_collected's ``path``): the tool
+                    # reads it itself, so it is passed as written, unresolved and
+                    # with no receipt (#4556).
+                    _path_args = session_path_arguments(_lookup_tool_schema(tc.name))
                     for key, val in list(tc.arguments.items()):
+                        if key in _path_args:
+                            continue
                         # ``{"collected_ref": {output_key, index, field}}`` or
                         # ``{"$ref": path}`` binds an argument by index (#2686).
                         _ref_path = resolve_collected_ref_object(val)
@@ -16501,7 +16732,7 @@ async def run_agent_loop(
                     _bd_tool_ctx = _lf_start_tool_span(
                         tool_name=tc.name,
                         tool_call_id=tc.id,
-                        arguments=tc.arguments,
+                        arguments=_shown_arguments(tc),
                         parent_ctx=_iter_ctx,
                     )
                     _lf_end_tool_span(
@@ -16527,8 +16758,8 @@ async def run_agent_loop(
                             "tool": tc.name,
                             "success": False,
                             "budget_exhausted": True,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(tc.arguments),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _budget_notice,
                             "tool_output_full": _budget_notice,
                         },
@@ -16674,6 +16905,13 @@ async def run_agent_loop(
                     )
                     if _coerced_args is not tc.arguments:
                         tc.arguments = _coerced_args
+                        _model_call = _model_calls.get(tc.id)
+                        if _model_call is not None:
+                            _model_call.arguments = _coerced_for_history(
+                                _literal_arguments.get(tc.id),
+                                _tc_schema,
+                                _session_resolved_keys.get(tc.id),
+                            )
                 if tc.id in _session_ref_errors:
                     # An argument referenced a $session variable / path that
                     # could not be resolved.  Never execute with the literal
@@ -16729,7 +16967,7 @@ async def run_agent_loop(
                 _val_tool_ctx = _lf_start_tool_span(
                     tool_name=tc.name,
                     tool_call_id=tc.id,
-                    arguments=tc.arguments,
+                    arguments=_shown_arguments(tc),
                     parent_ctx=_iter_ctx,
                 )
                 _lf_end_tool_span(
@@ -16756,13 +16994,9 @@ async def run_agent_loop(
                         **_tool_timing(report_tool_durations, 0),
                         "tool": tc.name,
                         "success": False,
-                        "tool_input": _serialize_tool_arguments(tc.arguments),
-                        "tool_input_full": _serialize_tool_arguments_full(
-                            tc.arguments
-                        ),
-                        "tool_output": _trim_trace_text(
-                            _validation_error, 30_000
-                        ),
+                        "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                        "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
+                        "tool_output": _trim_trace_text(_validation_error, 30_000),
                         "tool_output_full": _validation_error,
                     },
                 )
@@ -16804,8 +17038,8 @@ async def run_agent_loop(
                             **_tool_timing(report_tool_durations, 0),
                             "tool": tc.name,
                             "success": False,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(tc.arguments),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _refused_answer,
                             "tool_output_full": _refused_answer,
                         },
@@ -16848,7 +17082,7 @@ async def run_agent_loop(
                 _lb_tool_ctx = _lf_start_tool_span(
                     tool_name=tc.name,
                     tool_call_id=tc.id,
-                    arguments=tc.arguments,
+                    arguments=_shown_arguments(tc),
                     parent_ctx=_iter_ctx,
                 )
                 _lf_end_tool_span(
@@ -16880,8 +17114,8 @@ async def run_agent_loop(
                         "tool": tc.name,
                         "success": False,
                         "loop_breaker": True,
-                        "tool_input": _serialize_tool_arguments(tc.arguments),
-                        "tool_input_full": _serialize_tool_arguments_full(tc.arguments),
+                        "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                        "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                         "tool_output": _refusal,
                         "tool_output_full": _refusal,
                     },
@@ -16996,8 +17230,8 @@ async def run_agent_loop(
                             "tool": tc.name,
                             "success": False,
                             "duplicate_of": _sg_earlier.call_id,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(tc.arguments),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _sg_refusal,
                             "tool_output_full": _sg_refusal,
                         },
@@ -17012,7 +17246,9 @@ async def run_agent_loop(
             if tool_calls and _in_flight_poison:
                 _ip_kept: list[ToolCall] = []
                 for tc in tool_calls:
-                    _ip_seen = _in_flight_poison.get(_call_digest(tc.name, tc.arguments))
+                    # Digested on the model's literal arguments: the checkpoint
+                    # digests the history's call, which keeps them (#4565).
+                    _ip_seen = _in_flight_poison.get(_call_digest(tc.name, _literal_arguments.get(tc.id, tc.arguments)))
                     if _ip_seen is None:
                         _ip_kept.append(tc)
                         continue
@@ -17041,8 +17277,8 @@ async def run_agent_loop(
                             **_tool_timing(report_tool_durations, 0),
                             "tool": tc.name,
                             "success": False,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(tc.arguments),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _ip_refusal,
                             "tool_output_full": _ip_refusal,
                         },
@@ -17051,7 +17287,7 @@ async def run_agent_loop(
             if tool_calls and (_in_flight_writes or _in_flight_by_key):
                 _if_kept: list[ToolCall] = []
                 for tc in tool_calls:
-                    _if_digest = _call_digest(tc.name, tc.arguments)
+                    _if_digest = _call_digest(tc.name, _literal_arguments.get(tc.id, tc.arguments))
                     _if_earlier = _in_flight_writes.pop(_if_digest, None)
                     _if_definition = _in_flight_definitions.get(tc.name)
                     _if_reworded = False
@@ -17115,8 +17351,8 @@ async def run_agent_loop(
                             **_tool_timing(report_tool_durations, 0),
                             "tool": tc.name,
                             "success": isinstance(_if_landed, str),
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(tc.arguments),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _if_refusal,
                             "tool_output_full": _if_refusal,
                         },
@@ -17581,6 +17817,8 @@ async def run_agent_loop(
                             files=list(_cached_hit.files) if _cached_hit.files else None,
                         )
                     )
+                    # A re-fetch is never re-stubbed this turn (#4596).
+                    _pin_refetch(_tc_cache_key, messages[-1])
                     _record_breaker_answer(tc)
                     # A replay crosses the same vision boundary as the call
                     # it replays: an image the model has already been
@@ -17595,10 +17833,8 @@ async def run_agent_loop(
                             "tool": tc.name,
                             "success": True,
                             "cached": True,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(
-                                tc.arguments
-                            ),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _trim_trace_text(content, 30_000),
                             "tool_output_full": content,
                         },
@@ -17619,7 +17855,7 @@ async def run_agent_loop(
                 _tool_ctx = _lf_start_tool_span(
                     tool_name=tc.name,
                     tool_call_id=tc.id,
-                    arguments=tc.arguments,
+                    arguments=_shown_arguments(tc),
                     parent_ctx=_iter_ctx,
                 )
                 # Push the tool span on the contextvar so any sub-agent
@@ -17719,10 +17955,8 @@ async def run_agent_loop(
                             **_tool_timing(report_tool_durations, _elapsed_ms(_tc_started)),
                             "tool": tc.name,
                             "success": False,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(
-                                tc.arguments
-                            ),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _trim_trace_text(content, 30_000),
                             "tool_output_full": content,
                         },
@@ -17812,10 +18046,8 @@ async def run_agent_loop(
                             **_tool_timing(report_tool_durations, _elapsed_ms(_tc_started)),
                             "tool": tc.name,
                             "success": False,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(
-                                tc.arguments
-                            ),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _trim_trace_text(content, 30_000),
                             "tool_output_full": content,
                         },
@@ -17841,6 +18073,7 @@ async def run_agent_loop(
                         )
                         if _screened_result is not result:
                             result, _tc_cache_key = _screened_result, None
+                    _hint_unseen_id(tc, result, messages)
                     # ── Tool-result fast path ─────────────────────────────
                     # Compute before closing the tool span so the decision is
                     # visible directly on the validator observation.
@@ -17900,10 +18133,8 @@ async def run_agent_loop(
                             **_tool_timing(report_tool_durations, _elapsed_ms(_tc_started)),
                             "tool": tc.name,
                             "success": not result.is_error,
-                            "tool_input": _serialize_tool_arguments(tc.arguments),
-                            "tool_input_full": _serialize_tool_arguments_full(
-                                tc.arguments
-                            ),
+                            "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                            "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                             "tool_output": _trim_trace_text(content, 30_000),
                             "tool_output_full": result.content,
                         },
@@ -18124,7 +18355,7 @@ async def run_agent_loop(
                     tool_ctx = _lf_start_tool_span(
                         tool_name=tc.name,
                         tool_call_id=tc.id,
-                        arguments=tc.arguments,
+                        arguments=_shown_arguments(tc),
                         parent_ctx=_iter_ctx,
                     )
                     # Push the tool span on the contextvar so any sub-agent
@@ -18378,10 +18609,8 @@ async def run_agent_loop(
                                 "tool": tc.name,
                                 "success": result.success,
                                 "cached": True,
-                                "tool_input": _serialize_tool_arguments(tc.arguments),
-                                "tool_input_full": _serialize_tool_arguments_full(
-                                    tc.arguments
-                                ),
+                                "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                                "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                                 "tool_output": _trim_trace_text(content, 30_000),
                                 "tool_output_full": content,
                             },
@@ -18433,10 +18662,8 @@ async def run_agent_loop(
                                 **_tool_timing(report_tool_durations, _par_elapsed.get(_ri, 0), _par_group),
                                 "tool": tc.name,
                                 "success": False,
-                                "tool_input": _serialize_tool_arguments(tc.arguments),
-                                "tool_input_full": _serialize_tool_arguments_full(
-                                    tc.arguments
-                                ),
+                                "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                                "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                                 "tool_output": _trim_trace_text(content, 30_000),
                                 "tool_output_full": content,
                             },
@@ -18461,15 +18688,14 @@ async def run_agent_loop(
                                 **_tool_timing(report_tool_durations, _par_elapsed.get(_ri, 0), _par_group),
                                 "tool": tc.name,
                                 "success": False,
-                                "tool_input": _serialize_tool_arguments(tc.arguments),
-                                "tool_input_full": _serialize_tool_arguments_full(
-                                    tc.arguments
-                                ),
+                                "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                                "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                                 "tool_output": _trim_trace_text(content, 30_000),
                                 "tool_output_full": content,
                             },
                         )
                     else:
+                        _hint_unseen_id(tc, result, messages)
                         _log_tool_result(tc, result, _probe_reasons.get(tc.id))
                         content = _truncate_tool_result(
                             result.content, max_tool_result_chars
@@ -18526,10 +18752,8 @@ async def run_agent_loop(
                                 **_tool_timing(report_tool_durations, _par_elapsed.get(_ri, 0), _par_group),
                                 "tool": tc.name,
                                 "success": not result.is_error,
-                                "tool_input": _serialize_tool_arguments(tc.arguments),
-                                "tool_input_full": _serialize_tool_arguments_full(
-                                    tc.arguments
-                                ),
+                                "tool_input": _serialize_tool_arguments(_shown_arguments(tc)),
+                                "tool_input_full": _serialize_tool_arguments_full(_shown_arguments(tc)),
                                 "tool_output": _trim_trace_text(content, 30_000),
                                 "tool_output_full": result.content,
                             },
@@ -18550,6 +18774,9 @@ async def run_agent_loop(
                             ),
                         )
                     )
+                    if _ri in _cache_hit_indices:
+                        # A re-fetch is never re-stubbed this turn (#4596).
+                        _pin_refetch(_call_keys[_ri], messages[-1])
                     _record_breaker_answer(tc)
                     if not isinstance(result, BaseException):
                         _admit_tool_result_images(messages[-1])

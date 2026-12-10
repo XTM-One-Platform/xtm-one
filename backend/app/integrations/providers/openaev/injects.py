@@ -38,6 +38,7 @@ from ._common import (
     json_window,
     mirror_content_targets,
 )
+from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .testing import _contract_id, _stored_documents
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,11 @@ _SOURCE = "integration:openaev"
 
 #: Target types OpenAEV resolves execution traces for (TargetType.hasExecutionTraces).
 _TRACE_TARGET_TYPES = ("ASSETS", "AGENT", "TEAMS", "PLAYERS", "AI_TARGETS", "MANUAL")
+#: Target types OpenAEV never writes a per-target trace for: a network injector
+#: reports one inject-level trace for all its manual targets, and
+#: /api/injects/execution-traces answers [] for them by design.
+_INJECT_LEVEL_TARGET_TYPES = frozenset({"MANUAL"})
+_INJECT_LEVEL_NOTE = "inject-level trace; network injectors write one trace for all manual targets"
 #: Page size of the per-type targets search, and the targets read per type at most.
 _TRACE_SEARCH_PAGE = 200
 _TRACE_TARGETS_MAX_PER_TYPE = 5000
@@ -179,8 +185,14 @@ def _expectation_window_line(inject: Any, sent: datetime | None) -> str:
     )
 
 
-async def _timing_lines(base_url: str, headers: dict[str, str], inject_id: str) -> list[str]:
-    """The execution timeout and the expectation window, two named facts."""
+async def _timing_lines(
+    base_url: str, headers: dict[str, str], inject_id: str
+) -> tuple[list[str], dict[str, Any] | None, str | None]:
+    """The execution timeout and the expectation window, two named facts.
+
+    Also answers the inject status body (its inject-level traces) and the
+    error that kept it from being read.
+    """
     status, inject, settings = await asyncio.gather(
         _api(base_url, headers, "get", "/api/injects/status", "inject status", params={"injectId": inject_id}),
         _api(base_url, headers, "get", f"/api/injects/{inject_id}", "get inject"),
@@ -201,7 +213,18 @@ async def _timing_lines(base_url: str, headers: dict[str, str], inject_id: str) 
         lines.append(f"expectation_window: inject not read ({inject[1]})")
     else:
         lines.append(_expectation_window_line(inject[0].json(), sent))
-    return lines
+    body = status_body if isinstance(status_body, dict) else None
+    return lines, body, status[1] or (None if body is not None else "no status answered")
+
+
+def _inject_level_terminal(status_body: dict[str, Any] | None) -> tuple[dict[str, Any] | None, list[Any]]:
+    """The inject-level COMPLETE trace of the status body, and its traces."""
+    traces = (status_body or {}).get("status_main_traces") or (status_body or {}).get("status_traces")
+    traces = traces if isinstance(traces, list) else []
+    complete = [t for t in traces if isinstance(t, dict) and t.get("execution_action") == "COMPLETE"]
+    if not complete:
+        return None, traces
+    return _terminal_trace(complete), traces
 
 
 def _target_label(target: dict[str, Any]) -> str:
@@ -276,8 +299,13 @@ async def _target_traces(
     totals and the per-status counts cover every target; the listed targets are
     a window (offset, limit) over the combined list, and a cut answer ends with
     a 'truncated' line naming the offset of the next call.
+
+    A MANUAL target never has a trace of its own (OpenAEV answers [] for it by
+    design): it is reported from the inject-level COMPLETE trace of the status,
+    and stays PENDING until that trace exists.
     """
-    timing = await _timing_lines(base_url, headers, inject_id)
+    timing, status_body, status_err = await _timing_lines(base_url, headers, inject_id)
+    inject_level, inject_traces = _inject_level_terminal(status_body)
     targets: list[dict[str, Any]] = []
     type_totals: list[str] = []
     notes: list[str] = []
@@ -311,7 +339,26 @@ async def _target_traces(
 
     gate = asyncio.Semaphore(_TRACE_READS_IN_FLIGHT)
 
+    def _covered_by_inject_level(target: dict[str, Any]) -> tuple[str, str]:
+        if inject_level is None:
+            why = f"inject status not read ({status_err})" if status_err else "no COMPLETE inject-level trace yet"
+            return "PENDING", (
+                f"- {_target_label(target)}: pending, {why}; wait for the inject-level trace "
+                f"(network injectors write one trace for all manual targets)"
+            )
+        line = (
+            f"- {_target_label(target)}: {inject_level.get('execution_status', '?')} "
+            f"{inject_level.get('execution_action', '?')} at {inject_level.get('execution_time', '?')} "
+            f"({_INJECT_LEVEL_NOTE})"
+        )
+        cause = _failure_cause(inject_traces, inject_level)
+        if cause is not None:
+            line += "\n" + _cause_line(cause)
+        return str(inject_level.get("execution_status") or "?"), line
+
     async def _one(target: dict[str, Any]) -> tuple[str, str]:
+        if target.get("target_type") in _INJECT_LEVEL_TARGET_TYPES:
+            return _covered_by_inject_level(target)
         async with gate:
             resp, err = await _api(
                 base_url,
@@ -504,23 +551,25 @@ async def honour_asked_targets(
 
     OpenAEV adds the asset groups of the tag rules matching a scenario's tags
     when it creates an inject (TagRuleService.applyTagRuleToInjectCreation);
-    its update route applies no tag rule. When the created inject (*path* is
-    its update route) stores ids beyond a non-empty asked list, the full stored
-    inject is sent back with only the asked relations replaced and the answer
-    is read back (xtm-one #2973, #3101). Returns the inject to report (the
-    update's answer, else *created*) and one line saying what was removed or
-    why nothing was; ``(created, "")`` when nothing was added or
+    its update route applies no tag rule. A caller who names at least one
+    target (an asset or an asset group) means exactly those: both relations are
+    exact, so groups stored while only assets were asked are extra too
+    (xtm-one #4583). When the created inject (*path* is its update route)
+    stores an id the caller did not ask, the full stored inject is sent back
+    with both relations replaced by the asked lists (an empty one included) and
+    the answer is read back (xtm-one #2973, #3101). Returns the inject to
+    report (the update's answer, else *created*) and one line saying what was
+    removed or why nothing was; with no target asked at all, the line names
+    the tag-rule targets kept; ``(created, "")`` when nothing was added or
     *keep_tag_rule_targets* keeps OpenAEV's targets (the targets line names
     them).
     """
-    removed = extra_target_ids(created, asked_assets, asked_groups)
+    if not asked_assets and not asked_groups:
+        return created, _tag_rule_targets_kept(created)
+    removed = extra_target_ids(created, asked_assets, asked_groups, exact=True)
     if not removed or keep_tag_rule_targets:
         return created, ""
-    changes: dict[str, Any] = {}
-    if asked_assets:
-        changes["inject_assets"] = asked_assets
-    if asked_groups:
-        changes["inject_asset_groups"] = asked_groups
+    changes: dict[str, Any] = {"inject_assets": asked_assets, "inject_asset_groups": asked_groups}
     kept = (
         f"Warning: OpenAEV's tag rules added {', '.join(removed)} and the asked targets "
         "could not be written back ({why}); the inject targets them. Update it with "
@@ -536,11 +585,28 @@ async def honour_asked_targets(
     if err or put is None:
         return created, kept.format(why="the update failed")
     stored = put.json()
-    if extra_target_ids(stored, asked_assets, asked_groups):
+    if extra_target_ids(stored, asked_assets, asked_groups, exact=True):
         return stored, kept.format(why="the update still stores them")
     return stored, (
         f"Tag-rule targets removed to honour the asked targets: {', '.join(removed)} "
         "(pass keep_tag_rule_targets=true to keep OpenAEV's tag rules)."
+    )
+
+
+def _tag_rule_targets_kept(created: Any) -> str:
+    """The line of a create that asked no target: what OpenAEV's tag rules stored.
+
+    With no target asked, the targets OpenAEV's tag rules added are the only
+    ones and are kept (xtm-one #4583); the line names them so the caller sees
+    the scope before a launch. Empty when the inject stores none.
+    """
+    if not isinstance(created, dict):
+        return ""
+    stored = _relation_ids(created.get("inject_asset_groups"), "asset_group_id")
+    if not stored:
+        return ""
+    return (
+        f"No target was asked: the asset groups OpenAEV's tag rules added are kept as the targets: {', '.join(stored)}."
     )
 
 
@@ -817,7 +883,7 @@ async def replace_inject(
             f"Old inject {inject_id} disabled; its execution history and findings stay on it "
             "(delete it only when that history is not needed)."
         )
-    lines += [t for t in (inject_targets_line(created, asked_assets, asked_groups), honour_note) if t]
+    lines += [t for t in (inject_targets_line(created, asked_assets, asked_groups, exact=True), honour_note) if t]
     return "\n".join(lines)
 
 
@@ -849,6 +915,7 @@ def register(
         limit: int | None = None,
         offset: int = 0,
         keep_tag_rule_targets: bool = False,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         scope = (scope or "scenario").strip().lower()
@@ -1066,7 +1133,8 @@ def register(
                     asked_groups,
                     keep_tag_rule_targets,
                 )
-            lines += [t for t in (targets_note, inject_targets_line(i, asked_assets, asked_groups), honour_note) if t]
+            targets = inject_targets_line(i, asked_assets, asked_groups, exact=action == "create")
+            lines += [t for t in (targets_note, targets, honour_note) if t]
             return "\n".join(lines)
 
         if action == "replace":
@@ -1110,8 +1178,32 @@ def register(
             )
             if err:
                 return err
-            i = resp.json()
-            return f"Duplicated inject - new id: {i.get('inject_id')}."
+            i = json_of(resp)
+            new_id = str(i.get("inject_id") or "") if isinstance(i, dict) else ""
+            if not new_id:
+                return "Duplicated inject, but OpenAEV returned no id for the copy."
+
+            async def read_copy() -> tuple[object, str | None]:
+                got, gerr = await _api(base_url, headers, "get", f"{base}/injects/{new_id}", "read inject copy")
+                return json_of(got), gerr
+
+            async def write_copy(stored: dict[str, Any], name: str) -> str | None:
+                body, refusal = stored_inject_input(stored, {"inject_title": name})
+                if refusal:
+                    return refusal
+                _, werr = await _api(
+                    base_url, headers, "put", f"{base}/injects/{new_id}", "name inject copy", json=body
+                )
+                return werr
+
+            async def siblings(_base_name: str) -> set[str]:
+                got, gerr = await _api(base_url, headers, "get", f"{base}/injects", "list sibling injects")
+                return set() if gerr else names_of(json_of(got), "inject_title")
+
+            label, name_err = await rename_copy(
+                read_copy, write_copy, "inject_title", purpose=copy_purpose, ref=new_id, siblings=siblings
+            )
+            return copy_answer("inject", new_id, label, name_err)
 
         if action == "activation":
             if not inject_id:
@@ -1212,7 +1304,7 @@ def register(
                 "(inject_id - each target's terminal trace, counts, timing). Simulation-only: "
                 "'trigger' (manually fire an inject against live assets), 'set_status' "
                 "(inject_id + status + optional message), 'results'. Use "
-                "search_openaev_injector_contracts to find injector_contract_id."
+                "search_openaev_injector_contracts to find injector_contract_id." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -1266,6 +1358,7 @@ def register(
                         "default": 0,
                         "description": "get/status: char offset of a cut answer; target_traces: first target (limit per answer, default 100).",
                     },
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },

@@ -282,3 +282,110 @@ def test_failure_cause_is_none_on_success_and_message_is_truncated() -> None:
     assert _failure_cause([{"execution_action": "EXECUTION", "execution_status": "ERROR"}, ok], ok) is None
     line = _cause_line({"execution_action": "X", "execution_status": "ERROR", "execution_message": "a" * 2000})
     assert f"[{2000 - _CAUSE_MESSAGE_CHARS} more chars]" in line
+
+
+_MANUAL = [
+    {"target_id": "m1", "target_type": "MANUAL", "target_name": "10.0.0.5"},
+    {"target_id": "m2", "target_type": "MANUAL", "target_name": "scan.example.org"},
+]
+
+
+class _ManualApi(_Api):
+    """Two MANUAL targets, one ASSETS target; per-target traces of MANUAL answer [] (OpenAEV by design)."""
+
+    def __init__(self, main_traces: list[dict]) -> None:
+        super().__init__()
+        self.main_traces = main_traces
+
+    async def __call__(self, base_url, headers, method, path, action, **kw):
+        if path.endswith("/targets/MANUAL/search"):
+            self.calls.append((method, path, kw.get("params")))
+            return _Resp({"content": _MANUAL, "totalElements": 2}), None
+        if path.endswith("/targets/ASSETS/search"):
+            self.calls.append((method, path, kw.get("params")))
+            return _Resp({"content": _ASSETS[:1], "totalElements": 1}), None
+        if path == "/api/injects/execution-traces" and kw["params"]["targetType"] == "MANUAL":
+            self.calls.append((method, path, kw.get("params")))
+            return _Resp([]), None
+        if path == "/api/injects/status":
+            self.calls.append((method, path, kw.get("params")))
+            return _Resp(
+                {
+                    "status_name": "SUCCESS",
+                    "tracking_sent_date": "2026-11-23T16:28:01Z",
+                    "status_main_traces": self.main_traces,
+                }
+            ), None
+        return await super().__call__(base_url, headers, method, path, action, **kw)
+
+
+_NMAP_COMPLETE = [
+    {
+        "execution_status": "INFO",
+        "execution_action": "START",
+        "execution_time": "2026-11-23T16:28:02Z",
+        "execution_message": "Nmap started",
+    },
+    {
+        "execution_status": "SUCCESS",
+        "execution_action": "COMPLETE",
+        "execution_time": "2026-11-23T16:30:00Z",
+        "execution_message": "<nmaprun>...</nmaprun>",
+    },
+]
+
+
+async def test_manual_targets_are_reported_from_the_inject_level_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.integrations.providers.openaev import injects
+
+    api = _ManualApi(_NMAP_COMPLETE)
+    monkeypatch.setattr(injects, "_api", api)
+    content = await _run({"action": "target_traces", "scope": "global", "inject_id": "i1"})
+    for name, tid in (("10.0.0.5", "m1"), ("scan.example.org", "m2")):
+        assert (
+            f"MANUAL {name} (id: {tid}): SUCCESS COMPLETE at 2026-11-23T16:30:00Z "
+            "(inject-level trace; network injectors write one trace for all manual targets)"
+        ) in content
+    assert "  MANUAL 2: SUCCESS 2" in content
+    assert "NO_TRACE" not in content and "no trace yet" not in content
+    # The per-target endpoint is never asked for MANUAL; ASSETS keeps its lookup.
+    trace_reads = [c for c in api.calls if c[1] == "/api/injects/execution-traces"]
+    assert [c[2]["targetType"] for c in trace_reads] == ["ASSETS"]
+    assert "ASSETS host-1 (id: a1): SUCCESS COMPLETE" in content
+
+
+async def test_manual_targets_stay_pending_without_an_inject_level_complete_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.integrations.providers.openaev import injects
+
+    monkeypatch.setattr(injects, "_api", _ManualApi(_NMAP_COMPLETE[:1]))
+    content = await _run({"action": "target_traces", "scope": "global", "inject_id": "i1"})
+    assert content.count("pending, no COMPLETE inject-level trace yet; wait for the inject-level trace") == 2
+    assert "  MANUAL 2: PENDING 2" in content
+    assert "no trace yet" not in content.replace("inject-level trace yet", "")
+
+
+async def test_an_error_inject_level_trace_carries_its_cause_to_manual_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.integrations.providers.openaev import injects
+
+    traces = [
+        {
+            "execution_status": "ERROR",
+            "execution_action": "EXECUTION",
+            "execution_time": "2026-11-23T16:29:00Z",
+            "execution_message": "host unreachable",
+        },
+        {
+            "execution_status": "ERROR",
+            "execution_action": "COMPLETE",
+            "execution_time": "2026-11-23T16:30:00Z",
+            "execution_message": "failed",
+        },
+    ]
+    monkeypatch.setattr(injects, "_api", _ManualApi(traces))
+    content = await _run({"action": "target_traces", "scope": "global", "inject_id": "i1"})
+    assert "  MANUAL 2: ERROR 2" in content
+    assert content.count("host unreachable") == 2

@@ -486,19 +486,36 @@ def _unresolved_refs(bundle: dict) -> list[str]:
     return [message for _, message in _dangling_refs(bundle)]
 
 
+# The marking fields of a STIX object, list indexes removed (see _dangling_refs).
+_MARKING_FIELDS = frozenset({"object_marking_refs", "granular_markings.marking_ref"})
+
+
+def _is_marking_ref(field: str, ref: str) -> bool:
+    return field in _MARKING_FIELDS and ref.startswith("marking-definition--")
+
+
 def _split_dangling_against_input(candidate: dict, original: dict) -> tuple[list[str], list[str]]:
     """Split the candidate's dangling refs into ``(introduced, inherited)``.
 
     A ref already dangling at the same object and field of the input bundle is
     inherited: a lossless transformer must keep it, so it is only reported.
+    A marking-definition ref (object_marking_refs, granular_markings) dangling
+    anywhere in the input is inherited on any object, a new one included: an
+    object the agent adds carries the markings of its container, and an input
+    bundle may omit a marking definition (an OpenCTI statement marking).
     Any other dangling ref was introduced or newly broken by the agent.
     """
-    inherited_keys = {key for key, _ in _dangling_refs(original)}
+    original_dangling = [key for key, _ in _dangling_refs(original)]
+    inherited_keys = set(original_dangling)
+    inherited_markings = {ref for _, field, ref in original_dangling if _is_marking_ref(field, ref)}
     introduced: list[str] = []
     inherited: list[str] = []
     for key, message in _dangling_refs(candidate):
+        _, field, ref = key
         if key in inherited_keys:
             inherited.append(f"{message[:-1]}: already dangling in input_bundle.")
+        elif ref in inherited_markings and _is_marking_ref(field, ref):
+            inherited.append(f"{message[:-1]}: marking already dangling in input_bundle.")
         else:
             introduced.append(message)
     return introduced, inherited
@@ -750,7 +767,9 @@ def build_stix_bundle_validator_tool(
     alone.  Elsewhere a ref may legitimately point to an object already in
     OpenCTI, so it is only reported.  With ``input_bundle`` given, a ref that
     was already dangling at the same object and field of the input stays a
-    warning even in strict mode: only the refs the agent introduced fail.  The
+    warning even in strict mode: only the refs the agent introduced fail; a
+    marking-definition ref dangling anywhere in the input is accepted on any
+    object, a new one included.  The
     same holds for a stix2 spec defect of an input object (same id, same
     error), checked object by object.
 

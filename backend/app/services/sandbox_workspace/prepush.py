@@ -40,6 +40,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.services.sandbox_workspace.checkout import (
+    CHECKOUT_FILES,
     RECORD_NAMES,
     CheckoutChanges,
     CheckoutRecord,
@@ -90,7 +91,7 @@ def fingerprint(record: CheckoutRecord, entries: Mapping[str, object], spec: Che
     pairs: list[str] = []
     for workspace_path, entry in entries.items():
         repo_path = record.repo_path(str(workspace_path))
-        if repo_path is None or repo_path in RECORD_NAMES or is_generated(repo_path):
+        if repo_path is None or repo_path in CHECKOUT_FILES or is_generated(repo_path):
             continue
         if _guarded(repo_path, spec):
             pairs.append(f"{repo_path}\0{getattr(entry, 'sha256', '') or ''}")

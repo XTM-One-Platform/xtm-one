@@ -1133,6 +1133,7 @@ BUILTIN_AGENTS: list[dict] = [
             "add_opencti_marking",
             "add_opencti_to_container",
             "apply_opencti_draft",
+            "create_opencti_background_task",
             "create_opencti_container",
             "create_opencti_draft",
             "create_opencti_entity",
@@ -1144,6 +1145,7 @@ BUILTIN_AGENTS: list[dict] = [
             "create_opencti_relationship",
             "delete_opencti_draft",
             "delete_opencti_entity",
+            "delete_opencti_file",
             "delete_opencti_relationship",
             "edit_opencti_playbook_graph",
             "import_opencti_dashboard",
@@ -3430,7 +3432,14 @@ CTEM_EXPOSURE_PROOF_RULE = (
     "ctem_case.sla_breached files or refiles no remediation decision for it: it notes the "
     "breach and files or keeps the validation decision. When the reachability control is "
     "missing from a recurring port-scan scenario, the validation decision may also propose "
-    "adding it, so that scenario's results become reusable."
+    "adding it, so that scenario's results become reusable. The protocol of each port is carried "
+    "(#4623): for a UDP port (161/udp) the one-off check is a UDP-capable check, Nmap -sU -p "
+    "and the port number, or a service-specific UDP probe, never a TCP connect; a TCP-only recurring scan never "
+    "covers a UDP port (nor a UDP-only scan a TCP port); the validation is recorded with "
+    "control.ports naming each port read with its protocol, and a check that never read a port "
+    "over its own protocol is recorded inconclusive. When the OpenAEV instance holds no "
+    "UDP-capable inject contract, the validation gate says so and recommends its ticket instead "
+    "option (ticket_instead)."
 )
 
 
@@ -3472,7 +3481,10 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "to it and stop, never a second loop), set the case in_progress, run your loop "
             "and write every result on the case: the validation with "
             "record_ctem_case_validation, the ticket with sync_ctem_case_ticket, notes "
-            "with update_ctem_case. A second open case for the same fix (the same product under another "
+            "with update_ctem_case. Just before every state write or gate filing, re-read the case "
+            "with get_ctem_case and pass the state it shows as expected_state; when the case is "
+            "closed (resolved, accepted_risk, mitigated_watching), add one note to the work item and "
+            "stop: a person may have closed it while you worked. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
             "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
             + CTEM_STALE_ASSET_PROOF_RULE
@@ -3556,7 +3568,8 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             f"item keyed `{fleet_key}:case:` followed by the case id gets a note. An approved validation "
             "launches the scope the answer chose: a plain approve or the default option launches the "
             "default scope, the scenario's own targets (manage_openaev_scenario launch without asset_ids), "
-            "or on a bounded case its own assets; "
+            "or on a bounded case its own assets (launch with case_id and their asset_ids: the case "
+            "scenario completed in place and launched itself, never a copy); "
             "the sample option or assets the person named launches the sample (launch with those "
             "asset_ids, a copy of the scenario, the original unchanged). An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "

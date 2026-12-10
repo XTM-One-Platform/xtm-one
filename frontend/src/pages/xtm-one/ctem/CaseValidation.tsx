@@ -12,6 +12,7 @@
  */
 import { Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
+import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
@@ -20,7 +21,6 @@ import { useWorkItems } from "@/hooks/api/useWorkItemApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useFormatter } from "@/i18n";
 import { GATE_CARD_STATUS_LABEL, latestGate } from "./case-gates";
-import { PROVIDER_NAMES } from "./case-loop";
 import { VALIDATION_GATE, autoPassReason, chosenOptionLabel, latestValidations, validationDecisionKey } from "./case-validation";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
@@ -31,6 +31,7 @@ import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
 import { validationScopeLine } from "./validation-sample";
+import { validationProviderKey, validationProviderName } from "./validation-provider";
 
 /** The result word of a validation reference, translated where drawn. @i18n-keys */
 const RESULT_LABEL = {
@@ -76,8 +77,18 @@ const RESULT_ICON: Record<keyof typeof RESULT_LABEL, IconName> = {
   inconclusive: "circle-question-mark",
 };
 
-/** DS logos of the validation providers a case can carry; their names come from case-loop's shared map. */
+/**
+ * The DS emblems of the modules a validation can come from; every other provider draws
+ * its Integrations catalog logo, the generic integration glyph when it has none (#4603).
+ */
 const PROVIDER_ICON = { openaev: "custom/openaev", opencti: "custom/opencti" } as const;
+
+/** The mark before a validation provider's name: the module emblem, else the catalog logo. */
+function ValidationProviderMark({ provider }: { provider: string }) {
+  const key = validationProviderKey(provider);
+  if (key && key in PROVIDER_ICON) return <CaseIcon name={PROVIDER_ICON[key as keyof typeof PROVIDER_ICON]} />;
+  return <ProviderLogo provider={key ?? provider} decorative className="h-4 w-4 shrink-0" />;
+}
 
 export function CaseValidation({
   caseId,
@@ -216,8 +227,8 @@ export function CaseValidation({
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="inline-flex items-center gap-1.5 font-medium" data-testid="ctem-case-validation-provider">
-                      {v.provider in PROVIDER_ICON && <CaseIcon name={PROVIDER_ICON[v.provider as keyof typeof PROVIDER_ICON]} />}
-                      {PROVIDER_NAMES[v.provider] ?? v.provider}
+                      <ValidationProviderMark provider={v.provider} />
+                      {validationProviderName(v.provider)}
                     </span>
                     {label ? (
                       <ToneBadge

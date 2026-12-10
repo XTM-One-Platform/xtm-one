@@ -20,7 +20,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -396,6 +396,79 @@ async def cves_bulk(
         logger.warning("CTEM scope gate: OpenCTI CVE bulk lookup failed: %s", format_exception_message(exc))
     _add("bulk_cves_answered", len(out))
     return out, (LOOKUP_READ if out else LOOKUP_FAILED)
+
+
+#: #4524: the OpenCTI reads :func:`reads_with_access` keeps in flight at once, on one client.
+BULK_READ_CONCURRENCY = 8
+
+Read = Callable[[httpx.AsyncClient, str, dict[str, str]], Awaitable[Any]]
+
+
+async def reads_with_access(
+    db: AsyncSession,
+    reader: uuid.UUID | None,
+    reads: dict[Any, Read],
+    *,
+    release: bool = False,
+    stats: dict[str, float] | None = None,
+) -> dict[Any, Any]:
+    """#4524: many OpenCTI *reads* (key to ``read(client, base_url, headers)``) with *reader*'s access, read once.
+
+    The prefetch read each row's threat software and fixed versions one by one, each with its own credential
+    lookup and HTTP client: here the credential is looked up once, one client serves every read,
+    :data:`BULK_READ_CONCURRENCY` at a time, all of them ending by the read deadline (:func:`read_timeout`).
+    Answers each key whose read ended: its answer, ``None`` when OpenCTI failed; a key the deadline cut, or
+    every key when the access is missing or unreadable, is absent (its row reads it one by one, as before).
+    Never raises. *stats* (when given) adds ``row_reads``, ``row_reads_answered`` and ``row_credentials``.
+    """
+    stats = {} if stats is None else stats
+
+    def _add(name: str, value: float) -> None:
+        stats[name] = round(stats.get(name, 0.0) + value, 3)
+
+    if reader is None or not reads or read_timeout() is None:
+        return {}
+    from app.integrations.providers.opencti.capabilities import attach_probe
+    from app.services.ctem_metrics_collector import _user_creds
+
+    started = time.monotonic()
+    try:
+        cred = await _user_creds(db, str(reader), "opencti", release=release)
+    except Exception as exc:  # unreadable credentials: nothing is guessed
+        logger.info("CTEM scope gate: OpenCTI access unreadable: %s", format_exception_message(exc))
+        return {}
+    finally:
+        _add("row_credentials", time.monotonic() - started)
+    timeout = read_timeout()
+    if cred is None or timeout is None:
+        return {}
+    base_url, headers = cred
+    probe = attach_probe(headers, base_url)
+    slots = asyncio.Semaphore(BULK_READ_CONCURRENCY)
+    out: dict[Any, Any] = {}
+
+    async def one(client: httpx.AsyncClient, key: Any, read: Read) -> None:
+        async with slots:
+            if read_timeout() is None:
+                return
+            try:
+                out[key] = await read(client, base_url, probe)
+            except Exception as exc:
+                logger.info("CTEM scope gate: OpenCTI read failed: %s", format_exception_message(exc))
+                out[key] = None
+
+    _add("row_reads", len(reads))
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            await asyncio.wait_for(
+                asyncio.gather(*(one(client, key, read) for key, read in reads.items())), timeout=timeout
+            )
+    except TimeoutError:
+        logger.warning("CTEM scope gate: OpenCTI row reads timed out after %.1fs", timeout)
+    except Exception as exc:
+        logger.warning("CTEM scope gate: OpenCTI row reads failed: %s", format_exception_message(exc))
+    _add("row_reads_answered", sum(1 for value in out.values() if value is not None))
+    return out
 
 
 def remediating_versions(relations: list[dict[str, Any]]) -> list[str]:

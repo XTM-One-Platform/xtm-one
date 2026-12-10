@@ -51,5 +51,56 @@ async def test_expired_or_missing_credentials_are_asked_again(monkeypatch) -> No
     assert calls == 2
 
     monkeypatch.setattr(source, "_CREDS_MEMO_SECONDS", 0.0)  # every held value is past its window
+    monkeypatch.setattr(source, "_CREDS_STALE_SECONDS", 0.0)  # and past its stale window
     assert await source._viewer_creds(object(), "u1", "openaev") == ("https://aev.example", {"a": "c"})
     assert calls == 3
+
+
+class _Session:
+    async def __aenter__(self):
+        return object()
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_stale_credentials_answer_while_resolved_again_in_the_background(monkeypatch) -> None:
+    """Past the fresh minute the held credentials answer at once and one background resolution
+    replaces them (ctem.one, build 67318a9: 1.3 to 3.5 s of the products step otherwise)."""
+    answers = [("https://opencti.example", {"t": "1"}), ("https://opencti.example", {"t": "2"})]
+    calls = 0
+
+    async def creds(db, user_id, provider, *, release=True):
+        nonlocal calls
+        calls += 1
+        return answers.pop(0)
+
+    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "_open_session", _Session)
+    assert await source._viewer_creds(object(), "u1", "opencti") == ("https://opencti.example", {"t": "1"})
+
+    monkeypatch.setattr(source, "_CREDS_MEMO_SECONDS", 0.0)  # past the fresh window, within the stale one
+    stale = await source._viewer_creds(object(), "u1", "opencti")
+    again = await source._viewer_creds(object(), "u1", "opencti")
+    assert stale == again == ("https://opencti.example", {"t": "1"})
+    task = source._CREDS_REFRESHES[("u1", "opencti")]
+    await task
+    assert calls == 2  # one background resolution for both stale reads
+    assert source._creds_memo[("u1", "opencti")][1] == ("https://opencti.example", {"t": "2"})
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_who_lost_access_is_forgotten_by_the_background_resolution(monkeypatch) -> None:
+    answers: list[tuple[str, dict[str, str]] | None] = [("https://aev.example", {"a": "b"}), None]
+
+    async def creds(db, user_id, provider, *, release=True):
+        return answers.pop(0)
+
+    monkeypatch.setattr(source, "_user_creds", creds)
+    monkeypatch.setattr(source, "_open_session", _Session)
+    await source._viewer_creds(object(), "u1", "openaev")
+    monkeypatch.setattr(source, "_CREDS_MEMO_SECONDS", 0.0)
+    await source._viewer_creds(object(), "u1", "openaev")
+    await source._CREDS_REFRESHES[("u1", "openaev")]
+    assert ("u1", "openaev") not in source._creds_memo

@@ -54,6 +54,7 @@ from app.services import ctem_loop_measures as measures
 from app.services import ctem_signals as signal_store
 from app.services import ctem_ticketing as ticketing
 from app.services import ctem_version_match as version_match
+from app.services.ctem_case_chat import CaseChatTarget
 from app.services.ctem_verticals import normalize_vertical
 from app.services.organizations import get_primary
 
@@ -207,7 +208,7 @@ async def visible_case(
         if not store.is_lock_wait(exc):
             raise
         await db.rollback()
-        raise HTTPException(status_code=409, detail=store.busy_answer(case_id)) from exc
+        raise HTTPException(status_code=409, detail=await store.busy_answer_now(case_id)) from exc
     if found is None:
         return None
     case, rows, events = found
@@ -1151,6 +1152,72 @@ async def get_ctem_case(
         await case_stall.with_next_check(db, [body])
     response.headers["Server-Timing"] = view_of.server_timing(phases)
     return body
+
+
+async def _case_chat_target(db: AsyncSession, case_id: uuid.UUID, user: User) -> tuple[Any, CaseChatTarget]:
+    """The case the caller sees (else the page's 404) and who a chat about it opens with (#4629)."""
+    from app.services import ctem_case_chat as case_chat
+
+    _require_xtm_one()
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, read_only=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    case = shown[0][0]
+    owner = await case_routing.owner_view(db, case)
+    return case, await case_chat.chat_target(db, user, owner)
+
+
+@router.get("/{case_id}/chat")
+async def get_ctem_case_chat(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Who a chat about the case opens with (#4629): the owning fleet's orchestrator, or why none can.
+
+    ``reason`` is one of ``ctem_case_chat.REASONS`` when ``available`` is false.
+    """
+    _case, target = await _case_chat_target(db, case_id, user)
+    answer: dict[str, Any] = target.as_dict()
+    return answer
+
+
+@router.post("/{case_id}/chat")
+async def start_ctem_case_chat(
+    case_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Start a conversation about the case with the agent that runs it (#4629).
+
+    The conversation is the caller's own, with the owning fleet's orchestrator,
+    bound to the case (``Conversation.ctem_case_id``): every turn carries the
+    case as the caller sees it then. Nothing is sent for the caller. 404 on a
+    case they do not see; 409 with the reason when no agent can take the chat;
+    the chat gate answers its own refusal.
+    """
+    from app.api.deps import require_chat_enabled
+    from app.api.v1 import chat as chat_api
+    from app.models.chat import Conversation
+
+    case, target = await _case_chat_target(db, case_id, user)
+    if target.reason is not None:
+        raise HTTPException(status_code=409, detail=target.reason)
+    await require_chat_enabled(db)
+    title = str(getattr(case, "title", "") or "").strip()[:200] or None
+    created = await chat_api.create_conversation(
+        body=chat_api.ConversationCreate(agent_id=target.agent_id, title=title),
+        user=user,
+        db=db,
+        _chat_gate=None,
+    )
+    conv = await db.get(Conversation, uuid.UUID(created.id))
+    if conv is None:  # created on this session a moment ago
+        raise HTTPException(status_code=500, detail="Conversation not created")
+    conv.ctem_case_id = case.id
+    await db.commit()
+    return {**target.as_dict(), "conversation_id": created.id}
 
 
 #: The session the case page's independent detail reads open (#1986): each group of reads runs on

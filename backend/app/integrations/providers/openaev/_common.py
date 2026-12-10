@@ -20,6 +20,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from dataclasses import replace as _dc_replace
 from typing import Any
 from urllib.parse import quote, unquote
 
@@ -183,6 +184,8 @@ def inject_targets_line(
     inject: Any,
     asked_asset_ids: list[str] | None = None,
     asked_asset_group_ids: list[str] | None = None,
+    *,
+    exact: bool = False,
 ) -> str:
     """One line naming the targets an inject answer stores on its relations.
 
@@ -197,6 +200,8 @@ def inject_targets_line(
     tenant without an error. Ids stored BEYOND a non-empty asked list are named
     too: OpenAEV adds the asset groups of the tag rules matching a scenario's
     tags on inject creation, which widens the scope the caller asked for.
+    *exact* (a create) names every stored id the caller did not ask, an empty
+    relation included, as soon as one target was asked (xtm-one #4583).
     """
     if not inject_carries_relations(inject):
         return ""
@@ -213,7 +218,7 @@ def inject_targets_line(
     missing += [g for g in asked_asset_group_ids or [] if g not in groups]
     if missing:
         line += f" Not stored: {', '.join(missing)}; unknown id or another tenant."
-    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids)
+    added = extra_target_ids(inject, asked_asset_ids, asked_asset_group_ids, exact=exact)
     if added:
         line += f" Added by OpenAEV beyond those asked (tag rules of the scenario's tags): {', '.join(added)}."
     content = inject.get("inject_content")
@@ -239,22 +244,28 @@ def extra_target_ids(
     inject: Any,
     asked_asset_ids: list[str] | None = None,
     asked_asset_group_ids: list[str] | None = None,
+    *,
+    exact: bool = False,
 ) -> list[str]:
-    """The ids an inject stores beyond a non-empty asked list, assets then groups.
+    """The ids an inject stores beyond the asked lists, assets then groups.
 
     An asked list that is None or empty asks for nothing in particular: no id
-    of that relation is extra.
+    of that relation is extra. With *exact* (an inject create whose caller
+    named at least one target, xtm-one #4583) both relations are exact: an
+    empty asked list makes every stored id of that relation extra. *exact*
+    with no target asked at all asks nothing.
     """
     if not inject_carries_relations(inject):
         return []
+    exact = exact and bool(asked_asset_ids or asked_asset_group_ids)
     out: list[str] = []
-    if asked_asset_ids:
-        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in asked_asset_ids]
-    if asked_asset_group_ids:
+    if asked_asset_ids or exact:
+        out += [a for a in _relation_ids(inject.get("inject_assets"), "asset_id") if a not in (asked_asset_ids or [])]
+    if asked_asset_group_ids or exact:
         out += [
             g
             for g in _relation_ids(inject.get("inject_asset_groups"), "asset_group_id")
-            if g not in asked_asset_group_ids
+            if g not in (asked_asset_group_ids or [])
         ]
     return out
 
@@ -2110,6 +2121,50 @@ class Finding:
     seen_reported: bool = False
     #: ``finding_name``: what a ``text`` finding is about (``discovered_hosts``); ``""`` when none (#4292).
     name: str = ""
+    #: #4557: ``ACTIVE`` | ``PASSIVE`` (``finding_observation``); ``ACTIVE`` when OpenAEV answers none.
+    observation: str = "ACTIVE"
+    #: #4557: the ids (or names) of ``finding_tags``.
+    tags: tuple[str, ...] = ()
+    #: #4557: the finding's own severity word when OpenAEV answers one (a weakness), else ``""``.
+    severity: str = ""
+    #: #4557: the host the location names (``finding_location.target_name``), else ``""``.
+    location_name: str = ""
+    #: #4557: True when the answer says which inject the finding came from (its inject field is present).
+    inject_known: bool = False
+    #: #4557: True when the answer carried ``finding_observation`` (an older OpenAEV answers none).
+    observation_reported: bool = False
+    #: #4557: the injector type of the inject that found it (``openaev_censys``), set by the reader
+    #: that read the inject (:func:`finding_with_source`); ``""`` when unread.
+    source: str = ""
+
+    @property
+    def passive(self) -> bool:
+        """#4557: a passive observation: OpenAEV says ``PASSIVE``, or its source contract is passive.
+
+        OpenAEV stamps ``finding_observation`` only on the outputs it reads it for
+        (:data:`OBSERVATION_STAMPED_TYPES`, OpenAEV #10424) and answers its ``ACTIVE`` default
+        otherwise, so a finding of a passive-source injector (:data:`PASSIVE_SOURCE_INJECTOR_TYPES`:
+        Censys, Shodan) is passive whenever the observation is absent or was never stamped for its type.
+        """
+        if self.observation == "PASSIVE":
+            return True
+        if self.source not in PASSIVE_SOURCE_INJECTOR_TYPES:
+            return False
+        return not self.observation_reported or self.type not in OBSERVATION_STAMPED_TYPES
+
+    @property
+    def orphan(self) -> bool:
+        """#4557: linked to nothing: no asset, no location host and no live inject (OpenAEV #10455).
+
+        Only when the answer carries the inject field: an answer that says nothing of it is never orphan.
+        """
+        return self.inject_known and not self.inject_id and not self.assets and not self.location_name
+
+    @property
+    def unlinked(self) -> bool:
+        """#4557: a live inject found it, but on no asset and no location host (a discovered host that
+        is no asset, OpenAEV Auto-Create off): a host to review, never a case on its own."""
+        return bool(self.inject_id) and not self.assets and not self.location_name
 
     @property
     def closed(self) -> bool:
@@ -2122,7 +2177,9 @@ class Finding:
 
     @property
     def asset_labels(self) -> tuple[str, ...]:
-        """Each asset's name, else its id."""
+        """Each asset's name, else its id; #4557: the location's host when no asset is named."""
+        if self.location_name and not any(n for _i, n in self.assets):
+            return (self.location_name,)
         return tuple(dict.fromkeys(n or i for i, n in self.assets if n or i))
 
 
@@ -2150,6 +2207,9 @@ def parse_finding(raw: Any) -> Finding | None:
         return None
     inject = raw.get("finding_inject")
     inject_id = (inject.get("inject_id") if isinstance(inject, dict) else None) or raw.get("finding_inject_id")
+    if isinstance(inject_id, list):
+        # ``GET /api/findings/{id}`` answers the injects of every occurrence as a list of ids.
+        inject_id = next((str(i) for i in inject_id if i), None)
     status = str(raw.get("finding_status") or "").strip().upper() or None
 
     def _text(key: str) -> str | None:
@@ -2175,7 +2235,51 @@ def parse_finding(raw: Any) -> Finding | None:
         last_seen=last_seen or updated_at,
         seen_reported=last_seen is not None,
         name=str(raw.get("finding_name") or "").strip(),
+        observation=str(raw.get("finding_observation") or "").strip().upper() or "ACTIVE",
+        tags=_finding_tags(raw.get("finding_tags")),
+        severity=str(raw.get("finding_severity") or "").strip().lower(),
+        location_name=_location_name(raw.get("finding_location")),
+        inject_known="finding_inject" in raw or "finding_inject_id" in raw,
+        observation_reported=bool(str(raw.get("finding_observation") or "").strip()),
     )
+
+
+#: #4557: the injector types of passive sources: third-party lookups (internet scan data), never
+#: a check of the host (``injector_type`` of OpenAEV-Platform/injectors ``censys`` and ``shodan``).
+PASSIVE_SOURCE_INJECTOR_TYPES: frozenset[str] = frozenset({"openaev_censys", "openaev_shodan"})
+#: #4557: the finding types OpenAEV stamps ``finding_observation`` on (OpenAEV #10424: port scan and
+#: CVE outputs); on any other type the field is its ``ACTIVE`` default, never an observation.
+OBSERVATION_STAMPED_TYPES: frozenset[str] = frozenset({"portscan", "cve"})
+
+
+def inject_source(raw: Any) -> str:
+    """#4557: the injector type an OpenAEV inject answer names (``inject_type``), lower case, else ``""``."""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("inject_type") or "").strip().lower()
+
+
+def finding_with_source(finding: Finding, source: str) -> Finding:
+    """#4557: *finding* with the injector type of its inject (pure); unchanged when *source* is empty."""
+    source = str(source or "").strip().lower()
+    return _dc_replace(finding, source=source) if source else finding
+
+
+def _finding_tags(raw: Any) -> tuple[str, ...]:
+    """#4557: ``finding_tags`` as id strings or tag objects, each once."""
+    out: list[str] = []
+    for t in raw if isinstance(raw, list) else []:
+        value = (t.get("tag_name") or t.get("tag_id")) if isinstance(t, dict) else t
+        if value and str(value) not in out:
+            out.append(str(value))
+    return tuple(out)
+
+
+def _location_name(raw: Any) -> str:
+    """#4557: the host ``finding_location`` names (an object answer); ``""`` for an id or none."""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("target_name") or raw.get("location_target_name") or "").strip()
 
 
 @asynccontextmanager
@@ -2327,13 +2431,14 @@ def _annotate_not_found(err: str) -> str:
     if not is_not_found_error(err):
         return err
     return (
-        f"{err} In OpenAEV a 404 can mean three different things: the entity "
-        "really does not exist, the API token lacks permission for it (RBAC "
-        "denials are deliberately reported as 404, not 403), or the endpoint "
-        "belongs to a preview feature that is disabled on this platform. Do not "
-        "retry with a different id until the other two are ruled out - say which "
-        "of the three it is, or that it cannot be distinguished, rather than "
-        "reporting the entity as missing."
+        f"{err} In OpenAEV a 404 can mean four different things: the id was not "
+        "copied verbatim from a source (check it first against the tool result it "
+        "came from), the entity really does not exist, the API token lacks "
+        "permission for it (RBAC denials are deliberately reported as 404, not "
+        "403), or the endpoint belongs to a preview feature that is disabled on "
+        "this platform. Retry only with an id taken verbatim from a tool result - "
+        "say which of the four it is, or that it cannot be distinguished, rather "
+        "than reporting the entity as missing."
     )
 
 

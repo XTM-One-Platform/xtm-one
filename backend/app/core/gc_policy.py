@@ -1,0 +1,418 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""Garbage collection pauses bounded by what is new, never by the size of the heap (#4152).
+
+Why
+---
+CPython's cyclic collector walks every tracked object of the generations it
+collects with the GIL held: nothing else runs in the process meanwhile, the
+event loop included, whichever thread the collection started on. A full
+collection walks the whole heap, about 130 ns an object. On a production-sized
+organization the web workers hold 20 to 30 million objects (the matcher stack,
+the case views, the asset and software stores) and every full collection stopped
+the loop for 2.5 to 4.2 s, dozens of them back to back while a large read built
+its rows: every stall dump of the event loop was taken inside a collection, on
+top of whatever frame had allocated last. Moving that frame to a thread does not
+help: the collection *is* the pause.
+
+What
+----
+``gc.freeze()`` moves every object alive now to a permanent generation that
+collections skip. It costs two list pointers and takes nothing away from
+reference counting: a frozen object is still freed the moment nothing refers to
+it.
+
+1. **Startup.** Once the process has started, its heap (modules, classes, the
+   schema, the registries) is collected once and frozen: it lives as long as
+   the process does.
+2. **A slow collection freezes what it walked.** A collection that took
+   ``GC_FREEZE_AFTER_SECONDS`` of CPU or more has just shown that what it kept
+   is alive and costly to walk again: it is frozen on the spot. The next
+   collections walk what was allocated since, so a pause is bounded by that
+   threshold plus what the process allocates between two full collections,
+   whatever the heap holds.
+3. **A larger young generation** (``GC_YOUNG_THRESHOLD``). A full collection is
+   considered every hundred young ones. With Python's 2,000 that is every
+   200,000 objects kept: a read building millions of rows ran dozens of full
+   collections, each walking everything built so far. With 10,000 it is every
+   million objects, about 0.13 s to walk, frozen at once: a structure is walked
+   once, in pauses of that size, and request-scoped objects die young.
+4. **Thaw.** The one thing a frozen heap keeps is a reference *cycle* that
+   became garbage after it was frozen. So the heap is thawed
+   (``gc.unfreeze()``), collected whole and frozen again every
+   ``GC_THAW_INTERVAL_SECONDS``, and sooner when the container's memory reaches
+   :data:`MEMORY_PRESSURE_RATIO` of its limit, only when something was frozen
+   since the last time. A thaw that reclaims little waits twice as long before
+   the next one (up to :data:`MAX_THAW_BACKOFF` times). That whole-heap
+   collection is the one long pause left; it is logged with what it reclaimed,
+   so its cost and its use are both measured.
+
+A process whose collections are fast is left alone but for its startup heap: it
+never freezes again and never thaws. The policy is process wide (the collector
+is), installed once by the web worker and by the SAQ worker from inside their
+event loop, and never under the test runner, whose session freezes its own heap.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import logging
+import sys
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+logger = logging.getLogger("app.gc_policy")
+
+#: How often the policy looks at what the collector did: its report, a thaw that is due.
+TICK_SECONDS = 5.0
+#: The freezes are reported at most this often, counted since the last line.
+REPORT_INTERVAL_SECONDS = 300.0
+#: A thaw that finds fewer unreachable objects than this per second it paused the
+#: process was not worth its pause: the next one waits twice as long.
+THAW_WORTH_OBJECTS_PER_SECOND = 100_000
+#: How many times its interval a thaw that reclaims little may wait.
+MAX_THAW_BACKOFF = 8
+#: The share of the container's memory limit at which a thaw no longer waits for its interval.
+MEMORY_PRESSURE_RATIO = 0.85
+#: Under memory pressure, the least time between two thaws (times the backoff).
+MEMORY_THAW_SPACING_SECONDS = 120.0
+
+#: Per cgroup version: the limit file, the statistics file and the line of it that
+#: counts anonymous memory (the heap, never the page cache the kernel reclaims itself).
+_CGROUP_MEMORY = (
+    ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.stat", "anon"),
+    ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.stat", "total_rss"),
+)
+#: cgroup v1 writes "no limit" as a page-rounded 2^63: anything past this is none.
+_NO_LIMIT = 1 << 60
+
+
+def container_memory() -> tuple[int, int] | None:
+    """The container's anonymous memory and its limit, in bytes; ``None`` without a limit."""
+    for limit_path, stat_path, key in _CGROUP_MEMORY:
+        try:
+            with open(limit_path, encoding="ascii") as handle:
+                limit = int(handle.read().strip())
+            if not 0 < limit < _NO_LIMIT:
+                return None
+            with open(stat_path, encoding="ascii") as handle:
+                for line in handle:
+                    name, _, value = line.partition(" ")
+                    if name == key:
+                        return int(value), limit
+        except (OSError, ValueError):
+            # No such cgroup version here, or "max": no limit to compare with.
+            continue
+    return None
+
+
+class GcPolicy:
+    """Freeze what a slow collection walked; collect the whole heap now and then, and freeze it again."""
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        young_threshold: int = 10_000,
+        freeze_after_seconds: float = 0.1,
+        thaw_interval_seconds: float = 1800.0,
+        collector: Any = gc,
+        clock: Callable[[], float] = time.monotonic,
+        cpu_clock: Callable[[], float] | None = None,
+        memory: Callable[[], tuple[int, int] | None] = container_memory,
+    ) -> None:
+        self.name = name
+        self.young_threshold = max(0, int(young_threshold))
+        self.freeze_after = max(0.001, float(freeze_after_seconds))
+        self.thaw_interval = max(0.0, float(thaw_interval_seconds))
+        self._gc = collector
+        self._clock = clock
+        # The CPU time of the collecting thread: the collection's own work, never the
+        # time another thread held the GIL while one of its callbacks ran.
+        thread_cpu: Callable[[], float] = getattr(time, "thread_time", time.perf_counter)
+        self._cpu_clock: Callable[[], float] = cpu_clock if cpu_clock is not None else thread_cpu
+        self._memory = memory
+        #: Slow collections that froze the heap, and the seconds they took since the last thaw.
+        self.freezes = 0
+        self.frozen_seconds = 0.0
+        #: Whole-heap collections run, what the last one cost, and how long the next one waits.
+        self.thaws = 0
+        self.whole_heap_seconds = 0.0
+        self.thaw_backoff = 1
+        self._installed = False
+        self._thawing = False
+        #: The thread running a thaw, and whether its whole-heap collection started.
+        self._thaw_thread: int | None = None
+        self._thaw_ran = False
+        self._started: float | None = None
+        self._previous_threshold: tuple[int, ...] | None = None
+        self._freezes_at_thaw = 0
+        self._last_thaw_at = clock()
+        self._freezes_at_report = 0
+        self._last_report_at = clock()
+        self._longest = 0.0
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._timer: asyncio.TimerHandle | None = None
+
+    # ── lifecycle ────────────────────────────────────────────────────────
+
+    def install(self, loop: asyncio.AbstractEventLoop | None = None) -> None:
+        """Take the collector over: the young threshold, the collection hook, the periodic look.
+
+        With a *loop* the policy looks at the collector every :data:`TICK_SECONDS`
+        on it, so a thaw runs on the loop thread, where the finalizers of what it
+        collects (connections, transports, tasks) belong. Without one the caller
+        calls :meth:`maintain` itself.
+        """
+        if self._installed:
+            return
+        self._installed = True
+        if self.young_threshold:
+            previous = tuple(self._gc.get_threshold())
+            self._previous_threshold = previous
+            self._gc.set_threshold(self.young_threshold, *previous[1:])
+        if self.on_collection not in self._gc.callbacks:
+            self._gc.callbacks.append(self.on_collection)
+        now = self._clock()
+        self._last_thaw_at = now
+        self._last_report_at = now
+        self._loop = loop
+        if loop is not None:
+            self._timer = loop.call_later(TICK_SECONDS, self._tick)
+        logger.info(
+            "Garbage collection policy '%s' installed: young generation of %s objects, a collection of "
+            "%.2fs or more freezes what it walked, whole heap collected %s",
+            self.name,
+            self.young_threshold or "Python's default number of",
+            self.freeze_after,
+            f"every {self.thaw_interval:.0f}s at most" if self.thaw_interval else "under memory pressure only",
+        )
+
+    def stop(self) -> None:
+        """Give the collector back (teardown). The heap stays frozen: the process is leaving."""
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()
+        self._loop = None
+        if not self._installed:
+            return
+        self._installed = False
+        while self.on_collection in self._gc.callbacks:
+            self._gc.callbacks.remove(self.on_collection)
+        previous, self._previous_threshold = self._previous_threshold, None
+        if previous is not None:
+            self._gc.set_threshold(*previous)
+
+    def freeze_startup_heap(self) -> None:
+        """Collect what startup left behind, then freeze what it built: no collection walks it again.
+
+        The one whole-heap collection of a process that never thaws, paid before it
+        serves. The collection after the freeze walks the unfrozen heap, empty by
+        then: it only tells the collector that its old generation starts from nothing.
+        """
+        if not self._installed:
+            return
+        self._thawing = True
+        try:
+            started = self._cpu_clock()
+            found = int(self._gc.collect() or 0)
+            seconds = self._cpu_clock() - started
+            self._gc.freeze()
+            self._gc.collect()
+        finally:
+            self._thawing = False
+        self.whole_heap_seconds = seconds
+        self._last_thaw_at = self._clock()
+        logger.info(
+            "Garbage collection policy '%s': startup heap collected in %.1fs (%d unreachable object(s) "
+            "found) and frozen",
+            self.name,
+            seconds,
+            found,
+        )
+
+    # ── the collection hook (any thread, one collection at a time) ───────
+
+    def on_collection(self, phase: str, info: dict[str, Any]) -> None:
+        """``gc.callbacks`` hook: freeze the heap when the collection that just ended was slow.
+
+        It runs inside the collector, on whichever thread triggered the
+        collection: no lock, no log, a few numbers.
+        """
+        if phase == "start":
+            self._started = self._cpu_clock()
+            if self._thawing and threading.get_ident() == self._thaw_thread:
+                self._thaw_ran = True
+            return
+        started, self._started = self._started, None
+        if started is None or self._thawing:
+            return
+        seconds = self._cpu_clock() - started
+        if seconds < self.freeze_after:
+            return
+        # What this collection kept is alive and was costly to walk: never again.
+        self._gc.freeze()
+        self.freezes += 1
+        self.frozen_seconds += seconds
+        if seconds > self._longest:
+            self._longest = seconds
+
+    # ── the periodic look (the event loop thread) ────────────────────────
+
+    def _tick(self) -> None:
+        self._timer = None
+        try:
+            self.maintain()
+        except Exception:
+            logger.debug("Garbage collection policy maintenance failed", exc_info=True)
+        if self._loop is not None and self._installed:
+            self._timer = self._loop.call_later(TICK_SECONDS, self._tick)
+
+    def maintain(self) -> None:
+        """Report the freezes since the last report, and thaw when one is due."""
+        now = self._clock()
+        fresh = self.freezes - self._freezes_at_report
+        if fresh > 0 and now - self._last_report_at >= REPORT_INTERVAL_SECONDS:
+            logger.info(
+                "Garbage collection policy '%s': %d slow collection(s) froze the heap in the last %.0fs "
+                "(longest %.2fs); %.1fs of collections frozen since the last whole-heap collection",
+                self.name,
+                fresh,
+                now - self._last_report_at,
+                self._longest,
+                self.frozen_seconds,
+            )
+            self._freezes_at_report = self.freezes
+            self._last_report_at = now
+            self._longest = 0.0
+        reason = self.thaw_reason(now)
+        if reason:
+            self.thaw(reason)
+
+    def thaw_reason(self, now: float | None = None) -> str | None:
+        """Why a whole-heap collection is due now (``interval`` or ``memory``), or ``None``."""
+        if not self._installed or self.freezes == self._freezes_at_thaw:
+            # Nothing was frozen since the last whole-heap collection: nothing to find.
+            return None
+        since = (self._clock() if now is None else now) - self._last_thaw_at
+        if self.thaw_interval and since >= self.thaw_interval * self.thaw_backoff:
+            return "interval"
+        if since >= MEMORY_THAW_SPACING_SECONDS * self.thaw_backoff:
+            memory = self._memory()
+            if memory is not None and memory[0] >= MEMORY_PRESSURE_RATIO * memory[1]:
+                return "memory"
+        return None
+
+    def thaw(self, reason: str = "interval") -> int:
+        """Collect the whole heap, frozen objects included, and freeze it again.
+
+        The one long pause the policy keeps: it reclaims the reference cycles that
+        became garbage after they were frozen. Returns the unreachable objects found.
+        """
+        automatic = self._gc.isenabled()
+        self._thaw_thread = threading.get_ident()
+        self._thaw_ran = False
+        self._thawing = True
+        # No automatic collection between the steps: another thread's allocation would walk
+        # the thawed heap a second time.
+        self._gc.disable()
+        try:
+            started = self._cpu_clock()
+            self._gc.unfreeze()
+            found = int(self._gc.collect() or 0)
+            seconds = self._cpu_clock() - started
+            self._gc.freeze()
+            # The collector weighs what is promoted against the size of its old generation at
+            # the last full collection: the whole heap, a moment ago. Collecting the unfrozen
+            # heap, empty by now, resets that size to what is new.
+            self._gc.collect()
+        finally:
+            self._thawing = False
+            self._thaw_thread = None
+            if automatic:
+                self._gc.enable()
+        if not self._thaw_ran:
+            # Another thread was collecting, so nothing ran: the heap is frozen again as it
+            # was and the next look tries again.
+            return 0
+        freezes = self.freezes - self._freezes_at_thaw
+        self.thaws += 1
+        self.whole_heap_seconds = seconds
+        self.frozen_seconds = 0.0
+        self._freezes_at_thaw = self.freezes
+        self._last_thaw_at = self._clock()
+        worth_it = found >= THAW_WORTH_OBJECTS_PER_SECOND * seconds
+        self.thaw_backoff = 1 if worth_it else min(self.thaw_backoff * 2, MAX_THAW_BACKOFF)
+        logger.info(
+            "Garbage collection policy '%s': whole heap collected in %.1fs (%s), %d unreachable "
+            "object(s) found after %d freeze(s); the next one waits %.0fs at least",
+            self.name,
+            seconds,
+            reason,
+            found,
+            freezes,
+            (self.thaw_interval or MEMORY_THAW_SPACING_SECONDS) * self.thaw_backoff,
+        )
+        return found
+
+
+_policy: GcPolicy | None = None
+
+
+def _under_test_runner() -> bool:
+    """Whether pytest runs this process: its session froze its own heap, which is not ours to thaw."""
+    return "pytest" in sys.modules
+
+
+def install_gc_policy(name: str) -> GcPolicy | None:
+    """Install the process's policy from settings, on the running loop. Idempotent.
+
+    ``None`` when ``GC_POLICY_ENABLED`` is off or under the test runner. Called
+    from inside the event loop the process serves on. Never raises: a process
+    without the policy collects as Python does.
+    """
+    global _policy
+    from app.core.config import settings
+
+    if not settings.gc_policy_enabled or _under_test_runner():
+        return None
+    try:
+        if _policy is None:
+            _policy = GcPolicy(
+                name,
+                young_threshold=settings.gc_young_threshold,
+                freeze_after_seconds=settings.gc_freeze_after_seconds,
+                thaw_interval_seconds=settings.gc_thaw_interval_seconds,
+            )
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        _policy.install(loop)
+    except Exception:
+        logger.warning("Garbage collection policy '%s' could not be installed", name, exc_info=True)
+        return None
+    return _policy
+
+
+def freeze_startup_heap() -> None:
+    """Collect and freeze the heap the process built while starting, when the policy is installed. Never raises."""
+    if _policy is not None:
+        try:
+            _policy.freeze_startup_heap()
+        except Exception:
+            logger.debug("Garbage collection policy startup freeze failed", exc_info=True)
+
+
+def stop_gc_policy() -> None:
+    """Give the collector back at teardown. Never raises."""
+    global _policy
+    policy, _policy = _policy, None
+    if policy is not None:
+        try:
+            policy.stop()
+        except Exception:
+            logger.debug("Garbage collection policy stop failed", exc_info=True)

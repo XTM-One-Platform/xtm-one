@@ -105,9 +105,9 @@ def _item(**overrides: Any) -> dict[str, Any]:
     return {"i": "hero", "x": 0, "y": 0, "w": 12, "h": 8, **overrides}
 
 
-def test_the_widgets_are_the_thirty_of_the_command_center():
-    assert len(CTEM_DASHBOARD_WIDGETS) == 30
-    assert len(set(CTEM_DASHBOARD_WIDGETS)) == 30
+def test_the_widgets_are_the_thirty_two_of_the_command_center():
+    assert len(CTEM_DASHBOARD_WIDGETS) == 32
+    assert len(set(CTEM_DASHBOARD_WIDGETS)) == 32
 
 
 def test_the_widgets_are_the_ones_the_dashboard_draws():

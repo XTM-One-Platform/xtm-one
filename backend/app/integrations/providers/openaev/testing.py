@@ -31,6 +31,7 @@ from ._common import (
     mirror_content_targets,
     stored_targets_line,
 )
+from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .read_scope import area_scope, count_text, with_scope
 from .threat_arsenal import _normalize_carried_output_parsers
 
@@ -469,6 +470,7 @@ def register(
         recurrence_end: str = "",
         search: str = "",
         limit: int = 20,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
 
@@ -684,7 +686,38 @@ def register(
                 return err
             i = resp.json() if resp.content else {}
             if action == "duplicate":
-                return f"Duplicated atomic test - new id: {i.get('inject_id')}."
+                new_id = str(i.get("inject_id") or "") if isinstance(i, dict) else ""
+                if not new_id:
+                    return "Duplicated atomic test, but OpenAEV returned no id for the copy."
+
+                async def read_test() -> tuple[object, str | None]:
+                    got, gerr = await _api(base_url, headers, "get", f"/api/injects/{new_id}", "read atomic test copy")
+                    return json_of(got), gerr
+
+                async def write_test(stored: dict[str, Any], name: str) -> str | None:
+                    body, refusal = stored_atomic_input(stored, {"inject_title": name})
+                    if refusal:
+                        return refusal
+                    _, werr = await _api(
+                        base_url, headers, "put", f"/api/atomic-testings/{new_id}", "name atomic test copy", json=body
+                    )
+                    return werr
+
+                async def test_siblings(text: str) -> set[str]:
+                    got, gerr = await _api(
+                        base_url,
+                        headers,
+                        "post",
+                        "/api/atomic-testings/search",
+                        "search sibling atomic tests",
+                        json=_search_body(size=100, text_search=text),
+                    )
+                    return set() if gerr else names_of(json_of(got), "inject_title")
+
+                label, name_err = await rename_copy(
+                    read_test, write_test, "inject_title", purpose=copy_purpose, ref=new_id, siblings=test_siblings
+                )
+                return copy_answer("atomic test", new_id, label, name_err)
             note = (
                 " Each execution archives the previous results and creates fresh "
                 "expectations for every target, so read the results again "
@@ -776,6 +809,7 @@ def register(
         config: str = "",
         search: str = "",
         limit: int = 20,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
 
@@ -903,8 +937,44 @@ def register(
             )
             if err:
                 return err
-            p = resp.json()
-            return f"Duplicated payload - new id: {p.get('payload_id')}."
+            p = json_of(resp)
+            new_id = str(p.get("payload_id") or "") if isinstance(p, dict) else ""
+            if not new_id:
+                return "Duplicated payload, but OpenAEV returned no id for the copy."
+
+            async def read_payload() -> tuple[object, str | None]:
+                got, gerr = await _api(base_url, headers, "get", f"/api/payloads/{new_id}", "read payload copy")
+                return json_of(got), gerr
+
+            async def write_payload(stored: dict[str, Any], name: str) -> str | None:
+                body, refusal = payload_update_body(stored, {"payload_name": name})
+                if refusal:
+                    return refusal
+                _, werr = await _api(
+                    base_url, headers, "put", f"/api/payloads/{new_id}", "name payload copy", json=body
+                )
+                return werr
+
+            async def payload_siblings(text: str) -> set[str]:
+                got, gerr = await _api(
+                    base_url,
+                    headers,
+                    "post",
+                    "/api/payloads/search",
+                    "search sibling payloads",
+                    json=_search_body(size=100, text_search=text),
+                )
+                return set() if gerr else names_of(json_of(got), "payload_name")
+
+            label, name_err = await rename_copy(
+                read_payload,
+                write_payload,
+                "payload_name",
+                purpose=copy_purpose,
+                ref=new_id,
+                siblings=payload_siblings,
+            )
+            return copy_answer("payload", new_id, label, name_err)
 
         if action == "upsert":
             body = dict(extra)
@@ -957,7 +1027,7 @@ def register(
                 "'stop' (inject_id) ends a queuing, executing or pending test: "
                 "jobs not yet fetched are withdrawn, a command already started "
                 "is not interrupted. 'relaunch' runs a copy under a NEW inject "
-                "id and deletes the original."
+                "id and deletes the original." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -990,6 +1060,7 @@ def register(
                     },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },
@@ -1009,7 +1080,7 @@ def register(
                 "'upsert' (config JSON, optional name/description). Type-specific "
                 "payload fields go in the 'config' JSON object (e.g. "
                 "command_content, executable_file, dns_resolution_hostname, "
-                "payload_platforms, payload_tags, payload_expectations)."
+                "payload_platforms, payload_tags, payload_expectations)." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -1024,6 +1095,7 @@ def register(
                     "config": {"type": "string", "description": "JSON object of payload fields (update/upsert)."},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },

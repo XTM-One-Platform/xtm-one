@@ -67,7 +67,8 @@ def test_a_search_row_becomes_the_provisioned_finding_created_delivery() -> None
     # #3208: the CVE is named once, and the attached asset is evidence the scope gate reads.
     assert fields["label"] == "CVE-2026-0001 on host-1"
     assert fields["evidence"]["assets"] == ["host-1"]
-    assert fields["evidence"]["platform_url"] == "https://aev.example"
+    # #4566: the finding's own page, as live intake links it, never the OpenAEV home.
+    assert fields["evidence"]["platform_url"] == "https://aev.example/admin/findings/f-1"
 
 
 def test_a_row_without_an_id_is_left_out() -> None:

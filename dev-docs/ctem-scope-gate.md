@@ -464,6 +464,50 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+### 4.1 OpenAEV findings: the class before the policy (#4557)
+
+An OpenAEV `finding_created` signal is classified after the accepted risks
+and before the score and severity checks (`finding_class`, kept on the record
+as `finding_class`):
+
+| Class | When | Outcome, `reason_code` |
+|---|---|---|
+| `unread` | no `finding_type` (the read failed) | watchlist, `finding_unread` |
+| `orphan` | no asset, no location host, no inject | watchlist, `finding_orphan` |
+| `unlinked` | a live inject, no asset, and its host matched nothing in the inventory | watchlist, `finding_unlinked` (a host to review) |
+| `passive` | `finding_observation` is `PASSIVE`, or the finding's inject is a passive-source contract (`openaev_censys`, `openaev_shodan`, read from `GET /api/injects/{id}` `inject_type`) and OpenAEV stamped no observation for its type (it stamps `portscan` and `cve` only, OpenAEV #10424) | watchlist, `finding_passive` |
+| `note` | a type outside `WEAKNESS_FINDING_TYPES` (`text`, `number`, `port`, `ipv4`, action output...) | watchlist, `finding_note` |
+| `weakness` | anything else | the policy, then the table |
+
+An older OpenAEV answering no observation reads as active. A weakness that
+states its own `finding_severity` is weighed on it against
+`vulnerability_severity_min` (check source `finding`). When the scope
+criticality comes from a primary asset whose link is inferred, the severity is
+capped at the finding's own (critical P1, high P2, else P3; none stated: P3),
+`severity_capped_by` `finding_severity_inferred_link`.
+
+A weakness opens one case per remediation, never one per host
+(`ctem_case_loop.finding_family_fix`): a `vulnerability` / `weakness` finding
+keys on its value, `<kind>:finding/<family>`, and a TLS-PQC id
+(`TLS-PQC-CLASSICAL-KEY-EXCHANGE`) on `migrate_cryptography:tls/<id>`. Every
+host the weakness is found on joins that case under the key's lock, so a burst
+of one family opens one case; the title names the weakness and the host, then
+counts the hosts (`Classical-only TLS key exchange on 12 hosts`). A CVE keeps
+its patch case.
+
+Boot repair `ctem_openaev_finding_class_repair` (version `4557-1`, one replica,
+a Redis marker): over the open cases no person decided whose members are all
+OpenAEV findings, a member stored without `finding_type` or
+`finding_observation` is read again (at most 1,000 per organization and boot;
+a finding OpenAEV no longer has is flagged `finding_orphan`). A case whose
+members are only notes, passive, orphan or unlinked findings closes
+`not_relevant` with the classes named, its cards and timers cancelled (a gate
+waiting for a person gets the close proposed instead); the per-host weakness
+cases of one family take the family key, fold into the oldest
+(`merge_open_duplicates`) and are re-titled with their host count. The run is
+recorded only when no finding was left unread and no case failed to repair
+(`repair_complete`), so the next boot retries both.
+
 ## 5. Policy fields (prioritization policy of the profile)
 
 | Field | Default | Meaning |

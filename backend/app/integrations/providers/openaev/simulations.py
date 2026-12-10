@@ -62,6 +62,8 @@ from ._common import (
     simulation_results_answer,
     tool_client,
 )
+from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
+from .core import _SCENARIO_UPDATE_FIELDS
 from .export_targets import ExportNeutraliseError, neutralise_export
 from .injects import stored_inject_input
 from .read_scope import area_scope, count_text, with_scope
@@ -128,6 +130,18 @@ def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[
     return change
 
 
+def inject_decides(stored: dict[str, Any]) -> bool:
+    """Whether an inject can decide a case (#4584): it carries at least one expectation.
+
+    An inject with no expectation ends INCONCLUSIVE by construction: on a case
+    scenario it is disabled before the launch, never run on the case assets.
+    """
+    if stored.get("inject_expectations"):
+        return True
+    content = stored.get("inject_content")
+    return isinstance(content, dict) and bool(content.get("expectations"))
+
+
 def _contract_ref(raw: Any) -> str:
     """The injector contract id of an inject's ``inject_injector_contract``."""
     if isinstance(raw, dict):
@@ -159,6 +173,22 @@ def platform_mismatches(contract_platforms: list[str], asset_platforms: dict[str
         return []
     allowed = {p.lower() for p in contract_platforms}
     return [a for a, p in asset_platforms.items() if p.lower() not in allowed]
+
+
+#: The ``UpdateExerciseInput`` fields a simulation rename sends back, read from its GET (#4584):
+#: the update replaces the fields it carries, so the stored ones go with the new name.
+_EXERCISE_NAME_CARRY = (
+    "exercise_subtitle",
+    "exercise_description",
+    "exercise_category",
+    "exercise_main_focus",
+    "exercise_severity",
+    "exercise_tags",
+    "exercise_mail_from",
+    "exercise_mails_reply_to",
+    "exercise_message_header",
+    "exercise_message_footer",
+)
 
 
 def register(
@@ -232,6 +262,50 @@ def register(
         if err or resp is None:
             return None, err or "no response"
         return resp.json(), None
+
+    async def _search_names(path: str, field: str, text: str) -> set[str]:
+        resp, err = await _api(
+            base_url, headers, "post", path, "search copy siblings", json=_search_body(size=100, text_search=text)
+        )
+        return set() if err else names_of(json_of(resp), field)
+
+    async def _rename_scenario(copy_id: str, purpose: str) -> tuple[str, str | None]:
+        """#4584: the scenario copy named ``<original> - <purpose> <id8> <date>``, never ``(duplicate)``."""
+
+        async def write(current: dict[str, Any], name: str) -> str | None:
+            body = {f: current[f] for f in _SCENARIO_UPDATE_FIELDS if current.get(f) is not None}
+            body["scenario_name"] = name
+            _, err = await _api(base_url, headers, "put", f"/api/scenarios/{copy_id}", "name scenario copy", json=body)
+            return err
+
+        return await rename_copy(
+            lambda: _get_json(f"/api/scenarios/{copy_id}", "read scenario copy"),
+            write,
+            "scenario_name",
+            purpose=purpose,
+            ref=copy_id,
+            siblings=lambda base: _search_names("/api/scenarios/search", "scenario_name", base),
+        )
+
+    async def _rename_simulation(copy_id: str, purpose: str) -> tuple[str, str | None]:
+        """#4584: the simulation copy named like every OpenAEV copy (:mod:`.copy_naming`)."""
+
+        async def write(current: dict[str, Any], name: str) -> str | None:
+            body = {k: current[k] for k in _EXERCISE_NAME_CARRY if current.get(k) is not None}
+            body["exercise_name"] = name
+            _, err = await _api(
+                base_url, headers, "put", f"/api/exercises/{copy_id}", "name simulation copy", json=body
+            )
+            return err
+
+        return await rename_copy(
+            lambda: _get_json(f"/api/exercises/{copy_id}", "read simulation copy"),
+            write,
+            "exercise_name",
+            purpose=purpose,
+            ref=copy_id,
+            siblings=lambda base: _search_names("/api/exercises/search", "exercise_name", base),
+        )
 
     async def _destructive_inject_errors(scenario_id: str) -> list[str]:
         """ERROR lines for the enabled injects whose payload is destructive with no
@@ -353,6 +427,7 @@ def register(
         copy_id = str(copy.get("scenario_id") or "") if isinstance(copy, dict) else ""
         if not copy_id:
             return "", "Sample launch refused: OpenAEV returned no id for the copy. Nothing was launched."
+        copy_label, rename_err = await _rename_scenario(copy_id, "sample")
 
         async def _drop(reason: str) -> tuple[str, str]:
             _, del_err = await _api(base_url, headers, "delete", f"/api/scenarios/{copy_id}", "delete sample copy")
@@ -424,6 +499,11 @@ def register(
             scope = f"its copy {copy_id} runs {len(runs)} inject(s) on the scenario's own targets."
         lines = [
             f"Sample scope: scenario {scenario_id} left unchanged; {scope}",
+            (
+                f"The copy is named '{copy_label}'."
+                if not rename_err and copy_label
+                else f"The copy keeps OpenAEV's '(duplicate)' name: the rename failed ({rename_err})."
+            ),
             f"Injects the copy runs ({len(runs)}):",
         ]
         lines += [
@@ -435,6 +515,94 @@ def register(
             lines.append("Left out of the copy, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
         return copy_id, "\n".join(lines)
+
+    async def _complete_in_place(
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str
+    ) -> tuple[bool, str]:
+        """#4584: complete a case's own scenario in place before it is launched; ``(ok, note)``.
+
+        The case owns its scenario: no copy. Every enabled inject that is not run
+        (outside *inject_ids*, or off the case assets' platforms) or that cannot
+        decide the case (:func:`inject_decides`) is disabled; disabled injects
+        (placeholders) stay disabled; with *asset_ids* each kept inject targets
+        exactly those assets, no asset group. Everything is read before the first
+        write, so a refusal changes nothing.
+        """
+        rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
+        if refusal:
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched."
+        kept_ids = {str(k["row"]["inject_id"]) for k in kept}
+        stored_of: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            iid = str(row["inject_id"])
+            if row.get("inject_enabled") is False:
+                continue
+            stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject")
+            if err or not isinstance(stored, dict):
+                return False, (
+                    f"Case validation refused: inject {iid} could not be read ({err or 'no body'}). "
+                    "Nothing was changed or launched."
+                )
+            stored_of[iid] = stored
+        runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
+        if not runs:
+            return False, (
+                "Case validation refused: no enabled inject of the case scenario can decide the case "
+                "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+            )
+        off: list[str] = []
+        for iid, stored in stored_of.items():
+            if iid in runs:
+                continue
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+                "disable non-deciding case inject",
+                json={"inject_enabled": False},
+            )
+            if err:
+                return (
+                    False,
+                    f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
+                )
+            why = (
+                "no expectation, cannot decide the case" if not inject_decides(stored) else "not run on the case assets"
+            )
+            off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
+        for iid in runs if asset_ids else []:
+            body, bad = stored_inject_input(stored_of[iid], sample_targets_change(stored_of[iid], asset_ids))
+            if bad:
+                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched."
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}",
+                "target case inject at the case assets",
+                json=body,
+            )
+            if err:
+                return (
+                    False,
+                    f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
+                )
+        target = (
+            f"exactly {len(asset_ids)} case asset(s) [{', '.join(asset_ids)}], no asset group"
+            if asset_ids
+            else "the scenario's own targets"
+        )
+        lines = [
+            f"Case {case_id}: scenario {scenario_id} completed in place and launched itself (no copy); "
+            f"{len(runs)} inject(s) run on {target}.",
+            *[f"- {i} ({stored_of[i].get('inject_title') or 'untitled'}): runs" for i in runs],
+            *off,
+        ]
+        if excluded:
+            lines.append("Left out, never retargeted across platforms:")
+            lines += [f"- {line}" for line in excluded]
+        return True, "\n".join(lines)
 
     async def manage_openaev_simulation(
         action: str = "",
@@ -453,6 +621,7 @@ def register(
         player_ids: list[str] | None = None,
         search: str = "",
         limit: int = 20,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
 
@@ -557,8 +726,12 @@ def register(
             )
             if err:
                 return err
-            e = resp.json()
-            return f"Duplicated simulation - new id: {e.get('exercise_id')}."
+            e = json_of(resp)
+            new_id = str(e.get("exercise_id") or "") if isinstance(e, dict) else ""
+            if not new_id:
+                return "Duplicated simulation, but OpenAEV returned no id for the copy."
+            label, name_err = await _rename_simulation(new_id, copy_purpose)
+            return copy_answer("simulation", new_id, label, name_err)
 
         if action == "status":
             if not exercise_id or not status:
@@ -660,6 +833,8 @@ def register(
         player_ids: list[str] | None = None,
         asset_ids: list[str] | None = None,
         inject_ids: list[str] | None = None,
+        copy_purpose: str = "",
+        case_id: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         if not scenario_id:
@@ -680,7 +855,16 @@ def register(
                 )
             prefix = ""
             requested_id = scenario_id
-            if sample or chosen:
+            case_ref = (case_id or "").strip()
+            if case_ref:
+                ok, case_note = await _complete_in_place(
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref
+                )
+                if not ok:
+                    return case_note
+                prefix = case_note + "\n"
+                launched_id = scenario_id
+            elif sample or chosen:
                 copy_id, sample_note = await _sample_copy(
                     scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen))
                 )
@@ -753,8 +937,12 @@ def register(
             )
             if err:
                 return err
-            s = resp.json()
-            return f"Duplicated scenario - new id: {s.get('scenario_id')}."
+            s = json_of(resp)
+            new_id = str(s.get("scenario_id") or "") if isinstance(s, dict) else ""
+            if not new_id:
+                return "Duplicated scenario, but OpenAEV returned no id for the copy."
+            label, name_err = await _rename_scenario(new_id, copy_purpose)
+            return copy_answer("scenario", new_id, label, name_err)
 
         if action == "healthcheck":
             resp, err = await _api(
@@ -982,7 +1170,7 @@ def register(
                 "assets), 'set_start_date' (exercise_id + start_date ISO 8601), "
                 "'results' (exercise_id), 'add_teams'/'remove_teams' (exercise_id + "
                 "team_ids), 'enable_players'/'disable_players' (exercise_id + team_id + "
-                "player_ids)."
+                "player_ids)." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -1010,6 +1198,7 @@ def register(
                     "player_ids": {"type": "array", "items": {"type": "string"}},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },
@@ -1028,7 +1217,7 @@ def register(
                 "unchanged), 'schedule_recurrence' (recurrence_cron "
                 "+ optional recurrence_start/recurrence_end), 'duplicate', "
                 "'healthcheck' (pre-flight checks), 'add_teams'/'remove_teams' "
-                "(team_ids), 'enable_players'/'disable_players' (team_id + player_ids)."
+                "(team_ids), 'enable_players'/'disable_players' (team_id + player_ids)." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -1057,6 +1246,14 @@ def register(
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "launch: the only injects the copy runs.",
+                    },
+                    "copy_purpose": PURPOSE_PARAM,
+                    "case_id": {
+                        "type": "string",
+                        "description": (
+                            "launch: the CTEM case this scenario validates: completed and launched in place "
+                            "(no copy; non-deciding injects disabled, the rest on asset_ids)."
+                        ),
                     },
                 },
                 "required": ["action", "scenario_id"],

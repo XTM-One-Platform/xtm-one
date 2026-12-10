@@ -10,7 +10,6 @@ import { eventStatus, mergeActivity, signalActivity, type ActivityEvent } from "
 import { ActivityFeed } from "../ActivityFeed";
 import { currentStage, LOOP_STAGES, signalLoop } from "./loop-stages";
 import { DecisionReason, decisionSentence, nextStepSentence } from "./DecisionReason";
-import { SignalCounter } from "./SignalCounter";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const t = (id: string) => id;
@@ -133,34 +132,6 @@ describe("signalLoop with the case's progress", () => {
 
   it("without the case's progress the signal waits at Prioritize as before", () => {
     expect(currentStage(signalLoop(signal({ state: "case_opened", case_progress: null })))).toMatchObject({ key: "prioritize", status: "current" });
-  });
-});
-
-describe("SignalCounter", () => {
-  it("shows every state with its count, zeros included, and opens the state clicked", () => {
-    const onOpen = vi.fn();
-    renderWithProviders(<SignalCounter counts={{ new: 2, to_validate: 1, watchlist: 0, discarded: 3, case_opened: 0, confirmed: 1 }} onOpen={onOpen} />);
-    const counter = screen.getByTestId("ctem-signal-counter");
-    expect(counter.querySelectorAll("[data-state]")).toHaveLength(6);
-    expect(counter.querySelector('[data-state="watchlist"]')?.textContent).toContain("0");
-    fireEvent.click(counter.querySelector('[data-state="to_validate"]') as Element);
-    expect(onOpen).toHaveBeenCalledWith("to_validate");
-    fireEvent.click(screen.getByRole("button", { name: "Open all signals" }));
-    expect(onOpen).toHaveBeenLastCalledWith(null);
-    // All counts every state, confirmed included.
-    expect(screen.getByRole("button", { name: "Open all signals" }).textContent).toContain("7");
-  });
-
-  it("counts the signals of a closed case apart, so the states add up to All (#4241, UX r1 B1 on #4262)", () => {
-    const onOpen = vi.fn();
-    renderWithProviders(<SignalCounter counts={{ new: 1, watchlist: 2, case_opened: 5, case_closed: 4 }} onOpen={onOpen} />);
-    const counter = screen.getByTestId("ctem-signal-counter");
-    const closed = counter.querySelector('[data-state="case_closed"]') as Element;
-    expect(closed.textContent).toContain("4");
-    expect(closed.textContent).toContain("Case closed");
-    expect(screen.getByRole("button", { name: "Open all signals" }).textContent).toContain("12");
-    fireEvent.click(closed);
-    expect(onOpen).toHaveBeenCalledWith("case_closed");
   });
 });
 

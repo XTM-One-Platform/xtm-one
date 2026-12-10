@@ -358,7 +358,8 @@ async def approve_agent_account_reply(
 ) -> AgentAccountReplyResponse:
     """Post a pending (or shadow) reply as the account, as drafted or as edited."""
     reply, account = await _load_reply(db, reply_id, user)
-    if reply.status not in ("pending", "shadow"):
+    # A result an owner's instruction gave them alone (``to_owner``) is theirs to post too.
+    if reply.status not in ("pending", "shadow", "to_owner"):
         raise HTTPException(status_code=409, detail=f"This reply is {reply.status}: nothing to approve.")
     try:
         await send_pending(db, account, reply, text=body.text, decided_by=user.id)

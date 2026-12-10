@@ -37,7 +37,7 @@ Non-admin users usually see fewer tabs. That is expected.
     - `In-App Colors`: the `Accent Color` (buttons, links, highlights) and the `Background Color` (card and panel shades follow it);
     - `Theme Color`: the color of a mobile browser's address bar and of the installed app's splash screen;
     - `Favicon` (the browser tab icon, up to 64 KB) and `Social Preview Image (OG Image)` (shown when the platform's address is shared, up to 512 KB).
-- the XTM Hub registration (XTM One, below).
+- the XTM Hub registration (XTM One, below). With [Filigran Experience](../deployment/configuration.md#feature-flags) turned on, this card is also in the `XTM Hub` section of `Administration` → `Filigran Experience`.
 - `Instance ID`, with a button to copy it.
 
 When the left menu is collapsed, it shows the product's mark instead of its logo. With a logo of your own, the mark is the favicon you upload next to it: upload one so the collapsed menu carries your brand. Without one, the collapsed menu shows the left end of your logo.
@@ -45,6 +45,8 @@ When the left menu is collapsed, it shows the product's mark instead of its logo
 The instance ID is especially important during licensing and support work. The page can also show whether the active license comes from the environment or from a value stored in the platform, and which edition the deployment runs. A license carries your agentic capacity and the edition of each connected module; it never switches individual features on or off. See [Editions and licensing](editions-and-licensing.md).
 
 ### XTM Hub registration
+
+The card is the same wherever it is shown. It is on `Settings` → `Parameters`, and also in the `XTM Hub` section of `Administration` → `Filigran Experience` once that page is turned on (`FILIGRAN_EXPERIENCE`, see [Configuration](../deployment/configuration.md#feature-flags)): it is the same registration in both places, and the `Open XTM Hub` link next to the page's card opens the XTM Hub.
 
 Like OpenCTI and OpenAEV, XTM One can register itself with the [XTM Hub](https://hub.filigran.io): it then appears among your organization's platforms on the XTM Hub. `Register on the XTM Hub` opens the XTM Hub in a new window, where you sign in and choose the organization; the XTM Hub then hands the platform's registration token back to XTM One, which stores it encrypted and never shows it again. Allow pop-ups for the platform if the browser blocks the window. When the XTM Hub cannot hand the token back to the page (it shows the token instead), paste it under `The XTM Hub showed a platform token instead`. Set the XTM Hub URL before registering only for another XTM Hub than the default one, `https://hub.filigran.io` unless [`XTM_HUB_DEFAULT_URL`](../deployment/configuration.md#xtm-hub-registration) names another; it must be an `https` address. Register only with an XTM Hub you trust: the XTM Hub window can send the registration back to this page only because it stays linked to it, which also lets that XTM Hub navigate this page.
 
@@ -54,9 +56,11 @@ XTM One checks the registration with the XTM Hub every hour, and `Check now` ask
 - `Connectivity lost`: the XTM Hub did not confirm it, or could not be reached. The registration is kept and checked again every hour.
 - `Register again`: the platform's instance ID changed since the registration (`PLATFORM_ID` set later, a restored or copied database). Nothing is sent to the XTM Hub while the instance ID differs. If the instance ID is restored, the next check asks the XTM Hub again.
 
+XTM One also checks that its backend reaches the XTM Hub. When the XTM Hub runs on an address XTM One must reach differently from the one people use (an internal address), set [`XTM_HUB_API_URL`](../deployment/configuration.md#xtm-hub-registration): it is used by XTM One only and is never shown here.
+
 When the XTM Hub no longer knows the registration (it was removed on the XTM Hub), XTM One forgets it and records it in the audit log. `Unregister` removes the registration on the XTM Hub, from an XTM Hub window, and then here; `Forget locally` only removes it here, for an XTM Hub that cannot be reached. The home dashboard shows the registration next to OpenCTI, OpenAEV and OpenCRQ.
 
-An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see [XTM Hub registration](../deployment/configuration.md#xtm-hub-registration)). With a trial licence, like OpenCTI, the registration cannot be removed from here: `Unregister` and `Forget locally` are not offered, and the XTM Hub URL is the default one, shown read-only.
+An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see [XTM Hub registration](../deployment/configuration.md#xtm-hub-registration)). With a trial licence, like OpenCTI, the registration cannot be removed from the card (on `Settings` → `Parameters`, and in the `XTM Hub` section of `Administration` → `Filigran Experience` when that page is on): `Unregister` and `Forget locally` are not offered, and the XTM Hub URL is the default one, shown read-only.
 
 `Default Presentation Template` is the brand template applied to every deck an agent generates when the request names no template. Only company-managed presentation templates qualify — the default is applied for every user, so a private template would leave everyone else's decks unstyled. When none is chosen, the platform's seeded brand deck is used — the `XTM One Brand Deck` on an XTM One platform, the `Filigran Brand Deck` on Filigran XTM One; clearing the field returns to it, and so does a default template that has been removed. See [Templates](../usage/resources/templates.md).
 

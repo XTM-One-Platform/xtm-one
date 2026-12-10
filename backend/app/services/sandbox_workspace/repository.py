@@ -109,6 +109,10 @@ class ExtractedTree:
     #: (``patch:x@1#./patch/x.patch``, ``file:``, ``portal:``, ``yarnPath``, ``detect.package_local_files``), kept as
     #: companions so the install finds them.
     local: list[str] = field(default_factory=list)
+    #: The git history bundle the archive tool added (``materialize_repository(history=true)``, #4622), else None.
+    history: bytes | None = None
+    #: Why a history asked for is missing, or what it holds, for the answer; "" when none was asked.
+    history_note: str = ""
 
 
 class ArchiveTooLargeError(ValueError):
