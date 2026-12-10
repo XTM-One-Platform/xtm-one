@@ -529,6 +529,18 @@ export const MCP_PRESETS: MCPPreset[] = [
     envVars: [],
     notes: "One of Cloudflare's hosted servers. Authenticate with OAuth after creating the server.",
   },
+  {
+    // QuotaPath's public REST API v1 has no plan writes (the quotapath
+    // integration wraps it); its hosted MCP server builds and edits plans.
+    id: "quotapath",
+    name: "QuotaPath",
+    description: "Compensation plans, quotas, attainment and earnings; admins build and edit plans.",
+    logo: withBasePath("/logos/quotapath.svg"),
+    transport: "streamable_http",
+    url: "https://mcp.quotapath.com/api/mcp",
+    envVars: [],
+    notes: "QuotaPath's hosted MCP server. Authenticate with OAuth after creating the server, as a QuotaPath admin or API user. The scopes default to read write: the plan builder tools (create, update, assign, publish) need write and a QuotaPath admin. Set the scopes to read for a read-only connection.",
+  },
   // -------------------------------------------------------------------------
   // SIEM, SOAR & ITSM
   //
