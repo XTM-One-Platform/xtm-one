@@ -45,6 +45,7 @@ from .ediscovery import register as register_ediscovery
 from .information_protection import register as register_information_protection
 from .privacy import register as register_privacy
 from .records_management import register as register_records_management
+from .tenant_allow_block_list import register as register_tenant_allow_block_list
 
 __all__ = [
     "PURVIEW_SCOPE",
@@ -147,5 +148,6 @@ def build_tools(
     tools += register_information_protection(client, executor)
     tools += register_records_management(client, executor)
     tools += register_privacy(client, executor)
+    tools += register_tenant_allow_block_list(client, executor)
     tools += register_catalog(client, executor)
     return tools
