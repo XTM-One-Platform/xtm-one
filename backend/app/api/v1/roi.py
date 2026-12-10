@@ -66,6 +66,7 @@ custom agent by ``services/roi_suggest.py``, a deterministic match, no model.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -78,6 +79,7 @@ from app.api.deps import get_current_user, require_admin
 from app.api.v1.platform_settings_helpers import get_platform_settings
 from app.core.config import settings
 from app.core.database import get_db, release_db_connection_before_loop
+from app.core.phase_log import PhaseLog
 from app.core.utils import build_content_disposition
 from app.models.user import User
 from app.services import roi, roi_access, roi_records, roi_report, roi_subjects, roi_suggest
@@ -85,6 +87,7 @@ from app.services.audit import log_audit
 from app.services.file_responses import NO_STORE_CACHE_CONTROL
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 #: The rolling windows plus ``quarter``, the current calendar quarter (#9836 R5a, design 10.7).
 _WINDOW_PATTERN = "^(" + "|".join(roi_report.REPORT_WINDOWS) + ")$"
@@ -311,24 +314,31 @@ async def get_roi_report(
     ``agent`` scope (#9807); every user ``mine`` (#9836 R1); a
     non-administrator ``platform`` while ``roi_org_totals_visible`` is on,
     the rows outside their scope folded.
+
+    #4671: the time of each phase (access, report, ledger figures) in one log line.
     """
+    phases = PhaseLog(f"ROI report ({scope}, {window})")
     if scope == roi_report.SCOPE_MINE:
         reader = await roi_access.reader_scope(db, user_id=user.id, is_admin=user.is_admin)
+        phases.lap("access")
         answer = roi_report.report_dict(
             await roi_report.load_report(db, window=window, currency=currency, scope=scope, reader=reader)
         )
+        phases.lap("report")
         return await _with_ledger_figures(
-            answer, db, user, scope=scope, scope_id=None, window=window, currency=currency
+            answer, db, user, scope=scope, scope_id=None, window=window, currency=currency, phases=phases
         )
     if scope == roi_report.SCOPE_PLATFORM and not user.is_admin:
         if not (await get_platform_settings(db)).roi_org_totals_visible:
             raise HTTPException(status_code=403, detail=ORG_TOTALS_HIDDEN_DETAIL)
         reader = await roi_access.reader_scope(db, user_id=user.id, is_admin=False)
+        phases.lap("access")
         answer = roi_report.report_dict(
             await roi_report.load_report(db, window=window, currency=currency, scope=scope, reader=reader)
         )
+        phases.lap("report")
         return await _with_ledger_figures(
-            answer, db, user, scope=scope, scope_id=None, window=window, currency=currency
+            answer, db, user, scope=scope, scope_id=None, window=window, currency=currency, phases=phases
         )
     if scope != roi_report.SCOPE_PLATFORM and id is None:
         raise HTTPException(status_code=422, detail=f"a {scope} report needs id")
@@ -339,12 +349,14 @@ async def get_roi_report(
         agent_id=id if scope == roi_report.SCOPE_AGENT else None,
         fleet_viewers=True,
     )
+    phases.lap("access")
     scope_id = id if scope != roi_report.SCOPE_PLATFORM else None
     answer = roi_report.report_dict(
         await roi_report.load_report(db, window=window, currency=currency, scope=scope, scope_id=scope_id)
     )
+    phases.lap("report")
     return await _with_ledger_figures(
-        answer, db, user, scope=scope, scope_id=scope_id, window=window, currency=currency
+        answer, db, user, scope=scope, scope_id=scope_id, window=window, currency=currency, phases=phases
     )
 
 
@@ -357,6 +369,7 @@ async def _with_ledger_figures(
     scope_id: uuid.UUID | None,
     window: str,
     currency: str | None,
+    phases: PhaseLog | None = None,
 ) -> dict[str, Any]:
     """*answer* with ``figures``: the ledger's figures of the same scope for *user* (#12077 slice L4, design 12.8).
 
@@ -368,12 +381,21 @@ async def _with_ledger_figures(
     from app.services import roi_export, roi_ledger
 
     viewer = await roi_ledger.viewer_for(db, user_id=user.id, is_admin=user.is_admin)
+    if phases is not None:
+        phases.lap("viewer")
     result = await roi_ledger.figures(
         db, scope=scope, viewer=viewer, scope_id=scope_id, window=window, currency=currency
     )
+    if phases is not None:
+        phases.lap("figures")
     await _audit_by_person(db, user, result)
+    if phases is not None:
+        phases.lap("audit")
     figures = result.as_dict()
     names, _assumptions = await roi_export.labels(db, figures)
+    if phases is not None:
+        phases.lap("labels")
+        phases.log(logger)
     return {**answer, "figures": {**figures, "names": names}}
 
 

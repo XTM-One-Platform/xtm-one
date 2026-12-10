@@ -69,6 +69,12 @@ async def test_the_web_process_leaves_the_work_to_a_live_worker(redis: _Redis) -
     assert await background_role.web_runs_background_work() is True
 
 
+def test_a_web_process_takes_the_work_over_only_after_minutes_of_worker_silence() -> None:
+    """#4671: a worker whose loop a pass held 30 s handed its passes to the web pods, which then stalled."""
+    assert background_role.HEARTBEAT_TTL_SECONDS >= 120
+    assert background_role.HEARTBEAT_TTL_SECONDS >= 10 * background_role.HEARTBEAT_EVERY_SECONDS
+
+
 async def test_an_unreadable_redis_keeps_the_work_in_the_web_process(monkeypatch: Any) -> None:
     from app.core import redis as redis_module
 
