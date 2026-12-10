@@ -122,6 +122,16 @@ VERSION_CHECK_OPTION: dict[str, str] = {
         "nothing is exploited. Its pass closes the case."
     ),
 }
+#: The effect of :data:`VERSION_CHECK_OPTION` when the case records that the last read-only version check did not
+#: complete since the last remediation change (#4590): offered, never recommended, its blocker named.
+VERSION_CHECK_FAILED_EFFECT = (
+    "The last read-only version check on this case did not complete; a new read reaches only the endpoints "
+    "whose agent answers. Nothing is exploited. Its pass closes the case."
+)
+#: A validation result that says nothing ran yet: a check written ``pending`` is no executed check (#4590).
+_PENDING_RESULT = "pending"
+#: The stored result of a pass that proves nothing (``ctem_case_loop.record_validation``, #1692).
+_INCONCLUSIVE_RESULT = "inconclusive"
 
 
 def _int(value: object) -> int | None:
@@ -273,17 +283,60 @@ def _plain(text: object) -> str | None:
     return value
 
 
-def not_playable_line(found: Mapping[str, Any], threat: str | None) -> str:
-    """The first line of the card of a scenario that is not playable, in plain words (pure, #2683)."""
+def not_playable_line(found: Mapping[str, Any], threat: str | None, *, checks_ran: int = 0) -> str:
+    """The first line of the card of a scenario that is not playable, in plain words (pure, #2683).
+
+    *checks_ran*: the checks the case records as executed (:func:`case_checks`). When one ran, the line
+    never says that no inject can run: it names the checks that ran outside the scenario (#4590).
+    """
     missing = found.get("techniques_missing") or 0
     total = found.get("techniques_total") or 0
     line = f"{NOT_PLAYABLE_LEAD} {missing} of {total} techniques have no payload"
     tests = _plain(found.get("playable_tests"))
     if tests:
         line += f"; the only playable injects test {tests}, not {_plain(threat) or 'the threat'}"
+    elif checks_ran > 0:
+        line += f"; {checks_ran} check{'' if checks_ran == 1 else 's'} recorded on this case ran outside the scenario"
     elif not found.get("techniques_playable"):
         line += "; no inject of the scenario can run"
     return line + "."
+
+
+def _is_version_check(entry: Mapping[str, Any]) -> bool:
+    """Whether a validation entry of the case is a version read: remediation evidence or worded as one (pure)."""
+    if entry.get("evidence_type") == "remediation":
+        return True
+    text = _words(f"{entry.get('kind') or ''} {entry.get('ref') or ''} {entry.get('note') or ''}")
+    return bool(_REMEDIATION.search(text))
+
+
+def _did_not_complete(entry: Mapping[str, Any]) -> bool:
+    """Whether an executed check proved nothing: inconclusive, not conclusive, or run on no endpoint (pure)."""
+    return (
+        entry.get("result") == _INCONCLUSIVE_RESULT or entry.get("conclusive") is False or entry.get("asset_count") == 0
+    )
+
+
+def case_checks(validations: object, events: list[Any]) -> tuple[int, bool]:
+    """The checks the case records as executed, and whether its last version read did not complete (pure, #4590).
+
+    A validation entry whose result is not ``pending`` ran. The newest version read (remediation
+    evidence, or a check worded as a version read) that proved nothing (:func:`_did_not_complete`)
+    blocks a new stock version check until a remediation change (an ``applied_change`` event) is
+    recorded after it.
+    """
+    entries = [e for e in (validations if isinstance(validations, list) else []) if isinstance(e, Mapping)]
+    ran = [e for e in entries if e.get("result") and e.get("result") != _PENDING_RESULT]
+    reads = sorted((e for e in ran if _is_version_check(e)), key=lambda e: str(e.get("at") or ""))
+    if not reads or not _did_not_complete(reads[-1]):
+        return len(ran), False
+    failed_at = str(reads[-1].get("at") or "")
+    changed = [
+        row.at.isoformat()
+        for row in events
+        if getattr(row, "kind", None) == "applied_change" and getattr(row, "at", None) is not None
+    ]
+    return len(ran), not any(at > failed_at for at in changed)
 
 
 def _keeps_sentence(sentence: str) -> bool:
@@ -377,7 +430,9 @@ def _agent_option(option: Mapping[str, Any], key: str) -> dict[str, Any]:
     return {**dict(option), "key": key, "label": _label(option), "effect": _with_outcome(effect, suffix)}
 
 
-def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[str]]:
+def _patch_options(
+    ask: Mapping[str, Any], *, version_check_failed: bool = False
+) -> tuple[list[dict[str, Any]], str | None, list[str]]:
     """The options of a not-playable card of a patch case, its recommendation, the stock labels left out.
 
     Pure (#2683, #2749). Every agent option but a plain launch (#2468) is kept, in its order, its key
@@ -391,7 +446,11 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
     When no agent option closes the case, :data:`VERSION_CHECK_OPTION` comes first among the added options
     and is recommended (#2970): the stock completion, which builds exploitation payloads, never is while
     a closing option is on the card. The recommendation is the agent's when its option closes the case,
-    else the first agent option that closes it, else the version check, else the first option.
+    else the first agent option that closes it, else the agent's own when it names one of its kept options
+    (#4590: the stock version check never replaces a choice the agent made), else the version check, else
+    the first option. *version_check_failed* (#4590, :func:`case_checks`): the case records that its last
+    version read did not complete, so the version check is offered with its blocker named and never
+    recommended.
     """
     from app.services.decision_ask import MAX_EFFECT_CHARS, MAX_OPTIONS, fit
 
@@ -401,6 +460,7 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
         (o["label"], fit(o["effect"].rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)) for o in NOT_PLAYABLE_OPTIONS
     }
     standard.add((VERSION_CHECK_OPTION["label"], VERSION_CHECK_OPTION["effect"]))
+    standard.add((VERSION_CHECK_OPTION["label"], VERSION_CHECK_FAILED_EFFECT))
     given = [
         o
         for o in (ask.get("options") or [])
@@ -420,11 +480,24 @@ def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | 
     for source, option in zip(given, options, strict=True):
         if _closes_patch_case(source) and (recommendation is None or str(source.get("key")) == recommended):
             recommendation = option["key"]
+    if recommendation is None and recommended:
+        # No agent option closes the case: the agent's own choice stands over the stock version check (#4590).
+        recommendation = next(
+            (
+                option["key"]
+                for source, option in zip(given, options, strict=True)
+                if str(source.get("key")) == recommended
+            ),
+            None,
+        )
     for option in stock:
         key = next(keys)
         effect = option["effect"]
         if option is VERSION_CHECK_OPTION:
-            recommendation = recommendation or key
+            if version_check_failed:
+                effect = VERSION_CHECK_FAILED_EFFECT
+            else:
+                recommendation = recommendation or key
         elif _STOCK_INTENT[option["key"]] != "cleanup":
             effect = fit(effect.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)
         options.append({**option, "key": key, "effect": effect})
@@ -475,13 +548,16 @@ def complete_ask(
     threat: str | None,
     *,
     patch_case: bool = False,
+    checks_ran: int = 0,
+    version_check_failed: bool = False,
 ) -> dict[str, Any]:
     """*ask* with the scenario and the threat package in ``links`` and, when the scenario is not
     playable, the not-playable line first and the options of :func:`_threat_options` (pure).
 
     On a patch case (*patch_case*), every agent option is kept and one that closes the case recommended,
     the read-only version check added when none does (:func:`_patch_options`, #2683, #2749, #2970). The agent's context keeps its figures and requests first
-    when it does not fit after the platform line (#2749).
+    when it does not fit after the platform line (#2749). *checks_ran* and *version_check_failed* come from
+    the case (:func:`case_checks`, #4590).
     """
     from app.services.decision_ask import full_context, lead_full_context
 
@@ -502,12 +578,14 @@ def complete_ask(
     if links:
         out["links"] = links[:5]
     if found and found.get("techniques_total") is not None and not found.get("playable"):
-        head = not_playable_line(found, threat)
+        head = not_playable_line(found, threat, checks_ran=checks_ran)
         # The agent's whole context, its part the card cut included (#2800).
         rest = full_context(out)
         out["question"] = NOT_PLAYABLE_QUESTION
         if patch_case:
-            out["options"], out["recommendation"], left_out = _patch_options(ask)
+            out["options"], out["recommendation"], left_out = _patch_options(
+                ask, version_check_failed=version_check_failed
+            )
         else:
             out["options"], out["recommendation"], left_out = _threat_options(ask)
         if left_out:
@@ -551,4 +629,13 @@ async def complete_gate_ask(
     # The threat is what the scenario emulates: the threat package, else the scenario itself; never
     # the case title, which names the remediation (UX round 1 of #2485).
     threat = (package or {}).get("name") or (found or {}).get("name") or None
-    return complete_ask(ask, found, package, threat, patch_case=getattr(case, "remediation_kind", None) in PATCH_KINDS)
+    checks_ran, version_check_failed = case_checks(getattr(case, "validations", None), events)
+    return complete_ask(
+        ask,
+        found,
+        package,
+        threat,
+        patch_case=getattr(case, "remediation_kind", None) in PATCH_KINDS,
+        checks_ran=checks_ran,
+        version_check_failed=version_check_failed,
+    )
