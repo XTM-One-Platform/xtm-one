@@ -49,10 +49,10 @@ class _Session:
 def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     row = SimpleNamespace(organization_id=uuid.uuid4(), version=7)
 
-    async def current_version(_db: Any, organization_id: Any = None) -> Any:
-        return row
+    async def current_version_key(_db: Any, organization_id: Any = None) -> Any:
+        return (row.organization_id, row.version)
 
-    monkeypatch.setattr(org_context, "current_version", current_version)
+    monkeypatch.setattr(org_context, "current_version_key", current_version_key)
     monkeypatch.setattr(source, "_open_session", _Session)
     return row
 
@@ -128,7 +128,7 @@ async def test_without_redis_or_profile_nothing_is_started(
     async def no_profile(_db: Any, organization_id: Any = None) -> Any:
         return None
 
-    monkeypatch.setattr(org_context, "current_version", no_profile)
+    monkeypatch.setattr(org_context, "current_version_key", no_profile)
     _wire(monkeypatch, _FakeRedis(), [])
     assert await source.warm_matcher_stack() is False
     assert calls[0] == 0
