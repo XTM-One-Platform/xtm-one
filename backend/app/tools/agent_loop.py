@@ -2005,6 +2005,21 @@ def _session_reference_variable(value: str, session_vars: dict) -> str | None:
     return None
 
 
+def session_path_arguments(schema: Mapping[str, Any] | None) -> frozenset[str]:
+    """The arguments of a tool schema marked ``x-session-path`` (#4556).
+
+    Such an argument holds a session path by contract (``read_collected``'s
+    ``path``): the tool resolves it itself, so the loop never replaces it by
+    the value it points to.
+    """
+    props = (schema or {}).get("properties") or {}
+    if not isinstance(props, Mapping):
+        return frozenset()
+    return frozenset(
+        name for name, spec in props.items() if isinstance(spec, Mapping) and spec.get("x-session-path") is True
+    )
+
+
 def _resolve_session_reference(
     value: str, session_vars: dict
 ) -> tuple[bool, bool, Any]:
@@ -16312,7 +16327,14 @@ async def run_agent_loop(
                 for tc in tool_calls:
                     if not tc.arguments:
                         continue
+                    # An argument whose schema marks it ``x-session-path`` IS a
+                    # reference by contract (read_collected's ``path``): the tool
+                    # reads it itself, so it is passed as written, unresolved and
+                    # with no receipt (#4556).
+                    _path_args = session_path_arguments(_lookup_tool_schema(tc.name))
                     for key, val in list(tc.arguments.items()):
+                        if key in _path_args:
+                            continue
                         # ``{"collected_ref": {output_key, index, field}}`` or
                         # ``{"$ref": path}`` binds an argument by index (#2686).
                         _ref_path = resolve_collected_ref_object(val)
