@@ -24015,5 +24015,21 @@
   "Vulnerabilities and observables on the assets of your inventory.": "インベントリの資産に関する脆弱性とオブザーバブル。",
   "Findings to validate, as simulation targets on the affected assets.": "検証する検出を、影響を受ける資産のシミュレーション対象として。",
   "A source or a trigger path is in error": "ソースまたはトリガーパスにエラーがあります",
-  "A webhook waits for its secret": "Webhook がシークレットを待っています"
+  "A webhook waits for its secret": "Webhook がシークレットを待っています",
+  "API key not shared": "API キーは共有されていません",
+  "Everyone this integration is shared with now enters their own API key. Yours stays yours.": "この統合を共有されている各ユーザーは、自分の API キーを入力します。あなたのキーはあなただけのものです。",
+  "Once shared, everyone it is shared with acts using your API key. To share it without your key, turn on the switch below: your key stays yours, and everyone it is shared with enters their own.": "共有すると、共有先の全員があなたの API キーで操作します。キーを共有せずに共有するには、下のスイッチをオンにしてください。あなたのキーはあなただけのものになり、共有先の各ユーザーは自分のキーを入力します。",
+  "Once shared, everyone it is shared with acts using its owner's API key. Only the owner or an admin can choose not to share that key; everyone it is shared with then enters their own.": "共有すると、共有先の全員が所有者の API キーで操作します。そのキーを共有しないよう選べるのは所有者または管理者のみです。その場合、共有先の各ユーザーが自分のキーを入力します。",
+  "Don't share my API key": "自分の API キーを共有しない",
+  "Don't share the owner's API key": "所有者の API キーを共有しない",
+  "{count, plural, one {Saving shares the API key and removes the key # person entered.} other {Saving shares the API key and removes the keys # people entered.}}": "{count, plural, other {保存すると API キーが共有され、# 人が入力したキーが削除されます。}}",
+  "Shared without its owner's API key: everyone it is shared with enters their own key, and the owner's stays theirs.": "所有者の API キーなしで共有されています。共有先の各ユーザーが自分のキーを入力し、所有者のキーは所有者だけのものです。",
+  "Remove your API key?": "API キーを削除しますか?",
+  "Your key is removed. Your chats and assignments will no longer use this integration until you enter a key again.": "キーが削除されます。再度キーを入力するまで、チャットと割り当てはこの統合を使用しません。",
+  "Your API key is removed": "API キーを削除しました",
+  "Your API key is saved": "API キーを保存しました",
+  "This integration is shared without its owner's API key: enter your own. Your chats and assignments act with yours, never with anyone else's.": "この統合は所有者の API キーなしで共有されています。自分のキーを入力してください。チャットと割り当てはあなたのキーで動作し、他の人のキーは使用しません。",
+  "Your API key": "あなたの API キー",
+  "Paste your API key": "API キーを貼り付けてください",
+  "Remove my API key": "自分の API キーを削除"
 }
