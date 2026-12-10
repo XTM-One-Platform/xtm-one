@@ -37,15 +37,19 @@ const SOURCES_READ = 200;
 function IntegrationsCell({ routed }: { routed: readonly CtemAddedSource[] }) {
   const { t_i18n } = useFormatter();
   if (routed.length === 0) {
-    return <span className="whitespace-nowrap text-default-secondary">{t_i18n("None")}</span>;
+    return (
+      <span className="whitespace-nowrap text-default-secondary" data-testid="ctem-signal-path-integrations-none">
+        {t_i18n("None")}
+      </span>
+    );
   }
   const names = routed.map((s) => addedSourceName(s)).join(", ");
   return (
     <Tip content={names}>
       <span tabIndex={0} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm" data-testid="ctem-signal-path-integrations">
-        <span className="flex items-center -space-x-1" aria-hidden>
+        <span className="flex items-center gap-0.5" aria-hidden>
           {[...new Set(routed.map((s) => s.provider))].slice(0, 3).map((p) => (
-            <ProviderLogo key={p} provider={p} className="size-4 shrink-0 rounded-sm bg-elevation-base" decorative />
+            <ProviderLogo key={p} provider={p} className="size-4 shrink-0" decorative />
           ))}
         </span>
         <span className="tabular-nums">{t_i18n("{count, plural, =0 {No integration} one {# integration} other {# integrations}}", { count: routed.length })}</span>

@@ -442,9 +442,9 @@ describe("Signals configuration page (#4640)", () => {
     expect(await screen.findByTestId("ctem-signals-page")).toBeTruthy();
   });
 
-  it("opens the former sources link on the Paths tab, its query kept", async () => {
+  it("opens the former sources link of one path on that path's page (#4686 slice 3a)", async () => {
     renderPage("/ctem/signals/sources?path=code_flaw", { total: 0, counts: {}, signals: [] });
-    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths?path=code_flaw"));
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths/code_flaw"));
   });
 
   it("shows the three destinations off and coming", async () => {

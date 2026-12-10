@@ -296,6 +296,16 @@ export default function SignalPathPage() {
               rowLines={2}
               defaultPageSize={25}
               searchFields={(r) => [addedSourceName(r), providerDisplayName(r.provider)]}
+              filters={[
+                {
+                  key: "provider",
+                  label: "Provider",
+                  values: (r) => [r.provider],
+                  options: [...new Set(routed.map((r) => r.provider))]
+                    .map((p) => ({ value: p, label: providerDisplayName(p) }))
+                    .sort((a, b) => a.label.localeCompare(b.label)),
+                },
+              ]}
               storageKey="ctem-signal-path-sources"
               rowActions={(r) => (
                 <Button variant="ghost" size="sm" onClick={() => void remove(r)} data-testid="ctem-signal-path-remove">

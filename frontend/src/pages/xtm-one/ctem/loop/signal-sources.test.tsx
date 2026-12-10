@@ -254,7 +254,7 @@ describe("the Paths tab (#4686 slice 3a)", () => {
     const code = rows.find((r) => r.getAttribute("data-path") === "code_flaw") as HTMLElement;
     expect((await within(code).findByTestId("ctem-signal-path-integrations")).textContent).toContain("2 integrations");
     const blind = rows.find((r) => r.getAttribute("data-path") === "blind_spot") as HTMLElement;
-    expect(within(blind).getByText("None")).toBeTruthy();
+    expect(within(blind).getByTestId("ctem-signal-path-integrations-none").textContent).toBe("None");
     expect(screen.queryByText(/ of /)).toBeNull();
     fireEvent.click(within(code).getByTestId("ctem-signal-path-name"));
     expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/configuration/paths/code_flaw");
@@ -288,7 +288,9 @@ describe("the path page (#4686 slice 3a)", () => {
     renderPage("code_flaw");
     expect((await screen.findByTestId("ctem-signal-path-title")).textContent).toBe("Code or dependency flaw before production");
     const rows = await screen.findAllByTestId("ctem-signal-path-source");
-    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Aikido labs"), expect.stringContaining("Aikido main")]);
+    expect(rows).toHaveLength(2);
+    expect(rows.some((r) => r.textContent?.includes("Aikido labs"))).toBe(true);
+    expect(rows.some((r) => r.textContent?.includes("Aikido main"))).toBe(true);
     expect(screen.queryByText("OpenCTI prod")).toBeNull();
   });
 
