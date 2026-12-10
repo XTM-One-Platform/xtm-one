@@ -416,7 +416,7 @@ from Customize (the widget stays in the registry and in saved layouts).
 | X2 | Vertical switcher (cyber, FIMI, fraud) | Value band top line | n/a |
 | X3 | `DashboardNotices` region | Kept above the value band | n/a |
 | X4 | Auto-generation of a missing briefing on first open | Kept, unchanged | n/a |
-| X5 | Deep links: `/ctem/:stage`, `/briefing`, `/agents/:id`, `/agents/new`, `/operations/executions`, `/operations/executions?filter=digests`, `/operations/executions/:id`, `/integrations`, `/integrations/new?provider=`, `/settings/platform#xtm-hub`, `/chat`, `/flows/fleets`, module deep links (`ctemDeepLink`, `ctemBestDeepLink`) | All kept; added `/value`, `/value/methodology`, `/operations/work-items` | n/a |
+| X5 | Deep links: `/ctem/:stage`, `/briefing`, `/agents/:id`, `/agents/new`, `/operations/executions`, `/operations/executions?filter=digests`, `/operations/executions/:id`, `/integrations`, `/integrations/new?provider=`, the registration card (`/settings/platform#xtm-hub`, or `/filigran-experience#xtm-hub` with the `FILIGRAN_EXPERIENCE` flag on: `xtmHubConnectPath()`, see [the flag's doc](filigran-experience-feature-flag.md)), `/chat`, `/flows/fleets`, module deep links (`ctemDeepLink`, `ctemBestDeepLink`) | All kept; added `/value`, `/value/methodology`, `/operations/work-items` | n/a |
 
 Stage page parity rows (what the v1 stage card shows, kept on `/ctem/:stage`;
 most already exist on the page, V4 adds the missing ones):

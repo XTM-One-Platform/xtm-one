@@ -388,12 +388,12 @@ def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, default=str)
 
 
-def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
+async def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     """The answer of a case write that failed before its commit, by class of failure (#2517).
 
     A lock wait (another transaction held the case row past the lock timeout) is
-    busy and retryable; any other failure keeps the generic answer and names
-    whether the database or something else failed, so a caller never guesses a cause.
+    busy and retryable (naming the source recompute when it is the holder, #4592); any other
+    failure keeps the generic answer and names whether the database or something else failed, so a caller never guesses a cause.
     """
     from sqlalchemy.exc import SQLAlchemyError
 
@@ -401,7 +401,7 @@ def _write_failed(exc: BaseException, case_id: object, what: str) -> str:
     from app.services import ctem_cases_store as store
 
     if store.is_lock_wait(exc):
-        return store.busy_answer(case_id)
+        return await store.busy_answer_now(case_id)
     # No pooled connection became free in time (#2561): busy too, never a failure.
     if is_pool_timeout(exc):
         return POOL_BUSY_WRITE_ANSWER
@@ -1318,7 +1318,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             if committed:
                 # The write is in (#2092): never report a failure for a committed change.
                 return _dump({"updated": {"id": str(wanted), "committed": True}})
-            return _write_failed(exc, wanted, "the case could not be changed")
+            return await _write_failed(exc, wanted, "the case could not be changed")
 
     async def _validation(
         case_id: str,
@@ -1454,7 +1454,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             if committed:
                 # The write is in (#2473): never report a failure for a committed validation.
                 return _dump({"updated": {"id": str(wanted), "committed": True}})
-            return _write_failed(exc, wanted, "the validation could not be recorded")
+            return await _write_failed(exc, wanted, "the validation could not be recorded")
 
     async def _ticket(case_id: str, integration: str = "", key: str = "", url: str = "", status: str = "open") -> str:
         from app.core.database import async_session
@@ -1507,7 +1507,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             if committed:
                 # The write is in (#2473): never report a failure for a committed ticket reference.
                 return _dump({"updated": {"id": str(wanted), "committed": True}})
-            return _write_failed(exc, wanted, "the ticket reference could not be recorded")
+            return await _write_failed(exc, wanted, "the ticket reference could not be recorded")
 
     async def _remediation(
         case_id: str = "",
@@ -1669,7 +1669,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f"Refused: {exc}. Nothing was changed."
         except Exception as exc:
             logger.warning("CTEM remediation decision failed", exc_info=True)
-            answer = _write_failed(exc, wanted, "the remediation decision could not be recorded")
+            answer = await _write_failed(exc, wanted, "the remediation decision could not be recorded")
             if seen_case is None or not answer.startswith("Error:"):
                 return answer  # no case read, or busy and retryable: nothing to trace
             noted = await _note_failed_remediation(seen_case, exc)
@@ -2000,7 +2000,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return f"Refused: {exc}. Nothing was changed."
         except Exception as exc:
             logger.warning("CTEM case merge failed", exc_info=True)
-            return _write_failed(exc, target, "the cases could not be merged")
+            return await _write_failed(exc, target, "the cases could not be merged")
 
     async def _delete(
         case_ids: list[str] | None = None,
@@ -2415,7 +2415,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 return _dump(answer)
         except Exception as exc:
             logger.warning("CTEM case detection gap failed", exc_info=True)
-            answer = _write_failed(exc, wanted, "the detection gap could not be recorded")
+            answer = await _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
 
     def _gap_identity(asset: str, technique: str, root_cause: str) -> str:
@@ -2638,7 +2638,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 )
         except Exception as exc:
             logger.warning("CTEM case accepted control failed", exc_info=True)
-            return _write_failed(exc, wanted, "the accepted control could not be recorded")
+            return await _write_failed(exc, wanted, "the accepted control could not be recorded")
 
     async def _copied_scenario(db: AsyncSession, case: Any, simulation_id: str) -> str | None:
         """The scenario *simulation_id* copies when *case* ran it in its validation (#4377), else ``None``."""

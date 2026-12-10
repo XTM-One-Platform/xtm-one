@@ -71,13 +71,13 @@ class TestCaseTools:
         answer = ctem_cases.case_read_failed(RuntimeError("bug"), "CTEM case read failed", ctem_cases.CASE_READ_FAILED)
         assert answer == ctem_cases.CASE_READ_FAILED
 
-    def test_a_write_on_a_pool_timeout_answers_busy(self):
-        answer = ctem_cases._write_failed(_pool_timeout(), uuid.uuid4(), "the case could not be changed")
+    async def test_a_write_on_a_pool_timeout_answers_busy(self):
+        answer = await ctem_cases._write_failed(_pool_timeout(), uuid.uuid4(), "the case could not be changed")
         assert answer == POOL_BUSY_WRITE_ANSWER
 
-    def test_a_write_on_another_database_error_keeps_its_answer(self):
+    async def test_a_write_on_another_database_error_keeps_its_answer(self):
         exc = sa_exc.OperationalError("UPDATE ctem_cases", {}, Exception("x"))
-        answer = ctem_cases._write_failed(exc, uuid.uuid4(), "the case could not be changed")
+        answer = await ctem_cases._write_failed(exc, uuid.uuid4(), "the case could not be changed")
         assert (
             answer == "Error: the case could not be changed right now (a database error). Say so; nothing was changed."
         )
