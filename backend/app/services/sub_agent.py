@@ -667,6 +667,18 @@ async def _spawning_work_item(parent_run_id: object) -> str | None:
         return None
 
 
+async def _adopters_of(task: Any) -> list[str]:
+    """The open work items that took the wait for *task* over (#4555), in a session of their own; never raises."""
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            return await adopting_work_item_ids(db, task)
+    except Exception as exc:
+        logger.debug("Adopters of task %s not read: %s", getattr(task, "id", None), format_exception_message(exc))
+        return []
+
+
 async def _publish_platform_task_event(task_id: str, event: str) -> None:
     """Raise ``background_task.completed`` / ``background_task.failed``; never raises."""
     try:
@@ -681,6 +693,7 @@ async def _publish_platform_task_event(task_id: str, event: str) -> None:
         metadata = task.metadata_json if isinstance(task.metadata_json, dict) else {}
         parent_run_id = metadata.get("parent_run_id") or metadata.get("assignment_run_id")
         work_item_id = await _spawning_work_item(parent_run_id)
+        adopters = [i for i in await _adopters_of(task) if i != work_item_id]
         await platform_events.publish(
             f"background_task.{event}",
             platform_events.background_task_data(
@@ -697,6 +710,12 @@ async def _publish_platform_task_event(task_id: str, event: str) -> None:
             from app.services.work_item import wake_on_background_task
 
             await wake_on_background_task(work_item_id, task_id=task.id, outcome=event)
+        if adopters:
+            from app.services.work_item import wake_on_background_task
+
+            # The follow-up items that took the wait over from the parent run (#4555).
+            for adopter in adopters:
+                await wake_on_background_task(adopter, task_id=task.id, outcome=event)
     except Exception as exc:
         logger.debug("Background task %s platform event not published: %s", task_id, format_exception_message(exc))
 
@@ -2341,6 +2360,64 @@ def parent_gone_for_task(task: Any, parent_status: str | None) -> bool:
     return True
 
 
+#: Work item statuses that no longer collect anything.
+_ITEM_DONE_STATUSES = ("done", "cancelled")
+
+
+async def adopting_work_item_ids(db: AsyncSession, task: Any) -> list[str]:
+    """The open work items that collect *task* after its parent run ended (#4555).
+
+    A run that reaches its wait budget hands the wait over to a follow-up work
+    item it owns, the item naming the task id (its description, its payload, a
+    ``collects_task_ids`` list included, or its references). Such an item is a
+    consumer of the task as a conversation is: while it is not ``done`` or
+    ``cancelled``, the task is not gone. Only items owned by the agent that
+    spawned the task count. Never raises: a failed read adopts nothing.
+    """
+    owner = getattr(task, "parent_agent_id", None)
+    task_id = getattr(task, "id", None)
+    if owner is None or task_id is None:
+        return []
+    try:
+        from sqlalchemy import Text, cast
+
+        from app.models.work_item import WorkItem
+
+        needle = f"%{task_id}%"
+        rows = (
+            await db.execute(
+                select(WorkItem.id).where(
+                    WorkItem.owner_agent_id == owner,
+                    WorkItem.status.not_in(_ITEM_DONE_STATUSES),
+                    WorkItem.action_mode.is_(None),
+                    or_(
+                        WorkItem.description.ilike(needle),
+                        cast(WorkItem.payload, Text).ilike(needle),
+                        cast(WorkItem.blocked_on_refs, Text).ilike(needle),
+                    ),
+                )
+            )
+        ).all()
+        return [str(row[0]) for row in rows]
+    except Exception as exc:
+        logger.debug("Work items adopting task %s not read: %s", task_id, format_exception_message(exc))
+        return []
+
+
+async def task_collected_after_parent(db: AsyncSession, task: Any, parent_status: str | None) -> bool:
+    """Whether *task* keeps a consumer once its parent run reached *parent_status* (#3378, #4555).
+
+    :func:`parent_gone_for_task` false, or a ``completed`` parent whose wait an
+    open work item took over (:func:`adopting_work_item_ids`): such a task is
+    resumed from its checkpoint when its worker is lost, never cancelled.
+    """
+    if not parent_gone_for_task(task, parent_status):
+        return True
+    if parent_status != "completed":
+        return False
+    return bool(await adopting_work_item_ids(db, task))
+
+
 def task_had_started(task: Any) -> bool:
     """Whether a worker already ran *task* (#3574): ``started_at`` set, status ``running``, or a resume or hand-back recorded."""
     from app.services import background_checkpoint
@@ -2446,7 +2523,7 @@ def _flag_partial_work(task: SubAgentTask, *, completed_calls: int) -> None:
 
 
 async def cancel_unstarted_tasks_of_ended_run(
-    db: AsyncSession, run_id: str | uuid.UUID, *, spare_collected: bool = False
+    db: AsyncSession, run_id: str | uuid.UUID, *, spare_collected: bool = False, spare_adopted: bool = False
 ) -> list[str]:
     """Cancel the background tasks *run_id* spawned that are waiting in the queue.
 
@@ -2462,8 +2539,10 @@ async def cancel_unstarted_tasks_of_ended_run(
     suppressed, its execution cancelled and its delegation row concluded. A
     task a worker is running keeps running and delivers as it always did.
     With *spare_collected* (a delegated or chat run that completed), a task a
-    conversation collects after the run ended is left to run
-    (:func:`parent_gone_for_task`). Commits; returns the cancelled ids.
+    conversation or an open work item collects after the run ended is left to
+    run (:func:`task_collected_after_parent`). With *spare_adopted* alone (an
+    assignment run that completed), only a task an open work item adopts is
+    spared (#4555). Commits; returns the cancelled ids.
     """
     from app.models.orchestration import TERMINAL_EXECUTION_STATES
     from app.services.orchestration_engine import cancel_execution, get_execution_by_dedup_key
@@ -2485,6 +2564,8 @@ async def cancel_unstarted_tasks_of_ended_run(
     )
     if spare_collected:
         tasks = [task for task in tasks if not _collected_by_conversation(task)]
+    if spare_collected or spare_adopted:
+        tasks = [task for task in tasks if not await adopting_work_item_ids(db, task)]
     if not tasks:
         return []
     now = datetime.now(UTC)

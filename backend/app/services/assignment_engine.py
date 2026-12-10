@@ -10465,7 +10465,10 @@ async def execute_assignment_run(
                 from app.services.sub_agent import cancel_unstarted_tasks_of_ended_run
 
                 async with async_session() as _children_db:
-                    await cancel_unstarted_tasks_of_ended_run(_children_db, run.id)
+                    # A task an open work item took the wait over for is spared (#4555).
+                    await cancel_unstarted_tasks_of_ended_run(
+                        _children_db, run.id, spare_adopted=run.status == "completed"
+                    )
             except Exception as exc:
                 logger.warning(
                     "Run %s ended; its never-started background tasks were not cancelled: %s",

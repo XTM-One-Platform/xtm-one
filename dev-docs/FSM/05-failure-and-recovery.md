@@ -112,7 +112,13 @@ completed, never "before it ran" (#3574): its ledger is kept (flagged
 true and the real `completed_calls` (`trigger_context['cancelled_after_work']`).
 "Ended" is any terminal status
 (`parent_gone_for_task`): a `completed` parent counts too, unless a
-conversation collects the task through its parent wake. A delegated run with
+conversation collects the task through its parent wake, or an open work item
+owned by the spawning agent names the task id in its description, payload or
+references (`adopting_work_item_ids`, #4555): the run handed its wait over to
+that item. Such a task is spared by both sweeps and, claimed again after a lost
+worker, resumes from its checkpoint (`task_collected_after_parent`); its end
+wakes the adopting item (`wake_on_background_task`). Once the item is `done` or
+`cancelled`, the task is cancelled as before. A delegated run with
 no assignment (a background task's own run, a chat handover) sweeps its
 waiting tasks at its end in `update_assignment_run`
 (`_sweep_delegated_run_tasks_after_commit`), as the engine does for an
