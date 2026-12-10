@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import re
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from typing import TYPE_CHECKING
 
@@ -132,6 +133,42 @@ def _path_segment(key: str) -> str:
         return f".{key}"
     escaped = key.replace("\\", "\\\\").replace('"', '\\"')
     return f'["{escaped}"]'
+
+
+def _normalize_collected_path(path: str | None) -> str | None:
+    """*path* as a ``$collected`` path, or None when it is not a path (#4556).
+
+    Accepts ``$collected...`` as is and a relative path (``rules[0].pattern``,
+    ``.rules[0].pattern``, ``[0]``) by prefixing ``$collected``.
+    """
+    text = (path or "").strip().strip("`\"' ")
+    if not text:
+        return None
+    if text.startswith("$collected"):
+        rest = text[len("$collected") :]
+        return text if not rest or rest[0] in ".[" else None
+    if text.startswith("$"):
+        return None
+    if text[0] in ".[":
+        return "$collected" + text
+    if re.match(r"[A-Za-z_][\w-]*(?:[.\[]|$)", text):
+        return "$collected." + text
+    return None
+
+
+def _collected_shape(collected: object) -> str:
+    """One line naming what ``$collected`` holds: its top-level keys or item count (#4556)."""
+    if isinstance(collected, Mapping):
+        keys = list(collected)
+        parts = []
+        for key in keys[:_COLLECTED_KEYS_SHOWN]:
+            value = collected[key]
+            parts.append(f"{key} ({len(value)} items)" if isinstance(value, (list, dict)) else str(key))
+        more = f", and {len(keys) - _COLLECTED_KEYS_SHOWN} more" if len(keys) > _COLLECTED_KEYS_SHOWN else ""
+        return f"$collected holds the keys: {', '.join(parts) or 'none'}{more}."
+    if isinstance(collected, list):
+        return f"$collected is a list of {len(collected)} items: $collected[0] is the first."
+    return "$collected holds one value: read it with $collected."
 
 
 def _collected_summary(merged: Mapping[str, object], task_count: int, output_key: str) -> str:
@@ -1106,9 +1143,13 @@ def build_sub_agent_tools(
 
         if session_vars is None or "$collected" not in session_vars:
             return "Nothing is collected in this run: call collect_task_results first."
-        path = (path or "").strip().strip("`")
-        if not path.startswith("$collected"):
-            return "Error: the path starts with $collected, e.g. $collected.rules[0].pattern."
+        normalized = _normalize_collected_path(path)
+        if normalized is None:
+            return (
+                "Error: read_collected takes a path into $collected, e.g. $collected.rules[0].pattern. "
+                + _collected_shape(session_vars["$collected"])
+            )
+        path = normalized
         ok, value, why = _walk_session_path(session_vars["$collected"], path[len("$collected") :], "$collected")
         if not ok:
             return f"Error: could not read {path}: {why}."
@@ -1389,7 +1430,12 @@ def build_sub_agent_tools(
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "The path, starting with $collected.",
+                            "description": (
+                                "The path, e.g. $collected.rules[0].pattern (rules[0].pattern is read the same way)."
+                            ),
+                            # The argument IS a path: the loop passes it
+                            # unresolved (#4556).
+                            "x-session-path": True,
                         },
                     },
                     "required": ["path"],
