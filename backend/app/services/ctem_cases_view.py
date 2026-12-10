@@ -1541,7 +1541,7 @@ def _event(row: CtemCaseEvent, view: ViewerView) -> dict[str, Any]:
     }
 
 
-def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object = None) -> dict[str, Any]:
+def case_position(events: Iterable[Any], view: ViewerView, owner: object = None) -> dict[str, Any]:
     """Where one case stands, from the history this viewer is served (#1503).
 
     ``phase``: its CTEM phase (the list's grouping and the Kanban by phase);
@@ -1549,13 +1549,15 @@ def case_position(events: list[CtemCaseEvent], view: ViewerView, owner: object =
     id: the one the gate names, else the case *owner* (#2452, ``ctem_case_audit.open_wait``);
     ``stalled_since``: when the sweep found it waiting on nobody, while that is still its newest
     event (``None`` once anything happened to the case after it, #1736).
+
+    Read from the events' columns in one pass (``ctem_case_audit.position``, #4152): *events* are
+    event rows or the columns ``ctem_cases_store.position_events_of`` reads. The fields *view* may
+    be refused (:func:`_event` hides them on a treatment plan, a risk, a threat package and a
+    scenario) never decide a position: those kinds take their phase from their kind alone, so the
+    answer is the one the served events gave, for every viewer.
     """
-    served = [_event(row, view) for row in events if row.kind != VERSIONS_KIND]
-    return {
-        "phase": audit.current_phase(served),
-        "waiting_on": audit.open_wait(served, owner),
-        "stalled_since": audit.stalled_since(served),
-    }
+    del view  # the position of a case is the same for every viewer who sees the case
+    return audit.position((row for row in events if row.kind != VERSIONS_KIND), owner)
 
 
 #: A detection gap the detection desk proposed on the case (#2393): from the gap key

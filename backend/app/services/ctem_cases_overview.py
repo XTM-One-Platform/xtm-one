@@ -18,10 +18,11 @@ here equals the list it links to.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.models.ctem_case import CASE_STATES, OPEN_STATES, CtemCase, CtemCaseEvent, CtemCaseIssue
+from app.models.ctem_case import CASE_STATES, OPEN_STATES, CtemCase, CtemCaseIssue
 from app.services import ctem_case_audit as audit
 from app.services import ctem_cases_view as view_of
 
@@ -73,11 +74,15 @@ def _card_row(row: dict[str, Any], pa_row: str | None) -> dict[str, Any]:
 def build(
     cases: list[tuple[CtemCase, list[CtemCaseIssue]]],
     view: view_of.ViewerView,
-    history: dict[uuid.UUID, list[CtemCaseEvent]],
+    history: Mapping[uuid.UUID, Iterable[Any]],
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """The overview of the cases *view* sees (see the module docstring)."""
+    """The overview of the cases *view* sees (see the module docstring).
+
+    *history*: per case, its event rows or the columns a position is read from
+    (``ctem_cases_store.position_events_of``, #4152).
+    """
     now = now or datetime.now(UTC)
     by_state = {s: 0 for s in CASE_STATES}
     phases: dict[str, dict[str, Any]] = {

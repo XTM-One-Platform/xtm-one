@@ -1465,6 +1465,72 @@ async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict
     return out
 
 
+#: Characters of a note read for a case's position (#4152): its opening words name its phase.
+POSITION_NOTE_CHARS = 400
+
+
+async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The history a case's position and origin are read from (#4152), oldest first.
+
+    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
+    ``ctem_cases_view.case_position`` and ``ctem_case_delete.origin`` read. :func:`events_of` loads
+    whole rows: for every case of a list page and of the overview that was each note's body, each
+    evidence and every device snapshot of the ``versions`` records, materialised on the web event
+    loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
+    needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters.
+    """
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    from sqlalchemy import case as sql_case
+    from sqlalchemy import func
+
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+
+    event = CtemCaseEvent
+    reason = sql_case(
+        (event.kind == "note", func.substr(event.reason, 1, POSITION_NOTE_CHARS)), else_=event.reason
+    ).label("reason")
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at)
+        .where(event.case_id.in_(case_ids), event.kind != VERSIONS_KIND)
+        .order_by(event.at.asc())
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
+    return out
+
+
+async def latest_versions_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The newest ``versions`` record of each case (#4152): ``kind``, ``at`` and ``evidence``, as rows.
+
+    What ``ctem_case_version_history.with_asset_count`` reads for a case whose issues count no
+    asset: one record a case, never its whole history.
+    """
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    from sqlalchemy import and_, func
+
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+
+    event = CtemCaseEvent
+    newest = (
+        select(event.case_id.label("case_id"), func.max(event.at).label("at"))
+        .where(event.case_id.in_(case_ids), event.kind == VERSIONS_KIND)
+        .group_by(event.case_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.at, event.evidence)
+        .join(newest, and_(event.case_id == newest.c.case_id, event.at == newest.c.at))
+        .where(event.kind == VERSIONS_KIND)
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
+    return out
+
+
 async def accepted_control_events(
     db: AsyncSession, *, organization_id: uuid.UUID, keys: Iterable[str]
 ) -> list[CtemCaseEvent]:

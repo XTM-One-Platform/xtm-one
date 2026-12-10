@@ -680,6 +680,89 @@ def stalled_since(events: list[dict[str, Any]]) -> str | None:
     return newest.get("at") if newest.get("kind") == "stalled" else None
 
 
+_NO_DATE = datetime.min.replace(tzinfo=UTC)
+_PHASE_SET: frozenset[str] = frozenset(PHASES)
+
+
+def _first_newest(indexes: list[int], dates: list[datetime | None]) -> int:
+    """Among *indexes* (in history order), the one with the newest date; the first of equals."""
+    best = indexes[0]
+    for index in indexes[1:]:
+        if (dates[index] or _NO_DATE) > (dates[best] or _NO_DATE):
+            best = index
+    return best
+
+
+def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
+    """Where a case stands, read from its events' columns in one pass (#4152).
+
+    ``phase``, ``waiting_on`` and ``stalled_since``: what :func:`current_phase`, :func:`open_wait`
+    and :func:`stalled_since` answer for the same history, without building the served events.
+    Each of *events* carries ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and
+    ``at`` (an event row, or those columns alone), in the order the history is read. The three
+    functions annotate every event twice per case (a copy, its headline, its references): on the
+    Cases list and the overview that was 0.1 s of the web event loop a page, and seconds for the
+    overview of every visible case.
+
+    Only the fields of a gate, a note and a status move are read. The kinds whose fields a viewer
+    may be refused (a treatment plan, a risk, a threat package, a scenario) take their phase from
+    their kind alone, so the answer is the same for every viewer and no restricted field decides it.
+    """
+    rows = list(events)
+    dates = [_parse(row.at) for row in rows]
+    # The order ``annotate`` reads a history in: by date, an undated event first, then as given.
+    order = sorted(range(len(rows)), key=lambda index: (dates[index] or _NO_DATE, index))
+    current = STAGE_DISCOVERY
+    phase: str | None = None
+    newest: int | None = None
+    asked: dict[str, int] = {}
+    unanswered: set[int] = set()
+    moves: list[int] = []
+    for index in order:
+        row = rows[index]
+        kind = row.kind or ""
+        own = own_phase({"kind": kind, "from": row.from_value, "to": row.to_value, "reason": row.reason})
+        if own is not None:
+            current = own
+        at = dates[index]
+        if at is not None:
+            # The case's phase is the phase of its newest dated event (``phases``' current).
+            if current in _PHASE_SET:
+                phase = current
+            newest_at = dates[newest] if newest is not None else None
+            if newest_at is None or at > newest_at:
+                newest = index
+        if kind == "gate":
+            key = row.from_value or ""
+            if row.to_value == "waited":
+                # A gate asked again before its answer: the earlier ask stays unanswered, as ``annotate`` pairs them.
+                asked[key] = index
+                unanswered.add(index)
+            elif key in asked:
+                unanswered.discard(asked.pop(key))
+        elif kind == "state" and row.to_value == "waiting_decision":
+            moves.append(index)
+
+    def since(index: int) -> str | None:
+        at = rows[index].at
+        return at.isoformat() if at else None
+
+    wait: dict[str, Any] | None = None
+    if unanswered:
+        asked_at = _first_newest(sorted(unanswered), dates)
+        gate = rows[asked_at]
+        wait = {"gate": gate.from_value, "by": gate.reason, "since": since(asked_at)}
+    elif moves:
+        moved = _first_newest(sorted(moves), dates)
+        actor = rows[moved].actor
+        wait = {"gate": None, "by": None if actor in (None, "", SYSTEM_ACTOR) else actor, "since": since(moved)}
+    if wait is not None and not _user_id(wait["by"]):
+        # One derivation of who (#2452): a wait that names no person answers the case owner.
+        wait = {**wait, "by": _user_id(owner)}
+    stalled = since(newest) if newest is not None and rows[newest].kind == "stalled" else None
+    return {"phase": phase, "waiting_on": wait, "stalled_since": stalled}
+
+
 def run_phase(created_at: Any, annotated: list[dict[str, Any]]) -> str:
     """The phase the case was in when a fleet run started: the phase of the latest event at or before it."""
     at = _parse(created_at)
