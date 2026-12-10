@@ -278,6 +278,25 @@ async def set_intake(
     return {"integration_id": str(integration_id), "provider": row.provider, "enabled": row.enabled}
 
 
+async def intake_counts(db: AsyncSession, organization_id: uuid.UUID, *, days: int = 30) -> dict[str, dict[str, Any]]:
+    """Per integration id: its open findings seen in the last *days* and its last sighting (#4640, Sources tab)."""
+    from app.models.exposure_finding import ExposureFinding as F
+
+    since = _now() - timedelta(days=days)
+    rows = (
+        await db.execute(
+            select(F.integration_id, func.count(), func.max(F.last_seen_at))
+            .where(F.organization_id == organization_id, F.state == "open", F.last_seen_at >= since)
+            .group_by(F.integration_id)
+        )
+    ).all()
+    return {
+        str(iid).lower(): {"findings_30d": int(n or 0), "last_seen_at": at.isoformat() if at else None}
+        for iid, n, at in rows
+        if iid
+    }
+
+
 # ── demand ────────────────────────────────────────────────────────────────
 
 #: Source keys (``provider:kind``) a distribution destination asks to be read (S2 fills it at start).

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from typing import Any
 
 import httpx
 import pytest
@@ -45,12 +46,12 @@ def many(api, monkeypatch):  # noqa: F811
     real_shared = api_module._shared_list_read
     api.entered = 0
 
-    async def _shared(filters):
+    async def _shared(filters: api_module._ListFilters, **options: bool) -> api_module._ListRead:
         # Counted before the shared lookup, which runs in the same step: a page counted here is in
         # flight on the read, whatever the runner's speed (#4167 queue run: a fixed number of loop
         # steps let the second page arrive after the first read ended on a slower runner).
         api.entered += 1
-        return await real_shared(filters)
+        return await real_shared(filters, **options)
 
     monkeypatch.setattr(store, "list_cases", _list)
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
@@ -92,12 +93,41 @@ async def test_another_filter_is_another_read(many):
 
 async def test_a_read_after_the_last_one_ended_reads_again(many):
     many.gate.set()
+    api_module._ended_list_reads.clear()
     async with many.client as client:
         first = await client.get("/api/v1/ctem-cases")
         second = await client.get("/api/v1/ctem-cases")
     assert first.status_code == second.status_code == 200
     # A change committed between two page loads is never answered from the earlier read.
     assert many.reads["cases"] == 2
+
+
+async def test_the_next_pages_reuse_the_read_their_first_page_ended(many: Any) -> None:
+    """#4671: pages 2..N arrive once page 1 ended; they reuse its read for a few seconds."""
+    many.gate.set()
+    api_module._ended_list_reads.clear()
+    async with many.client as client:
+        first = await client.get("/api/v1/ctem-cases", params={"limit": 2, "offset": 0})
+        second = await client.get("/api/v1/ctem-cases", params={"limit": 2, "offset": 2})
+        third = await client.get("/api/v1/ctem-cases", params={"limit": 2, "offset": 4})
+    assert [r.status_code for r in (first, second, third)] == [200, 200, 200]
+    assert many.reads == {"cases": 1, "view": 1}
+    titles = [c["title"] for r in (first, second, third) for c in r.json()["cases"]]
+    assert sorted(titles) == sorted(f"Upgrade product {n}" for n in range(5))
+
+
+async def test_a_continuation_after_the_window_reads_again(many: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    many.gate.set()
+    api_module._ended_list_reads.clear()
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(api_module, "_continuation_clock", lambda: clock["now"])
+    async with many.client as client:
+        await client.get("/api/v1/ctem-cases", params={"limit": 2, "offset": 0})
+        clock["now"] += api_module.CONTINUATION_SECONDS + 0.1
+        await client.get("/api/v1/ctem-cases", params={"limit": 2, "offset": 2})
+    assert many.reads["cases"] == 2
+    # Expired reads are dropped, never kept per viewer.
+    assert len(api_module._ended_list_reads) == 1
 
 
 async def test_a_page_owns_its_rows(many):

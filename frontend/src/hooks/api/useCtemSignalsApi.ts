@@ -660,6 +660,48 @@ export function useDisableCtemPlatformSource() {
   });
 }
 
+/** One integration of a finding source and its intake (`GET /exposure-findings/intake`, dev-docs/exposure-findings.md, #4640). */
+export interface ExposureIntakeIntegration {
+  integration_id: string;
+  provider: string;
+  name: string;
+  /** The integration's own status (`connected`, `error`...); absent from an older API. */
+  status?: string;
+  /** Intake on: the integration is read and its findings kept; off: never read, its deliveries keep nothing. */
+  enabled: boolean;
+  /** The kinds of finding its provider produces (vulnerability, code_flaw, secret, exposure, misconfiguration). */
+  kinds?: string[];
+  /** The trigger paths its provider can feed. */
+  paths?: string[];
+  /** Its open findings seen in the last 30 days. */
+  findings_30d?: number;
+  last_seen_at?: string | null;
+}
+
+/** The integrations of every finding source with their intake switch, administrators only (#4640). */
+export function useExposureIntake(enabled = true) {
+  return useQuery<{ integrations: ExposureIntakeIntegration[] }>({
+    queryKey: ["exposure-findings", "intake"],
+    queryFn: () => api.get("/exposure-findings/intake"),
+    enabled,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
+/** Switch one integration's intake (`PUT /exposure-findings/intake/{id}`): off, it is never read (#4642). */
+export function useSetExposureIntake() {
+  const qc = useQueryClient();
+  return useMutation<{ integration_id: string; enabled: boolean }, Error, { integrationId: string; enabled: boolean }>({
+    mutationFn: ({ integrationId, enabled }) =>
+      api.put(`/exposure-findings/intake/${encodeURIComponent(integrationId)}`, { enabled }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["exposure-findings"] });
+      qc.invalidateQueries({ queryKey: ["ctem-signals"] });
+    },
+  });
+}
+
 /** One step of a purge job (#2528): pause, purge, resync, resume. */
 export type CtemSignalPurgeStepState = "pending" | "running" | "done" | "failed" | "skipped";
 

@@ -13584,7 +13584,7 @@ def build_agent_builder_tool(
             # can bind and run the integration ("use", read_only) or also edit
             # it ("manage", config). The REST route's columns, written as it
             # writes them; the run-time rule that a shared agent only resolves
-            # the bindings its user may use is ``shadow_invisible_bindings``.
+            # the bindings its user may use is ``integration_tools.resolve_agent_integration_bindings``.
             if sharing_given:
                 share_err = await _apply_group_sharing(
                     _db, integ, share_ids, share_perms

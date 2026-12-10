@@ -9,12 +9,20 @@ import type { CtemSignal, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
 import CtemSignals from "../../CtemSignals";
+import SignalsConfiguration from "./SignalsConfiguration";
 import { readSignalsView, selectAllScope, signalsHref } from "./signals-route";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
 }));
+
+// The Sources tab of the configuration is for administrators: one test signs in as one, the others keep the provider's user.
+const auth = vi.hoisted(() => ({ admin: false }));
+vi.mock("@/hooks/useAuth", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/hooks/useAuth")>();
+  return { ...original, useAuth: () => ({ ...original.useAuth(), ...(auth.admin ? { isAdmin: true } : {}) }) };
+});
 
 // The tabs register palette commands; the palette is not under test here.
 vi.mock("@/lib/commands/CommandsProvider", async (importOriginal) => ({
@@ -99,6 +107,7 @@ function renderPage(
       <Routes>
         <Route path="/ctem/signals" element={<CtemSignals />} />
         <Route path="/ctem/signals/:tab" element={<CtemSignals />} />
+        <Route path="/ctem/signals/configuration/:tab" element={<SignalsConfiguration />} />
       </Routes>
       <Probe />
     </MemoryRouter>,
@@ -107,7 +116,10 @@ function renderPage(
 
 const location = () => screen.getByTestId("location").textContent ?? "";
 
-afterEach(() => get.mockReset());
+afterEach(() => {
+  get.mockReset();
+  auth.admin = false;
+});
 
 describe("signals routes", () => {
   it("puts the state, the path and the open signal in the URL", () => {
@@ -346,7 +358,7 @@ describe("Signals summary strip", () => {
   it("sits under the header, above the list, with the key row's counts and the connected sources' logos", async () => {
     renderPage("/ctem/signals", { total: 10, counts: { to_validate: 3, new: 2, case_opened: 1, watchlist: 4 }, signals: [] }, paths, []);
     const strip = await screen.findByTestId("ctem-signals-summary");
-    const sourcesButton = screen.getByTestId("ctem-signals-sources");
+    const sourcesButton = screen.getByTestId("ctem-signals-configuration");
     expect(sourcesButton.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await waitFor(() => expect(within(strip).getByText("5")).toBeTruthy());
     expect(within(strip).getByText("10 signals in all")).toBeTruthy();
@@ -396,36 +408,80 @@ describe("Signals summary strip", () => {
     await waitFor(() => expect(location()).toBe("/ctem/signals?state=to_validate"));
   });
 
-  it("links the Sources page from the connected sources card", async () => {
+  it("links the Paths tab of the configuration from the connected sources card", async () => {
     renderPage("/ctem/signals", { total: 0, counts: {}, signals: [] }, paths);
     fireEvent.click(await screen.findByTestId("ctem-signals-summary-sources-link"));
-    await waitFor(() => expect(location()).toBe("/ctem/signals/sources"));
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths"));
   });
 });
 
-describe("Signal sources page (#1519)", () => {
-  it("draws no tabs on the list and opens the sources from the header button, with the connected count", async () => {
+describe("Signals configuration page (#4640)", () => {
+  it("draws no tabs on the list and opens the configuration's Sources tab from the Configuration button", async () => {
     renderPage("/ctem/signals", { total: 0, counts: {}, signals: [] });
     expect(screen.queryByRole("tablist")).toBeNull();
-    const button = await screen.findByTestId("ctem-signals-sources");
-    expect(button.textContent).toContain("Sources");
-    await waitFor(() => expect(screen.getByTestId("ctem-signals-sources-count").textContent).toBe("1/2"));
+    const button = await screen.findByTestId("ctem-signals-configuration");
+    expect(button.textContent).toContain("Configuration");
+    expect(screen.queryByTestId("ctem-signals-sources-count")).toBeNull();
     fireEvent.click(button);
-    await waitFor(() => expect(location()).toBe("/ctem/signals/sources"));
-    expect(await screen.findByTestId("ctem-signal-sources-page")).toBeTruthy();
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/sources"));
+    expect(await screen.findByTestId("ctem-signals-configuration-page")).toBeTruthy();
   });
 
-  it("draws its own page: the back link first, the title, the sources, no summary strip and no tabs", async () => {
-    renderPage("/ctem/signals/sources", { total: 0, counts: {}, signals: [] });
-    const page = await screen.findByTestId("ctem-signal-sources-page");
+  it("draws its own page: the back link first, the title, three tabs, no summary strip", async () => {
+    renderPage("/ctem/signals/configuration/paths", { total: 0, counts: {}, signals: [] });
+    const page = await screen.findByTestId("ctem-signals-configuration-page");
     const back = within(page).getByRole("button", { name: "Back to Signals" });
     expect(page.firstElementChild).toBe(back);
-    expect(within(page).getByRole("heading", { name: "Signal sources" })).toBeTruthy();
+    expect(within(page).getByRole("heading", { name: "Signals configuration" })).toBeTruthy();
+    expect(within(page).getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Sources", "Paths", "Destinations"]);
+    expect(await within(page).findByTestId("ctem-signal-sources-page")).toBeTruthy();
     expect(screen.queryByTestId("ctem-signals-summary")).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.queryByTestId("ctem-signals-page")).toBeNull();
     fireEvent.click(back);
     await waitFor(() => expect(location()).toBe("/ctem/signals"));
     expect(await screen.findByTestId("ctem-signals-page")).toBeTruthy();
+  });
+
+  it("opens the former sources link on the Paths tab, its query kept", async () => {
+    renderPage("/ctem/signals/sources?path=code_flaw", { total: 0, counts: {}, signals: [] });
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths?path=code_flaw"));
+  });
+
+  it("shows the three destinations off and coming", async () => {
+    renderPage("/ctem/signals/configuration/destinations", { total: 0, counts: {}, signals: [] });
+    const cards = await screen.findAllByTestId("ctem-signals-destination");
+    expect(cards.map((c) => c.getAttribute("data-module"))).toEqual(["opencrq", "opencti", "openaev"]);
+    for (const card of cards) {
+      expect(within(card).getByText("Coming")).toBeTruthy();
+      expect(within(card).getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    }
+  });
+
+  it("draws the read-only Sources table with no required marker and no fixed column width", async () => {
+    auth.admin = true;
+    get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/exposure-findings/intake")) {
+        return {
+          integrations: [
+            { integration_id: "i1", provider: "aikido", name: "Aikido", enabled: true, kinds: ["secret"], paths: [], findings_30d: 3, last_seen_at: null },
+          ],
+        };
+      }
+      if (url.startsWith("/ctem-signals/paths")) return { paths: PATHS };
+      return { total: 0, counts: {}, signals: [] };
+    });
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/signals/configuration/sources"]}>
+        <Routes>
+          <Route path="/ctem/signals/configuration/:tab" element={<SignalsConfiguration />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const row = await screen.findByTestId("ctem-signals-intake-row");
+    const table = row.closest("table") as HTMLTableElement;
+    // UX r1 B2: a read-only table carries no required marker.
+    expect(within(table).queryByLabelText("Required")).toBeNull();
+    // UX r1 B3: no header holds a fixed px width, so the table fits the 844 px card at 1080 in ja (measured in the lab).
+    for (const th of Array.from(table.querySelectorAll("th"))) expect(th.style.width).toBe("");
   });
 });
