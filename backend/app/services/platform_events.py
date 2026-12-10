@@ -394,10 +394,13 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "(deadline, budget_exhausted, max_iterations, timeout, waiting_on_tasks...): the run still "
             "completes with a partial result; null when it ended on its own terms. partial is true exactly "
             "when stop_reason is set. resumes counts its resumes after worker restarts, resumed is true when "
-            "it resumed at least once, completed_calls counts the tool calls its earlier attempts completed; "
-            "a resume alone never makes it partial or lost_to_restarts."
+            "it resumed at least once, completed_calls counts the tool calls its earlier attempts completed "
+            "(replayed on resume; 0 for a run that never resumed, never its own call count); "
+            "a resume alone never makes it partial or lost_to_restarts. actions counts every tool call the run "
+            "made, its replayed calls included, and acted is true when it made at least one: filter acted "
+            "to tell a working run from an idle one without get_run."
         ),
-        "filter_keys": _RUN_KEYS,
+        "filter_keys": (*_RUN_KEYS, "actions", "acted"),
     },
     "run.failed": {
         "description": (
@@ -410,12 +413,14 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "A run whose deadline was reached after worker restarts, once it had worked, carries "
             "lost_to_restarts true, partial true, resumes and completed_calls (partial work may be staged); "
             "it is queued once more with a fresh budget. "
-            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history. "
+            "Any failed or cancelled run carries resumes, resumed and completed_calls from its resume history "
+            "(completed_calls: the calls its earlier attempts completed, or a cancelled run's calls), and "
+            "actions and acted: every tool call it made, as on run.completed. "
             "An event-triggered run that expired in the queue before any worker started it is replayed once; "
             "when it is not (the assignment's replay_expired_runs is false, or it was already a replay) it "
             "says expired_before_start true: its event is lost."
         ),
-        "filter_keys": (*_RUN_KEYS, "error", "cancelled", "expired_before_start"),
+        "filter_keys": (*_RUN_KEYS, "error", "cancelled", "expired_before_start", "actions", "acted"),
     },
     "run.orphaned": {
         "description": "A run or background task ended without finishing (its worker gone) while holding work items.",
@@ -1104,8 +1109,16 @@ def run_data(
     cancelled_completed_calls: int | None = None,
     prior_work: tuple[int, int] | None = None,
     expired_before_start: bool = False,
+    actions: int | None = None,
 ) -> dict[str, Any]:
     """The payload of a ``run.*`` event.
+
+    *actions*: the tool calls the run recorded (``AssignmentRun.actions_taken``, or the calls of a
+    delegated child run's log, :func:`actions_in_log`), #4547. A resumed attempt replays its earlier
+    attempts' history before its loop, so its record already holds their calls: the event says
+    ``actions`` = the larger of the record and ``completed_calls``, never their sum, and ``acted``
+    true when it is above zero. ``completed_calls`` keeps its meaning: the calls of the earlier
+    attempts (or of a cancelled run), never the run's own count.
 
     *expired_before_start*: a failed event run that expired in the queue before any worker started it
     and was not replayed (#4347): its event is lost, said ``expired_before_start`` true.
@@ -1144,6 +1157,7 @@ def run_data(
     prior_resumes, prior_calls = prior_work if prior_work is not None else (0, 0)
     prior_resumes, prior_calls = max(0, int(prior_resumes or 0)), max(0, int(prior_calls or 0))
     completed_calls = max(completed_calls, prior_calls)
+    total_actions = max(max(0, int(actions or 0)), completed_calls)
     resumes = max(int(lost.get("resumes") or 0) if lost is not None else 0, prior_resumes)
     participants = {_str(a) for a in (agent_id, parent_agent_id, *participant_agent_ids)}
     participants.discard(None)
@@ -1174,6 +1188,9 @@ def run_data(
         # The run was resumed at least once after a worker restart (#4266): filter on it.
         "resumed": resumes > 0,
         "completed_calls": completed_calls,
+        # Every tool call the run made, replayed ones included (#4547): an idle run says 0.
+        "actions": total_actions,
+        "acted": total_actions > 0,
         # A run stopped on purpose (its task cancelled, #2721), not a failure.
         "cancelled": reason == "cancelled",
         # The agent whose run it is raised the event (ignore_self_triggered_events).
@@ -1186,6 +1203,19 @@ def run_data(
         # The owners of the personal items the run held: only their assignments see it.
         "personal_owner_ids": sorted({str(u) for u in personal_owner_ids if u}),
     }
+
+
+def actions_in_log(messages: Iterable[Any] | None) -> int:
+    """The tool calls a serialised run log holds (``AssignmentRun.messages``), #4547.
+
+    Each answered call counts once; a call the tool-call budget cut (its answer tagged
+    ``not_run``) never ran and is not counted, as :func:`assignment_engine._actions_taken` reads it.
+    """
+    count = 0
+    for message in messages or ():
+        if isinstance(message, Mapping) and message.get("role") == "tool" and not message.get("not_run"):
+            count += 1
+    return count
 
 
 def friction_data(friction: Mapping[str, Any], *, user_id: object = None) -> dict[str, Any]:
