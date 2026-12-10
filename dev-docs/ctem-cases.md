@@ -1528,6 +1528,27 @@ carried by an open case; `resolved_recent`: cases resolved in the last
 cases, the viewer's view, the history of every visible case. No organization
 context: every figure 0.
 
+### Chat about a case
+
+The case header carries a **Chat** button (sparkles icon) whenever an active
+fleet runs the case, whatever its state. `GET /ctem-cases/{case_id}/chat`
+answers who the chat opens with for the caller: the owning fleet's
+orchestrator (`available`, `agent_id`, `agent_name`, `fleet_id`,
+`fleet_name`), or `reason`: `no_owner` (button hidden), `no_orchestrator`,
+`agent_unavailable` (not enabled or not visible to the caller) or
+`chat_disabled` (built for automations); the page shows the reason on the
+disabled button, and "AI is turned off" when agentic AI is off.
+`POST /ctem-cases/{case_id}/chat` starts the caller's own conversation with
+that agent, bound to the case by `conversations.ctem_case_id` (the twin of
+the studios' bindings, no foreign key, no index): 404 on a case the caller
+does not see, 409 with the reason, the chat gate's own refusal. The page then
+opens `/chat?c=<id>` with the composer ready; nothing is sent for the caller.
+Every turn of a bound conversation carries a `[CTEM case]` block
+(`services/ctem_case_chat.py`): the case as the caller sees it then (title,
+state, priority, due, open issues, assets, last change) and the pointer to
+`get_ctem_case`; a case gone or no longer visible to the caller drops the
+block and the conversation goes on as an ordinary chat. No tool is added.
+
 ## 8. Agent tools (new, no existing contract changed)
 
 | Tool | Does |

@@ -150,6 +150,7 @@ from app.tools.base import (
 if TYPE_CHECKING:
     from app.llm.base import BaseLLMProvider
     from app.models.user import User
+    from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext
@@ -2052,7 +2053,7 @@ async def run_agent_chat(
     # Presentation Studio: the deck this conversation is bound to, as
     # the calling user sees it. Guarantees the deck tools for the turn and
     # puts the deck's identity, outline and the slide in view in the prompt.
-    presentation_studio: "StudioContext | VideoStudioContext | DashboardStudioContext | FleetStudioContext | None" = None,
+    presentation_studio: "StudioContext | VideoStudioContext | DashboardStudioContext | FleetStudioContext | CaseChatContext | None" = None,
     # XTM One Desktop: the enrolled machine this turn was sent from,
     # as the calling user may target it. Guarantees the computer_use suite for
     # the turn, pins that machine as its default target and lets a held shell

@@ -23976,5 +23976,13 @@
   "Computer": "Computer",
   "Action output": "Action output",
   "Other output": "Other output",
-  "{value}, not a weakness": "{value}, not a weakness"
+  "{value}, not a weakness": "{value}, not a weakness",
+  "Chat about this case": "Chat about this case",
+  "Chat about this case with {agent}": "Chat about this case with {agent}",
+  "The chat about this case could not be opened": "The chat about this case could not be opened",
+  "No fleet runs this case": "No fleet runs this case",
+  "The fleet running this case has no orchestrator to chat with": "The fleet running this case has no orchestrator to chat with",
+  "You cannot chat with the agent running this case": "You cannot chat with the agent running this case",
+  "The agent running this case is built for automations, not chat": "The agent running this case is built for automations, not chat",
+  "AI is turned off on this platform": "AI is turned off on this platform"
 }
