@@ -583,6 +583,9 @@ async def find_assets_running(
     (``unknown``, a build tag) is listed in ``uncomparable`` and never counted inside a range.
     With *through_dependencies*, an asset whose installed software needs a matching version
     (an SBOM dependency, transitive) is answered too, ``via`` naming what it runs.
+    An operating system no software row names (``macOS``, ``cpe:2.3:o:apple:macos``) is read on
+    the asset's ``os_family`` and ``os_version`` instead, each run's ``via`` being ``os_version``,
+    and a zero then carries a ``warning`` naming the families the inventory holds (#4602).
     """
     if not (product.strip() or cpe.strip()):
         raise QueryError("name the software: product (and vendor), or a cpe")
@@ -590,10 +593,26 @@ async def find_assets_running(
     size, start = _limit(limit), _offset(offset)
     where = [ver.organization_id == organization_id, soft.organization_id == organization_id]
     named: list[tuple[uuid.UUID, str]] = []
+    bounds = {
+        "version": version.strip(),
+        "min_version": min_version.strip(),
+        "max_version": max_version.strip(),
+        "min_inclusive": min_inclusive,
+        "max_inclusive": max_inclusive,
+    }
+    system = operating_system_named(product, vendor, cpe)
     if cpe.strip():
         where.append(soft.cpe == software_store.product_cpe(cpe.strip()))
     else:
         named = await _software_named(db, organization_id, product, vendor)
+        if system is not None:
+            # #4602: an operating system is held in the asset's os_family / os_version, not as software;
+            # a software row is read only when it names that system itself (not Windows Terminal for Windows).
+            itself = [(sid, name) for sid, name in named if operating_system_named(name, "", "") == system]
+            if not itself:
+                others = sorted({name for _sid, name in named})[:MAX_SIMILAR]
+                return await _assets_on_system(db, organization_id, system, bounds, start, size, filters, others)
+            named = itself
         if not named:
             return page(
                 [],
@@ -616,6 +635,8 @@ async def find_assets_running(
             .limit(MAX_RANGE_VERSIONS + 1)
         )
     ).all()
+    if not candidates and system is not None:
+        return await _assets_on_system(db, organization_id, system, bounds, start, size, filters)
     truncated = len(candidates) > MAX_RANGE_VERSIONS
     candidates = candidates[:MAX_RANGE_VERSIONS]
     matched: list[uuid.UUID] = []
@@ -759,6 +780,160 @@ _RUNNING_ROW_FIELDS: tuple[str, ...] = ("criticality", "internet_facing", "os_fa
 def _field_of(fields: Any, name: str) -> Any:
     entry = (fields or {}).get(name) if isinstance(fields, Mapping) else None
     return entry.get("value") if isinstance(entry, Mapping) else None
+
+
+#: The operating systems an asset's ``os_family`` holds (#4602): the family, the names it is written
+#: under (lower case, underscores as spaces, no version), and the vendors that publish it (a vendor
+#: outside them, Cisco for ``ios``, names another product).
+_OS_FAMILIES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
+    ("macOS", frozenset({"macos", "mac os", "mac os x", "macosx", "osx", "os x", "darwin"}), frozenset({"apple"})),
+    ("Windows", frozenset({"windows", "windows server", "microsoft windows"}), frozenset({"microsoft"})),
+    ("Linux", frozenset({"linux", "gnu linux"}), frozenset({"linux", "gnu"})),
+    ("Android", frozenset({"android"}), frozenset({"google"})),
+    ("iOS", frozenset({"ios", "iphone os"}), frozenset({"apple"})),
+    ("iPadOS", frozenset({"ipados"}), frozenset({"apple"})),
+    ("ChromeOS", frozenset({"chromeos", "chrome os"}), frozenset({"google"})),
+)
+#: The publisher words a name may open with before the system it names (``Apple macOS``).
+_OS_PUBLISHERS = frozenset(vendor for _family, _names, vendors in _OS_FAMILIES for vendor in vendors)
+
+
+def _system_key(text: str) -> str:
+    """*text* as an OS name compares: lower case, underscores as spaces, no trailing version number."""
+    words = _key(str(text or "").replace("_", " ")).split()
+    while words and words[-1].replace(".", "").isdigit():
+        words.pop()
+    return " ".join(words)
+
+
+def operating_system_named(product: str, vendor: str = "", cpe: str = "") -> str | None:
+    """The operating system family *product* (and *vendor*) or an ``o`` part *cpe* names, else ``None`` (#4602).
+
+    ``macOS``, ``Mac OS X``, ``Apple macOS 27`` and ``cpe:2.3:o:apple:macos`` name ``macOS``;
+    ``Windows Terminal`` names no system, nor does ``ios`` published by Cisco.
+    """
+    if cpe.strip():
+        parts = cpe.strip().lower().split(":")
+        if len(parts) < 5 or parts[2] != "o":
+            return None
+        vendor, product = parts[3], parts[4]
+    key = _system_key(product)
+    words = key.split()
+    if len(words) > 1 and words[0] in _OS_PUBLISHERS:
+        if not vendor.strip():
+            vendor = words[0]
+        key = " ".join(words[1:])
+    publisher = _system_key(vendor)
+    for family, names, vendors in _OS_FAMILIES:
+        if key in names and (not publisher or publisher in vendors):
+            return family
+    return None
+
+
+def _system_clause(family: str) -> Any:
+    """The assets whose ``os_family`` names *family*: one of its names, alone or followed by more words."""
+    names = next(names for name, names, _vendors in _OS_FAMILIES if name == family)
+    column = func.lower(func.replace(store._field_value("os_family"), "_", " "))
+    return or_(column.in_(sorted(names)), *(column.like(_like_escape(n) + " %", escape="\\") for n in sorted(names)))
+
+
+async def _assets_on_system(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    family: str,
+    bounds: Mapping[str, Any],
+    start: int,
+    size: int,
+    filters: Mapping[str, Any],
+    software_named: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The assets whose ``os_family`` is *family*, *bounds* applied to their ``os_version`` (#4602).
+
+    The versions are compared as :func:`find_assets_running` compares software versions; each row's
+    run names ``os_version`` as its ``via``. A zero carries a ``warning`` and the families held.
+    """
+    wanted = _filters(**filters)
+    where = [*store._asset_where(organization_id, filters=wanted), _system_clause(family)]
+    os_version = store._field_value("os_version")
+    exact, low, high = bounds.get("version", ""), bounds.get("min_version", ""), bounds.get("max_version", "")
+    extra: dict[str, Any] = {
+        "operating_system": family,
+        "matched_on": "os_family",
+        "products_matched": [],
+        "filters": wanted,
+    }
+    if software_named:
+        extra["similar_products"] = list(software_named)
+    uncomparable: list[str] = []
+    matched_values: list[str] = []
+    truncated = False
+    if exact or low or high:
+        values = (
+            (await db.execute(select(os_version).where(*where).group_by(os_version).limit(MAX_RANGE_VERSIONS + 1)))
+            .scalars()
+            .all()
+        )
+        truncated = len(values) > MAX_RANGE_VERSIONS
+        for value in [str(v) for v in values[:MAX_RANGE_VERSIONS] if str(v or "").strip()]:
+            # The release before a parenthesised build (``27.2.1 (26B131)``) is what a CVE range names.
+            release = value.split("(", 1)[0].strip() or value
+            if exact:
+                if value == exact or compare_versions(release, exact) == 0:
+                    matched_values.append(value)
+                continue
+            inside = version_in_range(
+                release,
+                min_version=low,
+                max_version=high,
+                min_inclusive=bool(bounds.get("min_inclusive", True)),
+                max_inclusive=bool(bounds.get("max_inclusive", False)),
+            )
+            if inside is None:
+                uncomparable.append(value)
+            elif inside:
+                matched_values.append(value)
+        where.append(os_version.in_(matched_values))
+        extra["versions_matched"] = len(matched_values)
+    extra["uncomparable"] = sorted(set(uncomparable))[:50]
+    extra["truncated"] = truncated
+    total = int((await db.execute(select(func.count(OrganizationAsset.id)).where(*where))).scalar() or 0)
+    if not total:
+        held = (await store.held_values(db, organization_id, {"os_family": [family]})).get("os_family", [])
+        extra["held_os_families"] = held
+        extra["warning"] = (
+            f"No asset runs {family} in the range asked. Operating systems are held in the assets' "
+            "os_family / os_version, not as software; held_os_families lists the families the "
+            "inventory holds; search_assets(os_family=...) reads them."
+        )
+        extra.setdefault("versions_matched", 0)
+        return page([], total=0, offset=start, limit=size, **extra)
+    rows = (
+        await db.execute(
+            select(OrganizationAsset.id, OrganizationAsset.name, OrganizationAsset.fields)
+            .where(*where)
+            .order_by(OrganizationAsset.name_key, OrganizationAsset.id)
+            .offset(start)
+            .limit(size)
+        )
+    ).all()
+    primary = await _primary_asset_keys(db, organization_id, [row[0] for row in rows])
+    items = [
+        {
+            "asset_id": str(asset_id),
+            "asset_name": name,
+            **{field: _field_of(fields, field) for field in _RUNNING_ROW_FIELDS},
+            "primary_assets": primary.get(asset_id, []),
+            "runs": [
+                {
+                    "product": _field_of(fields, "os_family") or family,
+                    "version": _field_of(fields, "os_version"),
+                    "via": "os_version",
+                }
+            ],
+        }
+        for asset_id, name, fields in rows
+    ]
+    return page(items, total=total, offset=start, limit=size, **extra)
 
 
 async def _primary_asset_keys(
