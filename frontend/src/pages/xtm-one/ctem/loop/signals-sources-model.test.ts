@@ -1,7 +1,16 @@
 // The rules of the Sources tab and the Add source dialog (#4686).
 import { describe, expect, it } from "vitest";
 import type { CtemCatalogProvider } from "@/hooks/api/useCtemSignalsApi";
-import { addedSourceKey, addedSourceState, addSourceRoutes, catalogMatches, sourceRefOfKey, suggestedPaths } from "./signals-sources-model";
+import {
+  addedSourceKey,
+  addedSourceState,
+  addSourceRoutes,
+  catalogMatches,
+  findingKindLabel,
+  sourceRefOfKey,
+  sourcesApiSort,
+  suggestedPaths,
+} from "./signals-sources-model";
 
 const GITHUB: CtemCatalogProvider = {
   provider: "github",
@@ -15,6 +24,21 @@ const GITHUB: CtemCatalogProvider = {
 };
 
 describe("signals sources model", () => {
+  // B2 and B3 on #4736: the table's sort reaches the API, and the row shows the state the API filters on.
+  it("sends the table sort to the API and falls back to the name", () => {
+    expect(sourcesApiSort({ key: "paths", direction: "desc" })).toBe("paths:desc");
+    expect(sourcesApiSort({ key: "created", direction: "asc" })).toBe("created:asc");
+    expect(sourcesApiSort({ key: "provider", direction: "desc" })).toBe("name:desc");
+    expect(sourcesApiSort(null)).toBe("name:asc");
+  });
+
+  it("shows the API's state, the one its State filter matches", () => {
+    expect(addedSourceState({ paused: false, status: "connected", state: "not_connected" })).toBe("not_connected");
+    expect(addedSourceState({ paused: true, status: "" })).toBe("paused");
+    expect(findingKindLabel("code_flaw")).toBe("Code flaws");
+    expect(findingKindLabel("other")).toBe("other");
+  });
+
   it("ticks only the paths a source feeds by default", () => {
     expect(suggestedPaths(GITHUB)).toEqual(["code_flaw"]);
   });

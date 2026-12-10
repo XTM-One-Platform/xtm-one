@@ -113,6 +113,19 @@ describe("DataTable", () => {
     expect(screen.getByText("paused").closest("td")).not.toHaveAttribute("data-fill");
   });
 
+  // Sam, 10 Dec 2026 (#4686 "Column widths"): a natural-width table gives no column the free width.
+  it("stops at its natural width: no fill column, the table marked for the lab render", () => {
+    const filled = COLUMNS.map((column) => (column.key === "runs" ? { ...column, fill: true } : column));
+    renderTable({ columns: filled, naturalWidth: true });
+    expect(screen.getByRole("table")).toHaveAttribute("data-natural-width", "true");
+    expect(screen.getByText("12").closest("td")).not.toHaveAttribute("data-fill");
+  });
+
+  it("keeps the full width without naturalWidth", () => {
+    renderTable();
+    expect(screen.getByRole("table")).not.toHaveAttribute("data-natural-width");
+  });
+
   it("filters by a column value, counts the filter and clears it", () => {
     renderTable();
     const pill = screen.getAllByRole("button", { name: /Status/ }).find((button) => button.hasAttribute("aria-expanded"));

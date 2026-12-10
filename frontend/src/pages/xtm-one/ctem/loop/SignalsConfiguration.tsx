@@ -39,6 +39,7 @@ import {
   type CtemSourceRef,
 } from "@/hooks/api/useCtemSignalsApi";
 import { useAuth } from "@/hooks/useAuth";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { readTableState, storedPageSize, type DataTableDefaults } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
@@ -59,7 +60,10 @@ import {
   ADDED_SOURCE_STATE_LABEL,
   addedSourceKey,
   addedSourceState,
+  FINDING_KIND_LABEL,
+  findingKindLabel,
   sourceRefOfKey,
+  sourcesApiSort,
   type AddedSourceState,
 } from "./signals-sources-model";
 import { SIGNALS_PATH } from "./signals-route";
@@ -125,15 +129,16 @@ function SourcesTab() {
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();
   const change = useChangeCtemSources();
+  const { count } = useNumberFormat();
   const defaults: DataTableDefaults = { sort: SOURCES_SORT, pageSize: storedPageSize(SOURCES_STORAGE_KEY, SOURCES_PAGE_SIZE) };
   const table = readTableState(searchParams, SOURCES_URL_KEY, defaults);
-  const stateFilter = table.filters.state ?? [];
-  const paused = stateFilter.length === 1 ? stateFilter[0] === "paused" : undefined;
   const sources = useCtemAddedSources(
     {
       q: table.search,
       provider: (table.filters.provider ?? [])[0],
-      paused,
+      states: table.filters.state ?? [],
+      kinds: table.filters.kind ?? [],
+      sort: sourcesApiSort(table.sort),
       offset: table.page * table.pageSize,
       limit: table.pageSize,
     },
@@ -151,6 +156,7 @@ function SourcesTab() {
   }
   const rows = sources.data?.sources ?? [];
   const pathNames = (r: CtemAddedSource) => r.paths.map((p) => pathLabel.get(p) ?? p).join(", ");
+  const kindsText = (r: CtemAddedSource) => (r.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ");
 
   const run = (action: "pause" | "resume" | "remove", refs: CtemSourceRef[]) =>
     change.mutate(
@@ -195,9 +201,41 @@ function SourcesTab() {
       csv: (r) => r.name,
     },
     {
+      key: "kinds",
+      header: "Produces",
+      // Capped with an ellipsis and the full list in its tooltip: the table keeps its natural width (B1, B4 on #4736).
+      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[12rem]" />,
+      sortValue: (r) => kindsText(r),
+      csv: (r) => kindsText(r),
+      hideable: true,
+    },
+    {
+      key: "findings",
+      header: "Findings (30 days)",
+      align: "right",
+      cell: (r) => <span className="whitespace-nowrap tabular-nums">{count(r.findings_30d ?? 0)}</span>,
+      sortValue: (r) => r.findings_30d ?? 0,
+      csv: (r) => r.findings_30d ?? 0,
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "last_seen",
+      header: "Last finding",
+      cell: (r) => <DateTimeCell value={r.last_seen_at ?? null} />,
+      sortValue: (r) => r.last_seen_at ?? "",
+      csv: (r) => r.last_seen_at ?? "",
+      firstSort: "desc",
+      hideable: true,
+      // Steps aside below 56rem (the 844 px card at 1080), still in the Columns pill and the CSV, as on main (#4670).
+      hideBelow: "4xl",
+    },
+    {
       key: "paths",
       header: "Paths",
       align: "right",
+      sortValue: (r) => r.paths.length,
+      firstSort: "desc",
       cell: (r) =>
         r.paths.length === 0 ? (
           <span className="whitespace-nowrap text-default-secondary">{t_i18n("None")}</span>
@@ -224,18 +262,17 @@ function SourcesTab() {
           </span>
         );
       },
+      sortValue: (r) => addedSourceState(r),
       csv: (r) => addedSourceState(r),
     },
     {
       key: "created",
       header: "Added",
       cell: (r) => <DateTimeCell value={r.created_at} />,
+      sortValue: (r) => r.created_at ?? "",
       csv: (r) => r.created_at ?? "",
+      firstSort: "desc",
       hideable: true,
-      // Always drawn (the row fits at 1080 in every language) and last: it takes the free width, so the name
-      // stops at its cap and the other columns sit beside it with no empty band between them (Sam, 10 Dec 2026,
-      // #4686 "Column widths"; #4188).
-      fill: true,
     },
   ];
   const selectedRefs = selected.map(sourceRefOfKey);
@@ -250,6 +287,9 @@ function SourcesTab() {
         columns={columns}
         rowKey={addedSourceKey}
         server={{ total: sources.data?.total ?? 0 }}
+        // No column takes the free width: the table stops at its natural width (Sam, 10 Dec 2026, #4686
+        // "Column widths"; B1 on #4736).
+        naturalWidth
         searchPlaceholder={t_i18n("Search sources")}
         filters={[
           {
@@ -258,12 +298,18 @@ function SourcesTab() {
             options: (catalog.data?.providers ?? []).map((p) => ({ value: p.provider, label: providerName(p.provider) })),
           },
           {
+            key: "kind",
+            label: "Produces",
+            options: Object.entries(FINDING_KIND_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })),
+          },
+          {
             key: "state",
             label: "State",
-            options: [
-              { value: "reading", label: t_i18n("Reading signals") },
-              { value: "paused", label: t_i18n("Paused") },
-            ],
+            // The four states the State column shows, filtered by the API on the same computed state (B3 on #4736).
+            options: (Object.keys(ADDED_SOURCE_STATE_LABEL) as AddedSourceState[]).map((value) => ({
+              value,
+              label: t_i18n(ADDED_SOURCE_STATE_LABEL[value]),
+            })),
           },
         ]}
         toolbar={

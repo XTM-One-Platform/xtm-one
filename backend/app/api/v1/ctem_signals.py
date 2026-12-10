@@ -658,21 +658,35 @@ async def list_ctem_added_sources(
     q: str = Query(default="", max_length=200),
     provider: str = Query(default="", max_length=40),
     paused: bool | None = None,
+    state: list[str] = Query(default=[], max_length=4),
+    kind: list[str] = Query(default=[], max_length=10),
+    sort: str = Query(default="name:asc", max_length=20),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """One page of the signal sources a person added (#4686), searched on the server, with the paths each feeds.
+    """One page of the signal sources a person added (#4686), searched, filtered and sorted on the server.
 
-    No recording point reads this list yet: until it takes over from the intake switches and the
-    exclusion lists, this is the source list being built, not the one in force.
+    Each row carries the paths it feeds, its computed ``state`` (``state`` filters on it: reading, paused,
+    error, not_connected), the ``kinds`` of finding its provider produces (``kind`` filters on them), its
+    open findings of 30 days and its last sighting. ``sort`` is ``key:asc|desc`` (name, kinds, paths,
+    findings, last_seen, state, created).
     """
     _require_xtm_one()
     from app.services import ctem_added_sources as added
 
     return await added.list_sources(
-        db, await _organization_id(db), q=q, provider=provider, paused=paused, offset=offset, limit=limit
+        db,
+        await _organization_id(db),
+        q=q,
+        provider=provider,
+        paused=paused,
+        states=[s for s in state if s in added.SOURCE_STATES],
+        kinds=kind,
+        sort=sort,
+        offset=offset,
+        limit=limit,
     )
 
 

@@ -718,6 +718,14 @@ export interface CtemAddedSource {
   status: string;
   /** Paused: intake off, its routes and destinations kept. */
   paused: boolean;
+  /** The state the Sources tab shows and filters on, computed by the API. */
+  state: "reading" | "paused" | "error" | "not_connected";
+  /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
+  kinds: string[];
+  /** Its open findings seen in the last 30 days. */
+  findings_30d: number;
+  /** Its last sighting, null when none in 30 days. */
+  last_seen_at: string | null;
   /** `person` or `migration` (written at upgrade from the routes effective then). */
   origin: string;
   created_by: string | null;
@@ -729,7 +737,12 @@ export interface CtemAddedSource {
 export interface CtemAddedSourcesQuery {
   q?: string;
   provider?: string;
-  paused?: boolean;
+  /** The row states kept (`reading`, `paused`, `error`, `not_connected`). */
+  states?: readonly string[];
+  /** The kinds of finding kept. */
+  kinds?: readonly string[];
+  /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
+  sort?: string;
   offset: number;
   limit: number;
 }
@@ -762,7 +775,9 @@ export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true
   const params = new URLSearchParams({ offset: String(query.offset), limit: String(query.limit) });
   if (query.q?.trim()) params.set("q", query.q.trim());
   if (query.provider) params.set("provider", query.provider);
-  if (query.paused !== undefined) params.set("paused", String(query.paused));
+  for (const state of query.states ?? []) params.append("state", state);
+  for (const kind of query.kinds ?? []) params.append("kind", kind);
+  if (query.sort) params.set("sort", query.sort);
   return useQuery<{ total: number; offset: number; limit: number; sources: CtemAddedSource[] }>({
     queryKey: ["ctem-signals", "added-sources", "list", params.toString()],
     queryFn: () => api.get(`/ctem-signals/added-sources?${params.toString()}`),

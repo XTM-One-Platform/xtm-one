@@ -38,6 +38,57 @@ def test_the_catalog_lists_every_provider_and_path_of_the_compatibility_table() 
         assert by_provider[provider]["needs_integration"] is False
 
 
+def test_a_source_state_reads_paused_first_then_its_integration() -> None:
+    assert added.source_state(True, "error") == "paused"
+    assert added.source_state(False, "error") == "error"
+    assert added.source_state(False, "") == "reading"
+    assert added.source_state(False, "connected") == "reading"
+    assert added.source_state(False, "pending") == "not_connected"
+    assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected"}
+
+
+def test_each_provider_produces_the_kinds_of_the_paths_it_feeds() -> None:
+    from app.services.exposure_findings import PATH_KINDS
+
+    kinds = added.provider_kinds()
+    for path, row in sources.PATH_SOURCES.items():
+        for s in row:
+            if path in PATH_KINDS:
+                assert PATH_KINDS[path] in kinds[s.provider]
+
+
+def _row(name: str, **kw: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "name": name,
+        "provider": "p",
+        "integration_id": name,
+        "kinds": [],
+        "paths": [],
+        "findings_30d": 0,
+        "last_seen_at": None,
+        "state": "reading",
+        "created_at": None,
+    }
+    return {**base, **kw}
+
+
+def test_the_list_sorts_every_column_both_ways_the_name_breaking_ties() -> None:
+    rows = [
+        _row("beta", paths=["a"], findings_30d=5, state="paused", created_at="2026-12-02"),
+        _row("Alpha", paths=["a", "b"], findings_30d=1, state="not_connected", created_at="2026-12-03"),
+        _row("gamma", paths=[], findings_30d=5, state="reading", created_at="2026-12-01"),
+    ]
+    names = lambda sort: [r["name"] for r in added.sort_rows(rows, sort)]  # noqa: E731
+    assert names("name:asc") == ["Alpha", "beta", "gamma"]
+    assert names("name:desc") == ["gamma", "beta", "Alpha"]
+    assert names("paths:desc") == ["Alpha", "beta", "gamma"]
+    assert names("findings:desc") == ["beta", "gamma", "Alpha"]
+    assert names("state:asc") == ["gamma", "beta", "Alpha"]
+    assert names("created:asc") == ["gamma", "beta", "Alpha"]
+    assert names("nonsense:asc") == names("name:asc")
+    assert added.parse_sort("paths:desc") == ("paths", True)
+
+
 def _routable_provider() -> tuple[str, str, str]:
     """A provider needing an integration, one path its first source feeds, and that source's key."""
     for path, row in sources.PATH_SOURCES.items():

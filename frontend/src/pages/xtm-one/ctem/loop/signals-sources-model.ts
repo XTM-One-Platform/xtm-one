@@ -59,11 +59,34 @@ export const ADDED_SOURCE_STATE_LABEL = {
   not_connected: "Not connected",
 } as const satisfies Record<AddedSourceState, string>;
 
-export function addedSourceState(row: Pick<CtemAddedSource, "paused" | "status">): AddedSourceState {
+/** The row's state: the API's own (what its State filter matches), else read from its pause and status. */
+export function addedSourceState(row: Pick<CtemAddedSource, "paused" | "status"> & { state?: AddedSourceState }): AddedSourceState {
+  if (row.state) return row.state;
   if (row.paused) return "paused";
   if (row.status === "error") return "error";
   if (row.status && row.status !== "connected" && row.status !== "active") return "not_connected";
   return "reading";
+}
+
+/** The words of a finding kind, as the Sources tab of main named them (#4640). @i18n-keys */
+export const FINDING_KIND_LABEL = {
+  vulnerability: "Vulnerabilities",
+  code_flaw: "Code flaws",
+  secret: "Secrets",
+  exposure: "Exposures",
+  misconfiguration: "Misconfigurations",
+} as const satisfies Record<string, string>;
+
+/** The words of a kind the API names; an unknown kind reads as itself. */
+export function findingKindLabel(kind: string): string {
+  return (FINDING_KIND_LABEL as Record<string, string>)[kind] ?? kind;
+}
+
+/** The API sort (`key:asc|desc`) of the table's sort; a column the API does not sort reads as the name. */
+const SOURCE_SORT_KEYS = ["name", "kinds", "paths", "findings", "last_seen", "state", "created"] as const;
+export function sourcesApiSort(sort: { key: string; direction: "asc" | "desc" } | null | undefined): string {
+  const key = sort && (SOURCE_SORT_KEYS as readonly string[]).includes(sort.key) ? sort.key : "name";
+  return `${key}:${sort?.direction ?? "asc"}`;
 }
 
 /** The stable key of an added source row. */
