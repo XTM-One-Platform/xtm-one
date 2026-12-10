@@ -251,6 +251,7 @@ _RELEASE_KEYS = (
     "first_seen_at",
     "release",
     "rollout_complete",
+    "follow_up",
 )
 #: A CTEM case event carries the case id and its routing only (#11613, #857, #933): the
 #: run reads the rest with get_ctem_case, under its own user's view of the case.
@@ -519,7 +520,9 @@ PLATFORM_EVENTS: dict[str, dict[str, Any]] = {
             "still_seen_builds (older builds still answering at the release) and rollout_complete (false "
             "when still_seen_builds is not empty: filter on rollout_complete true to retest only a build "
             "no older process serves beside). Every web and worker process keeps its build seen, so the "
-            "event waits until no older build answers, at most 10 minutes. Platform-wide: "
+            "event waits until no older build answers, at most 10 minutes; a build released with "
+            "rollout_complete false raises a follow-up (follow_up true, rollout_complete true) once none "
+            "does. Platform-wide: "
             "heard by every subscriber whatever its scope."
         ),
         "filter_keys": _RELEASE_KEYS,

@@ -55,6 +55,7 @@ const CANNOT_CHANGE_THE_CATALOG = new Set([
   "useRunnerApi.ts: useRejectRunnerCommand",
   // A person's own account on an integration changes nothing the catalog lists.
   "useIntegrationApi.ts: useDeleteMyCredential",
+  "useIntegrationApi.ts: useSetMyApiKey",
   "useIntegrationApi.ts: useDeleteUserCredential",
 ]);
 

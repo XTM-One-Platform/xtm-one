@@ -113,7 +113,8 @@ export function OverviewTab({ integration, catalogEntry, onAuthorize, onConnectO
 
       {/* Each person's own account: theirs to connect, for those who
           act with it; who connected one, for those who manage it. */}
-      {isPerUserIntegration(integration) && integration.uses_own_credential && onConnectOwnAccount && (
+      {isPerUserIntegration(integration) && integration.uses_own_credential
+        && (onConnectOwnAccount || integration.auth_type === "api_key") && (
         <YourAccountCard
           integration={integration}
           catalogEntry={catalogEntry}

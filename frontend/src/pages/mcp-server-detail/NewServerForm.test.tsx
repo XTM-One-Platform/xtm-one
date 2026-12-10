@@ -46,6 +46,17 @@ describe("presetNeedsDockerCli", () => {
     );
   });
 
+  it("connects QuotaPath through its hosted MCP server over OAuth, the source of its plan writes", () => {
+    const quotapath = MCP_PRESETS.find((p) => p.id === "quotapath");
+    expect(quotapath).toMatchObject({
+      transport: "streamable_http",
+      url: "https://mcp.quotapath.com/api/mcp",
+      envVars: [],
+    });
+    expect(quotapath?.notes).toMatch(/OAuth/);
+    expect(quotapath?.notes).toMatch(/read-only/);
+  });
+
   it("leaves the Docker requirement to the shared warning, not to each note", () => {
     for (const preset of MCP_PRESETS.filter(presetNeedsDockerCli)) {
       expect(preset.notes ?? "").not.toMatch(/docker/i);

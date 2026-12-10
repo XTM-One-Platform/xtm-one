@@ -480,6 +480,17 @@ def _unapplied_share_choice_note(integration: Any, share_choice: bool) -> str:
     return ""
 
 
+def _canonical_owner_is(entity: Any, uid: uuid.UUID | str | None) -> bool:
+    """Whether *uid* owns *entity* (ids compared in canonical form)."""
+    owner = getattr(entity, "user_id", None)
+    if owner is None or uid is None:
+        return False
+    try:
+        return uuid.UUID(str(owner)) == uuid.UUID(str(uid))
+    except ValueError:
+        return False
+
+
 async def _load_caller_user_for_builder(_db: AsyncSession, uid: uuid.UUID):
     """Load the caller's ``User`` row.
 
@@ -5914,6 +5925,21 @@ def build_agent_builder_tool(
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
             audience_before = agent_audience(agent)
+            # Share grants and tiers are the owner's and an admin's alone,
+            # as on the REST update (#4681).
+            from app.api.v1.helpers import share_grants_snapshot
+
+            share_grants_before = share_grants_snapshot(agent)
+            # The caller is read before any edit: a read after them would
+            # autoflush the agent UPDATE and wait on another writer of the row
+            # with no lock_timeout, past the bounded versioning lock.
+            # The owner may change the grants whatever its role: no read.
+            # A company-managed agent passed the writable gate only for an
+            # admin (gate 2 of writable_agent_error): no read either.
+            _share_caller_is_admin = bool(getattr(agent, "is_company_managed", False))
+            if not _share_caller_is_admin and not _canonical_owner_is(agent, uid):
+                _share_caller = await _load_caller_user_for_builder(_db, uid)
+                _share_caller_is_admin = bool(getattr(_share_caller, "is_admin", False))
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -7581,6 +7607,20 @@ def build_agent_builder_tool(
                 _skill_pkg_changes = await reconcile_agent_skill_package_bindings(
                     _db, agent
                 )
+
+            # A config grantee edits the configuration, never who reaches the
+            # agent or with which tier (#4681): refused whole, nothing written.
+            from app.api.v1.helpers import share_grants_change_refusal
+
+            _share_refusal = share_grants_change_refusal(
+                uid,
+                _share_caller_is_admin,
+                agent,
+                share_grants_before,
+            )
+            if _share_refusal is not None:
+                await _db.rollback()
+                return f"Cannot update agent **{agent.name}**: {_share_refusal}"
 
             # Every value that changed is versioned, whatever label ``updated``
             # shows it under: the before/after comparison decides.

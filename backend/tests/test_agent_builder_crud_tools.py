@@ -4600,7 +4600,9 @@ async def test_update_agent_sets_llm_provider_and_provider_id(monkeypatch):
     """llm_provider + llm_provider_id are editable (full parity with REST
     UpdateAgentRequest, which exposes both)."""
     pid = str(uuid.uuid4())
-    agent = Agent(id=uuid.uuid4(), name="Pinned")
+    owner = uuid.uuid4()
+    # The caller owns the agent: no caller read for the share-grant guard.
+    agent = Agent(id=uuid.uuid4(), name="Pinned", user_id=owner)
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     # The provider config lock (advisory, then rows), then the config
@@ -4611,7 +4613,7 @@ async def test_update_agent_sets_llm_provider_and_provider_id(monkeypatch):
         _session_factory(created, execute_results=[None, None, uuid.UUID(pid)]),
     )
 
-    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
     result = await _call(
         executor,
         "update_agent",
@@ -5006,9 +5008,12 @@ async def test_update_agent_shared_group_permissions_empty_dict_collapses_to_non
     """An empty shared_group_permissions dict collapses to None (parity with
     REST, both through ``normalize_group_grants``); a non-empty map is kept."""
     gid = str(uuid.uuid4())
+    owner = uuid.uuid4()
+    # Share grants are the owner's to change (#4681).
     agent = Agent(
         id=uuid.uuid4(),
         name="Shared",
+        user_id=owner,
         shared_group_ids=[gid],
         shared_group_permissions={gid: "config"},
     )
@@ -5019,7 +5024,7 @@ async def test_update_agent_shared_group_permissions_empty_dict_collapses_to_non
         database, "async_session", _session_factory(created, execute_results=[[(gid,)]])
     )
 
-    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
     # Empty dict → None (never persisted as non-canonical {}).
     empty = await _call(
         executor,
@@ -5047,13 +5052,15 @@ async def test_update_agent_group_grants_go_through_the_rest_writer(monkeypatch)
     """``update_agent`` stores group grants as the REST routes do: an
     added group must exist, an unknown tier is refused, and nothing is written."""
     stored, unknown = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = Agent(id=uuid.uuid4(), name="Shared", shared_group_ids=[stored])
+    owner = uuid.uuid4()
+    # Share grants are the owner's to change (#4681).
+    agent = Agent(id=uuid.uuid4(), name="Shared", user_id=owner, shared_group_ids=[stored])
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     monkeypatch.setattr(
         database, "async_session", _session_factory(created, execute_results=[[(stored,)]])
     )
-    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
 
     added = await _call(
         executor, "update_agent", agent_id=str(agent.id), shared_group_ids=f"{stored},{unknown}"
@@ -5070,6 +5077,38 @@ async def test_update_agent_group_grants_go_through_the_rest_writer(monkeypatch)
     assert tier.content.startswith("Cannot share agent **Shared**: Invalid share permission.")
     assert (agent.shared_group_ids, agent.shared_group_permissions) == ([stored], None)
     assert [session.commits for session in created] == [0, 0]
+
+
+@pytest.mark.asyncio
+async def test_update_agent_refuses_a_grant_change_by_a_non_owner_non_admin(monkeypatch):
+    """A ``config`` grantee (not the owner, not an admin) raising a group's
+    tier through ``update_agent`` is refused whole and nothing is committed (#4681)."""
+    gid = str(uuid.uuid4())
+    agent = Agent(
+        id=uuid.uuid4(),
+        name="Shared",
+        user_id=uuid.uuid4(),
+        shared_group_ids=[gid],
+        shared_group_permissions={gid: "config"},
+    )
+    _stub_writable_agent(monkeypatch, agent=agent)
+    _admin_caller(monkeypatch, is_admin=False)
+    created: list = []
+    monkeypatch.setattr(
+        database, "async_session", _session_factory(created, execute_results=[[(gid,)]])
+    )
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(
+        executor,
+        "update_agent",
+        agent_id=str(agent.id),
+        shared_group_permissions=f'{{"{gid}": "config_with_chats"}}',
+    )
+    assert "Only the owner or an admin can change who this agent is shared with" in (
+        result.content
+    )
+    assert all(session.commits == 0 for session in created)
 
 
 @pytest.mark.asyncio

@@ -111,6 +111,46 @@ export function isSharedTokenUnacknowledged(integ: OauthShareFields): boolean {
 }
 
 /**
+ * True when an API key integration is shared (company-managed, group or
+ * per-user grant): everyone it is shared with uses its key unless its owner
+ * chose not to share it (#4714).
+ */
+export function isSharedApiKeyIntegration(integ: SharingFields): boolean {
+  return (
+    integ.auth_type === "api_key"
+    && (integ.is_company_managed || !!integ.shared_group_ids?.length || !!integ.shared_user_ids?.length)
+  );
+}
+
+/**
+ * The initial state of the "Don't share my API key" switch: a shared API key
+ * integration whose owner kept the key theirs (`per_user`).
+ */
+export function isApiKeyWithheld(integ: SharingFields & { credential_mode?: string | null }): boolean {
+  return isSharedApiKeyIntegration(integ) && isPerUserIntegration(integ);
+}
+
+/**
+ * The `keep_oauth_credentials_on_share` value a save of an API key
+ * integration sends, or `undefined` to send none (#4714). A key is lent by
+ * default and the backend keeps the stored choice when none is sent, so only
+ * a change is sent: `false` keeps the key its owner's (each person enters
+ * their own), `true` lends it again - its holder's choice only.
+ */
+export function apiKeyShareChoice(input: {
+  authType: string;
+  willBeShared: boolean;
+  withholdKey: boolean;
+  currentlyWithheld: boolean;
+  mayConsent?: boolean;
+}): boolean | undefined {
+  if (input.authType !== "api_key" || !input.willBeShared) return undefined;
+  if (input.withholdKey === input.currentlyWithheld) return undefined;
+  if (input.withholdKey) return false;
+  return input.mayConsent === false ? undefined : true;
+}
+
+/**
  * The `keep_oauth_credentials_on_share` value a save sends, or `undefined` to
  * send none. An integration that ends up shared over OAuth always carries the
  * choice the form shows, so an unrelated edit keeps what the owner chose: an

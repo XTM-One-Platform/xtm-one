@@ -991,9 +991,9 @@ export interface AllowedChannel {
   group: string;
 }
 
-/** Whose account the people an OAuth integration is shared with act with:
- * the share choice as stored - `shared` (its connected account) or
- *  `per_user` ("Don't share my connected account": each authorizes their own). */
+/** Whose account the people an OAuth or API key integration is shared with act with:
+ * the share choice as stored - `shared` (its connected account or key) or
+ *  `per_user` ("Don't share my connected account" / "Don't share my API key": each uses their own). */
 type CredentialMode = "shared" | "per_user";
 
 /** A person's own account on a `per_user` integration: its state, never its secret. */
@@ -1001,6 +1001,8 @@ interface UserCredentialStatus {
   /** `connected` / `error` / `reauthorize`. */
   status: string;
   has_access_token: boolean;
+  /** An API key integration (#4714): whether the person saved a key of their own. */
+  has_api_key?: boolean;
   token_expires_at: string | null;
   connected_at: string | null;
   updated_at: string | null;
