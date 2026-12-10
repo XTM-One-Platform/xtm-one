@@ -33,6 +33,7 @@ from app.integrations.http import format_entity_list
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _api, _search_body
+from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,7 @@ def register(
         add_tracking_pixel: bool | None = None,
         search: str = "",
         limit: int = 30,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         resource = (resource or "").strip().lower()
@@ -278,8 +280,35 @@ def register(
             )
             if err:
                 return err
-            data = resp.json()
-            return f"Duplicated {label}.\n" + fmt(data)
+            data = json_of(resp)
+            new_id = str(data.get(spec["id_key"]) or "") if isinstance(data, dict) else ""
+            if not new_id:
+                return f"Duplicated {label}, but OpenAEV returned no id for the copy."
+            name_key = spec["name_key"]
+
+            async def read_copy() -> tuple[object, str | None]:
+                got, gerr = await _api(base_url, headers, "get", f"{path}/{new_id}", f"read {label} copy")
+                return json_of(got), gerr
+
+            async def write_copy(stored: dict, new_name: str) -> str | None:
+                body = {k: stored.get(k) for k in spec["writable"].values() if stored.get(k) is not None}
+                body[name_key] = new_name
+                _, werr = await _api(
+                    base_url, headers, "put", f"{path}/{new_id}", f"name {label} copy", json=body
+                )
+                return werr
+
+            async def siblings(text: str) -> set[str]:
+                got, gerr = await _api(
+                    base_url, headers, "post", f"{path}/search", f"search sibling {label}s",
+                    json=_search_body(size=100, text_search=text),
+                )
+                return set() if gerr else names_of(json_of(got), name_key)
+
+            new_label, name_err = await rename_copy(
+                read_copy, write_copy, name_key, purpose=copy_purpose, ref=new_id, siblings=siblings
+            )
+            return copy_answer(label, new_id, new_label, name_err)
 
         if action == "delete":
             if not resource_id:
@@ -312,7 +341,7 @@ def register(
                 "'delete' (resource_id). Creating a landing page auto-creates a phishing "
                 "InjectorContract whose id equals the landing page id - use it as the "
                 "target of a human phishing inject (find it via "
-                "search_openaev_injector_contracts)."
+                "search_openaev_injector_contracts)." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -363,6 +392,7 @@ def register(
                     },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 30},
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },

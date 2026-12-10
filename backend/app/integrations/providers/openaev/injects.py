@@ -38,6 +38,7 @@ from ._common import (
     json_window,
     mirror_content_targets,
 )
+from .copy_naming import NAMING_RULE, PURPOSE_PARAM, copy_answer, json_of, names_of, rename_copy
 from .testing import _contract_id, _stored_documents
 
 logger = logging.getLogger(__name__)
@@ -849,6 +850,7 @@ def register(
         limit: int | None = None,
         offset: int = 0,
         keep_tag_rule_targets: bool = False,
+        copy_purpose: str = "",
     ) -> str:
         action = (action or "").strip().lower()
         scope = (scope or "scenario").strip().lower()
@@ -1110,8 +1112,32 @@ def register(
             )
             if err:
                 return err
-            i = resp.json()
-            return f"Duplicated inject - new id: {i.get('inject_id')}."
+            i = json_of(resp)
+            new_id = str(i.get("inject_id") or "") if isinstance(i, dict) else ""
+            if not new_id:
+                return "Duplicated inject, but OpenAEV returned no id for the copy."
+
+            async def read_copy() -> tuple[object, str | None]:
+                got, gerr = await _api(base_url, headers, "get", f"{base}/injects/{new_id}", "read inject copy")
+                return json_of(got), gerr
+
+            async def write_copy(stored: dict, name: str) -> str | None:
+                body, refusal = stored_inject_input(stored, {"inject_title": name})
+                if refusal:
+                    return refusal
+                _, werr = await _api(
+                    base_url, headers, "put", f"{base}/injects/{new_id}", "name inject copy", json=body
+                )
+                return werr
+
+            async def siblings(_base_name: str) -> set[str]:
+                got, gerr = await _api(base_url, headers, "get", f"{base}/injects", "list sibling injects")
+                return set() if gerr else names_of(json_of(got), "inject_title")
+
+            label, name_err = await rename_copy(
+                read_copy, write_copy, "inject_title", purpose=copy_purpose, ref=new_id, siblings=siblings
+            )
+            return copy_answer("inject", new_id, label, name_err)
 
         if action == "activation":
             if not inject_id:
@@ -1212,7 +1238,7 @@ def register(
                 "(inject_id - each target's terminal trace, counts, timing). Simulation-only: "
                 "'trigger' (manually fire an inject against live assets), 'set_status' "
                 "(inject_id + status + optional message), 'results'. Use "
-                "search_openaev_injector_contracts to find injector_contract_id."
+                "search_openaev_injector_contracts to find injector_contract_id." + NAMING_RULE
             ),
             input_schema={
                 "type": "object",
@@ -1266,6 +1292,7 @@ def register(
                         "default": 0,
                         "description": "get/status: char offset of a cut answer; target_traces: first target (limit per answer, default 100).",
                     },
+                    "copy_purpose": PURPOSE_PARAM,
                 },
                 "required": ["action"],
             },
