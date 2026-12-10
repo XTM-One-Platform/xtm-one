@@ -16,7 +16,15 @@ import type { CtemDecisionRecord, CtemSignalState } from "@/hooks/api/useCtemSig
 import { useFormatter } from "@/i18n";
 import { formatDayIntl } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { decisionSentence, levelLabel, policyRuleLabel, SEVERITY_RULES, severityLevelLabel, SIGNAL_STATE_LABEL } from "./DecisionReason";
+import {
+  decisionSentence,
+  findingClassLabel,
+  levelLabel,
+  policyRuleLabel,
+  SEVERITY_RULES,
+  severityLevelLabel,
+  SIGNAL_STATE_LABEL,
+} from "./DecisionReason";
 import { thresholdSource, thresholdWithSource } from "./decision-primary-assets";
 
 type Translate = (id: string, values?: Record<string, string | number>) => string;
@@ -48,6 +56,11 @@ function checkComparison(check: PolicyCheck, t_i18n: Translate): string {
   const value = checkValue(check, t_i18n);
   // #4125: a dependency scope is not a level: "Development", never "Development < Runtime".
   if (check.rule === "dev_dependency") return value;
+  // #4557 UX r1 B1: a finding class is not a level: "Note, not a weakness", never "note < weakness".
+  if (check.rule === "finding_class") {
+    const found = findingClassLabel(check.value, t_i18n);
+    return check.passed ? found : t_i18n("{value}, not a weakness", { value: found });
+  }
   const threshold = check.threshold;
   if (threshold === undefined || threshold === null || threshold === "") return value;
   const minimum = checkLevel(check, threshold, t_i18n);

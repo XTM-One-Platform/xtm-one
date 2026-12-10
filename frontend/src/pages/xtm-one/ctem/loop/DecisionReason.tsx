@@ -77,7 +77,7 @@ const REASON_SENTENCE = {
   finding_note: "OpenAEV note ({type}): context, not a weakness",
   finding_passive: "Passive OpenAEV observation: seen by third-party lookups only",
   finding_orphan: "OpenAEV finding linked to no asset, host or inject",
-  finding_unlinked: "Host to review: OpenAEV found it on no asset of your inventory",
+  finding_unlinked: "Host to review: OpenAEV linked it to no asset of your inventory",
   finding_unread: "OpenAEV finding not read yet",
 } as const;
 const REASON_SENTENCES: Readonly<Record<string, string>> = REASON_SENTENCE;
@@ -112,7 +112,7 @@ const NEXT_STEP = {
   finding_passive: "Becomes a case if an active test confirms it",
   finding_orphan: "Becomes a case if OpenAEV links it to an asset",
   finding_unlinked: "Becomes a case once your inventory holds this exact host",
-  finding_unread: "Decided again once OpenAEV answers the read",
+  finding_unread: "Decided again once OpenAEV can be read",
 } as const;
 const NEXT_STEPS: Readonly<Record<string, string>> = NEXT_STEP;
 
@@ -186,8 +186,52 @@ const POLICY_RULE_LABEL = {
   vulnerability_severity_min: "Vulnerability severity minimum",
   dev_dependency: "Development dependency",
   require_risk_scenario: "Risk scenario required",
+  finding_class: "OpenAEV finding type",
 } as const;
 const POLICY_RULE_LABELS: Readonly<Record<string, string>> = POLICY_RULE_LABEL;
+
+/** #4557 UX r1 B1: the classes of an OpenAEV finding (`finding_class` check value and threshold), in words. @i18n-keys */
+const FINDING_CLASS_LABEL = {
+  note: "Note",
+  passive: "Passive observation",
+  orphan: "Linked to nothing",
+  unlinked: "Host to review",
+  unread: "Not read yet",
+  weakness: "Weakness",
+} as const;
+const FINDING_CLASS_LABELS: Readonly<Record<string, string>> = FINDING_CLASS_LABEL;
+
+/** An OpenAEV finding class in words; a class this version does not know keeps its name. */
+export function findingClassLabel(value: unknown, t_i18n: Translate): string {
+  const key = String(value ?? "");
+  return FINDING_CLASS_LABELS[key] ? t_i18n(FINDING_CLASS_LABELS[key]) : key;
+}
+
+/**
+ * #4557 UX r1 B2: the OpenAEV output types a note carries (`reason_params.type` of finding_note,
+ * OpenAEV ContractOutputType), in words; an unknown type reads as a generic output, never its raw key. @i18n-keys
+ */
+const FINDING_TYPE_LABEL = {
+  text: "Text",
+  number: "Number",
+  port: "Port",
+  portscan: "Port scan",
+  ipv4: "IPv4 address",
+  ipv6: "IPv6 address",
+  credentials: "Credentials",
+  username: "Username",
+  asset: "Asset",
+  computer: "Computer",
+  file: "File",
+  action_output: "Action output",
+} as const;
+const FINDING_TYPE_LABELS: Readonly<Record<string, string>> = FINDING_TYPE_LABEL;
+
+/** An OpenAEV output type in words, "Other output" for a type this version does not name. */
+export function findingTypeLabel(value: unknown, t_i18n: Translate): string {
+  const key = String(value ?? "").trim().toLowerCase();
+  return t_i18n(FINDING_TYPE_LABELS[key] ?? "Other output");
+}
 
 /** A level word is translated; a number (a CVSS or EPSS minimum) passes through as it is. */
 export function levelLabel(value: unknown, t_i18n: Translate): string | number {
@@ -264,6 +308,7 @@ function sentenceParams(
     else if (LEVEL_PARAMS.has(key)) params[key] = levelLabel(value, t_i18n);
     else if (key === "kind" && EXCLUSION_KIND_LABELS[String(value)]) params[key] = t_i18n(EXCLUSION_KIND_LABELS[String(value)]);
     else if (key === "until" && typeof value === "string" && value) params[key] = formatDay(value);
+    else if (key === "type" && decision.reason_code === "finding_note") params[key] = findingTypeLabel(value, t_i18n);
     else params[key] = value;
   }
   return params;
