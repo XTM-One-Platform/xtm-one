@@ -24072,5 +24072,22 @@
   "No signal source added. Add the integrations you want signals from, then route them to trigger paths.": "シグナルソースは追加されていません。シグナルを受け取る統合を追加し、トリガーパスに送ってください。",
   "{count, plural, =0 {No source paused} one {Source paused} other {# sources paused}}": "{count, plural, =0 {一時停止したソースはありません} other {# 件のソースを一時停止しました}}",
   "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}": "{count, plural, =0 {再開したソースはありません} other {# 件のソースを再開しました}}",
-  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {削除したソースはありません} other {# 件のソースを削除しました}}"
+  "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}": "{count, plural, =0 {削除したソースはありません} other {# 件のソースを削除しました}}",
+  "Needs action": "対応が必要",
+  "Routing matrix": "ルーティングマトリクス",
+  "Sources view": "ソースの表示",
+  "Add your first source": "最初のソースを追加",
+  "Open the sources": "ソースを開く",
+  "No trigger path": "トリガーパスはありません",
+  "No source recorded a finding": "検出事項を記録したソースはありません",
+  "Nothing needs your action: every source reads and every trigger path is fed.": "対応が必要なものはありません。すべてのソースが読み取られ、すべてのトリガーパスにデータが届いています。",
+  "Nothing is pushed until a destination ships and is turned on.": "送信先が提供され有効になるまで、何も送信されません。",
+  "The routes were not changed": "ルートは変更されませんでした",
+  "Route {source} to {path}": "{source} を {path} にルーティング",
+  "{source} cannot feed {path}": "{source} は {path} に送信できません",
+  "{count, plural, one {# webhook waits for its secret} other {# webhooks wait for their secret}}": "{count, plural, other {# 件の Webhook がシークレットを待っています}}",
+  "{count, plural, one {# trigger path has no source} other {# trigger paths have no source}}": "{count, plural, other {# 件のトリガーパスにソースがありません}}",
+  "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, other {# 件の送信先で失敗}}",
+  "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {記録されたシグナルはありません} other {# 件のシグナルを記録}}",
+  "{count, plural, one {# source added} other {# sources added}}": "{count, plural, other {# 件のソースを追加済み}}"
 }
