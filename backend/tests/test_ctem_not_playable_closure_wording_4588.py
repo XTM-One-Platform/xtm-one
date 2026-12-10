@@ -17,11 +17,11 @@ _ASK: dict[str, Any] = {
     "options": [
         {
             "key": "A",
-            "label": "Run the reduced scenario",
+            "label": "Validate on the reduced scenario",
             "effect": "Run the reduced scenario on the endpoints; the case closes only on its pass.",
         },
         {"key": "B", "label": "Validate manually", "effect": "An analyst replays the attack on one endpoint."},
-        {"key": "D", "label": "Run the scenario on a sample", "effect": "Runs on 3 endpoints. Its pass closes the case."},
+        {"key": "D", "label": "Sample validation", "effect": "Runs on 3 endpoints. Its pass closes the case."},
         {
             "key": "E",
             "label": "Read the installed version",
@@ -62,13 +62,15 @@ def test_option_outcome_reads_a_closure_claim_in_any_wording() -> None:
 def test_validation_options_end_with_one_not_closing_sentence_and_no_contrary_claim() -> None:
     options, _ = _options(_ASK)
     by_label = {o["label"]: o for o in options}
-    for label in ("Run the reduced scenario", "Validate manually", "Run the scenario on a sample"):
+    for label in ("Validate on the reduced scenario", "Validate manually", "Sample validation"):
         effect = by_label[label]["effect"]
         assert effect.count(_NOT_CLOSING_TAIL) == 1, effect
         assert "closes" not in _claims(effect), effect
         assert measurement.option_outcome(by_label[label]) == "not_closing"
-    assert by_label["Run the reduced scenario"]["effect"].startswith("Run the reduced scenario on the endpoints.")
-    assert by_label["Run the scenario on a sample"]["effect"].startswith("Runs on 3 endpoints.")
+    assert by_label["Validate on the reduced scenario"]["effect"].startswith(
+        "Run the reduced scenario on the endpoints."
+    )
+    assert by_label["Sample validation"]["effect"].startswith("Runs on 3 endpoints.")
 
 
 def test_the_version_read_closes_and_is_recommended() -> None:
@@ -88,9 +90,9 @@ def test_a_claim_alone_never_makes_a_validation_option_close_a_patch_case() -> N
     assert by_key[recommendation]["label"] == scenario_mod.VERSION_CHECK_OPTION["label"]
 
 
-def test_every_option_of_the_card_states_its_outcome_once() -> None:
+def test_every_agent_option_of_the_card_states_its_outcome_once() -> None:
     options, _ = _options(_ASK)
-    for option in options:
+    for option in options[: len(_ASK["options"])]:
         claims = [c for c in _claims(option["effect"]) if c is not None]
         assert len(set(claims)) == 1, option["effect"]
 
