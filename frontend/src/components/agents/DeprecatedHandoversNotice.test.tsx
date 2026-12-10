@@ -1,10 +1,23 @@
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { renderWithProviders } from "@/testing/providers";
 import { deprecatedHandoversSentence, unreachedByReader } from "@/lib/deprecated-handovers";
 import { DeprecatedHandoversNotice } from "./DeprecatedHandoversNotice";
+
+const saved = vi.hoisted(() => ({ calls: [] as unknown[] }));
+
+vi.mock("@/hooks/api/useAgentApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useAgentApi")>()),
+  useUpdateAgent: () => ({
+    isPending: false,
+    mutate: (body: unknown, options?: { onSuccess?: () => void }) => {
+      saved.calls.push(body);
+      options?.onSuccess?.();
+    },
+  }),
+}));
 
 const render = (ui: ReactElement, options?: Parameters<typeof renderWithProviders>[1]) =>
   renderWithProviders(<MemoryRouter>{ui}</MemoryRouter>, options);
@@ -76,5 +89,32 @@ describe("DeprecatedHandoversNotice", () => {
 describe("unreachedByReader", () => {
   it("keeps only the targets the reader may not open: the others their own turns still reach", () => {
     expect(unreachedByReader([{ id: "a-2", name: "Triage" }, { id: "a-3", name: null }]).map((target) => target.id)).toEqual(["a-3"]);
+  });
+});
+
+describe("DeprecatedHandoversNotice, removing", () => {
+  it("never sends a removed handover back with the next Remove, before the agent refetches", () => {
+    saved.calls = [];
+    render(
+      <DeprecatedHandoversNotice
+        agent={{
+          id: "a-1",
+          handover_agent_ids: ["a-2", "a-3", "a-4"],
+          deprecated_handovers: [
+            { id: "a-2", name: "Triage", reason: "deprecated" },
+            { id: "a-3", name: "Intel", reason: "deprecated" },
+          ],
+        }}
+        canManage
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove handover" })[0]);
+    // The removed row is gone at once; the other is removed with the first still out.
+    expect(screen.getAllByRole("button", { name: "Remove handover" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Remove handover" }));
+    expect(saved.calls).toEqual([
+      { id: "a-1", handover_agent_ids: ["a-3", "a-4"] },
+      { id: "a-1", handover_agent_ids: ["a-4"] },
+    ]);
   });
 });

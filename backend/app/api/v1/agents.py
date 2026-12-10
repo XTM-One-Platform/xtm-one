@@ -1269,15 +1269,9 @@ async def list_agents_with_deprecated_handovers(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """The agents the caller may edit that hold a deprecated handover.
-
-    The home page's notice: ``{id, name, count}`` each, name order. The
-    agents are those the library lists (own, shared, company-managed; no
-    administrator bypass) that the caller may edit, since only an editor can
-    remove a handover. A deprecated handover is one its agent no longer
-    reaches (``fleets.refresh_deprecated_handovers``): it grants nothing until
-    the target is shared back.
-    """
+    """The home notice: the agents the caller may edit that hold a deprecated
+    handover. Library scope (no administrator bypass): only an editor can
+    remove one."""
     user_group_ids = await get_user_group_ids(db, user.id)
     query = user_visible_query(Agent, user.id, user_group_ids).where(
         Agent.deprecated_handover_agent_ids.isnot(None),
@@ -1418,9 +1412,7 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
-    # Its handovers that grant nothing: the agent page says so to an editor,
-    # and chat, assignments and flows to whoever uses it. A target is named
-    # only when this viewer may open it.
+    # Every viewer: the at-use warnings need it; names only what this viewer may open.
     response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
     return response
 

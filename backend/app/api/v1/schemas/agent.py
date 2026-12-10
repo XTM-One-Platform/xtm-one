@@ -346,7 +346,6 @@ class AgentFleetRef(BaseModel):
     is_exposed: bool = False
 
 
-
 class DeprecatedHandoverAgent(BaseModel):
     """An agent the caller may edit that holds deprecated handovers: the home page's notice."""
 

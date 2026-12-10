@@ -13,6 +13,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 */
 
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Alert, Button as AlertButton } from "@filigran/design-system";
 import { AiDisabledTip } from "@/components/ui/ai-disabled";
@@ -37,13 +38,9 @@ function useConjunction(): (items: string[]) => string {
 }
 
 /**
- * The agent page's banner, for a viewer who may edit the agent: its handovers
- * that grant nothing, from `deprecated_handovers`. A deprecated one is
- * inactive until its target is shared back; one the exposure rule refuses
- * waits for the target's fleet to expose it. A target is named (and linked)
- * only when the viewer may open it, "An agent you cannot open" otherwise.
- * Each handover can be removed here, in one click (AI-gated: saving the
- * agent is an AI route). Renders nothing for anyone else, or with none.
+ * The agent page's banner for an editor: its handovers that grant nothing,
+ * deprecated ones and exposure refusals apart, each removable here (AI-gated:
+ * saving the agent is an AI route).
  */
 export function DeprecatedHandoversNotice({
   agent,
@@ -57,16 +54,25 @@ export function DeprecatedHandoversNotice({
   const { toast } = useToast();
   const updateAgent = useUpdateAgent();
   const aiOff = useAiActionDisabled();
-  const lapsed = agent.deprecated_handovers ?? [];
+  // Removed here, before the agent's refetch lands: never sent back by the next Remove.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const lapsed = (agent.deprecated_handovers ?? []).filter((target) => !removed.has(target.id));
   if (!canManage || lapsed.length === 0) return null;
   const refused = lapsed.filter((target) => target.reason === "not_exposed");
   const deprecated = lapsed.filter((target) => target.reason !== "not_exposed");
 
-  const removeHandover = (targetId: string) =>
+  const removeHandover = (targetId: string) => {
+    const gone = new Set([...removed, targetId]);
     updateAgent.mutate(
-      { id: agent.id, handover_agent_ids: (agent.handover_agent_ids ?? []).filter((id) => id !== targetId) },
-      { onSuccess: () => toast({ title: t_i18n("Handover removed"), variant: "success" }) },
+      { id: agent.id, handover_agent_ids: (agent.handover_agent_ids ?? []).filter((id) => !gone.has(id)) },
+      {
+        onSuccess: () => {
+          setRemoved(gone);
+          toast({ title: t_i18n("Handover removed"), variant: "success" });
+        },
+      },
     );
+  };
   const rows = (targets: DeprecatedTarget[]) => (
     <ul className="mt-1 space-y-1">
       {targets.map((target) => (
@@ -119,12 +125,8 @@ export function DeprecatedHandoversNotice({
 }
 
 /**
- * The warning shown where the agent *agentId* is used (chat, the assignment
- * page, the flow editor): its handovers that the reader's own use does not
- * reach. A target the reader may open is still reached by their turns, so
- * only the ones they may not open count. It never blocks: the agent and its
- * other handovers run as before. Renders nothing when there is none, and for
- * an agent the reader can no longer read (a 404 is an answer, not a fault).
+ * Where the agent is used: the handovers the reader's own turns do not reach
+ * (a target they may open is still reached). A 404 reads as no notice.
  */
 export function DeprecatedHandoversUseNotice({ agentId, className }: { agentId: string | null | undefined; className?: string }) {
   const { t_i18n } = useFormatter();
