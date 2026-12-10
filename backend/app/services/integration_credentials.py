@@ -189,7 +189,7 @@ def lent_integration_ids(agent: Any) -> set[str]:
     and tool scoping. It is never visible to them
     (:func:`visible_integration_ids` ignores lending), never bindable by them
     elsewhere, and its credential is never shown. The run-time paths that
-    honour it (``integration_tools.shadow_invisible_bindings``,
+    honour it (``integration_tools.resolve_agent_integration_bindings``,
     :func:`resolve_session_integration_bindings`) keep only the owner's own
     personal rows that are not ``per_user``, so a transferred integration
     stops being lent and a per-user one keeps each person's own account.
@@ -1194,14 +1194,17 @@ async def drop_withheld_bindings(
     """Drop from *effective_bindings* (flattened, mutated in place with
     *binding_origin_map*) every binding *agent*'s owner withholds
     (:func:`withheld_integration_ids`) that the person a run acts for cannot
-    see, unless that person is the owner: the owner keeps the integration
-    out of what the agent lends, on every path.
+    use by their own rights - an integration they cannot see, or one they see
+    whose stored token they may not use (:func:`oauth_credentials_usable`) -
+    unless that person is the owner: the owner keeps the integration out of
+    what the agent lends, on every path, and nothing replaces it.
 
     *origins*, when given with *binding_origin_map*, limits the judgement to
     the keys whose origin is one of them (the agent's own bindings: an
     assignment override is judged where it is written). *withheld*, when
-    given, receives an :func:`invisible_binding` entry per dropped binding,
-    so the run says what it did not use. No person (``None``) is the owner's
+    given, receives an :func:`invisible_binding` entry per binding dropped
+    as unseen and a :func:`refused_binding` entry per binding dropped for its
+    unshared token, so the run says what it did not use. No person (``None``) is the owner's
     own run: nothing is dropped. Returns the dropped binding keys, sorted.
     """
     acting = normalize_acting_user_id(acting_user_id)
@@ -1222,17 +1225,28 @@ async def drop_withheld_bindings(
     if not candidates:
         return []
     visible = await visible_integration_ids(db, acting, candidates.values())
+    # A withheld row the person sees is kept only when its stored token is
+    # theirs to use: the owner's unshared OAuth account is not lent.
+    seen_rows: dict[str, Any] = {}
+    seen_ids = [i for i in (safe_uuid(v) for v in visible) if i is not None]
+    if seen_ids:
+        result = await db.execute(select(Integration).where(Integration.id.in_(seen_ids)))
+        seen_rows = {str(row.id): row for row in result.scalars().all()}
     dropped: list[str] = []
     for key, integration_id in candidates.items():
         canonical = canonical_integration_ids([integration_id])
-        if canonical <= visible:
+        row = seen_rows.get(next(iter(canonical))) if canonical <= visible else None
+        if row is not None and oauth_credentials_usable(row, acting):
             continue
         effective_bindings.pop(key, None)
         if binding_origin_map is not None:
             binding_origin_map.pop(key, None)
         dropped.append(key)
         if withheld is not None:
-            withheld.append(invisible_binding(key.split("#", 1)[0], next(iter(canonical)), binding_key=key))
+            if row is not None:
+                withheld.append(refused_binding(row, binding_key=key))
+            else:
+                withheld.append(invisible_binding(key.split("#", 1)[0], next(iter(canonical)), binding_key=key))
     return sorted(dropped)
 
 

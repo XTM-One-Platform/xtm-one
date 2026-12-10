@@ -552,7 +552,7 @@ async def resolve_sync_integration(
     #    to whoever connected them: a company-managed OAuth row is
     #    only usable here by its own owner, unless the owner explicitly opted
     #    in via ``oauth_share_acknowledged`` — the same ownership gate
-    #    ``shadow_invisible_bindings`` applies to fixed tool bindings.
+    #    ``integration_tools.resolve_agent_integration_bindings`` applies to fixed tool bindings.
     if not integration:
         from app.api.v1.helpers import integration_visible_filter
 

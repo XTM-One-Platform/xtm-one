@@ -45,7 +45,7 @@ from app.services.integration_tools import (
     BindingBasis,
     ToolBindings,
     build_integration_tools,
-    shadow_invisible_bindings,
+    drop_unconnected_per_user_bindings,
 )
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -610,20 +610,20 @@ async def test_an_integration_shared_with_a_group_is_used_by_the_groups_agents()
         )
         assert unknown.startswith("Cannot share with unknown group(s):")
 
-        # An agent shared with the group runs, for its member, only the
-        # integrations that member may use.
+        # An agent shared with the group runs its direct bindings as bound for
+        # its member, whether the member can see them or not: nothing is
+        # dropped or replaced (neither is per_user).
         effective = {"linkedin": str(shared.id), "planhat": str(private.id)}
         origins = {key: "direct_agent_binding" for key in effective}
         async with sessions() as session:
-            dropped = await shadow_invisible_bindings(
+            dropped = await drop_unconnected_per_user_bindings(
                 session,
                 effective,
                 origins,
                 acting_user_id=str(member.id),
-                user_group_ids=[str(group.id)],
             )
-        assert dropped == ["planhat"]
-        assert effective == {"linkedin": str(shared.id)}
+        assert dropped == []
+        assert effective == {"linkedin": str(shared.id), "planhat": str(private.id)}
 
         cleared = await _tool(owner, "update_integration", integration_id=str(shared.id), shared_group_ids="clear")
         assert "sharing" in cleared
