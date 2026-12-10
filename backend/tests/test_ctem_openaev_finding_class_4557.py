@@ -126,7 +126,7 @@ def test_the_same_finding_observed_active_is_in_scope() -> None:
 
 
 def test_a_finding_linked_to_nothing_is_watched() -> None:
-    raw = {
+    raw: dict[str, Any] = {
         "finding_id": "f-4",
         "finding_type": "vulnerability",
         "finding_value": "key below transition floor",
