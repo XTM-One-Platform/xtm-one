@@ -149,6 +149,8 @@ async def add_routes(
         ).first()
         if inserted is not None:
             added.append(r)
+    if added:
+        _forget_maps()
     return added
 
 
@@ -172,7 +174,15 @@ async def remove_routes(db: AsyncSession, organization_id: uuid.UUID, routes: It
     result: Any = await db.execute(
         delete(CtemSignalRoute).where(CtemSignalRoute.organization_id == organization_id, clause)
     )
+    _forget_maps()
     return int(result.rowcount or 0)
+
+
+def _forget_maps() -> None:
+    """A route written: the recorders' cached exclusion maps of this pod are read again (#4686 slice 2b-ii)."""
+    from app.services.ctem_signal_sources import forget_exclusions
+
+    forget_exclusions()
 
 
 __all__ = [

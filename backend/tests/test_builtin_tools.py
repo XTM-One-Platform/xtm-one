@@ -317,7 +317,7 @@ async def test_generate_image_falls_back_to_the_same_model_on_another_provider(m
 def test_load_mcp_tools_skips_cancelled_connect_result(monkeypatch):
     mcp_id = uuid.uuid4()
     fake_server = SimpleNamespace(
-        id=mcp_id, name="Screaming Frog", discovered_tools=None
+        id=mcp_id, name="Screaming Frog", transport="streamable_http", discovered_tools=None
     )
     db = _FakeDB([fake_server])
     add_calls: list[list[Any]] = []
@@ -363,6 +363,7 @@ def test_load_mcp_tools_skips_an_entry_that_is_not_a_server_id(monkeypatch):
     fake_server = SimpleNamespace(
         id=mcp_id,
         name="Docs",
+        transport="streamable_http",
         discovered_tools=[{"name": "fetch_url", "description": "Fetch a URL"}],
     )
     add_calls: list[list[Any]] = []

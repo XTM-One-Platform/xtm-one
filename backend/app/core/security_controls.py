@@ -1282,6 +1282,18 @@ SECURITY_CONTROLS: tuple[SecurityControl, ...] = (
         impact="The Variables feature is refused: its API and the agent builder's variable tools.",
     ),
     SecurityControl(
+        id="tools.stdio_mcp_servers_disabled",
+        title="stdio MCP servers disabled",
+        setting="disable_stdio_mcp_servers",
+        hardened="true",
+        enforced=_is_true("disable_stdio_mcp_servers"),
+        impact=(
+            "No stdio MCP server starts, the saved ones included: testing, refreshing or using one fails. "
+            "Streamable HTTP and SSE servers are not affected."
+        ),
+        evidence="Each refused start is logged at WARNING with the server's name and id.",
+    ),
+    SecurityControl(
         id="tools.svg_strict_rendering",
         title="SVGs reaching outside themselves are refused",
         setting="svg_strict_rendering",

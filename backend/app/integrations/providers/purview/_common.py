@@ -63,6 +63,23 @@ PROVIDER = "Microsoft Purview"
 GRAPH_HOST = "https://graph.microsoft.com"
 GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 
+# Exchange Online admin API (the Tenant Allow/Block List has no Graph endpoint).
+# App-only: the application permission Exchange.ManageAsApp on the Office 365
+# Exchange Online resource plus an Exchange role such as Tenant AllowBlockList
+# Manager on the service principal.
+EXCHANGE_HOST = "https://outlook.office365.com"
+EXCHANGE_SCOPE = "https://outlook.office365.com/.default"
+# The routing mailbox the Exchange admin API expects for app-only calls.
+_EXCHANGE_ANCHOR = "APP:SystemMailbox{bb558c35-97f1-4cb9-8ff7-d53741dc928c}@"
+
+_EXCHANGE_APP_ONLY = (
+    "Error: the Tenant Allow/Block List is managed through the Exchange Online "
+    "admin API, which this integration calls with app-only credentials only. "
+    "Use an app-only (API key) Purview integration whose app registration has "
+    "the Exchange.ManageAsApp application permission (Office 365 Exchange "
+    "Online) and the Exchange role Tenant AllowBlockList Manager."
+)
+
 # Purview Data Map / Apache Atlas (Unified Data Governance pillar).
 PURVIEW_SCOPE = "https://purview.azure.net/.default"
 # Apache Atlas + Discovery data-plane API version (GA).
@@ -326,6 +343,41 @@ class PurviewClient:
             return [], err, ""
         items = (data or {}).get("value", []) or []
         return items, None, next_skiptoken(data or {})
+
+    # -- Exchange Online admin API (Tenant Allow/Block List) ---------------
+
+    async def exchange_invoke(
+        self, cmdlet: str, parameters: dict[str, Any], action: str
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Run one Exchange Online cmdlet through the admin API ``InvokeCommand``.
+
+        App-only only: the delegated Microsoft audiences of this integration do
+        not include Exchange Online. Returns ``(rows, error)``.
+        """
+        if not self.app_only:
+            return [], _EXCHANGE_APP_ONLY
+        access = await mint_app_token(
+            self.tenant_id, self.client_id, self.client_secret, EXCHANGE_SCOPE
+        )
+        if not access:
+            return [], _AUTH_ERROR
+        url = f"{EXCHANGE_HOST}/adminapi/beta/{self.tenant_id}/InvokeCommand"
+        headers = bearer_auth_headers(
+            access,
+            extra={
+                "Content-Type": "application/json",
+                "X-AnchorMailbox": f"{_EXCHANGE_ANCHOR}{self.tenant_id}",
+            },
+        )
+        body = {"CmdletInput": {"CmdletName": cmdlet, "Parameters": parameters}}
+        async with egress_client(timeout=DEFAULT_TIMEOUT) as client:
+            resp, err = await safe_request(
+                client, "post", url, PROVIDER, action, headers=headers, json=body
+            )
+        if err:
+            return [], err
+        rows = _decode_json(resp).get("value") or []
+        return [r for r in rows if isinstance(r, dict)], None
 
     # -- Purview Data Map (governance) ------------------------------------
 

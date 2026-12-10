@@ -80,7 +80,10 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     "siem": {"label": "SIEM", "integration_types": ("siem",)},
     # Open-web research (Brave Search, Google Search): vendor advisories, fixed versions,
     # public exploits, in-the-wild reporting (#2728). Optional: an empty slot fails nothing.
-    "search_engine": {"label": "Search engine", "integration_types": ("search",)},
+    # ``preload``: a filled slot's tool group is on the wire from the first request of
+    # every run of the member, delegated runs included (#4699), so the role's persona
+    # finds the search tools in its tool list instead of behind ``load_tools``.
+    "search_engine": {"label": "Search engine", "integration_types": ("search",), "preload": True},
 }
 
 #: Role label (as the fleet seeds it on a member) -> the capabilities it can use, in order.
@@ -168,6 +171,29 @@ class SlotBindingRefusedError(Exception):
 def slots_for_role(role_label: str | None) -> tuple[str, ...]:
     """The capabilities a role label declares; none for a label without slots."""
     return ROLE_SLOTS.get((role_label or "").strip(), ())
+
+
+def preloaded_slot_groups(
+    role_label: str | None, bindings: Mapping[str, Any] | None, catalog: Mapping[str, Any]
+) -> list[str]:
+    """The tool groups a member's filled ``preload`` slots put on the wire at iteration 1 (#4699).
+
+    One ``integration:<provider>`` token per bound provider of a capability
+    flagged ``preload`` that *role_label* declares, in slot then provider order.
+    The tokens resolve over the run's own tool gate
+    (``ToolGate.preload_groups``), so a provider the run does not hold
+    preloads nothing and the agent's surface never widens.
+    """
+    held = bound_ids(bindings)
+    out: list[str] = []
+    for capability in slots_for_role(role_label):
+        if not CAPABILITIES[capability].get("preload"):
+            continue
+        for provider in sorted(providers_for(capability, catalog) & held.keys()):
+            token = f"integration:{provider}"
+            if held[provider] and token not in out:
+                out.append(token)
+    return out
 
 
 def providers_for(capability: str, catalog: Mapping[str, Any]) -> frozenset[str]:

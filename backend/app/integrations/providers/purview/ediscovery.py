@@ -66,14 +66,87 @@ def _fmt_review_set(r: dict[str, Any]) -> str:
     )
 
 
+# The counts an estimate operation carries (ediscoveryEstimateOperation).
+_ESTIMATE_FIELDS = (
+    "indexedItemCount",
+    "indexedItemsSize",
+    "unindexedItemCount",
+    "unindexedItemsSize",
+    "mailboxCount",
+    "siteCount",
+)
+
+
+def _fmt_estimate_stats(o: dict[str, Any]) -> str:
+    """The statistics line of an estimate operation, or ``""`` when it has none."""
+    parts = [f"{name}: {o[name]}" for name in _ESTIMATE_FIELDS if o.get(name) is not None]
+    return " | ".join(parts)
+
+
 def _fmt_operation(o: dict[str, Any]) -> str:
     pct = o.get("percentProgress")
     pct_str = f" | {pct}%" if pct is not None else ""
-    return (
+    text = (
         f"- {o.get('action', '?')} | status: {o.get('status', '?')}{pct_str}\n"
         f"  id: {o.get('id', '?')} | created: {dt(o.get('createdDateTime'))} | "
         f"completed: {dt(o.get('completedDateTime'))}"
     )
+    if o.get("action") == "estimateStatistics":
+        stats = _fmt_estimate_stats(o)
+        if stats:
+            text += f"\n  {stats}"
+    return text
+
+
+def _purge_refusal(
+    estimate: dict[str, Any],
+    expected_items: int | None,
+    expected_mailboxes: int | None,
+) -> str | None:
+    """Why a purge must not start, or ``None`` when the estimate allows it.
+
+    The caller passes back the counts it read from the last estimate, so a
+    purge only ever removes what a person or an agent saw counted, and a search
+    whose results changed since (a new estimate, an edited query) is refused.
+    """
+    if expected_items is None or expected_mailboxes is None:
+        return (
+            "Error: purge needs expected_items and expected_mailboxes, the counts "
+            "of the last estimate (read them with action 'last_estimate')."
+        )
+    if not estimate:
+        return (
+            "Error: this search has no estimate. Run action "
+            "'estimate_statistics', wait for it to succeed, then read it with "
+            "'last_estimate'."
+        )
+    status = str(estimate.get("status") or "")
+    if status.lower() != "succeeded":
+        return (
+            f"Error: the last estimate of this search is '{status or 'unknown'}', "
+            "not 'succeeded'. Purge only after a succeeded estimate."
+        )
+    items = estimate.get("indexedItemCount")
+    mailboxes = estimate.get("mailboxCount")
+    if items != expected_items or mailboxes != expected_mailboxes:
+        return (
+            f"Error: the last estimate counts {items} item(s) in {mailboxes} "
+            f"mailbox(es), not the expected {expected_items} in "
+            f"{expected_mailboxes}. Nothing was purged: read 'last_estimate' "
+            "again and confirm the counts."
+        )
+    if not items:
+        return "Error: the last estimate matched no item; nothing to purge."
+    return None
+
+
+def _operation_id(resp: Any) -> str:
+    """The operation id of an async Graph call: its Location header's last segment."""
+    headers = getattr(resp, "headers", None) or {}
+    location = headers.get("Location") or headers.get("location") or ""
+    if location:
+        return location.rstrip("/").rsplit("/", 1)[-1].strip("'()")
+    return str(safe_json(resp).get("id") or "")
 
 
 def register(
@@ -255,6 +328,10 @@ def register(
         display_name: str = "",
         content_query: str = "",
         description: str = "",
+        expected_items: int | None = None,
+        expected_mailboxes: int | None = None,
+        purge_type: str = "recoverable",
+        include_teams: bool = False,
     ) -> str:
         cid = _case_id(case_id)
         base = f"{_CASES}/{cid}/searches"
@@ -301,11 +378,59 @@ def register(
             )
             return err or (
                 f"Started statistics estimation for search {search_id} (async - "
-                f"poll list_purview_ediscovery_operations for the result)."
+                f"read the result with action 'last_estimate')."
+            )
+        if action == "last_estimate":
+            data, err = await client.graph_get_json(
+                f"{base}/{sid}/lastEstimateStatisticsOperation",
+                "get last estimate",
+            )
+            if err:
+                return err
+            if not data:
+                return f"Search {search_id} has no estimate yet."
+            stats = _fmt_estimate_stats(data)
+            return (
+                f"Last estimate of search {search_id} | status: "
+                f"{data.get('status', '?')} | id: {data.get('id', '?')} | "
+                f"completed: {dt(data.get('completedDateTime'))}\n"
+                f"  {stats or 'no statistics yet'}"
+            )
+        if action == "purge":
+            if purge_type != "recoverable":
+                return (
+                    f"Error: purge_type '{purge_type}' is refused. Only "
+                    "'recoverable' (soft delete, recoverable for 14 days) is "
+                    "allowed; permanentlyDelete is never sent."
+                )
+            estimate, err = await client.graph_get_json(
+                f"{base}/{sid}/lastEstimateStatisticsOperation",
+                "get last estimate",
+            )
+            if err:
+                return f"Error: could not read the last estimate, nothing purged. {err}"
+            refusal = _purge_refusal(estimate or {}, expected_items, expected_mailboxes)
+            if refusal:
+                return refusal
+            areas = "mailboxes,teamsMessages" if include_teams else "mailboxes"
+            resp, err = await client.graph_request(
+                "post",
+                f"{base}/{sid}/purgeData",
+                "purge search results",
+                json={"purgeType": "recoverable", "purgeAreas": areas},
+            )
+            if err:
+                return err
+            op_id = _operation_id(resp) or "unknown"
+            return (
+                f"Started a recoverable purge of search {search_id} "
+                f"({expected_items} item(s) in {expected_mailboxes} mailbox(es), "
+                f"areas: {areas}). Operation id: {op_id} (async - poll "
+                f"list_purview_ediscovery_operations)."
             )
         return (
             "Error: unknown action. Valid actions: create, get, update, "
-            "estimate_statistics."
+            "estimate_statistics, last_estimate, purge."
         )
 
     async def list_purview_ediscovery_holds(
@@ -552,16 +677,26 @@ def register(
             description=(
                 "Manage searches on an eDiscovery case. action is one of: 'create' "
                 "(new search with display_name + optional content_query KQL), 'get' "
-                "(one search by search_id), 'update' (change the query/name), or "
-                "'estimate_statistics' (kick off an async estimate of how much data "
-                "the search matches - poll list_purview_ediscovery_operations)."
+                "(one search by search_id), 'update' (change the query/name), "
+                "'estimate_statistics' (start an async estimate), 'last_estimate' "
+                "(the last estimate's status and item, mailbox and site counts), or "
+                "'purge' (recoverable soft delete of the results from mailboxes; "
+                "refused unless the last estimate succeeded and matches "
+                "expected_items and expected_mailboxes; returns the operation id)."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["create", "get", "update", "estimate_statistics"],
+                        "enum": [
+                            "create",
+                            "get",
+                            "update",
+                            "estimate_statistics",
+                            "last_estimate",
+                            "purge",
+                        ],
                     },
                     "case_id": {"type": "string"},
                     "search_id": {"type": "string"},
@@ -571,11 +706,28 @@ def register(
                         "description": "KQL content query, e.g. \"subject:contract AND date>=2024-01-01\".",
                     },
                     "description": {"type": "string"},
+                    "expected_items": {
+                        "type": "integer",
+                        "description": "purge: indexedItemCount read from last_estimate.",
+                    },
+                    "expected_mailboxes": {
+                        "type": "integer",
+                        "description": "purge: mailboxCount read from last_estimate.",
+                    },
+                    "purge_type": {
+                        "type": "string",
+                        "enum": ["recoverable"],
+                        "description": "purge: only recoverable (soft delete) is allowed.",
+                    },
+                    "include_teams": {
+                        "type": "boolean",
+                        "description": "purge: also purge Teams messages (default mailboxes only).",
+                    },
                 },
                 "required": ["action", "case_id"],
             },
             source=SRC,
-            priority=1,
+            priority=2,
         ),
         ToolDefinition(
             name="list_purview_ediscovery_holds",

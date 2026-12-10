@@ -161,6 +161,21 @@ async def test_without_running_versions_the_marker_stays_and_the_note_is_not_par
     assert case_tools.NOTE_NOT_PARSED.startswith("note not parsed")
 
 
+@pytest.mark.parametrize("kind", ["close_exposure", "config", "restore_control", None])
+def test_a_case_that_checks_no_version_gets_no_note_hint(kind: str | None) -> None:
+    """#4704: an IP address or a scanner version in the note of an exposure case is no version hint."""
+    note = "Nmap 7.94 TCP connect on 10.0.0.5: 80/443 open"
+    assert case_tools._NOTE_VERSION.search(note)
+    assert case_tools.note_not_parsed_hint(kind, note) is None
+
+
+@pytest.mark.parametrize("kind", ["upgrade", "patch"])
+def test_a_versioned_case_keeps_the_note_hint(kind: str) -> None:
+    assert case_tools.note_not_parsed_hint(kind, "runs 2.4.1") == case_tools.NOTE_NOT_PARSED
+    assert case_tools.note_not_parsed_hint(kind, "no version read") is None
+    assert case_tools.note_not_parsed_hint(kind, None) is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kw"),
