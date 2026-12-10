@@ -1,0 +1,340 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""OpenCRQ distributor of exposure findings (#4646, distribution S2 of #4639).
+
+XTM One's findings (``exposure_findings``, #4642) pushed to OpenCRQ as evidence of the supporting assets
+the same outbound sync pushes (#4230), so OpenCRQ needs no connector per scanner. It rides the OpenCRQ
+``assets`` outbound sync: ``filters.findings`` on turns it on, the ``finding_*`` filter keys select what
+leaves, the sync's owner is the user the push runs as (its OpenCRQ token writes, its rights apply).
+
+Rules (#4639):
+
+- asset first: a finding is pushed only on an asset this run pushed (or plans to, in the preview), and only
+  when the finding sits on a stable identity key (``asset_quality == "stable"``, the #4627 class);
+- one evidence per asset and CVE: OpenCRQ's ``upsertPushedEvidence`` (OpenCRQ-Platform/opencrq#713) merges
+  XTM One as one more source beside its own connectors, idempotent on ``(source, externalId)``; a finding
+  with no CVE is skipped (OpenCRQ's evidence is keyed on a CVE);
+- closure: a finding this sync pushed that is fixed, purged or left the filters is withdrawn
+  (``withdrawPushedEvidence``, XTM One's report only), never after a cut read or a failed push;
+- batches of :data:`PUSH_BATCH`; the first error stops the run (back-pressure, a 429 included) and
+  withdraws nothing;
+- an OpenCRQ without opencrq#713 answers :data:`NEEDS_OPENCRQ_EVIDENCE` and the assets still sync.
+
+The pushed findings are kept in the sync's ``outbound_ids`` under :data:`EVIDENCE_PREFIX` keys
+(``ev:<source>:<externalId>`` -> the XTM One asset id), apart from the asset ids. The plan is pure.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+#: OpenCRQ's evidence push and its withdrawal (OpenCRQ-Platform/opencrq#713).
+EVIDENCE_PROCEDURE = "supportingAssets.upsertPushedEvidence"
+EVIDENCE_WITHDRAW_PROCEDURE = "supportingAssets.withdrawPushedEvidence"
+NEEDS_OPENCRQ_EVIDENCE = (
+    f"OpenCRQ too old for findings: needs {EVIDENCE_PROCEDURE} (OpenCRQ-Platform/opencrq#713); assets still sync"
+)
+#: The ``outbound_ids`` key prefix of a pushed finding; an asset id never starts with it.
+EVIDENCE_PREFIX = "ev:"
+#: Findings per push call (the procedure's ``max``), finding pages read and their size.
+PUSH_BATCH = 200
+PAGE_SIZE = 500
+MAX_PAGES = 100
+#: The kinds pushed when the sync names none: the ones that carry a CVE.
+DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw")
+#: Row fields whose value names an asset the way a finding's ``asset_key`` does.
+_ASSET_KEY_FIELDS: tuple[str, ...] = ("cloud_resource_id", "hostname", "fqdn", "serial", "device_id", "external_id")
+_CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+_SOURCE_CHARS = re.compile(r"[^a-z0-9_.-]+")
+
+
+def is_evidence_key(key: str) -> bool:
+    return str(key).startswith(EVIDENCE_PREFIX)
+
+
+def split_ids(ids: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """``(asset ids, evidence ids)`` of a sync's ``outbound_ids``."""
+    assets = {k: v for k, v in ids.items() if not is_evidence_key(k)}
+    evidence = {k: v for k, v in ids.items() if is_evidence_key(k)}
+    return assets, evidence
+
+
+def _truthy(value: Any) -> bool:
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _values(filters: Mapping[str, Any], key: str) -> tuple[str, ...]:
+    raw = filters.get(key)
+    items = raw if isinstance(raw, list) else ([] if raw in (None, "") else [raw])
+    return tuple(dict.fromkeys(str(v).strip().lower() for v in items if str(v).strip()))
+
+
+def _number(filters: Mapping[str, Any], key: str) -> float | None:
+    try:
+        return float(filters[key]) if filters.get(key) not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def enabled(filters: Mapping[str, Any] | None) -> bool:
+    """Whether the sync pushes findings (``filters.findings``); off by default (#4639 rule 3)."""
+    return _truthy((filters or {}).get("findings"))
+
+
+def finding_filter(filters: Mapping[str, Any] | None) -> Any:
+    """The S1a :class:`~app.services.exposure_findings.FindingFilter` of a sync's ``finding_*`` keys.
+
+    Open findings on a stable asset key only; ``finding_kinds`` (default :data:`DEFAULT_KINDS`),
+    ``finding_providers``, ``finding_severities`` (any of), ``finding_kev`` (true keeps the KEV ones),
+    ``finding_min_cvss`` and ``finding_min_epss``. A secret never leaves (#4639 rule 8).
+    """
+    from app.services.exposure_findings import FindingFilter
+
+    f = dict(filters or {})
+    kinds = tuple(k for k in (_values(f, "finding_kinds") or DEFAULT_KINDS) if k != "secret") or DEFAULT_KINDS
+    return FindingFilter(
+        providers=_values(f, "finding_providers"),
+        kinds=kinds,
+        states=("open",),
+        severities=_values(f, "finding_severities"),
+        kev=True if _truthy(f.get("finding_kev")) else None,
+        min_cvss=_number(f, "finding_min_cvss"),
+        min_epss=_number(f, "finding_min_epss"),
+        stable_assets_only=True,
+    )
+
+
+def _norm(value: Any) -> str:
+    return str(value or "").strip().casefold().rstrip(".")
+
+
+def asset_key_index(assets: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, str]:
+    """``{normalised key: XTM One asset id}`` of every asset's identity values; a key two assets share is dropped."""
+    seen: dict[str, set[str]] = {}
+    for asset_id, rows in assets.items():
+        for row in rows:
+            for name in _ASSET_KEY_FIELDS:
+                raw = row.get(name)
+                for value in raw if isinstance(raw, list) else [raw]:
+                    key = _norm(value)
+                    if key:
+                        seen.setdefault(key, set()).add(asset_id)
+    return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+
+
+def source_name(provider: str) -> str:
+    """The OpenCRQ ``source`` of a provider (``[a-z0-9_.-]{1,64}``)."""
+    return _SOURCE_CHARS.sub("_", str(provider or "").strip().lower()).strip("_")[:64] or "xtm_one"
+
+
+def evidence_key(source: str, external_id: str) -> str:
+    return f"{EVIDENCE_PREFIX}{source}:{external_id}"
+
+
+@dataclass
+class EvidencePlan:
+    """What a run pushes to OpenCRQ's evidence (pure)."""
+
+    #: ``(outbound_ids key, XTM One asset id, body)`` of each finding to push.
+    push: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    #: ``outbound_ids`` keys of the findings this sync pushed that leave OpenCRQ.
+    withdraw: list[str] = field(default_factory=list)
+    #: Why a finding read stayed home, counted.
+    skipped: dict[str, int] = field(default_factory=dict)
+    #: Whether the read was whole: a cut read withdraws nothing.
+    complete: bool = True
+    error: str = ""
+
+    def skip(self, reason: str) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "push": len(self.push),
+            "withdraw": len(self.withdraw),
+            "skipped": dict(sorted(self.skipped.items())),
+            "complete": self.complete,
+            "sample": [
+                {"cve": b["cveId"], "source": b["source"], "asset_id": a, "status": b["status"]}
+                for _, a, b in self.push[:20]
+            ],
+            "error": self.error,
+        }
+
+
+def evidence_body(finding: Mapping[str, Any], asset_ref: Mapping[str, str]) -> dict[str, Any] | None:
+    """The ``upsertPushedEvidence`` item of one finding (a :func:`exposure_findings.to_dict` row), or ``None``."""
+    cve = str(finding.get("finding_key") or "").strip().upper()
+    finding_id = str(finding.get("id") or "").strip()
+    if not _CVE.match(cve) or not finding_id:
+        return None
+    body: dict[str, Any] = {
+        "source": source_name(str(finding.get("source_provider") or "")),
+        "externalId": finding_id[:256],
+        "asset": dict(asset_ref),
+        "cveId": cve,
+        "status": "fixed" if finding.get("state") == "fixed" else "open",
+        "observedAt": finding.get("last_seen_at") or finding.get("first_seen_at"),
+        "severity": (str(finding.get("severity") or "")[:32] or None),
+        "externalReference": (str(finding.get("source_link") or "")[:2048] or None),
+    }
+    if finding.get("installed_version"):
+        body["readsVersion"] = True
+    return body
+
+
+def plan_evidence(
+    findings: Iterable[Mapping[str, Any]],
+    index: Mapping[str, str],
+    pushed_assets: Mapping[str, str],
+    previous: Mapping[str, str],
+    *,
+    complete: bool = True,
+) -> EvidencePlan:
+    """The findings to push and to withdraw (pure).
+
+    *pushed_assets* is ``{XTM One asset id: OpenCRQ supporting asset id or ""}`` of the assets this run
+    pushes; *previous* the evidence keys this sync pushed before. A finding whose asset is not pushed, is
+    named by no single asset, or carries no CVE is skipped and counted.
+    """
+    plan = EvidencePlan(complete=complete)
+    wanted: set[str] = set()
+    for finding in findings:
+        keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
+        matches = {index[n] for n in (_norm(k) for k in keys) if n in index}
+        if len(matches) != 1:
+            plan.skip("asset_unresolved" if not matches else "asset_ambiguous")
+            continue
+        asset_id = next(iter(matches))
+        if asset_id not in pushed_assets:
+            plan.skip("asset_not_pushed")
+            continue
+        supporting = pushed_assets.get(asset_id) or ""
+        ref = {"supportingAssetId": supporting} if _is_uuid(supporting) else {"sourceAssetId": asset_id}
+        body = evidence_body(finding, ref)
+        if body is None:
+            plan.skip("no_cve")
+            continue
+        key = evidence_key(body["source"], body["externalId"])
+        if key in wanted:
+            continue
+        wanted.add(key)
+        plan.push.append((key, asset_id, body))
+    if complete:
+        plan.withdraw = [k for k in previous if k not in wanted]
+    return plan
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def withdraw_item(key: str) -> dict[str, str]:
+    """The ``withdrawPushedEvidence`` item of an ``outbound_ids`` evidence key."""
+    source, _, external_id = key[len(EVIDENCE_PREFIX) :].partition(":")
+    return {"source": source, "externalId": external_id}
+
+
+async def read_findings(
+    db: AsyncSession, organization_id: uuid.UUID, filters: Mapping[str, Any] | None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Every finding the sync's filter selects, keyset-paged; ``(rows, complete)`` (a cut read is not complete)."""
+    from app.services import exposure_findings as ef
+
+    flt = finding_filter(filters)
+    rows: list[dict[str, Any]] = []
+    cursor = None
+    for _ in range(MAX_PAGES):
+        page = await ef.list_findings(db, organization_id, flt, limit=PAGE_SIZE, cursor=cursor, with_total=False)
+        rows.extend(page["findings"])
+        if not page.get("next_cursor"):
+            return rows, True
+        cursor = ef.parse_cursor(page["next_cursor"])
+    return rows, False
+
+
+async def run_evidence(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID | None,
+    filters: Mapping[str, Any] | None,
+    assets: Mapping[str, Sequence[Mapping[str, Any]]],
+    pushed_assets: Mapping[str, str],
+    previous: Mapping[str, str],
+    trpc: Any,
+    serves: bool,
+    apply: bool,
+) -> tuple[EvidencePlan, dict[str, str]]:
+    """Plan and, with *apply*, push and withdraw; ``(plan, evidence ids after the run)``.
+
+    *trpc* is ``async (procedure, label, input) -> (result, err)`` bound to the sync owner's OpenCRQ
+    connection and tenant, so the push runs as that user.
+    """
+    out = dict(previous)
+    if not serves:
+        return EvidencePlan(error=NEEDS_OPENCRQ_EVIDENCE), out
+    if organization_id is None:
+        return EvidencePlan(), out
+    findings, complete = await read_findings(db, organization_id, filters)
+    plan = plan_evidence(findings, asset_key_index(assets), pushed_assets, previous, complete=complete)
+    if not apply:
+        return plan, out
+    errors: list[str] = []
+    for start in range(0, len(plan.push), PUSH_BATCH):
+        batch = plan.push[start : start + PUSH_BATCH]
+        result, err = await trpc(
+            EVIDENCE_PROCEDURE, "push evidence", {"origin": "xtm_one", "findings": [b for _, _, b in batch]}
+        )
+        if err:
+            errors.append(str(err))
+            break
+        answered = {
+            evidence_key(str(i.get("source") or ""), str(i.get("externalId") or ""))
+            for i in ((result or {}).get("items") or [] if isinstance(result, Mapping) else result or [])
+            if isinstance(i, Mapping) and i.get("outcome") != "asset_unknown"
+        }
+        for key, asset_id, _ in batch:
+            if key in answered:
+                out[key] = asset_id
+    if plan.withdraw and plan.complete and not errors:
+        for start in range(0, len(plan.withdraw), PUSH_BATCH):
+            keys = plan.withdraw[start : start + PUSH_BATCH]
+            _, err = await trpc(
+                EVIDENCE_WITHDRAW_PROCEDURE,
+                "withdraw evidence",
+                {"origin": "xtm_one", "findings": [withdraw_item(k) for k in keys]},
+            )
+            if err:
+                errors.append(str(err))
+                break
+            for key in keys:
+                out.pop(key, None)
+    await _mark_used(db, organization_id, findings, out)
+    plan.error = "; ".join(errors)[:500]
+    return plan, out
+
+
+async def _mark_used(
+    db: AsyncSession, organization_id: uuid.UUID, findings: Sequence[Mapping[str, Any]], pushed: Mapping[str, str]
+) -> None:
+    """The pushed findings are in use: the 30-day retention keeps them (#4642)."""
+    from app.services import exposure_findings as ef
+
+    by_provider: dict[str, list[str]] = {}
+    for f in findings:
+        if evidence_key(source_name(str(f.get("source_provider") or "")), str(f.get("id") or "")) in pushed:
+            by_provider.setdefault(str(f.get("source_provider") or ""), []).append(str(f.get("finding_key") or ""))
+    for provider, keys in by_provider.items():
+        await ef.mark_used(db, organization_id=organization_id, provider=provider, finding_keys=keys)
