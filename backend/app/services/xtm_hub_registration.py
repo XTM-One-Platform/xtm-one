@@ -166,7 +166,7 @@ async def hub_reachable(hub_url: str | None) -> bool | None:
     and reads that arrive while it is being asked share one probe; the address
     itself is never served.
     """
-    if not settings.is_xtm_one:
+    if settings.is_copilot_like:
         return None
     server_url = hub.xtm_hub_server_url(hub_url)
     if not server_url:
@@ -413,6 +413,8 @@ async def check_now(db: AsyncSession) -> RegistrationView:
     """
     registration = await load_registration(db)
     if registration is None:
+        # Nothing to check, but the admin just asked: the next status read asks the Hub again.
+        forget_reachability(hub.xtm_hub_server_url(None))
         return UNREGISTERED
     snapshot = _Snapshot.of(registration)
     platform_id = await current_platform_id(db)

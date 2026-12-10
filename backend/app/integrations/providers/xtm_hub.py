@@ -520,7 +520,8 @@ async def xtm_hub_is_reachable(base_url: str) -> bool:
     No redirect is followed and the environment's proxy variables are not read
     (the platform's outbound rules of ``egress_client`` still apply); a timeout
     or any network error reads as unreachable. Only the kind of failure is logged,
-    never the address.
+    never the address, and at most once an hour: an instance that cannot reach the
+    Hub by design is probed on every cache expiry.
     """
     try:
         async with (
@@ -529,15 +530,27 @@ async def xtm_hub_is_reachable(base_url: str) -> bool:
         ):
             resp = await client.head(f"{base_url}{_HEALTH_PATH}", headers={"User-Agent": PLATFORM_USER_AGENT})
     except TimeoutError:
-        _log_failure("check reachability", "timeout")
+        _log_unreachable("timeout")
         return False
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
-        _log_failure("check reachability", f"network error: {type(exc).__name__}")
+        _log_unreachable(f"network error: {type(exc).__name__}")
         return False
     if not 200 <= resp.status_code < 300:
-        _log_failure("check reachability", f"HTTP {resp.status_code}")
+        _log_unreachable(f"HTTP {resp.status_code}")
         return False
     return True
+
+
+def _log_unreachable(reason: str) -> None:
+    """Say a failed reachability probe at most once an hour, never with the address."""
+    log_once_soon(
+        logger,
+        logging.WARNING,
+        "xtm_hub:reachability_failed",
+        "XTM Hub check reachability failed: %r",
+        reason[:300],
+        interval=3600,
+    )
 
 
 def api_token_of(token_part: str) -> tuple[str | None, str | None]:

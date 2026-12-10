@@ -379,6 +379,19 @@ async def test_an_unreachable_hub_is_reported_unreachable(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_failed_probe_is_said_once_without_the_address(monkeypatch, caplog):
+    _Probe(monkeypatch, lambda _request: httpx.Response(503))
+
+    with caplog.at_level("DEBUG"):
+        answers = [await hub.xtm_hub_is_reachable(_OVERRIDE) for _ in range(5)]
+
+    assert answers == [False] * 5
+    said = [record for record in caplog.records if "check reachability failed" in record.getMessage()]
+    assert len(said) == 1
+    assert "override-marker" not in _app_logs(caplog)
+
+
+@pytest.mark.asyncio
 async def test_a_hub_too_slow_is_unreachable_within_the_short_timeout(monkeypatch):
     monkeypatch.setattr(hub, "_HEALTH_TIMEOUT_SECONDS", 0.05)
 
@@ -632,6 +645,22 @@ async def test_a_check_now_drops_the_kept_answer_of_its_hub(monkeypatch):
     await registration.check_now(Db())
 
     assert await registration.hub_reachable(_STORED_HUB) is True
+    assert len(probe.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_check_now_on_an_unregistered_platform_drops_the_kept_answer(monkeypatch):
+    probe = _Probe(monkeypatch, _up)
+
+    async def load(_db):
+        return None
+
+    monkeypatch.setattr(registration, "load_registration", load)
+    assert await registration.hub_reachable(None) is True
+
+    assert await registration.check_now(_FakeDb()) == registration.UNREGISTERED
+
+    assert await registration.hub_reachable(None) is True
     assert len(probe.requests) == 2
 
 

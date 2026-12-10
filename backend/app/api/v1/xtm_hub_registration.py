@@ -209,7 +209,7 @@ async def check_registration(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> XtmHubRegistrationResponse:
-    if not settings.is_xtm_one:
+    if settings.is_copilot_like:
         # Copilot mode: nothing is sent to the Hub; the stored registration as it is.
         return await _response(db)
     before = registration_service.view_of(await registration_service.load_registration(db))
