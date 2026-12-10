@@ -80,6 +80,7 @@ def test_a_control_needs_its_target_and_a_boolean_outcome():
     assert reach.parse_control({"target": " www.example.com:443 ", "answered": True}) == {
         "target": "www.example.com:443",
         "answered": True,
+        "source": "profile",
     }
     for bad in ({"target": "x"}, {"answered": True}, {"target": "x", "answered": "yes"}, ["x"]):
         with pytest.raises(reach.ControlError):
@@ -187,7 +188,7 @@ def test_the_tool_offers_the_control_and_never_writes_a_dead_one():
     from app.services.builtin_tools import ctem_cases as tools
 
     source = inspect.getsource(tools)
-    assert '"control": {"type": "object", "description": "Port check {target, answered}"}' in source
+    assert '"control": {"type": "object", "description": "Port check {target, answered, source}"}' in source
     # The egress fault returns before record_validation is reached: the case is never written.
     fault = source.index("reach.alert_scanner_egress")
     assert fault < source.index("await case_loop.record_validation(", fault - 2000)
@@ -203,6 +204,7 @@ def test_the_persona_closes_a_port_only_on_an_active_open_read():
     assert "an ownership or DNS confirmation, never a port closure" in text
     assert "`validation_reachability_controls`" in text
     assert "a scanner egress fault, never a case result" in text
+    assert "No control declared: derive one in the same run" in text
 
 
 # --- The profile field ---------------------------------------------------------------------

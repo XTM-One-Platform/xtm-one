@@ -97,6 +97,7 @@ import { isSignalIssue, issueLabel, memberAssetCount, memberKev, signalCaption, 
 import { signalSourcePhrase } from "./ctem/loop/SignalLoopTrace";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { CaseOwnedBy } from "./ctem/CaseOwnedBy";
+import { CaseChatButton } from "./ctem/CaseChatButton";
 import { CaseLoopProvider } from "./ctem/CaseSectionReason";
 import { loopFleetOf } from "./ctem/case-loop-reason";
 import { caseAutomations, caseLoopWait, caseSources, caseWork } from "./ctem/case-workers";
@@ -175,6 +176,8 @@ function ticketKeyOf(evidence: string | null): string | null {
 /** The OpenAEV event of a `source_event` history row, translated where drawn (#956). */
 const SOURCE_EVENT_LABEL: Record<string, string> = {
   simulation_finished: "Simulation finished",
+  // A one-off validation of one inject runs as an atomic test (#4628).
+  atomic_test_finished: "Atomic test finished",
   finding_updated: "Finding updated",
   finding_deleted: "Finding deleted",
   // The simulation's attack path reached a high or very high criticality asset (CTEM-13-UI, #1142).
@@ -903,6 +906,8 @@ export default function CtemCaseDetail() {
         hintLabel={t_i18n("About cases")}
         actions={
           <>
+            {/* Chat about the case with the fleet that runs it, whatever its state (#4629). */}
+            <CaseChatButton caseId={kase.id} owner={kase.owner_fleet} />
             {header.buttons.includes("accept") && (
               <Button variant="outline" onClick={() => open("accept")}>
                 {t_i18n("Accept risk")}

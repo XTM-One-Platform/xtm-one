@@ -2994,6 +2994,14 @@ async def update_work_item(
             _refuse_lifting_decision_without_answer(item, landing)
             # A note the run has not seen yet holds its terminal write (#2266).
             await _refuse_terminal_over_unseen_notes(item.id, status, writer_run_ids)
+            # An answer the run has not seen holds its note, park or close; an ask's run never
+            # re-parks a decision answered after it was started (#4626).
+            await _refuse_write_over_unseen_answer(
+                item.id, writer_run_ids, note=note, landing=landing, needs_human=needs_human, status=status
+            )
+            _refuse_ask_run_reblocking_answer(
+                item, writer_run_ids, landing=landing, needs_human=needs_human, new_ask=new_ask
+            )
         # The stored card stands only for the decision it was written for: a
         # new park for a person brings its own (#762, never a stale question).
         landing_ask = (
@@ -3446,6 +3454,91 @@ def _refuse_work_on_finished_item(item: WorkItem, status: str | None) -> None:
         f"this item is already {item.status}: nothing is left to work on, so it stays {item.status}. "
         "Read its result with get_work_item and end the run; to reopen it on purpose, set status open"
     )
+
+
+#: An agent write over an answer its run has not seen (#4626).
+STALE_ANSWER_REFUSAL = (
+    "the decision on this item was answered after this run read it: read it again with get_work_item. "
+    "It no longer waits: write no pending note, do not block it, and report the answer as received. "
+    "Nothing was written"
+)
+#: An ask's run parking a decision answered after the ask (#4626).
+ANSWERED_REBLOCK_REFUSAL = (
+    "the decision on this item was answered after your Re-check started, so it no longer waits for that "
+    "person: it is not blocked again without a new ask (question, context, options). Report the answer "
+    "as received. Nothing was written"
+)
+
+
+async def _refuse_write_over_unseen_answer(
+    item_id: str | uuid.UUID,
+    writer_run_ids: Sequence[str | uuid.UUID] | None,
+    *,
+    note: str | None,
+    landing: str,
+    needs_human: bool | None,
+    status: str | None,
+) -> None:
+    """Refuse a note, a park or a terminal write by a run an answer was relayed to and that has not read it.
+
+    The answer reached the runs an earlier ask started on the item
+    (``work_item_note_steering.relay_answer``); until the run reads the item
+    again, it acts on a read taken while the decision still waited (#4626).
+    """
+    if not writer_run_ids:
+        return
+    if not (note or needs_human or landing == "blocked" or status in WORK_ITEM_TERMINAL_STATUSES):
+        return
+    from app.services import work_item_note_steering
+
+    if await work_item_note_steering.unseen_notes(writer_run_ids, item_id, kind=work_item_note_steering.ANSWER_KIND):
+        raise ValueError(STALE_ANSWER_REFUSAL)
+
+
+def _refuse_ask_run_reblocking_answer(
+    item: WorkItem,
+    writer_run_ids: Sequence[str | uuid.UUID] | None,
+    *,
+    landing: str,
+    needs_human: bool | None,
+    new_ask: Any,
+) -> None:
+    """Refuse an ask's run parking an item whose decision was answered after the ask (#4626).
+
+    Holds even when the relay was lost (the store down): the answer is on
+    the item, later than the ask that started the run. A park that brings a
+    new ask is a new decision and goes through.
+    """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
+    if not writer_run_ids or new_ask or not (needs_human or landing == "blocked"):
+        return
+    if item.status == "blocked" and getattr(item, "needs_human", None):
+        return
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    runs = set(ask_run_ids(payload))
+    if not runs or not runs & {str(r) for r in writer_run_ids if r}:
+        return
+    answer = payload.get("answer")
+    sent = payload.get("_ask") or {}
+    if not isinstance(answer, dict) or not answer.get("answered_at") or answer.get(NOT_APPLIED_KEY):
+        return
+    answered = _parse_iso(answer.get("answered_at"))
+    asked = _parse_iso(sent.get("at")) if isinstance(sent, dict) else None
+    if answered is None or asked is None or answered < asked:
+        return
+    raise ValueError(ANSWERED_REBLOCK_REFUSAL)
+
+
+def _parse_iso(value: object) -> datetime | None:
+    """An ISO-8601 time as an aware datetime, ``None`` when unreadable."""
+    try:
+        parsed = datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+    if parsed is not None and parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 DECISION_LIFT_REFUSAL = (
@@ -5681,6 +5774,8 @@ async def answer_work_item(
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
+        # The runs an earlier ask started read the item while it waited: they hear the answer (#4626).
+        asked_runs, item_title = ask_run_ids(payload), item.title
         from app.services import ctem_case_demo
 
         demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
@@ -5723,6 +5818,7 @@ async def answer_work_item(
             item.last_activity_at = now
             await db.commit()
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         from app.services import ctem_case_asset_retire
 
@@ -5763,6 +5859,7 @@ async def answer_work_item(
                 close_actor.reset(close_token)
             await ctem_case_loop.publish_pending(pending)
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
@@ -5820,6 +5917,7 @@ async def answer_work_item(
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
     await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned)
+    await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
     view = await _read_back(work_item_id, user_id=user_id, writer=writer)
     if unapplied and view is not None:
         view = {**view, "answer_warning": UNAPPLIED_ANSWER_WARNING}
@@ -5838,7 +5936,9 @@ _ASK_NOTES = {
 _ASK_PROMPTS = {
     "recheck": (
         "Re-check work item {id} live: is what it waits for still pending, and is a person's decision still needed? "
-        "If it is solved, close it with a note saying why; otherwise update it and record what changed."
+        "If it is solved, close it with a note saying why; otherwise update it and record what changed. "
+        "Read it again right before you write your verdict: if its decision was answered meanwhile, write "
+        "nothing, do not block it, and report the answer as received."
     ),
     "solved": (
         "The person says work item {id} is solved on their side. Verify it live, then close it with a note, "
@@ -6112,7 +6212,7 @@ async def ask_work_item(
     if via == "run" and uid is not None:
         from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
 
-        await create_sub_agent_task(
+        task = await create_sub_agent_task(
             None,
             user_id=str(uid),
             parent_agent_id=agent_ref["id"],
@@ -6122,8 +6222,55 @@ async def ask_work_item(
             extra_metadata={"origin": "work_item_ask", "work_item_id": str(wid), "action": action},
             own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
         )
+        # The run is tied to the item, so an answer that lands after it read it reaches it (#4626).
+        await _record_ask_runs(wid, ask_task_run_ids(task))
     item_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
     return {"item": item_view, "agent": agent_ref, "via": via}
+
+
+def ask_task_run_ids(task: Any) -> list[str]:
+    """The run ids a run started by an ask writes from: its task id and its own run (#4626)."""
+    if task is None:
+        return []
+    meta = getattr(task, "metadata_json", None) or {}
+    ids = [getattr(task, "id", None), meta.get("assignment_run_id") if isinstance(meta, dict) else None]
+    return list(dict.fromkeys(str(i) for i in ids if i))
+
+
+def ask_run_ids(payload: Any) -> list[str]:
+    """The runs the latest ask started on an item (``payload._ask.run_ids``), else ``[]``."""
+    sent = (payload or {}).get("_ask") if isinstance(payload, dict) else None
+    runs = sent.get("run_ids") if isinstance(sent, dict) else None
+    return [str(r) for r in runs or [] if r] if isinstance(runs, list) else []
+
+
+async def _record_ask_runs(wid: uuid.UUID, run_ids: Sequence[str]) -> None:
+    """Store on ``payload._ask`` the runs the ask started (never raises: the ask is already sent)."""
+    if not run_ids:
+        return
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            item = (await db.execute(select(WorkItem).where(WorkItem.id == wid).with_for_update())).scalar_one_or_none()
+            if item is None:
+                return
+            sent = (item.payload or {}).get("_ask")
+            if not isinstance(sent, dict):
+                return
+            item.payload = {**(item.payload or {}), "_ask": {**sent, "run_ids": list(run_ids)}}
+            await db.commit()
+    except Exception as exc:
+        logger.warning("Ask on work item %s: could not record its run: %s", wid, format_exception_message(exc))
+
+
+async def _relay_answer_to_ask_runs(wid: uuid.UUID, run_ids: Sequence[str], note: str | None, title: str) -> None:
+    """Tell the runs an earlier ask started on the item that its decision was answered (#4626)."""
+    if not run_ids or not note:
+        return
+    from app.services import work_item_note_steering
+
+    await work_item_note_steering.relay_answer(str(wid), run_ids, note, title=title)
 
 
 async def get_work_item(

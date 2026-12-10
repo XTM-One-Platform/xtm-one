@@ -42,9 +42,17 @@ logger = logging.getLogger(__name__)
 PROVIDER = "openaev"
 #: The platform event a case raises when an OpenAEV result it waits on arrives.
 CASE_VALIDATION_FINISHED = "ctem_case.validation_finished"
-#: The delivered events that can carry a case's validation or re-test result.
+#: The delivered events that can carry a case's validation or re-test result. ``atomic_test_finished``
+#: (#4628): a one-off validation of one inject runs as an atomic test, the case's validation ref
+#: naming the inject id.
 CASE_EVENT_KEYS: frozenset[str] = frozenset(
-    {"simulation_finished", "finding_updated", "finding_deleted", "critical_asset_reached"}
+    {
+        "simulation_finished",
+        "atomic_test_finished",
+        "finding_updated",
+        "finding_deleted",
+        "critical_asset_reached",
+    }
 )
 #: The states in which a case still waits on a result (a resolved case reopens through a failed re-test).
 WAITING_STATES: tuple[str, ...] = (*OPEN_STATES, "mitigated_watching", "resolved")
@@ -459,9 +467,12 @@ async def _read_object(integration_id: str, path: str, *, method: str = "get", b
 #: The events OpenAEV delivers again on every later update of the same object: its live
 #: triggers watch ``UPDATE`` filtered on a state, with no "changed to" event, so a finished
 #: simulation edited later is notified again (c87c8335). The OpenAEV field that tells one
-#: run of the object from the next (a relaunched simulation ends again, later).
+#: run of the object from the next (a relaunched simulation ends again, later); a dotted
+#: field is read nested. An atomic test (#4628) is an inject: its status keeps the end of
+#: its run, and a relaunch gives it a new inject id anyway.
 ONCE_PER_OCCURRENCE: dict[str, tuple[str, str]] = {
     "simulation_finished": ("/api/exercises/{id}", "exercise_end_date"),
+    "atomic_test_finished": ("/api/atomic-testings/{id}", "inject_status.tracking_end_date"),
 }
 #: How long a delivered occurrence is remembered (a later update past it starts one more run).
 REPEAT_TTL_SECONDS = 30 * 24 * 3600
@@ -506,9 +517,9 @@ async def claim_occurrence(
         logger.warning("OpenAEV %s %s not read for its occurrence", event, resource_id, exc_info=True)
         return False, None
     if body is GONE:
-        logger.info("OpenAEV %s %s: simulation gone, delivery dropped", event, resource_id)
+        logger.info("OpenAEV %s %s: object gone, delivery dropped", event, resource_id)
         return True, None
-    occurrence = body.get(field) if isinstance(body, dict) else None
+    occurrence = _field(body, field)
     if not isinstance(occurrence, str) or not occurrence.strip():
         return False, None
     marker = "\n".join((assignment_id, event, resource_id, occurrence.strip()))
@@ -522,6 +533,16 @@ async def claim_occurrence(
         logger.warning("OpenAEV %s occurrence not claimed (delivered)", event, exc_info=True)
         return False, None
     return (False, key) if claimed else (True, None)
+
+
+def _field(body: Any, field: str) -> Any:
+    """The value of a dotted *field* of an OpenAEV read, ``None`` when a level is missing."""
+    value = body
+    for part in field.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
 
 
 async def release_occurrence(claim: str | None) -> None:

@@ -3044,7 +3044,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": "{kind: case_assets|default|sample|custom, assets, label}",
                     },
-                    "control": {"type": "object", "description": "Port check {target, answered}"},
+                    "control": {"type": "object", "description": "Port check {target, answered, source}"},
                     "source_mode": {"type": "string", "enum": ["active", "passive"]},
                     "observed_at": {"type": "string"},
                 },

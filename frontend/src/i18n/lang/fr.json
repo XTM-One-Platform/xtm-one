@@ -23976,5 +23976,13 @@
   "Computer": "Ordinateur",
   "Action output": "Sortie d'action",
   "Other output": "Autre sortie",
-  "{value}, not a weakness": "{value}, pas une faiblesse"
+  "{value}, not a weakness": "{value}, pas une faiblesse",
+  "Chat about this case": "Discuter de ce cas",
+  "Chat about this case with {agent}": "Discuter de ce cas avec {agent}",
+  "The chat about this case could not be opened": "La discussion sur ce cas n'a pas pu être ouverte",
+  "No fleet runs this case": "Aucune flotte ne gère ce cas",
+  "The fleet running this case has no orchestrator to chat with": "La flotte qui gère ce cas n'a pas d'orchestrateur avec qui discuter",
+  "You cannot chat with the agent running this case": "Vous ne pouvez pas discuter avec l'agent qui gère ce cas",
+  "The agent running this case is built for automations, not chat": "L'agent qui gère ce cas est conçu pour les automatisations, pas pour la discussion",
+  "AI is turned off on this platform": "L'IA est désactivée sur cette plateforme"
 }

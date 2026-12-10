@@ -23976,5 +23976,13 @@
   "Computer": "Equipo",
   "Action output": "Salida de acción",
   "Other output": "Otra salida",
-  "{value}, not a weakness": "{value}, no una debilidad"
+  "{value}, not a weakness": "{value}, no una debilidad",
+  "Chat about this case": "Chatear sobre este caso",
+  "Chat about this case with {agent}": "Chatear sobre este caso con {agent}",
+  "The chat about this case could not be opened": "No se pudo abrir el chat sobre este caso",
+  "No fleet runs this case": "Ninguna flota gestiona este caso",
+  "The fleet running this case has no orchestrator to chat with": "La flota que gestiona este caso no tiene orquestador con quien chatear",
+  "You cannot chat with the agent running this case": "No puede chatear con el agente que gestiona este caso",
+  "The agent running this case is built for automations, not chat": "El agente que gestiona este caso está diseñado para automatizaciones, no para chatear",
+  "AI is turned off on this platform": "La IA está desactivada en esta plataforma"
 }

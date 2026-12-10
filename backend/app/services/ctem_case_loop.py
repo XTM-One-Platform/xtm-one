@@ -555,6 +555,10 @@ def nothing_to_upgrade(signal: CtemSignal, fix: CaseFix) -> bool:
 FAMILY_FINDING_TYPES: frozenset[str] = frozenset({"vulnerability", "weakness"})
 #: #4557: the TLS post-quantum readiness ids the ``tls-pqc`` injector reports as a weakness value.
 _PQC_FINDING = re.compile(r"^TLS-PQC-[A-Z0-9-]+$", re.IGNORECASE)
+#: #4557: a TLS-PQC id anywhere in a finding value (``... [TLS-PQC-CLASSICAL-KEY-EXCHANGE]``).
+_PQC_FINDING_IN_VALUE = re.compile(r"(?<![A-Z0-9-])TLS-PQC-[A-Z0-9]+(?:-[A-Z0-9]+)*", re.IGNORECASE)
+#: #4557: the weakness tag a finding value ends with (``host:443: ... floor [key below transition floor]``).
+_FINDING_TAG = re.compile(r"\[([^\[\]]+)\]\s*$")
 #: #4557: the words a known TLS-PQC id is titled with; any other id is titled from its own words.
 _PQC_FINDING_TITLES: dict[str, str] = {"TLS-PQC-CLASSICAL-KEY-EXCHANGE": "Classical-only TLS key exchange"}
 #: #4557: the axis of the family key (``<kind>:finding/<family>``, ``migrate_cryptography:tls/<id>``).
@@ -562,17 +566,36 @@ FINDING_FAMILY_AXES: tuple[str, ...] = (":finding/", f"{MIGRATE_CRYPTOGRAPHY}:tl
 _FAMILY_LABEL_MAX = 120
 
 
+def finding_family_of_value(value: str) -> str:
+    """#4557: the weakness a finding value names, never its host, port or certificate (pure).
+
+    A TLS-PQC id anywhere in the value (upper-cased), else the trailing bracketed tag
+    (``[key below transition floor]``), else the value itself: the ``tls-pqc`` injector writes
+    ``<host>:<port>: certificate '<name>' ... [<tag>]``, so the tag is what every host shares.
+    """
+    text = (value or "").strip()
+    found = _PQC_FINDING_IN_VALUE.search(text)
+    if found:
+        return found.group(0).upper()
+    tag = _FINDING_TAG.search(text)
+    if tag and tag.group(1).strip():
+        return f"[{tag.group(1).strip()}]"
+    return text[:200]
+
+
 def finding_family(evidence: Any) -> str:
-    """#4557: the weakness an OpenAEV finding names (its value), ``""`` for any other signal (pure).
+    """#4557: the weakness an OpenAEV finding names (its tag or TLS-PQC id), ``""`` for any other signal (pure).
 
     Only a ``vulnerability`` / ``weakness`` finding has a family: a CVE keeps its patch case, a note,
-    a passive or an orphan finding never reaches a case (``ctem_scope_gate.finding_class``).
+    a passive or an orphan finding never reaches a case (``ctem_scope_gate.finding_class``). The
+    family is read from the value by :func:`finding_family_of_value`, so two hosts or two
+    certificates with the same weakness share it.
     """
     if not isinstance(evidence, dict) or str(evidence.get("resource_type") or "").strip().lower() != "finding":
         return ""
     if str(evidence.get("finding_type") or "").strip().lower() not in FAMILY_FINDING_TYPES:
         return ""
-    return str(evidence.get("finding_value") or "").strip()[:200]
+    return finding_family_of_value(str(evidence.get("finding_value") or ""))
 
 
 def finding_family_label(family: str) -> str:
