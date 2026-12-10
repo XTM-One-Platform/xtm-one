@@ -205,19 +205,16 @@ async def covering_scenarios(reader: Reader, integration_id: str, host: str) -> 
     ][:MAX_SCENARIOS]
 
 
-async def _owner_reader(integration_id: str, method: str, path: str, body: Any) -> Any:
-    """One OpenAEV read with the integration owner's credential; ``None`` when unread."""
-    from app.integrations.providers.openaev._common import _api
-    from app.services.ctem_openaev_events import owner_connection
+async def _identity_reader(integration_id: str, method: str, path: str, body: Any) -> Any:
+    """One OpenAEV read with the first identity OpenAEV accepts (#4292 reader); ``None`` when unread.
 
-    connection = await owner_connection(integration_id)
-    if connection is None:
-        return None
-    base_url, headers = connection
-    resp, err = await _api(base_url, headers, method, path, f"{method.upper()} {path}", json=body)
-    if err or resp is None:
-        return None
-    return resp.json()
+    #4558: it read with the owner's credential through a helper #4292 removed, so every
+    coverage read failed on an import error and no case got its covering scan.
+    """
+    from app.services.ctem_openaev_events import GONE, _read_object
+
+    found = await _read_object(integration_id, path, method=method, body=body)
+    return None if found is GONE else found
 
 
 async def _openaev_integrations(db: AsyncSession) -> list[str]:
@@ -247,7 +244,7 @@ async def attach_rescan_plans(
     commits.
     """
     now = now or datetime.now(UTC)
-    reader = reader or _owner_reader
+    reader = reader or _identity_reader
     integrations = integration_ids if integration_ids is not None else await _openaev_integrations(db)
     if not integrations:
         return 0
