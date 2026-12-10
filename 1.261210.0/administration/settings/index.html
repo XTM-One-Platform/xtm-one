@@ -5203,12 +5203,13 @@
 <li><code>Favicon</code> (the browser tab icon, up to 64 KB) and <code>Social Preview Image (OG Image)</code> (shown when the platform's address is shared, up to 512 KB).</li>
 </ul>
 </li>
-<li>the XTM Hub registration (XTM One, below).</li>
+<li>the XTM Hub registration (XTM One, below). With <a href="../../deployment/configuration/#feature-flags">Filigran Experience</a> turned on, this card is also in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code>.</li>
 <li><code>Instance ID</code>, with a button to copy it.</li>
 </ul>
 <p>When the left menu is collapsed, it shows the product's mark instead of its logo. With a logo of your own, the mark is the favicon you upload next to it: upload one so the collapsed menu carries your brand. Without one, the collapsed menu shows the left end of your logo.</p>
 <p>The instance ID is especially important during licensing and support work. The page can also show whether the active license comes from the environment or from a value stored in the platform, and which edition the deployment runs. A license carries your agentic capacity and the edition of each connected module; it never switches individual features on or off. See <a href="../editions-and-licensing/">Editions and licensing</a>.</p>
 <h3 id="xtm-hub-registration">XTM Hub registration</h3>
+<p>The card is the same wherever it is shown. It is on <code>Settings</code> → <code>Parameters</code>, and also in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code> once that page is turned on (<code>FILIGRAN_EXPERIENCE</code>, see <a href="../../deployment/configuration/#feature-flags">Configuration</a>): it is the same registration in both places, and the <code>Open XTM Hub</code> link next to the page's card opens the XTM Hub.</p>
 <p>Like OpenCTI and OpenAEV, XTM One can register itself with the <a href="https://hub.filigran.io">XTM Hub</a>: it then appears among your organization's platforms on the XTM Hub. <code>Register on the XTM Hub</code> opens the XTM Hub in a new window, where you sign in and choose the organization; the XTM Hub then hands the platform's registration token back to XTM One, which stores it encrypted and never shows it again. Allow pop-ups for the platform if the browser blocks the window. When the XTM Hub cannot hand the token back to the page (it shows the token instead), paste it under <code>The XTM Hub showed a platform token instead</code>. Set the XTM Hub URL before registering only for another XTM Hub than the default one, <code>https://hub.filigran.io</code> unless <a href="../../deployment/configuration/#xtm-hub-registration"><code>XTM_HUB_DEFAULT_URL</code></a> names another; it must be an <code>https</code> address. Register only with an XTM Hub you trust: the XTM Hub window can send the registration back to this page only because it stays linked to it, which also lets that XTM Hub navigate this page.</p>
 <p>XTM One checks the registration with the XTM Hub every hour, and <code>Check now</code> asks at once:</p>
 <ul>
@@ -5217,7 +5218,7 @@
 <li><code>Register again</code>: the platform's instance ID changed since the registration (<code>PLATFORM_ID</code> set later, a restored or copied database). Nothing is sent to the XTM Hub while the instance ID differs. If the instance ID is restored, the next check asks the XTM Hub again.</li>
 </ul>
 <p>When the XTM Hub no longer knows the registration (it was removed on the XTM Hub), XTM One forgets it and records it in the audit log. <code>Unregister</code> removes the registration on the XTM Hub, from an XTM Hub window, and then here; <code>Forget locally</code> only removes it here, for an XTM Hub that cannot be reached. The home dashboard shows the registration next to OpenCTI, OpenAEV and OpenCRQ.</p>
-<p>An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see <a href="../../deployment/configuration/#xtm-hub-registration">XTM Hub registration</a>). With a trial licence, like OpenCTI, the registration cannot be removed from here: <code>Unregister</code> and <code>Forget locally</code> are not offered, and the XTM Hub URL is the default one, shown read-only.</p>
+<p>An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see <a href="../../deployment/configuration/#xtm-hub-registration">XTM Hub registration</a>). With a trial licence, like OpenCTI, the registration cannot be removed from the card (on <code>Settings</code> → <code>Parameters</code>, and in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code> when that page is on): <code>Unregister</code> and <code>Forget locally</code> are not offered, and the XTM Hub URL is the default one, shown read-only.</p>
 <p><code>Default Presentation Template</code> is the brand template applied to every deck an agent generates when the request names no template. Only company-managed presentation templates qualify — the default is applied for every user, so a private template would leave everyone else's decks unstyled. When none is chosen, the platform's seeded brand deck is used — the <code>XTM One Brand Deck</code> on an XTM One platform, the <code>Filigran Brand Deck</code> on Filigran XTM One; clearing the field returns to it, and so does a default template that has been removed. See <a href="../../usage/resources/templates/">Templates</a>.</p>
 <h3 id="brand-asset-source">Brand asset source</h3>
 <p><code>Brand asset source</code> names a GitHub folder of brand asset packs that the built-in templates read, in addition to the packs the platform ships: logos, badges or pictures a deployment keeps in a private repository. Enter the folder's address, <code>https://github.com/&lt;owner&gt;/&lt;repository&gt;/tree/&lt;branch&gt;/&lt;folder&gt;</code> (without <code>/tree/...</code>, the root of the default branch), and choose a connected GitHub integration that can read the repository (a token with <code>Contents: Read</code>) and shares its account. Each sub-folder holding a <code>manifest.json</code> is a pack, in the format of the platform's own packs.</p>
@@ -6180,7 +6181,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 9, 2026 13:33:24 UTC"><span class="timeago" datetime="2026-12-09T13:33:24+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 9, 2026 13:33:24 UTC">2026-12-09</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 09:06:07 UTC"><span class="timeago" datetime="2026-12-10T09:06:07+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 09:06:07 UTC">2026-12-10</span>
   </span>
 
     
@@ -6208,6 +6209,11 @@ used.</p>
     
     <nav>
       
+        <a href="https://github.com/Kroustille" class="md-author" title="@Kroustille">
+          
+          <img src="https://avatars.githubusercontent.com/u/6004961?v=4&amp;size=72" alt="Kroustille">
+        </a>
+      
         <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
           
           <img src="https://avatars.githubusercontent.com/u/11183028?v=4&amp;size=72" alt="AreDee-Bangs">
@@ -6223,16 +6229,11 @@ used.</p>
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
         </a>
       
-        <a href="https://github.com/davidloiret" class="md-author" title="@davidloiret">
-          
-          <img src="https://avatars.githubusercontent.com/u/6394365?v=4&amp;size=72" alt="davidloiret">
-        </a>
-      
       
       
         
           <a href="https://github.com/XTM-One-Platform/xtm-one/blob/main/docs/docs/administration/settings.md" class="md-author md-author--more">
-            +1
+            +2
           </a>
         
       
