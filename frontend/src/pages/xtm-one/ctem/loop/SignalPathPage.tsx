@@ -43,12 +43,12 @@ import { connectedProviders, PATH_ICON, PATH_STATUS_TONE, pathStatus, pathStatus
 import { configurationHref, signalPathHref, signalSourceHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
 import {
-  ADDED_SOURCE_STATE_LABEL,
   addedSourceKey,
   addedSourceName,
-  addedSourceState,
   addSourceRoutes,
   feedsOfPath,
+  PATH_FEED_STATE_LABEL,
+  pathFeedState,
   pickableForPath,
   providerDisplayName,
   removeFromPathChanges,
@@ -272,9 +272,9 @@ export default function SignalPathPage() {
     {
       key: "state",
       header: "State",
-      sortValue: (r) => addedSourceState(r),
-      csv: (r) => addedSourceState(r),
-      cell: (r) => <span className="whitespace-nowrap" data-testid="ctem-signal-path-source-state" data-state={addedSourceState(r)}>{t_i18n(ADDED_SOURCE_STATE_LABEL[addedSourceState(r)])}</span>,
+      sortValue: (r) => pathFeedState(r),
+      csv: (r) => pathFeedState(r),
+      cell: (r) => <span className="whitespace-nowrap" data-testid="ctem-signal-path-source-state" data-state={pathFeedState(r)}>{t_i18n(PATH_FEED_STATE_LABEL[pathFeedState(r)])}</span>,
     },
   ];
 
