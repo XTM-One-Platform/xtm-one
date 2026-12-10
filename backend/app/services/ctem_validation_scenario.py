@@ -323,17 +323,17 @@ def _closes_patch_case(option: Mapping[str, Any]) -> bool:
     A cleanup never does, whatever its text says ("closes the case without
     validation"); an option that says its pass does not close the case does not;
     a version read, report or check, or remediation evidence, does, however worded.
+    An option that only claims to close the case without bringing remediation
+    evidence does not: a patch case closes on remediation evidence only (#4588).
     """
     from app.services.ctem_control_measurement import option_outcome
 
     head = f"{_words(option.get('key'))} {_words(option.get('label'))}"
     if _CLEANUP.search(head):
         return False
-    outcome = option_outcome(option)
-    if outcome == "not_closing":
+    if option_outcome(option) == "not_closing":
         return False
-    text = f"{head} {option.get('effect') or ''}"
-    return outcome == "closes" or bool(_REMEDIATION.search(text))
+    return bool(_REMEDIATION.search(f"{head} {option.get('effect') or ''}"))
 
 
 def _label(option: Mapping[str, Any]) -> str:
@@ -362,19 +362,45 @@ def _with_outcome(effect: str, suffix: str) -> str:
     return f"{kept}{suffix}".strip()
 
 
-def _agent_option(option: Mapping[str, Any], key: str) -> dict[str, Any]:
-    """An agent option of a patch card: its key by position, its label without a letter, its outcome said."""
-    from app.services.ctem_control_measurement import option_outcome
+def _reconciled(effect: str, outcome: str) -> tuple[str, bool]:
+    """*effect* without a clause that claims the contrary of *outcome*, and whether one clause states it (pure).
 
+    A patch case closes by its rule, not by the agent's words (#4588): a clause
+    that says the opposite of the option's outcome, in any wording, is dropped, so
+    the card never says both; the outcome sentence is then written once.
+    """
+    from app.services.ctem_control_measurement import clause_outcome, clauses
+
+    kept, states = [], False
+    for clause in clauses(effect):
+        said = clause_outcome(clause)
+        if said is not None and said != outcome:
+            continue
+        states = states or said == outcome
+        kept.append(clause)
+    text = " ".join(kept).strip()
+    if text and text[-1] in ";:,":
+        text = text[:-1].rstrip() + "."
+    return text, states
+
+
+def _agent_option(option: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """An agent option of a patch card: its key by position, its label without a letter, its outcome said once.
+
+    The outcome follows the patch rule (#2683, #4588), never the agent's claim: a cleanup and an option
+    without remediation evidence do not close the case, remediation evidence does. A clause of the effect
+    that claims the contrary is dropped; the platform sentence is appended only when no clause states it.
+    """
     effect = str(option.get("effect") or "").strip()
-    stated = option_outcome(option)
     if _intent(option) == "cleanup":
-        suffix = "" if stated == "not_closing" else PATCH_CLEANUP
+        outcome, suffix = "not_closing", PATCH_CLEANUP
     elif _closes_patch_case(option):
-        suffix = "" if stated == "closes" else PATCH_CLOSING
+        outcome, suffix = "closes", PATCH_CLOSING
     else:
-        suffix = "" if stated == "not_closing" else PATCH_AGENT_NOT_CLOSING
-    return {**dict(option), "key": key, "label": _label(option), "effect": _with_outcome(effect, suffix)}
+        outcome, suffix = "not_closing", PATCH_AGENT_NOT_CLOSING
+    effect, states = _reconciled(effect, outcome)
+    effect = _with_outcome(effect, "" if states else suffix)
+    return {**dict(option), "key": key, "label": _label(option), "effect": effect}
 
 
 def _patch_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[str]]:

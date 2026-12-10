@@ -41,6 +41,7 @@ case and the organization profile, so the line never depends on the prompt:
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -64,6 +65,20 @@ _MAX_CONTEXT_CHARS = 800
 #: The words an option of a never_measured gate uses for its outcome (#2461), quoted by the rule.
 CLOSES_WORDS = "closes the case"
 NOT_CLOSING_WORDS = "does not close the case"
+#: A closure claim in any wording (#4588): "the case closes only on its pass", "closes this case",
+#: "the case is closed", "does not close the case". A negation is read in :func:`clause_outcome`.
+_CLOSURE_CLAIM = re.compile(
+    r"\bcase\b(?:\s+\w+){0,3}?\s+(?:clos(?:e|es|ed|ing)|is\s+closed|gets\s+closed)\b"
+    r"|\bclos(?:e|es|ed|ing)\s+(?:\w+\s+){0,2}?(?:the|this|its|a)\s+case\b",
+    re.I,
+)
+#: A negation of a closure claim, read inside the claim and in the few characters before it ("never
+#: closes"), never further back, so "if not exploited, the case closes" stays a closing claim.
+_CLOSURE_NEGATION = re.compile(r"\b(?:not|never|no|cannot|nor)\b|n't\b", re.I)
+#: The patch rule the platform prints ("a patch case closes on remediation evidence only"): a rule, no claim.
+_PATCH_RULE = re.compile(r"\bcloses on remediation evidence only\b", re.I)
+#: A clause of an option text: a sentence, or a part of one ended by a semicolon or a colon.
+_CLAUSE_END = re.compile(r"(?<=[.;:!?])\s+")
 #: The tail of the platform title of a never_measured case (``ctem_case_loop._CONTROL_DECAY_TITLES``).
 NEVER_MEASURED_TITLE_TAIL = "for the first time (no test evidence yet)"
 #: What closes a never_measured case (#2461): the evidence OpenCRQ books as a first measurement.
@@ -123,14 +138,34 @@ def is_never_measured(case: object) -> bool:
     return str(getattr(case, "title", "") or "").strip().endswith(NEVER_MEASURED_TITLE_TAIL)
 
 
-def option_outcome(option: object) -> str | None:
-    """``closes``, ``not_closing`` or ``None``: what an option says of its pass (pure)."""
-    if not isinstance(option, Mapping):
-        return None
-    text = f"{option.get('label') or ''} {option.get('effect') or ''}".casefold()
+def clauses(text: object) -> list[str]:
+    """*text* cut into clauses: sentences, and the parts of a sentence a semicolon or a colon ends (pure)."""
+    return [part for part in _CLAUSE_END.split(str(text or "").strip()) if part]
+
+
+def clause_outcome(clause: object) -> str | None:
+    """``closes``, ``not_closing`` or ``None``: what one clause claims of the case, in any wording (pure, #4588)."""
+    text = _PATCH_RULE.sub(" ", str(clause or "").casefold())
     if NOT_CLOSING_WORDS in text:
         return "not_closing"
-    return "closes" if CLOSES_WORDS in text else None
+    match = _CLOSURE_CLAIM.search(text)
+    if match is None:
+        return None
+    return "not_closing" if _CLOSURE_NEGATION.search(text[max(match.start() - 10, 0) : match.end()]) else "closes"
+
+
+def option_outcome(option: object) -> str | None:
+    """``closes``, ``not_closing`` or ``None``: what an option says of its pass (pure).
+
+    Every closure claim of its label and its effect is read, whatever its words (#4588); a claim that its
+    pass does not close the case wins over one that it does.
+    """
+    if not isinstance(option, Mapping):
+        return None
+    outcomes = {clause_outcome(c) for c in (*clauses(option.get("label")), *clauses(option.get("effect")))}
+    if "not_closing" in outcomes:
+        return "not_closing"
+    return "closes" if "closes" in outcomes else None
 
 
 def closing_recommendation(ask: Mapping[str, Any]) -> dict[str, Any]:
