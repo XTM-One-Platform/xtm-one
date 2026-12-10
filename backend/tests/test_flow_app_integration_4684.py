@@ -144,10 +144,19 @@ async def test_app_device_poll_is_refused_for_another_user(redis, monkeypatch):
 
     monkeypatch.setattr(oauth_device, "_post_json", fake_post)
     started = await oauth_device.start_app_device_authorization(
-        user_id="u1", integration_id="i1", code_url="https://flow.test/c", token_url="https://flow.test/t", client_name="x"
+        user_id="u1",
+        integration_id="i1",
+        code_url="https://flow.test/c",
+        token_url="https://flow.test/t",
+        client_name="x",
     )
     other = await oauth_device.poll_device_authorization(
-        started.flow_id, user_id="u2", integration_id="i1", token_url="https://flow.test/t", client_id="", client_secret=""
+        started.flow_id,
+        user_id="u2",
+        integration_id="i1",
+        token_url="https://flow.test/t",
+        client_id="",
+        client_secret="",
     )
     assert other.status != STATUS_CONNECTED
 

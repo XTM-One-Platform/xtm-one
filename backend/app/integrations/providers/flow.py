@@ -71,7 +71,11 @@ def _answer(payload: Any) -> str:
 
 
 def _check(value: str, pattern: re.Pattern[str], what: str) -> str | None:
-    return None if pattern.match(value or "") else f"Error: {what} must look like {'2026-10' if what == 'month' else '2026-10-14'}."
+    return (
+        None
+        if pattern.match(value or "")
+        else f"Error: {what} must look like {'2026-10' if what == 'month' else '2026-10-14'}."
+    )
 
 
 class FlowIntegration(BaseIntegration):
@@ -113,7 +117,8 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
         found = [
             p
             for p in people
-            if wanted in (str(p.get("id", "")).lower(), str(p.get("email", "")).lower(), str(p.get("display_name", "")).lower())
+            if wanted
+            in (str(p.get("id", "")).lower(), str(p.get("email", "")).lower(), str(p.get("display_name", "")).lower())
         ] or [p for p in people if wanted in str(p.get("display_name", "")).lower()]
         if len(found) != 1:
             names = ", ".join(str(p.get("display_name")) for p in found) or "nobody below you"
@@ -210,7 +215,9 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             payload["day"] = day
         if note is not None:
             payload["note"] = note
-        result, err = await call("PATCH", f"/api/v1/time/{quote(entry_id.strip(), safe='')}", "change the entry", payload)
+        result, err = await call(
+            "PATCH", f"/api/v1/time/{quote(entry_id.strip(), safe='')}", "change the entry", payload
+        )
         return err or _answer(result)
 
     async def delete_flow_time(entry_id: str) -> str:
@@ -366,7 +373,10 @@ def build_tools(token: str, executor: CallableToolExecutor, **_kwargs: Any) -> l
             "Submit your Flow month for review.",
             {
                 "type": "object",
-                "properties": {"month": month_prop, "note": {"type": "string", "description": "A note for the reviewer"}},
+                "properties": {
+                    "month": month_prop,
+                    "note": {"type": "string", "description": "A note for the reviewer"},
+                },
                 "required": [],
             },
             False,
