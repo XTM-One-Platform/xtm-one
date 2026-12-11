@@ -696,6 +696,7 @@ async def _cancel_flow_run_rows(
     if not runs:
         return 0
     from app.models.flow_run import FLOW_RUN_STATUS_CANCELLED
+    from app.services.flow_platform import queue_platform_callback
     from app.services.flow_runner import close_running_steps, release_runner_commands
     from app.services.orchestration_engine import cancel_executions_for_runs
 
@@ -708,6 +709,8 @@ async def _cancel_flow_run_rows(
         # a queued command must not run later and a dispatched one is never
         # delivered again.
         await release_runner_commands(db, run, reason=message)
+        # The platform that started it hears of the stop.
+        await queue_platform_callback(db, run)
     # One batched statement set for every run's executions, not one per run.
     executions = await cancel_executions_for_runs(db, [run.id for run in runs])
     await db.flush()

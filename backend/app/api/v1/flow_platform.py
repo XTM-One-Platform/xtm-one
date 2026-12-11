@@ -14,8 +14,9 @@
 """The flows a connected platform calls: ``/api/v1/platform/flows`` (#4749).
 
 An OpenCTI playbook step lists the flows it may offer (``GET``), runs one on
-the data it holds (``POST /{flow_id}/runs``) and, when it did not wait, reads
-the run back (``GET /runs/{run_id}``). The rules are
+the data it holds (``POST /{flow_id}/runs``) and, when it did not wait, hears
+of the run's end on the callback it named, or reads the run back
+(``GET /runs/{run_id}``). The rules are
 ``services/flow_platform.py``; the caller is the platform's user (its JWT).
 """
 
@@ -49,6 +50,13 @@ class PlatformFlowList(BaseModel):
     flows: list[PlatformFlow]
 
 
+class PlatformFlowCallback(BaseModel):
+    #: A path on the calling platform, joined to the URL its registration gives.
+    path: str = Field(min_length=1, max_length=flow_platform.MAX_CALLBACK_PATH)
+    #: Sent back as is with the run's end: the platform's proof that the call is its own.
+    token: str = Field(min_length=16, max_length=flow_platform.MAX_CALLBACK_TOKEN)
+
+
 class PlatformFlowRunRequest(BaseModel):
     #: The JSON the flow receives as ``{{<trigger>.document}}``: an OpenCTI playbook's STIX bundle.
     document: Any = None
@@ -58,6 +66,8 @@ class PlatformFlowRunRequest(BaseModel):
     wait: bool = True
     #: How long to wait before the run is stopped; the flow run deadline at most.
     timeout_seconds: int | None = Field(default=None, ge=flow_platform.MIN_TIMEOUT_SECONDS)
+    #: Post the run's end there instead of waiting: the answer is 202 at once.
+    callback: PlatformFlowCallback | None = None
 
 
 class PlatformFlowRunResult(BaseModel):
@@ -106,6 +116,8 @@ async def run_platform_flow(
     With ``wait`` (the default) the answer is the run's end: its status and
     final output, or why it failed; a run still going after
     ``timeout_seconds`` is stopped. Without it, 202 and the run id at once.
+    With a ``callback``, 202 at once too, and the run's end is posted to the
+    platform that signed the call (``flow_platform.deliver_callback``).
     """
     from app.services import orchestration_engine as engine
     from app.services.agentic_gate import refuse_ai_disabled
@@ -118,6 +130,13 @@ async def run_platform_flow(
         if not await is_ai_enabled(db) and await flow_requires_ai(db, target.flow):
             refuse_ai_disabled()
         platform = _platform(request)
+        callback = (
+            flow_platform.platform_callback(
+                getattr(user, "platform_issuer", None), body.callback.path, body.callback.token
+            )
+            if body.callback is not None
+            else None
+        )
         run = await flow_platform.start_platform_flow(
             db,
             user,
@@ -125,6 +144,7 @@ async def run_platform_flow(
             document=body.document,
             instructions=body.instructions.strip(),
             platform=platform,
+            callback=callback,
         )
     except flow_platform.FlowPlatformError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
@@ -137,13 +157,13 @@ async def run_platform_flow(
         entity_id=flow.id,
         entity_name=flow.name,
         summary=f"Ran flow '{flow.name}' from {platform}",
-        details={"run_id": str(run.id), "platform": platform},
+        details={"run_id": str(run.id), "platform": platform, "callback": callback is not None},
         request=request,
     )
     run_id = run.id
     await db.commit()
     await engine.notify_orchestration_wake()
-    if not body.wait:
+    if not body.wait or callback is not None:
         return JSONResponse(
             status_code=status.HTTP_202_ACCEPTED,
             content=PlatformFlowRunResult(run_id=str(run_id), flow_id=str(flow.id), status=run.status).model_dump(),

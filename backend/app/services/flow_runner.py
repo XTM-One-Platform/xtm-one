@@ -1450,6 +1450,7 @@ class FlowWalker:
         await self._record_sandbox()
         await self._settle_trigger_work_item(failed=False)
         await self._notify_parent()
+        await self._queue_platform_callback()
         # Committed here (not by the adapter) so the SSE frame below never
         # points at an uncommitted terminal status. Safe: the adapter's
         # terminal-status guard maps a re-claim of an already-terminal run
@@ -1468,6 +1469,7 @@ class FlowWalker:
         run.result_summary = FLOW_OWNER_DEACTIVATED_RUN_ERROR
         await self._settle_trigger_work_item(failed=False, skipped=True)
         await self._notify_parent()
+        await self._queue_platform_callback()
         await self.db.commit()
         await publish_flow_run_update(run)
         logger.info(
@@ -1487,6 +1489,7 @@ class FlowWalker:
             await self._record_sandbox()
             await self._settle_trigger_work_item(failed=True)
             await self._notify_parent()
+            await self._queue_platform_callback()
             await self.db.commit()
         except Exception:
             # The very failure being recorded may have aborted the burst's
@@ -1514,6 +1517,7 @@ class FlowWalker:
             # still-running row here: the run is terminal, nothing may stay
             # `running` in the journal.
             await close_running_steps(self.db, run.id, error=error)
+            await self._queue_platform_callback()
             await self.db.commit()
         await publish_flow_run_update(run)
         return BurstOutcome(kind="failed", error=error)
@@ -1601,6 +1605,12 @@ class FlowWalker:
             event_type="resume",
             dedup_key=f"flow_child:{self.run.id}",
         )
+
+    async def _queue_platform_callback(self) -> None:
+        """Post the run's end back to the platform that started it, when it asked."""
+        from app.services.flow_platform import queue_platform_callback
+
+        await queue_platform_callback(self.db, self.run)
 
     def _persist_state(self) -> None:
         # JSON column: reassign a fresh dict so SQLAlchemy sees the change.
@@ -6834,6 +6844,9 @@ async def stop_flow_run(
     await close_running_steps(db, run.id, error=step_error)
     await release_runner_commands(db, run, reason=command_reason)
     await cancel_executions_for_runs(db, [run.id])
+    from app.services.flow_platform import queue_platform_callback
+
+    await queue_platform_callback(db, run)
     return True
 
 

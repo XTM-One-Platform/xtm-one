@@ -26,14 +26,27 @@ The routes are ``api/v1/flow_platform.py`` (``/api/v1/platform/flows``). The
 run is the calling user's, like a manual run: the flow must be visible to them
 and its owner active (``create_flow_run``), and the route refuses a flow that
 needs a model while AI is off. The run is metered like any other: by its agent nodes.
+
+A platform that does not wait names a **callback** instead: a path on itself
+and a token it minted for this one call. Whatever way the run ends (completed,
+failed, cancelled, stopped, abandoned), ``queue_platform_callback`` queues a
+durable delivery in the same transaction as the terminal status, and the
+``flow_platform_callback`` execution posts the run's result, with the token,
+to that path on the platform that signed the call - the URL its registration
+gives (``platform_identity``), never a URL the caller sends - retrying a
+platform that cannot be reached. The ``document`` the run was given goes back
+with it: the platform keeps no copy while the run goes on.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -45,6 +58,8 @@ from app.models.user import User
 from app.services.flow_catalog import PLATFORM_TRIGGER_KIND
 from app.services.flow_runner import find_trigger_nodes
 
+logger = logging.getLogger(__name__)
+
 #: The run's ``trigger_type`` (``trigger.<type>`` is the node the walker starts from).
 PLATFORM_TRIGGER_TYPE = PLATFORM_TRIGGER_KIND.removeprefix("trigger.")
 #: How long a call waits for its run by default, and the floor of the setting;
@@ -53,6 +68,20 @@ DEFAULT_TIMEOUT_SECONDS = 600
 MIN_TIMEOUT_SECONDS = 10
 #: How often a waiting call reads its run's status.
 POLL_SECONDS = 2.0
+
+#: The execution that posts a run's end back to its platform.
+CALLBACK_ADAPTER = "flow_platform_callback"
+#: Deliveries tried before giving up, and how long the whole delivery may take.
+CALLBACK_MAX_ATTEMPTS = 8
+CALLBACK_DEADLINE = timedelta(days=1)
+#: One delivery's HTTP timeout, and the backoff between two (doubling, capped).
+CALLBACK_TIMEOUT_SECONDS = 60.0
+CALLBACK_BACKOFF_SECONDS = 30.0
+CALLBACK_MAX_BACKOFF_SECONDS = 1800.0
+MAX_CALLBACK_PATH = 512
+MAX_CALLBACK_TOKEN = 8192
+#: A path on the platform: plain segments only, no query, no dot segment.
+_CALLBACK_PATH = re.compile(r"^(/[A-Za-z0-9_~\-][A-Za-z0-9._~\-]*)+$")
 
 
 class FlowPlatformError(Exception):
@@ -138,6 +167,31 @@ async def get_callable_flow(db: AsyncSession, user: User, flow_id: str) -> Calla
     return CallableFlow(flow=rows[0], entry=entry)
 
 
+def callback_path_error(path: str) -> str | None:
+    """Why *path* cannot be a callback path, or ``None``."""
+    if len(path) > MAX_CALLBACK_PATH:
+        return f"The callback path is longer than {MAX_CALLBACK_PATH} characters."
+    if not _CALLBACK_PATH.fullmatch(path) or any(part in (".", "..") for part in path.split("/")):
+        return "The callback path must be a plain path on the platform, such as /playbook/callback."
+    return None
+
+
+def platform_callback(issuer: str | None, path: str, token: str) -> dict[str, str]:
+    """The ``callback`` a run keeps: the platform that signed the call, the path, the token encrypted.
+
+    Raises ``FlowPlatformError`` (422) when the call was not signed by a
+    registered platform or the path is not a plain one.
+    """
+    from app.core.security import encrypt_value
+
+    if not issuer:
+        raise FlowPlatformError(422, "A callback needs a call signed by a connected platform.")
+    error = callback_path_error(path)
+    if error:
+        raise FlowPlatformError(422, error)
+    return {"issuer": issuer, "path": path, "token": encrypt_value(token)}
+
+
 async def start_platform_flow(
     db: AsyncSession,
     user: User,
@@ -146,15 +200,25 @@ async def start_platform_flow(
     document: Any,
     instructions: str,
     platform: str,
+    callback: dict[str, str] | None = None,
 ) -> FlowRun:
     """Create the run of *target* for *user*; the caller commits, then wakes the engine.
 
     The caller refuses first a flow that needs a model while AI is off.
+    *callback* (``platform_callback``) is where its end is posted back.
     """
     from app.services.assignment_pause import FlowOwnerDeactivatedError
     from app.services.flow_runner import create_flow_run
 
     flow = target.flow
+    trigger_context: dict[str, Any] = {
+        "type": PLATFORM_TRIGGER_TYPE,
+        "trigger_node_id": target.entry.get("id"),
+        "triggered_by": str(user.id),
+        "platform": platform,
+    }
+    if callback:
+        trigger_context["callback"] = callback
     try:
         return await create_flow_run(
             db,
@@ -165,12 +229,7 @@ async def start_platform_flow(
                 "instructions": instructions,
                 "platform": platform,
             },
-            trigger_context={
-                "type": PLATFORM_TRIGGER_TYPE,
-                "trigger_node_id": target.entry.get("id"),
-                "triggered_by": str(user.id),
-                "platform": platform,
-            },
+            trigger_context=trigger_context,
             user_id=user.id,
         )
     except FlowOwnerDeactivatedError:
@@ -220,3 +279,90 @@ async def run_result(db: AsyncSession, run_id: uuid.UUID) -> dict[str, Any]:
     elif row.status not in FLOW_RUN_ACTIVE_STATUSES and not error:
         error = f"The run ended {row.status}."
     return {"run_id": str(run_id), "flow_id": str(row.flow_id), "status": row.status, "output": output, "error": error}
+
+
+async def queue_platform_callback(db: AsyncSession, run: FlowRun) -> None:
+    """Queue the delivery of *run*'s end to the platform that asked for it.
+
+    Called on every path that ends a run, in its transaction, so the delivery
+    exists exactly when the terminal status does; a no-op for a run with no
+    callback. Once per run (the execution's ``dedup_key``). Never raises: a
+    delivery that cannot be queued must not undo the run's own end.
+    """
+    if run.trigger_type != PLATFORM_TRIGGER_TYPE or not (run.trigger_context or {}).get("callback"):
+        return
+    from app.services import orchestration_engine as engine
+
+    try:
+        async with db.begin_nested():
+            await engine.create_execution(
+                db,
+                adapter=CALLBACK_ADAPTER,
+                # Not ``run_id``: ``cancel_executions_for_runs`` cancels what
+                # names a run that way, and a stopped run's delivery must go.
+                payload={"flow_run_id": str(run.id)},
+                deadline_at=datetime.now(UTC) + CALLBACK_DEADLINE,
+                dedup_key=f"{CALLBACK_ADAPTER}:{run.id}",
+                max_attempts=CALLBACK_MAX_ATTEMPTS,
+            )
+    except Exception:
+        logger.exception("Flow run %s: could not queue the callback to its platform", run.id)
+
+
+@dataclass(frozen=True)
+class CallbackDelivery:
+    #: ``delivered``, ``retry`` (the platform could not take it now) or ``refused`` (never will).
+    outcome: str
+    error: str | None = None
+
+
+def callback_backoff_seconds(attempt: int) -> float:
+    """The wait before delivery *attempt* + 1: doubling from 30 seconds, 30 minutes at most."""
+    return float(min(CALLBACK_BACKOFF_SECONDS * 2.0 ** max(attempt - 1, 0), CALLBACK_MAX_BACKOFF_SECONDS))
+
+
+async def deliver_callback(db: AsyncSession, run_id: uuid.UUID) -> CallbackDelivery:
+    """Post *run_id*'s end to the platform that started it, with the token it gave.
+
+    The URL is the platform's own (its active registration, found from the
+    issuer that signed the call) joined with the path it named. A 2xx is
+    delivered; a 4xx other than 408 and 429 is refused (a used or expired
+    token stays refused); anything else, the platform unreachable included,
+    is tried again.
+    """
+    import httpx
+
+    from app.core.platform_identity import platform_for_issuer
+    from app.core.security import decrypt_value
+    from app.core.utils import format_exception_message
+
+    run = await db.get(FlowRun, run_id)
+    if run is None:
+        return CallbackDelivery("refused", "The run is gone.")
+    callback = (run.trigger_context or {}).get("callback") or {}
+    issuer, path, sealed = callback.get("issuer"), callback.get("path"), callback.get("token")
+    if not issuer or not path or not sealed or callback_path_error(str(path)):
+        return CallbackDelivery("refused", "The run has no usable callback.")
+    platform = await platform_for_issuer(db, str(issuer))
+    if platform is None:
+        return CallbackDelivery("retry", "The platform that started the run is not registered and active.")
+    try:
+        token = decrypt_value(str(sealed))
+    except Exception:
+        return CallbackDelivery("refused", "The callback token cannot be read.")
+    result = await run_result(db, run_id)
+    # The document goes back too: the platform keeps no copy while the run
+    # goes on, and continues with it when the output is not what it needs.
+    body: dict[str, Any] = {"token": token, **result, "document": (run.trigger_payload or {}).get("document")}
+    url = f"{platform.reach_url}{path}"
+    try:
+        async with httpx.AsyncClient(timeout=CALLBACK_TIMEOUT_SECONDS, follow_redirects=False) as client:
+            response = await client.post(url, json=body, headers={"X-Platform-Product": "xtm-one"})
+    except httpx.HTTPError as exc:
+        return CallbackDelivery("retry", f"The platform could not be reached: {format_exception_message(exc)}")
+    if 200 <= response.status_code < 300:
+        return CallbackDelivery("delivered")
+    error = f"The platform answered HTTP {response.status_code}."
+    if 400 <= response.status_code < 500 and response.status_code not in (408, 429):
+        return CallbackDelivery("refused", error)
+    return CallbackDelivery("retry", error)

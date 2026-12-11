@@ -322,3 +322,279 @@ async def test_the_route_turns_a_refusal_into_its_status(monkeypatch):
         )
 
     assert caught.value.status_code == 404
+
+
+# ── Callback: the run's end posted back to the platform ────────────────
+
+
+_TOKEN = "one-time-token-0123456789abcdef"
+
+
+def _platform_user(issuer: str | None = "https://opencti.example") -> SimpleNamespace:
+    return SimpleNamespace(id=_USER_ID, is_admin=False, platform_issuer=issuer)
+
+
+@pytest.mark.asyncio
+async def test_a_callback_answers_202_and_keeps_the_token_sealed(monkeypatch):
+    from app.core.security import decrypt_value
+
+    seen = _patch(monkeypatch, flows=[_flow()])
+    _patch_route(monkeypatch)
+    body = routes.PlatformFlowRunRequest(
+        document=_BUNDLE, callback={"path": "/playbook/xtm-one-flow/callback", "token": _TOKEN}
+    )
+
+    answer = await routes.run_platform_flow(  # type: ignore[arg-type]
+        str(_FLOW_ID), body, _request(), db=_FakeDb(), user=_platform_user()
+    )
+
+    assert answer.status_code == 202
+    callback = seen["create"]["trigger_context"]["callback"]
+    assert callback["issuer"] == "https://opencti.example"
+    assert callback["path"] == "/playbook/xtm-one-flow/callback"
+    assert _TOKEN not in str(seen["create"])
+    assert decrypt_value(callback["token"]) == _TOKEN
+    assert "output_of" not in seen
+
+
+@pytest.mark.parametrize(
+    ("issuer", "path"),
+    [
+        (None, "/playbook/callback"),
+        ("https://opencti.example", "https://elsewhere.example/hook"),
+        ("https://opencti.example", "//elsewhere.example/hook"),
+        ("https://opencti.example", "/playbook/../admin"),
+        ("https://opencti.example", "/playbook/callback?x=1"),
+        ("https://opencti.example", "playbook/callback"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_callback_is_refused_off_a_platform_call_or_off_a_plain_path(monkeypatch, issuer, path):
+    _patch(monkeypatch, flows=[_flow()])
+    _patch_route(monkeypatch)
+    body = routes.PlatformFlowRunRequest(document=_BUNDLE, callback={"path": path, "token": _TOKEN})
+
+    with pytest.raises(HTTPException) as caught:
+        await routes.run_platform_flow(  # type: ignore[arg-type]
+            str(_FLOW_ID), body, _request(), db=_FakeDb(), user=_platform_user(issuer)
+        )
+
+    assert caught.value.status_code == 422
+
+
+class _NestedDb:
+    def begin_nested(self):
+        db = self
+
+        class _Savepoint:
+            async def __aenter__(self):
+                return db
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return _Savepoint()
+
+
+@pytest.mark.parametrize(
+    ("trigger_type", "context", "queued"),
+    [
+        ("platform", {"callback": {"issuer": "i", "path": "/p", "token": "t"}}, True),
+        ("platform", {}, False),
+        ("manual", {"callback": {"issuer": "i", "path": "/p", "token": "t"}}, False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_only_a_platform_run_with_a_callback_queues_its_delivery(monkeypatch, trigger_type, context, queued):
+    created: list[dict[str, Any]] = []
+
+    async def _create_execution(_db, **kwargs):
+        created.append(kwargs)
+
+    monkeypatch.setattr("app.services.orchestration_engine.create_execution", _create_execution)
+    run = SimpleNamespace(id=_RUN_ID, trigger_type=trigger_type, trigger_context=context)
+
+    await flow_platform.queue_platform_callback(_NestedDb(), run)  # type: ignore[arg-type]
+
+    if not queued:
+        assert created == []
+        return
+    [execution] = created
+    assert execution["adapter"] == flow_platform.CALLBACK_ADAPTER
+    # Not ``run_id``: cancelling the run's executions must not cancel its delivery.
+    assert execution["payload"] == {"flow_run_id": str(_RUN_ID)}
+    assert execution["dedup_key"] == f"{flow_platform.CALLBACK_ADAPTER}:{_RUN_ID}"
+
+
+def _callback_run(status: str, error: str | None = None) -> SimpleNamespace:
+    from app.core.security import encrypt_value
+
+    return SimpleNamespace(
+        id=_RUN_ID,
+        flow_id=_FLOW_ID,
+        status=status,
+        error=error,
+        trigger_type="platform",
+        trigger_payload={"document": _BUNDLE},
+        trigger_context={
+            "callback": {
+                "issuer": "https://opencti.example",
+                "path": "/playbook/xtm-one-flow/callback",
+                "token": encrypt_value(_TOKEN),
+            }
+        },
+    )
+
+
+def _patch_delivery(monkeypatch, *, answer: Any, registered: bool = True) -> list[Any]:
+    import httpx
+
+    from app.core.platform_identity import RegisteredPlatform
+
+    sent: list[Any] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(_handler), **kw)
+    )
+    platform = RegisteredPlatform(
+        platform_identifier="opencti-1",
+        platform_url="https://opencti.example",
+        api_url="http://opencti:8080",
+    )
+    monkeypatch.setattr(
+        "app.core.platform_identity.platform_for_issuer",
+        AsyncMock(return_value=platform if registered else None),
+    )
+    return sent
+
+
+@pytest.mark.asyncio
+async def test_a_completed_run_posts_its_output_with_the_token_to_the_registered_platform(monkeypatch):
+    import json
+
+    _patch(monkeypatch, flows=[_flow()], output='{"type": "bundle", "objects": []}')
+    sent = _patch_delivery(monkeypatch, answer=200)
+
+    delivery = await flow_platform.deliver_callback(_FakeDb(run=_callback_run("completed")), _RUN_ID)  # type: ignore[arg-type]
+
+    assert delivery.outcome == "delivered"
+    [request] = sent
+    # Where the registration reaches the platform, never a URL the caller sent.
+    assert str(request.url) == "http://opencti:8080/playbook/xtm-one-flow/callback"
+    body = json.loads(request.content)
+    assert body["token"] == _TOKEN
+    assert body["status"] == "completed"
+    assert body["output"] == '{"type": "bundle", "objects": []}'
+    assert body["document"] == _BUNDLE
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_did_not_complete_says_why_with_the_document_it_was_given(monkeypatch):
+    import json
+
+    _patch(monkeypatch, flows=[_flow()])
+    sent = _patch_delivery(monkeypatch, answer=204)
+
+    delivery = await flow_platform.deliver_callback(  # type: ignore[arg-type]
+        _FakeDb(run=_callback_run("failed", "node 'Decide' failed")), _RUN_ID
+    )
+
+    assert delivery.outcome == "delivered"
+    body = json.loads(sent[0].content)
+    assert body["status"] == "failed"
+    assert body["error"] == "node 'Decide' failed"
+    assert body["document"] == _BUNDLE
+
+
+@pytest.mark.parametrize(
+    ("answer", "registered", "outcome"),
+    [
+        (410, True, "refused"),
+        (401, True, "refused"),
+        (429, True, "retry"),
+        (503, True, "retry"),
+        (None, True, "retry"),
+        (200, False, "retry"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_delivery_is_retried_unless_the_platform_refuses_it(monkeypatch, answer, registered, outcome):
+    import httpx
+
+    _patch(monkeypatch, flows=[_flow()])
+    _patch_delivery(
+        monkeypatch, answer=httpx.ConnectError("down") if answer is None else answer, registered=registered
+    )
+
+    delivery = await flow_platform.deliver_callback(_FakeDb(run=_callback_run("completed")), _RUN_ID)  # type: ignore[arg-type]
+
+    assert delivery.outcome == outcome
+
+
+@pytest.mark.parametrize(
+    ("outcome", "kind", "retryable"),
+    [("delivered", "completed", True), ("refused", "failed", False), ("retry", "failed", True)],
+)
+@pytest.mark.asyncio
+async def test_the_delivery_execution_maps_the_outcome(monkeypatch, outcome, kind, retryable):
+    from app.services.orchestration_adapters.flow_platform_callback import FlowPlatformCallbackAdapter
+
+    monkeypatch.setattr(
+        flow_platform, "deliver_callback", AsyncMock(return_value=flow_platform.CallbackDelivery(outcome, "why"))
+    )
+    execution = SimpleNamespace(payload={"flow_run_id": str(_RUN_ID)}, attempt_count=3)
+
+    result = await FlowPlatformCallbackAdapter().execute(SimpleNamespace(db=None), execution)  # type: ignore[arg-type]
+
+    assert result.kind == kind
+    if kind == "failed":
+        assert result.retryable is retryable
+    if outcome == "retry":
+        assert result.backoff_seconds == 120.0
+
+
+def test_the_backoff_doubles_up_to_half_an_hour():
+    assert [flow_platform.callback_backoff_seconds(a) for a in (1, 2, 3, 8)] == [30.0, 60.0, 120.0, 1800.0]
+
+
+def test_every_path_that_ends_a_flow_run_queues_its_callback():
+    """A run ended where no callback is queued would leave the platform's step waiting forever."""
+    import ast
+    import pathlib
+
+    terminal = {"FLOW_RUN_STATUS_COMPLETED", "FLOW_RUN_STATUS_FAILED", "FLOW_RUN_STATUS_CANCELLED", "FLOW_RUN_STATUS_SKIPPED"}
+    app_dir = pathlib.Path(flow_platform.__file__).resolve().parents[1]
+    missing: list[str] = []
+    found = 0
+    for path in app_dir.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for func in ast.walk(tree):
+            if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            ends_a_run = any(
+                isinstance(node, ast.Assign)
+                and any(isinstance(t, ast.Attribute) and t.attr == "status" for t in node.targets)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in terminal
+                for node in ast.walk(func)
+            )
+            if not ends_a_run:
+                continue
+            found += 1
+            queues = any(
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", getattr(node.func, "id", None))
+                in ("queue_platform_callback", "_queue_platform_callback")
+                for node in ast.walk(func)
+            )
+            if not queues:
+                missing.append(f"{path.relative_to(app_dir.parent)}:{func.lineno} {func.name}")
+    assert found >= 7
+    assert missing == []
