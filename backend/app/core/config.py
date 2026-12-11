@@ -2756,6 +2756,13 @@ class Settings(BaseSettings):
     #     0 makes every passive exposure read not conclusive.
     ctem_passive_exposure_max_age_days: int = 7
 
+    # --- CTEM coverage watchdog (#4964, services/ctem_coverage_watchdog.py) ---
+    #   - A case whose security coverage was requested this many minutes ago with
+    #     no OpenAEV scenario recorded gets one case note and one blind-spot
+    #     finding. 0 turns the watchdog off; the validation card of such a case
+    #     never offers a launch whatever this value.
+    ctem_coverage_scenario_watchdog_minutes: int = 30
+
     # --- CTEM TLS version floor (#4790, services/ctem_surface_crypto.py) ---
     #   - The lowest protocol version the policy accepts (TLS 1.2, TLS 1.3). A
     #     service now accepting a lower version than before is a crypto drift
