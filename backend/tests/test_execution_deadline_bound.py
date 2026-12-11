@@ -367,6 +367,8 @@ async def _run_rerun(
         # session of its own; keep that read off the sequenced fake session
         # (its answers are counted), the lookup has its own tests.
         patch("app.services.sub_agent_files.load_attachment_rows", new=AsyncMock(return_value=[])),
+        # The re-run reads its target's tools in a session of its own too (#4858).
+        patch("app.services.sub_agent._target_offers_file_reader", new=AsyncMock(return_value=True)),
     ):
         outcome = await _execute_sub_agent_task(
             task_id=task_id,
