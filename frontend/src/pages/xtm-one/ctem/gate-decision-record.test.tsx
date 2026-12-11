@@ -6,7 +6,7 @@
 // Waiting for you list" sentence once a record says the decision was taken.
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -146,19 +146,28 @@ describe("GateDecisionRecord", () => {
     expect(screen.getByTestId("ctem-gate-record").textContent).not.toContain("CTEM loop orchestrator");
     unmount();
     render(<GateDecisionRecord record={record} byLabel={gateAnswererName(record, recorded(null), () => null)} />);
-    expect(screen.getByTestId("ctem-gate-record").textContent).toContain("a person");
+    expect(screen.getByTestId("ctem-gate-record").textContent?.toLowerCase()).toContain("a person");
     expect(screen.getByTestId("ctem-gate-record").textContent).not.toContain("CTEM loop orchestrator");
   });
 
-  it("shows an answered decision as a structured record", () => {
+  it("shows an answered decision on one line: who chose what, when, a link; the rest behind Details (#4805)", () => {
     render(<GateDecisionRecord record={rec({})} />);
     expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Answered");
-    expect(screen.getByTestId("ctem-gate-record-by").textContent).toContain("Samuel Hassine");
-    expect(screen.getByTestId("ctem-gate-record-option").querySelector("dd")?.textContent).toBe("Launch the atomic test");
+    expect(screen.getByTestId("ctem-gate-record-by").textContent).toBe("Samuel Hassine chose Launch the atomic test");
+    expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Launch the atomic test");
     expect(screen.getByTestId("ctem-gate-record-comment").textContent).toContain("Go, the asset is in the lab group.");
+    expect(screen.getByTestId("ctem-gate-record-at").textContent).toMatch(/Nov 23/);
+    expect((screen.getByTestId("ctem-gate-record-decision").querySelector("a") as HTMLAnchorElement).getAttribute("href")).toBe("/tasks/work-items/w-1");
+    // No repeated Asked / Asked by / Asked at labels on the card: the facts wait behind Details, closed.
+    expect(screen.queryByTestId("ctem-gate-record-details")).toBeNull();
+    expect(screen.queryByText("Asked by")).toBeNull();
+    expect(screen.queryByText("Waited")).toBeNull();
+    const toggle = screen.getByTestId("ctem-gate-record-details-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByTestId("ctem-gate-record-wait").textContent).toContain("45");
     expect(screen.getByTestId("ctem-gate-record-surface").textContent).toContain("Teams card");
-    expect((screen.getByTestId("ctem-gate-record-decision").querySelector("a") as HTMLAnchorElement).getAttribute("href")).toBe("/tasks/work-items/w-1");
     expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Recorded a validation");
     expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Atomic test launched in OpenAEV");
     expect(screen.queryByText("Waited for a person")).toBeNull();
@@ -169,15 +178,13 @@ describe("GateDecisionRecord", () => {
     render(<GateDecisionRecord record={rec({ key: "ctem.analyst_review", option: { key: "reject", label: "Reject the package" } })} />);
     expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Rejected");
     expect(screen.getByTestId("ctem-gate-record").getAttribute("data-chip")).toBe("rejected");
-    expect(screen.getByTestId("ctem-gate-record-option").querySelector("dd")?.textContent).toBe("Reject the package");
+    expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Reject the package");
   });
 
   it("answers in free text: never 'Option free text', the words quoted, no option meaning (#4126)", () => {
     render(<GateDecisionRecord record={rec({ option: { key: "free text: Defender executor runs the injects, no OpenAEV agent needed", label: null }, comment: null })} />);
-    expect(screen.getByTestId("ctem-gate-record-free-text").textContent).toBe("Answered in free text");
-    expect(screen.getByTestId("ctem-gate-record-comment").querySelector("blockquote")?.textContent).toBe(
-      "Defender executor runs the injects, no OpenAEV agent needed",
-    );
+    expect(screen.getByTestId("ctem-gate-record-by").textContent).toBe("Samuel Hassine answered in their own words");
+    expect(screen.getByTestId("ctem-gate-record-comment").textContent).toBe("Defender executor runs the injects, no OpenAEV agent needed");
     expect(screen.queryByText(/Option free text/)).toBeNull();
     expect(screen.queryByText(/^free text:/)).toBeNull();
     expect(screen.getByTestId("ctem-gate-record").getAttribute("data-chip")).toBe("answered");
@@ -191,36 +198,33 @@ describe("GateDecisionRecord", () => {
     expect(screen.getByTestId("ctem-gate-record-meaning").textContent).toContain("withdrawn");
   });
 
-  it("draws the record as Asked, Decided and Then steps with chips (#1679)", () => {
+  it("keeps the asking agent as an info chip in Details, never the green link colour (#1679)", () => {
     render(<GateDecisionRecord record={rec({})} />);
-    expect(screen.getByTestId("ctem-gate-record-step-asked")).toBeTruthy();
-    expect(screen.getByTestId("ctem-gate-record-step-decided")).toBeTruthy();
-    expect(screen.getByTestId("ctem-gate-record-step-then")).toBeTruthy();
-    // The asking agent is an info chip, never the green design-system link.
+    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     expect(screen.getByTestId("ctem-gate-record-asked-by").querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("blue");
-    expect(screen.getByTestId("ctem-gate-record-by").querySelector("[data-tone]")).toBeTruthy();
-    expect(screen.getByTestId("ctem-gate-record-comment").querySelector("blockquote")).toBeTruthy();
+    expect(screen.getByTestId("ctem-gate-record-comment").tagName).toBe("BLOCKQUOTE");
   });
 
   it("draws a CTEM option key by its label when the ask did not list it", () => {
     render(<GateDecisionRecord record={rec({ option: { key: "retry_in_draft", label: null } })} />);
-    expect(screen.getByTestId("ctem-gate-record-option").querySelector("dd")?.textContent).toBe("Rework the package as a draft");
+    expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Rework the package as a draft");
     expect(screen.queryByText(/retry_in_draft/)).toBeNull();
   });
 
   it("shows an option label the ask wrote as written, never parsed as an ICU message", () => {
     render(<GateDecisionRecord record={rec({ option: { key: "go", label: "Approve {prod} in '{test}' <now>" } })} />);
-    expect(screen.getByTestId("ctem-gate-record-option").querySelector("dd")?.textContent).toBe("Approve {prod} in '{test}' <now>");
+    expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Approve {prod} in '{test}' <now>");
   });
 
   it("falls back to the option key only when there is no label", () => {
     render(<GateDecisionRecord record={rec({ option: { key: "C", label: null } })} />);
-    expect(screen.getByTestId("ctem-gate-record-option").querySelector("dd")?.textContent).toBe("Option C");
+    expect(screen.getByTestId("ctem-gate-record-option").textContent).toBe("Option C");
   });
 
   it("names the next step in words, never its raw kind", () => {
     const states = rec({ next: { at: "2026-11-23T12:42:00Z", kind: "state", from: "waiting_decision", to: "remediating", headline: null, actor_type: "agent", actor_name: null } });
     const { unmount } = render(<GateDecisionRecord record={states} />);
+    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Changed the state to");
     expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Remediating");
     const parts = Array.from(screen.getByTestId("ctem-gate-record-next").querySelectorAll("dd span span")).map((s) => s.textContent);
@@ -228,12 +232,14 @@ describe("GateDecisionRecord", () => {
     unmount();
     const gate = rec({ next: { at: "2026-11-23T12:42:00Z", kind: "gate", from: "ctem.analyst_review", to: "answered", headline: null, actor_type: "system", actor_name: null } });
     render(<GateDecisionRecord record={gate} />);
+    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Review: an analyst checks the threat package");
     expect(screen.getByTestId("ctem-gate-record-next").textContent).toContain("Answered by a person");
   });
 
   it("draws both links through the design-system link", () => {
     render(<GateDecisionRecord record={rec({})} />);
+    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
     const decision = screen.getByRole("link", { name: "Open the decision" });
     const agent = screen.getByRole("link", { name: "CTEM Validator" });
     expect(decision.getAttribute("href")).toBe("/tasks/work-items/w-1");
@@ -248,7 +254,7 @@ describe("GateDecisionRecord", () => {
 
   it("never prints the id of a person it cannot name", () => {
     render(<GateDecisionRecord record={rec({ answered_by: { id: USER, name: null } })} />);
-    expect(screen.getByTestId("ctem-gate-record-by").querySelector("dd")?.textContent).toBe("a person");
+    expect(screen.getByTestId("ctem-gate-record-by").textContent).toBe("A person chose Launch the atomic test");
     expect(screen.queryByText(new RegExp(USER))).toBeNull();
   });
 
@@ -259,79 +265,72 @@ describe("GateDecisionRecord", () => {
     expect(screen.queryByTestId("ctem-gate-record-option")).toBeNull();
   });
 
-  it("dates an expired gate by its deadline and keeps the asked time", () => {
+  it("dates an expired gate by its deadline on its line and keeps the asked time in Details", () => {
     render(
       <GateDecisionRecord record={rec({ status: "expired", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: null, next: null, asked_at: "2026-11-22T08:17:00Z", deadline: "2026-11-23T08:17:00Z" })} />,
     );
-    // The header carries the expiry (the deadline), never the ask time again.
-    expect(screen.getAllByText(/Nov 23, 2026/)).toHaveLength(1);
-    expect(screen.getByTestId("ctem-gate-record-asked-at").textContent).toContain("Nov 22, 2026");
-    expect(screen.getAllByText(/Nov 22, 2026/)).toHaveLength(1);
+    expect(screen.getByTestId("ctem-gate-record-at").textContent).toMatch(/Nov 23/);
+    expect(screen.queryByText(/Nov 22/)).toBeNull();
+    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
+    expect(screen.getByTestId("ctem-gate-record-asked-at").textContent).toMatch(/Nov 22/);
   });
 
-  it("titles the step of an expired gate No answer and of a cancelled gate Cancelled, never Decided (UX r3 B7 on #1708)", () => {
+  it("never titles an expired or cancelled gate Decided (UX r3 B7 on #1708)", () => {
     const { unmount } = render(
       <GateDecisionRecord record={rec({ status: "expired", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: 4 * 3600, next: null })} />,
     );
-    const expiredStep = screen.getByTestId("ctem-gate-record-step-decided");
-    expect(expiredStep.getAttribute("aria-label")).toBe("No answer");
     expect(screen.queryByText("Decided")).toBeNull();
     unmount();
     render(
       <GateDecisionRecord record={rec({ status: "cancelled", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: 3600, next: null })} />,
     );
-    expect(screen.getByTestId("ctem-gate-record-step-decided").getAttribute("aria-label")).toBe("Cancelled");
+    expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Cancelled");
     expect(screen.queryByText("Decided")).toBeNull();
   });
 
   it("draws the Asked by agent chip label through TruncatedText so a cut name gets its tooltip (UX r3 B6 on #1708)", () => {
     render(<GateDecisionRecord record={rec({})} />);
-    const askedBy = screen.getByTestId("ctem-gate-record-asked-by");
-    const link = askedBy.querySelector("a");
+    fireEvent.click(screen.getByTestId("ctem-gate-record-details-toggle"));
+    const link = screen.getByTestId("ctem-gate-record-asked-by").querySelector("a");
     expect(link).toBeTruthy();
-    // TruncatedText is a Radix tooltip trigger: its span carries data-state.
     expect(link?.querySelector("span[data-state]")).toBeTruthy();
   });
 
-  it("shows no header time on a cancelled gate", () => {
+  it("shows no line time on a cancelled gate", () => {
     render(
       <GateDecisionRecord record={rec({ status: "cancelled", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: null, next: null, asked_at: "2026-11-22T08:17:00Z", deadline: "2026-11-23T08:17:00Z" })} />,
     );
-    // Only the asked time, in the grid: the cancellation time is not known.
-    expect(screen.getAllByText(/Nov 22, 2026/)).toHaveLength(1);
-    expect(screen.queryByText(/Nov 23, 2026/)).toBeNull();
+    expect(screen.queryByTestId("ctem-gate-record-at")).toBeNull();
+    expect(screen.queryByText(/Nov 23/)).toBeNull();
   });
 
-  it("shows a policy pass with its reason and no person", () => {
+  it("shows a policy pass with its reason on the line and no person", () => {
     render(
       <GateDecisionRecord record={rec({ status: "passed_automatically", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: null, asked_of: null, reason: { kind: "runbook", runbook: "RB-FW-12" }, passed_at: "2026-11-23T11:00:00Z" })} />,
     );
     expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Passed automatically");
-    expect(screen.getByTestId("ctem-gate-record-reason").querySelector("dd")?.textContent).toBe("Pre-approved runbook RB-FW-12");
+    expect(screen.getByTestId("ctem-gate-record-reason").textContent).toBe("Pre-approved runbook RB-FW-12");
     expect(screen.queryByTestId("ctem-gate-record-by")).toBeNull();
     expect(screen.queryByTestId("ctem-gate-record-asked-at")).toBeNull();
   });
 
-  it("shows a waiting gate with who it was asked of and since when", () => {
+  it("shows a waiting gate with who it was asked of, the wait and the deadline on one line", () => {
     render(
       <GateDecisionRecord record={rec({ status: "waiting", answered_at: null, answered_by: null, option: null, comment: null, surface: null, next: null, deadline: "2026-11-24T12:00:00Z" })} />,
     );
     expect(screen.getByTestId("ctem-gate-record-status").textContent).toBe("Waiting");
-    // One reading of the wait: the grid alone, no relative time and no asked time in the header.
     expect(screen.queryByTestId("ctem-gate-record-since")).toBeNull();
-    expect(screen.getAllByText(/Nov 23, 2026/)).toHaveLength(1);
-    expect(screen.getByTestId("ctem-gate-record-asked-of").textContent).toContain("Samuel Hassine");
-    expect(screen.getByTestId("ctem-gate-record-deadline")).toBeTruthy();
-    expect(screen.getByTestId("ctem-gate-record-wait").textContent).toContain("Waiting for");
+    expect(screen.getByTestId("ctem-gate-record-asked-of").textContent).toBe("Asked of Samuel Hassine");
+    expect(screen.getByTestId("ctem-gate-record-deadline").textContent).toMatch(/Deadline Nov 24/);
+    expect(screen.getByTestId("ctem-gate-record-wait").textContent).toContain("Waiting");
   });
 
-  it("draws no Decided step on a waiting gate and no link away in its Asked step: the decision is answered on the page", () => {
+  it("draws no answer and no link away on a waiting gate: the decision is answered on the page", () => {
     render(
       <GateDecisionRecord record={rec({ status: "waiting", answered_at: null, answered_by: null, option: null, comment: null, surface: null, next: null })} />,
     );
-    expect(screen.queryByTestId("ctem-gate-record-step-decided")).toBeNull();
+    expect(screen.queryByTestId("ctem-gate-record-by")).toBeNull();
     expect(screen.queryByText("Decided")).toBeNull();
-    expect(screen.getByTestId("ctem-gate-record-step-asked")).toBeInTheDocument();
     expect(screen.queryByTestId("ctem-gate-record-decision")).toBeNull();
     expect(screen.queryByText("Open the decision")).toBeNull();
   });
@@ -355,7 +354,7 @@ describe("the gate cards read the record first", () => {
   it("Remediation decision: an answered record replaces the outcome line", () => {
     const record = rec({ key: "ctem.remediation.decision", option: { key: "B", label: "Upgrade nginx" } });
     render(<CaseRemediationDecision caseId="c1" history={[ev({ from: "ctem.remediation.decision" })]} gates={[record]} />);
-    expect(screen.getByTestId("ctem-case-remediation-record-option").querySelector("dd")?.textContent).toBe("Upgrade nginx");
+    expect(screen.getByTestId("ctem-case-remediation-record-option").textContent).toBe("Upgrade nginx");
     expect(screen.queryByTestId("ctem-case-remediation-outcome")).toBeNull();
     expect(screen.queryByTestId("ctem-case-remediation-elsewhere")).toBeNull();
   });

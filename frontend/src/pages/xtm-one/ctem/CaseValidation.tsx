@@ -30,7 +30,10 @@ import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } f
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
-import { validationScopeLine } from "./validation-sample";
+import { namedRunGroups, splitValidationNote, validationScopeLine } from "./validation-sample";
+import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
+import { Button } from "@/components/ui/button";
+import { useState } from "react";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
 /** The result word of a validation reference, translated where drawn. @i18n-keys */
@@ -68,8 +71,44 @@ function resultLabel(v: { result: string; reported_result?: string }): string | 
   return v.result in RESULT_LABEL ? RESULT_LABEL[v.result as keyof typeof RESULT_LABEL] : null;
 }
 
-/** A raw object id (a UUID), which the page never prints (#4805). */
-const RAW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * The note of a validation run (#4805, change 9): a structured note (bold outcome, fact bullets) as safe markdown,
+ * the outcome and three bullets shown, the rest behind Details; a plain note as it was typed, on one line.
+ */
+function ValidationNote({ note }: { note: string }) {
+  const { t_i18n } = useFormatter();
+  const [open, setOpen] = useState(false);
+  const parts = splitValidationNote(note);
+  if (!parts.structured) {
+    return (
+      <span className="min-w-0 text-default-secondary" data-testid="ctem-case-validation-note">
+        <TruncatedText text={note} />
+      </span>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-note" data-structured="">
+      <MarkdownText text={parts.head} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText />
+      {parts.rest && (
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 self-start px-1 text-default-secondary"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            data-testid="ctem-case-validation-note-toggle"
+          >
+            <CaseIcon name={open ? "chevron-up" : "chevron-down"} />
+            {open ? t_i18n("Hide details") : t_i18n("Details")}
+          </Button>
+          {open && <MarkdownText text={parts.rest} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText testId="ctem-case-validation-note-rest" />}
+        </>
+      )}
+    </div>
+  );
+}
 
 /** The icon of each result, before its word (#1679, point 5). */
 const RESULT_ICON: Record<keyof typeof RESULT_LABEL, IconName> = {
@@ -227,7 +266,7 @@ export function CaseValidation({
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
               const scopeLine = validationScopeLine(v, t_i18n);
               // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
-              const order = (v.run_order ?? []).filter((group) => !RAW_ID.test(group.trim()));
+              const order = namedRunGroups(v.run_order);
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -260,11 +299,7 @@ export function CaseValidation({
                       <TruncatedText text={scopeLine} />
                     </span>
                   )}
-                  {v.note && (
-                    <span className="min-w-0 text-default-secondary" data-testid="ctem-case-validation-note">
-                      <TruncatedText text={v.note} />
-                    </span>
-                  )}
+                  {v.note && <ValidationNote note={v.note} />}
                   {needsVersionRead && (
                     <span className="text-default-secondary" data-testid="ctem-case-validation-hint">
                       {t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}

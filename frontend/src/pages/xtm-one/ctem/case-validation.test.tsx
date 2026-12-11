@@ -5,7 +5,7 @@
 // the card out of the page unless OpenAEV is not connected (#2786).
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
@@ -91,6 +91,30 @@ describe("CaseValidation", () => {
     expect(screen.queryByText(/pin run/)).toBeNull();
     expect(screen.queryByTestId("unified-decision-card")).toBeNull();
     expect(state.calls.every((c) => (c as { enabled: boolean }).enabled === false)).toBe(true);
+  });
+
+  it("renders a structured note as markdown, outcome and three bullets shown, the rest behind Details (#4805)", () => {
+    const note = "**Validation failed: the port is still open.**\n- Port 443 open on web-01\n- Port 8443 open on web-01\n- TLS 1.0 accepted\n- Scan ran from the DMZ scanner";
+    renderWithProviders(<CaseValidation caseId="c1" validations={[{ ...SAFE, note }]} history={[]} />);
+    const shown = screen.getByTestId("ctem-case-validation-note");
+    expect(shown.querySelector("strong")?.textContent).toBe("Validation failed: the port is still open.");
+    expect(shown.querySelectorAll("li")).toHaveLength(3);
+    expect(screen.queryByText("Scan ran from the DMZ scanner")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctem-case-validation-note-toggle"));
+    expect(screen.getByTestId("ctem-case-validation-note-rest").textContent).toContain("Scan ran from the DMZ scanner");
+  });
+
+  it("keeps a plain note as it was typed (#4805)", () => {
+    renderWithProviders(<CaseValidation caseId="c1" validations={[{ ...SAFE, note: "No exploit path found." }]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-note").hasAttribute("data-structured")).toBe(false);
+    expect(screen.getByTestId("ctem-case-validation-note").textContent).toBe("No exploit path found.");
+  });
+
+  it("never prints a group the run names only by its raw id (#4805)", () => {
+    const raw = { ...SAFE, run_order: ["DMZ web", "3f2b8c1e-9a4d-4e7b-8c21-5d6f7a8b9c0d"] };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[raw]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-order").textContent).toBe("1. DMZ web");
+    expect(screen.queryByText(/3f2b8c1e/)).toBeNull();
   });
 
   it("renders a waiting validation on the unified decision card", () => {
