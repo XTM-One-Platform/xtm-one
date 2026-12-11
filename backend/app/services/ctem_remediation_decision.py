@@ -70,15 +70,14 @@ FULLY_AUTONOMOUS = "autonomous"
 NOT_PRICED_DEFAULT = "no risk figures given"
 #: The figures of an option; each one names its source in ``sources`` (#2935).
 FIGURES: tuple[str, ...] = ("cost", "expected_loss_before", "expected_loss_after")
+#: The expected loss of an option counts only as this pair, read from one what-if or treatment plan (#4791).
+LOSS_PAIR: tuple[str, str] = ("expected_loss_before", "expected_loss_after")
+#: The one ``sources`` key that names the what-if or treatment plan both figures of the pair come from (#4791).
+LOSS_PAIR_SOURCE = "expected_loss"
 #: The room of one figure source (a scenario, what-if or treatment plan reference).
 SOURCE_LIMIT = 200
 #: The widest currency an effect line names: an ISO 4217 code is three letters (#2179).
 _WIDEST_CURRENCY = "XXX"
-#: The room of the case summary that leads the card's context (#4793): what was observed, what
-#: validation proved and how, why the decision is needed now. Refused when longer, never cut.
-SUMMARY_LIMIT = 600
-#: The waiting reason a card states when the fleet's gate waits (#4793): never the level or fleet name.
-GATE_WAITS_PLAIN = "Your fleet's settings ask a person to choose."
 
 
 class DecisionInputError(ValueError):
@@ -111,8 +110,13 @@ class RemediationOption:
 
     @property
     def priced(self) -> bool:
-        """Whether the option carries any risk figure (each one sourced, ``parse_options``)."""
-        return any(v is not None for v in (self.cost, self.expected_loss_before, self.expected_loss_after))
+        """Whether the option carries a cost or an expected loss pair (each sourced, ``parse_options``)."""
+        return self.cost is not None or self.loss_paired
+
+    @property
+    def loss_paired(self) -> bool:
+        """Whether both figures of the expected loss pair are given (#4791): a lone figure never prices the option."""
+        return self.expected_loss_before is not None and self.expected_loss_after is not None
 
 
 @dataclass(frozen=True)
@@ -125,47 +129,11 @@ class Decision:
     figures_shown: bool = True
     notes: list[str] = field(default_factory=list)
     trail_reason: str = ""
-    #: The waiting reason the decision card states, in plain words, when it differs from ``reason`` (#4793).
-    card_reason: str = ""
 
     @property
     def case_reason(self) -> str:
         """The reason written on the case trail, which every viewer of the case reads: never an OpenCRQ figure."""
         return self.trail_reason or self.reason
-
-    @property
-    def ask_reason(self) -> str:
-        """The reason the decision card states (#4793): the gate's internals stay in ``reason`` and the trail."""
-        return self.card_reason or self.reason
-
-
-def case_summary(value: Any) -> str:
-    """The case facts that lead the decision card (#4793), whitespace collapsed; refused when missing or unreadable.
-
-    Refused, never cut (#3609): the decider reads what the agent meant, and the
-    agent rewrites it shorter or in plain words.
-    """
-    from app.services.decision_ask import unreadable_reasons
-
-    text = " ".join(str(value or "").split())
-    if not text:
-        raise DecisionInputError(
-            "summary is required: the case facts the person decides on, in plain words (what was observed, "
-            "from which source, passive or active, and when; what validation proved and how; why the decision "
-            f"is needed now), at most {SUMMARY_LIMIT} characters"
-        )
-    if len(text) > SUMMARY_LIMIT:
-        raise DecisionInputError(
-            f"summary is {len(text)} characters, the card holds {SUMMARY_LIMIT}: write it shorter and put "
-            "the detail in the case notes"
-        )
-    reasons = unreadable_reasons(text)
-    if reasons:
-        raise DecisionInputError(
-            f"summary is read by a person on the decision card and holds {'; '.join(reasons)}. "
-            "Write it in plain words and put the id in the case notes"
-        )
-    return text
 
 
 def _number(value: Any, name: str) -> float | None:
@@ -199,23 +167,29 @@ def _field(item: dict[str, Any], name: str, key: str, problems: list[str]) -> st
     return text
 
 
-def _sources(item: dict[str, Any], key: str, problems: list[str]) -> set[str]:
+def _sources(item: dict[str, Any], key: str, problems: list[str]) -> dict[str, str]:
     """The figures of *item* that name a source (#2935): ``sources`` maps a figure name to its reference.
 
-    A reference over its room is added to *problems* (#3609).
+    ``sources.expected_loss`` names the one what-if or treatment plan both figures of the
+    expected loss pair were read from (#4791). A reference over its room is added to
+    *problems* (#3609).
     """
     raw = item.get("sources")
     if raw is None or raw == "":
-        return set()
+        return {}
     if not isinstance(raw, dict):
         raise DecisionInputError(f"option {key or '?'} sources must be an object keyed by figure name")
-    named: set[str] = set()
+    named: dict[str, str] = {}
     for name, value in raw.items():
         text = " ".join(str(value or "").split())
         if len(text) > SOURCE_LIMIT:
             problems.append(f"option {key or '?'} sources.{name} is {len(text)} characters, at most {SOURCE_LIMIT}")
         if text:
-            named.add(str(name))
+            named[str(name)] = text
+    shared = named.pop(LOSS_PAIR_SOURCE, "")
+    if shared:
+        for name in LOSS_PAIR:
+            named.setdefault(name, shared)
     return named
 
 
@@ -229,7 +203,7 @@ def _length_refusal(problems: list[str]) -> DecisionInputError:
     )
 
 
-def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
+def _check_sourced(option: RemediationOption, sourced: dict[str, str]) -> None:
     """Refuse a figure no source backs (#2935), before any gate or threshold is read.
 
     A cost or an expected loss is what a risk quantification tool returned for this
@@ -244,6 +218,35 @@ def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
             f"scenario, what-if or treatment plan each figure was read from in sources (sources.{missing[0]}), "
             "or leave the figure out and say why in not_priced_reason: the card then shows it as not priced. "
             "Never estimate a cost or an expected loss"
+        )
+    _check_loss_pair(option, sourced)
+
+
+def _check_loss_pair(option: RemediationOption, sourced: dict[str, str]) -> None:
+    """Refuse an expected loss that is not a before/after pair from one what-if or treatment plan (#4791).
+
+    A lone ``expected_loss_before`` is a figure the option does not change: most often a
+    scenario figure held as context. Shown as the option's price, it reads as a risk the
+    fix removes, and through :func:`case_expected_loss` it would decide the threshold.
+    """
+    given = [name for name in LOSS_PAIR if getattr(option, name) is not None]
+    if not given:
+        return
+    rule = (
+        "an expected loss counts only as a pair, expected_loss_before and expected_loss_after read from the "
+        "same what-if or treatment plan of this option (one source, sources.expected_loss)"
+    )
+    fix = (
+        "Leave both out and say why in not_priced_reason, or run the what-if for this option and give both. "
+        "A scenario figure held as context is never an option figure"
+    )
+    if len(given) == 1:
+        missing = next(name for name in LOSS_PAIR if name not in given)
+        raise DecisionInputError(f"option {option.key} gives {given[0]} without {missing}: {rule}. {fix}")
+    before, after = (sourced.get(name, "").casefold() for name in LOSS_PAIR)
+    if before != after:
+        raise DecisionInputError(
+            f"option {option.key} reads expected_loss_before and expected_loss_after from two sources: {rule}. {fix}"
         )
 
 
@@ -487,8 +490,12 @@ def recommended(options: list[RemediationOption], recommendation: str) -> Remedi
 
 
 def case_expected_loss(options: list[RemediationOption]) -> float | None:
-    """The case's expected loss before any treatment: the largest ``expected_loss_before`` given, else unknown."""
-    known = [o.expected_loss_before for o in options if o.expected_loss_before is not None]
+    """The case's expected loss before any treatment: the largest paired ``expected_loss_before``, else unknown.
+
+    Only an option carrying both figures of the pair counts (#4791): a lone figure is
+    never the case's expected loss, so it never decides the approval threshold.
+    """
+    known = [o.expected_loss_before for o in options if o.loss_paired and o.expected_loss_before is not None]
     return max(known) if known else None
 
 
@@ -569,9 +576,7 @@ def decide(
     """
     choice = recommended(options, recommendation)
     if gate_waits:
-        return Decision(
-            True, f"the gate waits ({gate_by})", figures_shown=figures_visible, card_reason=GATE_WAITS_PLAIN
-        )
+        return Decision(True, f"the gate waits ({gate_by})", figures_shown=figures_visible)
     if choice.tenant_wide:
         return Decision(
             True,
@@ -653,25 +658,26 @@ def option_effect(option: RemediationOption, *, figures: bool, currency: str = "
 def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> str:
     """The effect line of *option*, whole, before any room is applied."""
     parts: list[str] = []
-    # Nothing to print as figures: what the option leaves and takes leads, and "not priced" with its
-    # reason follows them, never "cost unknown" three times (#2174, #4793).
-    unpriced = figures and not option.priced
-    if figures and not unpriced:
+    if figures and not option.priced:
+        # Nothing to print as figures: say why, never "cost unknown" three times (#2174).
+        parts.append(f"not priced: {option.not_priced_reason or NOT_PRICED_DEFAULT}")
+    elif figures:
         # Per figure (#2935): a figure left out reads "not priced", never an invented reduction.
         parts.append(f"cost {_money(option.cost, currency)}")
-        parts.append(
-            f"expected loss {_money(option.expected_loss_before, currency)} before, "
-            f"{_money(option.expected_loss_after, currency)} after"
-        )
-        if option.not_priced_reason and None in (option.cost, option.expected_loss_before, option.expected_loss_after):
+        if option.loss_paired:
+            parts.append(
+                f"expected loss {_money(option.expected_loss_before, currency)} before, "
+                f"{_money(option.expected_loss_after, currency)} after"
+            )
+        else:
+            # Never a lone "before" amount (#4791): it would read as the price of the fix.
+            parts.append("expected loss not priced")
+        if option.not_priced_reason and (option.cost is None or not option.loss_paired):
             parts.append(f"not priced: {option.not_priced_reason}")
     if option.residual_risk:
-        # A separator after the label: the caller's text reads as its own phrase (#4793).
-        parts.append(f"residual risk: {option.residual_risk}")
+        parts.append(f"residual risk {option.residual_risk}")
     if option.time_to_apply:
         parts.append(f"time to apply {option.time_to_apply}")
-    if unpriced:
-        parts.append(f"not priced: {option.not_priced_reason or NOT_PRICED_DEFAULT}")
     if option.preapproved:
         parts.append(f"pre-approved runbook {option.runbook}")
     if option.tenant_wide:
@@ -721,7 +727,6 @@ def decision_ask(
     severity: str = "",
     sla_due_at: Any = None,
     rate_line: str = "",
-    summary: str = "",
 ) -> dict[str, Any]:
     """The ask of the unified decision system for a waiting remediation decision, validated by ``normalize_ask``.
 
@@ -731,31 +736,16 @@ def decision_ask(
     *sla_due_at* is the ask's deadline, which the card shows in the reader's time
     zone (#2174). *case_title* is platform-derived: its ids are kept out of the
     question (#4484); the card's guard still refuses the caller's own text.
-
-    The context leads with the case facts the person decides on (#4793): the
-    severity and *summary* (:func:`case_summary`), then why it waits in plain
-    words (*reason*: a sentence of its own when it opens with a capital, e.g.
-    :data:`GATE_WAITS_PLAIN`), and the reference rate last, once, only when an
-    option carries a figure.
     """
     from app.services.decision_ask import normalize_ask
 
     choice = recommended(options, recommendation)
     lead = f"{severity.strip()} case. " if severity and severity.strip() else ""
-    facts = " ".join(str(summary or "").split())
-    if facts and facts[-1] not in ".!?":
-        facts += "."
-    why = (reason or "").strip()
-    if why[:1].isupper():
-        waits = why if why[-1:] in ".!?" else f"{why}."
-    else:
-        waits = f"The remediation decision waits because {why.rstrip('.')}."
-    priced = figures and any(o.priced for o in options)
     ask: dict[str, Any] = {
         "question": _text(readable_case_question(case_title), 500),
         "context": _text(
-            " ".join(part for part in (f"{lead}{facts}".strip(), waits) if part)
-            + (f" {rate_line}" if priced and rate_line else ""),
+            f"{lead}The remediation decision waits because {reason}."
+            + (f" {rate_line}" if figures and rate_line else ""),
             800,
         ),
         "options": [
@@ -776,22 +766,6 @@ def decision_ask(
     if normalized is None:  # pragma: no cover - the ask above is never empty
         raise DecisionInputError("the decision could not be built")
     return normalized
-
-
-def decision_description(summary: str, case_url: str, case_id: Any, decision: Decision) -> str:
-    """The work item description of a waiting remediation decision (#4793).
-
-    The case facts and the case link first, the plain waiting reason after them;
-    the gate's internals (its key, the level or pin and the fleet) only in one
-    trailing references line, for whoever audits the item.
-    """
-    facts = " ".join(str(summary or "").split())
-    lines = [facts] if facts else []
-    lines.append(f"The case: {case_url}" if case_url else f"The case: CTEM case {case_id}")
-    if decision.ask_reason != decision.reason:
-        lines.append(decision.ask_reason)
-    lines.append(f"References: CTEM case {case_id}; gate {GATE_KEY}; {decision.reason}.")
-    return "\n\n".join(lines)
 
 
 def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
