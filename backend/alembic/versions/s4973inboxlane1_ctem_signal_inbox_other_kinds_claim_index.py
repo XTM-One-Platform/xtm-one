@@ -13,7 +13,7 @@ built by ``_ensure_model_indexes`` after the upgrade if the build times out),
 never ``CONCURRENTLY``, which hung a rollout under the migration lock.
 
 Revision ID: s4973inboxlane1
-Revises: h3597hubconn01
+Revises: s4972gateclk01
 """
 
 from collections.abc import Sequence
@@ -26,7 +26,7 @@ from app.core.migration_ddl import create_index_in_place, set_lock_timeout, term
 revision: str = "s4973inboxlane1"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | Sequence[str] | None = "h3597hubconn01"
+down_revision: str | Sequence[str] | None = "s4972gateclk01"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
