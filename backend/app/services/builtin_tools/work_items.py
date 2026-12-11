@@ -1902,7 +1902,7 @@ def build_work_item_tools(
             logger.error("get_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to read the work item. Please try again."
         if item is None:
-            return f"Work item `{work_item_id}` not found or not accessible."
+            return await _unreadable_item_text(work_item_id)
         if outside:
             return f"Work item `{work_item_id}` is {outside}."
         item = await _with_recipient_line(item)
@@ -1917,6 +1917,22 @@ def build_work_item_tools(
             content=_full_item_text(item, refs, gone, registered, _own_run_ids(), offset, max_chars, field),
             structured=json.loads(json.dumps(item, default=str)),
         )
+
+    async def _unreadable_item_text(work_item_id: str) -> str:
+        """Why get_work_item read nothing: an item outside the readable workspaces, or no such id (#4947)."""
+        from app.services.work_item import work_item_exists
+
+        try:
+            exists = await work_item_exists(work_item_id)
+        except Exception as exc:
+            logger.warning("get_work_item existence read failed: %s", format_exception_message(exc))
+            exists = False
+        if exists:
+            return (
+                f"Work item `{work_item_id}` exists but is outside your readable workspaces: "
+                "it is filed in a workspace this agent's run may not read."
+            )
+        return f"Work item `{work_item_id}` not found or not accessible."
 
     async def _outside_scope(item: dict, *, allow_all: bool) -> str | None:
         """Why *item* is outside this agent's default scope, else None.
