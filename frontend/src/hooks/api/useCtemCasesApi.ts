@@ -667,6 +667,23 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
+/** The end-of-scoping record of a case (#4954), the Threat Relevance Analyst's figures as given. */
+export interface CtemCaseScopingRecord {
+  verdict: "proven affected" | "proven not affected" | "unproven";
+  relevance: { score: number | null; bar: number | null; relevant: boolean | null; override: string | null } | null;
+  factors: { name: string | null; score: number | null; applicable: boolean | null; basis: string | null }[];
+  assets: { name: string | null; primary: boolean | null; basis: string | null }[];
+  hunts: { source: string | null; query_summary: string | null; window: string | null; result: string | null }[];
+  context_fields: (string | { name: string | null; value: string | null })[];
+  refs: { run_id: string | null; task_id: string | null; stix_ids: string[] };
+  summary: string | null;
+  /** `note`: read from a `Verdict scoping:` note of a case scoped before the record existed. */
+  source: "record" | "note";
+  at: string;
+  earlier_count: number;
+  earlier: { verdict: string | null; at: string; source: string | null; summary: string | null }[];
+}
+
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
@@ -694,6 +711,8 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
   scenario?: CtemCaseScenario | null;
+  /** Null before scoping wrote a verdict; absent on an API older than #4954. */
+  scoping?: CtemCaseScopingRecord | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;
@@ -1418,29 +1437,6 @@ export function useCtemCaseOpening() {
     retry: ctemCasesRetry,
     // While cases open from the waiting signals the count falls: read it again every few seconds.
     refetchInterval: (query) => (query.state.data?.on && query.state.data.waiting > 0 ? 3000 : REFETCH_INTERVAL_SLOW),
-  });
-}
-
-/** The routing steps of a case owner (#4963), in order, then a person's choice and the rest. */
-export const CTEM_CASE_ROUTING_BASES = ["asset_group", "primary_asset", "default", "decider", "person", "other"] as const;
-export type CtemCaseRoutingBasis = (typeof CTEM_CASE_ROUTING_BASES)[number];
-
-/** How open cases get their owner (#4963): the default owner setting, its seed, the decide groups, the counts. */
-export interface CtemCaseRouting {
-  default_owner: string;
-  seed: string;
-  decide_groups: string[];
-  open: number;
-  counts: Record<CtemCaseRoutingBasis, number>;
-}
-
-/** GET /ctem-cases/routing, administrators only (#4963). */
-export function useCtemCaseRouting(enabled = true) {
-  return useQuery<CtemCaseRouting>({
-    queryKey: ["ctem-cases", "routing"],
-    queryFn: () => api.get("/ctem-cases/routing"),
-    retry: ctemCasesRetry,
-    enabled,
   });
 }
 
