@@ -2337,7 +2337,12 @@ async def _decide_rows(
             try:
                 async with db.begin_nested():
                     await decide()
-            except Exception:
+            except Exception as exc:
+                if session_unusable(exc):
+                    # #4687: a lost or invalidated connection is no row's failure: every next row would
+                    # fail on the same dead transaction and the caller's commit raise PendingRollbackError.
+                    # The batch ends here; the caller rolls the session back.
+                    raise
                 logger.warning("CTEM scope gate: signal %s not decided by the recheck", row_id, exc_info=True)
                 row.updated_at = at
                 counts["failed"] = counts.get("failed", 0) + 1
@@ -2350,6 +2355,21 @@ async def _decide_rows(
                 slowest.clear()
                 slowest.update(timings)
                 slowest["total"] = took
+
+
+def session_unusable(exc: BaseException) -> bool:
+    """#4687: whether *exc* left the session's transaction unusable (its connection lost or invalidated).
+
+    A ``PendingRollbackError`` (an earlier failure invalidated the transaction) or a transient database
+    failure (:func:`app.core.db_availability.is_transient_database_error`: an invalidated connection, a
+    pool timeout, a failed connect, a lost-connection SQLSTATE). Such an error is never a row's own: the
+    batch stops and its caller rolls the session back before any further use.
+    """
+    from sqlalchemy.exc import PendingRollbackError
+
+    from app.core.db_availability import is_transient_database_error
+
+    return isinstance(exc, PendingRollbackError) or is_transient_database_error(exc)
 
 
 #: #3044: the seconds before a pass deadline the OpenCTI reads of :func:`_decide_again` leave to deciding.

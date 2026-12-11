@@ -29,6 +29,16 @@ from tests.scratch_database import ALL_TABLES, scratch_database
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def _allow_stdio_servers(monkeypatch):
+    """Stdio servers (and bundles whose server names no transport, stdio by
+    default) are this module's vehicle: the DISABLE_STDIO_MCP_SERVERS switch,
+    on by default, is covered by tests/test_mcp_stdio_launch_switch.py."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+
+
 def _bundle(server: dict) -> dict:
     return {
         "version": 3,

@@ -77,9 +77,9 @@ async def test_a_handover_its_holders_owner_cannot_open_grants_nothing() -> None
     configuration stays and grants nothing."""
     async with _temp_database() as sessions, sessions() as session:
         person = await _make_user(session, email="p4@example.com")
-        holder = await _make_user(session, email="b4-owner@example.com")
+        peer_owner = await _make_user(session, email="b4-owner@example.com")
         source = await _private_agent(session, person, name="Agent A4")
-        peer = await _private_agent(session, holder, name="Agent B4")
+        peer = await _private_agent(session, peer_owner, name="Agent B4")
         source.handover_agent_ids = [str(peer.id)]
         source.handover_types = {str(peer.id): "consult"}
         # Nothing judged yet: the stored list deprecates nothing.

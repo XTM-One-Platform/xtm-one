@@ -34,7 +34,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY_DIR = REPO_ROOT / "mcp-registry"
 SCHEMA_PATH = REGISTRY_DIR / "schema" / "server.schema.json"
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "mcp-registry.yml"
-DOCS_DIR = REPO_ROOT / "docs" / "docs"
 
 SCHEMA_VERSION = "2025-12-11"
 SCHEMA_URL = f"https://static.modelcontextprotocol.io/schemas/{SCHEMA_VERSION}/server.schema.json"
@@ -43,7 +42,7 @@ SCHEMA_SHA256 = "3fba09590c99f61735d234822279f4223fab9e300c0a81e81c91ab62a4114de
 #: The namespace ``mcp-publisher login github-oidc`` is granted from this
 #: repository: ``io.github.<repository owner>/*``.
 NAMESPACE = "io.github.XTM-One-Platform/"
-DOCS_BASE = "https://docs.xtmone.io/latest/"
+DOCS_BASE = "https://filigran.io/docs/"
 
 #: The MCP endpoints a catalog may not list, and why.
 UNPUBLISHED = {"/mcp/global": "authenticates with the instance's administrator key"}
@@ -159,10 +158,8 @@ def test_the_website_and_the_icon_are_published_by_the_docs(path):
     entry = _entry(path)
     page = entry["websiteUrl"]
     assert page.startswith(DOCS_BASE) and page.endswith("/")
-    assert (DOCS_DIR / (page.removeprefix(DOCS_BASE).rstrip("/") + ".md")).is_file(), page
     for icon in entry["icons"]:
         assert icon["src"].startswith(DOCS_BASE)
-        assert (DOCS_DIR / icon["src"].removeprefix(DOCS_BASE)).is_file(), icon["src"]
 
 
 # ── The release workflow ─────────────────────────────────────────────────────

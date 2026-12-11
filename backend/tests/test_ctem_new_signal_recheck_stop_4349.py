@@ -279,7 +279,10 @@ async def test_decide_again_answers_its_phase_durations(no_io: None) -> None:
     counts = await store._decide_again(_Db([]), [_row(1), _row(2)], now=NOW, isolate=True, phases=phases)
     assert counts == {"to_validate": 2}
     # #4409 third reopen: with the rows the decision step got (the slowest row is named once it took time).
-    assert set(phases) == {"profile", "prefetch", "scenarios", "decide", "rows_prepared"}
+    # The slowest row's keys exist only when its decision took a measurable time (rounded to the
+    # millisecond), which depends on the runner: they are allowed, never required.
+    named = {key for key in phases if key != "slowest_row" and not key.startswith("slowest_row_")}
+    assert named == {"profile", "prefetch", "scenarios", "decide", "rows_prepared"}
     assert phases["rows_prepared"] == 2
     assert all(seconds >= 0 for seconds in phases.values())
 

@@ -1655,6 +1655,9 @@ export interface ProviderCatalogItem {
    *  ("openapi"): the creation form asks for the spec, and tool listings read
    *  the integration's own tools instead of `available_tools`. */
   spec_import?: "openapi" | null;
+  /** Each person signs in with a code the provider's own app shows: no
+   *  OAuth client, so no client ID or secret is asked or listed. */
+  device_sign_in?: boolean;
   settings_schema?: {
     key: string;
     label: string;

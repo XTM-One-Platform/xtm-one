@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""One person's own OAuth account on a ``per_user`` integration.
+"""One person's own account (an OAuth sign-in or an API key) on a ``per_user`` integration.
 
 A token holder: its own tokens, status and account keys; every other column is
 read from its integration. Contract: ``dev-docs/integration-user-credentials.md``.
@@ -53,6 +53,9 @@ class IntegrationUserCredential(Base):
     granted_scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Fernet JSON: the account-derived ``extra_config`` keys (see the module doc).
     account_config_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The person's own API key on an ``api_key`` integration (#4714); never the
+    # integration's key, which stays its holder's.
+    api_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # ``connected`` / ``error`` / ``reauthorize``, as ``Integration.status``.
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="connected")
@@ -100,9 +103,6 @@ class IntegrationUserCredential(Base):
     #: account; a person's own credential is neither lent nor transferred.
     oauth_share_acknowledged = False
     oauth_token_owner_id = None
-    #: A person brings their own OAuth sign-in, never a key; the integration's
-    #: key, if it has one, is not theirs to read.
-    api_key_enc = None
 
 
 #: The holder's own columns; every other ``Integration`` column is read from the

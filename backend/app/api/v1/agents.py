@@ -92,6 +92,8 @@ from app.api.v1.helpers import (
     require_admin_for_company_managed,
     resolve_owner_emails,
     resolve_owner_names,
+    share_grants_change_refusal,
+    share_grants_snapshot,
     user_visible_filter,
     user_visible_query,
     wants_access_restriction,
@@ -1902,6 +1904,8 @@ async def update_agent(
 
     old_name = agent.name
     audience_before = handover_audience(agent)
+    # Share grants and tiers are the owner's and an admin's alone (#4681).
+    share_grants_before = share_grants_snapshot(agent)
     versioned_before = versioned_agent_values(agent)
     stored_work_item_owner_agent_ids = list(agent.work_item_owner_agent_ids or [])
     stored_trace_supervision_target_agent_ids = list(agent.trace_supervision_target_agent_ids or [])
@@ -2477,6 +2481,12 @@ async def update_agent(
     # Per-user sharing — after the company-managed toggle, since
     # ``access_restricted`` is only meaningful relative to it.
     await apply_user_share_fields(db, agent, body, partial=True)
+    # A config grantee edits the configuration, never who reaches the agent
+    # or with which tier: raising its own tier to config_with_chats would
+    # open every chat held with the agent (#4681).
+    share_refusal = share_grants_change_refusal(user.id, bool(user.is_admin), agent, share_grants_before)
+    if share_refusal is not None:
+        raise HTTPException(status_code=403, detail=share_refusal)
 
     # Owner transfer (admin only). Reassign the agent to another user and
     # cascade the new owner onto its assignments so the "assignment owner

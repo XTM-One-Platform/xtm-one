@@ -170,7 +170,6 @@ ALL_KEPT = {
     "handover_conditions": True,
     "work_item_owner_agent_ids": True,
 }
-ALL_GONE = dict.fromkeys(ALL_KEPT, False)
 
 
 async def _run_peers(sessions, holder_id: uuid.UUID, person: User) -> set[uuid.UUID]:
@@ -551,7 +550,7 @@ async def test_making_a_company_managed_agent_private_keeps_every_list() -> None
         rebound = await _tool(
             admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
         )
-        assert "not company-managed" not in rebound, rebound
+        assert "updated: handover_agent_ids" in rebound, rebound
         assert (await _references(sessions, company_id, target_id))["handover_agent_ids"]
 
 

@@ -7,7 +7,7 @@ DATA = {
     "name": "OpenCTI",
     "repo": "OpenCTI-Platform/opencti",
     "page": "https://filigran.io/products/opencti",
-    "docs": "https://docs.opencti.io",
+    "docs": "https://filigran.io/docs/opencti/",
     "docs_host": "docs.opencti.io",
     "docker": "opencti/platform",
     "ci": ("ci-main.yml", "master"),
@@ -98,7 +98,7 @@ DATA = {
         "next to OpenCTI.\n\n"
         "- **Docker**: [`opencti/platform`](https://hub.docker.com/r/opencti/platform), one tag per "
         "[release](https://github.com/OpenCTI-Platform/opencti/releases).\n"
-        "- **Helm and Terraform**: [installation guide](https://docs.opencti.io/latest/deployment/installation/).\n"
+        "- **Helm and Terraform**: [installation guide](https://filigran.io/docs/deploy/install/docker-compose/).\n"
         "- **Demonstration**: [demo.opencti.io](https://demo.opencti.io), reset every night on reference data."
     ),
     "editions": (
@@ -107,7 +107,7 @@ DATA = {
         "| Knowledge graph, investigations, dashboards, connectors | Yes | Yes |\n"
         "| Playbooks and priority intelligence requirements | | Yes |\n"
         "| AI: reports, file to STIX, natural language search, Ariane | | Yes |\n\n"
-        "The [documentation](https://docs.opencti.io) marks every Enterprise Edition feature; to get a license, "
+        "The [documentation](https://filigran.io/docs/opencti/) marks every Enterprise Edition feature; to get a license, "
         "[contact Filigran](https://filigran.io/contact)."
     ),
     "integrations": [

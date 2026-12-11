@@ -508,6 +508,8 @@ export function GeneralSection({
   const catalogEnabled = useAICatalogEnabled();
   // A decision agent asks the decision model one choice question per turn: no LLM loop to tune.
   const onDecisionModel = llmChoice === DECISION_MODEL_CHOICE;
+  // Share grants and tiers: the owner and an admin only (#4681); the server refuses anyone else.
+  const canChangeSharing = isAdmin || (Boolean(currentUserId) && agent.user_id === currentUserId);
 
   // Only the active persona version badge is rendered here, so a
   // single-row fetch suffices: the list is ordered by newest first and
@@ -1447,7 +1449,7 @@ export function GeneralSection({
                     .map((haId) => {
                       const ha = allAgents?.find((a) => a.id === haId);
                       const deprecated = agent.deprecated_handovers?.find((d) => d.id === haId);
-                      return { haId, ha, deprecated, name: ha?.name ?? deprecated?.name ?? t_i18n("Unknown agent") };
+                      return { haId, ha, deprecated, name: ha?.name ?? deprecated?.name ?? t_i18n("An agent you cannot open") };
                     })
                     .filter((x) => !!x.ha || !!x.deprecated)
                     .sort((a, b) => a.name.localeCompare(b.name))
@@ -1566,6 +1568,8 @@ export function GeneralSection({
       </Card>
 
       {/* Owner transfer + Group sharing (any user who can manage) + Company-managed toggle (admin only) */}
+      {/* Who the agent is shared with, and each tier, is the owner's and an
+          admin's alone (#4681): a config grantee sees the card read-only. */}
       {(canManage || isAdmin) && (
         <Card>
           <CardContent className="p-4 space-y-3">
@@ -1597,8 +1601,13 @@ export function GeneralSection({
               userSharing={userSharing}
               entityType="agent"
               isCompanyManaged={companyManaged}
-              disabled={isPending || !canManage}
+              disabled={isPending || !canManage || !canChangeSharing}
               restrictionCopy={canManage ? undefined : READ_ONLY_RESTRICTION_COPY}
+              readOnlyReason={
+                canManage && !canChangeSharing
+                  ? t_i18n("Only the owner or an admin can change who this agent is shared with and their access level.")
+                  : undefined
+              }
             />
             {!companyManaged && (
               <PersonalIntegrationsBanner

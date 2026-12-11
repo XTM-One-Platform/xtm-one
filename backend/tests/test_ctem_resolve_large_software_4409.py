@@ -110,11 +110,12 @@ def test_a_thousand_software_names_resolve_in_well_under_a_second() -> None:
         evidence={"cve": "CVE-2026-0001"},
         cve_software=software,
     )
-    started = time.monotonic()
+    # CPU time of this process: under pytest-xdist the wall clock also counts the wait for a shared CPU (#4737).
+    started = time.process_time()
     pa.tail_refs(software)
     pa.generic_refs(list(software))
     gate.resolve(profile, facts, pa.PrimaryAssetIndex(loaded=True, reachers=[]))
-    assert time.monotonic() - started < 2.0
+    assert time.process_time() - started < 2.0
 
 
 def test_a_thousand_names_sharing_common_words_resolve_in_well_under_a_second() -> None:
@@ -133,11 +134,12 @@ def test_a_thousand_names_sharing_common_words_resolve_in_well_under_a_second() 
         evidence={"cve": "CVE-2026-0002"},
         cve_software=tuple(software),
     )
-    started = time.monotonic()
+    # CPU time of this process, as above (#4737).
+    started = time.process_time()
     pa.tail_refs(software)
     pa.generic_refs(software)
     gate.resolve(profile, facts, pa.PrimaryAssetIndex(loaded=True, reachers=[]))
-    assert time.monotonic() - started < 2.0
+    assert time.process_time() - started < 2.0
 
 
 def test_sharing_keeps_every_value_a_pair_scan_would_match() -> None:

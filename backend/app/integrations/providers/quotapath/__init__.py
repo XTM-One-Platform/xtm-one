@@ -15,6 +15,13 @@ person on every call. Events by polling (``events``): no webhook in the API.
 Not in the public API, so not offered: disputes, adjustments and draws,
 payout-period approval or lock, CRM sync status, commission statement PDFs.
 Commission amounts are people data.
+
+Plan writes (create and update plans, paths, quotas, assignments, publish)
+are not in the public API v1 either: QuotaPath serves them from its hosted
+MCP server only (https://mcp.quotapath.com/api/mcp, OAuth, write scope, a
+QuotaPath admin), offered as the ``quotapath`` MCP preset. Its plan builder
+tools are named with write verbs, so each asks a person; previews and reads
+run unattended (``tests/test_quotapath_mcp_tool_classification.py``).
 """
 
 from __future__ import annotations

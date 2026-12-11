@@ -101,6 +101,8 @@ async def test_a_routed_stdio_server_is_refused_never_started(monkeypatch):
         return ROUTE
 
     monkeypatch.setattr(mcp_client, "runtime_egress_route", _route)
+    # The relay refusal, with stdio servers allowed (the switch refuses them all first).
+    monkeypatch.setattr(mcp_client._config.settings, "disable_stdio_mcp_servers", False)
     started: list[object] = []
     monkeypatch.setattr(mcp_client, "stdio_client", lambda *a, **k: started.append(a))
     config = mcp_client.MCPServerRuntime(

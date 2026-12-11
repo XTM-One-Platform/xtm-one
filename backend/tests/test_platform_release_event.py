@@ -90,6 +90,15 @@ def test_the_event_id_is_stable_per_build_and_fits_a_watch():
     assert a == pb.release_event_id("1.0.0", "abc")
     assert a != pb.release_event_id("1.0.0", "abd") and a != pb.release_event_id("1.0.1", "abc")
     assert len(pb.release_event_id("v" * 100, "f" * 64)) <= 64
+    # #4701: the follow-up of a mixed rollout has its own stable id, within a watch's 64 characters.
+    complete = pb.release_complete_event_id("1.0.0", "abc")
+    assert complete == pb.release_complete_event_id("1.0.0", "abc") and complete != a
+    assert len(pb.release_complete_event_id("v" * 100, "f" * 64)) <= 64
+
+
+def test_the_follow_up_is_a_filter_key_and_false_on_a_release():
+    assert "follow_up" in next(e for e in pe.catalog() if e["event"] == NAME)["filter_keys"]
+    assert _payload()["follow_up"] is False
 
 
 def test_an_own_scope_subscriber_hears_it_without_taking_part():
@@ -137,6 +146,33 @@ async def test_a_first_boot_publishes_once_with_a_stable_id(monkeypatch):
     name, data, event_id = published[0]
     assert name == NAME and event_id == pb.release_event_id("1.261104.0-dev.abc1234", "abc1234def")
     assert data["previous_git_sha"] == "0001111aaa"
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_publishes_under_its_own_id_and_runs_no_release_step(monkeypatch):
+    """#4701: the follow-up of a mixed rollout is published once under the -complete id; the release steps
+    (deployment check, tool notice, ask backfill) already ran with the release and do not run again."""
+    published: list = []
+    follow_up = {**_payload(), "follow_up": True, "rollout_complete": True}
+
+    async def upsert(db: object, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
+        return dict(follow_up)
+
+    async def publish(name, data, *, event_id=None):
+        published.append((name, data, event_id))
+        return event_id
+
+    from app.services import work_item_blocked_refs as refs_mod
+
+    checked: list = []
+    monkeypatch.setattr(pb, "_upsert_running_build", upsert)
+    monkeypatch.setattr(pe, "publish", publish)
+    monkeypatch.setattr(refs_mod, "schedule_release_check", checked.append)
+    await pb.record_running_build(object())
+    assert checked == []
+    [(name, data, event_id)] = published
+    assert name == NAME and data["rollout_complete"] is True and data["follow_up"] is True
+    assert event_id == pb.release_complete_event_id("1.261104.0-dev.abc1234", "abc1234def")
 
 
 @pytest.mark.asyncio

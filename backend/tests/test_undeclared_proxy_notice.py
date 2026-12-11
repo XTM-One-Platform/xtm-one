@@ -986,15 +986,8 @@ class TestTheSecurityAudit:
         assert report.overall_score == "needs_attention"
 
 
-def test_the_finding_links_a_section_the_documentation_has():
-    url = undeclared_proxy.CLIENT_ADDRESSES_DOCS_URL
-    assert "/deployment/configuration/#" in url
-    headings = [
-        line[4:].strip().lower().replace(" ", "-")
-        for line in CONFIGURATION_DOCS.read_text(encoding="utf-8").splitlines()
-        if line.startswith("### ")
-    ]
-    assert url.partition("#")[2] in headings
+def test_the_finding_links_the_configuration_page_of_the_documentation():
+    assert undeclared_proxy.CLIENT_ADDRESSES_DOCS_URL == "https://filigran.io/docs/deploy/configure/xtm-one/"
 
 
 def test_the_installation_guide_quotes_the_warning_as_it_is_logged():

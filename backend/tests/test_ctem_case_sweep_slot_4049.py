@@ -230,7 +230,7 @@ async def test_the_fleet_health_finding_names_the_cancelled_pass(
         await passes.run_pass("case sweep", stuck)
     [finding] = await signals._cancelled_pass_findings()
     assert finding.kind == "ctem_pass_cancelled"
-    assert finding.evidence == ["case sweep:2"]
+    assert finding.evidence == ["case_sweep:2"]
     assert "'case sweep' x2, last at " in finding.summary and "slot was given back" in finding.summary
     assert signals.FINDING_FIX["ctem_pass_cancelled"] == signals.FIX_OWNER
 

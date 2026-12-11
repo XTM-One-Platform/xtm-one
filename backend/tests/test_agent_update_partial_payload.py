@@ -43,6 +43,9 @@ class _IterableResult:
     def scalar_one_or_none(self):
         return None
 
+    def all(self):
+        return list(self._rows)
+
 
 class _FakeDB:
     def __init__(self):

@@ -11,6 +11,7 @@ guards and the no-account Data Map guard.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -837,3 +838,281 @@ async def test_resolve_tenant_urls_noop_for_purview_without_tenant_id(monkeypatc
         None,
     )
     assert "/common/" in authorize
+
+
+# ---------------------------------------------------------------------------
+# eDiscovery estimate statistics and purge (#4710)
+# ---------------------------------------------------------------------------
+
+_ESTIMATE = {
+    "id": "op-est",
+    "action": "estimateStatistics",
+    "status": "succeeded",
+    "indexedItemCount": 12,
+    "indexedItemsSize": 4096,
+    "unindexedItemCount": 0,
+    "mailboxCount": 3,
+    "siteCount": 0,
+}
+
+
+def _patch_graph_sequence(monkeypatch, *, estimate: dict | None, post_headers=None):
+    """GETs answer *estimate*; POSTs answer 202 with *post_headers*."""
+    calls: list[dict[str, Any]] = []
+
+    async def _fake(self, method, path, action, **kwargs):
+        calls.append({"method": method, "path": path, "action": action, **kwargs})
+        if method == "get":
+            return _FakeResp(200, estimate if estimate is not None else None), None
+        resp = _FakeResp(202)
+        resp.headers = post_headers or {}
+        return resp, None
+
+    monkeypatch.setattr(PurviewClient, "graph_request", _fake)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_last_estimate_returns_item_and_mailbox_counts(monkeypatch):
+    calls = _patch_graph_sequence(monkeypatch, estimate=_ESTIMATE)
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(action="last_estimate", case_id="case-1", search_id="s-1")
+    assert calls[0]["path"].endswith("/searches/s-1/lastEstimateStatisticsOperation")
+    assert "succeeded" in result
+    assert "indexedItemCount: 12" in result
+    assert "mailboxCount: 3" in result
+    assert "siteCount: 0" in result
+
+
+def test_fmt_operation_prints_estimate_statistics():
+    from app.integrations.providers.purview.ediscovery import _fmt_operation
+
+    assert "indexedItemCount: 12 | indexedItemsSize: 4096" in _fmt_operation(_ESTIMATE)
+    other = _fmt_operation({"action": "purgeData", "indexedItemCount": 5})
+    assert "indexedItemCount" not in other
+
+
+@pytest.mark.asyncio
+async def test_purge_with_matching_counts_starts_recoverable_purge(monkeypatch):
+    calls = _patch_graph_sequence(
+        monkeypatch,
+        estimate=_ESTIMATE,
+        post_headers={
+            "Location": "https://graph.microsoft.com/v1.0/security/cases/"
+            "ediscoveryCases/case-1/operations/op-purge"
+        },
+    )
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="purge",
+        case_id="case-1",
+        search_id="s-1",
+        expected_items=12,
+        expected_mailboxes=3,
+    )
+    post = calls[-1]
+    assert post["method"] == "post"
+    assert post["path"].endswith("/searches/s-1/purgeData")
+    assert post["json"] == {"purgeType": "recoverable", "purgeAreas": "mailboxes"}
+    assert "op-purge" in result
+
+
+@pytest.mark.asyncio
+async def test_purge_refused_on_mismatched_counts(monkeypatch):
+    calls = _patch_graph_sequence(monkeypatch, estimate=_ESTIMATE)
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="purge",
+        case_id="case-1",
+        search_id="s-1",
+        expected_items=11,
+        expected_mailboxes=3,
+    )
+    assert all(c["method"] == "get" for c in calls)
+    assert "Nothing was purged" in result
+
+
+@pytest.mark.asyncio
+async def test_purge_refused_without_prior_estimate(monkeypatch):
+    calls = _patch_graph_sequence(monkeypatch, estimate=None)
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="purge",
+        case_id="case-1",
+        search_id="s-1",
+        expected_items=12,
+        expected_mailboxes=3,
+    )
+    assert all(c["method"] == "get" for c in calls)
+    assert "no estimate" in result
+
+
+@pytest.mark.asyncio
+async def test_purge_refused_when_estimate_not_succeeded(monkeypatch):
+    calls = _patch_graph_sequence(
+        monkeypatch, estimate={**_ESTIMATE, "status": "running"}
+    )
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="purge",
+        case_id="case-1",
+        search_id="s-1",
+        expected_items=12,
+        expected_mailboxes=3,
+    )
+    assert all(c["method"] == "get" for c in calls)
+    assert "not 'succeeded'" in result
+
+
+@pytest.mark.asyncio
+async def test_purge_refused_without_expected_counts(monkeypatch):
+    calls = _patch_graph_sequence(monkeypatch, estimate=_ESTIMATE)
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(action="purge", case_id="case-1", search_id="s-1")
+    assert all(c["method"] == "get" for c in calls)
+    assert "expected_items and expected_mailboxes" in result
+
+
+@pytest.mark.asyncio
+async def test_purge_refuses_permanent_delete(monkeypatch):
+    calls = _patch_graph_sequence(monkeypatch, estimate=_ESTIMATE)
+    handler = _handlers()["manage_purview_ediscovery_search"]
+    result = await handler(
+        action="purge",
+        case_id="case-1",
+        search_id="s-1",
+        expected_items=12,
+        expected_mailboxes=3,
+        purge_type="permanentlyDelete",
+    )
+    assert calls == []
+    assert "refused" in result
+
+
+def test_purge_and_block_tools_are_hitl_gated_writes():
+    from app.services.tool_classification import infer_tool_type
+
+    by_name = {t.name: t for t in build_tools(_APP_TOKEN, CallableToolExecutor())}
+    assert by_name["manage_purview_ediscovery_search"].priority == 2
+    assert by_name["manage_tenant_allow_block_list"].priority == 2
+    assert infer_tool_type("manage_purview_ediscovery_search") != "read"
+    assert infer_tool_type("manage_tenant_allow_block_list") != "read"
+
+
+# ---------------------------------------------------------------------------
+# Tenant Allow/Block List (#4710)
+# ---------------------------------------------------------------------------
+
+
+def _patch_exchange(monkeypatch, rows: list[dict] | None = None, err: str | None = None):
+    calls: list[dict[str, Any]] = []
+
+    async def _fake(self, cmdlet, parameters, action):
+        calls.append({"cmdlet": cmdlet, "parameters": parameters})
+        return (rows or []), err
+
+    monkeypatch.setattr(PurviewClient, "exchange_invoke", _fake)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_block_sender_defaults_to_a_30_day_expiry(monkeypatch):
+    calls = _patch_exchange(monkeypatch, rows=[{"Identity": "entry-1"}])
+    handler = _handlers()["manage_tenant_allow_block_list"]
+    result = await handler(
+        action="block_sender", sender="Phisher@Example.com", notes="case 42"
+    )
+    params = calls[0]["parameters"]
+    assert calls[0]["cmdlet"] == "New-TenantAllowBlockListItems"
+    assert params["ListType"] == "Sender"
+    assert params["Block"] is True
+    assert params["Entries"] == ["phisher@example.com"]
+    assert "NoExpiration" not in params
+    expiry = datetime.strptime(params["ExpirationDate"], "%Y-%m-%dT%H:%M:%SZ")
+    days = (expiry.replace(tzinfo=UTC) - datetime.now(UTC)).days
+    assert 29 <= days <= 30
+    assert params["Notes"] == "case 42"
+    assert "entry-1" in result
+
+
+@pytest.mark.asyncio
+async def test_block_sender_never_expires_only_when_explicit(monkeypatch):
+    calls = _patch_exchange(monkeypatch)
+    handler = _handlers()["manage_tenant_allow_block_list"]
+    await handler(action="block_sender", sender="example.com", never_expire=True)
+    params = calls[0]["parameters"]
+    assert params["NoExpiration"] is True
+    assert "ExpirationDate" not in params
+
+
+@pytest.mark.asyncio
+async def test_block_sender_refuses_a_bad_sender_or_expiry(monkeypatch):
+    calls = _patch_exchange(monkeypatch)
+    handler = _handlers()["manage_tenant_allow_block_list"]
+    assert "is required" in await handler(action="block_sender", sender="")
+    assert "not an email address" in await handler(
+        action="block_sender", sender="*@example.com"
+    )
+    assert "between 1 and" in await handler(
+        action="block_sender", sender="example.com", expiry_days=0
+    )
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_list_and_remove_blocked_sender(monkeypatch):
+    calls = _patch_exchange(
+        monkeypatch,
+        rows=[
+            {
+                "Value": "phisher@example.com",
+                "Action": "Block",
+                "ExpirationDate": "2027-01-09T17:00:00Z",
+                "Identity": "entry-1",
+            },
+            {"Value": "other.com", "Action": "Block", "Identity": "entry-2"},
+        ],
+    )
+    handler = _handlers()["manage_tenant_allow_block_list"]
+    listed = await handler(action="list", sender="phisher@example.com")
+    assert "2027-01-09" in listed
+    assert "other.com" not in listed
+    removed = await handler(action="remove", sender="phisher@example.com")
+    assert calls[-1]["cmdlet"] == "Remove-TenantAllowBlockListItems"
+    assert calls[-1]["parameters"]["Entries"] == ["phisher@example.com"]
+    assert "Removed" in removed
+
+
+@pytest.mark.asyncio
+async def test_exchange_invoke_refuses_delegated_mode():
+    client = PurviewClient("__oauth__", token_acquirer=_fake_acquirer)
+    rows, err = await client.exchange_invoke("Get-TenantAllowBlockListItems", {}, "list")
+    assert rows == []
+    assert "Exchange.ManageAsApp" in (err or "")
+
+
+@pytest.mark.asyncio
+async def test_exchange_invoke_posts_cmdlet_with_app_token(monkeypatch):
+    async def _token(tenant, cid, secret, scope):
+        assert scope == "https://outlook.office365.com/.default"
+        return "exo-token"
+
+    seen: dict[str, Any] = {}
+
+    async def _request(client, method, url, provider, action, **kwargs):
+        seen.update(url=url, **kwargs)
+        return _FakeResp(200, {"value": [{"Identity": "entry-1"}]}), None
+
+    monkeypatch.setattr(purview._common, "mint_app_token", _token)
+    monkeypatch.setattr(purview._common, "safe_request", _request)
+    client = PurviewClient(_APP_TOKEN)
+    rows, err = await client.exchange_invoke(
+        "New-TenantAllowBlockListItems", {"ListType": "Sender"}, "block sender"
+    )
+    assert err is None
+    assert rows == [{"Identity": "entry-1"}]
+    assert seen["url"] == (
+        "https://outlook.office365.com/adminapi/beta/tenant-1/InvokeCommand"
+    )
+    assert seen["json"]["CmdletInput"]["CmdletName"] == "New-TenantAllowBlockListItems"
+    assert seen["headers"]["X-AnchorMailbox"].endswith("@tenant-1")

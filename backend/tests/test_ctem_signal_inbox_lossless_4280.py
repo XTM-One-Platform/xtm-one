@@ -252,7 +252,13 @@ async def test_the_dead_letter_list_answers_the_reason_and_no_payload() -> None:
 
 
 def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
-    """#4280 hard requirement: no code path deletes an unrecorded delivery."""
+    """#4280 hard requirement: no code path deletes an unrecorded delivery.
+
+    #4671: the rows of a batch recorded, folded or settled ``recorded_noop`` are deleted together by
+    ``_delete_many`` (one statement, one transaction a batch), called by ``drain`` and by the shielded
+    step of a cut batch only, on the ``settled`` list. ``_record_row`` deletes nothing: it answers True
+    on its success path only, after the try, never in an except.
+    """
     source = inspect.getsource(inbox)
     tree = ast.parse(source)
     deleters = {
@@ -261,15 +267,7 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
         if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
         and any(isinstance(call, ast.Call) and getattr(call.func, "id", "") == "delete" for call in ast.walk(node))
     }
-    assert deleters == {"_delete", "_delete_many"}
-    callers = {
-        node.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef)
-        and any(isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_delete" for call in ast.walk(node))
-    }
-    assert callers == {"drain", "_record_row"}
-    # _delete_many settles the recorded_noop rows only: called from drain, on the ids _settle_noops answered.
+    assert deleters == {"_delete_many"}
     many = {
         node.name
         for node in ast.walk(tree)
@@ -278,12 +276,70 @@ def test_only_a_recorded_or_folded_row_is_ever_deleted() -> None:
             isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_delete_many" for call in ast.walk(node)
         )
     }
-    assert many == {"drain"}
-    assert "await _delete_many(noop)" in inspect.getsource(inbox.drain)
+    assert many == {"drain", "_settle_cut_batch"}
+    drain = inspect.getsource(inbox.drain)
+    assert "await _delete_many(settled)" in drain
+    # Only the folded, the recorded_noop and the recorded rows enter ``settled``.
+    assert drain.count("settled.append(") == 3
+    assert "if await _record_row(row, counts):" in drain
     record_row = inspect.getsource(inbox._record_row)
-    # In _record_row, _delete follows the success path only (after the try, never in an except).
+    assert "_delete" not in record_row
     body = record_row.split("except Exception", 1)[1]
-    assert body.count("await _delete(") == 1 and body.rstrip().endswith("await _delete(row_id)")
+    assert body.count("return True") == 1 and body.rstrip().endswith("return True")
+
+
+async def test_a_batch_deletes_its_settled_rows_in_one_statement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4671: one delete a batch, never one a row: 200 recorded deliveries, one ``_delete_many`` call."""
+    from types import SimpleNamespace
+
+    from app.core import database
+
+    rows = [
+        SimpleNamespace(
+            id=i,
+            provider="openaev",
+            integration_id="i",
+            event_key="update",
+            payload={},
+            verified=True,
+            attempts=0,
+            created_at=i,
+        )
+        for i in range(200)
+    ]
+    calls: list[list[Any]] = []
+
+    class _Session:
+        async def __aenter__(self) -> Any:
+            return self
+
+        async def __aexit__(self, *_e: Any) -> bool:
+            return False
+
+        async def commit(self) -> None:
+            return None
+
+    async def claim(_db: Any, limit: int, **_k: Any) -> list[Any]:
+        return rows[:limit]
+
+    async def record(*_a: Any, **_k: Any) -> bool:
+        return True
+
+    async def delete_many(row_ids: list[Any]) -> None:
+        calls.append(list(row_ids))
+
+    async def nothing(_batch: Any) -> set[Any]:
+        return set()
+
+    monkeypatch.setattr(database, "async_session", lambda: _Session())
+    monkeypatch.setattr(inbox, "claim", claim)
+    monkeypatch.setattr(inbox, "record", record)
+    monkeypatch.setattr(inbox, "_superseded", nothing)
+    monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
+    monkeypatch.setattr(inbox, "_delete_many", delete_many)
+    counts = await inbox.drain(200)
+    assert counts["recorded"] == 200
+    assert len(calls) == 1 and sorted(calls[0]) == list(range(200))
 
 
 async def test_the_pass_settings_name_the_lease_and_the_fresh_lane() -> None:
