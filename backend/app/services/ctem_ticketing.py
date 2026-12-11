@@ -1114,6 +1114,8 @@ async def push_case_state(
         )
         outcome.notes.append("on_reopen off: the ticket was not reopened, a case note says why")
         return outcome
+    # #4974: read once, before any write, so every ticket record of this push sees the same gate state.
+    gated = await ctem_gate_order.waits_on_gate(db, case)
     try:
         if reopen and on_reopen == "linked":
             linked = await adapter.create(draft)
@@ -1128,6 +1130,7 @@ async def push_case_state(
                 url=linked.url or None,
                 status=linked.status,
                 now=now,
+                gated=gated,
                 sync=_sync_record(
                     "in_sync",
                     now,
@@ -1159,7 +1162,7 @@ async def push_case_state(
         url=remote.url or ticket.get("url"),
         status=remote.status,
         now=now,
-        gated=await ctem_gate_order.waits_on_gate(db, case),
+        gated=gated,
         sync=_sync_record(
             "in_sync",
             now,

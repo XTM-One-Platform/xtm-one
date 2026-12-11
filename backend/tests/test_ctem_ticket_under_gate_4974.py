@@ -14,6 +14,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import pytest
+
 from app.models.ctem_case import CtemCase, CtemCaseEvent
 from app.services import ctem_case_loop as loop
 from app.services import ctem_case_status as status
@@ -137,3 +139,40 @@ def test_waiting_decision_reached_without_a_gate_keeps_the_move() -> None:
     case = _case("waiting_decision")
     assert status.after_ticket(case, T0, status="open", actor="system", gated=False) is not None
     assert case.state == "remediating"
+
+
+@pytest.mark.asyncio
+async def test_a_linked_reopen_under_an_open_gate_records_the_new_ticket_and_the_case_stays(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``on_reopen: linked`` opens a new ticket for a failed re-test; under the open gate the case stays put."""
+    from app.services import ctem_ticketing as tk
+    from app.services.organization_context import TicketingSync
+    from tests.test_ctem_ticketing import NOW, SYNC, FakeAdapter, FakeSession
+    from tests.test_ctem_ticketing import _case as _ticketing_case
+
+    db: Any = FakeSession()
+    adapter: Any = FakeAdapter()
+    case = _ticketing_case()
+    await tk.ensure_ticket(db, case, adapter, SYNC, integration="jira", now=NOW)
+    case.state = "resolved"
+    await tk.push_case_state(db, case, adapter, SYNC, now=NOW)
+    case.state = "waiting_decision"
+    case.validations = [{"result": "failed", "at": (NOW + timedelta(hours=1)).isoformat()}]
+    ticket = tk.managed_ticket(case)
+    assert ticket is not None and tk.needs_reopen(case, ticket)
+
+    async def _open_gate(_db: Any, _case: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(ctem_gate_order, "waits_on_gate", _open_gate)
+    outcome = await tk.push_case_state(
+        db, case, adapter, TicketingSync(on_reopen="linked"), now=NOW + timedelta(hours=2)
+    )
+
+    assert outcome.created and adapter.created == 2
+    assert case.state == "waiting_decision"
+    assert any(row.kind == "ticket" for row in db.added if isinstance(row, CtemCaseEvent))
+    assert not any(
+        row.kind == "state" and row.to_value == "remediating" for row in db.added if isinstance(row, CtemCaseEvent)
+    )
