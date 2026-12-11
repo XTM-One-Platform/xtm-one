@@ -30,7 +30,7 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import format_exception_message
-from app.models.ctem_case import CLOSED_STATES, CtemCase, CtemCaseEvent
+from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +53,12 @@ UPGRADE_SWEEP_VERSION = "4377"
 #: The Redis key that records the boot sweep ran for :data:`UPGRADE_SWEEP_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:copy-simulation-gap-sweep:{UPGRADE_SWEEP_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-copy-simulation-gap-sweep"
+
+#: #4934: the case states whose validation scenario a launch still validates: open, and the watched and
+#: resolved states a re-test reopens.
+LAUNCH_STATES: tuple[str, ...] = (*OPEN_STATES, "mitigated_watching", "resolved")
+#: #4934: the launch guard reads the database; the unit suite turns it off (conftest) unless a test turns it on.
+CASE_GUARD_ACTIVE = True
 
 #: ``simulation id -> scenario id | None``: one OpenAEV read (injected in tests).
 ScenarioReader = Callable[[str], Awaitable[str | None]]
@@ -86,6 +92,27 @@ async def scenario_owners(
     for case_id, state in (await db.execute(query)).all():
         owners.setdefault(case_id, state)
     return list(owners.items())
+
+
+async def launching_cases(scenario_id: str) -> list[str]:
+    """#4934: the cases whose validation scenario is *scenario_id* and that still validate it. Never raises.
+
+    A launch of such a scenario is a case launch: completed and run in place, never a copy. The cases
+    are those :func:`scenario_owners` names in a state of :data:`LAUNCH_STATES`; empty when the
+    database cannot be read (the launch then keeps its own path).
+    """
+    wanted = str(scenario_id or "").strip()
+    if not CASE_GUARD_ACTIVE or not wanted:
+        return []
+    try:
+        from app.core.database import async_session
+
+        async with async_session() as db:
+            owners = await scenario_owners(db, wanted)
+    except Exception:
+        logger.warning("CTEM cases of scenario %s not read for the launch guard (#4934)", wanted, exc_info=True)
+        return []
+    return [str(case_id) for case_id, state in owners if state in LAUNCH_STATES]
 
 
 async def _connected_integrations(db: AsyncSession) -> list[str]:

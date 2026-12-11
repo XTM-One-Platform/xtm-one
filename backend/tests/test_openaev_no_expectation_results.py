@@ -95,6 +95,7 @@ async def test_simulation_results_read_inject_statuses_when_empty(monkeypatch) -
     assert api.calls == [
         ("get", "/api/exercises/x-1/results"),
         ("get", "/api/exercises/x-1/injects/results"),
+        ("get", "/api/exercises/x-1/injects"),  # #4933: the session-context read
     ]
     assert "executed and declare no expectations" in content
 
@@ -112,7 +113,8 @@ async def test_non_empty_results_make_one_call(monkeypatch) -> None:
     api = _Api(results, [_EXECUTED])
     monkeypatch.setattr(simulations, "_api", api)
     content = await _run("manage_openaev_simulation", {"action": "results", "exercise_id": "x-1"})
-    assert api.calls == [("get", "/api/exercises/x-1/results")]
+    # #4933: the results read once, then the injects for the session-context check.
+    assert api.calls == [("get", "/api/exercises/x-1/results"), ("get", "/api/exercises/x-1/injects")]
     assert "Expectation results for simulation x-1" in content
 
 

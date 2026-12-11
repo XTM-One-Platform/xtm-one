@@ -151,6 +151,11 @@ export interface CtemCaseSummary {
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
   /**
+   * The agent read the case waits on when every open evidence request is one (#4849): what is read, the
+   * fleet member reading it, the next attempt and how many reads are open. No decision is owed for it.
+   */
+  evidence_read?: { what: string | null; agent: string | null; next_try_at: string | null; count: number } | null;
+  /**
    * The armed loop reminder of an open case (#4309): when the loop looks again and the step it
    * deferred (`action`, capped; null when the reminder names none). `after_sla`: due after the
    * SLA due date. Absent when no reminder is armed.

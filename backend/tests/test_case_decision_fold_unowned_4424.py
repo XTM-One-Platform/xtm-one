@@ -115,6 +115,10 @@ async def test_an_unowned_dated_card_folds_at_create_once() -> None:
         first = await _sla_brief(world["user"], world["case"])
         second = await _sla_brief(world["user"], world["case"])
         assert first["folded_into"] == second["folded_into"] == str(world["decision"])
+        # The answer names the decision from the fold row, whatever the caller reads (#4931).
+        for answer in (first, second):
+            assert answer["title"] == f"Decide the remediation of {world['case']}"
+            assert answer["status"] == "blocked"
         async with sessions() as session:
             briefs = (
                 await session.execute(select(WorkItem).where(WorkItem.correlation_key.like("sla-brief:%")))
