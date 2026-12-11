@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The XTM Hub card of Administration > Filigran Experience (#3599), drawn as
+ * OpenCTI's Filigran Experience card (`experience-card.tsx`): Connected,
+ * Connectivity lost or Not connected, with the connection date, the last
+ * check, who connected the platform and the Hub workspace, and the actions the
+ * state allows. Settings > Platform keeps `XtmHubRegistrationCard`.
+ *
+ * - The Hub is asked once per visit (`POST /xtm-hub/registration/check` on
+ *   mount, no Check now button); the body waits for the answer and the last
+ *   known data stays when the check fails (a toast says so). The check runs
+ *   even for an unregistered platform: the backend forgets its cached
+ *   reachability with it, so the Connect action never reads a stale answer.
+ * - Connect and Disconnect still run the legacy popup flow
+ *   (`useXtmHubLegacyFlow`) until the handshake of #3600. They are visible but
+ *   locked, with the reason shown, while the backend (`hub_reachable`) or the
+ *   browser (`useXtmHubBrowserReachable`) cannot reach the Hub, and absent on a
+ *   trial platform, which is the XTM Hub trial's own. The platform-token paste
+ *   fallback is on Settings > Platform only.
+ * - Rows: the workspace row keeps its place with an empty value until the Hub
+ *   has named it (never a placeholder), and is not drawn when Not connected.
+ */
+
+import { useEffect, useRef } from "react";
+import { Alert, Button as FdsButton, Icon, Spinner } from "@filigran/design-system";
+import { Button } from "@/components/ui/button";
+import { ToneBadge } from "@/components/ui/tone-badge";
+import { Tip } from "@/components/ui/tooltip";
+import { useFormatter } from "@/i18n";
+import { formatDate, formatDateTime, safeExternalUrl } from "@/lib/utils";
+import {
+  isTrialLicense,
+  xtmHubActions,
+  xtmHubConnection,
+  xtmHubProbeUrl,
+  xtmHubReachability,
+  xtmHubRegistrationUrl,
+  xtmHubUrl,
+} from "@/lib/xtm-hub";
+import {
+  useCheckXtmHubRegistration,
+  useXtmHubRegistration,
+  useXtmHubRegistrationStatus,
+} from "@/hooks/api/useXtmHubApi";
+import { useXTMLicense } from "@/hooks/usePlatformConfig";
+import { useXtmHubBrowserReachable } from "@/hooks/useXtmHubBrowserReachable";
+import {
+  ExperienceCard,
+  ExperienceDetailList,
+  ExperienceDetailRow,
+  ExperienceFeatureGrid,
+  ExperienceFeatureTile,
+  ExperienceHeadline,
+} from "./experience-card";
+import { useXtmHubLegacyFlow } from "./useXtmHubLegacyFlow";
+
+const REASONS_ID = "xtm-hub-unreachable";
+
+/** A value drawn as a neutral chip, cut at the end of a narrow row. */
+function ValueChip({ children }: { children: string }) {
+  return (
+    <ToneBadge tone="neutral" className="max-w-full">
+      <span className="min-w-0 truncate">{children}</span>
+    </ToneBadge>
+  );
+}
+
+export function XtmHubExperienceCard() {
+  const { t_i18n } = useFormatter();
+  const trial = isTrialLicense(useXTMLicense());
+  const { data: registration } = useXtmHubRegistration();
+  const hubStatus = useXtmHubRegistrationStatus();
+  const check = useCheckXtmHubRegistration();
+  const { mutate: checkMutate } = check;
+  const { refetch: refetchStatus } = hubStatus;
+
+  // The Hub the Connect action targets: the stored one, else the default one.
+  const targetHubUrl = registration
+    ? (registration.hub_url ?? xtmHubRegistrationUrl(registration.default_hub_url))
+    : null;
+  const { waiting, openHubPage, cancel, fail, register, forget } = useXtmHubLegacyFlow({
+    registration,
+    hubUrl: targetHubUrl,
+  });
+
+  // Once per visit, a ref (not state) so StrictMode's second effect run does not ask the Hub twice.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    checkMutate(undefined, {
+      onError: (error) => {
+        fail(error.message);
+        // A failed check updates nothing by itself: read the backend's reachability anew.
+        void refetchStatus();
+      },
+    });
+  }, [checkMutate, fail, refetchStatus]);
+
+  const checking = check.isIdle || check.isPending;
+  const backend = hubStatus.isError
+    ? "unknown"
+    : xtmHubReachability(hubStatus.data?.hub_reachable, checking || hubStatus.isFetching);
+  const browser = useXtmHubBrowserReachable(registration ? xtmHubProbeUrl(targetHubUrl) : undefined);
+
+  const { state, platformIdChanged, showOrganization, organizationName } = xtmHubConnection(registration);
+  const actions = xtmHubActions({ state, trial, backend, browser });
+  const reasons = (actions.connect ?? actions.disconnect)?.reasons ?? [];
+  const reasonText = reasons
+    .map((reason) => (reason === "backend" ? t_i18n("XTM One cannot reach the XTM Hub.") : t_i18n("Your browser cannot reach the XTM Hub.")))
+    .join(" ");
+  const hubLink = registration
+    ? safeExternalUrl(xtmHubUrl({ base_url: registration.hub_url }, registration.default_hub_url))
+    : undefined;
+  const busy = register.isPending || forget.isPending || !!waiting;
+  const describedBy = reasons.length > 0 ? REASONS_ID : undefined;
+
+  // The Hub a click opens: the stored one, else the default one (no address field on this card).
+  const connectHint = targetHubUrl ? t_i18n("Connects this platform to {hub}.", { hub: new URL(targetHubUrl).origin }) : undefined;
+  const connectButton = actions.connect && (
+    <Tip content={reasonText || connectHint} wrap="auto">
+      <Button
+        variant="outline"
+        disabled={actions.connect.disabled || busy || targetHubUrl === null}
+        aria-describedby={describedBy}
+        onClick={() => openHubPage("register")}
+      >
+        {t_i18n("Connect to XTM Hub")}
+      </Button>
+    </Tip>
+  );
+  const disconnectButton = actions.disconnect && (
+    <Tip content={reasonText || undefined} wrap="auto">
+      <FdsButton
+        variant="destructive"
+        priority="secondary"
+        disabled={actions.disconnect.disabled || busy || targetHubUrl === null}
+        aria-describedby={describedBy}
+        onClick={() => openHubPage("unregister")}
+      >
+        {t_i18n("Disconnect from XTM Hub")}
+      </FdsButton>
+    </Tip>
+  );
+  const openLink = hubLink && (
+    <Button variant="outline" className="gap-1.5" asChild>
+      <a href={hubLink} target="_blank" rel="noopener noreferrer">
+        {t_i18n("Open XTM Hub")} <Icon name="external-link" size={16} aria-hidden />
+      </a>
+    </Button>
+  );
+  const waitingNotice = waiting && (
+    <div className="flex items-center gap-2 content-base text-default-secondary" role="status">
+      <Spinner size="sm" tone="inherit" />
+      {t_i18n("Waiting for the XTM Hub window...")}
+      <Button variant="ghost" onClick={cancel}>
+        {t_i18n("Cancel")}
+      </Button>
+    </div>
+  );
+  // The order OpenCTI draws: the Hub link last once connected or lost, first when not connected.
+  const footer = !registration ? undefined : (
+    <>
+      {state === "not_connected" && openLink}
+      {waitingNotice ?? (
+        <>
+          {disconnectButton}
+          {connectButton}
+        </>
+      )}
+      {state !== "not_connected" && openLink}
+    </>
+  );
+
+  return (
+    <ExperienceCard
+      id="xtm-hub"
+      data-testid="experience-xtm-hub-card"
+      icon={<Icon name="network" size={24} aria-hidden />}
+      overline={t_i18n("Filigran Experience")}
+      title={t_i18n("XTM Hub")}
+      busy={!registration || checking}
+      footer={footer}
+    >
+      {!registration || checking ? (
+        <div className="flex items-center gap-2 content-base text-default-secondary" role="status">
+          <Spinner size="sm" tone="inherit" />
+          {t_i18n("Checking the XTM Hub connection...")}
+        </div>
+      ) : (
+        <>
+          {state === "not_connected" ? (
+            <>
+              <ExperienceHeadline>{t_i18n("Extend and scale your XTM One experience")}</ExperienceHeadline>
+              <p className="content-base text-default-secondary">
+                {t_i18n(
+                  "XTM Hub is a central forum to access resources, share tradecraft, and optimize the use of Filigran's products, fostering collaboration and empowering the community.",
+                )}
+              </p>
+              <ExperienceDetailList>
+                <ExperienceDetailRow label={t_i18n("Connection status")} divider={false}>
+                  <ToneBadge tone="neutral">{t_i18n("Not connected")}</ToneBadge>
+                </ExperienceDetailRow>
+              </ExperienceDetailList>
+              {platformIdChanged && (
+                <Alert
+                  severity="warning"
+                  title={t_i18n("This platform's identifier changed since it was registered. Register it again to keep it on the XTM Hub.")}
+                />
+              )}
+              <ExperienceFeatureGrid>
+                <ExperienceFeatureTile icon={<Icon name="rocket" size={16} aria-hidden />} label={t_i18n("XTM Platform free trial")} />
+                <ExperienceFeatureTile icon={<Icon name="layout-grid" size={16} aria-hidden />} label={t_i18n("Pre-built content")} />
+                <ExperienceFeatureTile icon={<Icon name="map" size={16} aria-hidden />} label={t_i18n("XTM Platform Roadmap")} />
+                <ExperienceFeatureTile icon={<Icon name="graduation-cap" size={16} aria-hidden />} label={t_i18n("Academy")} />
+              </ExperienceFeatureGrid>
+            </>
+          ) : (
+            <>
+              <ExperienceHeadline>
+                {t_i18n("Experience valuable threat management resources in the XTM Hub")}
+              </ExperienceHeadline>
+              <ExperienceDetailList>
+                <ExperienceDetailRow label={t_i18n("Connection status")}>
+                  <ToneBadge tone={state === "connected" ? "green" : "red"}>
+                    {state === "connected" ? t_i18n("Connected") : t_i18n("Connectivity lost")}
+                  </ToneBadge>
+                </ExperienceDetailRow>
+                {state === "connected" && (
+                  <ExperienceDetailRow label={t_i18n("Connection date")}>
+                    {registration.registered_at && <ValueChip>{formatDate(registration.registered_at)}</ValueChip>}
+                  </ExperienceDetailRow>
+                )}
+                <ExperienceDetailRow label={t_i18n("Last check")}>
+                  {registration.last_check_at && <ValueChip>{formatDateTime(registration.last_check_at)}</ValueChip>}
+                </ExperienceDetailRow>
+                {state === "connected" && (
+                  <ExperienceDetailRow label={t_i18n("Connected by")}>
+                    <ValueChip>{registration.connected_by_name ?? t_i18n("Not applicable")}</ValueChip>
+                  </ExperienceDetailRow>
+                )}
+                {showOrganization && (
+                  <ExperienceDetailRow label={t_i18n("Workspace")} divider={false}>
+                    {organizationName && <ValueChip>{organizationName}</ValueChip>}
+                  </ExperienceDetailRow>
+                )}
+              </ExperienceDetailList>
+            </>
+          )}
+          {reasons.length > 0 && (
+            <Alert
+              id={REASONS_ID}
+              severity="warning"
+              title={t_i18n("Connect and Disconnect are unavailable until the XTM Hub can be reached.")}
+              description={reasonText}
+            />
+          )}
+        </>
+      )}
+    </ExperienceCard>
+  );
+}

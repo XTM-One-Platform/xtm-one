@@ -1,0 +1,416 @@
+// The XTM Hub card of Filigran Experience (#3599): the three connection
+// states and their rows, the actions each allows, the trial lock, the
+// reachability lock (backend and browser), the check made once per visit and
+// the legacy Hub window the actions still open.
+
+import { StrictMode, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { IntlProvider } from "react-intl";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+
+import { ToastProvider } from "@/components/ui/toast";
+import { testQueryClient } from "@/testing/providers";
+import type { XtmHubRegistration } from "@/types";
+import { XtmHubExperienceCard } from "./XtmHubExperienceCard";
+
+const HUB = "https://hub.example.com";
+const base: XtmHubRegistration = {
+  status: "unregistered",
+  hub_url: null,
+  default_hub_url: HUB,
+  registered_at: null,
+  last_check_at: null,
+  last_check_result: null,
+  connected: false,
+  not_connected_reason: null,
+  connected_by_name: null,
+  hub_organization_name: null,
+  register_params: { platform_id: "platform-1", platform_version: "1.0.0", platform_identifier: "xtmone" },
+};
+const connected: XtmHubRegistration = {
+  ...base,
+  status: "registered",
+  hub_url: HUB,
+  registered_at: "2026-10-01T09:30:00Z",
+  last_check_at: "2026-11-02T14:05:00Z",
+  last_check_result: "active",
+  connected: true,
+  connected_by_name: "Ada Lovelace",
+  hub_organization_name: "Acme Security",
+};
+const lost: XtmHubRegistration = {
+  ...connected,
+  status: "lost_connectivity",
+  last_check_result: "inactive",
+  connected: false,
+  not_connected_reason: "connectivity_lost",
+};
+const idChanged: XtmHubRegistration = {
+  ...base,
+  status: "needs_reregistration",
+  hub_url: HUB,
+  connected: false,
+  not_connected_reason: "platform_id_changed",
+  hub_organization_name: "Acme Security",
+};
+
+const hub = vi.hoisted(() => ({
+  registration: undefined as XtmHubRegistration | undefined,
+  hubReachable: true as boolean | null | undefined,
+  statusFetching: false,
+  statusError: false,
+  check: { isIdle: false, isPending: false },
+  browser: "reachable" as "pending" | "reachable" | "unreachable" | "unknown",
+  xtmLicense: null as { valid: boolean; license_type: string | null } | null,
+}));
+const checkMutate = vi.fn();
+const refetchStatus = vi.fn();
+const registerMutate = vi.fn();
+const forgetMutate = vi.fn();
+
+// Like TanStack Query v5: a new result object on every render, the same mutate.
+vi.mock("@/hooks/api/useXtmHubApi", () => ({
+  useXtmHubRegistration: () => ({ data: hub.registration }),
+  useXtmHubRegistrationStatus: () => ({
+    data: hub.hubReachable === undefined ? undefined : { hub_reachable: hub.hubReachable },
+    isFetching: hub.statusFetching,
+    isError: hub.statusError,
+    refetch: refetchStatus,
+  }),
+  useCheckXtmHubRegistration: () => ({ mutate: checkMutate, ...hub.check }),
+  useRegisterXtmHub: () => ({ mutate: registerMutate, isPending: false }),
+  useForgetXtmHubRegistration: () => ({ mutate: forgetMutate, isPending: false }),
+}));
+vi.mock("@/hooks/useXtmHubBrowserReachable", () => ({ useXtmHubBrowserReachable: () => hub.browser }));
+vi.mock("@/hooks/usePlatformConfig", () => ({
+  useEdition: () => "community",
+  usePlatformName: (fallback: string) => fallback,
+  useXTMLicense: () => hub.xtmLicense,
+}));
+
+// Providers with props that keep their identity across renders.
+const client = testQueryClient();
+const messages = {};
+const ignore = () => {};
+function Providers({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={client}>
+      <IntlProvider locale="en" messages={messages} onError={ignore}>
+        <ToastProvider>{children}</ToastProvider>
+      </IntlProvider>
+    </QueryClientProvider>
+  );
+}
+
+function renderCard(registration: XtmHubRegistration | undefined) {
+  hub.registration = registration;
+  return render(<XtmHubExperienceCard />, { wrapper: Providers });
+}
+const labels = () => screen.queryAllByRole("term").map((el) => el.textContent);
+const valueOf = (label: string) => {
+  const term = screen.getAllByRole("term").find((el) => el.textContent === label);
+  if (!term) throw new Error(`No row labelled ${label}`);
+  return term.nextElementSibling as HTMLElement;
+};
+const button = (name: string) => screen.queryByRole("button", { name });
+
+beforeEach(() => {
+  hub.registration = undefined;
+  hub.hubReachable = true;
+  hub.statusFetching = false;
+  hub.statusError = false;
+  hub.check = { isIdle: false, isPending: false };
+  hub.browser = "reachable";
+  hub.xtmLicense = null;
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  checkMutate.mockReset();
+  refetchStatus.mockReset();
+  registerMutate.mockReset();
+  forgetMutate.mockReset();
+});
+
+describe("XtmHubExperienceCard states", () => {
+  it("Connected: status, date, last check, who connected and the workspace, in that order, with Disconnect and the Hub link", () => {
+    renderCard(connected);
+
+    expect(labels()).toEqual(["Connection status", "Connection date", "Last check", "Connected by", "Workspace"]);
+    expect(valueOf("Connection status")).toHaveTextContent("Connected");
+    expect(valueOf("Connection status").querySelector("[data-tone]")).toHaveAttribute("data-tone", "green");
+    expect(valueOf("Connection date")).toHaveTextContent("Oct 1, 2026");
+    expect(valueOf("Last check")).toHaveTextContent("Nov 2, 2026");
+    expect(valueOf("Connected by")).toHaveTextContent("Ada Lovelace");
+    expect(valueOf("Workspace")).toHaveTextContent("Acme Security");
+    expect(button("Disconnect from XTM Hub")).toBeEnabled();
+    expect(button("Connect to XTM Hub")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open XTM Hub" })).toHaveAttribute("href", `${HUB}/`);
+    expect(screen.queryByText("Check now")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "XTM Hub" })).toBeInTheDocument();
+  });
+
+  it("Connected by a deployer's automatic registration reads Not applicable", () => {
+    renderCard({ ...connected, connected_by_name: null });
+    expect(valueOf("Connected by")).toHaveTextContent("Not applicable");
+  });
+
+  it("Connectivity lost: a red status, the last check and the last known workspace, Connect and the Hub link, no Disconnect", () => {
+    renderCard(lost);
+
+    expect(labels()).toEqual(["Connection status", "Last check", "Workspace"]);
+    expect(valueOf("Connection status")).toHaveTextContent("Connectivity lost");
+    expect(valueOf("Connection status").querySelector("[data-tone]")).toHaveAttribute("data-tone", "red");
+    expect(valueOf("Last check")).toHaveTextContent("Nov 2, 2026");
+    expect(valueOf("Workspace")).toHaveTextContent("Acme Security");
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+    expect(button("Disconnect from XTM Hub")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open XTM Hub" })).toBeInTheDocument();
+  });
+
+  it("Not connected: the pitch, a neutral status, no workspace row, the four tiles, the Hub link then Connect", () => {
+    renderCard(base);
+
+    expect(screen.getByText("Extend and scale your XTM One experience")).toBeInTheDocument();
+    expect(labels()).toEqual(["Connection status"]);
+    expect(valueOf("Connection status")).toHaveTextContent("Not connected");
+    expect(valueOf("Connection status").querySelector("[data-tone]")).toHaveAttribute("data-tone", "neutral");
+    expect(screen.queryByText("Workspace")).toBeNull();
+    for (const tile of ["XTM Platform free trial", "Pre-built content", "XTM Platform Roadmap", "Academy"]) {
+      expect(screen.getByText(tile)).toBeInTheDocument();
+    }
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+    expect(button("Disconnect from XTM Hub")).toBeNull();
+    const footer = [...screen.getByRole("link", { name: "Open XTM Hub" }).parentElement!.children].map((el) => el.textContent?.trim());
+    expect(footer).toEqual(["Open XTM Hub", "Connect to XTM Hub"]);
+  });
+
+  it("a platform id change is Not connected, explained, never showing the stale workspace", () => {
+    renderCard(idChanged);
+
+    expect(valueOf("Connection status")).toHaveTextContent("Not connected");
+    expect(
+      screen.getByText("This platform's identifier changed since it was registered. Register it again to keep it on the XTM Hub."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Workspace")).toBeNull();
+    expect(screen.queryByText("Acme Security")).toBeNull();
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+  });
+
+  it("Connected before the Hub named its workspace: the row stays with an empty value, no placeholder", () => {
+    renderCard({ ...connected, hub_organization_name: null });
+
+    expect(labels()).toContain("Workspace");
+    expect(valueOf("Workspace")).toBeEmptyDOMElement();
+    expect(valueOf("Workspace").querySelector("[data-tone]")).toBeNull();
+  });
+
+  it("never offers the platform-token paste, in any state", () => {
+    for (const registration of [connected, lost, base, idChanged]) {
+      const { unmount } = renderCard(registration);
+      expect(screen.queryByText("The XTM Hub showed a platform token instead")).toBeNull();
+      expect(screen.queryByLabelText("Platform token")).toBeNull();
+      expect(screen.queryByText("Forget locally")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("keeps the anchor of the card", () => {
+    const { container } = renderCard(connected);
+    expect(container.querySelector("#xtm-hub")).not.toBeNull();
+  });
+
+  it("waits with a spinner while the first answer or the check is pending, never showing a state it does not know", () => {
+    renderCard(undefined);
+    expect(screen.getByText("Checking the XTM Hub connection...")).toBeInTheDocument();
+    expect(screen.queryAllByRole("term")).toHaveLength(0);
+
+    cleanup();
+    hub.check = { isIdle: false, isPending: true };
+    renderCard(connected);
+    expect(screen.getByText("Checking the XTM Hub connection...")).toBeInTheDocument();
+    expect(screen.queryByText("Ada Lovelace")).toBeNull();
+    expect(button("Disconnect from XTM Hub")).toBeDisabled();
+  });
+});
+
+describe("XtmHubExperienceCard trial licence", () => {
+  beforeEach(() => {
+    hub.xtmLicense = { valid: true, license_type: "trial" };
+  });
+
+  it.each([
+    ["connected", connected],
+    ["connectivity lost", lost],
+    ["not connected", base],
+    ["platform id changed", idChanged],
+  ])("offers neither Connect nor Disconnect when %s, and keeps the link to the Hub", (_name, registration) => {
+    renderCard(registration);
+    expect(button("Connect to XTM Hub")).toBeNull();
+    expect(button("Disconnect from XTM Hub")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open XTM Hub" })).toBeInTheDocument();
+  });
+
+  it("does not treat an expired or standard licence as a trial", () => {
+    hub.xtmLicense = { valid: false, license_type: "trial" };
+    renderCard(connected);
+    expect(button("Disconnect from XTM Hub")).toBeEnabled();
+    cleanup();
+    hub.xtmLicense = { valid: true, license_type: "standard" };
+    renderCard(lost);
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+  });
+});
+
+describe("XtmHubExperienceCard unreachable Hub", () => {
+  const reachable = "Connect and Disconnect are unavailable until the XTM Hub can be reached.";
+
+  it("locks Disconnect when the backend cannot reach the Hub, and says why", () => {
+    hub.hubReachable = false;
+    renderCard(connected);
+
+    const disconnect = button("Disconnect from XTM Hub")!;
+    expect(disconnect).toBeDisabled();
+    expect(screen.getByText(reachable)).toBeInTheDocument();
+    expect(screen.getByText("XTM One cannot reach the XTM Hub.")).toBeInTheDocument();
+    expect(screen.queryByText("Your browser cannot reach the XTM Hub.")).toBeNull();
+    const reason = document.getElementById(disconnect.getAttribute("aria-describedby")!);
+    expect(reason).toHaveTextContent("XTM One cannot reach the XTM Hub.");
+  });
+
+  it("locks Connect when the browser cannot reach the Hub, and says why", () => {
+    hub.browser = "unreachable";
+    renderCard(base);
+
+    const connect = button("Connect to XTM Hub")!;
+    expect(connect).toBeDisabled();
+    expect(screen.getByText("Your browser cannot reach the XTM Hub.")).toBeInTheDocument();
+    expect(screen.queryByText("XTM One cannot reach the XTM Hub.")).toBeNull();
+    expect(document.getElementById(connect.getAttribute("aria-describedby")!)).toHaveTextContent(reachable);
+    // The link to the Hub is navigation: it stays usable.
+    expect(screen.getByRole("link", { name: "Open XTM Hub" })).toBeInTheDocument();
+  });
+
+  it("names both sides when neither reaches the Hub, and does not click through", () => {
+    hub.hubReachable = false;
+    hub.browser = "unreachable";
+    const open = vi.spyOn(window, "open");
+    renderCard(lost);
+
+    expect(screen.getByText("XTM One cannot reach the XTM Hub. Your browser cannot reach the XTM Hub.")).toBeInTheDocument();
+    fireEvent.click(button("Connect to XTM Hub")!);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("locks the actions without a reason while an answer is pending: no flash of an unreachable Hub", () => {
+    hub.browser = "pending";
+    renderCard(connected);
+    expect(button("Disconnect from XTM Hub")).toBeDisabled();
+    expect(screen.queryByText(reachable)).toBeNull();
+
+    cleanup();
+    hub.browser = "reachable";
+    hub.statusFetching = true;
+    renderCard(lost);
+    expect(button("Connect to XTM Hub")).toBeDisabled();
+    expect(screen.queryByText(reachable)).toBeNull();
+  });
+
+  it("does not lock on an answer that cannot tell: a browser probe the page policy blocked, or no backend answer", () => {
+    hub.browser = "unknown";
+    hub.hubReachable = null;
+    renderCard(connected);
+    expect(button("Disconnect from XTM Hub")).toBeEnabled();
+
+    cleanup();
+    hub.statusError = true;
+    hub.hubReachable = undefined;
+    renderCard(lost);
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+  });
+});
+
+describe("XtmHubExperienceCard check", () => {
+  it("asks the Hub once on mount, however often the card renders and even in StrictMode, registered or not", () => {
+    const { rerender } = render(<XtmHubExperienceCard />, { wrapper: Providers });
+    for (let i = 0; i < 3; i += 1) rerender(<XtmHubExperienceCard />);
+    expect(checkMutate).toHaveBeenCalledTimes(1);
+
+    checkMutate.mockClear();
+    hub.registration = base;
+    render(
+      <StrictMode>
+        <XtmHubExperienceCard />
+      </StrictMode>,
+      { wrapper: Providers },
+    );
+    expect(checkMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the user when the check failed and keeps the last known data, reading the reachability anew", () => {
+    checkMutate.mockImplementation((_: unknown, options: { onError: (error: Error) => void }) =>
+      options.onError(new Error("The XTM Hub check failed")),
+    );
+    renderCard(connected);
+
+    expect(screen.getByText("XTM Hub registration failed")).toBeInTheDocument();
+    expect(screen.getByText("The XTM Hub check failed")).toBeInTheDocument();
+    expect(refetchStatus).toHaveBeenCalledTimes(1);
+    expect(valueOf("Connected by")).toHaveTextContent("Ada Lovelace");
+  });
+
+  it("has no Check now button", () => {
+    for (const registration of [connected, lost, base]) {
+      const { unmount } = renderCard(registration);
+      expect(screen.queryByText(/check now/i)).toBeNull();
+      unmount();
+    }
+  });
+});
+
+describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
+  function openPopup() {
+    const popup = { closed: false, close: vi.fn() } as unknown as Window;
+    return vi.spyOn(window, "open").mockReturnValue(popup);
+  }
+
+  it("Connect opens the Hub's register page for this platform and waits for its answer", () => {
+    const open = openPopup();
+    renderCard(lost);
+
+    fireEvent.click(button("Connect to XTM Hub")!);
+    const url = new URL(String(open.mock.calls[0][0]));
+    expect(url.origin + url.pathname).toBe(`${HUB}/redirect/register-xtmone`);
+    expect(url.searchParams.get("platform_id")).toBe("platform-1");
+    expect(screen.getByText("Waiting for the XTM Hub window...")).toBeInTheDocument();
+    expect(button("Connect to XTM Hub")).toBeNull();
+  });
+
+  it("Disconnect opens the Hub's unregister page", () => {
+    const open = openPopup();
+    renderCard(connected);
+
+    fireEvent.click(button("Disconnect from XTM Hub")!);
+    const url = new URL(String(open.mock.calls[0][0]));
+    expect(url.origin + url.pathname).toBe(`${HUB}/redirect/unregister-xtmone`);
+    expect(forgetMutate).not.toHaveBeenCalled();
+  });
+
+  it("Connect targets the default Hub when no Hub is stored (after a registration the Hub did not know)", () => {
+    const open = openPopup();
+    renderCard({ ...base, default_hub_url: "https://default-hub.example.com" });
+
+    fireEvent.click(button("Connect to XTM Hub")!);
+    expect(String(open.mock.calls[0][0])).toMatch(/^https:\/\/default-hub\.example\.com\/redirect\/register-xtmone\?/);
+  });
+
+  it("can stop waiting for the window", () => {
+    openPopup();
+    renderCard(base);
+    fireEvent.click(button("Connect to XTM Hub")!);
+
+    fireEvent.click(within(screen.getByTestId("experience-xtm-hub-card")).getByText("Cancel"));
+    expect(screen.queryByText("Waiting for the XTM Hub window...")).toBeNull();
+    expect(button("Connect to XTM Hub")).toBeEnabled();
+  });
+});

@@ -24231,5 +24231,21 @@
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "{module} に送信するすべてのオブジェクト (システム、ソフトウェア、脆弱性、それらのリレーションシップ) に設定されます。なし: マーキングなし。",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "新規なし: 一致する検出事項 {count, plural, other {# 件}}はすでに {module} にあります。",
   "Nothing found: no open finding matches the filters on the pushed assets.": "該当なし: 送信した資産でフィルターに一致する未解決の検出事項はありません。",
-  "The last run read only part of the findings, so it withdrew nothing.": "前回の実行では検出事項の一部しか読み取れなかったため、何も取り下げていません。"
+  "The last run read only part of the findings, so it withdrew nothing.": "前回の実行では検出事項の一部しか読み取れなかったため、何も取り下げていません。",
+  "Connection date": "接続日",
+  "Connected by": "接続者",
+  "Connect to XTM Hub": "XTM Hub に接続",
+  "Disconnect from XTM Hub": "XTM Hub から切断",
+  "Experience valuable threat management resources in the XTM Hub": "XTM Hub で脅威管理に役立つリソースを活用しましょう",
+  "Extend and scale your XTM One experience": "XTM One の活用を拡張・拡大しましょう",
+  "XTM Hub is a central forum to access resources, share tradecraft, and optimize the use of Filigran's products, fostering collaboration and empowering the community.": "XTM Hub は、リソースへのアクセス、ノウハウの共有、Filigran 製品の活用最適化を行うための中心的なフォーラムであり、コラボレーションを促進してコミュニティを強化します。",
+  "XTM Platform free trial": "XTM プラットフォームの無料トライアル",
+  "Pre-built content": "構築済みコンテンツ",
+  "XTM Platform Roadmap": "XTM プラットフォームのロードマップ",
+  "Academy": "アカデミー",
+  "XTM One cannot reach the XTM Hub.": "XTM One は XTM Hub に到達できません。",
+  "Your browser cannot reach the XTM Hub.": "お使いのブラウザーは XTM Hub に到達できません。",
+  "Connect and Disconnect are unavailable until the XTM Hub can be reached.": "XTM Hub に到達できるようになるまで、接続と切断は利用できません。",
+  "Checking the XTM Hub connection...": "XTM Hub への接続を確認しています...",
+  "Connects this platform to {hub}.": "このプラットフォームを {hub} に接続します。"
 }

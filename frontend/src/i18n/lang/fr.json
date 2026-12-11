@@ -24231,5 +24231,21 @@
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Appliqués à chaque objet envoyé à {module} : systèmes, logiciels, vulnérabilités et leurs relations. Aucun : sans marquage.",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Rien de nouveau : {count, plural, one {# constat correspondant est} other {# constats correspondants sont}} déjà dans {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Rien trouvé : aucun constat ouvert ne correspond aux filtres sur les actifs envoyés.",
-  "The last run read only part of the findings, so it withdrew nothing.": "La dernière exécution n'a lu qu'une partie des constats, elle n'a donc rien retiré."
+  "The last run read only part of the findings, so it withdrew nothing.": "La dernière exécution n'a lu qu'une partie des constats, elle n'a donc rien retiré.",
+  "Connection date": "Date de connexion",
+  "Connected by": "Connecté par",
+  "Connect to XTM Hub": "Se connecter au XTM Hub",
+  "Disconnect from XTM Hub": "Se déconnecter du XTM Hub",
+  "Experience valuable threat management resources in the XTM Hub": "Accédez à de précieuses ressources de gestion des menaces dans le XTM Hub",
+  "Extend and scale your XTM One experience": "Étendez et faites évoluer votre expérience XTM One",
+  "XTM Hub is a central forum to access resources, share tradecraft, and optimize the use of Filigran's products, fostering collaboration and empowering the community.": "Le XTM Hub est un espace central pour accéder à des ressources, partager des savoir-faire et optimiser l'usage des produits Filigran, afin de favoriser la collaboration et de renforcer la communauté.",
+  "XTM Platform free trial": "Essai gratuit des plateformes XTM",
+  "Pre-built content": "Contenu prêt à l'emploi",
+  "XTM Platform Roadmap": "Feuille de route des plateformes XTM",
+  "Academy": "Académie",
+  "XTM One cannot reach the XTM Hub.": "XTM One ne peut pas joindre le XTM Hub.",
+  "Your browser cannot reach the XTM Hub.": "Votre navigateur ne peut pas joindre le XTM Hub.",
+  "Connect and Disconnect are unavailable until the XTM Hub can be reached.": "La connexion et la déconnexion sont indisponibles tant que le XTM Hub est injoignable.",
+  "Checking the XTM Hub connection...": "Vérification de la connexion au XTM Hub...",
+  "Connects this platform to {hub}.": "Connecte cette plateforme à {hub}."
 }
