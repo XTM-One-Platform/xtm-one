@@ -133,6 +133,17 @@ def waiting_state_refusal(case_id: str, open_keys: set[str]) -> str | None:
     )
 
 
+def decision_deadline_of(item: Mapping[str, Any]) -> Any:
+    """The deadline a decision item's card shows: ``ask.deadline``, else ``due_at`` (#4975).
+
+    One source for the card and ``pending_decisions``: the write already folds an
+    earlier ``due_at`` into ``ask.deadline`` (#2924), so the ask's deadline is the
+    one the card shows; an ask without one falls back to the due date (#2453).
+    """
+    ask = item.get("ask")
+    return ((ask if isinstance(ask, Mapping) else {}).get("deadline")) or item.get("due_at")
+
+
 async def pending_decisions(
     case_id: str, *, user_id: str, state: str | None = None, fixed_version: str | None = None
 ) -> list[dict[str, Any]]:
@@ -166,7 +177,7 @@ async def pending_decisions(
             "work_item_id": item.get("id"),
             "key": item.get("correlation_key"),
             "title": item.get("title"),
-            "deadline": item.get("due_at") or ((item.get("ask") or {}).get("deadline")),
+            "deadline": decision_deadline_of(item),
             **decision_version(item.get("payload"), fixed_version),
             "_at": item.get("created_at") or "",
         }
@@ -200,7 +211,7 @@ async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: s
             "work_item_id": item.get("id"),
             "key": item.get("correlation_key"),
             "title": item.get("title"),
-            "deadline": item.get("due_at") or ((item.get("ask") or {}).get("deadline")),
+            "deadline": decision_deadline_of(item),
             **decision_version(item.get("payload"), fixed_version),
             # The case's next re-run gate is parked behind it until it is answered fixed or accepted.
             "blocks": "validation",
