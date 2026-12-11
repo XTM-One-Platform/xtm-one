@@ -318,6 +318,7 @@ const MAPPINGS: Record<string, { fields: ProfileField[]; rows: MappingRow[] }> =
     rows: [
       { to: "name", from: ["computerDnsName"] },
       { to: "type", from: ["osPlatform"], note: "osTaxonomy" },
+      { to: "owner", from: ["logonusers.accountName"], note: "deviceOwner" },
       { to: "tags", from: ["osPlatform", "exposureLevel", "healthStatus", "riskScore"], note: "machineTags" },
       { to: "external_id", from: ["id"] },
       { to: "hostname", from: ["computerDnsName"] },

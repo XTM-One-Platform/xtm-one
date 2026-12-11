@@ -322,7 +322,10 @@ records several sources hold on one thing into one canonical thing; the store of
   version is `unknown`, never empty.
 - Endpoint sources (`organization_context_microsoft`): Microsoft Intune (Graph v1.0 `managedDevices`, and beta
   `managedDevices/{id}/detectedApps`: v1.0 has no such relationship and answers 400; permission `DeviceManagementManagedDevices.Read.All`) and Microsoft Defender for Endpoint
-  (`/api/machines` and `SoftwareInventoryByMachine`, `Machine.Read.All` and `Software.Read.All`) feed the
+  (`/api/machines` and `SoftwareInventoryByMachine`, `Machine.Read.All` and `Software.Read.All`; with the opt-in
+  `include_owner` filter (#4911) `/api/machines/{id}/logonusers` per machine, `User.Read.All`, `MAX_OWNER_READS`
+  machines at most, the owner ranked last in `DEFAULT_PRECEDENCE` so an Intune primary user wins, an empty owner
+  tagged `owner:none_seen` or `owner:unread`) feed the
   `assets` section like any import source, scheduled through the section syncs. A device row carries its
   identity keys (serial, Entra device id, hostname, FQDN, MAC, IP), its OS and its last-seen date; its software
   is stored as a document anchored on that row (`replace_endpoint_software`, `document_key` the source, replaced
