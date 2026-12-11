@@ -24240,5 +24240,10 @@
   "{names} and {count, plural, one {# more} other {# more}}": "{names} ほか {count, plural, other {# 件}}",
   "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, other {ほか # 件の資産}}",
   "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, other {# 件の資産でソースの読み取りが一致しません。最新の読み取りを集計し、以前の読み取りは集計しません}}",
-  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}：{source} は {date} に {version} を読み取り、{olderSource} は {olderDate} に {olderVersion} を読み取りました"
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}：{source} は {date} に {version} を読み取り、{olderSource} は {olderDate} に {olderVersion} を読み取りました",
+  "None chosen: every source.": "未選択: すべてのソース。",
+  "Every source": "すべてのソース",
+  "Reading the sources...": "ソースを読み込んでいます...",
+  "No source added yet": "ソースはまだ追加されていません",
+  "No matching sources.": "一致するソースはありません。"
 }
