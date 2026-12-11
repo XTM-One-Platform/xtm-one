@@ -23986,7 +23986,7 @@
   "Other output": "Other output",
   "{value}, not a weakness": "{value}, not a weakness",
   "Chat about this case": "Chat about this case",
-  "Explain in plain words where case {id} (\"{title}\") stands: what is done, what it waits for and what I can do now. Read the case first.": "Explain in plain words where case {id} (\"{title}\") stands: what is done, what it waits for and what I can do now. Read the case first.",
+  "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.": "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.",
   "Opens a chat with {agent} and asks: {prompt}": "Opens a chat with {agent} and asks: {prompt}",
   "The chat about this case could not be opened": "The chat about this case could not be opened",
   "No fleet runs this case": "No fleet runs this case",

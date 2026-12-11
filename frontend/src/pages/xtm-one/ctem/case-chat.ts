@@ -20,11 +20,14 @@ type Translate = (text: string, values?: Record<string, string>) => string;
 /**
  * The first message the case chat sends for the reader on arrival (#4773),
  * shown on the button's tooltip before the click, as Explain on a work item.
+ * It names the case by its title alone: the person reads it, and the
+ * conversation is bound to the case, whose id the [CTEM case] turn block
+ * gives the agent (Design standards s.5, no internal id where a person reads).
  */
-export function caseChatPrompt(t_i18n: Translate, kase: { id: string; title: string }): string {
+export function caseChatPrompt(t_i18n: Translate, kase: { title: string }): string {
   return t_i18n(
-    "Explain in plain words where case {id} (\"{title}\") stands: what is done, what it waits for and what I can do now. Read the case first.",
-    { id: kase.id, title: kase.title },
+    "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.",
+    { title: kase.title },
   );
 }
 

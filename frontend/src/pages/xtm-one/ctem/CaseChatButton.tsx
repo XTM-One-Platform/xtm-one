@@ -43,7 +43,7 @@ export function CaseChatButton({
   const state = caseChatButton(owner, target.data, aiEnabled);
   if (!state.show) return null;
 
-  const prompt = caseChatPrompt(t_i18n, { id: caseId, title: caseTitle });
+  const prompt = caseChatPrompt(t_i18n, { title: caseTitle });
   const onClick = () =>
     start.mutate(undefined, {
       onSuccess: (created) => {
@@ -63,7 +63,7 @@ export function CaseChatButton({
       variant="outline"
       onClick={onClick}
       disabled={!state.enabled || start.isPending}
-      aria-label={tip ?? t_i18n("Chat about this case")}
+      aria-label={state.reason ? t_i18n(state.reason) : t_i18n("Chat about this case")}
       data-testid="ctem-case-chat"
     >
       <Icon name="sparkles" size={16} aria-hidden />

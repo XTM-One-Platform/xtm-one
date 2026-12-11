@@ -46,12 +46,14 @@ describe("CaseChatButton (#4773)", () => {
     );
     renderWithProviders(<CaseChatButton caseId="case-1" caseTitle="Patch the VPN" owner={{ active: true, fleet_id: "f-1" } as never} />);
     const button = screen.getByTestId("ctem-case-chat");
-    // The tooltip names the agent and the message the click sends.
-    expect(button.getAttribute("aria-label")).toContain("Orchestrator");
-    expect(button.getAttribute("aria-label")).toContain('where case case-1 ("Patch the VPN") stands');
+    // The accessible name carries the visible label; the tooltip names the agent and the message.
+    expect(button.getAttribute("aria-label")).toBe("Chat about this case");
     fireEvent.click(button);
     expect(navigate).toHaveBeenCalledWith("/chat?c=conv-1");
-    expect(sessionStorage.getItem(chatDraftStorageKey("conv-1"))).toContain('where case case-1 ("Patch the VPN") stands');
+    const sent = sessionStorage.getItem(chatDraftStorageKey("conv-1")) ?? "";
+    expect(sent).toContain('where the case "Patch the VPN" stands');
+    // No internal id where a person reads (Design standards s.5).
+    expect(sent).not.toContain("case-1");
     expect(sessionStorage.getItem(chatAutoSendStorageKey("conv-1"))).toBe("1");
     // Nothing for the next new chat: the hand-off is the case's conversation alone.
     expect(sessionStorage.getItem(chatDraftStorageKey(null))).toBeNull();

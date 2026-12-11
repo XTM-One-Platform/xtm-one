@@ -49,17 +49,17 @@ describe("caseChatButton (#4629)", () => {
 });
 
 describe("caseChatPrompt (#4773)", () => {
-  it("asks where the case stands, naming it, through one catalog key", () => {
+  it("asks where the case stands, naming it by its title and never its id, through one catalog key", () => {
     const seen: { key: string; values?: Record<string, string> }[] = [];
     const t = (key: string, values?: Record<string, string>) => {
       seen.push({ key, values });
       return key.replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? "");
     };
-    const prompt = caseChatPrompt(t, { id: "c-1", title: "Patch the VPN" });
+    const prompt = caseChatPrompt(t, { title: "Patch the VPN" });
     expect(prompt).toBe(
-      'Explain in plain words where case c-1 ("Patch the VPN") stands: what is done, what it waits for and what I can do now. Read the case first.',
+      'Explain in plain words where the case "Patch the VPN" stands: what is done, what it waits for and what I can do now. Read the case first.',
     );
     expect(seen).toHaveLength(1);
-    expect(seen[0].values).toEqual({ id: "c-1", title: "Patch the VPN" });
+    expect(seen[0].values).toEqual({ title: "Patch the VPN" });
   });
 });
