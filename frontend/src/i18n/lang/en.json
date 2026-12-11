@@ -17981,6 +17981,7 @@
   "A ticket, a change or a validation run.": "A ticket, a change or a validation run.",
   "About cases": "About cases",
   "Accept risk": "Accept risk",
+  "Close without re-test": "Close without re-test",
   "Added a note": "Added a note",
   "Added an issue": "Added an issue",
   "All visible to you": "All visible to you",
@@ -24168,5 +24169,13 @@
   "Top trigger paths, 30 days": "Top trigger paths, 30 days",
   "No source recorded a signal in 30 days": "No source recorded a signal in 30 days",
   "No trigger path recorded a signal in 30 days": "No trigger path recorded a signal in 30 days",
-  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)"
+  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)",
+  "{name} chose {option}": "{name} chose {option}",
+  "{name} answered in their own words": "{name} answered in their own words",
+  "Answered by {name}": "Answered by {name}",
+  "Asked of {who}": "Asked of {who}",
+  "Waiting {wait}": "Waiting {wait}",
+  "Deadline {date}": "Deadline {date}",
+  "Hide details": "Hide details",
+  "Production change": "Production change"
 }

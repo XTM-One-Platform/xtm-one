@@ -17981,6 +17981,7 @@
   "A ticket, a change or a validation run.": "Un ticket, un changement ou une validation.",
   "About cases": "À propos des cas",
   "Accept risk": "Accepter le risque",
+  "Close without re-test": "Clore sans nouveau test",
   "Added a note": "A ajouté une note",
   "Added an issue": "A ajouté un problème",
   "All visible to you": "Tous visibles pour vous",
@@ -24168,5 +24169,13 @@
   "Top trigger paths, 30 days": "Principaux chemins de déclenchement, 30 jours",
   "No source recorded a signal in 30 days": "Aucune source n'a enregistré de signal en 30 jours",
   "No trigger path recorded a signal in 30 days": "Aucun chemin de déclenchement n'a enregistré de signal en 30 jours",
-  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)"
+  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)",
+  "{name} chose {option}": "{name} a choisi {option}",
+  "{name} answered in their own words": "{name} a répondu en texte libre",
+  "Answered by {name}": "Répondu par {name}",
+  "Asked of {who}": "Demandé à {who}",
+  "Waiting {wait}": "En attente depuis {wait}",
+  "Deadline {date}": "Échéance {date}",
+  "Hide details": "Masquer les détails",
+  "Production change": "Changement en production"
 }
