@@ -37,6 +37,7 @@ def _fake_repairs(monkeypatch: Any, calls: list[str], *, failing: str | None = N
 def test_every_repair_is_listed_once_with_the_backfill_last() -> None:
     names = [name for name, _ in repairs._repairs()]
     assert len(names) == len(set(names)) == 17
+    assert names.index("ctem-pir-desk-case-fold") < names.index("ctem-case-decision-fold")
     assert "ctem-cross-case-cancel-repair" in names
     assert names[-2:] == ["ctem-side-finding-backfill", "ctem-vulnerability-backfill"]
     assert all(callable(run) for _, run in repairs._repairs())
