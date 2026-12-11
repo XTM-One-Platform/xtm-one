@@ -1439,9 +1439,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 # the events this call writes are both taken from it, so the post-commit read stays the
                 # only other history read and its failure never fails the answer (#2473).
                 history_before: list[Any] | None = None
-                if (provider or "").strip().lower() == "openaev":
+                from app.services import ctem_validation_scenario as scenario_mod
+
+                if scenario_mod.runs_scenario(provider):
                     from app.services import ctem_cases_store as scenario_store
-                    from app.services import ctem_validation_scenario as scenario_mod
 
                     # #4817: a run of a scenario playable in part names what it did not test and never
                     # reads as a validation of the whole threat.

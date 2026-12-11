@@ -236,6 +236,13 @@ def test_full_scenario_has_no_partial_validation() -> None:
     assert scenario_mod.partial_validation([row]) is None
 
 
+@pytest.mark.parametrize(
+    ("provider", "expected"), [("openaev", True), (" OpenAEV ", True), ("nuclei", False), ("", False), (None, False)]
+)
+def test_only_the_scenario_provider_reads_the_untested_part(provider: str | None, expected: bool) -> None:
+    assert scenario_mod.runs_scenario(provider) is expected
+
+
 def test_legacy_figures_still_read() -> None:
     row = SimpleNamespace(
         kind=scenario_mod.SCENARIO_KIND,

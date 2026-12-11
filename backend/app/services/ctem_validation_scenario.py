@@ -45,6 +45,8 @@ logger = logging.getLogger(__name__)
 
 #: The case history kind of the scenario record.
 SCENARIO_KIND = "scenario"
+#: The validation provider whose simulations run the case scenario (#4817).
+SCENARIO_PROVIDER = "openaev"
 #: The first words of the card of a scenario that is not playable.
 NOT_PLAYABLE_LEAD = "Scenario not playable:"
 #: The question of a card whose scenario is not playable: none of its options launches it (#2468).
@@ -565,6 +567,11 @@ def _launch_effect(effect: str, found: Mapping[str, Any]) -> str:
     gap = untested(found)
     suffix = f" Not tested: {gap['text']}. {PARTIAL_RUN}" if gap["text"] else f" {PARTIAL_RUN}"
     return f"{fit(effect.strip(), max(MAX_EFFECT_CHARS - len(suffix), 40))}{suffix}".strip()
+
+
+def runs_scenario(provider: str | None) -> bool:
+    """Whether a validation of *provider* runs the case scenario, so its untested part applies (pure, #4817)."""
+    return (provider or "").strip().lower() == SCENARIO_PROVIDER
 
 
 def partial_validation(events: list[Any]) -> dict[str, Any] | None:
