@@ -11,6 +11,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,6 +24,9 @@ from app.models.ctem_signal import CtemSignal
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
+from app.services import ctem_case_loop as loop
+from app.services import ctem_scope_gate as gate
+from app.services import organization_context as oc
 from app.services import pir_desk_case_fold as pir
 from app.services import work_item_case_decision_fold as fold
 from tests.scratch_database import ALL_TABLES, scratch_database
@@ -58,8 +62,57 @@ def test_with_case_and_linked_case() -> None:
 
 
 def test_the_repair_has_its_own_version_marker() -> None:
-    assert pir.UPGRADE_REPAIR_VERSION == "4968"
-    assert pir.UPGRADE_MARKER_KEY.endswith(":4968")
+    # Slice 3 bumps the version so the boot repair runs again for the cards it left unresolved.
+    assert pir.UPGRADE_REPAIR_VERSION == "4968.3"
+    assert pir.UPGRADE_MARKER_KEY.endswith(":4968.3")
+
+
+def _hunt_facts(dedupe: str, **evidence: Any) -> gate.SignalFacts:
+    return gate.SignalFacts(
+        trigger_path="relevant_threat",
+        lens="world",
+        subject_kind="threat",
+        subject_ref=THREAT,
+        source_provider="opencti",
+        source_external_id=THREAT,
+        evidence=dict(evidence),
+        dedupe_key=dedupe,
+    )
+
+
+def _empty_profile() -> Any:
+    return oc.parse_profile({"prioritization_policy": {}})
+
+
+def test_a_pir_desk_hunt_on_an_unresolvable_threat_opens_a_case_reach_unproven() -> None:
+    """Slice 3: the threat reaches no asset, yet the desk's hunt opens its case on the OpenCTI id."""
+    decision = gate.decide(_empty_profile(), _hunt_facts(f"pir-desk:hunt:{THREAT}", pir="PIR-1"), today=NOW.date())
+    assert decision.outcome == "case" and decision.state == "confirmed"
+    assert decision.record["reason_code"] == gate.PIR_DESK_HUNT_CODE
+    assert decision.record["reconcile"]["reach"] == "unproven"
+    assert decision.severity == "P3" and decision.record["sla_hours"]
+
+
+def test_any_other_unresolved_threat_still_waits_for_validation() -> None:
+    for dedupe in ("", "pir-desk:hunt:", f"pir-desk:hits:{RULE}", f"listener:{THREAT}"):
+        decision = gate.decide(_empty_profile(), _hunt_facts(dedupe), today=NOW.date())
+        assert decision.outcome == "to_validate" and decision.record["reason_code"] == "subject_unresolved", dedupe
+    assert not gate.pir_desk_hunt("github", "threat", f"pir-desk:hunt:{THREAT}")
+    assert not gate.pir_desk_hunt("opencti", "asset", f"pir-desk:hunt:{THREAT}")
+
+
+def test_a_hunt_signal_keys_its_case_on_the_opencti_id_without_a_stix_type() -> None:
+    """#4953 keying: one case per OpenCTI id, the stix_type absent from the desk's evidence."""
+    signal = SimpleNamespace(
+        source_provider="opencti",
+        subject_kind="threat",
+        source_external_id=None,
+        evidence={"pir": "PIR-1"},
+        dedupe_key=f"pir-desk:hunt:{THREAT}",
+    )
+    assert loop.opencti_threat_key(signal, "manual") == f"manual:threat/opencti:{THREAT}"
+    signal.dedupe_key = ""
+    assert loop.opencti_threat_key(signal, "manual") == ""
 
 
 # -- PostgreSQL ------------------------------------------------------------------------------------
@@ -217,6 +270,50 @@ async def test_a_draft_on_a_not_relevant_case_is_ended_by_the_platform_and_hits_
             assert len([n for n in notes if n.kind == "note"]) == 2
         again = await _repair(sessions)
         assert again["cancelled_not_relevant"] == again["kept_new_fact"] == 0
+
+
+@pytest.mark.integration
+async def test_a_parked_hunt_signal_on_an_unresolvable_threat_opens_its_case_and_takes_the_card() -> None:
+    """Slice 3 acceptance (ticket on build 6bdcfef): a hunt signal parked to_validate / subject_unresolved
+    with no case is decided again, opens the threat's case on its OpenCTI id, and the card is linked."""
+    async with _database() as sessions:
+        org = Organization(id=uuid.uuid4(), name="Org", role="primary")
+        user = User(id=uuid.uuid4(), email=f"p-{uuid.uuid4().hex[:8]}@test.local", full_name="P", hashed_password="x")
+        async with sessions() as session:
+            session.add_all([org, user])
+            await session.flush()
+            session.add(
+                CtemSignal(
+                    organization_id=org.id,
+                    trigger_path="relevant_threat",
+                    lens="world",
+                    source_provider="opencti",
+                    source_external_id=THREAT,
+                    subject_kind="threat",
+                    subject_ref=THREAT,
+                    evidence={"pir": "PIR-1", "draft": DRAFT, "pir_flagged": True},
+                    dedupe_key=f"pir-desk:hunt:{THREAT}",
+                    state="to_validate",
+                    decision={"outcome": "to_validate", "reason_code": "subject_unresolved"},
+                    recorded_via="tool",
+                    recorded_by=str(user.id),
+                )
+            )
+            await session.commit()
+        await add_owner(sessions, user.id)
+        world = {"user": user}
+        draft = await _card(sessions, world, f"opencti:pir-desk:approval:draft:{DRAFT}", "Package.")
+        counts = await _repair(sessions)
+        assert counts["opened"] == 1 and counts["unresolved"] == 0, counts
+        async with sessions() as session:
+            signal = (await session.execute(select(CtemSignal))).scalars().one()
+            assert signal.case_id is not None and signal.decision["reason_code"] == gate.PIR_DESK_HUNT_CODE
+            case = await session.get(CtemCase, signal.case_id)
+            assert case is not None and f"manual:threat/opencti:{THREAT}" in (case.keys or [])
+            card = await session.get(WorkItem, draft)
+            assert card is not None and card.payload["ctem_case_id"] == str(case.id)
+        again = await _repair(sessions)
+        assert again["opened"] == again["unresolved"] == 0
 
 
 @pytest.mark.integration
