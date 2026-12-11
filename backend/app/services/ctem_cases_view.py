@@ -1550,10 +1550,13 @@ def case_position(
     ``waiting_on``: the gate it waits on, who and since when (``None`` when none); who is a person's
     id: the one the gate names, else the case *owner* (#2452, ``ctem_case_audit.open_wait``);
     ``stalled_since``: when the sweep found it waiting on nobody, while that is still its newest
-    event (``None`` once anything happened to the case after it, #1736).
+    event (``None`` once anything happened to the case after it, #1736);
+    ``evidence_read``: the agent read the case waits on when every open evidence request is one
+    (#4849, ``ctem_gate_order.agent_evidence_wait``: what, agent, next try, count), else ``None``:
+    no decision is owed for it, the page says the read instead of a person.
 
-    A case in a closed *state* waits on nobody (#4677): ``waiting_on`` is ``None``, whatever its
-    history holds; its ``phase`` stays the last one it worked in.
+    A case in a closed *state* waits on nobody (#4677): ``waiting_on`` and ``evidence_read`` are
+    ``None``, whatever its history holds; its ``phase`` stays the last one it worked in.
 
     Read from the events' columns in one pass (``ctem_case_audit.position``, #4152): *events* are
     event rows or the columns ``ctem_cases_store.position_events_of`` reads. The fields *view* may
@@ -1561,10 +1564,15 @@ def case_position(
     scenario) never decide a position: those kinds take their phase from their kind alone, so the
     answer is the one the served events gave, for every viewer.
     """
+    from app.services.ctem_gate_order import agent_evidence_wait
+
     del view  # the position of a case is the same for every viewer who sees the case
-    position = audit.position((row for row in events if row.kind != VERSIONS_KIND), owner)
+    rows = [row for row in events if row.kind != VERSIONS_KIND]
+    position = audit.position(rows, owner)
+    position["evidence_read"] = agent_evidence_wait(rows)
     if state in CLOSED_STATES:
         position["waiting_on"] = None
+        position["evidence_read"] = None
     return position
 
 
@@ -2054,7 +2062,7 @@ def hydrate(
         # The data behind the case's asset groups and the owner's confirmation (#3879).
         "data_context": _data_context_for(events),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
-        "scenario": case_scenario.scenario_for(events, view),
+        "scenario": case_scenario.scenario_for(events, view, case.validations),
     }
 
 
