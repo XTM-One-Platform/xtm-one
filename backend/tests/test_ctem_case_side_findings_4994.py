@@ -213,7 +213,7 @@ def test_the_rescope_close_calls_the_guard_before_it_closes() -> None:
 
     source = inspect.getsource(rescope)
     guard = source.index("record_pending_before_close")
-    assert guard < source.index("evidence_text = (", guard)
+    assert guard < source.index("evidence_text = ", guard)
 
 
 # -- the backfill -----------------------------------------------------------------------------------
