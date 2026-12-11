@@ -119,7 +119,7 @@ def _invalid_task_id_message(task_id: object) -> str:
     """
     return (
         "Invalid task_id format: expected a UUID string "
-        f"(e.g., '{_TASK_ID_EXAMPLE}'), got: {_bounded_display(task_id)}"
+        f"(e.g., '{_TASK_ID_EXAMPLE}') or its first 8+ hex characters, got: {_bounded_display(task_id)}"
     )
 
 
