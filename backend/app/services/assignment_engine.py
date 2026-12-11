@@ -7797,9 +7797,11 @@ async def execute_assignment_run(
                                         # no child run: nothing is left
                                         # "running" when it is cancelled.
                                         from app.services.consult_watchdog import (
+                                            ConsultBudgetCutError,
                                             ConsultCutError,
                                             ConsultStalledError,
                                             ConsultWatchdog,
+                                            consult_budget_cut_reason,
                                             durable_consult_after_cut,
                                             rollout_cut_reason,
                                             run_watched,
@@ -7859,6 +7861,9 @@ async def execute_assignment_run(
                                                 _watchdog,
                                                 child_run_id=None,
                                                 cut_check=rollout_cut_reason,
+                                                # Stopped before the caller's tool
+                                                # call times out (#4784).
+                                                budget_check=consult_budget_cut_reason,
                                             )
                                             _elapsed = int(
                                                 (
@@ -7964,9 +7969,10 @@ async def execute_assignment_run(
                                                 )
                                             await consult_db.commit()
                                             if isinstance(e, ConsultCutError):
-                                                # A rollout cut it: asked again as a
-                                                # durable work item on the peer, the
-                                                # run's own item waiting on it.
+                                                # A rollout or the run's budget cut
+                                                # it: asked again as a durable work
+                                                # item on the peer, the run's own
+                                                # item waiting on it (#4784).
                                                 _dispatched_item = _inbox_dispatched_work_item(run)
                                                 _durable = await durable_consult_after_cut(
                                                     user_id=(
@@ -7985,6 +7991,9 @@ async def execute_assignment_run(
                                                         _dispatched_item[0] if _dispatched_item else None
                                                     ),
                                                     parent_run_id=str(run.id),
+                                                    cause=(
+                                                        e.cause if isinstance(e, ConsultBudgetCutError) else None
+                                                    ),
                                                 )
                                                 if _durable:
                                                     return _durable

@@ -2508,6 +2508,30 @@ def _tool_timeout_for(
     return min(timeout, max(1, int(remaining)))
 
 
+def _tool_timeout_text(name: str, timeout: float, ceiling: float) -> str:
+    """What a tool call that timed out after *timeout* seconds answers (#4784).
+
+    *ceiling* is the tool's own limit (``_tool_timeout_for`` without a
+    deadline): a lower *timeout* was the run's remaining wall clock, so the
+    text names that bound instead of blaming the query; an agent tool is
+    pointed at ``spawn_background_task`` for long work.
+    """
+    if timeout < ceiling:
+        cause = (
+            f"Error: tool '{name}' timed out after {timeout}s, at the run's deadline: that is all "
+            f"the time the run had left for it (its own limit is {int(ceiling)}s), not a sign the "
+            "request was too hard. "
+        )
+    else:
+        cause = f"Error: tool '{name}' timed out after {timeout}s, its own limit. "
+    if name in _AGENT_TOOL_NAMES:
+        return cause + (
+            "For long work by another agent, hand it over with spawn_background_task and "
+            "collect it later instead of waiting in this call."
+        )
+    return cause + "Try a smaller step or a different approach."
+
+
 class _ExecutorNameMap(Mapping[str, str]):
     """Model-supplied call name -> the ORIGINAL name the executor registered.
 
@@ -17954,10 +17978,10 @@ async def run_agent_loop(
                         tc.id,
                         _agent_tool_target_ctx(tc),
                     )
-                    content = (
-                        f"Error: tool '{tc.name}' timed out after "
-                        f"{_tc_timeout}s. Try a simpler query or "
-                        f"a different approach."
+                    content = _tool_timeout_text(
+                        tc.name,
+                        _tc_timeout,
+                        _tool_timeout_for(tc.name, effective_tool_timeout, None, _declared_timeout(tc.name)),
                     )
                     messages.append(
                         LLMMessage(
@@ -18692,10 +18716,10 @@ async def run_agent_loop(
                             tc.id,
                             _agent_tool_target_ctx(tc),
                         )
-                        content = (
-                            f"Error: tool '{tc.name}' timed out after "
-                            f"{_par_timeout}s. Try a simpler query or "
-                            f"a different approach."
+                        content = _tool_timeout_text(
+                            tc.name,
+                            _par_timeout,
+                            _tool_timeout_for(tc.name, effective_tool_timeout, None, _declared_timeout(tc.name)),
                         )
                         _track_tool_result(tc.name, is_error=True, result_content=content)
                         await _emit(
