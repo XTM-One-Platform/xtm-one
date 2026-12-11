@@ -323,6 +323,35 @@ async def test_a_delete_lists_and_cancels_the_detection_desk_items_of_the_case(_
         assert other.status == "blocked" and other.needs_human is True
 
 
+async def test_closing_a_case_leaves_another_case_retest_naming_the_shared_asset_open(_gate):
+    """#4802: A's validation ref is the shared OpenAEV asset id; B's re-test item text names it."""
+    from app.services.ctem_cases_store import cancel_on_close
+
+    asset = "5d6c1e2a-0b3f-4c8d-9e7a-1f2b3c4d5e6f"
+    async with _database() as sessions, sessions() as session:
+        world = await _world(session)
+        admin = (await session.execute(select(User.id))).scalar_one()
+        a = await session.get(CtemCase, world["legacy"])
+        a.validations = [{"provider": "openaev", "kind": "retest", "ref": asset, "result": "passed"}]
+        b_retest = WorkItem(
+            user_id=admin,
+            title="retest B",
+            correlation_key=f"ctem:f1:retest:{world['kept']}",
+            status="open",
+            description=f"Re-read the versions on asset {asset}.",
+        )
+        a_retest = WorkItem(user_id=admin, title="retest A", correlation_key=f"ctem:f1:retest:{a.id}", status="open")
+        session.add_all([b_retest, a_retest])
+        await session.commit()
+        b_id, a_item_id = b_retest.id, a_retest.id
+        a = (await session.execute(select(CtemCase).where(CtemCase.id == world["legacy"]))).scalar_one()
+        await cancel_on_close(session, a, state="resolved", actor="loop", actor_kind="agent", now=NOW)
+        await session.commit()
+        session.expire_all()
+        assert (await session.get(WorkItem, b_id)).status == "open"
+        assert (await session.get(WorkItem, a_item_id)).status == "cancelled"
+
+
 async def test_sixteen_cases_and_a_thousand_signals_go_in_one_quick_delete(_gate):
     """#1950: legacy, signal and split cases, any state, 1,216 signals: one delete, no gate run inside it."""
     import time

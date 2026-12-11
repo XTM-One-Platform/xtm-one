@@ -21,11 +21,22 @@ Rules here, no model call, run by the scheduled case sweep
   cancel holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed.
+- A ``validating`` case with no open re-test item (``ctem:<fleet>:retest:CASE_ID``)
+  that waits on neither is stalled whatever its activity, once per window (#4802),
+  after a grace of one window in ``validating`` (#4853): a lost re-test item never
+  leaves it silent, and a case whose re-test item is still being filed is not raised.
 - An open case that waits on neither, with no case activity for
   :func:`stall_hours`, is stalled: the sweep writes a ``stalled`` case event and
   raises ``ctem_case.stalled``; the fleet that owns the case re-runs its loop.
   The ``stalled`` event is itself activity, so a case still waiting on nobody
   is raised again one stall window later, never every tick.
+- A case a loop run is still working waits on that run (#4885): a queued or
+  running assignment run ordered by the case id or by one of its ``ctem:`` gate
+  keys, or a pending background task such a run spawned, keeps it out of both
+  branches. Once the run ends with nothing filed, the next sweep raises it.
+- A ``ctem_case.stalled`` event delivered after the stall stopped holding (the
+  case gained a gate, a reminder, a re-test item, another loop run, a newer case
+  event, or closed) is dropped at run start at zero tokens (:func:`stale_stall`).
 """
 
 from __future__ import annotations
@@ -37,7 +48,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, String, and_, cast, exists, literal, or_, select
+from sqlalchemy import ColumnElement, String, and_, cast, exists, func, literal, or_, select
+from sqlalchemy.orm import aliased
 
 from app.models.ctem_case import CLOSED_STATES, OPEN_STATES, CtemCase, CtemCaseEvent
 
@@ -60,6 +72,15 @@ GATE_KEY_PREFIX = "ctem:"
 REMEDIATION_KEY_PREFIX = "ctem:remediation:"
 #: The timer prefixes of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX`` and its legacy ones).
 REMINDER_PREFIXES: tuple[str, ...] = ("ctem-loop-reminder:", "ctem-gate-watch:", "ctem-loop-watch:")
+
+#: The orchestration adapter of a background task (``spawn_background_task``) and its in-flight states (#4885).
+BACKGROUND_TASK_ADAPTER = "sub_agent"
+BACKGROUND_TASK_LIVE_STATES: tuple[str, ...] = ("pending", "running")
+
+#: The case state that waits on a re-test (#4802).
+VALIDATING = "validating"
+#: The key segment of a fleet's re-test item, ``ctem:<fleet>:retest:<case id>`` (#4802).
+RETEST_SEGMENT = ":retest:"
 
 NOBODY = "nobody"
 PERSON = "person"
@@ -224,6 +245,137 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     return or_(gated, reminded, _cancel_holds(case_id_text))
 
 
+def _retest_open(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
+    """SQL: an open ``ctem:<fleet>:retest:<case id>`` item of the case (#4802)."""
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    return exists().where(
+        WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        WorkItem.correlation_key.like(literal(f"{GATE_KEY_PREFIX}%{RETEST_SEGMENT}", String) + case_id_text),
+    )
+
+
+def _run_of_case(run: Any, case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
+    """SQL: *run* (an ``AssignmentRun`` alias) works the case (#4885).
+
+    Its ordering key is the case id (the case listener, ``CTEM_CASE_ORDERING_KEY``) or a ``ctem:``
+    key of the case (the gate-answered listener orders by the gate's key), or it is a platform
+    event about the case (a split batch orders by its batch run).
+    """
+    from app.services.assignment_dispatch import ORDERING_KEY_CONTEXT
+
+    key = run.trigger_context[ORDERING_KEY_CONTEXT].as_string()
+    return or_(
+        key == case_id_text,
+        key.like(literal(f"{GATE_KEY_PREFIX}%", String) + case_id_text),
+        and_(
+            run.trigger_context["object_type"].as_string() == "ctem_case",
+            run.trigger_context["object_id"].as_string() == case_id_text,
+        ),
+    )
+
+
+def _in_flight(
+    case_id_text: ColumnElement[str], since: datetime, *, exclude_run: uuid.UUID | None = None
+) -> ColumnElement[bool]:
+    """SQL: a loop run of the case is queued or working, or a background task it spawned is pending (#4885).
+
+    Only runs created after *since* count, so a run row a crash left active never holds a case for
+    good. *exclude_run*: the run asking (a stalled run checking its own event at start).
+    """
+    from app.models.assignment import AssignmentRun
+    from app.models.orchestration import OrchestrationExecution
+    from app.services.assignment_engine import ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS
+
+    run = aliased(AssignmentRun)
+    working = [
+        run.status.in_((*ACTIVE_RUN_STATUSES, QUEUED_RUN_STATUS)),
+        run.created_at > since,
+        _run_of_case(run, case_id_text),
+    ]
+    if exclude_run is not None:
+        working.append(run.id != exclude_run)
+    parent = aliased(AssignmentRun)
+    parents = (
+        select(cast(parent.id, String))
+        .where(parent.created_at > since, _run_of_case(parent, case_id_text))
+        .correlate(CtemCase)
+    )
+    spawned = exists().where(
+        OrchestrationExecution.adapter == BACKGROUND_TASK_ADAPTER,
+        OrchestrationExecution.state.in_(BACKGROUND_TASK_LIVE_STATES),
+        OrchestrationExecution.payload["parent_run_id"].astext.in_(parents),
+    )
+    return or_(exists().where(*working), spawned)
+
+
+def _newer_than_stall() -> ColumnElement[bool]:
+    """SQL: the case has an event newer than its newest ``stalled`` event (#4885)."""
+    stalled = aliased(CtemCaseEvent)
+    later = aliased(CtemCaseEvent)
+    last = (
+        select(func.max(stalled.at))
+        .where(stalled.case_id == CtemCase.id, stalled.kind == STALLED)
+        .correlate(CtemCase)
+        .scalar_subquery()
+    )
+    return exists().where(later.case_id == CtemCase.id, later.kind != STALLED, later.at > last)
+
+
+async def stale_stall(
+    db: AsyncSession, case_id: uuid.UUID, *, now: datetime | None = None, exclude_run: uuid.UUID | None = None
+) -> str | None:
+    """Why a delivered ``ctem_case.stalled`` event of *case_id* no longer holds (#4885), else ``None``.
+
+    Read once at the start of the stalled run, before any model call: the case closed, now waits on
+    a gate or a reminder, has an open re-test item, another loop run (or its background task) works
+    it, or has a case event newer than its ``stalled`` one. A case gone answers ``None``: the run's
+    other start checks decide.
+    """
+    since = (now or datetime.now(UTC)) - timedelta(hours=stall_hours())
+    case_id_text = cast(CtemCase.id, String)
+    row = (
+        await db.execute(
+            select(
+                CtemCase.state,
+                _waits_on_someone(case_id_text),
+                _retest_open(case_id_text),
+                _in_flight(case_id_text, since, exclude_run=exclude_run),
+                _newer_than_stall(),
+            ).where(CtemCase.id == case_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    state, waits, retest, busy, newer = row
+    if state not in OPEN_STATES:
+        return f"the case is no longer open (state {state})"
+    if waits:
+        return "the case waits on a gate or a reminder"
+    if retest:
+        return "its re-test item is open"
+    if busy:
+        return "another loop run or its background task works the case"
+    if newer:
+        return "the case has a newer event than the stall"
+    return None
+
+
+def _validating_without_retest(case_id_text: ColumnElement[str], cutoff: datetime) -> ColumnElement[bool]:
+    """SQL: a case ``validating`` since *cutoff* or earlier, with no open ``ctem:...:retest:<case id>`` item, not raised since *cutoff* (#4802).
+
+    A lost re-test item (cancelled by another case's close) leaves a validating case silent even
+    while its signals keep it active: this raises it once per stall window, never every tick.
+    The validation write moves the case to ``validating`` before the re-test item is filed, so a
+    case validating for less than one stall window is never raised by this branch (#4853).
+    """
+    retest = _retest_open(case_id_text)
+    raised = exists().where(
+        CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == STALLED, CtemCaseEvent.at > cutoff
+    )
+    return and_(CtemCase.state == VALIDATING, CtemCase.state_since <= cutoff, ~retest, ~raised)
+
+
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
@@ -277,6 +429,7 @@ async def sweep_stalled(
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(hours=stall_hours())
     recent = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.at > cutoff)
+    case_id_text = cast(CtemCase.id, String)
     candidates = (
         (
             await db.execute(
@@ -285,9 +438,15 @@ async def sweep_stalled(
                     CtemCase.state.in_(OPEN_STATES),
                     # A demo case never stalls (#3475).
                     CtemCase.demo.is_(False),
-                    CtemCase.updated_at <= cutoff,
-                    ~recent,
-                    ~_waits_on_someone(cast(CtemCase.id, String)),
+                    or_(
+                        and_(CtemCase.updated_at <= cutoff, ~recent),
+                        # A validating case with no open re-test item is raised whatever its activity
+                        # once it has been validating for one window (#4802, #4853).
+                        _validating_without_retest(case_id_text, cutoff),
+                    ),
+                    ~_waits_on_someone(case_id_text),
+                    # A loop run (or its background task) still working the case is no stall (#4885).
+                    ~_in_flight(case_id_text, cutoff),
                 )
                 .order_by(CtemCase.updated_at.asc())
                 .limit(STALL_BATCH)
@@ -299,17 +458,13 @@ async def sweep_stalled(
     raised = 0
     for case in candidates:
         idle_since = case.updated_at or case.state_since
-        db.add(
-            _event(
-                case.id,
-                actor,
-                STALLED,
-                now,
-                to_value=NOBODY,
-                reason=f"waits on nobody since {idle_since.isoformat() if idle_since else 'unknown'}: "
-                "no open gate, no armed reminder",
-            )
+        reason = (
+            f"waits on nobody since {idle_since.isoformat() if idle_since else 'unknown'}: "
+            "no open gate, no armed reminder"
         )
+        if case.state == VALIDATING:
+            reason += ", no open re-test item"
+        db.add(_event(case.id, actor, STALLED, now, to_value=NOBODY, reason=reason))
         raised += 1
         if events is not None:
             events.add(CASE_STALLED, case_data(case), _event_id(CASE_STALLED, case, now.isoformat()))

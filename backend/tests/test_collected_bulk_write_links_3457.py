@@ -2,7 +2,7 @@
 
 A converted rule is linked ``derived-from`` every id of its item's
 ``source_indicator_ids`` and ``indicates`` every call-level ``indicates_ids``
-entity, with the rule's markings; a failed link is reported and never fails
+entity plus its item's own ``indicates_ids`` (#4748), with the rule's markings; a failed link is reported and never fails
 the rule; update mode adds only the missing links. Pinned against a stubbed
 ``_graphql`` (never real HTTP).
 """
@@ -136,6 +136,105 @@ async def test_update_mode_adds_only_the_missing_links(monkeypatch: pytest.Monke
     second = await handler(items=[item], mode="update", match_field="rule_ids", indicates_ids=["M", "T1"])
     assert "links: 0 created / 0 failed, 4 already present" in second
     assert len(graph.links) == 4
+
+
+@pytest.mark.asyncio
+async def test_each_rule_indicates_the_call_and_its_own_indicates_ids_4748(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph()
+    items = [
+        {"name": "r1", "pattern": "p1", "indicates_ids": ["M1", "T1", "IS"]},
+        {"name": "r2", "pattern": "p2", "indicates_ids": "T2"},
+        {"name": "r3", "pattern": "p3"},
+    ]
+    answer = await _handler(monkeypatch, graph)(
+        items=items, pattern_type="sigma", confidence=50, indicates_ids=["IS"], object_marking=["tlp-amber"]
+    )
+    # The deduplicated union: IS once though the first item repeats it.
+    assert _pairs(graph, "rule-1") == [("indicates", "IS"), ("indicates", "M1"), ("indicates", "T1")]
+    assert _pairs(graph, "rule-2") == [("indicates", "IS"), ("indicates", "T2")]
+    assert _pairs(graph, "rule-3") == [("indicates", "IS")]
+    assert "links: 3 created / 0 failed" in answer and "indicates: 1 call + 2 item" in answer
+    assert "indicates: 1 call + 1 item" in answer
+    assert "relationships created 6, failed 0" in answer
+    # An item without its own list reports no split.
+    assert answer.count("indicates: ") == 2
+
+
+@pytest.mark.asyncio
+async def test_item_indicates_ids_read_through_field_map_4748(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph()
+    items = [{"name": "r", "pattern": "p", "targets": ["M"]}]
+    answer = await _handler(monkeypatch, graph)(
+        items=items, pattern_type="sigma", confidence=50, field_map={"indicates_ids": "targets"}
+    )
+    assert _pairs(graph, "rule-1") == [("indicates", "M")]
+    assert "indicates: 0 call + 1 item" in answer
+
+
+@pytest.mark.asyncio
+async def test_unlinked_item_indicates_ids_are_named_4748(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph()
+    items = [{"name": "r", "pattern": "p", "indicates_ids": ["M", "T"]}]
+    answer = await _handler(monkeypatch, graph)(items=items, pattern_type="sigma", confidence=50, link_sources=False)
+    assert graph.links == []
+    assert "item indicates_ids not linked (link_sources false): 2" in answer
+
+
+@pytest.mark.asyncio
+async def test_update_mode_adds_only_the_missing_item_links_4748(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _Graph()
+    graph.links.append({"fromId": "rule-x", "toId": "IS", "relationship_type": "indicates"})
+    graph.links.append({"fromId": "rule-x", "toId": "M1", "relationship_type": "indicates"})
+    handler = _handler(monkeypatch, graph)
+    item = {"pattern": "p", "rule_ids": ["rule-x"], "indicates_ids": ["M1", "T1"]}
+    first = await handler(items=[item], mode="update", match_field="rule_ids", indicates_ids=["IS"])
+    assert _pairs(graph, "rule-x")[2:] == [("indicates", "T1")]
+    assert "links: 1 created / 0 failed, 2 already present" in first and "indicates: 1 call + 2 item" in first
+    second = await handler(items=[item], mode="update", match_field="rule_ids", indicates_ids=["IS"])
+    assert "links: 0 created / 0 failed, 3 already present" in second
+    assert len(graph.links) == 3
+
+
+class _MarkedGraph(_Graph):
+    """The link stub, with markings per object id for the marking floor (#3816)."""
+
+    def __init__(self, marked: dict[str, list[dict[str, Any]]]) -> None:
+        super().__init__()
+        self.marked = marked
+        self.created: list[dict[str, Any]] = []
+
+    async def graphql(
+        self, client: Any, base_url: str, headers: Any, query: str, variables: Any = None, **_kw: Any
+    ) -> tuple[dict[str, Any], str | None]:
+        if "markingDefinitions(" in query:
+            return {"markingDefinitions": {"edges": [{"node": n} for n in (_CLEAR, _RED)]}}, None
+        if "ObjectMarkings" in query:
+            ids = variables["filters"]["filters"][0]["values"]
+            edges = [{"node": {"id": i, "objectMarking": self.marked.get(i, [])}} for i in ids]
+            return {"stixObjectOrStixRelationships": {"edges": edges, "pageInfo": {"hasNextPage": False}}}, None
+        if "indicatorAdd" in query:
+            self.created.append(variables["input"])
+        return await super().graphql(client, base_url, headers, query, variables)
+
+
+_CLEAR = {"id": "m-clear", "standard_id": "", "definition": "TLP:CLEAR", "definition_type": "TLP", "x_opencti_order": 1}
+_RED = {"id": "m-red", "standard_id": "", "definition": "TLP:RED", "definition_type": "TLP", "x_opencti_order": 4}
+
+
+@pytest.mark.asyncio
+async def test_a_stricter_item_target_raises_the_rule_marking_4748(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = _MarkedGraph({"IS": [_CLEAR], "M-red": [_RED]})
+    items = [
+        {"name": "r1", "pattern": "p1", "indicates_ids": ["M-red"]},
+        {"name": "r2", "pattern": "p2"},
+    ]
+    answer = await _handler(monkeypatch, graph)(
+        items=items, pattern_type="sigma", confidence=50, indicates_ids=["IS"], object_marking=["TLP:CLEAR"]
+    )
+    assert graph.created[0]["objectMarking"] == ["m-clear", "m-red"]
+    assert "marking raised to TLP:RED (source M-red)" in answer
+    # The neighbour without the stricter target stays CLEAR.
+    assert graph.created[1]["objectMarking"] == ["m-clear"]
 
 
 @pytest.mark.asyncio

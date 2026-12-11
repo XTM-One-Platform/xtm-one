@@ -128,7 +128,8 @@ async def test_the_close_answers_every_gate_still_waiting() -> None:
     db: Any = _Db(events)
     assert await answer.pair_waits_on_close(db, case, now=NOW) == 1
     written = db.added[0]
-    assert (written.kind, written.from_value, written.to_value) == ("gate", GATE, "answered")
+    # Nobody answered (#4777): the close ends the wait as withdrawn, never answered.
+    assert (written.kind, written.from_value, written.to_value) == ("gate", GATE, answer.WITHDRAWN)
     assert written.evidence == answer.CLOSED_WITH_CASE
     # The history tells the story the read model serves, open state or not.
     served = [
@@ -184,5 +185,6 @@ async def test_a_demo_case_is_left_as_it_is() -> None:
 
 
 def test_the_repair_runs_again_for_closed_cases() -> None:
-    assert answer.UPGRADE_REPAIR_VERSION == "4677"
-    assert answer.UPGRADE_MARKER_KEY.endswith(":4677")
+    # #4879 bumped it again: the waits of decisions cancelled before #4777 end as withdrawn.
+    assert answer.UPGRADE_REPAIR_VERSION == "4879"
+    assert answer.UPGRADE_MARKER_KEY.endswith(":4879")

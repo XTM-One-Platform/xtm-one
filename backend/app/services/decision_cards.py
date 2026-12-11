@@ -181,6 +181,33 @@ def _header(view: DecisionView, language: str) -> list[dict[str, Any]]:
     return body
 
 
+def typed_option(ask: dict[str, Any], key: str | None = None) -> dict[str, Any] | None:
+    """The option of *ask* answered by a typed value (``needs_text``, #4794): *key*'s, else the first one."""
+    from app.services.decision_ask import needs_text
+
+    for option in ask.get("options") or []:
+        if needs_text(option) and (key is None or str(option.get("key", "")).casefold() == str(key).casefold()):
+            return dict(option)
+    return None
+
+
+def text_field_hint(ask: dict[str, Any], kind: str, language: str, default: str) -> str:
+    """How every card words its text field (#4794): the ask's ``text_label``, else "Required with <option>" when
+    an option needs the typed value, else the notice *default*. Shared by the Teams, Slack and Google Chat cards."""
+    label = str(ask.get("text_label") or "").strip()
+    if label:
+        return _clip(label, _MAX_LABEL)
+    typed = typed_option(ask)
+    if typed is not None:
+        return notice("card_text_required", language, option=_label(typed, kind, language, 60))
+    return notice(default, language)
+
+
+def missing_typed_value(ask: dict[str, Any], option: str | None, text: str | None) -> bool:
+    """Whether *option* needs the typed value and *text* holds none (#4794): the card says so, nothing is sent."""
+    return bool(option) and not (text or "").strip() and typed_option(ask, option) is not None
+
+
 def _recommended(language: str) -> str:
     # No colour: Teams' "good" green is 2.07:1 on the light theme; the Send button carries the emphasis.
     return f"({notice('card_recommended', language)})"
@@ -293,15 +320,24 @@ def _answer_actions(
             choice_set["isRequired"] = True
             choice_set["errorMessage"] = notice("card_choose_approval", language)
         body.append(choice_set)
-    body.append(
-        {
-            "type": "Input.Text",
-            "id": "text",
-            "isMultiline": kind != "tool_approval",
-            "placeholder": notice("card_reason" if kind == "tool_approval" else "card_answer_text", language),
-            "maxLength": _MAX_TEXT,
-        }
-    )
+    text_input: dict[str, Any] = {
+        "type": "Input.Text",
+        "id": "text",
+        "isMultiline": kind != "tool_approval",
+        "placeholder": notice("card_reason", language)
+        if kind == "tool_approval"
+        else text_field_hint(ask, kind, language, "card_answer_text"),
+        "maxLength": _MAX_TEXT,
+    }
+    typed = None if kind == "tool_approval" else typed_option(ask)
+    if typed is not None:
+        # The field is the answer of that option (#4794): labelled as required for it; Teams cannot make a field
+        # required for one choice only, so the Send refuses that choice without text with a banner instead.
+        text_input["label"] = text_field_hint(ask, kind, language, "card_answer_text")
+        if all(typed_option(ask, str(o.get("key") or "")) is not None for o in ask.get("options") or []):
+            text_input["isRequired"] = True
+            text_input["errorMessage"] = notice("card_needs_text", language)
+    body.append(text_input)
     actions = [
         {
             "type": "Action.Execute",
@@ -619,6 +655,11 @@ async def act(db: AsyncSession, verb: str, data: dict[str, Any], user: Any, lang
     if option is None and text is None:
         return render_decision_card(
             await load_view(db, row, user, language), language, banner=notice("card_answer_empty", language)
+        )
+    if missing_typed_value(row.ask if isinstance(row.ask, dict) else {}, option, text):
+        # The option's answer is the typed value (#4794): say what is missing, nothing is sent.
+        return render_decision_card(
+            await load_view(db, row, user, language), language, banner=notice("card_needs_text", language)
         )
     public = row.public_id
     try:

@@ -12,8 +12,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  apiKeyShareChoice,
   canAuthorizeIntegration,
   credentialShareChoice,
+  isApiKeyWithheld,
+  isSharedApiKeyIntegration,
   isConnectedAccountWithheld,
   isSharedOauthIntegration,
   isSharedTokenUnacknowledged,
@@ -29,6 +32,27 @@ const integration = (overrides: Partial<OauthShareFields> = {}): OauthShareField
   oauth_share_acknowledged: false,
   has_access_token: true,
   ...overrides,
+});
+
+test("an API key integration is shared like any other, and withheld only once its owner opted out (#4714)", () => {
+  const key = integration({ auth_type: "api_key", has_access_token: false });
+  assert.equal(isSharedApiKeyIntegration(key), false);
+  assert.equal(isSharedApiKeyIntegration({ ...key, shared_user_ids: ["u"] }), true);
+  assert.equal(isSharedApiKeyIntegration(integration({ is_company_managed: true })), false);
+  assert.equal(isApiKeyWithheld({ ...key, is_company_managed: true }), false);
+  assert.equal(isApiKeyWithheld({ ...key, is_company_managed: true, credential_mode: "per_user" }), true);
+  assert.equal(isApiKeyWithheld({ ...key, credential_mode: "per_user" }), false);
+});
+
+test("an API key save sends a choice only when the switch changed it (#4714)", () => {
+  const base = { authType: "api_key", willBeShared: true, withholdKey: false, currentlyWithheld: false };
+  assert.equal(apiKeyShareChoice(base), undefined);
+  assert.equal(apiKeyShareChoice({ ...base, withholdKey: true }), false);
+  assert.equal(apiKeyShareChoice({ ...base, withholdKey: true, currentlyWithheld: true }), undefined);
+  assert.equal(apiKeyShareChoice({ ...base, currentlyWithheld: true }), true);
+  assert.equal(apiKeyShareChoice({ ...base, currentlyWithheld: true, mayConsent: false }), undefined);
+  assert.equal(apiKeyShareChoice({ ...base, withholdKey: true, willBeShared: false }), undefined);
+  assert.equal(apiKeyShareChoice({ ...base, withholdKey: true, authType: "oauth" }), undefined);
 });
 
 test("every kind of share counts: company-wide, a group, a person", () => {

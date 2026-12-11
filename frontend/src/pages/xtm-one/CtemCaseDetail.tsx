@@ -75,7 +75,7 @@ import {
   pqcDeadlineRiskOf,
   pqcDeadlineRiskText,
 } from "./ctem/pqc-compliance";
-import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, isGateOutcome, isUserId } from "./ctem/case-gates";
+import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, gateReason, gateRowDetail, isGateOutcome, isUserId } from "./ctem/case-gates";
 import { advisorySeverityText } from "./ctem/case-severity";
 import { cvssCellText, cvssSourceText, withEpss } from "./ctem/case-cvss-line";
 import { CaseRemediationDecision } from "./ctem/CaseRemediationDecision";
@@ -434,7 +434,7 @@ export default function CtemCaseDetail() {
     if (risk) return t_i18n("{label}: {detail}", { label: eventLabel(e), detail: risk });
     const said = reasonLabel(e);
     const detail =
-      e.kind === "gate" ? (e.from ? t_i18n(GATE_LABEL[e.from] ?? e.from) : "") : said ? t_i18n(said) : e.kind === "note" ? (e.headline ?? "") : "";
+      e.kind === "gate" ? gateRowDetail(e, t_i18n) : said ? t_i18n(said) : e.kind === "note" ? (e.headline ?? "") : "";
     return detail ? `${eventLabel(e)}: ${detail}` : eventLabel(e);
   };
   const renderRun = (run: CtemCaseRun) => {
@@ -906,8 +906,8 @@ export default function CtemCaseDetail() {
         hintLabel={t_i18n("About cases")}
         actions={
           <>
-            {/* Chat about the case with the fleet that runs it, whatever its state (#4629). */}
-            <CaseChatButton caseId={kase.id} owner={kase.owner_fleet} />
+            {/* Chat about the case with the fleet that runs it, whatever its state (#4629), first message sent (#4773). */}
+            <CaseChatButton caseId={kase.id} caseTitle={kase.title} owner={kase.owner_fleet} />
             {header.buttons.includes("accept") && (
               <Button variant="outline" onClick={() => open("accept")}>
                 {t_i18n("Accept risk")}
@@ -1021,7 +1021,17 @@ export default function CtemCaseDetail() {
 
         <CaseAnalystReview caseId={kase.id} pkg={kase.threat_package} history={kase.history} gates={kase.gates} personName={personName} />
 
-        <CaseValidation caseId={kase.id} validations={kase.validations} history={kase.history} gates={kase.gates} personName={personName} scenario={kase.scenario} />
+        <CaseValidation
+          caseId={kase.id}
+          validations={kase.validations}
+          history={kase.history}
+          gates={kase.gates}
+          personName={personName}
+          scenario={kase.scenario}
+          caseState={kase.state}
+          nextCheck={kase.next_check}
+          stalledSince={kase.stalled_since}
+        />
 
         <CaseRemediationDecision caseId={kase.id} history={kase.history} gates={kase.gates} personName={personName} />
 

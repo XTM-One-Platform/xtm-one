@@ -132,7 +132,7 @@ def needs_remote_reads(row: CtemSignal) -> bool:
     facts = facts_of(row)
     if not isinstance(facts, gate.SignalFacts):
         return False
-    return bool(gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence) or threat_opencti_id(facts))
+    return bool(gate.matched_cve_ids(facts) or threat_opencti_id(facts))
 
 
 @contextmanager
@@ -758,7 +758,7 @@ async def _with_cve_software(
     """
     from app.services import ctem_cve_software
 
-    cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    cves = gate.matched_cve_ids(facts)
     if not cves:
         return facts
     if not remote:
@@ -953,7 +953,7 @@ async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: An
     """
     if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
         return []
-    cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    cves = gate.matched_cve_ids(facts)
     if not cves or not gate.version_not_verified(facts, await resolve_off_loop(profile, facts, primary_assets)):
         return []
     return cves
@@ -981,7 +981,7 @@ async def _with_cve_fixes(
 
     if not remote:
         # #4409 reopen: the cache first; _needs_fixes resolves, and answers these CVEs or none.
-        probe = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+        probe = gate.matched_cve_ids(facts)
         fallback = _session_hit(db, ("fallback_reader",))
         if not probe or _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(probe))) is None:
             return facts
@@ -1036,7 +1036,7 @@ def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
     if vulnerability:
         # #4125: a dependency alert's advisory CVE (``cve_id``) is scored too.
         return gate.score_cve_ids(facts)
-    return gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    return gate.matched_cve_ids(facts)
 
 
 async def _with_cve_scores(
@@ -1415,7 +1415,7 @@ async def _prefetch_cves_bulk(
             if not isinstance(facts, gate.SignalFacts):
                 continue
             reader = scenario_reader(row, fallback)
-            cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+            cves = gate.matched_cve_ids(facts)
             if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
                 keys.append(("cve_software", reader, tuple(cves)))
             profile = (profiles or {}).get(row.organization_id)
@@ -1684,6 +1684,12 @@ async def evaluate(
     row.state = decision.state
     row.decision = decision.record
     row.updated_at = at
+    # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
+    if row.state == "watchlist":
+        from app.services import ctem_case_loop
+
+        if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
+            return None
     after = signals.verdict_of(row.state)
     if events is not None and before is not None and after is not None and after != before:
         events.add(
@@ -1771,9 +1777,46 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
             return pending
         # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried).
         remote = False
+    # #4671: the parts of this step, named apart in the signal inbox's pass log ("gate reads", "gate
+    # resolve", "gate decide", ..., "gate case open"): the step was 11 to 34 s a pass on ctem.one
+    # (build 2f586d4), the largest of a recording, and one number said nothing of where it went.
+    timings: dict[str, float] = {}
+    token = _EVALUATE_TIMINGS.set(timings)
+    try:
+        return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
+    finally:
+        _EVALUATE_TIMINGS.reset(token)
+        from app.services.ctem_signal_inbox import add_record_seconds
+
+        add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
+
+
+#: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
+_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory")
+
+
+async def _decide_and_open(
+    db: AsyncSession,
+    row: CtemSignal,
+    *,
+    remote: bool,
+    pending: Any,
+    timings: dict[str, float],
+    recorded: Callable[[str | None], None],
+) -> Any:
+    """The gate's decision on *row*, then its case (:func:`evaluate_after_record`); never raises.
+
+    *timings* gets what :func:`evaluate` timed, ``setup`` (its profile, primary-asset index and
+    scenario reads, and a held signal's join, the time it did not name) and ``case open``.
+    """
+    from app.services import ctem_case_loop
+
+    started = time.monotonic()
     try:
         async with db.begin_nested():
             await evaluate(db, row, remote_reads=remote)
+        named = sum(timings.get(step, 0.0) for step in _EVALUATE_STEPS)
+        timings["setup"] = round(max(0.0, time.monotonic() - started - named), 3)
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
@@ -1796,9 +1839,11 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
         # #1951: nothing opens while an administrator paused case opening; the signal waits confirmed.
         from app.services import ctem_case_opening
 
+        opening = time.monotonic()
         if await ctem_case_opening.is_on(db, "cyber"):
             async with db.begin_nested():
                 await ctem_case_loop.open_from_signal(db, row, events=pending)
+        timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
     except Exception:
         pending.items.clear()
         logger.warning("CTEM case not opened for signal %s; the sweep retries", getattr(row, "id", "?"), exc_info=True)

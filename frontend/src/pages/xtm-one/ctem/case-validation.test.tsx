@@ -5,13 +5,13 @@
 // the card out of the page unless OpenAEV is not connected (#2786).
 
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import { CaseLoopProvider } from "./CaseSectionReason";
 import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
-import { autoPassReason, chosenOptionLabel, latestValidations } from "./case-validation";
+import { autoPassReason, chosenOptionLabel, isExposureProof, latestValidations } from "./case-validation";
 
 const state = vi.hoisted(() => ({ items: [] as unknown[], calls: [] as unknown[] }));
 
@@ -91,6 +91,30 @@ describe("CaseValidation", () => {
     expect(screen.queryByText(/pin run/)).toBeNull();
     expect(screen.queryByTestId("unified-decision-card")).toBeNull();
     expect(state.calls.every((c) => (c as { enabled: boolean }).enabled === false)).toBe(true);
+  });
+
+  it("renders a structured note as markdown, outcome and three bullets shown, the rest behind Details (#4805)", () => {
+    const note = "**Validation failed: the port is still open.**\n- Port 443 open on web-01\n- Port 8443 open on web-01\n- TLS 1.0 accepted\n- Scan ran from the DMZ scanner";
+    renderWithProviders(<CaseValidation caseId="c1" validations={[{ ...SAFE, note }]} history={[]} />);
+    const shown = screen.getByTestId("ctem-case-validation-note");
+    expect(shown.querySelector("strong")?.textContent).toBe("Validation failed: the port is still open.");
+    expect(shown.querySelectorAll("li")).toHaveLength(3);
+    expect(screen.queryByText("Scan ran from the DMZ scanner")).toBeNull();
+    fireEvent.click(screen.getByTestId("ctem-case-validation-note-toggle"));
+    expect(screen.getByTestId("ctem-case-validation-note-rest").textContent).toContain("Scan ran from the DMZ scanner");
+  });
+
+  it("keeps a plain note as it was typed (#4805)", () => {
+    renderWithProviders(<CaseValidation caseId="c1" validations={[{ ...SAFE, note: "No exploit path found." }]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-note").hasAttribute("data-structured")).toBe(false);
+    expect(screen.getByTestId("ctem-case-validation-note").textContent).toBe("No exploit path found.");
+  });
+
+  it("never prints a group the run names only by its raw id (#4805)", () => {
+    const raw = { ...SAFE, run_order: ["DMZ web", "3f2b8c1e-9a4d-4e7b-8c21-5d6f7a8b9c0d"] };
+    renderWithProviders(<CaseValidation caseId="c1" validations={[raw]} history={[]} />);
+    expect(screen.getByTestId("ctem-case-validation-order").textContent).toBe("1. DMZ web");
+    expect(screen.queryByText(/3f2b8c1e/)).toBeNull();
   });
 
   it("renders a waiting validation on the unified decision card", () => {
@@ -228,6 +252,39 @@ describe("CaseValidation", () => {
     );
     expect(screen.queryByTestId("ctem-case-scenario-link")).toBeNull();
     expect(screen.getByText(reason)).toBeTruthy();
+  });
+
+  // #4802: the initial exposure proof is labelled apart from the re-tests, and the next check is shown.
+  it("labels an initial exposure proof apart from a re-test, a failed proof read as the exposure it confirms", () => {
+    expect(isExposureProof({ evidence_type: "exposure" })).toBe(true);
+    expect(isExposureProof({ evidence_type: "validation" })).toBe(false);
+    expect(isExposureProof({})).toBe(false);
+    const rows = [
+      { ...SAFE, ref: "proof", result: "failed" as const, evidence_type: "exposure", run_order: undefined, at: "2026-11-20T10:00:00Z" },
+      { ...SAFE, ref: "retest", kind: "retest", result: "failed" as const, evidence_type: "remediation", run_order: undefined },
+    ];
+    renderWithProviders(<CaseValidation caseId="c1" validations={rows} history={[]} />);
+    const kinds = screen.getAllByTestId("ctem-case-validation-kind").map((k) => k.textContent);
+    expect(kinds).toEqual(["Initial exposure proof"]);
+    const words = screen.getAllByTestId("ctem-case-validation-result").map((b) => b.textContent);
+    expect(words).toEqual(["Failed", "Exposure confirmed"]);
+  });
+
+  it("shows the next check of a validating case, or the stall the sweep raised, and nothing on another state", () => {
+    const next_check = { kind: "time" as const, due_at: "2026-12-12T09:00:00Z", action: "re-read the versions", after_sla: false };
+    const { unmount } = renderWithProviders(
+      <CaseValidation caseId="c1" validations={[SAFE]} history={[]} caseState="validating" nextCheck={next_check} />,
+    );
+    expect(screen.getByTestId("ctem-case-next-check").textContent).toContain("re-read the versions");
+    expect(screen.queryByTestId("ctem-case-validation-stalled")).toBeNull();
+    unmount();
+    const second = renderWithProviders(
+      <CaseValidation caseId="c1" validations={[]} history={[]} caseState="validating" stalledSince="2026-12-10T08:00:00Z" />,
+    );
+    expect(screen.getByTestId("ctem-case-validation-stalled").textContent).toContain("nothing waits on a person since");
+    second.unmount();
+    renderWithProviders(<CaseValidation caseId="c1" validations={[SAFE]} history={[]} caseState="resolved" nextCheck={next_check} />);
+    expect(screen.queryByTestId("ctem-case-validation-next")).toBeNull();
   });
 
   it("names each provider as the Integrations catalog does, with its logo, the key only when unknown (#4603)", () => {

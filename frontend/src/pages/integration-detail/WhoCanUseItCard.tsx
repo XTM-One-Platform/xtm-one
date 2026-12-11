@@ -177,7 +177,9 @@ export function WhoCanUseItCard({ integration, agents }: { integration: Integrat
                           <p className="content-caption text-default-secondary">
                             {path.usable
                               ? t_i18n("Usable by {who}.", { who: describeAudience(t_i18n, path.lent ?? path.audience) || t_i18n("nobody else") })
-                              : t_i18n("Shared without the connected account: they connect their own.")}
+                              : integration.auth_type === "api_key"
+                                ? t_i18n("Shared without the API key: they enter their own.")
+                                : t_i18n("Shared without the connected account: they connect their own.")}
                           </p>
                         </div>
                       </li>

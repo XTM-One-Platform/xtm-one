@@ -6,8 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemPlatformSource, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
-import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
-import { connectedProviders } from "./signal-sources";
+import { SignalPathSettings } from "./SignalPathSettings";
+import { connectedProviders, pathStatus, pathStatusLabel } from "./signal-sources";
 import { enableRefusalText, isProvisioned, PLATFORM_SOURCE_REASON, platformSourceReason } from "./platform-sources";
 
 const state = vi.hoisted(() => ({
@@ -88,7 +88,7 @@ function openConfigs() {
 function open() {
   const view = renderWithProviders(
     <MemoryRouter>
-      <SignalPathSourcesSheet path={PROVEN} paths={[PROVEN]} connected={new Set(["openaev", ...connectedProviders([PROVEN])])} onClose={() => undefined} />
+      <SignalPathSettings path={PROVEN} paths={[PROVEN]} connected={new Set(["openaev", ...connectedProviders([PROVEN])])} />
     </MemoryRouter>,
   );
   openConfigs();
@@ -158,11 +158,12 @@ describe("the path panel (#2434)", () => {
     state.sources = [source({ status: "error", reason_code: "provider_error", reason_params: { detail: "unreachable" } })];
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={errored} paths={[errored]} connected={new Set(["openaev"])} onClose={() => undefined} />
+        <SignalPathSettings path={errored} paths={[errored]} connected={new Set(["openaev"])} />
       </MemoryRouter>,
     );
     openConfigs();
-    expect(screen.getByTestId("ctem-path-sources-status").textContent).toBe("1 source in error");
+    // The path's own status reads on its page header (#4686 slice 3b), the same words.
+    expect(pathStatus(errored)).toBe("error");
     expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("Error");
     expect(screen.getByTestId("ctem-platform-source-status").textContent).toBe("Error");
   });
@@ -175,10 +176,10 @@ describe("the path panel (#2434)", () => {
     };
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={off} paths={[off]} connected={new Set(["openaev"])} onClose={() => undefined} />
+        <SignalPathSettings path={off} paths={[off]} connected={new Set(["openaev"])} />
       </MemoryRouter>,
     );
-    expect(screen.getByTestId("ctem-path-sources-status").textContent).toBe("Not set up");
+    expect(pathStatusLabel(off, (s: string) => s)).toBe("Not set up");
     // One word per source, the path list's (A4 of #2436): a provisioned source with every line off reads Not set up.
     expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("Not set up");
   });

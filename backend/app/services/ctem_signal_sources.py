@@ -382,6 +382,26 @@ PATH_SOURCES: dict[str, tuple[Source, ...]] = {
 }
 
 
+#: #4815: the subject prefix of a coverage gap that names a source as an inventory feed that is missing.
+INVENTORY_SOURCE_SUBJECT = "inventory:source:"
+
+
+def signal_provider_named_as_inventory_gap(trigger_path: str, subject_ref: str | None) -> str:
+    """#4815: the provider a ``blind_spot`` names as a missing inventory source when it is a signal source.
+
+    A provider listed in :data:`PATH_SOURCES` feeds signals; "seen by that source, absent from the
+    inventory" is not a coverage gap (owner ruling on #4815). ``""`` for any other signal (pure).
+    """
+    if trigger_path != "blind_spot":
+        return ""
+    ref = str(subject_ref or "").strip().lower()
+    if not ref.startswith(INVENTORY_SOURCE_SUBJECT):
+        return ""
+    provider = ref[len(INVENTORY_SOURCE_SUBJECT) :].split(":", 1)[0].strip()
+    providers = {s.provider for sources in PATH_SOURCES.values() for s in sources}
+    return provider if provider in providers else ""
+
+
 #: The paths a PIR playbook feeds (#2436), with the OpenCTI entity types its playbook delivers.
 PIR_PATHS: dict[str, tuple[str, ...]] = {
     "new_vulnerability": ("Vulnerability",),
@@ -912,6 +932,16 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
         bound.excluded = parse_excluded(profile)
         bound.excluded_integrations = parse_excluded_integrations(profile)
+        # Once the organization holds routes, they say what records (#4686 slice 2b-ii): the path page reads the
+        # same maps as the recorders and the Sources tab, so a source with no route on a path, or taken off it,
+        # is never read there as feeding it (B2 of UX round 2 on #4760). A read failure keeps the profile's.
+        try:
+            routed = await routed_maps(db, primary.id)
+        except Exception:
+            logger.warning("CTEM signal sources: routes not read, the profile's exclusions apply", exc_info=True)
+            routed = None
+        if routed is not None:
+            bound.excluded, bound.excluded_integrations = routed
         surface = profile.attack_surface
         ids = {i for i in [surface.integration, *surface.integrations] if i}
         for provider in ATTACK_SURFACE_PROVIDERS:

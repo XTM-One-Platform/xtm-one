@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -383,6 +384,8 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
                 evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
             if family and subject:
                 dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{subject}|{family}", "", "")
+                # #4888: the versions of the deliveries the signal inbox folded into this one.
+                _fold_versions(evidence, payload)
                 pirs = _pir_matches(data, payload)
                 if pirs:
                     evidence["pir"] = pirs
@@ -418,6 +421,67 @@ def _relationship_fields(
         "evidence": evidence,
         "dedupe_key": dedupe_key,
     }
+
+
+#: #4888: the payload key under which the signal inbox writes what it folded into a software ``has`` delivery:
+#: ``{"versions": [...], "total": N}``, the versions of the folded deliveries (the first ones) and how many.
+FOLDED_VERSIONS_KEY = "_xtm_folded_versions"
+
+
+def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None:
+    """#4888: the software versions the inbox folded into this delivery, merged into *evidence*.
+
+    The delivery's own version first, then the folded ones, the first
+    :data:`~app.services.ctem_signals.SOFTWARE_VERSIONS_KEPT` kept; ``software_versions_total`` counts
+    the delivery's own version and every folded one, so the signal reads as if each had recorded.
+    """
+    folded = payload.get(FOLDED_VERSIONS_KEY)
+    if not isinstance(folded, Mapping):
+        return
+    from app.services.ctem_signals import (
+        SOFTWARE_VERSIONS_EVIDENCE,
+        SOFTWARE_VERSIONS_KEPT,
+        SOFTWARE_VERSIONS_TOTAL_EVIDENCE,
+    )
+
+    own = [v for v in evidence.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
+    kept = list(own)
+    for value in folded.get("versions") or []:
+        if isinstance(value, str) and value and value not in kept:
+            kept.append(value[:200])
+    total = folded.get("total")
+    total = total if isinstance(total, int) and not isinstance(total, bool) and total > 0 else 0
+    if kept:
+        evidence[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
+        evidence[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(len(own) + total, len(evidence[SOFTWARE_VERSIONS_EVIDENCE]))
+
+
+def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str] | None:
+    """#4888: the signal key and the own version of an OpenCTI software ``has`` delivery; ``None`` for any other.
+
+    The key is the dedupe key :func:`_opencti_signal` records the delivery under (``CVE|family``, the
+    CVE alone for a placeholder Software, #4514), so the signal inbox folds every delivery of one
+    signal before the scope gate instead of recording each. The version is ``""`` when the delivery
+    names none (a placeholder Software, a family named without a version). Pure: no inventory is
+    read, so a delivery is never dropped because the product is not installed today.
+    """
+    kind, _data = _opencti_object(payload)
+    if not kind.startswith("relationship:") or payload.get("xtm_source") == "pir_playbook":
+        return None
+    plain = {key: value for key, value in payload.items() if key != FOLDED_VERSIONS_KEY}
+    found = match("opencti", event_key, plain)
+    if found is None:
+        return None
+    fields = found[1]
+    dedupe = fields.get("dedupe_key")
+    if not isinstance(dedupe, str) or not dedupe:
+        return None
+    from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE
+
+    evidence = fields.get("evidence")
+    versions = evidence.get(SOFTWARE_VERSIONS_EVIDENCE) if isinstance(evidence, Mapping) else None
+    own = versions[0] if isinstance(versions, list) and versions and isinstance(versions[0], str) else ""
+    return dedupe, own
 
 
 def _indicator_sighting_signal(
@@ -1537,13 +1601,17 @@ async def note_event(
     stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
+    from app.services.ctem_signal_inbox import record_step
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
+    # #4671: each step of a recording is added to the record phase of the inbox pass under way.
+    lap = time.monotonic()
     if integration_id and not replay:
         from app.services.ctem_signal_sources import note_delivery
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
+        lap = record_step("delivery stamp", lap)
     if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
         await _close_at_source(provider, aikido_issue_id(payload))
         return False
@@ -1575,6 +1643,7 @@ async def note_event(
             await _close_at_source(provider, wiz_object_id(payload))
             return False
     found = match(provider, event_key, payload)
+    lap = record_step("match", lap)
     if found is None:
         return False
     row, fields = found
@@ -1615,6 +1684,7 @@ async def note_event(
             # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
             if not await intake_enabled(db, integration_id):
                 return False
+            lap = record_step("session and organization", lap)
             if routed and (cached is None or cached[0] != primary.id):
                 excluded = await excluded_sources(db, primary.id)
                 remember_exclusions(primary.id, excluded)
@@ -1627,9 +1697,11 @@ async def note_event(
                 if integration_excluded(by_integration, provider, kind, row.source, integration_id):
                     routed = False
             # #4642: the finding first, whatever the routing.
+            lap = record_step("exclusions", lap)
             kept = await _keep_finding(
                 db, primary.id, provider, kind, row.trigger_path, fields, integration_id, used=routed, replay=replay
             )
+            lap = record_step("finding", lap)
             if not routed:
                 if kept:
                     await db.commit()
@@ -1672,12 +1744,16 @@ async def note_event(
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,
             )
+            lap = record_step("signal", lap)
             from app.services import ctem_case_loop, ctem_scope_gate_store
 
             pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            lap = record_step("scope gate", lap)
             await db.commit()
+            lap = record_step("commit", lap)
             await ctem_case_loop.publish_pending(pending)
             await publish_signal_update(db, signal)
+            record_step("publish", lap)
             return True
     except Exception:
         logger.warning("CTEM signal from a %s %s delivery not recorded", provider, event_key, exc_info=True)

@@ -671,6 +671,12 @@ def _software_key(entry: Mapping[str, Any]) -> tuple[str, str, str] | None:
     return vendor, product, version.casefold()
 
 
+def manifest_paths(value: Any) -> list[str]:
+    """The manifest paths of a software entry (#4827): one per line of a text, or a list's items."""
+    items = value.splitlines() if isinstance(value, str) else value if isinstance(value, (list, tuple)) else ()
+    return list(dict.fromkeys(p for p in (str(i or "").strip() for i in items) if p))
+
+
 def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
     """The software of *records*: one entry per vendor, product and version, its sources and seen dates.
 
@@ -717,6 +723,8 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                     "raw_product": "",
                     "install_date": None,
                     "bundled_in": "",
+                    "manifest_paths": [],
+                    "install_paths": [],
                     "type": "",
                     "depends_on": [],
                     "first_seen": None,
@@ -732,6 +740,14 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                 entry["install_date"] = raw["install_date"]
             if not entry["bundled_in"] and raw.get("bundled_in"):
                 entry["bundled_in"] = str(raw["bundled_in"]).strip()
+            # The manifests that declare this version on a repository (#4827): the union of the sources.
+            for path in manifest_paths(raw.get("manifest_path")):
+                if path not in entry["manifest_paths"]:
+                    entry["manifest_paths"].append(path)
+            # Where the version is installed on the asset (#4872): the union of the sources.
+            for path in manifest_paths(raw.get("install_path")):
+                if path not in entry["install_paths"]:
+                    entry["install_paths"].append(path)
             # A declared type (an SBOM's component type) other than the default wins over none.
             if raw.get("type") and entry["type"] in ("", "application"):
                 entry["type"] = str(raw["type"]).strip()

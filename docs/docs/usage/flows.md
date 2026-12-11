@@ -324,6 +324,14 @@ that meets it fails, and later changes are refused until a
 nothing is written outside a draft. Wire the node's `error` port to a `Notify`
 node to be told.
 
+## Call a flow from an OpenCTI playbook (flow agents)
+
+A platform that calls XTM One agents, such as an OpenCTI playbook, reaches a flow through a **flow agent**: an agent whose `Model` is `Flow`. Each turn runs the flow you pick, with the message as its input, and the agent answers what the flow produces. Bind the agent to an intent like any other (see [Intents](../administration/intents.md)); nothing changes on the calling platform.
+
+- A JSON document the message carries, such as the STIX bundle a playbook's `Transform with AI agent` step sends, reaches the flow whole as `payload.document`, and the text before it as `payload.instructions`. Run the playbook on many entities at once (a scheduled trigger that takes them all in one bundle) and the flow gets them in one call: loop over the bundle's objects, sort each with a `Classify (CLM)` node, and send only the entities that need work to an agent node.
+- With `Wait for the flow's output` on, the turn waits up to `Timeout (seconds)` for the run and answers its final output, so the flow should answer the bundle the playbook's next step expects; a run still going then is stopped and the turn fails. With it off, the turn answers at once with the run's id.
+- The flow must be active and shared with whoever calls the agent. The call counts as one agent turn; the flow's own agent nodes count as usual. A flow agent uses no tools of its own and runs no assignment.
+
 ## Owner and access
 
 A flow runs as its owner. An administrator changes who that is from the

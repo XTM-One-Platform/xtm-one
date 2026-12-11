@@ -148,7 +148,7 @@ export function CaseEventDialog({
           <>
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
-                <CaseIcon name={caseEventIcon(row.kind === "run" ? "run" : row.event.kind)} className="text-default-secondary" />
+                <CaseIcon name={row.kind === "run" ? caseEventIcon("run") : caseEventIcon(row.event.kind, row.event.to)} className="text-default-secondary" />
                 <span className="min-w-0">{isNote ? t_i18n("Added a note") : actionText(row)}</span>
               </DialogTitle>
               <DialogDescription>{when(row.at) ?? t_i18n("Not dated")}</DialogDescription>

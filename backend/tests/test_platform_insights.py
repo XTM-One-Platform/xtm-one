@@ -15,8 +15,12 @@ import asyncio
 import json
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from app.services.platform_builds import ReleaseWindow
 
 SUITE = "platform_insights"
 TOOLS = {
@@ -475,6 +479,52 @@ def test_a_rollout_is_complete_once_the_newest_build_answers_and_the_previous_on
     # Nothing recorded: nothing known.
     nothing = rollout([], ("1.1.0", "bbbbbbb2"))
     assert nothing.state == ROLLOUT_UNKNOWN and nothing.payload()["release"] is None
+
+
+def _previous_seen_after(minutes: float) -> tuple[list[ReleaseWindow], datetime]:
+    """The previous build last seen *minutes* after the newest one's first boot, the newest answering."""
+    from app.services.platform_builds import ReleaseWindow
+
+    old, newest = _windows()  # type: ignore[no-untyped-call]
+    new = newest.first_seen_at
+    late = ReleaseWindow(old.label, old.version, old.git_sha, old.first_seen_at, new + timedelta(minutes=minutes), new)
+    return [late, newest], late.last_seen_at
+
+
+def test_a_previous_build_seen_past_the_settle_limit_is_the_mixed_state() -> None:
+    """#4843: 11 minutes after the newest build's first boot, the previous build still seen within the grace is
+    mixed-version serving in the state itself, not only in the words."""
+    from app.services.platform_builds import ROLLOUT_MIXED, rollout
+
+    windows, last_seen = _previous_seen_after(11)
+    found = rollout(windows, ("1.1.0", "bbbbbbb2"), now=last_seen + timedelta(seconds=30))
+    assert found.state == ROLLOUT_MIXED
+    assert found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert found.payload()["state"] == "mixed" and found.payload()["words"] == found.words()
+
+
+def test_a_previous_build_seen_under_the_settle_limit_is_still_draining() -> None:
+    """#4843: at 9 minutes the same rows are a drain, with the 'may still be draining' sentence."""
+    from app.services.platform_builds import ROLLOUT_DRAINING, rollout
+
+    windows, last_seen = _previous_seen_after(9)
+    found = rollout(windows, ("1.1.0", "bbbbbbb2"), now=last_seen + timedelta(seconds=30))
+    assert found.state == ROLLOUT_DRAINING
+    assert "may still be draining" in found.words() and "mixed versions" not in found.words()
+
+
+def test_no_rollout_reads_draining_beside_a_mixed_versions_sentence() -> None:
+    """#4843: the state and the words are decided once; no path pairs ``draining`` with "mixed versions"."""
+    from app.services.platform_builds import DRAIN_GRACE, ROLLOUT_DRAINING, ROLLOUT_MIXED, rollout
+
+    for minutes in (0.5, 2, 5, 9, 9.99, 10, 10.01, 11, 30, 240):
+        windows, last_seen = _previous_seen_after(minutes)
+        for after in (timedelta(0), timedelta(seconds=30), DRAIN_GRACE - timedelta(seconds=1), DRAIN_GRACE):
+            for running in (("1.1.0", "bbbbbbb2"), ("1.0.0", "aaaaaaa1"), ("1.1.0", "")):
+                found = rollout(windows, running, now=last_seen + after)
+                mixed_words = found.words().startswith("mixed versions")
+                assert not (found.state == ROLLOUT_DRAINING and mixed_words), (minutes, after, running)
+                assert (found.state == ROLLOUT_MIXED) == mixed_words, (minutes, after, running)
 
 
 def test_a_process_without_its_commit_reads_its_own_build_as_complete():

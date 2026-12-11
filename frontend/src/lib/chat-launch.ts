@@ -38,15 +38,27 @@ export function chatDraftStorageKey(conversationId: string | null): string {
   return `${CHAT_DRAFT_STORAGE_KEY}:${conversationId ?? "new"}`;
 }
 
+/** Where a launcher leaves the work item a new chat's draft is about (#4884): sent beside the text, never in it. */
+const CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY = `${CHAT_DRAFT_STORAGE_KEY}:work-item`;
+
+/** Where a launcher marks *conversationId*'s draft to be sent on arrival (#4773). */
+export function chatAutoSendStorageKey(conversationId: string): string {
+  return `${chatDraftStorageKey(conversationId)}:autosend`;
+}
+
 interface ChatDraftOptions {
-  /** The existing conversation the draft is for (a run's follow-up chat).
-   *  Omitted = the next new chat, which alone takes `agentId` and `autoSend`. */
+  /** The existing conversation the draft is for (a run's follow-up chat, a case's chat).
+   *  Omitted = the next new chat, which alone takes `agentId`. `autoSend`
+   *  applies to both: an existing conversation's draft is then sent when it opens. */
   conversationId?: string;
   /** Agent id to pre-select, or `CHAT_GENERAL_AGENT_PARAM`. Omitted = let
    *  `/chat` resolve the user's default agent. */
   agentId?: string | null;
   /** Submit the draft as soon as the chat mounts. */
   autoSend?: boolean;
+  /** The work item a new chat's draft is about (#4884): its id goes to the agent with the
+   *  auto-sent message (`referenced_work_item_ids`), never in the text a person reads. */
+  workItemId?: string;
 }
 
 /**
@@ -57,9 +69,13 @@ export function primeChatDraft(prompt: string, options: ChatDraftOptions = {}): 
   try {
     if (options.conversationId) {
       sessionStorage.setItem(chatDraftStorageKey(options.conversationId), prompt.trim());
+      if (options.autoSend) sessionStorage.setItem(chatAutoSendStorageKey(options.conversationId), "1");
+      else sessionStorage.removeItem(chatAutoSendStorageKey(options.conversationId));
       return;
     }
     sessionStorage.setItem(chatDraftStorageKey(null), prompt.trim());
+    if (options.workItemId) sessionStorage.setItem(CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY, options.workItemId);
+    else sessionStorage.removeItem(CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY);
     if (options.agentId) {
       sessionStorage.setItem(CHAT_PENDING_AGENT_STORAGE_KEY, options.agentId);
     } else {
@@ -77,6 +93,8 @@ export interface ChatLaunch {
   pendingAgent: string | null;
   draft: string;
   autoSend: boolean;
+  /** The work item the draft is about, sent beside it (#4884); absent when none. */
+  workItemId?: string;
 }
 
 const NO_LAUNCH: ChatLaunch = { pendingAgent: null, draft: "", autoSend: false };
@@ -95,10 +113,12 @@ export function readChatLaunch(hasConversation: boolean): ChatLaunch {
   try {
     const pendingAgent = sessionStorage.getItem(CHAT_PENDING_AGENT_STORAGE_KEY);
     if (hasConversation) return { ...NO_LAUNCH, pendingAgent };
+    const workItemId = sessionStorage.getItem(CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY);
     return {
       pendingAgent,
       draft: sessionStorage.getItem(chatDraftStorageKey(null)) ?? "",
       autoSend: !!sessionStorage.getItem(CHAT_AUTOSEND_STORAGE_KEY),
+      ...(workItemId ? { workItemId } : {}),
     };
   } catch {
     return NO_LAUNCH;
@@ -122,6 +142,8 @@ export function clearChatLaunch(launch: ChatLaunch, hasConversation: boolean): v
     // The auto-send flag belongs to the draft it was primed with: it goes with that draft only.
     const draftCleared = removeIf(chatDraftStorageKey(null), launch.draft || null);
     if (launch.autoSend && (draftCleared || !launch.draft)) sessionStorage.removeItem(CHAT_AUTOSEND_STORAGE_KEY);
+    // The work item goes with the draft it was primed with, like the auto-send flag.
+    if (draftCleared || !launch.draft) removeIf(CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY, launch.workItemId ?? null);
   } catch {
     // Storage unavailable: nothing was read from it either.
   }
@@ -132,12 +154,24 @@ export function clearChatLaunch(launch: ChatLaunch, hasConversation: boolean): v
  * as it is read so a reload never brings it back; `""` when there is none.
  */
 export function takePrimedChatDraft(conversationId: string | null): string {
+  return takePrimedConversationLaunch(conversationId).draft;
+}
+
+/**
+ * The draft a launcher left for *conversationId* (`null`: a new chat) and
+ * whether it is to be sent on arrival, both cleared as they are read.
+ */
+export function takePrimedConversationLaunch(conversationId: string | null): { draft: string; autoSend: boolean } {
   try {
     const key = chatDraftStorageKey(conversationId);
     const draft = sessionStorage.getItem(key) ?? "";
     sessionStorage.removeItem(key);
-    return draft;
+    if (!conversationId) return { draft, autoSend: false };
+    const flag = chatAutoSendStorageKey(conversationId);
+    const autoSend = !!sessionStorage.getItem(flag);
+    sessionStorage.removeItem(flag);
+    return { draft, autoSend };
   } catch {
-    return "";
+    return { draft: "", autoSend: false };
   }
 }

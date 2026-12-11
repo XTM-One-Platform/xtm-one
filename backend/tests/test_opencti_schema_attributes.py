@@ -675,8 +675,9 @@ async def test_an_identical_value_is_answered_no_change(
     executor, rec, _ = _build(
         monkeypatch,
         [
-            ({root: {"updated_at": stamp}}, None),
-            ({edit: {"fieldPatch": {"id": "m1", "entity_type": "Indicator", "updated_at": stamp}}}, None),
+            ({root: {"updated_at": stamp, "entity_type": "Malware"}}, None),
+            ({edit: {"fieldPatch": {"id": "m1", "entity_type": "Malware", "updated_at": stamp}}}, None),
+            ({root: {"stored": "X"}}, None),
         ],
     )
     result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
@@ -684,6 +685,45 @@ async def test_an_identical_value_is_answered_no_change(
     assert "do not repeat it" in result.content
     assert f"{root}(id: $id) {{ updated_at entity_type }}" in rec.calls[0][0]
     assert "updated_at" in _mutations(rec)[0]
+    # The field is read back to prove the value is in place.
+    assert "stored: name" in rec.calls[-1][0]
+
+
+@pytest.mark.parametrize(("tool", "id_arg", "root", "edit"), _PATCH_CASES)
+async def test_a_dropped_edit_is_answered_not_applied(
+    monkeypatch: pytest.MonkeyPatch, tool: str, id_arg: str, root: str, edit: str
+) -> None:
+    """A patch OpenCTI's rules discarded is not a value already in place."""
+    stamp = "2026-11-20T10:00:00.000Z"
+    executor, _rec, _ = _build(
+        monkeypatch,
+        [
+            ({root: {"updated_at": stamp, "entity_type": "Malware"}}, None),
+            ({edit: {"fieldPatch": {"id": "m1", "entity_type": "Malware", "updated_at": stamp}}}, None),
+            ({root: {"stored": "Old"}}, None),
+        ],
+    )
+    result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
+    assert result.content.startswith("Not applied: OpenCTI left 'name' at \"Old\" on "), result.content
+    assert "already holds" not in result.content
+
+
+@pytest.mark.parametrize(("tool", "id_arg", "root", "edit"), _PATCH_CASES)
+async def test_an_unreadable_field_after_a_no_op_says_both_causes(
+    monkeypatch: pytest.MonkeyPatch, tool: str, id_arg: str, root: str, edit: str
+) -> None:
+    stamp = "2026-11-20T10:00:00.000Z"
+    executor, _rec, _ = _build(
+        monkeypatch,
+        [
+            ({root: {"updated_at": stamp, "entity_type": "Malware"}}, None),
+            ({edit: {"fieldPatch": {"id": "m1", "entity_type": "Malware", "updated_at": stamp}}}, None),
+            ({}, "GraphQL error in 'FieldValue': denied"),
+        ],
+    )
+    result = await _call(executor, tool, **{id_arg: "m1", "key": "name", "value": "X"})
+    assert result.content.startswith("No change: OpenCTI left "), result.content
+    assert "read the object to know which" in result.content
 
 
 @pytest.mark.parametrize(("tool", "id_arg", "root", "edit"), _PATCH_CASES)
@@ -781,10 +821,30 @@ async def test_an_indicator_patch_that_changed_nothing_is_answered_no_change(mon
         [
             ({"stixCoreObject": {"updated_at": stamp, "entity_type": "Indicator"}}, None),
             ({"indicatorFieldPatch": {"id": "i1", "entity_type": "Indicator", "updated_at": stamp}}, None),
+            ({"stixCoreObject": {"stored": 60}}, None),
         ],
     )
     result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="60")
     assert result.content.startswith("No change: 'x_opencti_score' already holds this value"), result.content
+
+
+async def test_an_indicator_score_equal_to_its_decay_base_is_answered_not_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``indicatorEditField`` drops a score equal to the decay base score: the
+    stored score stays 50, which the tool must not report as already 80."""
+    stamp = "2026-12-10T10:00:00.000Z"
+    executor, rec, _ = _build(
+        monkeypatch,
+        [
+            ({"stixCoreObject": {"updated_at": stamp, "entity_type": "Indicator"}}, None),
+            ({"indicatorFieldPatch": {"id": "i1", "entity_type": "Indicator", "updated_at": stamp}}, None),
+            ({"stixCoreObject": {"stored": 50}}, None),
+        ],
+    )
+    result = await _call(executor, "update_opencti_field", entity_id="i1", key="x_opencti_score", value="80")
+    assert result.content.startswith("Not applied: OpenCTI left 'x_opencti_score' at 50 on [Indicator] i1"), result.content
+    assert "... on Indicator { stored: x_opencti_score }" in rec.calls[-1][0]
 
 
 async def test_a_type_without_its_own_patch_keeps_the_generic_one(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -814,6 +874,8 @@ def _edit_answers(stored: Any, *, after: str = "2026-12-10T06:00:00.000Z") -> li
         ({"stixCoreObject": {"updated_at": _STAMP, "entity_type": "Report"}}, None),
         ({"stixCoreObject": {"updated_at": _STAMP, "stored": stored}}, None),
         ({"stixDomainObjectEdit": {"fieldPatch": {"id": "r1", "entity_type": "Report", "updated_at": after}}}, None),
+        # Read back only when the patch did not move updated_at.
+        ({"stixCoreObject": {"stored": stored}}, None),
     ]
 
 

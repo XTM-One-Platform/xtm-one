@@ -260,8 +260,15 @@ def archived_only(raw: dict[str, Any], filters: dict[str, Any]) -> bool:
     return not (is_fork and not _flag(filters, "include_forks"))
 
 
-def github_sbom_software(document: Any, *, repository: str = "") -> list[dict[str, Any]]:
-    """The packages of a GitHub dependency graph SBOM (SPDX) as software entries, the repository itself left out."""
+def github_sbom_software(
+    document: Any, *, repository: str = "", manifests: dict[tuple[str, str], list[str]] | None = None
+) -> list[dict[str, Any]]:
+    """The packages of a GitHub dependency graph SBOM (SPDX) as software entries, the repository itself left out.
+
+    *manifests* (#4827, :func:`github_manifest_index`): the manifests or lockfiles that pin each
+    ``(package, version)``; an entry they name carries them as ``manifest_path`` (a list), so a
+    package declared at two versions in two manifests gives two rows, each naming its own.
+    """
     from app.services import sbom_parser
 
     doc = document.get("sbom") if isinstance(document, dict) and "sbom" in document else document
@@ -276,7 +283,7 @@ def github_sbom_software(document: Any, *, repository: str = "") -> list[dict[st
         if own and (product.lower() == own or purl.lower().startswith(f"pkg:github/{own}@")):
             continue  # the package GitHub writes for the repository itself
         version = _text(component.version, 100) or "unknown"
-        out.setdefault(
+        entry = out.setdefault(
             (product.lower(), version.lower(), purl.lower()),
             {
                 "vendor": _text(component.vendor, 200),
@@ -286,7 +293,80 @@ def github_sbom_software(document: Any, *, repository: str = "") -> list[dict[st
                 "purl": _text(purl, 500),
             },
         )
+        paths = (manifests or {}).get((_package_key(product), version.lower()))
+        if paths:
+            entry["manifest_path"] = list(paths)
     return list(out.values())[:MAX_DEPENDENCIES]
+
+
+def _package_key(name: str) -> str:
+    """A package name as the SBOM and the manifests both spell it (case and ``_`` / ``.`` folded)."""
+    return re.sub(r"[-_.]+", "-", name.strip().lower())
+
+
+#: A pinned requirement of a lockfile or manifest (``= 46.0.7``, ``== 46.0.7``), the version captured.
+_PINNED = re.compile(r"^\s*={1,3}\s*v?([0-9][^\s,;|]*)\s*$")
+
+
+def github_manifest_index(manifests: list[dict[str, Any]]) -> dict[tuple[str, str], list[str]]:
+    """``{(package, version): [manifest path]}`` from GitHub dependency graph manifests (pure, #4827).
+
+    Only a pinned requirement (a lockfile's ``= 46.0.7``) ties a version to a manifest: a range
+    (``>= 46``) names no version, so it never attributes one.
+    """
+    out: dict[tuple[str, str], list[str]] = {}
+    for manifest in manifests:
+        path = _text(manifest.get("filename"), 300)
+        deps = (manifest.get("dependencies") or {}).get("nodes") or []
+        for dep in deps:
+            if not isinstance(dep, dict):
+                continue
+            name = _text(dep.get("packageName"), 300)
+            pinned = _PINNED.match(_text(dep.get("requirements"), 200))
+            if not path or not name or not pinned:
+                continue
+            paths = out.setdefault((_package_key(name), pinned.group(1).lower()), [])
+            if path not in paths:
+                paths.append(path)
+    return out
+
+
+_MANIFESTS_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    dependencyGraphManifests(first: 10, after: $after, withDependencies: true) {
+      pageInfo { hasNextPage endCursor }
+      nodes { filename dependencies(first: 100) { nodes { packageName requirements } } }
+    }
+  }
+}
+"""
+
+#: The manifest pages read per repository (10 manifests each): a bound, never the whole graph of a monorepo.
+_MANIFEST_PAGES = 10
+
+
+async def _github_manifests(client: Any, api: str, headers: dict[str, str], name: str) -> list[dict[str, Any]]:
+    """The dependency graph manifests of one repository (GraphQL), best effort: ``[]`` when unreadable."""
+    owner, _, repo = name.partition("/")
+    if not owner or not repo:
+        return []
+    out: list[dict[str, Any]] = []
+    after: str | None = None
+    for _page in range(_MANIFEST_PAGES):
+        body = {"query": _MANIFESTS_QUERY, "variables": {"owner": owner, "name": repo, "after": after}}
+        try:
+            resp = await client.post(f"{api}/graphql", headers=headers, json=body)
+            data = resp.json() if resp.status_code < 400 else {}
+        except Exception:  # the manifests refine the SBOM rows, they never fail the read
+            return out
+        graph = (((data or {}).get("data") or {}).get("repository") or {}).get("dependencyGraphManifests") or {}
+        out.extend(n for n in graph.get("nodes") or [] if isinstance(n, dict))
+        page = graph.get("pageInfo") or {}
+        if not page.get("hasNextPage") or not page.get("endCursor"):
+            break
+        after = str(page["endCursor"])
+    return out
 
 
 def gitlab_purl(dependency: dict[str, Any]) -> str:
@@ -314,6 +394,12 @@ def gitlab_dependency_software(dependencies: list[dict[str, Any]]) -> list[dict[
             (product.lower(), version.lower()),
             {"vendor": "", "product": product, "version": version, "cpe": "", "purl": gitlab_purl(dep)},
         )
+        # #4827: the file that declares this version, each row naming its own.
+        path = _text(dep.get("dependency_file_path"), 300)
+        if path:
+            paths = out[(product.lower(), version.lower())].setdefault("manifest_path", [])
+            if path not in paths:
+                paths.append(path)
     return list(out.values())[:MAX_DEPENDENCIES]
 
 
@@ -574,7 +660,13 @@ async def _github_dependencies(client: Any, api: str, headers: dict[str, str], r
     if resp.status_code >= 400:
         return [], "", f"HTTP {resp.status_code}", None
     try:
-        return github_sbom_software(resp.json(), repository=row["name"]), "", "", None
+        document = resp.json()
+    except ValueError as exc:
+        return [], "", str(exc)[:200], None
+    # #4827: the manifests that pin each version, so every row names its own.
+    index = github_manifest_index(await _github_manifests(client, api, headers, row["name"]))
+    try:
+        return github_sbom_software(document, repository=row["name"], manifests=index), "", "", None
     except (sbom_parser.SbomError, ValueError) as exc:
         return [], "", str(exc)[:200], None
 

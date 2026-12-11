@@ -2,13 +2,11 @@
 
 Pins the request each wire format receives (System One ``/systemone``, OpenAI
 ``/decisions``) for every question type and for a JSON state, the answers read
-back from each, the normalised confidence, the request reader shared by the
-``decide`` tool and ``POST /api/v1/decision-model/decide``, and both surfaces.
+back from each, the normalised confidence, and ``POST /api/v1/decision-model/decide``.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from types import SimpleNamespace
 
@@ -372,58 +370,6 @@ async def test_a_provider_without_decisions_refuses_typed_questions():
     provider = SimpleNamespace(decisions_api=None, client=object(), provider_name="anthropic")
     with pytest.raises(DecisionsNotSupportedError):
         await BaseLLMProvider.decide(provider, model="m", state="s", questions=[_REFUND])  # type: ignore[arg-type]
-
-
-# ── The decide tool ──────────────────────────────────────────────────────────
-
-
-@pytest.fixture
-def _no_db(monkeypatch):
-    class _Session:
-        async def __aenter__(self):
-            return None
-
-        async def __aexit__(self, *exc):
-            return False
-
-    monkeypatch.setattr("app.core.database.async_session", lambda: _Session())
-
-
-@pytest.mark.asyncio
-async def test_the_decide_tool_answers_the_questions_as_json(monkeypatch, _no_db):
-    from app.services.builtin_tools import build_decide_tool
-
-    _patch_platform_model(monkeypatch)
-    calls = _patch_decide(monkeypatch)
-    (definition,), executor = build_decide_tool("u1")
-
-    answer = await executor.handler("decide")(
-        state='{"ticket": 7}',
-        questions=[{"name": "refund", "type": "predicate", "instructions": "A refund is asked."}],
-    )
-
-    assert definition.name == "decide"
-    assert json.loads(answer)["answers"]["refund"] == {"type": "predicate", "probability": 0.82}
-    # A state sent as JSON text is decided on as the object it holds.
-    assert calls[0]["state"] == {"ticket": 7}
-    assert calls[0]["user_id"] == "u1"
-    assert calls[0]["trace_name"] == "decide_tool"
-
-
-@pytest.mark.asyncio
-async def test_the_decide_tool_answers_an_error_it_can_read(monkeypatch, _no_db):
-    from app.services.builtin_tools import build_decide_tool
-    from app.services.flow_classifier import ClassifierError
-
-    _patch_platform_model(monkeypatch)
-    _patch_decide(monkeypatch, error=ClassifierError("The decision model could not be reached."))
-    _, executor = build_decide_tool(None)
-
-    bad = await executor.handler("decide")(state="s", questions=[{"name": "a", "type": "rank", "instructions": "i"}])
-    down = await executor.handler("decide")(state="s", questions=[{"name": "a", "type": "predicate", "instructions": "i"}])
-
-    assert bad.startswith("Error: Question `a`: type is one of")
-    assert down == "Error: The decision model could not be reached."
 
 
 # ── POST /api/v1/decision-model/decide ───────────────────────────────────────
