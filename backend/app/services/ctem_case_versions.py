@@ -1095,6 +1095,12 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     evidences = await _signal_evidences(db, case) or []
     label = getattr(case, "product_label", None)
     ecosystems, scope = package_case_scope(evidences)
+    # A package case keeps its grouped read: its ecosystem and manifest facts are conditions of that read.
+    product_case = scope is None and not ecosystems
+    if product_case:
+        # #4871: the totals count the case's own assets, the ones its signals name; the other assets
+        # running the product are ``same_product_elsewhere``. Signals naming no asset keep the product-wide view.
+        scope = await member_asset_names(db, case) or None
     # #4360: read at view time, so an open case is corrected without a new joining signal.
     ranges = signal_fix_ranges(evidences)
     return await read_running_versions(
@@ -1108,7 +1114,16 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         ecosystems=ecosystems,
         scope_names=scope,
         fixed_ranges=tuple(ranges),
+        # #4871: per asset only its newest reading counts, as a patch case's (#3895).
+        newest_reading=product_case,
+        case_view=True,
     )
+
+
+async def member_asset_names(db: AsyncSession, case: Any) -> list[str]:
+    """#4871: the asset names the signals of *case* name (:func:`signal_member_issues`), first spelling kept."""
+    names = [str(n) for issue in await signal_member_issues(db, case) for n in issue.get("assets") or () if n]
+    return list(dict.fromkeys(names))
 
 
 def _case_platform_fixes(case: Any) -> dict[str, str]:
@@ -1132,8 +1147,13 @@ async def read_running_versions(
     scope_names: list[str] | None = None,
     fixed_lines: tuple[str, ...] = (),
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
+    case_view: bool = False,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
+
+    *case_view* (an upgrade case, #4871): the answer says whether its totals count the case's own
+    assets (``inventory_scope`` ``case``) or every asset running the product (``product``), and the
+    newest-reading read names the assets of each row and the older readings that disagree.
 
     *fixed_lines* (#3954): the product's fixes per release line, see :func:`running_versions`.
     *fixed_ranges* (#4360): the vulnerable ranges of a package case's advisories, idem.
@@ -1162,6 +1182,10 @@ async def read_running_versions(
             case_id=case_id,
             platform_neutral=platform_neutral,
             fixed_lines=fixed_lines,
+            fixed_versions_by_platform=fixed_versions_by_platform,
+            fixed_ranges=fixed_ranges,
+            scope_names=scope_names,
+            case_view=case_view,
         )
         if newest is not _NOT_READ:
             return cast("dict[str, Any] | None", newest)
@@ -1224,6 +1248,8 @@ async def read_running_versions(
             answer["ecosystems"] = sorted(ecosystems)
         if elsewhere:
             answer["same_product_elsewhere"] = elsewhere
+        if case_view:
+            answer["inventory_scope"] = "case" if in_scope else "product"
     return answer
 
 
@@ -1242,8 +1268,17 @@ async def _read_newest_versions(
     case_id: uuid.UUID | None,
     platform_neutral: bool,
     fixed_lines: tuple[str, ...] = (),
+    fixed_versions_by_platform: Mapping[str, str] | None = None,
+    fixed_ranges: tuple[Mapping[str, Any], ...] = (),
+    scope_names: list[str] | None = None,
+    case_view: bool = False,
 ) -> Any:
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
+
+    *case_view* (an upgrade case, #4871): the reading before the newest is read too, so an asset whose
+    older source disagrees is named in ``disagreements`` (:func:`reading_disagreements`); with
+    *scope_names* the totals count the case's own assets and the others are ``same_product_elsewhere``;
+    each row names its assets (``asset_names``, :func:`with_row_asset_names`).
 
     Two sources may report one product on one asset at different versions (one synced after
     the upgrade, one before): only the newest reading counts, so an asset patched since never
@@ -1253,7 +1288,10 @@ async def _read_newest_versions(
     """
     try:
         async with db.begin_nested():
-            found = await _read_asset_rows(db, organization_id, keys, None, None, case_id)
+            found = await _read_asset_rows(
+                db, organization_id, keys, None, None, case_id, readings=2 if case_view else 1
+            )
+            in_scope = await _read_scope_ids(db, organization_id, scope_names) if found and scope_names else None
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case newest running versions unavailable", exc_info=True)
         return _NOT_READ
@@ -1261,18 +1299,94 @@ async def _read_newest_versions(
         return _NOT_READ
     newest = newest_readings(found)
     rows = await asyncio.to_thread(reading_rows, newest)
+    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label)
     answer = running_versions(
         rows,
         product_label=product_label,
         fixed_version=fixed_version,
+        fixed_versions_by_platform=fixed_versions_by_platform,
         with_devices=with_devices,
         platform_neutral=platform_neutral,
         fixed_lines=fixed_lines,
         one_reading=one_reading_assets(newest, product_label),
+        fixed_ranges=fixed_ranges,
     )
     if answer is None and with_devices:
-        return {"devices": {}}
+        answer = {"devices": {}}
+        if elsewhere_ids:
+            answer["devices_elsewhere"] = elsewhere_ids
+        return answer
+    if answer is not None and case_view:
+        counted = {a for row in rows for a in row["asset_ids"]}
+        with_row_asset_names(answer, found)
+        conflicts = reading_disagreements([r for r in found if str(r.get("asset_id") or "") in counted], product_label)
+        answer["disagreements"] = conflicts[:MAX_ALSO_REPORTED_ASSETS]
+        answer["more_disagreements"] = max(0, len(conflicts) - MAX_ALSO_REPORTED_ASSETS)
+        answer["inventory_scope"] = "case" if in_scope else "product"
+    if answer is not None and elsewhere_ids:
+        if with_devices:
+            # Uncapped, for the history only (#3940): never served, like ``devices``.
+            answer["devices_elsewhere"] = elsewhere_ids
+        answer["same_product_elsewhere"] = {
+            "asset_count": len(elsewhere_ids),
+            "asset_ids": elsewhere_ids[:MAX_ROW_ASSET_IDS],
+            **({"asset_names": _names_of(found, elsewhere_ids[:MAX_ROW_ASSET_IDS])} if case_view else {}),
+        }
     return answer
+
+
+def _names_of(found: Iterable[Mapping[str, Any]], ids: Iterable[str]) -> list[str]:
+    """The display names of the asset *ids* among the read rows *found*, in the order of *ids* (pure, #4871)."""
+    names: dict[str, str] = {}
+    for row in found:
+        asset = str(row.get("asset_id") or "")
+        if asset and asset not in names:
+            names[asset] = str(row.get("display") or row.get("name") or asset)
+    return [names.get(str(a), str(a)) for a in ids]
+
+
+def with_row_asset_names(answer: dict[str, Any], found: Iterable[Mapping[str, Any]]) -> None:
+    """#4871: each version row of *answer* names its assets (``asset_names``, aligned with ``asset_ids``)."""
+    rows = list(found)
+    for row in answer.get("versions") or ():
+        row["asset_names"] = _names_of(rows, row.get("asset_ids") or ())
+
+
+def reading_disagreements(found: Iterable[Mapping[str, Any]], product_label: str | None) -> list[dict[str, Any]]:
+    """#4871: per asset, the older reading of another version that the newest reading overrides (pure).
+
+    *found* holds the newest and the previous reading of each asset (:func:`_read_asset_rows`
+    ``readings=2``). An asset whose older reading lists a version the newest does not is named,
+    ``{asset_id, asset_name, version, sources, synced_at, older: {versions, sources, synced_at}}``:
+    the newest decides the status (:func:`newest_readings`), the older one is shown, never counted.
+    Assets sorted by name.
+    """
+    by_asset: dict[str, list[Mapping[str, Any]]] = {}
+    for row in found:
+        asset = str(row.get("asset_id") or "")
+        if asset and matches_case(product_label, row.get("vendor"), row.get("product")):
+            by_asset.setdefault(asset, []).append(row)
+    out: list[dict[str, Any]] = []
+    for asset, rows in by_asset.items():
+        newest = newest_readings(rows)
+        top = reading_provenance(newest)
+        if top is None:
+            continue
+        current = sorted({str(r.get("version") or "") for r in newest if r.get("version")})
+        older = [o for o in older_readings(rows, top) if set(o["versions"]) - set(current)]
+        if not older:
+            continue
+        out.append(
+            {
+                "asset_id": asset,
+                "asset_name": str(rows[0].get("display") or rows[0].get("name") or asset),
+                "versions": current,
+                "sources": top["sources"],
+                "synced_at": top["synced_at"],
+                "older": older[0],
+            }
+        )
+    return sorted(out, key=lambda d: (_key(d["asset_name"]), d["asset_id"]))
 
 
 def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[int]]]:
