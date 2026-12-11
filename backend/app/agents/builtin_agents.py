@@ -550,6 +550,17 @@ def _stage_ctem_tools(d: dict) -> list[str]:
     return list(_STAGE_CTEM_TOOLS.get(d["key"], ("get_ctem_stage_assessment",)))
 
 
+#: Stage analysts see only a read tool; without this line they infer nothing
+#: stores their answer and write a "not stored" caveat into the stored record
+#: (#4917). The returned JSON is the run's result, read back by
+#: get_ctem_stage_assessment.
+_STAGE_STORED_RULE = (
+    "The JSON you return IS the stored assessment of this stage: the platform "
+    "keeps it as is; no write tool exists or is needed. caveats[] holds only "
+    "caveats about the data, never about saving."
+)
+
+
 def _stage_persona(d: dict) -> str:
     return (
         f"You are the CTEM {d['name'].split(' ', 1)[1]} for XTM One, Filigran's "
@@ -596,7 +607,8 @@ def _stage_persona(d: dict) -> str:
         "closing clause or the recommended_action), never in the headline. Many "
         "orgs run only one product, so missing data must never be the verdict.\n\n"
         "Write for a CISO: crisp, specific, prioritized. Output ONLY a JSON "
-        "object matching your configured output schema - no prose outside it."
+        "object matching your configured output schema - no prose outside it.\n"
+        + _STAGE_STORED_RULE
     )
 
 
@@ -631,7 +643,8 @@ def _stage_prompt(d: dict) -> str:
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
         + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
-        + " Output only the JSON object."
+        + " Output only the JSON object. "
+        + _STAGE_STORED_RULE
     )
 
 
@@ -2704,6 +2717,14 @@ CTEM_POSTURE_STATE_KEY = "ctem:f4:state"
 #: One refresh per stage per this many seconds (section 4.4).
 CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS = 3600
 
+#: How a delegated stage is known to be stored (#4917): the re-read after the
+#: task results are collected, never the analyst's own text.
+_STAGE_SAVED_EVIDENCE = (
+    "A stage is saved only when the re-read shows a generated_at newer than the "
+    "read before delegating; an analyst's own statement about saving is never "
+    "evidence either way."
+)
+
 _CTEM_POSTURE_EVENT_PROMPT = f"""\
 A case of a CTEM fleet was closed: work item {{{{trigger.correlation_key}}}} \
 ({{{{trigger.title}}}}), status {{{{trigger.status}}}}. Result: {{{{trigger.result}}}}
@@ -2717,14 +2738,18 @@ and say so.
 2. Read shared state {CTEM_POSTURE_STATE_KEY} (path refresh). Leave out every \
 stage whose last_at under refresh (keyed by stage name) is less than \
 {CTEM_POSTURE_REFRESH_DEBOUNCE_SECONDS // 60} minutes old.
-3. For each remaining stage, delegate a fresh assessment to its stage analyst \
-in your fleet, naming the case as the reason. The previous assessment of a \
-stage is read with get_ctem_stage_assessment, never asked of a member.
-4. Record each refreshed stage: set_shared_state on {CTEM_POSTURE_STATE_KEY} \
+3. For each remaining stage, in this order: (a) read its stored assessment \
+with get_ctem_stage_assessment (history=1) and note its generated_at; (b) \
+delegate a fresh assessment to its stage analyst in your fleet, naming the \
+case as the reason; (c) collect every task result; (d) only then read \
+get_ctem_stage_assessment again. {_STAGE_SAVED_EVIDENCE} The previous \
+assessment of a stage is read with get_ctem_stage_assessment, never asked of \
+a member.
+4. Record each stage the re-read shows saved: set_shared_state on {CTEM_POSTURE_STATE_KEY} \
 with path refresh followed by a dot and the stage name (refresh.validation) and value {{"last_at": now (ISO 8601 UTC), \
 "case": the work item key}}.
-5. Answer in three lines: the case, the stages refreshed, the stages skipped \
-and why (debounced, not touched)."""
+5. Answer in three lines: the case, the stages refreshed with their new \
+generated_at, the stages skipped and why (debounced, not touched, not saved)."""
 
 _CTEM_BOARD_REPORT_PROMPT = f"""\
 Write the monthly CTEM board report of the organization: one page a board reads \
@@ -2732,7 +2757,8 @@ in five minutes.
 1. Posture: the score and the trend of each of the five stages over the \
 month, from the stage assessments get_ctem_stage_assessment returns (history \
 for the trend; delegate a stage to its analyst when its last assessment is \
-stale). A stage never assessed is \
+stale, collect the task result, then read get_ctem_stage_assessment again: \
+{_STAGE_SAVED_EVIDENCE}). A stage never assessed is \
 said so, never scored.
 2. Outcomes of the loop: count the CTEM cases with list_ctem_cases (opened, \
 resolved, accepted and still open over the month, by vertical), and read the \
