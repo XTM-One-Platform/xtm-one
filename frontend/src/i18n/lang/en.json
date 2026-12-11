@@ -24205,5 +24205,10 @@
   "Waiting {wait}": "Waiting {wait}",
   "Deadline {date}": "Deadline {date}",
   "Hide details": "Hide details",
-  "Production change": "Production change"
+  "Production change": "Production change",
+  "Agent read, next try {date}, {agent}: {what}": "Agent read, next try {date}, {agent}: {what}",
+  "Agent read by {agent}: {what}": "Agent read by {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Agent read, next try {date}: {what}",
+  "Agent read: {what}": "Agent read: {what}",
+  "Agent read (list cell)": "Agent read"
 }
