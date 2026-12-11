@@ -1015,7 +1015,7 @@ export default function CtemCaseDetail() {
         )}
 
         {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
-        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
+        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} scoping={kase.scoping} />
 
         <CaseExploitation entries={kase.exploitation} />
 
