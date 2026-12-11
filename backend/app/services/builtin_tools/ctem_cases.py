@@ -854,6 +854,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
+        # #4829: each inventory row's owner, read at answer time, so an owner notice never names from a note.
+        await case_assets.enrich_owners(db, rendered.get("assets"))
         if rendered.get("assets_not_in_inventory"):
             # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
             rendered["assets_not_in_inventory"] = await case_assets.drop_ambiguous_names(
@@ -1432,23 +1434,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
-                partial = None
-                # The case history before the write, read once (#4817): the scenario's untested part and
-                # the events this call writes are both taken from it, so the post-commit read stays the
-                # only other history read and its failure never fails the answer (#2473).
-                history_before: list[Any] | None = None
-                if (provider or "").strip().lower() == "openaev":
-                    from app.services import ctem_cases_store as scenario_store
-                    from app.services import ctem_validation_scenario as scenario_mod
-
-                    # #4817: a run of a scenario playable in part names what it did not test and never
-                    # reads as a validation of the whole threat.
-                    history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
-                    partial = scenario_mod.partial_validation(history_before)
-                if partial is not None:
-                    note = f"{partial['note']} {note or ''}".strip()
-                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
-                        conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
@@ -1471,9 +1456,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         conclusive = False
                         note = f"{mismatch}. {note or ''}".strip()
                 state_before = case.state
-                if history_before is None:
-                    history_before = (await store.events_of(db, [case.id])).get(case.id, [])
-                known_ids: set[Any] = {e.id for e in history_before}
+                known = {e.id for e in (await store.events_of(db, [case.id])).get(case.id, [])}
                 await case_loop.record_validation(
                     db,
                     shown[0],
@@ -1503,14 +1486,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 recorded = _recorded_validation(case, provider, ref)
                 answer: dict[str, Any] = {
                     "updated": await _compact_write(
-                        db, case, state_before=state_before, known=known_ids, validation=recorded
+                        db, case, state_before=state_before, known=known, validation=recorded
                     )
                 }
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
-                if partial is not None:
-                    answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
@@ -1976,14 +1957,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return {"recreate": True} if recreate else {}
 
     async def _sync_ticket(
-        case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False, steps: Any = None
+        case_id: str,
+        create: bool = False,
+        relink_key: str = "",
+        recreate: bool = False,
+        steps: Any = None,
+        detach: bool = False,
     ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
         *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
         carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
+        #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
+        if detach and (create or recreate or str(relink_key or "").strip()):
+            return "Refused: detach goes alone, without create, relink_key or recreate."
         from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -2009,6 +1998,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                if detach:
+                    answer = await ctem_ticketing.sync_one(
+                        db,
+                        shown[0],
+                        events=pending,
+                        detach=True,
+                        actor=agent_id,
+                    )
+                    await db.commit()
+                    await case_loop.publish_pending(pending)
+                    return _dump(answer)
                 # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
                 # the case's Mobilize decision.
                 opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
@@ -3054,8 +3054,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "scenario": {
                         "type": "object",
                         "description": (
-                            "Validation scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
-                            "incompatible_/missing_techniques, completion_ran."
+                            "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
+                            "playable_tests."
                         ),
                     },
                     "applied_change": {
@@ -3245,7 +3245,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
+            description=("Create (Mobilize gate), sync, relink/recreate or detach a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -3253,6 +3253,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
+                    "detach": {"type": "boolean"},
                     "steps": {
                         "type": "array",
                         "items": {"type": "string"},
