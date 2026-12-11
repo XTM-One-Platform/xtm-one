@@ -48,6 +48,12 @@ from app.services.organization_context import OrganizationProfile, is_platform_s
 INBOUND = "inbound"
 OUTBOUND = "outbound"
 SYNC_DIRECTIONS: tuple[str, ...] = (INBOUND, OUTBOUND)
+#: The findings push of a module (#5082): its own outbound sync, apart from the module's inventory (``assets``)
+#: push. It sends the findings its filters keep and, for each, the one asset it sits on; it never reads or
+#: writes the inventory sync's settings, and the inventory sync never carries a finding.
+FINDINGS_SECTION = "findings"
+#: The modules a findings push reaches.
+FINDINGS_SOURCES: tuple[str, ...] = ("opencti", "opencrq", "openaev")
 
 #: (section, source) -> the directions supported, and why outbound is not (empty when it is).
 DIRECTIONS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
@@ -70,6 +76,8 @@ DIRECTIONS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
     # matcher (opencrq#669) so an asset OpenCRQ already knows is never duplicated; the inbound side is #4193.
     ("assets", "opencrq"): ((INBOUND, OUTBOUND), ""),
     ("software", "openaev"): ((INBOUND,), "OpenAEV software inventory is read from its agents."),
+    # #5082: the findings pushes, outbound only, one per module, apart from the inventory pushes above.
+    **{(FINDINGS_SECTION, s): ((OUTBOUND,), "") for s in FINDINGS_SOURCES},
 }
 
 #: Supporting assets an outbound run creates with: a primary asset carries no OpenCRQ category.
@@ -172,6 +180,8 @@ class OutboundPlan:
     #: repository, a cloud resource), ``(key, name)``, and the ones no pushed finding needs any more.
     finding_systems: list[tuple[str, str]] = field(default_factory=list)
     finding_systems_delete: list[tuple[str, str]] = field(default_factory=list)
+    #: OpenCTI (#5082): the folded names of the Systems OpenCTI holds that this plan reuses (never deleted).
+    opencti_owned: list[str] = field(default_factory=list)
     #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
     evidence: dict[str, Any] | None = None
 
@@ -543,9 +553,6 @@ async def _run_ai_target_outbound(
     filters = getattr(sync, "filters", None) or {}
     plan = plan_ai_target_outbound(await org_context.hydrated_profile(db, current, whole=True), read.rows, ids, filters)
     if not apply:
-        if aev_findings.enabled(filters):
-            aev_plan, _ = await _run_openaev_findings(db, current, filters, finding_ids, base_url, headers, apply=False)
-            plan.evidence = aev_plan.summary()
         return plan, all_ids
 
     errors: list[str] = []
@@ -570,11 +577,12 @@ async def _run_ai_target_outbound(
         else:
             ids.pop(key, None)
     plan.error = "; ".join(errors)[:500]
-    if not errors and (aev_findings.enabled(filters) or finding_ids):
-        # #4647: the findings on the assets follow them as PASSIVE occurrences; switched off, XTM One
-        # withdraws what it pushed (an empty filter selects nothing, so the plan withdraws every key).
+    if not errors and finding_ids:
+        # #5082: the inventory push carries no finding; occurrences an inventory sync pushed before the findings
+        # push was its own sync (moved by the migration) are withdrawn: an off filter selects nothing.
+        off = {k: v for k, v in filters.items() if k != "findings"}
         aev_plan, finding_ids = await _run_openaev_findings(
-            db, current, filters, finding_ids, base_url, headers, apply=True
+            db, current, off, finding_ids, base_url, headers, apply=True
         )
         plan.evidence = aev_plan.summary()
     return plan, {**ids, **finding_ids}
@@ -636,6 +644,10 @@ async def run_outbound(
     ids = dict(getattr(sync, "outbound_ids", None) or {})
     if not supports(sync.section, sync.source, OUTBOUND):
         return OutboundPlan(error=directions(sync.section, sync.source)[1] or "outbound is not supported"), ids
+    if sync.section == FINDINGS_SECTION:
+        from app.services import exposure_findings_push as findings_push
+
+        return await findings_push.run_findings_outbound(db, sync, ids, user_id=user_id, apply=apply)
     if sync.source == "openaev" and sync.section in AI_TARGET_SECTIONS:
         return await _run_ai_target_outbound(db, sync, ids, user_id=user_id, apply=apply)
     if sync.source == "openaev" and sync.section in ASSET_GROUP_SECTIONS:

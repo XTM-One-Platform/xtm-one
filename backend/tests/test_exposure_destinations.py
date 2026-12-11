@@ -14,7 +14,7 @@ from app.services import exposure_destinations as dest
 def _sync(module: str, filters: dict, *, enabled: bool = True, paused_reason: str = "") -> SimpleNamespace:
     return SimpleNamespace(
         source=module,
-        section="assets",
+        section="findings",
         direction="outbound",
         filters=filters,
         enabled=enabled,

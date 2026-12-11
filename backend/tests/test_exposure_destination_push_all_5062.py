@@ -65,7 +65,7 @@ def test_the_opencti_plan_counts_each_skip_with_its_reason() -> None:
     assert plan.findings_in_scope == 4
     assert plan.findings_skipped == {"asset_not_pushed": 2}
     stats = distribution.run_stats(
-        SimpleNamespace(direction="outbound", source="opencti", section="assets", filters=ON), plan
+        SimpleNamespace(direction="outbound", source="opencti", section="findings", filters=ON), plan
     )
     assert stats is not None and stats.in_scope == 4 and stats.pushed == 2
     assert stats.skipped["asset_not_pushed"] == 2
@@ -100,7 +100,7 @@ def test_the_distribution_block_and_the_card_carry_in_scope_and_the_skips() -> N
         },
         error="",
     )
-    sync = SimpleNamespace(direction="outbound", source="opencrq", section="assets", filters={"findings": True})
+    sync = SimpleNamespace(direction="outbound", source="opencrq", section="findings", filters={"findings": True})
     stats = distribution.run_stats(sync, plan)
     assert stats is not None and (stats.pushed, stats.in_scope) == (2, 6)
     block = distribution.distribution_block(stats, None, NOW)

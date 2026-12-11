@@ -73,13 +73,33 @@ trigger paths and their routing, the former `/ctem/signals/sources`, which
 redirects there with its query) and Destinations (OpenCRQ, OpenCTI, OpenAEV,
 off by default until each distributor ships).
 
+## Findings push and inventory push
+
+A module (OpenCTI, OpenCRQ, OpenAEV) has two outbound syncs, each with its
+own switch, filters and run history: the inventory push (section `assets`)
+and the findings push (section `findings`, `exposure_findings_push`). The
+Destinations cards read and write the findings sync only; the inventory sync
+never carries a finding. The findings push sends the findings its
+`finding_*` filters keep and, for each, the one asset it sits on, resolved to
+the entity the inventory push writes (the same OpenCTI System standard id,
+the same OpenCRQ `sourceAssetId`, the same OpenAEV endpoint), whichever runs
+first: no Software, no `uses`, no other asset. Withdrawing a finding never
+deletes an asset the inventory owns: OpenCTI releases a merged asset's
+System, OpenCRQ never withdraws an asset from this push.
+
+OpenCTI writes one System per merged XTM One asset: the name of its OpenCTI
+record when it has one (that System is reused, never deleted), else the
+lowest of its records' names in case-folded order; the other names are
+`x_opencti_aliases`. A System an earlier run created under a name that is
+now an alias is released, never deleted.
+
 ## OpenCRQ distributor (S2)
 
-`exposure_distribution_opencrq` rides the OpenCRQ `assets` outbound sync:
-`filters.findings` on (off by default) pushes the findings on the assets
-that run pushes, as OpenCRQ evidence (`upsertPushedEvidence`, opencrq
-evidence route), assets first, batches of 200, run as the sync's owner (its
-OpenCRQ token writes). Selection: open findings on a stable asset key with a
+`exposure_distribution_opencrq` is the OpenCRQ findings push (section
+`findings`): `filters.findings` on (off by default) pushes the findings, each
+with its asset upserted by its identity only, as OpenCRQ evidence
+(`upsertPushedEvidence`, opencrq evidence route), assets first, batches of
+200, run as the sync's owner (its OpenCRQ token writes). Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
 otherwise (never `secret`), plus `finding_providers` (the Sources of the
 Enable dialog, #5007; lower-case provider keys, none = every source),

@@ -49,6 +49,7 @@ import logging
 import re
 import uuid
 from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +88,8 @@ NOTE_PREFIX = "finding-note:"
 #: The System of a finding whose asset is not an inventory row (#5062: a repository, a cloud resource): created
 #: for its findings, deleted once none of them is pushed any more. Never an inventory System's key.
 FINDING_SYSTEM_PREFIX = "finding-system:"
+#: The outbound key marking a System OpenCTI held before XTM One pushed it (#5082): reused, never deleted.
+OPENCTI_OWNED_PREFIX = "opencti-owned:"
 #: The description of a System created for the asset of a finding.
 FINDING_SYSTEM_DESCRIPTION = "Pushed by XTM One: the asset of a finding (a repository, a cloud resource)."
 
@@ -238,13 +241,68 @@ def _patch(body: dict[str, Any], current: Mapping[str, Any]) -> list[dict[str, A
     ]
 
 
-def selected_asset_names(profile: OrganizationProfile, filters: dict[str, Any] | None = None) -> dict[str, str]:
-    """Folded name -> name of the assets the outbound filters select (``opencti`` rows never pushed back)."""
-    return {
-        _fold(asset.name): str(asset.name)
-        for asset in getattr(profile, "assets_exposure", None) or []
-        if str(asset.source or "").strip().casefold() != "opencti" and outbound_row_matches(asset, filters)
-    }
+@dataclass(frozen=True)
+class SystemName:
+    """The one OpenCTI System of a merged XTM One asset (#5082): its name, its other names, its origin."""
+
+    name: str
+    aliases: tuple[str, ...] = ()
+    #: The name is the one of the asset's OpenCTI record: the System OpenCTI holds, reused, never deleted.
+    from_opencti: bool = False
+
+
+def canonical_systems(assets: Mapping[str, Iterable[Mapping[str, Any]]]) -> dict[str, SystemName]:
+    """``{XTM One asset id: SystemName}`` of every merged asset (pure, #5082).
+
+    One System per merged asset, whatever its records call it: the name of its OpenCTI record when it has
+    one (the System OpenCTI already holds), else the lowest of its records' names in case-folded order; every
+    other name is an alias. Two records "MacBook-Pro-de-Sandy" (a hostname) and "MacBook Pro de Sandy" (a
+    device name) of one asset are one System, never two.
+    """
+    out: dict[str, SystemName] = {}
+    for asset_id, rows in assets.items():
+        names: dict[str, str] = {}
+        octi = ""
+        for row in rows:
+            name = " ".join(str(row.get("name") or "").split())
+            if not name:
+                continue
+            names.setdefault(_fold(name), name)
+            if not octi and str(row.get("source") or "").strip().casefold() == "opencti":
+                octi = name
+        if not names:
+            continue
+        canonical = octi or names[min(names)]
+        aliases = tuple(sorted(n for k, n in names.items() if k != _fold(canonical)))
+        out[str(asset_id)] = SystemName(canonical, aliases, bool(octi))
+    return out
+
+
+def name_index(systems: Mapping[str, SystemName]) -> dict[str, SystemName]:
+    """``{folded record name: SystemName}``: each name of a merged asset to the asset's one System (pure)."""
+    out: dict[str, SystemName] = {}
+    for system in systems.values():
+        for name in (system.name, *system.aliases):
+            out.setdefault(_fold(name), system)
+    return out
+
+
+def selected_asset_names(
+    profile: OrganizationProfile,
+    filters: dict[str, Any] | None = None,
+    names: Mapping[str, SystemName] | None = None,
+) -> dict[str, str]:
+    """Folded name -> System name of the assets the outbound filters select (``opencti`` rows never pushed back).
+
+    With *names* (:func:`name_index`), each record name maps to its merged asset's one System name (#5082).
+    """
+    out: dict[str, str] = {}
+    for asset in getattr(profile, "assets_exposure", None) or []:
+        if str(asset.source or "").strip().casefold() == "opencti" or not outbound_row_matches(asset, filters):
+            continue
+        system = (names or {}).get(_fold(asset.name))
+        out[_fold(asset.name)] = system.name if system else str(asset.name)
+    return out
 
 
 def plan_opencti_outbound(
@@ -255,40 +313,59 @@ def plan_opencti_outbound(
     filters: dict[str, Any] | None = None,
     *,
     taxonomy: bool = True,
+    names: Mapping[str, SystemName] | None = None,
 ) -> OutboundPlan:
     """XTM One assets and their software -> OpenCTI Systems, Software and ``uses`` (#1982 S3, no I/O).
 
     *installed* maps an asset's folded name to its installations (vendor, product, version, cpe);
     *current* maps each id of *outbound_ids* OpenCTI still holds to the object as read (an id it no
     longer holds is absent: its key is forgotten and the object created again).
+
+    With *names* (:func:`name_index`, #5082) one System is written per merged XTM One asset: every row of
+    the asset maps to its canonical name, its other names go to ``x_opencti_aliases``, and an asset whose
+    canonical name is its OpenCTI record's (the System OpenCTI holds) is never created nor deleted by this
+    sync. A System this sync created under a name that is now an alias is released (forgotten, never deleted).
     """
     plan = OutboundPlan(platform="opencti")
     wanted: set[str] = set()
+    aliased: set[str] = set()
     for asset in getattr(profile, "assets_exposure", None) or []:
         if str(asset.source or "").strip().casefold() == "opencti":
             plan.skipped.append(asset.name)
             continue
         if not outbound_row_matches(asset, filters):
             continue
-        key = system_key(asset.name)
-        if key in wanted:
-            continue
+        system = (names or {}).get(_fold(asset.name))
+        name = system.name if system else str(asset.name)
+        aliased.update(_fold(a) for a in (system.aliases if system else ()))
+        key = system_key(name)
+        first = key not in wanted
         wanted.add(key)
-        body = system_body(asset, taxonomy=taxonomy)
-        system_id = outbound_ids.get(key, "")
-        node = current.get(system_id) if system_id else None
-        if node is None:
-            plan.create.append((asset.name, asset.criticality))
-            plan.bodies[asset.name] = {**body, "description": SYSTEM_DESCRIPTION}
-        elif edits := _patch(body, node):
-            plan.update.append((system_id, asset.name, asset.criticality))
-            plan.patches[asset.name] = edits
+        if first:
+            body = system_body(asset, taxonomy=taxonomy)
+            body["name"] = name
+            if system and system.aliases:
+                body["x_opencti_aliases"] = list(system.aliases)
+            system_id = outbound_ids.get(key, "")
+            node = current.get(system_id) if system_id else None
+            if system and system.from_opencti:
+                # #5082: the System OpenCTI already holds is reused: its name and aliases only, never deleted.
+                plan.opencti_owned.append(_fold(name))
+                if node is None:
+                    plan.create.append((name, asset.criticality))
+                    plan.bodies[name] = {k: v for k, v in body.items() if k in ("name", "x_opencti_aliases")}
+            elif node is None:
+                plan.create.append((name, asset.criticality))
+                plan.bodies[name] = {**body, "description": SYSTEM_DESCRIPTION}
+            elif edits := _patch({k: v for k, v in body.items() if k != "x_opencti_aliases"}, node):
+                plan.update.append((system_id, name, asset.criticality))
+                plan.patches[name] = edits
         for entry in installed.get(_fold(asset.name), ()):
             soft = software_body(entry)
             if not soft["name"]:
                 continue
             s_key = software_key(soft.get("vendor", ""), soft["name"], soft.get("version", ""))
-            r_key = uses_key(asset.name, s_key)
+            r_key = uses_key(name, s_key)
             if s_key not in wanted:
                 wanted.add(s_key)
                 s_id = outbound_ids.get(s_key, "")
@@ -305,6 +382,12 @@ def plan_opencti_outbound(
         if key in wanted or object_id not in current:
             continue
         if key.startswith(SYSTEM_PREFIX):
+            folded = key.removeprefix(SYSTEM_PREFIX)
+            if folded in aliased or f"{OPENCTI_OWNED_PREFIX}{folded}" in outbound_ids:
+                # #5082: a duplicate System an earlier run created under a name now an alias, or the System
+                # OpenCTI holds for the asset: left in OpenCTI, forgotten by this sync.
+                plan.released.extend([key, f"{OPENCTI_OWNED_PREFIX}{folded}"])
+                continue
             plan.delete.append((key, object_id))
             deleted_systems.add(key.removeprefix(SYSTEM_PREFIX))
     for key, object_id in outbound_ids.items():
@@ -314,8 +397,17 @@ def plan_opencti_outbound(
         if key.removeprefix(USES_PREFIX).split("|", 1)[0] not in deleted_systems:
             plan.relations_delete.append((key, object_id))
     plan.released = sorted(
-        k for k, object_id in outbound_ids.items() if k.startswith(SOFTWARE_PREFIX) and k not in wanted
+        {
+            *plan.released,
+            *(k for k in outbound_ids if k.startswith(SOFTWARE_PREFIX) and k not in wanted),
+            *(
+                k
+                for k in outbound_ids
+                if k.startswith(USES_PREFIX) and k.split("|", 1)[0][len(USES_PREFIX) :] in aliased
+            ),
+        }
     )
+    plan.relations_delete = [(k, o) for k, o in plan.relations_delete if k not in plan.released]
     return plan
 
 
@@ -597,6 +689,15 @@ def _profile_installations(profile: OrganizationProfile) -> dict[str, list[dict[
     }
 
 
+async def system_names(db: AsyncSession, organization_id: uuid.UUID | None) -> dict[str, SystemName]:
+    """``{folded record name: SystemName}`` of the organization's merged assets (#5082), empty before the import."""
+    from app.services.organization_context_opencrq_outbound import _xtm_one_assets
+
+    if organization_id is None:
+        return {}
+    return name_index(canonical_systems(await _xtm_one_assets(db, organization_id)))
+
+
 async def run_opencti_outbound(
     db: AsyncSession, sync: Any, ids: dict[str, str], *, user_id: uuid.UUID, apply: bool
 ) -> tuple[OutboundPlan, dict[str, str]]:
@@ -618,30 +719,14 @@ async def run_opencti_outbound(
     row = await org_context.current_version(db)
     profile = await org_context.hydrated_profile(db, row, whole=True)
     filters = getattr(sync, "filters", None) or {}
+    names = await system_names(db, getattr(row, "organization_id", None))
     selected = selected_asset_names(profile, filters)
     installed, _count = await _installations(db, getattr(row, "organization_id", None), selected)
     if not installed:
         installed = _profile_installations(profile)
-    plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy)
-    from app.services.exposure_distribution import keep_finding
-
-    findings: list[dict[str, Any]] = []
-    partial = False
-    if pushes_findings(filters):
-        findings, partial = await _open_vulnerabilities(db, getattr(row, "organization_id", None), filters)
-    # #4645: a source purged from this destination leaves the run, so the Vulnerabilities it pushed are deleted.
-    findings = [f for f in findings if keep_finding(f, filters)]
-    from app.services.exposure_distribution import NOT_A_CASE, gate_filter
-
-    # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip, and
-    # what this sync pushed for them is withdrawn as for any finding out of the filters.
-    findings, not_cases = await gate_filter(db, getattr(row, "organization_id", None), findings, filters)
-    # #5062: a finding on an asset no inventory row names (a repository, a cloud resource) gets its own System.
-    inventory = {_fold(asset.name) for asset in getattr(profile, "assets_exposure", None) or []}
-    plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial, inventory=inventory)
-    if not_cases:
-        plan.findings_in_scope += not_cases
-        plan.findings_skipped = dict(sorted({**plan.findings_skipped, NOT_A_CASE: not_cases}.items()))
+    plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy, names=names)
+    # #5082: the inventory push carries no finding any more; the module's findings push is its own sync. The
+    # finding keys an inventory sync still holds (migrated away by s5082findpush1) are left to that sync.
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
     _to_stix_ids(ids, current)
@@ -872,6 +957,9 @@ def build_bundle_objects(
     for name, _ in plan.create:
         add(system_object(name, plan.bodies[name], plan.markings))
         ids[system_key(name)] = system_stix_id(name)
+    for folded in plan.opencti_owned:
+        # #5082: kept with the System's id so the run that reads it gone forgets the mark with the System.
+        ids[f"{OPENCTI_OWNED_PREFIX}{folded}"] = ids.get(f"{SYSTEM_PREFIX}{folded}") or system_stix_id(folded)
     for _system_id, name, _ in plan.update:
         node = current.get(_system_id) or {}
         body: dict[str, Any] = {"name": str(node.get("name") or name), "description": SYSTEM_DESCRIPTION}
@@ -892,7 +980,10 @@ def build_bundle_objects(
         add(obj)
         ids[key] = obj["id"]
     for key, name in plan.finding_systems:
-        add(system_object(name, {"name": name, "description": FINDING_SYSTEM_DESCRIPTION}, plan.markings))
+        # #5082: a findings push names the System of a merged asset minimal (name, aliases): an inventory System
+        # already there keeps its own description.
+        body = plan.bodies.get(name) or {"name": name, "description": FINDING_SYSTEM_DESCRIPTION}
+        add(system_object(name, body, plan.markings))
         ids[key] = system_stix_id(name)
     if plan.findings:
         add(author_object())

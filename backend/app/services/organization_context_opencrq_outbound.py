@@ -353,8 +353,8 @@ async def run_opencrq_assets_outbound(
 ) -> tuple[OutboundPlan, dict[str, str]]:
     """Plan and, with *apply*, push; refused with :data:`NEEDS_OPENCRQ` until the instance serves opencrq#669.
 
-    With ``filters.findings`` on, the findings on the pushed assets follow them as OpenCRQ evidence
-    (#4646, :mod:`app.services.exposure_distribution_opencrq`), written with *user_id*'s token (run as).
+    The inventory push carries no finding (#5082): the findings go out with the module's findings push
+    (:mod:`app.services.exposure_findings_push`), a sync of its own.
     """
     from app.integrations.providers.opencrq._common import _resolve_tenant, _trpc
     from app.services import exposure_distribution_opencrq as evidence
@@ -387,22 +387,7 @@ async def run_opencrq_assets_outbound(
     async def call(procedure: str, label: str, body: dict[str, Any]) -> tuple[Any, Any]:
         return await _trpc(base_url, headers, procedure, label, input=body, mutation=True, tenant_id=tenant or "")
 
-    findings_on = evidence.enabled(filters)
     if not apply:
-        if findings_on:
-            planned = {a: str(b.get("supportingAssetId") or "") for a, b in plan.bodies.items()}
-            ev_plan, _ = await evidence.run_evidence(
-                db,
-                organization_id=organization_id,
-                filters=filters,
-                assets=assets,
-                pushed_assets=planned,
-                previous=evidence_ids,
-                trpc=call,
-                serves=serves_evidence,
-                apply=False,
-            )
-            plan.evidence = ev_plan.summary()
         return plan, all_ids
 
     out = dict(ids)
@@ -441,22 +426,9 @@ async def run_opencrq_assets_outbound(
                 out.pop(asset_id, None)
     if errors:
         plan.error = "; ".join(errors)[:500]
-    if findings_on and not errors:
-        pushed = {a: out.get(a, "") for a in plan.bodies if a in out}
-        ev_plan, evidence_ids = await evidence.run_evidence(
-            db,
-            organization_id=organization_id,
-            filters=filters,
-            assets=assets,
-            pushed_assets=pushed,
-            previous=evidence_ids,
-            trpc=call,
-            serves=serves_evidence,
-            apply=True,
-        )
-        plan.evidence = ev_plan.summary()
-    elif evidence_ids and not findings_on and not errors and serves_evidence:
-        # Findings switched off: XTM One withdraws what it pushed, never another source's report.
+    if evidence_ids and not errors and serves_evidence:
+        # #5082: evidence an inventory sync pushed before the findings push was its own sync (the migration moves
+        # these keys to the findings sync; any left here is withdrawn), never another source's report.
         ev_plan = evidence.EvidencePlan(withdraw=list(evidence_ids))
         for start in range(0, len(ev_plan.withdraw), evidence.PUSH_BATCH):
             keys = ev_plan.withdraw[start : start + evidence.PUSH_BATCH]

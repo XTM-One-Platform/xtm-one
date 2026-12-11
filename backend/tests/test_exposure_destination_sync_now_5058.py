@@ -29,7 +29,7 @@ def _on(**over: Any) -> SimpleNamespace:
     row = SimpleNamespace(
         id=uuid.uuid4(),
         source="opencti",
-        section="assets",
+        section="findings",
         direction="outbound",
         filters={"push_findings": True},
         enabled=True,
