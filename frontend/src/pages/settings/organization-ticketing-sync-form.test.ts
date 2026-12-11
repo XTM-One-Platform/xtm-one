@@ -73,7 +73,8 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(read.indexOf('t_i18n("Status mapping")')).toBeLessThan(read.indexOf("<SettingsReadGrid"));
     // Seven half tiles without the Jira assignee: the last one spans the row.
     expect(grid).toMatch(/label=\{t_i18n\("Due date from the SLA"\)\}[\s\S]*?wide=\{!jiraTarget\}/);
-    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<\/SettingsReadGrid>/);
+    // The eligibility policy group (#4904) is a full-row group of its own, drawn after them.
+    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy [^>]*\/>\s*<\/SettingsReadGrid>/);
   });
 
   it("offers on_reopen off, reopening nothing (#4935)", () => {
@@ -98,7 +99,7 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(readBranch).toMatch(/\{heading\}/);
     expect(readBranch).toMatch(/md:col-span-full/);
     expect(readBranch).toMatch(/<SettingsReadGrid>/);
-    // Same position as edit mode: after the Jira fields, last.
-    expect(SOURCE).toMatch(/\{jiraFields\(false\)\}\s*<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}[^>]*\/>\s*<\/SettingsReadGrid>/);
+    // Same position as edit mode: after the Jira fields and the full-width tiles, last.
+    expect(SOURCE).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}[^>]*\/>\s*<\/SettingsReadGrid>/);
   });
 });
