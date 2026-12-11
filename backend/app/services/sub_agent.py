@@ -2404,18 +2404,110 @@ async def adopting_work_item_ids(db: AsyncSession, task: Any) -> list[str]:
         return []
 
 
+async def adopting_timer_ids(db: AsyncSession, task: Any) -> list[str]:
+    """The armed timers that collect *task* after its parent run ended (#4785).
+
+    A run that ends while a task it spawned still runs may arm a timer to come
+    back for it (``arm_timer``), its payload or its correlation key naming the
+    task id; the timer's run then reads the result with ``get_task_result``.
+    Such a timer is a consumer of the task as an adopting work item is
+    (:func:`adopting_work_item_ids`): while it is ``armed``, the task is not
+    gone. Only timers armed by the agent that spawned the task count. Never
+    raises: a failed read adopts nothing.
+    """
+    owner = getattr(task, "parent_agent_id", None)
+    task_id = getattr(task, "id", None)
+    if owner is None or task_id is None:
+        return []
+    try:
+        from sqlalchemy import Text, cast
+
+        from app.models.platform_timer import TIMER_ARMED, PlatformTimer
+
+        needle = f"%{task_id}%"
+        rows = (
+            await db.execute(
+                select(PlatformTimer.id).where(
+                    PlatformTimer.agent_id == owner,
+                    PlatformTimer.state == TIMER_ARMED,
+                    or_(
+                        PlatformTimer.correlation_key.ilike(needle),
+                        cast(PlatformTimer.payload, Text).ilike(needle),
+                    ),
+                )
+            )
+        ).all()
+        return [str(row[0]) for row in rows]
+    except Exception as exc:
+        logger.debug("Timers adopting task %s not read: %s", task_id, format_exception_message(exc))
+        return []
+
+
+async def task_adopted(db: AsyncSession, task: Any) -> bool:
+    """Whether an open work item or an armed timer collects *task* once its parent ended (#4555, #4785)."""
+    if await adopting_work_item_ids(db, task):
+        return True
+    return bool(await adopting_timer_ids(db, task))
+
+
 async def task_collected_after_parent(db: AsyncSession, task: Any, parent_status: str | None) -> bool:
-    """Whether *task* keeps a consumer once its parent run reached *parent_status* (#3378, #4555).
+    """Whether *task* keeps a consumer once its parent run reached *parent_status* (#3378, #4555, #4785).
 
     :func:`parent_gone_for_task` false, or a ``completed`` parent whose wait an
-    open work item took over (:func:`adopting_work_item_ids`): such a task is
-    resumed from its checkpoint when its worker is lost, never cancelled.
+    open work item or an armed timer took over (:func:`task_adopted`): such a
+    task is resumed from its checkpoint when its worker is lost, never cancelled.
     """
     if not parent_gone_for_task(task, parent_status):
         return True
     if parent_status != "completed":
         return False
-    return bool(await adopting_work_item_ids(db, task))
+    return await task_adopted(db, task)
+
+
+async def uncollected_task_ids(task_ids: Iterable[str], user_id: str | None) -> list[str]:
+    """The ids of *task_ids* nothing collects once the run that spawned them ends (#4785).
+
+    A task is collected when a conversation receives its result
+    (:func:`_collected_by_conversation`), an open work item adopts it or an
+    armed timer names it (:func:`task_adopted`). The park message reads this
+    before it promises a pick-up: a run with no conversation and no collector
+    must not say its result will be picked up automatically. Only the tasks of
+    *user_id* are read; an unknown, foreign or unreadable id is never reported
+    (the caller keeps its default text). Never raises.
+    """
+    from app.core.database import async_session
+
+    user_uuid = safe_uuid(str(user_id or ""))
+    wanted = {str(t).strip(): safe_uuid(str(t).strip()) for t in task_ids if str(t).strip()}
+    wanted = {k: v for k, v in wanted.items() if v is not None}
+    if user_uuid is None or not wanted:
+        return []
+    try:
+        async with async_session() as db:
+            tasks = (
+                (
+                    await db.execute(
+                        select(SubAgentTask).where(
+                            SubAgentTask.id.in_(list(wanted.values())),
+                            SubAgentTask.user_id == user_uuid,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            by_id = {str(task.id): task for task in tasks}
+            uncollected: list[str] = []
+            for raw, parsed in wanted.items():
+                task = by_id.get(str(parsed))
+                if task is None or _collected_by_conversation(task):
+                    continue
+                if not await task_adopted(db, task):
+                    uncollected.append(raw)
+            return uncollected
+    except Exception as exc:
+        logger.debug("Collectors of tasks %s not read: %s", list(wanted), format_exception_message(exc))
+        return []
 
 
 def task_had_started(task: Any) -> bool:
@@ -2565,7 +2657,7 @@ async def cancel_unstarted_tasks_of_ended_run(
     if spare_collected:
         tasks = [task for task in tasks if not _collected_by_conversation(task)]
     if spare_collected or spare_adopted:
-        tasks = [task for task in tasks if not await adopting_work_item_ids(db, task)]
+        tasks = [task for task in tasks if not await task_adopted(db, task)]
     if not tasks:
         return []
     now = datetime.now(UTC)

@@ -10,7 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from app.services import ctem_remediation_decision as decision_rules
-from tests.test_ctem_case_tools import env  # noqa: F401 - fixture
+from tests.test_ctem_case_tools import SUMMARY, env  # noqa: F401 - fixture
 
 
 def test_versions_the_case_does_not_carry_are_named() -> None:
@@ -38,6 +38,7 @@ async def test_the_tool_refuses_an_unbacked_version(env: SimpleNamespace) -> Non
     answer = await env.call(
         "decide_ctem_case_remediation",
         case_id=str(env.case.id),
+        summary=SUMMARY,
         options=[{"key": "A", "label": "Upgrade to 9.10.0"}, {"key": "B", "label": "Accept"}],
         recommendation="A",
     )
@@ -73,6 +74,7 @@ async def test_the_tool_skips_the_guard_on_a_non_upgrade_case(env: SimpleNamespa
     answer = await env.call(
         "decide_ctem_case_remediation",
         case_id=str(env.case.id),
+        summary=SUMMARY,
         options=[{"key": "A", "label": "Restore the agent 7.2.6 on 10.20.30.40"}, {"key": "B", "label": "Accept"}],
         recommendation="A",
     )
@@ -85,6 +87,7 @@ async def test_the_tool_accepts_an_address_on_an_upgrade_case(env: SimpleNamespa
     answer = await env.call(
         "decide_ctem_case_remediation",
         case_id=str(env.case.id),
+        summary=SUMMARY,
         options=[{"key": "A", "label": "Upgrade the host 10.20.30.40 to 9.10.1"}, {"key": "B", "label": "Accept"}],
         recommendation="A",
     )

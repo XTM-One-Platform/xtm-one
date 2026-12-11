@@ -164,6 +164,13 @@ some, writes `assignment_runs.frictions_undisposed` (migration `f8528frict02`)
 and raises `run.completed_with_undisposed_frictions`. A run that left none is
 not written (the column stays NULL) and raises nothing.
 
+The event's run keys (`actions`, `acted`, `completed_calls`, `resumes`,
+`resumed`, `partial`, `stop_reason`, `lost_to_restarts`, the parent, work item,
+workspace and owner scope) are built by `assignment_engine.run_event_data`, the
+same builder as the run's `run.completed` / `run.failed` payload, so both say the
+same values for one run (#4797). A run whose record cannot be read still raises
+the event, with the bare run keys of `run_data`.
+
 ## Read-back in `inspect_my_traces`
 
 The calling assignment run's item (the first one, `in_progress`) carries

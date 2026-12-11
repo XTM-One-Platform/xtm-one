@@ -159,6 +159,7 @@ def test_decide_ctem_case_remediation_option_nulls_validate() -> None:
             }
         ],
         "recommendation": "a",
+        "summary": "Seen by a passive scan, confirmed by validation.",
     }
     assert validate_tool_arguments("decide_ctem_case_remediation", args, schema) is not None
     coerced = coerce_tool_arguments(args, schema)

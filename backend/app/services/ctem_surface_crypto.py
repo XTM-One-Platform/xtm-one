@@ -486,17 +486,44 @@ class CryptoChange:
     quantum_vulnerable: bool = False
 
 
-def regressions(before: TlsPosture, now: TlsPosture) -> list[CryptoChange]:
-    """What got weaker on one TLS service between two passes (no I/O, #3832).
+#: #4790: the lowest protocol version the policy accepts when ``CTEM_TLS_MIN_VERSION`` says nothing.
+DEFAULT_TLS_FLOOR = "TLS 1.2"
+
+
+def tls_floor() -> str:
+    """The lowest accepted protocol version (#4790): ``CTEM_TLS_MIN_VERSION``, else ``TLS 1.2``.
+
+    A value no provider spelling resolves to (see :func:`tls_version`) falls back to the default.
+    """
+    from app.core.config import settings
+
+    return tls_version(getattr(settings, "ctem_tls_min_version", "")) or DEFAULT_TLS_FLOOR
+
+
+def below_floor(version: str, floor: str) -> bool:
+    """Whether *version* (``TLS 1.1``) is below the accepted *floor* (pure, #4790); unknown is not."""
+    rank = _VERSION_RANK.get(version)
+    return rank is not None and rank < _VERSION_RANK.get(floor, _VERSION_RANK[DEFAULT_TLS_FLOOR])
+
+
+def regressions(before: TlsPosture, now: TlsPosture, *, floor: str | None = None) -> list[CryptoChange]:
+    """What got weaker on one TLS service between two passes (no I/O but the floor setting, #3832).
 
     Compared only where both passes state the field: a lower protocol version accepted, a weaker
     leaf key, a weaker signature hash, a new ECDSA P-256 authority in the chain, a post-quantum key
     exchange the source no longer states. Anything else (a field one pass did not state, a stronger
-    setting) is no change: the new posture joins the baseline silently.
+    setting) is no change: the new posture joins the baseline silently. A lower protocol version is
+    raised only below the accepted *floor* (#4790, default :func:`tls_floor`): TLS 1.3 then TLS 1.2
+    is within policy and joins the baseline, TLS 1.1 is raised.
     """
     out: list[CryptoChange] = []
     low_now, low_before = now.lowest_version, before.lowest_version
-    if low_now and low_before and _VERSION_RANK.get(low_now, 99) < _VERSION_RANK.get(low_before, 99):
+    if (
+        low_now
+        and low_before
+        and _VERSION_RANK.get(low_now, 99) < _VERSION_RANK.get(low_before, 99)
+        and below_floor(low_now, floor or tls_floor())
+    ):
         out.append(
             CryptoChange(f"tls_version:{low_now}", f"accepts {low_now}, lower than the {low_before} seen before")
         )
