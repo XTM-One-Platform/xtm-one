@@ -181,8 +181,8 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         <SettingsReadField label={t_i18n("Done asks for the re-test")} info={info("done_retest")} value={t_i18n(sync.done_starts_retest ? "On" : "Off")} />
         <SettingsReadField label={t_i18n("Case reopened")} info={info("on_reopen")} value={t_i18n(ON_REOPEN_LABELS[sync.on_reopen])} />
         <SettingsReadField label={t_i18n("Due date from the SLA")} info={info("due_sla")} value={t_i18n(sync.due_date_from_sla ? "On" : "Off")} />
-        <OrganizationTicketingPolicy sync={sync} editing={false} set={set} idPrefix={idPrefix} />
         {jiraFields(false)}
+        <OrganizationTicketingPolicy sync={sync} editing={false} set={set} idPrefix={idPrefix} />
       </SettingsReadGrid>
     );
   }

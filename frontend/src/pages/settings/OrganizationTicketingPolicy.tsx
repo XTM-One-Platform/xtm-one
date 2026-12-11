@@ -12,7 +12,7 @@
  */
 import { Input } from "@/components/ui/input";
 import { SettingsField, SettingsFieldGrid, SettingsSwitchField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
-import { SettingsReadField } from "@/components/ui/settings-read-view";
+import { SettingsReadField, SettingsReadGrid } from "@/components/ui/settings-read-view";
 import { useFormatter } from "@/i18n";
 import { ASSET_AGE_DAYS_MAX, ASSET_AGE_DAYS_MIN, assetAgeDaysOf, type TicketingSync } from "@/lib/organization-profile";
 
@@ -43,30 +43,39 @@ export function OrganizationTicketingPolicy({ sync, editing, set, idPrefix }: Pr
   const info = (key: keyof typeof POLICY_INFO) => t_i18n(POLICY_INFO[key]);
   const onOff = (value: boolean) => t_i18n(value ? "On" : "Off");
 
+  // The group title and its line, the same in read and edit mode (UX round 1 of #5034, B1).
+  const heading = (
+    <div className="space-y-1">
+      <p className="content-base font-semibold text-default-primary">{t_i18n("Ticket eligibility")}</p>
+      <p className="content-compact text-default-secondary">
+        {t_i18n("Applies to the tickets agents open. A device left off stays on the case; a ticket with nothing to act on is kept for a person.")}
+      </p>
+    </div>
+  );
+
   if (!editing) {
     return (
-      <>
-        <SettingsReadField
-          label={t_i18n("Devices seen within")}
-          info={info("max_age")}
-          value={sync.max_asset_age_days ? t_i18n("{count, plural, one {# day} other {# days}}", { count: sync.max_asset_age_days }) : t_i18n("No limit")}
-        />
-        <SettingsReadField label={t_i18n("Owner account enabled")} info={info("enabled_owner")} value={onOff(sync.require_enabled_owner)} />
-        <SettingsReadField label={t_i18n("Managed devices only")} info={info("managed")} value={onOff(sync.require_managed)} />
-        <SettingsReadField label={t_i18n("Remediation steps required")} info={info("steps")} value={onOff(sync.require_steps)} />
-      </>
+      // Spans the whole row of the card's read grid, so the group starts on its own row.
+      <div className="space-y-4 pt-2 md:col-span-full" data-testid="settings.organization.ticketing-policy">
+        {heading}
+        <SettingsReadGrid>
+          <SettingsReadField
+            label={t_i18n("Devices seen within")}
+            info={info("max_age")}
+            value={sync.max_asset_age_days ? t_i18n("{count, plural, one {# day} other {# days}}", { count: sync.max_asset_age_days }) : t_i18n("No limit")}
+          />
+          <SettingsReadField label={t_i18n("Owner account enabled")} info={info("enabled_owner")} value={onOff(sync.require_enabled_owner)} />
+          <SettingsReadField label={t_i18n("Managed devices only")} info={info("managed")} value={onOff(sync.require_managed)} />
+          <SettingsReadField label={t_i18n("Remediation steps required")} info={info("steps")} value={onOff(sync.require_steps)} />
+        </SettingsReadGrid>
+      </div>
     );
   }
 
   const ageId = `${idPrefix}-max-asset-age`;
   return (
     <div className="space-y-4" data-testid="settings.organization.ticketing-policy">
-      <div className="space-y-1">
-        <p className="content-base font-semibold text-default-primary">{t_i18n("Ticket eligibility")}</p>
-        <p className="content-compact text-default-secondary">
-          {t_i18n("Applies to the tickets agents open. A device left off stays on the case; a ticket with nothing to act on is kept for a person.")}
-        </p>
-      </div>
+      {heading}
       <SettingsFieldGrid>
         <SettingsField id={ageId} label={t_i18n("Devices seen within")} helper={t_i18n("In days. Empty: no limit.")} info={info("max_age")}>
           <Input

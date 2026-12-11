@@ -78,4 +78,15 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(tiles.length).toBe(4);
     for (const tile of tiles) expect(tile).toMatch(/info=\{info\("/);
   });
+
+  it("keeps the eligibility group title and its position in read mode (#5034 UX round 1, B1)", () => {
+    // Read and edit mode share one heading, rendered before both branches return.
+    expect(POLICY).toMatch(/const heading = \([\s\S]*?t_i18n\("Ticket eligibility"\)/);
+    const readBranch = POLICY.slice(POLICY.indexOf("if (!editing)"), POLICY.indexOf("const ageId"));
+    expect(readBranch).toMatch(/\{heading\}/);
+    expect(readBranch).toMatch(/md:col-span-full/);
+    expect(readBranch).toMatch(/<SettingsReadGrid>/);
+    // Same position as edit mode: after the Jira fields, last.
+    expect(SOURCE).toMatch(/\{jiraFields\(false\)\}\s*<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}[^>]*\/>\s*<\/SettingsReadGrid>/);
+  });
 });
