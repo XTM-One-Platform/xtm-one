@@ -50,18 +50,6 @@ def minimal_asset_body(asset_id: str, rows: Sequence[Mapping[str, Any]]) -> dict
     return {k: v for k, v in body.items() if k in kept and v not in (None, "", [], {})}
 
 
-async def _gated_findings(
-    db: AsyncSession, organization_id: uuid.UUID, filters: Mapping[str, Any]
-) -> tuple[list[dict[str, Any]], bool, int]:
-    """``(findings, complete, not_cases)``: the findings the push's filters keep, the gate filter applied."""
-    from app.services import exposure_distribution_opencrq as crq
-    from app.services.exposure_distribution import gate_filter
-
-    findings, complete = await crq.read_findings(db, organization_id, filters)
-    kept, not_cases = await gate_filter(db, organization_id, findings, filters)
-    return kept, complete, not_cases
-
-
 async def _organization_id(db: AsyncSession) -> uuid.UUID | None:
     from app.services import organization_context as org_context
 
@@ -179,7 +167,15 @@ async def _run_opencti(
     if organization_id is not None:
         assets = await _xtm_one_assets(db, organization_id)
         if cti.pushes_findings(filters):
-            findings, complete, not_cases = await _gated_findings(db, organization_id, filters)
+            from app.services.exposure_distribution import gate_filter, keep_finding
+
+            # #4944: OpenCTI's read stays bounded at MAX_FINDINGS (a cut read withdraws nothing); #4645 purge by
+            # source; #5062 gate filter.
+            read, partial = await cti._open_vulnerabilities(db, organization_id, filters)
+            complete = not partial
+            findings, not_cases = await gate_filter(
+                db, organization_id, [f for f in read if keep_finding(f, filters)], filters
+            )
     plan = plan_opencti_findings_only(findings, assets, current, ids, filters, partial=not complete)
     if not_cases:
         plan.findings_in_scope += not_cases
