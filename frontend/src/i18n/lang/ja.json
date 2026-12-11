@@ -24220,5 +24220,20 @@
   "A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.": "クローズしたチケットの解決状況名をケースのチケットステータスに対応付けます。キャンセルと判定されたチケットはケースから切り離され、再オープンされません。",
   "Ticket resolution name": "チケットの解決状況名",
   "Out of scope": "対象外",
-  "Map a resolution": "解決状況を対応付け"
+  "Map a resolution": "解決状況を対応付け",
+  "Proven affected": "影響あり (証明済み)",
+  "Proven not affected": "影響なし (証明済み)",
+  "Unproven": "未証明",
+  "Relevance {score} against a bar of {bar}": "関連度 {score} (基準 {bar})",
+  "Relevance {score}": "関連度 {score}",
+  "Override: {reason}": "例外: {reason}",
+  "Relevance factors": "関連度の要因",
+  "Factor": "要因",
+  "Assets in scope": "対象の資産",
+  "Hunts": "ハント",
+  "Hunt": "ハント",
+  "Context read: {fields}": "読み取ったコンテキスト: {fields}",
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, other {履歴内の以前の判定 # 件}}",
+  "Show how the gate decided": "ゲートの判断理由を表示",
+  "Hide how the gate decided": "ゲートの判断理由を隠す"
 }
