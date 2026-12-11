@@ -82,8 +82,14 @@ export function validationScopeLine(
   }
   const known = v.scope && v.scope in SCOPE_LABEL ? (v.scope as keyof typeof SCOPE_LABEL) : null;
   let where = "";
-  if (v.scope_label) {
-    where = known && known !== "default" ? t_i18n(SCOPE_WITH_LABEL[known], { label: v.scope_label }) : v.scope_label;
+  // A label that already opens with its scope word ("Case assets: 3 laptops") reads alone, never "case assets: Case
+  // assets: 3 laptops" (#4805).
+  const label = (v.scope_label ?? "").trim();
+  const bare = known ? label.replace(new RegExp(`^${SCOPE_LABEL[known]}\\s*:\\s*`, "i"), "") : label;
+  if (label && bare !== label) {
+    where = bare;
+  } else if (label) {
+    where = known && known !== "default" ? t_i18n(SCOPE_WITH_LABEL[known], { label }) : label;
   } else if (known) {
     where = t_i18n(SCOPE_LABEL[known]);
   }

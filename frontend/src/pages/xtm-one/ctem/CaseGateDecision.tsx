@@ -23,7 +23,7 @@ import { useFormatter } from "@/i18n";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import { waitsForAnswer } from "@/lib/work-item-context";
 import type { WorkItem } from "@/types";
-import { GATE_LABEL } from "./case-gates";
+import { GATE_LABEL, GATE_SHORT_LABEL } from "./case-gates";
 import { CollapseFrame, GateApplyingNotice, useCollapseOut, useGateApplyingState } from "./GateApplyingNotice";
 import { GateDecisionRecord, gateAnswererName } from "./GateDecisionRecord";
 import { clearGateAnswer, itemAnswer, recordGateAnswer, recordGatePhase, useGateAnswer, type GateAnswer, type GateApplying } from "./gate-applying";
@@ -186,7 +186,7 @@ export function CaseGateDecision({
     <div className="flex min-w-0 flex-col gap-3" data-testid={testId} data-gate={record.key}>
       <GateDecisionRecord
         record={record}
-        title={titled ? (record.title || t_i18n(GATE_LABEL[record.key] ?? "Gate")) : undefined}
+        title={titled ? (record.title || t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")) : undefined}
         byLabel={gateAnswererName(record, history, personName)}
         applying={gateApplying.phase}
         testId={`${testId}-record`}

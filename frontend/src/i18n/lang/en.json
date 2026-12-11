@@ -24150,5 +24150,13 @@
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, one {# destination failing} other {# destinations failing}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}",
   "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# source added} other {# sources added}}",
-  "No source matches": "No source matches"
+  "No source matches": "No source matches",
+  "{name} chose {option}": "{name} chose {option}",
+  "{name} answered in their own words": "{name} answered in their own words",
+  "Answered by {name}": "Answered by {name}",
+  "Asked of {who}": "Asked of {who}",
+  "Waiting {wait}": "Waiting {wait}",
+  "Deadline {date}": "Deadline {date}",
+  "Hide details": "Hide details",
+  "Production change": "Production change"
 }

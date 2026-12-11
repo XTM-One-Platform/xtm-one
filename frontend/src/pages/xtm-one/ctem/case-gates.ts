@@ -49,6 +49,17 @@ const GATE_LABELS = {
 
 export const GATE_LABEL: Readonly<Record<string, string>> = GATE_LABELS;
 
+/**
+ * The short name of a gate where its card already says the phase and it shares the card with another gate
+ * (Mobilization, #4805): a name, never a sentence. @i18n-keys
+ */
+const GATE_SHORT_LABELS = {
+  "ctem.mobilize": "Mobilize",
+  "ctem.production_change": "Production change",
+} as const;
+
+export const GATE_SHORT_LABEL: Readonly<Record<string, string>> = GATE_SHORT_LABELS;
+
 export type GateOutcome = "passed_automatically" | "waited" | "answered";
 
 /** What happened at a gate, in words. @i18n-keys */

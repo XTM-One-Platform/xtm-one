@@ -26,7 +26,7 @@ import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
 import { recordGateAnswer } from "./gate-applying";
 import { CASE_FACT_ICON, CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
-import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
@@ -67,6 +67,9 @@ function resultLabel(v: { result: string; reported_result?: string }): string | 
   }
   return v.result in RESULT_LABEL ? RESULT_LABEL[v.result as keyof typeof RESULT_LABEL] : null;
 }
+
+/** A raw object id (a UUID), which the page never prints (#4805). */
+const RAW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The icon of each result, before its word (#1679, point 5). */
 const RESULT_ICON: Record<keyof typeof RESULT_LABEL, IconName> = {
@@ -192,7 +195,7 @@ export function CaseValidation({
             {who && <span className="text-default-secondary">{t_i18n("by {name}", { name: who })}</span>}
             {gate.at && (
               <span className="ml-auto whitespace-nowrap text-default-secondary">
-                {intl.formatDate(gate.at, { dateStyle: "medium", timeStyle: "short" })}
+                {intl.formatDate(gate.at, caseDateOptions(gate.at))}
               </span>
             )}
           </div>
@@ -223,6 +226,8 @@ export function CaseValidation({
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
               const scopeLine = validationScopeLine(v, t_i18n);
+              // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
+              const order = (v.run_order ?? []).filter((group) => !RAW_ID.test(group.trim()));
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -245,7 +250,7 @@ export function CaseValidation({
                     )}
                     {v.at && (
                       <span className="ml-auto whitespace-nowrap text-default-secondary">
-                        {intl.formatDate(v.at, { dateStyle: "medium", timeStyle: "short" })}
+                        {intl.formatDate(v.at, caseDateOptions(v.at))}
                       </span>
                     )}
                   </span>
@@ -265,14 +270,14 @@ export function CaseValidation({
                       {t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}
                     </span>
                   )}
-                  {v.run_order && v.run_order.length > 0 && (
+                  {order.length > 0 && (
                     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="inline-flex items-center gap-1.5 text-default-secondary">
                         <CaseIcon name={CASE_FACT_ICON.order} />
                         {t_i18n("Run order")}
                       </span>
                       <ol className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label={t_i18n("Run order")} data-testid="ctem-case-validation-order">
-                        {v.run_order.map((group, step) => (
+                        {order.map((group, step) => (
                           <li key={`${group}-${step}`} className="min-w-0">
                             {/* A cut group name is named whole by the shared tooltip, keyboard included (UX round 1 on #1708, B4). */}
                             <ToneBadge tone="neutral" className="max-w-full">

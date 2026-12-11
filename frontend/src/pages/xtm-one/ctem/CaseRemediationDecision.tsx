@@ -33,7 +33,7 @@ import {
 } from "./case-gates";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
-import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { recordGateAnswer } from "./gate-applying";
 import { RemediationOptionCards } from "./RemediationOptionCards";
 
@@ -91,6 +91,13 @@ export function CaseRemediationDecision({
             byLabel={gateAnswererName(record, history, personName)}
             optionLabel={chosenLabel}
             applying={applying.phase}
+            // Once decided, the options are not drawn on the card (#4805): the decision line names the chosen one,
+            // the full options stay one click away.
+            details={
+              decided && options.length > 0 ? (
+                <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
+              ) : null
+            }
             testId="ctem-case-remediation-record"
           />
         ) : !gate ? null : (
@@ -115,7 +122,7 @@ export function CaseRemediationDecision({
             )}
             {gate.at && (
               <span className="ml-auto whitespace-nowrap text-default-secondary">
-                {intl.formatDate(gate.at, { dateStyle: "medium", timeStyle: "short" })}
+                {intl.formatDate(gate.at, caseDateOptions(gate.at))}
               </span>
             )}
           </div>
@@ -140,8 +147,9 @@ export function CaseRemediationDecision({
             {t_i18n("A person decides it: the decision is in their Waiting for you list.")}
           </p>
         )}
-        {/* While a person can answer, the decision card lists the options; otherwise they read as cards, the chosen one marked. */}
-        {options.length > 0 && !(waiting && item && !applying.applying) && (
+        {/* While a person can answer, the decision card lists the options; once decided they sit behind the record's
+            Details (#4805); otherwise (no decision readable yet) they read as cards. */}
+        {options.length > 0 && !decided && !(waiting && item && !applying.applying) && (
           <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided={decided} />
         )}
       </CardContent>
