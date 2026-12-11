@@ -279,15 +279,6 @@ source of that field; an asset already counted by a software row of the product
 is not counted twice (#1430). The affected assets of the case page join the
 same way.
 
-An upgrade case counts its own assets (#4871): the totals read the assets its
-signals name (`inventory_scope` `case`), the other assets running the product
-are `same_product_elsewhere` (count, ids, names), never counted; when the
-signals name no asset the read stays product-wide (`inventory_scope`
-`product`) and the card says so. Per asset only its newest reading counts; each
-row names its assets (`asset_names`), and an asset whose older reading by
-another source lists another version is named in `disagreements` with both
-sources and dates, shown on the card and never counted below the fix.
-
 A package case whose signals carry Dependabot vulnerable ranges reads each
 version against them (`fixed_ranges`, `signal_fix_ranges`): `below_fixed`
 inside a range, `fixed` on or above `upgrade_target` (the highest fix of the
@@ -1894,6 +1885,8 @@ A reconcile burst opens hundreds of cases at once; one card per case for one per
 ### 9bis.2bis A case waiting on evidence waits for a decision
 
 An open evidence request (`update_ctem_case evidence_request`, the fact scoping could not read) is a question to a person, so the case leaves Analyzing: `ctem_case_status.after_evidence_request` moves a case in `new` or `analyzing` to `waiting_decision` with the reason `waits on evidence: <what>` (and the count of the other open requests). The case card then shows who it waits on and since when, the same as a gate wait, and the SLA keeps running. When the last open request is answered, the case parked this way goes back to `analyzing` and scoping resumes; a case waiting on a gate, or past scoping, is never moved by a request. The close gates stay refused while a request is open, `waiting_decision` included (`ctem_gate_order.EVIDENCE_HOLD_STATES`). The case sweep (`ctem_case_loop.sweep_evidence_waits`, 200 cases per pass) applies the same rule from each case's history and catches an answer written by another path. The cases parked before the rule existed move at the upgrade: the data migration `c3887evwait1` (`ctem_evidence_wait_backfill`) applies the rule to every open, non-demo case in keyset batches with no cap, dates the move to `waiting_decision` at the oldest open request (so the waiting clock, the overdue line and the escalation show the real wait) and the move back to `analyzing` at the last answer; a second run moves nothing, and its downgrade reverts only its own moves (state events whose evidence carries its stamp). The phase timeline and the board counts are computed from the events and states, so nothing else is recalculated. No platform event: the board reads the status.
+
+A request carries its reader (#4849): `reader` `person` (the default, every request written before #4849) or `agent`, a read a fleet member performs through a bound integration (a Defender hunt, a device record), with the `agent` and the loop's `next_try_at` (stored on the `evidence_request` event's `from` as `agent|<agent>|<next try>`, `ctem_gate_order.evidence_reader_value`). Only the requests a person answers park a case (`ctem_gate_order.person_evidence_requests`): a case whose open requests are all agent reads stays in `analyzing`, and a case an agent read parked before #4849 goes back there at the next sweep pass with the reason `waiting on evidence: agent read <what> by <agent>, next try <time>` (one move, a second pass writes nothing). The list rows and the case page serve it as `evidence_read` (`{what, agent, next_try_at, count}`, `ctem_gate_order.agent_evidence_wait`, `None` on a closed case or when a person owes an answer); the Cases list's Waits on column, the Kanban card and the case page say "Agent read" with the read, the agent and the next attempt, never Waiting for decision or A person. An agent read still holds the close gates at scoping until it is answered.
 
 ### 9bis.2ter A gate's answer pairs its wait and starts the work it approves (#4655)
 
