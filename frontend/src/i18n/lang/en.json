@@ -21190,6 +21190,7 @@
   "Only devices seen in this window. Empty: any time.": "Only devices seen in this window. Empty: any time.",
   "The last time the source heard from the device: its last check-in or the last report of its sensor.": "The last time the source heard from the device: its last check-in or the last report of its sensor.",
   "Off: the device's user is not copied.": "Off: the device's user is not copied.",
+  "Off: the machine's users are not copied.": "Off: the machine's users are not copied.",
   "On: the primary user Intune names becomes the asset owner. Personal data: keep it off unless your policy allows it.": "On: the primary user Intune names becomes the asset owner. Personal data: keep it off unless your policy allows it.",
   "Only machines on these systems. Empty: every system.": "Only machines on these systems. Empty: every system.",
   "The OS platform Defender for Endpoint reports for the machine.": "The OS platform Defender for Endpoint reports for the machine.",
@@ -24196,5 +24197,6 @@
   "Push the findings of {source} to {module}": "Push the findings of {source} to {module}",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} did not answer: check its Base URL and token in Integrations.",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "The last run to {module} failed: check its Base URL and token in Integrations.",
-  "Choose a source": "Choose a source"
+  "Choose a source": "Choose a source",
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it."
 }

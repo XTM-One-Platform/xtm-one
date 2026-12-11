@@ -502,6 +502,9 @@ DEFAULT_PRECEDENCE: dict[str, tuple[str, ...]] = {
     "internet_facing": ("openaev", "opencrq", HAND_CLASS, "*"),
     "category": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
     "subcategory": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
+    #: An EDR's owner is the account seen logged on (#4911): any other source's owner wins over it,
+    #: an endpoint manager's primary user included; every other source keeps the fallback order.
+    "owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*", "edr"),
 }
 #: The class each endpoint source is registered under (#1251): what ``DEFAULT_PRECEDENCE`` ranks.
 BUILTIN_SOURCE_CLASSES: dict[str, str] = {
