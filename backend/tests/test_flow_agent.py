@@ -299,7 +299,7 @@ async def test_a_run_with_no_output_fails_the_turn(monkeypatch):
         (_flow(status="draft"), str(_USER_ID), "is not active"),
         (_flow(graph={"nodes": [], "edges": []}), str(_USER_ID), "has no trigger node"),
         (_flow(), "anon-participant", "has none"),
-        (_flow(), str(uuid.uuid4()), "has none"),
+        (_flow(), "00000000-0000-0000-0000-00000000dead", "has none"),
     ],
 )
 @pytest.mark.asyncio
