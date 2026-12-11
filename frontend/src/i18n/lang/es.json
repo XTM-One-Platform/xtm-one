@@ -24257,5 +24257,19 @@
   "No field to map: the project's fields were not read.": "Ningún campo que asociar: no se leyeron los campos del proyecto.",
   "Reading the project's fields…": "Leyendo los campos del proyecto…",
   "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}": "{count, plural, one {Se puede asociar como máximo # campo.} other {Se pueden asociar como máximo # campos.}}",
-  "Every field of the create screen is mapped.": "Todos los campos de la pantalla de creación están asociados."
+  "Every field of the create screen is mapped.": "Todos los campos de la pantalla de creación están asociados.",
+  "Devices seen within": "Dispositivos vistos en los últimos",
+  "Owner account enabled": "Cuenta del propietario activa",
+  "Managed devices only": "Solo dispositivos gestionados",
+  "Remediation steps required": "Pasos de remediación obligatorios",
+  "Ticket eligibility": "Elegibilidad de los tickets",
+  "Applies to the tickets agents open. A device left off stays on the case; a ticket with nothing to act on is kept for a person.": "Se aplica a los tickets que abren los agentes. Un dispositivo excluido sigue en el caso; un ticket sin nada que hacer se reserva para una persona.",
+  "In days. Empty: no limit.": "En días. Vacío: sin límite.",
+  "Leave off a device whose primary user account is disabled.": "Excluir un dispositivo cuyo usuario principal tiene la cuenta deshabilitada.",
+  "Leave off a device the inventory reads unmanaged or personal.": "Excluir un dispositivo que el inventario lee como no gestionado o personal.",
+  "Keep for a person an agent's ticket with no remediation step.": "Reservar para una persona el ticket de un agente sin pasos de remediación.",
+  "Devices an agent's ticket lists must have been seen by an inventory source within this many days. Example: 7 leaves off a laptop last seen 15 days ago; it stays on the case. Used by the CTEM case sync when an agent opens a ticket. Empty: no limit.": "Los dispositivos que lista el ticket de un agente deben haber sido vistos por una fuente de inventario en este número de días. Ejemplo: 7 excluye un portátil visto hace 15 días; sigue en el caso. Lo usa la sincronización de casos CTEM cuando un agente abre un ticket. Vacío: sin límite.",
+  "An agent's ticket leaves off a device whose primary user the identity inventory reads disabled. Example: a departed employee's laptop. A device whose owner status is not known stays on the ticket. Off: owners are not checked.": "El ticket de un agente excluye un dispositivo cuyo usuario principal el inventario de identidades lee como deshabilitado. Ejemplo: el portátil de un empleado que se fue. Un dispositivo cuyo estado de propietario se desconoce sigue en el ticket. Desactivado: no se comprueban los propietarios.",
+  "An agent's ticket leaves off a device the inventory reads unmanaged or personal. Example: a personal phone enrolled for mail only. A device whose management is not known stays on the ticket. Off: every device is listed.": "El ticket de un agente excluye un dispositivo que el inventario lee como no gestionado o personal. Ejemplo: un teléfono personal inscrito solo para el correo. Un dispositivo cuya gestión se desconoce sigue en el ticket. Desactivado: se listan todos los dispositivos.",
+  "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step.": "El ticket de un agente necesita al menos un paso de remediación, aprobado en Mobilize o dado por el agente. Ejemplo: ningún paso aprobado, el ticket se reserva para una persona en lugar de abrirse vacío. Desactivado: un ticket puede no llevar pasos."
 }
