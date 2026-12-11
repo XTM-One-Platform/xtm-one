@@ -24,6 +24,7 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DetailTabs, type DetailTab } from "@/components/ui/detail-tabs";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Switch } from "@/components/ui/switch";
@@ -47,6 +48,8 @@ import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { SignalPathsTab } from "./SignalPathsTab";
+import { SignalsOverviewTab } from "./SignalsOverviewTab";
+import { SignalsRoutingMatrix } from "./SignalsRoutingMatrix";
 import {
   CONFIGURATION_TABS,
   configurationHref,
@@ -70,8 +73,12 @@ import {
 import { SIGNALS_PATH } from "./signals-route";
 
 /** The tab labels. @i18n-keys */
-const TAB_LABEL = { sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
-const TAB_GLYPH = { sources: "satellite-dish", paths: "route", destinations: "send" } as const;
+const TAB_LABEL = { overview: "Overview", sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
+const TAB_GLYPH = { overview: "layout-dashboard", sources: "satellite-dish", paths: "route", destinations: "send" } as const;
+
+/** The views of the Sources tab: the table, or the routing matrix (#4686 slice 3c). @i18n-keys */
+const SOURCES_VIEW_LABEL = { table: "Table", matrix: "Routing matrix" } as const;
+type SourcesView = keyof typeof SOURCES_VIEW_LABEL;
 
 function providerName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
@@ -99,6 +106,7 @@ export default function SignalsConfiguration() {
         actions={tab === "paths" ? <CaseOpeningSwitch testId="ctem-signal-sources-case-opening" /> : undefined}
       />
       <DetailTabs tabs={tabs} active={tab} ariaLabel={t_i18n("Signals configuration")} testId="ctem-signals-configuration-tabs" />
+      {tab === "overview" && <SignalsOverviewTab />}
       {tab === "sources" && <SourcesTab />}
       {tab === "paths" && (
         <div data-testid="ctem-signal-sources-page">
@@ -126,6 +134,8 @@ function SourcesTab() {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
+  // The view is a display choice of this tab, not a route (path routes gate #10203): kept in the component.
+  const [view, setView] = useState<SourcesView>("table");
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();
@@ -292,6 +302,17 @@ function SourcesTab() {
     <div className="space-y-3" data-testid="ctem-signals-sources">
       {ConfirmEl}
       <AddSourceDialog open={adding} onOpenChange={setAdding} />
+      <SegmentedFilter
+        options={(Object.keys(SOURCES_VIEW_LABEL) as SourcesView[]).map((key) => ({ key, label: t_i18n(SOURCES_VIEW_LABEL[key]) }))}
+        value={view}
+        onChange={setView}
+        selection="radio"
+        ariaLabel={t_i18n("Sources view")}
+        testId="ctem-signals-sources-view"
+      />
+      {view === "matrix" ? (
+        <SignalsRoutingMatrix rows={rows} />
+      ) : (
       <DataTable
         rows={rows}
         columns={columns}
@@ -373,6 +394,7 @@ function SourcesTab() {
         }
         rowTestId="ctem-signals-source-row"
       />
+      )}
     </div>
   );
 }
