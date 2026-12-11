@@ -124,6 +124,16 @@ export interface DataTableColumn<T> {
    * chosen by the caller (useMediaQuery), as the column set is.
    */
   width?: number;
+  /**
+   * The column stays at the left edge while the table scrolls sideways (a wide matrix): its
+   * cells keep naming the row whatever column is in view (UX r1 B1 on #4756). The first column only.
+   */
+  pinned?: boolean;
+  /**
+   * The header label wraps on as many lines as it needs in a narrow column instead of widening it (a matrix of many
+   * columns); every header of the row then aligns to the bottom, one baseline (UX r2 B2 on #4756).
+   */
+  wrapHeader?: boolean;
 }
 
 export interface DataTableRemainder<T> {
@@ -296,6 +306,8 @@ interface StoredPreferences {
   hidden?: string[];
   /** Columns the user brought back, over their `hideBelow` width. */
   shown?: string[];
+  /** Column widths the user dragged, in px by column key (#4686, UX advisory A1). */
+  widths?: Record<string, number>;
 }
 
 function readPreferences(storageKey: string | undefined): StoredPreferences {
@@ -671,6 +683,9 @@ function DataTableView<T>({
     const stored = readPreferences(storageKey);
     return { hidden: stored.hidden ?? [], shown: stored.shown ?? [] };
   });
+  // The widths the user dragged, kept per table with the other preferences; the table stays
+  // full width, the fill column (or the browser) takes what the resized columns leave.
+  const [widths, setWidths] = useState<Record<string, number>>(() => readPreferences(storageKey).widths ?? {});
   // The table's width, so a hideable column under its `hideBelow` width is hidden by the
   // picker state, not by CSS alone: the picker then says what is drawn and brings it back
   // (UX round 1 on #10020, B1). null until measured: the container query decides.
@@ -770,13 +785,34 @@ function DataTableView<T>({
   /** The container-query class: kept on a fixed column, on a hideable one only until the table is measured. */
   const widthClass = (column: DataTableColumn<T>) =>
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
-  /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
+  /**
+   * A `fill` column takes the free width; beside it every other column stays on one line (#4188). Under the auto layout
+   * a cell's min-content width (a nowrap ellipsis label counts whole) sets its column, so a long label pushed the table
+   * past its box at 1080 in fr, es and ja (#4686 reopen). `max-w-0` with `w-full` takes that floor away: the fill column
+   * gets exactly the width the other columns leave, and its labels end with their ellipsis inside it.
+   */
   const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
   const fillRole = (column: DataTableColumn<T>): "fill" | "fit" | undefined => (!hasFill ? undefined : column.fill ? "fill" : "fit");
   const fillClass = (column: DataTableColumn<T>) => {
     const role = fillRole(column);
-    return role === "fill" ? "w-full" : role === "fit" ? "whitespace-nowrap" : undefined;
+    return role === "fill" ? "w-full max-w-0" : role === "fit" ? "whitespace-nowrap" : undefined;
   };
+  /**
+   * The pinned first column: sticky on the left, a border on its right edge (#4756). Its cells are opaque on the same
+   * surface as the table box (hasPinned paints the box), and take the row's hover and focus tint through the row's
+   * `group/row`, so the row reads as one band at rest and on hover (UX r2 B1 on #4756).
+   */
+  const isPinned = (column: DataTableColumn<T>) => Boolean(column.pinned) && column.key === drawnColumns[0]?.key;
+  const hasPinned = drawnColumns.some(isPinned);
+  const pinClass = (column: DataTableColumn<T>, part: "head" | "cell") =>
+    isPinned(column)
+      ? cn(
+          "sticky left-0 border-r border-elevation-subtle-soft",
+          part === "head" ? "z-[2] bg-elevation-hover" : "z-[1] bg-elevation-default transition-colors group-hover/row:bg-elevation-hover group-focus-visible/row:bg-elevation-hover",
+        )
+      : undefined;
+  /** One header baseline: when any column wraps its label, every header aligns to the bottom (UX r2 B2 on #4756). */
+  const headAlign = drawnColumns.some((column) => column.wrapHeader) ? "align-bottom" : undefined;
 
   const filterOptions = useMemo(
     () =>
@@ -896,6 +932,24 @@ function DataTableView<T>({
     writePreferences(storageKey, { ...readPreferences(storageKey), ...next });
   };
 
+  const resizeColumn = (key: string, width: number, final: boolean) => {
+    const next = { ...widths, [key]: width };
+    setWidths(next);
+    if (final) writePreferences(storageKey, { ...readPreferences(storageKey), widths: next });
+  };
+  const resetWidths = (key?: string) => {
+    const next = key ? Object.fromEntries(Object.entries(widths).filter(([item]) => item !== key)) : {};
+    setWidths(next);
+    writePreferences(storageKey, { ...readPreferences(storageKey), widths: next });
+  };
+  const userWidth = (column: DataTableColumn<T>) => (storageKey && layout !== "fixed" ? widths[column.key] : undefined);
+  const columnStyle = (column: DataTableColumn<T>) => {
+    const width = userWidth(column);
+    if (width !== undefined) return { width, minWidth: width, maxWidth: width };
+    return column.width !== undefined ? { width: column.width } : undefined;
+  };
+  const hasUserWidths = Object.keys(widths).length > 0;
+
   const setPageSize = (size: number) => {
     writePreferences(storageKey, { ...readPreferences(storageKey), pageSize: size });
     update({ pageSize: size });
@@ -967,7 +1021,11 @@ function DataTableView<T>({
   // OpenRouter keys at 1080 (UX round 3 on #10601, A1). Sticky to the scroll area's left
   // edge, as wide as that area's client box (inside its border and its vertical scrollbar).
   const visibleWidth =
-    scrollClientWidth !== null ? scrollClientWidth : boxWidth === null ? undefined : Math.max(0, boxWidth - (framed ? 2 : 0));
+    scrollClientWidth !== null
+      ? scrollClientWidth
+      : boxWidth === null
+        ? undefined
+        : Math.max(0, boxWidth - (framed ? 2 : 0));
   const fullWidth = (content: ReactNode, className: string, testId?: string) => (
     // maxWidth 100% clamps it to its cell (#2985): the measured width is a rounded integer read
     // after layout, so it can lag a resize (a row opened, the vertical scrollbar showing) or
@@ -1005,13 +1063,16 @@ function DataTableView<T>({
             <td
               key={column.key}
               data-fill={fillRole(column)}
+              data-pinned={isPinned(column) ? "row-tint" : undefined}
+              style={userWidth(column) !== undefined ? columnStyle(column) : undefined}
               className={cn(
                 rowCellPadding,
                 column.align === "right" && "text-right tabular-nums",
-                cellClip,
+                userWidth(column) !== undefined ? "overflow-x-clip" : cellClip,
                 widthClass(column),
                 fillClass(column),
                 column.className,
+                pinClass(column, "cell"),
               )}
             >
               {column.key === linkColumnKey && href ? (
@@ -1057,7 +1118,8 @@ function DataTableView<T>({
     // cannot open (UX round 1 on #2027, B1).
     const hrefFocusable = Boolean(href && !linkColumnKey);
     const className = cn(
-      "border-t border-elevation-subtle-soft transition-colors",
+      // A named group: a cell's own `group-hover:` content never reacts to the row's hover.
+      "group/row border-t border-elevation-subtle-soft transition-colors",
       ROW_HEIGHT[rowLines],
       (focusable || hrefFocusable) && "outline-none focus-visible:bg-elevation-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus",
       (href || opens) && "cursor-pointer hover:bg-elevation-hover",
@@ -1134,7 +1196,7 @@ function DataTableView<T>({
             </td>
           )}
           {drawnColumns.map((column, columnIndex) => (
-            <td key={column.key} data-fill={fillRole(column)} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className)}>
+            <td key={column.key} data-fill={fillRole(column)} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className, pinClass(column, "cell"))}>
               <div className={cn("flex", column.align === "right" && "justify-end")}>
                 <Skeleton className={cn("h-3", columnIndex === 0 ? (index % 2 === 0 ? "w-3/4" : "w-3/5") : "w-1/2")} />
               </div>
@@ -1205,12 +1267,14 @@ function DataTableView<T>({
           ref={setScrollArea}
           data-testid="data-table-scroll"
           data-scroll-fit={scrollRoom === undefined ? "capped" : scrollRoom === null ? "page" : "viewport"}
+          data-opaque={hasPinned || undefined}
           style={typeof scrollRoom === "number" ? { maxHeight: scrollRoom } : undefined}
           className={cn(
             "@container overflow-auto",
             // Not measured yet, or outside the app's page (a dialog): the former cap.
             scrollRoom === undefined && "max-h-[calc(100dvh-12rem)]",
             framed && "rounded-sm border border-elevation-subtle-soft",
+            hasPinned && "bg-elevation-default",
           )}
         >
           <table
@@ -1218,9 +1282,9 @@ function DataTableView<T>({
             className={cn("w-full", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
           >
             <thead ref={setTableHead} data-testid="data-table-head" className="sticky top-0 z-10 bg-elevation-hover text-default-secondary">
-              <tr ref={setHeadRow}>
+              <tr ref={setHeadRow} data-align={headAlign ? "bottom" : undefined}>
                 {selection && (
-                  <th scope="col" className="w-8 pl-3 pr-0 py-2">
+                  <th scope="col" className={cn("w-8 pl-3 pr-0 py-2", headAlign)}>
                     {pageKeys.length > 0 && (
                       <SelectionBox
                         checked={pageSelected === 0 ? false : pageSelected === pageKeys.length ? true : "mixed"}
@@ -1243,12 +1307,21 @@ function DataTableView<T>({
                     align={column.align}
                     truncate={fixedLayout}
                     fill={fillRole(column)}
-                    style={column.width !== undefined ? { width: column.width } : undefined}
+                    pinned={isPinned(column)}
+                    wrap={column.wrapHeader}
+                    style={columnStyle(column)}
+                    resize={
+                      storageKey && layout !== "fixed" && column.header && !column.fill
+                        ? { onResize: (width, final) => resizeColumn(column.key, width, final), onReset: () => resetWidths(column.key) }
+                        : undefined
+                    }
                     className={cn(
                       density === "compact" && "px-3",
                       widthClass(column),
                       fillClass(column),
                       column.headerClassName,
+                      headAlign,
+                      pinClass(column, "head"),
                     )}
                   />
                 ))}
@@ -1312,7 +1385,7 @@ function DataTableView<T>({
                       <td
                         key={column.key}
                         data-fill={fillRole(column)}
-                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className)}
+                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className, pinClass(column, "cell"))}
                       >
                         {cellContent(column.key === firstColumnKey ? item.label : column.cell(item.row))}
                       </td>
@@ -1555,12 +1628,13 @@ function DataTableView<T>({
                 onFirstSort={onSort}
               />
             )}
-            {hideableColumns.length > 0 && !renderGrid && (
+            {(hideableColumns.length > 0 || hasUserWidths) && !renderGrid && (
               <ColumnsPill
                 iconOnly={compactToolbar}
                 columns={hideableColumns.map((column) => ({ key: column.key, label: t_i18n(column.header) }))}
                 hidden={hideableColumns.filter((column) => columnShown(column) === false).map((column) => column.key)}
                 onToggle={toggleHidden}
+                onResetWidths={hasUserWidths ? () => resetWidths() : undefined}
               />
             )}
             {paginate && (
@@ -1894,6 +1968,7 @@ export function ColumnsPill({
   countHidden = true,
   note,
   readOnly = false,
+  onResetWidths,
 }: {
   columns: { key: string; label: string }[];
   hidden: string[];
@@ -1906,6 +1981,8 @@ export function ColumnsPill({
   note?: ReactNode;
   /** The panel shows the columns without letting the viewer change them. */
   readOnly?: boolean;
+  /** The user resized columns: a last entry puts every width back to its default (#4686). */
+  onResetWidths?: () => void;
 }) {
   const { t_i18n } = useFormatter();
   const [open, setOpen] = useState(false);
@@ -1943,6 +2020,15 @@ export function ColumnsPill({
               </button>
             );
           })}
+          {onResetWidths && !readOnly && (
+            <button
+              type="button"
+              onClick={onResetWidths}
+              className="mt-1 flex w-full items-center gap-2 rounded-sm border-t border-elevation-subtle-soft px-2.5 py-1.5 text-left content-compact hover:bg-elevation-hover"
+            >
+              {t_i18n("Reset column widths")}
+            </button>
+          )}
           {note && <p className="mt-1 border-t border-elevation-subtle-soft px-2.5 pt-1.5 pb-1 content-caption text-default-secondary">{note}</p>}
         </FilterPillPanel>
       )}

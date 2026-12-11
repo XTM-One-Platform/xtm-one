@@ -16,7 +16,7 @@ carries no foreign key: the name is kept with it, and a deleted user must not
 touch the registration.
 
 Revision ID: h3597hubconn01
-Revises: u4524sigsubj1
+Revises: t4827softmani1
 """
 
 from collections.abc import Sequence
@@ -30,7 +30,7 @@ from app.core.migration_ddl import set_lock_timeout, terminate_lock_holders
 revision: str = "h3597hubconn01"
 # NOT a constant: must always be main's CURRENT head, re-pointed on every rebase
 # (backend/AGENTS.md > "Database migrations (safety)", rule 1).
-down_revision: str | None = "u4524sigsubj1"
+down_revision: str | None = "t4827softmani1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

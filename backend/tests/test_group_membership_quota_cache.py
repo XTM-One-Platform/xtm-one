@@ -25,6 +25,7 @@ import app.services.quota as quota_module
 from app.api import auth_sso
 from app.api.auth_sso import _rename_uuid_groups, _sync_user_groups, saml_acs
 from app.core.config import settings
+from app.models.audit_log import AuditLog
 from app.models.group import Group, GroupMember
 from app.models.user import User
 from tests import app_sources
@@ -227,7 +228,8 @@ class _SyncDb:
 
     async def execute(self, stmt):
         rendered = str(stmt)
-        if "FROM agents" in rendered:
+        if "FROM agents" in rendered or "FROM work_items" in rendered:
+            # No agent shared with the group, no open decision waiting on it (#4799).
             return _Rows([])
         if "FROM group_members" in rendered:
             return _Rows(self.memberships)
@@ -271,7 +273,8 @@ async def test_sync_reports_a_membership_in_a_group_it_created(dana):
     db = _SyncDb(memberships=[], groups=[])
 
     assert await _sync_user_groups(db, dana, ["New Team"], auto_create=True) is True
-    assert [type(obj) for obj in db.added] == [Group, GroupMember]
+    # The auto-created group is audited (#4799).
+    assert [type(obj) for obj in db.added] == [Group, AuditLog, GroupMember]
 
 
 async def test_sync_reports_a_removed_membership(dana):

@@ -155,8 +155,9 @@ async def test_user_scope_per_agent_window_query_is_scoped(monkeypatch):
         monkeypatch, scope="user", is_admin=False, groups=["group-1"]
     )
 
-    window_sqls = [s for s in sqls if "row_number" in s.lower()]
-    assert window_sqls, "expected the per-agent last-run window query"
+    # The last run per agent is one DISTINCT ON read of the columns shown (#4671).
+    window_sqls = [s for s in sqls if "assignment_runs.result_summary" in s and "DISTINCT" in s]
+    assert window_sqls, "expected the per-agent last-run query"
     for s in window_sqls:
         assert "assignment_runs.user_id =" in s
         assert "assignment_runs.is_company_managed IS true" in s

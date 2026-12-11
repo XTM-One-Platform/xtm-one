@@ -106,6 +106,7 @@ async def test_boot_pass_never_raises_on_a_failed_batch(monkeypatch: pytest.Monk
     assert await backfill._recheck_score_missing(uuid.uuid4(), NOW) == 0
 
 
-def test_repair_version_names_this_issue() -> None:
-    assert backfill.UPGRADE_REPAIR_VERSION == "4442"
-    assert backfill.UPGRADE_MARKER_KEY == "ctem:vulnerability-policy-backfill:4442"
+def test_repair_version_runs_again_after_4442() -> None:
+    # #4644 bumped it so the cases proposed before get the close option at the next boot.
+    assert backfill.UPGRADE_REPAIR_VERSION not in ("4444", "4442")
+    assert backfill.UPGRADE_MARKER_KEY.endswith(f":{backfill.UPGRADE_REPAIR_VERSION}")

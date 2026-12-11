@@ -22,9 +22,12 @@ import { SecretField } from "@/components/ui/secret-field";
 import { otherVariantFieldKeys, resolveVariant, variantValue } from "@/lib/catalog-variants";
 import { INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import {
+  apiKeyShareChoice,
   canManageEntity,
   credentialShareChoice,
+  isApiKeyWithheld,
   isConnectedAccountWithheld,
+  isSharedApiKeyIntegration,
   isPerUserIntegration,
   isSharedOauthIntegration,
   isSharedTokenUnacknowledged,
@@ -95,6 +98,8 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
   // The opt-out: shared, without the owner's account. Off unless the owner
   // already chose it.
   const [editWithholdAccount, setEditWithholdAccount] = useState(() => isConnectedAccountWithheld(integration));
+  // The same opt-out for an API key (#4714): each person enters their own key.
+  const [editWithholdKey, setEditWithholdKey] = useState(() => isApiKeyWithheld(integration));
   const [editRequiresApproval, setEditRequiresApproval] = useState(integration.requires_approval);
   const [editRelayGroupId, setEditRelayGroupId] = useState<string | null>(integration.relay_group_id ?? null);
 
@@ -149,6 +154,7 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
     setEditSharedGroupPermissions(integration.shared_group_permissions ?? null);
     shareGrants.reset();
     setEditWithholdAccount(isConnectedAccountWithheld(integration));
+    setEditWithholdKey(isApiKeyWithheld(integration));
     setEditRequiresApproval(integration.requires_approval);
     setEditRelayGroupId(integration.relay_group_id ?? null);
     setShowSecrets(false);
@@ -157,6 +163,12 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
   // Every kind of share - company-wide, a group, a person - hands the
   // integration's connected account to people who are not its owner.
   const willShareOauth = isSharedOauthIntegration({
+    auth_type: editAuthType,
+    is_company_managed: editCompanyManaged,
+    shared_group_ids: editSharedGroupIds,
+    shared_user_ids: shareGrants.props.userIds,
+  });
+  const willShareApiKey = isSharedApiKeyIntegration({
     auth_type: editAuthType,
     is_company_managed: editCompanyManaged,
     shared_group_ids: editSharedGroupIds,
@@ -187,6 +199,16 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
     });
     if (shareChoice !== undefined) {
       payload.keep_oauth_credentials_on_share = shareChoice;
+    }
+    const keyShareChoice = apiKeyShareChoice({
+      authType: editAuthType,
+      willBeShared: willShareApiKey,
+      withholdKey: editWithholdKey,
+      currentlyWithheld: isApiKeyWithheld(integration),
+      mayConsent: canChooseCredentialSharing,
+    });
+    if (keyShareChoice !== undefined) {
+      payload.keep_oauth_credentials_on_share = keyShareChoice;
     }
     if (isAdmin && editCompanyManaged !== integration.is_company_managed) {
       payload.is_company_managed = editCompanyManaged;
@@ -270,7 +292,7 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
           ...(("shared_group_ids" in sharing) ? { shared_group_ids: sharing.shared_group_ids as string[] | null } : {}),
           ...(("shared_user_ids" in sharing) ? { shared_user_ids: sharing.shared_user_ids as string[] | null } : {}),
           ...(("access_restricted" in sharing) ? { access_restricted: sharing.access_restricted as boolean } : {}),
-          withhold_connected_account: shareChoice === false,
+          withhold_connected_account: shareChoice === false || keyShareChoice === false,
         },
         {
           confirmLabel: t_i18n("Save and share"),
@@ -292,7 +314,13 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
     const wasWithheld = isPerUserIntegration(integration);
     update.mutate(payload, {
       onSuccess: (updated) => {
-        if (!wasWithheld && isPerUserIntegration(updated)) {
+        if (!wasWithheld && isPerUserIntegration(updated) && updated.auth_type === "api_key") {
+          toast({
+            title: t_i18n("API key not shared"),
+            description: t_i18n("Everyone this integration is shared with now enters their own API key. Yours stays yours."),
+            variant: "info",
+          });
+        } else if (!wasWithheld && isPerUserIntegration(updated)) {
           // The opt-out keeps the owner's account theirs.
           toast({
             title: t_i18n("Connected account not shared"),
@@ -396,6 +424,33 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
               </p>
             )}
           </div>
+        ) : willShareApiKey ? (
+          <div className="rounded-sm bg-feedback-alert-primary/10 border border-feedback-alert-primary/20 p-3 space-y-2">
+            <p className="content-caption text-feedback-warning-primary dark:text-feedback-warning-primary">
+              {isOwner
+                ? t_i18n("Once shared, everyone it is shared with acts using your API key. To share it without your key, turn on the switch below: your key stays yours, and everyone it is shared with enters their own.")
+                : t_i18n("Once shared, everyone it is shared with acts using its owner's API key. Only the owner or an admin can choose not to share that key; everyone it is shared with then enters their own.")}
+            </p>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="withhold-api-key" className="content-compact font-medium">
+                {isOwner ? t_i18n("Don't share my API key") : t_i18n("Don't share the owner's API key")}
+              </label>
+              <Switch
+                id="withhold-api-key"
+                checked={editWithholdKey}
+                disabled={!canChooseCredentialSharing}
+                onCheckedChange={setEditWithholdKey}
+              />
+            </div>
+            {isPerUserIntegration(integration) && !editWithholdKey && (integration.connected_user_count ?? 0) > 0 && (
+              <p className="content-caption text-feedback-warning-primary dark:text-feedback-warning-primary">
+                {t_i18n(
+                  "{count, plural, one {Saving shares the API key and removes the key # person entered.} other {Saving shares the API key and removes the keys # people entered.}}",
+                  { count: integration.connected_user_count ?? 0 },
+                )}
+              </p>
+            )}
+          </div>
         ) : undefined
       }
       editHeaderExtra={
@@ -491,6 +546,14 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
                     : sharedGroupCount === 0
                       ? t_i18n("{count, plural, one {Personal OAuth credentials are shared with # person, who can act using this token.} other {Personal OAuth credentials are shared with # people, who can act using this token.}}", { count: sharedUserCount })
                       : t_i18n("Personal OAuth credentials are shared with {groups, plural, one {# group} other {# groups}} and {people, plural, one {# person} other {# people}}, who can act using this token.", { groups: sharedGroupCount, people: sharedUserCount })}
+              </p>
+            </div>
+          )}
+          {isApiKeyWithheld(integration) && (
+            <div className="rounded-sm bg-elevation-highlight p-3 flex items-start gap-2.5">
+              <Users className="h-3.5 w-3.5 text-default-secondary shrink-0 mt-0.5" />
+              <p className="content-compact text-default-secondary leading-relaxed">
+                {t_i18n("Shared without its owner's API key: everyone it is shared with enters their own key, and the owner's stays theirs.")}
               </p>
             </div>
           )}
@@ -665,7 +728,9 @@ export function ConfigurationCard({ integration, catalogEntry, canManage, isRegi
 
           {/* Stored credentials never come back: the placeholder says whether
               one is stored, typing replaces it, leaving it keeps it. */}
-          {(editAuthType === "oauth" || editAuthType === "client_credentials" || editAuthType === "oauth_password") && (
+          {/* A provider whose own app signs each person in with a code has no
+              OAuth client: nothing to paste here. */}
+          {((editAuthType === "oauth" && !catalogEntry?.device_sign_in) || editAuthType === "client_credentials" || editAuthType === "oauth_password") && (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label className="block text-default-primary">{t_i18n("Client ID")}</Label>

@@ -7,7 +7,7 @@ DATA = {
     "name": "XTM One",
     "repo": "XTM-One-Platform/xtm-one",
     "page": "https://filigran.io/products/xtm-one",
-    "docs": "https://docs.xtmone.io/latest/",
+    "docs": "https://filigran.io/docs/xtm-one/",
     "docs_host": "docs.xtmone.io",
     "docker": "xtmone/platform",
     "ci": ("ci.yml", "main"),
@@ -103,10 +103,10 @@ DATA = {
         "- **Docker**: [`xtmone/platform`](https://hub.docker.com/r/xtmone/platform) and "
         "[`xtmone/worker`](https://hub.docker.com/r/xtmone/worker), one tag per "
         "[release](https://github.com/XTM-One-Platform/xtm-one/releases).\n"
-        "- **Helm**: [Kubernetes and Helm](https://docs.xtmone.io/latest/deployment/installation/#kubernetes-and-helm).\n"
-        "- **Docs**: [installation](https://docs.xtmone.io/latest/deployment/installation/), "
-        "[configuration](https://docs.xtmone.io/latest/deployment/configuration/) and "
-        "[upgrade](https://docs.xtmone.io/latest/deployment/upgrade/)."
+        "- **Helm**: [Kubernetes and Helm](https://filigran.io/docs/deploy/install/docker-compose/).\n"
+        "- **Docs**: [installation](https://filigran.io/docs/deploy/install/docker-compose/), "
+        "[configuration](https://filigran.io/docs/deploy/configure/xtm-one/) and "
+        "[upgrade](https://filigran.io/docs/deploy/upgrade/xtm-one/)."
     ),
     "editions": (
         "| | Community Edition | Enterprise Edition |\n|---|---|---|\n"
@@ -117,14 +117,14 @@ DATA = {
         "| Exposure briefing and stage assessments | | Yes |\n\n"
         "The Community Edition runs with AI off. Enterprise Edition is active with a Filigran license, or once "
         "a connected OpenCTI, OpenAEV or OpenCRQ platform is in Enterprise Edition "
-        "([editions and licensing](https://docs.xtmone.io/latest/administration/editions-and-licensing/))."
+        "([editions and licensing](https://filigran.io/docs/xtm-one/administer/editions/))."
     ),
     "integrations": [
         ("XTM Platform:", "OpenCTI, OpenAEV and OpenCRQ through their APIs and events; their native MCP servers "
          "are served by XTM One."),
         ("[XTM Hub](https://hub.filigran.io):", "integrations, dashboards and scenarios for the XTM Platform."),
         ("Ecosystem:", "threat intelligence, detection and response, exposure and validation tools through the "
-         "[integration catalog](https://docs.xtmone.io/latest/)."),
+         "[integration catalog](https://filigran.io/docs/xtm-one/)."),
         ("MCP and A2A:", "connect remote MCP servers as agent tools, expose XTM One to MCP clients and to other "
          "agents over A2A."),
     ],

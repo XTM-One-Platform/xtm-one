@@ -151,7 +151,9 @@ def build_platform_insights_tools(
 
     async def _release_history(db, scope, args):
         from app.services.platform_builds import (
+            answering_build,
             history_note,
+            is_build,
             read_rollout,
             release_window_slice,
             release_windows,
@@ -166,20 +168,22 @@ def build_platform_insights_tools(
         windows = await release_windows(db)
         version, git_sha = running_build()
         deployment = await read_rollout(db, windows, (version, git_sha), user_id=scope.user.id)
-        running = {"version": version, "git_sha": git_sha or None}
+        # The answering build placed from its own rows, newest or not, released or not (#4664).
+        own = answering_build(windows, version, git_sha)
+        running = {
+            "version": version,
+            "git_sha": git_sha or None,
+            "release": own["release"],
+            "first_seen_at": own["first_seen_at"],
+        }
         if args.get("running_only"):
             # The running build alone: its first boot and the build before it, read off the recorded windows.
-            index = next(
-                (i for i, w in enumerate(windows) if (w.version, w.git_sha) == (version, git_sha)), None
-            )
-            current = windows[index] if index is not None else None
+            index = next((i for i, w in enumerate(windows) if is_build(w, version, git_sha)), None)
             previous = windows[index - 1] if index else None
             return {
                 **scope.header(),
                 "running": {
                     **running,
-                    "release": current.label if current else None,
-                    "first_seen_at": current.first_seen_at.isoformat() if current else None,
                     "previous_release": previous.label if previous else None,
                 },
                 "rollout": deployment.payload(),
@@ -430,7 +434,7 @@ def build_platform_insights_tools(
             description=(
                 "The builds this platform has run (the About dialog's version and commit), each with when it "
                 "was first and last seen and until when it was deployed, and the 'rollout' of the newest "
-                "(in_progress with its sha and start, draining, complete or rolled_back): what answers 'is this "
+                "(in_progress with its sha and start, draining, mixed, complete or rolled_back): what answers 'is this "
                 "fix deployed'. A build is known from its first boot. The history is never backfilled "
                 "('history_starts_at'): say so when a question reaches further back. bucket release on "
                 "query_platform_objects or query_platform_analytics cuts a count or a cost per build. No "
@@ -518,7 +522,8 @@ def build_platform_insights_tools(
                 "integrations by provider, each connected module's registered version (the CTEM chips' string; "
                 "read builds from it), knowledge bases with "
                 "their document and chunk totals, MCP servers, machines by status, files and their storage "
-                "footprint, users active / total and groups, plus the deployed build, the feature flags on, the "
+                "footprint, users active / total and groups, plus the deployed build and its rollout (mixed: an "
+                "older build still answers past the settle limit), the feature flags on, the "
                 "trace retention and whether the daily analytics aggregation is fresh. "
                 f"{_SCOPE_SENTENCE}"
             ),

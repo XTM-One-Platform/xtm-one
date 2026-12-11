@@ -285,6 +285,9 @@ def deferral_reason(last_run: dict[str, Any] | None, depth: int | None) -> str |
     if not isinstance(last_run, dict):
         return "no_run_kept"
     state = last_run.get("state")
+    if state == "running":
+        # #4727: a pass in flight has no outcome yet; read it as recording nothing would be false.
+        return "pass_running"
     if state in ("failed", "interrupted"):
         return f"pass_{state}"
     kept = last_run.get("outcome")
@@ -301,6 +304,22 @@ def deferral_reason(last_run: dict[str, Any] | None, depth: int | None) -> str |
     return "batch_limit"
 
 
+async def settled_run(last_run: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The run the deferral reason is read on: *last_run*, or while it is still running the newest finished one.
+
+    #4727: the inbox drains pass after pass (#4707), so the kept record is in flight most of the time and
+    carries no outcome; the newest run of the history (finished runs only) does. Without one kept, the
+    running record itself is answered (read ``pass_running``).
+    """
+    from app.services import ctem_pass_runs
+
+    if not isinstance(last_run, dict) or last_run.get("state") != ctem_pass_runs.RUNNING:
+        return last_run
+    runs, _more = await ctem_pass_runs.history("signal_inbox", None, None, 1)
+    finished = runs[0] if runs else None
+    return finished if isinstance(finished, dict) else last_run
+
+
 async def rates(depth: int | None, last_run: dict[str, Any] | None) -> dict[str, Any]:
     """Accepted and settled per minute over :data:`RATE_WINDOWS`, the estimated drain time and the deferral reason."""
     answer: dict[str, Any] = {}
@@ -310,7 +329,7 @@ async def rates(depth: int | None, last_run: dict[str, Any] | None) -> dict[str,
     answer["drain_eta_minutes"] = drain_eta_minutes(
         depth, answer.get("settled_per_minute_60m"), answer.get("accepted_per_minute_60m")
     )
-    answer["deferral_reason"] = deferral_reason(last_run, depth)
+    answer["deferral_reason"] = deferral_reason(await settled_run(last_run), depth)
     return answer
 
 

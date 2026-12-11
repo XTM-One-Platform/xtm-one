@@ -3054,6 +3054,18 @@ CTEM_EXECUTION_FAILURE_RULE = (
     "Its context names the injector fault and that a re-run before the fix fails the same way. A gate "
     "whose payload names excluded_injectors re-runs without the injects of those injectors."
 )
+#: A one-off check runs as an atomic test (#4628): one inject with no recurrence on a contract with
+#: atomic testing leaves no scenario behind in OpenAEV; its ``atomic_test_finished`` moves the case
+#: whose validation ref is the inject id (services/ctem_openaev_events.py).
+CTEM_ONE_OFF_ATOMIC_RULE = (
+    "A validation of exactly one inject with no recurrence, on an injector contract that reads "
+    "'Atomic testing: Yes' (get_openaev_injector_contract), runs as an atomic test, never as a new "
+    "scenario and simulation: create it with manage_openaev_atomic_testing (action create, the "
+    "contract, the approved targets and content), launch it (action launch), then record it on the "
+    "case with record_ctem_case_validation provider openaev, ref the atomic test's inject id, result "
+    "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
+    "injects, a recurrence or a contract without atomic testing keep the scenario path."
+)
 
 CTEM_F1_SWEEP_COUNTERS_RULE = (
     f"Then, as the only writer of threats_reviewed, threats_relevant and last_refresh in "
@@ -3199,7 +3211,9 @@ CTEM_F2_ASSIGNMENTS: list[dict] = [
             "else the default scope first and recommended, a sample of "
             "the group second, each with its asset count; your recommendation) and end the run: the 'Gate "
             "answered' assignment launches it on approval. When the gate runs, launch it now on the "
-            "default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result arrives as ctem_case.validation_finished on "
+            "default scope (the case's assets on a bounded case) and write the gate on the case. "
+            + CTEM_ONE_OFF_ATOMIC_RULE
+            + " Step 2, read: the result arrives as ctem_case.validation_finished on "
             "the case loop, which writes it with record_ctem_case_validation (kind retest): a negative "
             "validation is inconclusive unless it proves the fixed version (conclusive true), so "
             "the case stays open; failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
@@ -3415,6 +3429,11 @@ CTEM_EXPOSURE_PROOF_RULE = (
     "validation gate (`ctem:validation:` followed by the case id) for a one-off active port check "
     "of the case's assets and ports (TCP connect, -Pn, the case's ports) with the organization's "
     "reachability control target scanned in the same run, so an all-filtered result is decidable; "
+    "the profile's validation_reachability_controls is an override, not a precondition: when it is "
+    "empty, derive the control in the same run from your integrations (a host of the OpenAEV or "
+    "attack-surface inventory known to answer on a port, else the scanner's own egress self-check) "
+    "and pass it as control with its source (inventory or egress_self_check), never an option that "
+    "asks a person to declare a setting first when such a control can be derived; "
     "no remediation decision is filed before it. A recurring scan already covering the asset is "
     "reused or waited on (a `ctem-loop-reminder:` timer) only when its last run on that group "
     "was conclusive for the case's hosts (a port read open or closed, or every port filtered "
@@ -3423,7 +3442,13 @@ CTEM_EXPOSURE_PROOF_RULE = (
     "waited on: file the one-off check with the control now; a control that failed in that run "
     "is a scanner egress fault, never a case result. A remediation option (port closure, "
     "decommission) is offered only for the ports an active check read open; an inconclusive "
-    "check is stated as inconclusive, never as exposure. The re-test written in a remediation "
+    "check is stated as inconclusive, never as exposure. After an all-filtered active check on a "
+    "passive-only sighting, the next decision always also offers the option key close_not_exposed, "
+    "'Expected: the host drops every probe, close as not exposed' (effect: closes the case "
+    "resolved, resolution_kind not_relevant, the scan as evidence), next to the re-run options; a "
+    "person who chooses it, or answers in free text that the result is expected and asks to close, "
+    "decided the close: record the answer with gate option close_not_exposed and close, never a "
+    "second ctem.close_without_retest card for the same intent. The re-test written in a remediation "
     "decision is an active scan of those ports, never a passive lookup or an attack-surface "
     "pass re-reading them. On ctem_case.sla_breached, ctem_case.stalled or ctem_case.reopened of "
     "such a case: an open `ctem:remediation:` decision for it that rests only on passive "
@@ -3432,7 +3457,45 @@ CTEM_EXPOSURE_PROOF_RULE = (
     "ctem_case.sla_breached files or refiles no remediation decision for it: it notes the "
     "breach and files or keeps the validation decision. When the reachability control is "
     "missing from a recurring port-scan scenario, the validation decision may also propose "
-    "adding it, so that scenario's results become reusable."
+    "adding it, so that scenario's results become reusable. The protocol of each port is carried "
+    "(#4623): for a UDP port (161/udp) the one-off check is a UDP-capable check, Nmap -sU -p "
+    "and the port number, or a service-specific UDP probe, never a TCP connect; a TCP-only recurring scan never "
+    "covers a UDP port (nor a UDP-only scan a TCP port); the validation is recorded with "
+    "control.ports naming each port read with its protocol, and a check that never read a port "
+    "over its own protocol is recorded inconclusive. When the OpenAEV instance holds no "
+    "UDP-capable inject contract, the validation gate says so and recommends its ticket instead "
+    "option (ticket_instead)."
+)
+
+
+#: #4834: a delegated read longer than the run is never waited out in-run. A child spawned
+#: from an assignment run inherits the run's budget, so a wait on it ends both at their
+#: deadline with nothing recorded; the next reminder collects it instead (#4785 timer path).
+CTEM_DELEGATE_THEN_ARM_RULE = (
+    "A step you delegate as a background task (spawn_background_task) is never waited out in "
+    "this run: the task inherits this run's time budget, so a wait on it ends both runs at "
+    "their deadline with nothing recorded. Check it at most once with a short wait (one minute "
+    "at most); when it is not finished, write on the case with update_ctem_case note that the "
+    "read is running (the member, what it reads, the task id), arm the next "
+    "`ctem-loop-reminder:CASE_ID` timer with arm_timer a few minutes ahead, its payload "
+    "carrying the task id as task_id and the action 'collect the task result and record it', "
+    "and end the run: the armed timer keeps the task alive and its reminder collects it. A "
+    "reminder whose payload names a task id reads it first with get_task_result: finished, "
+    "record its result on the case and go on from that step; still running, arm the same "
+    "reminder again naming the same task and end; failed or gone, delegate the read again "
+    "once with a narrower scope, else write why on the case and go on."
+)
+
+#: #4855: the coverage of a side finding is read where the closing summary is written. The
+#: #3794 persona rule alone did not hold on a long, resumed run: its summary still called an
+#: exposure on other assets untracked with no list_ctem_cases read.
+CTEM_SIDE_FINDING_COVERAGE_RULE = (
+    "Before the result names any asset or exposure outside this case's own assets (a side "
+    "finding met during enrichment), read its coverage in this run: call list_ctem_cases with "
+    "asset set to that exact asset name, once per asset, and cite the case id and state of any "
+    "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
+    "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
+    "'no case' without that read."
 )
 
 
@@ -3496,9 +3559,11 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "update_ctem_case, `Verdict PHASE: proven affected | proven not affected | unproven`, "
             "then its evidence in one line; the newest verdict of a phase is the one that holds. "
             "On ctem_case.validation_finished: an OpenAEV result the case waits on arrived "
-            "(the openaev block names the simulation or finding); read it in OpenAEV, write it "
+            "(the openaev block names the simulation, atomic test or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
-            "false when what ran does not prove the exposure gone, as you read it) and "
+            "false when what ran does not prove the exposure gone, as you read it; a check that "
+            "confirms the observation but reports no weakness is not_exposed, evidence_type "
+            "validation, weakness false, never failed) and "
             "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
@@ -3531,7 +3596,10 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
             "step written only as prose leaves the case waiting on nobody. Never keep an "
             "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
-            "End with the case id, its state and the next step."
+            + CTEM_DELEGATE_THEN_ARM_RULE
+            + " "
+            + CTEM_SIDE_FINDING_COVERAGE_RULE
+            + " End with the case id, its state and the next step."
         ),
     }
 
@@ -3553,8 +3621,10 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
         ),
         apply=(
             "Read the case its key names (the case id, else the case of the subject id, found with "
-            "list_ctem_cases) with get_ctem_case, and write the decision on it with "
-            "update_ctem_case gate (outcome answered, the gate, the option chosen, who answered). "
+            "list_ctem_cases) with get_ctem_case. The platform records the person's answer on the case "
+            "itself: when the newest history event of that gate is already answered, do not write it again; "
+            "otherwise write the decision with update_ctem_case gate (outcome answered, the gate, the "
+            "option chosen, who answered). "
             "The answer does not move the case: you decide its next state and set it with "
             "update_ctem_case state and the reason. Approved: run exactly what the ask covered and "
             "continue the loop from that step, writing every result on the case; the case's own work "
@@ -3569,7 +3639,9 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
             "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
             "injectors, and says so on the case; "
-            "an inject refused for its platform is reported on the case, never retargeted. Write the "
+            "an inject refused for its platform is reported on the case, never retargeted. "
+            + CTEM_ONE_OFF_ATOMIC_RULE
+            + " Write the "
             "scope, the assets, the injects the copy runs and "
             "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
             "record_ctem_case_validation. Reject and close "
@@ -3622,6 +3694,8 @@ BUILTIN_ASSIGNMENTS.append(CTEM_F2_GATE_ASSIGNMENT)
 # drops every delivery: it never starts a run of its own.
 CTEM_OPENAEV_LOOP_EVENTS: tuple[str, ...] = (
     "simulation_finished",
+    # #4628: a one-off validation of one inject runs as an atomic test.
+    "atomic_test_finished",
     "finding_updated",
     "finding_deleted",
     "scenario_score_degraded",
@@ -3891,7 +3965,9 @@ CTEM_F1_ASSIGNMENTS: list[dict] = [
             "scope choice, else the default scope first and recommended, a "
             "sample of the group second, each with its asset count; your recommendation) "
             "and end the run: the 'Gate answered' assignment launches it on approval. When the gate runs, "
-            "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. Step 2, read: the result "
+            "launch it now on the default scope (the case's assets on a bounded case) and write the gate on the case. "
+            + CTEM_ONE_OFF_ATOMIC_RULE
+            + " Step 2, read: the result "
             "arrives as ctem_case.validation_finished on the case loop, which writes it with "
             "record_ctem_case_validation (kind retest; conclusive false when the result does not prove "
             "the exposure gone, as you read it), failed reopens it. " + CTEM_EXPOSURE_SOURCE_RULE + " "
@@ -3964,7 +4040,11 @@ CTEM_F1_ASSIGNMENTS.append(
             "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
             "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
             "same. "
+            + CTEM_DELEGATE_THEN_ARM_RULE
+            + " "
             + CTEM_EXPOSURE_PROOF_RULE
+            + " "
+            + CTEM_SIDE_FINDING_COVERAGE_RULE
             + " End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
             "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
             "is closed or a newer run already moved it past the step, do nothing and end with one line "

@@ -33,6 +33,7 @@ from ._common import (
     _relation_ids,
     _search_body,
     extra_target_ids,
+    inject_content_expectations_refusal,
     inject_read_answer,
     inject_targets_line,
     json_window,
@@ -48,6 +49,11 @@ _SOURCE = "integration:openaev"
 
 #: Target types OpenAEV resolves execution traces for (TargetType.hasExecutionTraces).
 _TRACE_TARGET_TYPES = ("ASSETS", "AGENT", "TEAMS", "PLAYERS", "AI_TARGETS", "MANUAL")
+#: Target types OpenAEV never writes a per-target trace for: a network injector
+#: reports one inject-level trace for all its manual targets, and
+#: /api/injects/execution-traces answers [] for them by design.
+_INJECT_LEVEL_TARGET_TYPES = frozenset({"MANUAL"})
+_INJECT_LEVEL_NOTE = "inject-level trace; network injectors write one trace for all manual targets"
 #: Page size of the per-type targets search, and the targets read per type at most.
 _TRACE_SEARCH_PAGE = 200
 _TRACE_TARGETS_MAX_PER_TYPE = 5000
@@ -180,8 +186,14 @@ def _expectation_window_line(inject: Any, sent: datetime | None) -> str:
     )
 
 
-async def _timing_lines(base_url: str, headers: dict[str, str], inject_id: str) -> list[str]:
-    """The execution timeout and the expectation window, two named facts."""
+async def _timing_lines(
+    base_url: str, headers: dict[str, str], inject_id: str
+) -> tuple[list[str], dict[str, Any] | None, str | None]:
+    """The execution timeout and the expectation window, two named facts.
+
+    Also answers the inject status body (its inject-level traces) and the
+    error that kept it from being read.
+    """
     status, inject, settings = await asyncio.gather(
         _api(base_url, headers, "get", "/api/injects/status", "inject status", params={"injectId": inject_id}),
         _api(base_url, headers, "get", f"/api/injects/{inject_id}", "get inject"),
@@ -202,7 +214,18 @@ async def _timing_lines(base_url: str, headers: dict[str, str], inject_id: str) 
         lines.append(f"expectation_window: inject not read ({inject[1]})")
     else:
         lines.append(_expectation_window_line(inject[0].json(), sent))
-    return lines
+    body = status_body if isinstance(status_body, dict) else None
+    return lines, body, status[1] or (None if body is not None else "no status answered")
+
+
+def _inject_level_terminal(status_body: dict[str, Any] | None) -> tuple[dict[str, Any] | None, list[Any]]:
+    """The inject-level COMPLETE trace of the status body, and its traces."""
+    traces = (status_body or {}).get("status_main_traces") or (status_body or {}).get("status_traces")
+    traces = traces if isinstance(traces, list) else []
+    complete = [t for t in traces if isinstance(t, dict) and t.get("execution_action") == "COMPLETE"]
+    if not complete:
+        return None, traces
+    return _terminal_trace(complete), traces
 
 
 def _target_label(target: dict[str, Any]) -> str:
@@ -277,8 +300,13 @@ async def _target_traces(
     totals and the per-status counts cover every target; the listed targets are
     a window (offset, limit) over the combined list, and a cut answer ends with
     a 'truncated' line naming the offset of the next call.
+
+    A MANUAL target never has a trace of its own (OpenAEV answers [] for it by
+    design): it is reported from the inject-level COMPLETE trace of the status,
+    and stays PENDING until that trace exists.
     """
-    timing = await _timing_lines(base_url, headers, inject_id)
+    timing, status_body, status_err = await _timing_lines(base_url, headers, inject_id)
+    inject_level, inject_traces = _inject_level_terminal(status_body)
     targets: list[dict[str, Any]] = []
     type_totals: list[str] = []
     notes: list[str] = []
@@ -312,7 +340,26 @@ async def _target_traces(
 
     gate = asyncio.Semaphore(_TRACE_READS_IN_FLIGHT)
 
+    def _covered_by_inject_level(target: dict[str, Any]) -> tuple[str, str]:
+        if inject_level is None:
+            why = f"inject status not read ({status_err})" if status_err else "no COMPLETE inject-level trace yet"
+            return "PENDING", (
+                f"- {_target_label(target)}: pending, {why}; wait for the inject-level trace "
+                f"(network injectors write one trace for all manual targets)"
+            )
+        line = (
+            f"- {_target_label(target)}: {inject_level.get('execution_status', '?')} "
+            f"{inject_level.get('execution_action', '?')} at {inject_level.get('execution_time', '?')} "
+            f"({_INJECT_LEVEL_NOTE})"
+        )
+        cause = _failure_cause(inject_traces, inject_level)
+        if cause is not None:
+            line += "\n" + _cause_line(cause)
+        return str(inject_level.get("execution_status") or "?"), line
+
     async def _one(target: dict[str, Any]) -> tuple[str, str]:
+        if target.get("target_type") in _INJECT_LEVEL_TARGET_TYPES:
+            return _covered_by_inject_level(target)
         async with gate:
             resp, err = await _api(
                 base_url,
@@ -634,15 +681,18 @@ _PLACEHOLDER_TITLE = re.compile(r"^\[(?P<ref>[^\]]+)\] Placeholder(?: - .*)?$")
 async def placeholder_naming(
     base_url: str, headers: dict[str, str], stored: Any, new_contract: str, changes: dict[str, Any]
 ) -> dict[str, Any]:
-    """Title, description and enabled flag of a placeholder moved onto *new_contract*.
+    """Title and description of a placeholder moved onto *new_contract*.
 
-    A placeholder keeps its OpenAEV title, its "not covered" description and its
-    disabled flag through a copy, so a scenario completed with real actions
-    still reads "[T1572] Placeholder - Windows x86_64" (#3364). Once a real
-    contract covers it, the inject is named the way OpenAEV names its own
-    generated injects, "[T1572]" then the contract's English label, and enabled. A field the
-    caller passes wins; an inject that is not a placeholder, or a contract
-    with no readable label, is left as stored (an empty answer).
+    A placeholder keeps its OpenAEV title and its "not covered" description
+    through a copy, so a scenario completed with real actions still reads
+    "[T1572] Placeholder - Windows x86_64" (#3364). Once a real contract covers
+    it, the inject is named the way OpenAEV names its own generated injects,
+    "[T1572]" then the contract's English label. Its enabled flag is never
+    set here: the stored state (a placeholder is disabled) is kept unless the
+    caller passes ``enabled``, so a gated build-only scenario is not armed by a
+    replace nobody asked to enable (#4822). A field the caller passes wins; an
+    inject that is not a placeholder, or a contract with no readable label, is
+    left as stored (an empty answer).
     """
     if not isinstance(stored, dict) or not new_contract:
         return {}
@@ -660,8 +710,6 @@ async def placeholder_naming(
         naming["inject_title"] = f"[{ref}] {label}"
     if not changes.get("inject_description"):
         naming["inject_description"] = f"Covers {ref} with the action {label}."
-    if "inject_enabled" not in changes:
-        naming["inject_enabled"] = True
     return naming
 
 
@@ -812,13 +860,21 @@ async def replace_inject(
     )
     kept = (
         "teams, assets, asset groups, tags, delay and parent chain; the placeholder is named after "
-        "the action that covers it and enabled"
+        "the action that covers it"
         if renamed
         else "title, description, teams, assets, asset groups, tags, delay and parent chain"
+    )
+    stated = created.get("inject_enabled") if isinstance(created.get("inject_enabled"), bool) else None
+    new_enabled = stated if stated is not None else body.get("inject_enabled", True) is not False
+    state_line = (
+        f"New inject {new_id} is enabled."
+        if new_enabled
+        else f"New inject {new_id} is disabled: enable it with 'activation' (enabled true) when it should run."
     )
     lines = [
         f"Replaced inject {inject_id} with {new_id} '{created.get('inject_title')}' on contract "
         f"{new_contract}: same {kept}.",
+        state_line,
         "Children rewired to the new inject: " + (", ".join(rewired) if rewired else "none") + ".",
     ]
     if failed:
@@ -1021,6 +1077,9 @@ def register(
                 body = _inject_input(for_create=action == "create")
             except ValueError as exc:
                 return f"content / depends_on must be valid JSON: {exc}"
+            expectations_refusal = inject_content_expectations_refusal(body.get("inject_content"))
+            if expectations_refusal:
+                return expectations_refusal
             targets_note = ""
             if "inject_content" in body:
                 assets, groups, targets_note, targets_err = mirror_content_targets(
@@ -1100,6 +1159,9 @@ def register(
                 changes = _inject_input(for_create=False)
             except ValueError as exc:
                 return f"content / depends_on must be valid JSON: {exc}"
+            expectations_refusal = inject_content_expectations_refusal(changes.get("inject_content"))
+            if expectations_refusal:
+                return expectations_refusal
             if "inject_content" in changes:
                 assets, groups, _, targets_err = mirror_content_targets(
                     changes["inject_content"], asset_ids, asset_group_ids
@@ -1250,7 +1312,8 @@ def register(
                 "'update' (inject_id + fields; the others are kept; injector_contract_id moves "
                 "only to another version of the same payload), 'replace' (scenario; inject_id + "
                 "injector_contract_id of a forked or other payload: new inject, same targets, "
-                "tags, delay and chain, old one disabled), 'delete' (inject_id; its "
+                "tags, delay, chain and enabled state unless enabled is passed, old one "
+                "disabled), 'delete' (inject_id; its "
                 "findings stay as history), 'duplicate' (inject_id), 'activation' (inject_id + "
                 "enabled). Chain injects into an ATTACK PATH with parent_inject_id or "
                 "depends_on. Global-only: "
@@ -1287,7 +1350,13 @@ def register(
                     "title": {"type": "string"},
                     "description": {"type": "string"},
                     "injector_contract_id": {"type": "string", "description": "Injector contract (inject type) ID."},
-                    "content": {"type": "string", "description": "Inject content as a JSON object string."},
+                    "content": {
+                        "type": "string",
+                        "description": (
+                            "Inject content as a JSON object string. Its expectations, when given, is an array "
+                            "of objects (expectation_type, expectation_name, expectation_score), never type names."
+                        ),
+                    },
                     "depends_duration": {"type": "integer", "description": "Delay in seconds from simulation start."},
                     "parent_inject_id": {"type": "string", "description": "Chain this inject AFTER the given parent inject to build an attack path (the dependency graph renders as the live attack-path map). On create the child is bound automatically."},
                     "parent_condition": {"type": "string", "enum": ["success", "failure"], "default": "success", "description": "Gate the chain on the parent having executed ('success', default) or not ('failure')."},
@@ -1302,7 +1371,7 @@ def register(
                         "description": "create/replace: keep the asset groups OpenAEV's tag rules add beyond the asked targets",
                         "default": False,
                     },
-                    "enabled": {"type": "boolean", "description": "Enabled state (create default true). Required for 'activation'; omit on update to leave unchanged."},
+                    "enabled": {"type": "boolean", "description": "Enabled state for create (default true), update, replace and activation (required). Omit on update or replace to keep the stored state."},
                     "status": {"type": "string", "description": "Inject status (set_status)."},
                     "message": {"type": "string", "description": "Status message (set_status)."},
                     "search": {"type": "string"},

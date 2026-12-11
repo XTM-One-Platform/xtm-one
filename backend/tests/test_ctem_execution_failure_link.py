@@ -178,6 +178,80 @@ async def test_a_fault_ended_unanswered_gives_the_card_back_through_the_sweep() 
     assert await link.restore_parked(_Db([plain]), plain.id, note="n", now=NOW) is False
 
 
+_FAULT = f"{openaev_detection_desk.EXECUTION_FAILURE_PREFIX}{INJECTOR}"
+
+
+async def test_a_fault_with_no_waiting_gate_links_the_case_and_says_the_next_validation_waits() -> None:
+    # #4682: the case's re-run gate is done; the fault is filed all the same.
+    done_gate = _row(_gate_key(), status="done", needs_human=None)
+    db: Any = _Db([done_gate])
+    linked = await link.link_at_create(
+        db,
+        correlation_key=_FAULT,
+        payload={"case_id": CASE, link.GATE_ID_KEY: "stale"},
+        new_item_id=uuid.uuid4(),
+        now=NOW,
+    )
+    assert linked is not None and not linked.park_on
+    assert link.GATE_ID_KEY not in linked.payload and linked.payload[link.NEXT_VALIDATION_KEY] is True
+    assert "next validation" in linked.note and "re-run waits on this" not in linked.note
+    assert linked.report == {"case_id": CASE, link.GATE_ID_KEY: None, link.NEXT_VALIDATION_KEY: True}
+    assert done_gate.status == "done" and done_gate.blocked_on is None
+
+
+async def test_the_next_gate_of_a_case_with_an_open_fault_is_parked_behind_it() -> None:
+    # #4682: the gate is filed after the fault (any path through create_work_item): parked, no card.
+    failure = _row(_FAULT, payload={"case_id": CASE, link.NEXT_VALIDATION_KEY: True})
+    db: Any = _Db([failure])
+    assert await link.open_failure_ids(db, CASE) == [str(failure.id)]
+    assert await link.open_failure_ids(db, "not a case") == []
+    gate_id = uuid.uuid4()
+    linked = await link.link_at_create(db, correlation_key=_gate_key(), payload={}, new_item_id=gate_id, now=NOW)
+    assert linked is not None and linked.park_on == (str(failure.id),)
+    assert failure.payload[link.GATE_ID_KEY] == str(gate_id)
+    gate = _parked_gate(list(linked.park_on))
+    both: Any = _Db([failure, gate])
+    assert await link.release_on_answer(both, failure, option="fixed", now=NOW) == 1
+    assert gate.needs_human is True
+
+
+async def test_the_case_lists_its_open_fault_among_its_pending_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import ctem_gate_order as order
+    from app.services import work_item as work_item_service
+
+    async def _list(**kwargs: Any) -> list[dict[str, Any]]:
+        if kwargs.get("correlation_key_prefix") != openaev_detection_desk.EXECUTION_FAILURE_PREFIX:
+            return []
+        return [
+            {
+                "id": "fault",
+                "correlation_key": _FAULT,
+                "title": "Injector fault",
+                "needs_human": True,
+                "payload": {"case_id": CASE},
+                "created_at": "2026-12-10T10:00:00",
+            },
+            {
+                "id": "other",
+                "correlation_key": _FAULT,
+                "title": "Another case",
+                "needs_human": True,
+                "payload": {"case_id": str(uuid.uuid4())},
+            },
+        ]
+
+    monkeypatch.setattr(work_item_service, "list_work_items", _list)
+    pending = await order.pending_decisions(CASE, user_id="u1")
+    assert [(p["work_item_id"], p["blocks"]) for p in pending] == [("fault", "validation")]
+
+
+def test_the_desk_prompt_claims_a_waiting_re_run_only_with_a_linked_gate() -> None:
+    assignments = openaev_detection_desk.DETECTION_DESK_ASSIGNMENTS
+    finished = next(a for a in assignments if a["name"] == "Simulation finished")["prompt"]
+    assert link.NEXT_VALIDATION_KEY in finished and "execution_failure_link" in finished
+    assert "never claim a waiting re-run" in finished
+
+
 @pytest.mark.parametrize(
     ("key", "payload"),
     [

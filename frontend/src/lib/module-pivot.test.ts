@@ -31,6 +31,14 @@ test("a route the module does not have gives no link, never a guessed one", () =
   assert.equal(modulePivotUrl("opencrq", "https://crq.example", "x"), null);
 });
 
+test("an OpenCRQ supporting asset opens in its tenant, and no tenant gives no link (#4659)", () => {
+  assert.equal(modulePivotUrl("opencrq", "https://crq.example/", "sa-1", "asset", "t-1"), "https://crq.example/t-1/assets/sa-1");
+  assert.equal(modulePivotUrl("opencrq", "https://crq.example", "sa-1", "asset", "t/1"), "https://crq.example/t%2F1/assets/sa-1");
+  assert.equal(modulePivotUrl("opencrq", "https://crq.example", "sa-1", "asset"), null);
+  assert.equal(modulePivotUrl("opencrq", "https://crq.example", "sa-1", "asset", "  "), null);
+  assert.equal(modulePivotUrl("opencrq", null, "sa-1", "asset", "t-1"), null);
+});
+
 test("a base URL that is not plain http(s) gives no link", () => {
   assert.equal(modulePivotUrl("opencti", "javascript:alert(1)", "x"), null);
   assert.equal(modulePivotUrl("opencti", "cti.example", "x"), null);

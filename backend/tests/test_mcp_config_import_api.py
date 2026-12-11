@@ -108,6 +108,15 @@ def _client(monkeypatch, *, user=None):
 
 
 @pytest.fixture(autouse=True)
+def _allow_stdio_servers(monkeypatch):
+    """Stdio servers are this module's vehicle: the DISABLE_STDIO_MCP_SERVERS
+    switch, on by default, is covered by tests/test_mcp_stdio_launch_switch.py."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "disable_stdio_mcp_servers", False)
+
+
+@pytest.fixture(autouse=True)
 def rate_limit_calls(monkeypatch):
     """Record the limiter's calls instead of reaching Redis.
 

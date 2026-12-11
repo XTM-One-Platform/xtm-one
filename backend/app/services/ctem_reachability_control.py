@@ -14,6 +14,17 @@ outcome as ``control`` {target, answered}:
 - the control did not answer: a scanner egress fault, never a case result.
   The case is left unchanged and the administrators get ONE alert per
   scanner (provider) per UTC day, however many cases the run checks.
+
+The profile field is an override, not a precondition (#4636): when it is empty,
+the loop derives a control in the same run from its integrations, a host of the
+organization's OpenAEV or attack-surface inventory known to answer on a port
+(``inventory``), or the scanner's own egress self-check (``egress_self_check``),
+and passes its ``source``; the note names it. A derived control that did not
+answer is the same scanner egress fault.
+
+A check still running is recorded ``pending`` with its control's target and no answer (#4772):
+the entry keeps the control, and the final write of the same ``(provider, ref)`` passes only
+``answered``, the target and source read back from the pending entry.
 """
 
 from __future__ import annotations
@@ -39,30 +50,69 @@ EGRESS_FAULT_ANSWER = (
 )
 
 
+#: Where a control comes from (#4636): declared in the profile, or derived in the run when none is declared.
+CONTROL_SOURCES: tuple[str, ...] = ("profile", "inventory", "egress_self_check")
+#: How the note names a derived control's source.
+_SOURCE_LABELS = {"inventory": "derived from the inventory", "egress_self_check": "scanner egress self-check"}
+
+
 class ControlError(ValueError):
     """A ``control`` argument that does not say its target and its outcome."""
 
 
-def parse_control(value: Any) -> dict[str, Any] | None:
-    """``{target, answered}`` from the writer's ``control``, or ``None`` when none was passed.
+#: The validation result of a check still running: its control has a target and no answer yet (#4772).
+PENDING_RESULT = "pending"
 
-    ``answered`` must be a boolean: a control whose outcome is unknown is not a control.
+
+def parse_control(value: Any, *, result: str = "", known: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+    """``{target, answered, source}`` from the writer's ``control``, or ``None`` when none was passed.
+
+    On a final *result*, ``answered`` must be a boolean: a control whose outcome is unknown proves
+    nothing. On a ``pending`` *result* it may be absent or null, returned as ``None`` (#4772). *known*
+    is the control of the pending entry of the same reference: its target and source fill what the
+    final write leaves out. ``source`` is one of :data:`CONTROL_SOURCES`, ``profile`` when nobody said (#4636).
     """
     if value is None or value == {}:
         return None
     if not isinstance(value, Mapping):
         raise ControlError("control is {target, answered}")
-    target = str(value.get("target") or "").strip()[:200]
+    known = known or {}
+    target = str(value.get("target") or known.get("target") or "").strip()[:200]
     answered = value.get("answered")
-    if not target or not isinstance(answered, bool):
+    if result == PENDING_RESULT and answered is None:
+        if not target:
+            raise ControlError("control needs its target (answered may wait for the final result)")
+    elif not target or not isinstance(answered, bool):
         raise ControlError("control needs its target and answered (true or false)")
-    return {"target": target, "answered": answered}
+    source = str(value.get("source") or known.get("source") or "profile").strip()
+    if source not in CONTROL_SOURCES:
+        raise ControlError(f"control source is one of {', '.join(CONTROL_SOURCES)}")
+    return {"target": target, "answered": answered, "source": source}
+
+
+def pending_control(validations: Any, provider: str, ref: str) -> dict[str, Any] | None:
+    """The control of the newest pending entry of *(provider, ref)*, or ``None`` (#4772, pure).
+
+    The keys are cut as ``record_validation`` stores them, so the final write finds its pending entry.
+    """
+    wanted = ((provider or "").strip()[:40], (ref or "").strip()[:300])
+    for entry in reversed(list(validations or [])):
+        if not isinstance(entry, Mapping) or (entry.get("provider"), entry.get("ref")) != wanted:
+            continue
+        control = entry.get("control")
+        if entry.get("result") == PENDING_RESULT and isinstance(control, Mapping) and control.get("target"):
+            return dict(control)
+        return None
+    return None
 
 
 def control_note(control: Mapping[str, Any], note: str | None) -> str:
     """The entry's note with the control named first, so the case page says why it is conclusive or not."""
-    outcome = "answered" if control["answered"] else "did not answer"
-    head = f"reachability control {control['target']} {outcome}."
+    answered = control.get("answered")
+    outcome = "pending" if answered is None else "answered" if answered else "did not answer"
+    label = _SOURCE_LABELS.get(str(control.get("source") or ""))
+    named = f"{control['target']} ({label})" if label else control["target"]
+    head = f"reachability control {named} {outcome}."
     rest = (note or "").strip()
     return f"{head} {rest}" if rest else head
 

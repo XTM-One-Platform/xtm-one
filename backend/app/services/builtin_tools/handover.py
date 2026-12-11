@@ -875,6 +875,11 @@ def build_sub_agent_tools(
             return await _with_result_files("Task completed with no output.", _result_file_ids(result))
         window = answer_window(stored, offset, max_chars)
         text = window.text if window.is_whole else f"{window.header(task_id)}\n\n{window.text}"
+        # A completed answer off its output schema or not valid JSON says so
+        # above the first window, as check_task_status does (#4755).
+        violation = _schema_violation_line(result).strip() if offset <= 0 else ""
+        if violation:
+            text = f"{violation}\n\n{text}"
         return await _with_result_files(text, _result_file_ids(result))
 
     async def _list_background_tasks(status: str = "") -> str:

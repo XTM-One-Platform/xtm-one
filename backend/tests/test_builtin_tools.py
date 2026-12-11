@@ -317,7 +317,7 @@ async def test_generate_image_falls_back_to_the_same_model_on_another_provider(m
 def test_load_mcp_tools_skips_cancelled_connect_result(monkeypatch):
     mcp_id = uuid.uuid4()
     fake_server = SimpleNamespace(
-        id=mcp_id, name="Screaming Frog", discovered_tools=None
+        id=mcp_id, name="Screaming Frog", transport="streamable_http", discovered_tools=None
     )
     db = _FakeDB([fake_server])
     add_calls: list[list[Any]] = []
@@ -363,6 +363,7 @@ def test_load_mcp_tools_skips_an_entry_that_is_not_a_server_id(monkeypatch):
     fake_server = SimpleNamespace(
         id=mcp_id,
         name="Docs",
+        transport="streamable_http",
         discovered_tools=[{"name": "fetch_url", "description": "Fetch a URL"}],
     )
     add_calls: list[list[Any]] = []
@@ -704,6 +705,40 @@ async def test_get_full_task_result_short_answer_is_unchanged(monkeypatch):
     """An answer under one window reads exactly as before: no header."""
     executor = _completed_executor(monkeypatch, "short answer")
     assert await _full(executor, task_id=str(uuid.uuid4())) == "short answer"
+
+
+@pytest.mark.asyncio
+async def test_get_full_task_result_names_a_partial_answer_above_its_first_window(monkeypatch):
+    """#4755: a completed answer stored partial, output_invalid, starts with
+    the partial line on its first window only; the rest reads as stored."""
+    errors = ["(root): the JSON answer only parsed after a repair that dropped part of it"]
+
+    async def _result(*_args: Any, **_kwargs: Any) -> Any:
+        return {
+            "task_id": "t",
+            "status": "completed",
+            "result": '{"a": 1 "b" 2}',
+            "error": None,
+            "result_file_ids": [],
+            "partial": True,
+            "stop_reason": "output_invalid",
+            "schema_errors": errors,
+        }
+
+    monkeypatch.setattr("app.services.sub_agent.get_task_result", _result)
+    _, executor = build_sub_agent_tools(
+        db=SimpleNamespace(),
+        user_id=str(uuid.uuid4()),
+        parent_agent_id=str(uuid.uuid4()),
+        handover_agents=[SimpleNamespace(id=uuid.uuid4(), name="Helper")],
+    )
+    task_id = str(uuid.uuid4())
+
+    first = await _full(executor, task_id=task_id)
+    assert first.startswith("partial (output_invalid): the JSON answer is not valid as written: ")
+    assert first.endswith('{"a": 1 "b" 2}')
+    later = await _full(executor, task_id=task_id, offset=3)
+    assert not later.startswith("partial")
 
 
 @pytest.mark.asyncio

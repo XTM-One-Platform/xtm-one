@@ -16,7 +16,7 @@ import { IconMark } from "@/components/ui/icon-mark";
 import { InfoLabel, InfoTip } from "@/components/ui/info-tip";
 import { TagList } from "@/components/ui/tag-list";
 import { DataTable, rowLinesOf, tableSkeletonRowCount, type DataTableColumn, type DataTableFilter } from "@/components/ui/data-table";
-import { readTableState, storedPageSize } from "@/lib/data-table-state";
+import { readTableState, storedPageSize, TABLE_STORAGE_PREFIX } from "@/lib/data-table-state";
 import { renderWithProviders } from "@/testing/providers";
 
 interface Row {
@@ -551,6 +551,64 @@ describe("DataTable", () => {
     fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
     fireEvent.click(within(screen.getByRole("group", { name: "Shown columns" })).getByRole("button", { name: "Status" }));
     expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
+  });
+
+  // #4686, UX advisory A1: a dragged width is kept per table, the table stays full width, a reset is in the column chooser.
+  it("offers a resize handle per column of a stored table, never without a storage key", () => {
+    const { unmount } = renderTable();
+    expect(screen.queryAllByTestId("column-resize-handle")).toHaveLength(0);
+    unmount();
+    renderTable({ storageKey: "resize-handles" });
+    expect(screen.getAllByTestId("column-resize-handle")).toHaveLength(COLUMNS.length);
+  });
+
+  it("draws a remembered width and puts every width back from the column chooser", () => {
+    localStorage.setItem(TABLE_STORAGE_PREFIX + "resize-kept", JSON.stringify({ widths: { status: 180 } }));
+    renderTable({ storageKey: "resize-kept" });
+    expect(screen.getByRole("columnheader", { name: /Status/ }).style.width).toBe("180px");
+    fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset column widths" }));
+    expect(screen.getByRole("columnheader", { name: /Status/ }).style.width).toBe("");
+    expect(JSON.parse(localStorage.getItem(TABLE_STORAGE_PREFIX + "resize-kept") ?? "{}").widths).toEqual({});
+    expect(screen.queryByRole("button", { name: "Reset column widths" })).toBeNull();
+  });
+
+  // UX r1 B1 on #4756: a wide matrix keeps its first column at the left edge; only the first drawn column pins.
+  it("pins the first column's header and cells when asked, and no other column", () => {
+    const columns: DataTableColumn<Row>[] = [{ ...COLUMNS[0], pinned: true }, { ...COLUMNS[1], pinned: true }, COLUMNS[2]];
+    renderTable({ columns });
+    expect(screen.getByRole("columnheader", { name: /Name/ }).dataset.pinned).toBe("true");
+    expect(screen.getByRole("columnheader", { name: /Status/ }).dataset.pinned).toBeUndefined();
+    const firstRow = screen.getAllByRole("row")[1];
+    const [nameCell, statusCell] = within(firstRow).getAllByRole("cell");
+    expect(nameCell.dataset.pinned).toBe("row-tint");
+    expect(statusCell.dataset.pinned).toBeUndefined();
+  });
+
+  // UX r2 B1 on #4756: the pinned cell takes the row's hover tint, never a band of its own.
+  it("gives the pinned cell the row's tint and the table box an opaque surface", () => {
+    renderTable({ columns: [{ ...COLUMNS[0], pinned: true }, COLUMNS[1], COLUMNS[2]] });
+    const [nameCell] = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+    expect(nameCell.dataset.pinned).toBe("row-tint");
+    expect(screen.getByTestId("data-table-scroll").dataset.opaque).toBe("true");
+  });
+
+  it("keeps the table box transparent when no column is pinned", () => {
+    renderTable();
+    expect(screen.getByTestId("data-table-scroll").dataset.opaque).toBeUndefined();
+    expect(screen.getAllByRole("row")[0].dataset.align).toBeUndefined();
+  });
+
+  // UX r2 B2 on #4756: one header baseline when any column wraps its label.
+  it("aligns every header to the bottom when one column wraps its label", () => {
+    renderTable({ columns: [{ ...COLUMNS[0], pinned: true }, { ...COLUMNS[1], wrapHeader: true }, COLUMNS[2]] });
+    expect(screen.getAllByRole("row")[0].dataset.align).toBe("bottom");
+  });
+
+  it("wraps a header label only on a column that asks for it", () => {
+    renderTable({ columns: [COLUMNS[0], { ...COLUMNS[1], wrapHeader: true }, COLUMNS[2]] });
+    expect(screen.getByRole("columnheader", { name: /Status/ }).dataset.wrap).toBe("true");
+    expect(screen.getByRole("columnheader", { name: /Name/ }).dataset.wrap).toBeUndefined();
   });
 
   it("never lists a headerless column in the picker and always draws it (#11289)", () => {

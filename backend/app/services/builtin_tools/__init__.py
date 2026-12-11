@@ -138,9 +138,6 @@ from .ctem_signals import (
 from .custom_dashboard import (
     build_custom_dashboard_tools,
 )
-from .decide import (
-    build_decide_tool,
-)
 from .document_vision import (
     build_document_vision_tools,
 )
@@ -180,6 +177,7 @@ from .filtering import (
     set_orchestrator_arsenal_writes,
     set_orchestrator_phase_counter,
     set_orchestrator_session_actions,
+    strip_openaev_run_scoped_tools,
     strip_openaev_write_tools,
 )
 from .fimi_math import (
@@ -482,7 +480,6 @@ __all__ = [
     "build_ctem_signal_tools",
     "build_ctem_tools",
     "build_custom_dashboard_tools",
-    "build_decide_tool",
     "build_deep_investigation_tool",
     "build_document_vision_tools",
     "build_evaluation_tools",
@@ -618,6 +615,7 @@ __all__ = [
     "set_orchestrator_arsenal_writes",
     "set_orchestrator_phase_counter",
     "set_orchestrator_session_actions",
+    "strip_openaev_run_scoped_tools",
     "strip_openaev_write_tools",
 ]
 

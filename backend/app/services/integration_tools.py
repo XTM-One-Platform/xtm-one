@@ -92,6 +92,7 @@ from app.integrations.providers.feedly import build_tools as feedly_tools
 from app.integrations.providers.figma import build_tools as figma_tools
 from app.integrations.providers.filigran_ai import build_tools as filigran_ai_tools
 from app.integrations.providers.flashpoint import build_tools as flashpoint_tools
+from app.integrations.providers.flow import build_tools as flow_tools
 from app.integrations.providers.fortisiem import build_tools as fortisiem_tools
 from app.integrations.providers.gcp_cloud import build_tools as gcp_cloud_tools
 from app.integrations.providers.gemini import build_tools as gemini_tools
@@ -234,12 +235,9 @@ from app.models.integration import Integration
 from app.models.integration_user_credential import IntegrationUserCredential
 from app.services.hitl_consent import hitl_history_approves
 from app.services.integration_credentials import (
-    invisible_integration_bindings,
     normalize_acting_user_id,
-    oauth_credentials_usable,
     oauth_credentials_usable_clause,
     own_account_not_connected_binding,
-    refused_binding,
 )
 from app.services.integration_user_credentials import (
     CREDENTIAL_MODE_PER_USER,
@@ -256,7 +254,6 @@ from app.services.integration_user_credentials import (
 from app.services.openapi_import.service import (
     OPENAPI_PROVIDER,
     PER_USER_UNRESOLVABLE_PROVIDERS,
-    provider_resolves_per_user,
 )
 from app.services.vault import (
     REFERENCE_COLUMNS,
@@ -1135,6 +1132,7 @@ PROVIDER_TOOLS = {
     "securityscorecard": securityscorecard_tools,
     "pagerduty": pagerduty_tools,
     "gitlab": gitlab_tools,
+    "flow": flow_tools,
     "zendesk": zendesk_tools,
     "mattermost": mattermost_tools,
     "anyrun": anyrun_tools,
@@ -4475,8 +4473,10 @@ async def _resolve_token(
     # https://gitlab.com; a self-managed instance sets its URL. Snyk defaults
     # to https://api.snyk.io; a regional tenant sets api.eu/au/us.snyk.io.
     # runZero defaults to https://console.runzero.com; a self-hosted console
-    # sets its URL.
+    # sets its URL. The Filigran Flow app defaults to
+    # https://flow.internal.filigran.io.
     if provider in (
+        "flow",
         "gitlab",
         "infoblox",
         "rapid7",
@@ -6028,211 +6028,72 @@ def _labelled_surface_description(
     return lambda surface: f"[{label}] {describe(surface)}"
 
 
-async def shadow_invisible_bindings(
+async def drop_unconnected_per_user_bindings(
     db: AsyncSession,
     effective_bindings: dict[str, str],
     binding_origin_map: dict[str, str],
     *,
-    acting_user_id: str | None,
-    user_group_ids: list[str] | None = None,
+    acting_user_id: Any,
     withheld: list[dict] | None = None,
-    lent_ids: set[str] | None = None,
-    lent_owner_id: Any = None,
 ) -> list[str]:
-    """Drop fixed integration bindings the *acting user* is not allowed to see.
+    """Drop the bindings to a ``per_user`` integration on which the person a
+    run acts for has not connected their own account.
 
-    *lent_ids* (``integration_credentials.lent_integration_ids`` of the agent:
-    what it binds, less what its owner withholds) and *lent_owner_id* (the
-    agent's owner) keep the bindings the agent lends: an integration among
-    *lent_ids* that still belongs to *lent_owner_id* and is not ``per_user``
-    stays bound for this run, whatever the acting user can see - sharing the
-    agent lends it, through this agent only. Nothing else changes: the
-    integration stays out of the acting user's own list.
+    A ``per_user`` integration acts with each person's own account
+    (``integration_user_credentials.resolve_token_holder``): its holder uses
+    the integration's own credential, anyone else their connected one, and
+    nobody uses the holder's. A person with none gets none of its tools, and
+    *withheld* (when given) receives an
+    ``integration_credentials.own_account_not_connected_binding`` entry per
+    dropped binding, so the run says so. Nothing replaces it.
 
-    Any other binding is usable by the acting user only when it is visible to
-    them - own + group-shared + company-managed - the exact rule the REST API
-    enforces via ``user_visible_filter``: a withheld integration, or one the
-    owner holds through someone else's share, never runs with credentials the
-    acting user was not given.
-
-    Any binding whose integration is NOT visible to *acting_user_id* is removed
-    from ``effective_bindings`` and ``binding_origin_map`` (both mutated in
-    place). Its bare provider key (e.g. ``github`` for a flattened ``github#2``
-    slot) is returned so the caller can fall back to per-user *template*
-    resolution for that provider — each user then transparently uses their OWN
-    connected integration of the same provider instead of borrowing the
-    owner's personal token (principle of least privilege).
-
-    A provider whose every integration is a different API (an imported OpenAPI
-    spec) has no per-user equivalent: its hidden bindings are dropped without
-    fallback, and it is left out of the returned list.
-
-    Returns the sorted list of dropped providers to resolve per user. No-op
-    (``[]``) when there are no bindings or no concrete acting user (anonymous / missing) —
-    those paths carry no identity to enforce visibility against and are gated
-    elsewhere. A binding whose id is not a parseable UUID is unverifiable and is
-    therefore dropped fail-closed (treated as not visible), never left behind.
-
-    *withheld*, when given, receives a ``missing_integration_bindings`` entry for
-    each dropped binding whose integration exists: the personal OAuth
-    token rule's (``integration_credentials.refused_binding``) for one the acting
-    user can see, ``integration_credentials.invisible_binding`` - the provider,
-    never the name - for one they cannot, so the turn can say what it did not
-    use instead of silently lacking the tools.
+    Every other binding is left as bound: a direct binding is used as it
+    stands by every run that reached the agent, whoever it acts for
+    (``integration_credentials`` module rule). No person (``None``): the
+    owner's own run, nothing is dropped. Both mappings are mutated in place;
+    returns the dropped binding keys, sorted.
     """
-    if (
-        not effective_bindings
-        or not acting_user_id
-        or acting_user_id == "anonymous"
-    ):
+    acting = normalize_acting_user_id(acting_user_id)
+    if not effective_bindings or acting is None:
         return []
-    try:
-        acting_uuid = uuid.UUID(acting_user_id)
-    except (ValueError, TypeError):
-        return []
-
-    # Map each candidate integration id → the binding keys that reference it.
-    id_to_keys: dict[str, list[str]] = {}
-    for key, integ_id in effective_bindings.items():
-        if integ_id:
-            id_to_keys.setdefault(integ_id, []).append(key)
-
-    candidate_uuids: list[uuid.UUID] = []
-    for integ_id in id_to_keys:
+    candidates: dict[uuid.UUID, list[str]] = {}
+    for key, integration_id in effective_bindings.items():
         try:
-            candidate_uuids.append(uuid.UUID(integ_id))
-        except (ValueError, TypeError):
+            candidates.setdefault(uuid.UUID(str(integration_id)), []).append(key)
+        except (TypeError, ValueError):
             continue
-
-    # Resolve which candidate integrations are visible to the acting user.
-    # When every binding id is malformed there is nothing to query, but we must
-    # NOT short-circuit here: those ids are unverifiable, so fail-closed by
-    # falling through to the removal loop and dropping them. Leaving a malformed
-    # id in ``effective_bindings`` would later crash tool resolution
-    # (``_build_integration_tools_inner`` does ``uuid.UUID(iid)`` over the
-    # values) and would also defeat the least-privilege guard.
-    visible_uuids: set[uuid.UUID] = set()
-    # Visible rows whose personal OAuth token the acting user may not use.
-    token_withheld_rows: dict[uuid.UUID, Any] = {}
-    # Visible ``per_user`` rows on which the acting user connected no account.
-    own_account_rows: dict[uuid.UUID, Any] = {}
-    if candidate_uuids:
-        # Imported lazily to avoid a circular import (helpers → models, and
-        # this module is imported by the chat/assignment services that helpers
-        # does not depend on).
-        from app.api.v1.helpers import user_visible_filter
-
-        result = await db.execute(
+    if not candidates:
+        return []
+    rows = (
+        await db.execute(
             select(
                 Integration.id,
                 Integration.provider,
                 Integration.name,
-                Integration.auth_type,
                 Integration.user_id,
-                Integration.oauth_share_acknowledged,
                 Integration.oauth_token_owner_id,
                 Integration.credential_mode,
             ).where(
-                Integration.id.in_(candidate_uuids),
-                user_visible_filter(Integration, acting_uuid, user_group_ids),
+                Integration.id.in_(list(candidates)),
+                Integration.credential_mode == CREDENTIAL_MODE_PER_USER,
             )
         )
-        # Compare by canonical UUID value, not raw string. Bindings can carry a
-        # valid but non-canonical UUID (no hyphens / different case) that the
-        # UUID-parsed query above still matches; a raw-string compare against
-        # the DB's canonical form would then wrongly shadow a *visible*
-        # integration. ``Integration.id`` is a UUID column, so rows are
-        # ``uuid.UUID`` objects.
-        #
-        # OAuth tokens are personal to whoever connected them: an integration
-        # "visible" via ``user_visible_filter`` only lends its token to the
-        # acting user once the owner's consent is recorded - the
-        # sharing choice the owner made; a share made without it
-        # removed the token at write time. Both conditions are required.
-        rows = result.all()
-        # A ``per_user`` integration acts with each person's own account:
-        # it stays for a member who connected theirs (the tool build
-        # substitutes it), and tells the others to connect theirs.
-        own_connected = await connected_user_ids(
-            db,
-            [row.id for row in rows if needs_own_credential(row, acting_uuid)],
-            acting_uuid,
-        )
-        for row in rows:
-            if needs_own_credential(row, acting_uuid):
-                if str(row.id) in own_connected:
-                    visible_uuids.add(row.id)
-                else:
-                    own_account_rows[row.id] = row
-            elif oauth_credentials_usable(row, acting_uuid):
-                visible_uuids.add(row.id)
-            else:
-                token_withheld_rows[row.id] = row
-
-        lent_candidates = [
-            u for u in candidate_uuids if str(u) in (lent_ids or set()) and u not in visible_uuids
-        ]
-        lent_owner = normalize_acting_user_id(lent_owner_id)
-        if lent_candidates and lent_owner is not None:
-            lent_result = await db.execute(
-                select(Integration.id).where(
-                    Integration.id.in_(lent_candidates),
-                    Integration.user_id == lent_owner,
-                    Integration.credential_mode != CREDENTIAL_MODE_PER_USER,
-                )
-            )
-            for lent_id in lent_result.scalars().all():
-                visible_uuids.add(lent_id)
-                token_withheld_rows.pop(lent_id, None)
-
-    shadowed: set[str] = set()
-    removed_count = 0
-    hidden_uuids: list[uuid.UUID] = []
-    for integ_id, keys in id_to_keys.items():
-        try:
-            parsed = uuid.UUID(integ_id)
-        except (ValueError, TypeError):
-            parsed = None
-        if parsed is not None and parsed in visible_uuids:
+    ).all()
+    own = [row for row in rows if needs_own_credential(row, acting)]
+    if not own:
+        return []
+    connected = await connected_user_ids(db, [row.id for row in own], acting)
+    dropped: list[str] = []
+    for row in own:
+        if str(row.id) in connected:
             continue
-        for key in keys:
+        for key in candidates.get(row.id, []):
             effective_bindings.pop(key, None)
             binding_origin_map.pop(key, None)
-            shadowed.add(key.split("#", 1)[0])
-            removed_count += 1
-        if withheld is None or parsed is None:
-            continue
-        if parsed in own_account_rows:
-            withheld.append(own_account_not_connected_binding(own_account_rows[parsed]))
-        elif parsed in token_withheld_rows:
-            withheld.append(refused_binding(token_withheld_rows[parsed]))
-        elif parsed not in hidden_uuids:
-            hidden_uuids.append(parsed)
-
-    if withheld is not None and hidden_uuids:
-        withheld.extend(
-            await invisible_integration_bindings(db, acting_user_id, hidden_uuids)
-        )
-
-    fallback = sorted(p for p in shadowed if provider_resolves_per_user(p))
-    if shadowed:
-        logger.info(
-            "Least-privilege: dropped %d fixed integration binding(s) not "
-            "visible to acting user %s; falling back to per-user resolution "
-            "for provider(s) %s%s",
-            # Count actual binding slots removed (not unique integration ids)
-            # so the audit line is accurate when several keys reference the
-            # same hidden integration.
-            removed_count,
-            acting_user_id,
-            fallback,
-            (
-                f"; no per-user fallback for {sorted(shadowed - set(fallback))}"
-                if len(fallback) != len(shadowed)
-                else ""
-            ),
-        )
-    return fallback
+            dropped.append(key)
+            if withheld is not None:
+                withheld.append(own_account_not_connected_binding(row, binding_key=key))
+    return sorted(dropped)
 
 
 class BindingBasis(enum.StrEnum):
@@ -6321,55 +6182,58 @@ async def resolve_agent_integration_bindings(
     """THE resolution of *agent*'s integration bindings for *acting_user_id*.
 
     Every run that builds an agent's integration tools for a person resolves
-    them here, so who may use which credential is decided once:
+    them here. There are two paths, and only two:
 
-    1. the direct bindings, minus the ones the owner lost access to
-       (``integration_credentials.drop_orphaned_bindings``);
-    2. for anyone but the owner, minus the ones they may not use
-       (:func:`shadow_invisible_bindings`), the integrations the agent lends
-       (``integration_credentials.lent_ids_for``: all of its owner's own,
-       less the ones withheld, to someone it is shared with) kept;
-    3. the template bindings, plus the providers step 2 dropped, resolved to
-       the person's own integrations (:func:`template_candidate_filter`),
-       the account a spawning run picked first when still eligible
-       (*inherited_template_picks*, ``{provider: integration id}``).
+    * a **direct binding** (``Agent.integration_bindings``) is used exactly as
+      bound by every run that reached the agent - its owner, someone it is
+      shared with, a consult, a handover, an assignment, an evaluation -
+      whoever the run acts for. The same integration id, so its read-only
+      mark, deny list, element scope and allowed tools keep applying. No
+      run-time visibility filter, no swap for another integration: the agent
+      decides whether to use it. Two explicit opt-outs only:
+
+      1. a binding whose integration the owner can no longer see is orphaned
+         (``integration_credentials.drop_orphaned_bindings``);
+      2. a binding the owner withholds (``Agent.integration_withholding``)
+         is not used for anyone else who cannot see it
+         (``integration_credentials.drop_withheld_bindings``);
+
+      and an integration in ``credential_mode = per_user`` acts with each
+      person's own account: none connected, none of its tools
+      (:func:`drop_unconnected_per_user_bindings`).
+    * a **per-user binding** (``Agent.integration_template_bindings``)
+      resolves to the person's own integration of the provider
+      (:func:`template_candidate_filter`), the account a spawning run picked
+      first when still eligible (*inherited_template_picks*,
+      ``{provider: integration id}``); none, no tools.
+
+    What a run does not use is never replaced by anything else: it is listed
+    in ``withheld`` (``missing_integration_bindings``) so the run says so.
 
     *acting_user_id* ``None`` or not a UUID: no one to check against, so the
-    run is the owner's own (steps 2 and 3 skipped), as an anonymous chat turn;
-    with *for_no_one* (a turn a run with no person hands the agent) it is not:
-    step 2 judges the bindings for ``integration_credentials.NO_ONE``, who is
-    lent nothing, and step 3 resolves company-wide integrations only.
+    run is the owner's own (only the orphan drop applies), as an anonymous
+    chat turn; with *for_no_one* (a turn a run with no person hands the
+    agent) it is judged for ``integration_credentials.NO_ONE``, and the
+    per-user bindings resolve company-wide integrations only.
     """
-    from app.api.v1.helpers import get_user_group_ids
-    from app.services.integration_credentials import NO_ONE, drop_orphaned_bindings, lent_ids_for
+    from app.services.integration_credentials import NO_ONE, drop_orphaned_bindings, drop_withheld_bindings
     from app.services.integration_user_credentials import connected_for_clause
 
     bindings = flatten_bindings(getattr(agent, "integration_bindings", None) or {})
     origins = dict.fromkeys(bindings, DIRECT_BINDING_ORIGIN)
-    dropped: list[dict] = []
-    await drop_orphaned_bindings(db, agent, bindings, origins, withheld=dropped)
+    withheld: list[dict] = []
+    await drop_orphaned_bindings(db, agent, bindings, origins, withheld=withheld)
 
     acting_uuid = normalize_acting_user_id(acting_user_id)
     if acting_uuid is None and not for_no_one:
-        return AgentIntegrationBindings(bindings, origins, dropped)
+        return AgentIntegrationBindings(bindings, origins, withheld)
 
-    shadowed: list[str] = []
     judged_as = acting_uuid or NO_ONE
-    if bindings and judged_as != normalize_acting_user_id(getattr(agent, "user_id", None)):
-        acting_groups = await get_user_group_ids(db, acting_uuid) if acting_uuid else []
-        shadowed = await shadow_invisible_bindings(
-            db,
-            bindings,
-            origins,
-            acting_user_id=str(judged_as),
-            user_group_ids=acting_groups,
-            withheld=dropped,
-            lent_ids=await lent_ids_for(db, agent, acting_uuid, acting_groups) if acting_uuid else set(),
-            lent_owner_id=getattr(agent, "user_id", None),
-        )
+    await drop_withheld_bindings(db, agent, bindings, origins, acting_user_id=judged_as, withheld=withheld)
+    await drop_unconnected_per_user_bindings(db, bindings, origins, acting_user_id=judged_as, withheld=withheld)
 
-    templates = list(getattr(agent, "integration_template_bindings", None) or [])
-    needed = [p for p in dict.fromkeys([*templates, *shadowed]) if p not in bindings]
+    templates = [p for p in dict.fromkeys(getattr(agent, "integration_template_bindings", None) or []) if p]
+    needed = [p for p in templates if p not in bindings]
     if needed:
         result = await db.execute(
             select(Integration)
@@ -6411,11 +6275,6 @@ async def resolve_agent_integration_bindings(
                 bindings[provider] = str(picked.id)
                 origins[provider] = origin or ""
 
-    # A dropped binding the person's own integration of the provider replaced
-    # is not missing.
-    withheld = [
-        entry for entry in dropped if not (entry.get("provider") in shadowed and entry.get("provider") in bindings)
-    ]
     return AgentIntegrationBindings(bindings, origins, withheld)
 
 
@@ -8000,7 +7859,7 @@ def template_candidate_clause(
     OAuth row is only eligible once its owner explicitly acknowledged sharing
     the token (``oauth_share_acknowledged``); without that gate,
     per-user resolution would re-leak exactly the tokens
-    :func:`shadow_invisible_bindings` drops from fixed bindings.
+    ``integration_tools.resolve_agent_integration_bindings`` drops from fixed bindings.
 
     A company-managed row must also be visible to the acting user under the
     three-tier rule (``user_visible_filter``): one narrowed with
@@ -8077,7 +7936,7 @@ async def template_candidate_filter(
     user, and the integration picker offers an admin what any user in their
     place would get (``integration_credentials.visible_integration_ids``),
     like the chat gate whose drops agent chat re-resolves here
-    (:func:`shadow_invisible_bindings`).
+    (``integration_tools.resolve_agent_integration_bindings``).
 
     *company_automation* marks a company automation's own run of a
     company-managed agent: an assignment run, an evaluation. Acting as an

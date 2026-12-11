@@ -26,6 +26,7 @@ from ._common import (
     _relation_ids,
     _search_body,
     delete_with_read_back,
+    inject_content_expectations_refusal,
     inject_targets_line,
     json_answer,
     mirror_content_targets,
@@ -571,6 +572,9 @@ def register(
             if action == "update" and not inject_id:
                 return "inject_id is required for 'update'."
             body = _atomic_body(for_create=action == "create")
+            expectations_refusal = inject_content_expectations_refusal(body.get("inject_content"))
+            if expectations_refusal:
+                return expectations_refusal
             targets_note = ""
             if content:
                 assets, groups, targets_note, targets_err = mirror_content_targets(
@@ -1045,7 +1049,13 @@ def register(
                     "injector_contract_id": {"type": "string"},
                     "asset_ids": {"type": "array", "items": {"type": "string"}},
                     "asset_group_ids": {"type": "array", "items": {"type": "string"}},
-                    "content": {"type": "string", "description": "Inject content as a JSON object string."},
+                    "content": {
+                        "type": "string",
+                        "description": (
+                            "Inject content as a JSON object string. Its expectations, when given, is an array "
+                            "of objects (expectation_type, expectation_name, expectation_score), never type names."
+                        ),
+                    },
                     "recurrence": {
                         "type": "string",
                         "description": "6-field Spring cron, seconds first ('0 0 2 * * *' = daily 02:00 UTC), or ISO 8601 period ('P1D'); UTC. Empty clears the schedule.",

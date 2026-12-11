@@ -77,6 +77,7 @@ from app.tools.base import (
 )
 
 if TYPE_CHECKING:
+    from app.services.ctem_case_chat import CaseChatContext
     from app.services.dashboard_studio import DashboardStudioContext
     from app.services.desktop_session import DesktopContext
     from app.services.fleet_studio import FleetStudioContext
@@ -142,7 +143,7 @@ async def run_general_chat(
     impersonated_by: str | None = None,
     # Presentation Studio: the deck this conversation is bound to, as
     # the calling user sees it — see ``run_agent_chat``.
-    presentation_studio: "StudioContext | VideoStudioContext | DashboardStudioContext | FleetStudioContext | None" = None,
+    presentation_studio: "StudioContext | VideoStudioContext | DashboardStudioContext | FleetStudioContext | CaseChatContext | None" = None,
     # XTM One Desktop: the enrolled machine this turn was sent from —
     # see ``run_agent_chat``. The General Assistant carries no runner selector,
     # so the suite reaches every machine the user may see, this one first.
@@ -1241,6 +1242,7 @@ async def run_general_chat(
             else format_mcp_unavailable_prompt(
                 mcp_manager.failed_servers,
                 server_durations=mcp_manager.failed_server_durations,
+                disabled_servers=mcp_manager.disabled_servers,
             )
         )
         if _mcp_note:

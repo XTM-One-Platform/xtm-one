@@ -45,6 +45,8 @@ logger = logging.getLogger(__name__)
 #: The passes whose runs are kept, as ``get_ctem_pass_outcomes`` names them.
 PASS_NAMES: tuple[str, ...] = (
     "attack_surface",
+    # #4703: the case sweep, the pass ``get_fleet_health`` most often reports cancelled.
+    "case_sweep",
     "evidence_health",
     "inventory_staleness",
     "lookup_retry",
@@ -203,11 +205,14 @@ def _counts(outcome: Any) -> Any:
 async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T:
     """Run *work* as pass *name*: its start marker, heartbeat and end outcome kept; its result answered.
 
-    An exception (a cancellation past the pass budget included) is kept as ``failed`` and raised again.
+    An exception is kept as ``failed`` and raised again; a cancellation (past the pass budget, or at a
+    shutdown) as ``interrupted`` with its reason in ``error`` (#4687), and raised again.
     """
     started = time.monotonic()
     previous = await read(name)
-    if previous is not None and previous.get("state") == INTERRUPTED:
+    # A run read ``interrupted`` because its process died was never finished: kept in the history now.
+    # One cancelled in this process (#4687) was finished and kept at its end.
+    if previous is not None and previous.get("state") == INTERRUPTED and not previous.get("finished_at"):
         await _append_history(name, previous)
     record: dict[str, Any] = {
         "pass": name,
@@ -235,7 +240,9 @@ async def track[T](name: str, settings: dict[str, Any], work: Awaitable[T]) -> T
     try:
         result = await work
     except asyncio.CancelledError:
-        await _end(FAILED, error=cancel_error())
+        # #4687: a cancellation (past the budget, at a shutdown) is no failure of the pass: its open batch
+        # was rolled back and what it did not reach waits for its next run.
+        await _end(INTERRUPTED, error=cancel_error())
         raise
     except Exception as exc:
         await _end(FAILED, error=f"{type(exc).__name__}: {exc}"[:300])
@@ -298,7 +305,9 @@ DECIDE_PASSES: tuple[str, ...] = ("new_signal_recheck", "lookup_retry")
 #: #4349: how many newest runs in a row must decide nothing while rows wait for the pass to read stalled.
 STALL_RUNS = 5
 #: #4349: outcome keys that are not decided rows.
-_NOT_DECIDED = frozenset({"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped"})
+_NOT_DECIDED = frozenset(
+    {"deferred", "stopped", "phases", "batches", "gate_reads_pending", "failed", "skipped", "connection_lost"}
+)
 
 
 def decided_rows(run: dict[str, Any]) -> int:
@@ -311,7 +320,7 @@ def decided_rows(run: dict[str, Any]) -> int:
 
 def _left_waiting(run: dict[str, Any]) -> bool:
     """#4349: a run that left rows for the next one: cancelled or failed, rows deferred, or its reads not ready."""
-    if run.get("state") == FAILED:
+    if run.get("state") in (FAILED, INTERRUPTED):
         return True
     outcome = run.get("outcome")
     return isinstance(outcome, dict) and bool(outcome.get("deferred") or outcome.get("gate_reads_pending"))
@@ -400,6 +409,21 @@ def new_signal_recheck_settings() -> dict[str, Any]:
     }
 
 
+def case_sweep_settings() -> dict[str, Any]:
+    """#4703: what the case sweep runs with: its budget and grace, the recheck's share, the step floor, the cadence."""
+    from app.services import ctem_background_passes as passes
+    from app.services import ctem_case_loop as loop
+
+    return {
+        "budget_seconds": passes.PASS_BUDGET_SECONDS,
+        "grace_seconds": passes.PASS_GRACE_SECONDS,
+        "recheck_budget_share": passes.RECHECK_BUDGET_SHARE,
+        "min_steps": 1,
+        "steps": len(loop.SWEEP_STEPS),
+        "cadence_seconds": loop.sweep_seconds(),
+    }
+
+
 def signal_inbox_settings() -> dict[str, Any]:
     """#4172: the constants the signal inbox pass drains with."""
     from app.services import ctem_background_passes as passes
@@ -430,6 +454,8 @@ async def pass_settings(db: Any, name: str) -> dict[str, Any]:
         return new_signal_recheck_settings()
     if name == "signal_inbox":
         return signal_inbox_settings()
+    if name == "case_sweep":
+        return case_sweep_settings()
     primary = await get_primary(db)
     if primary is None:
         return {}
@@ -457,6 +483,7 @@ __all__ = [
     "RUNNING",
     "SKIPPED",
     "TRIGGERS",
+    "case_sweep_settings",
     "pass_settings",
     "read",
     "read_all",

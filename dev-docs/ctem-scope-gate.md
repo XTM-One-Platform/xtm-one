@@ -464,6 +464,13 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+A surface signal raised by a passive TLS posture drift (`crypto_change` on its
+evidence) that names no CVE and does not flag quantum-vulnerable cryptography
+is capped at P3 the same way (#4790), `severity_capped_by` `crypto_drift`: a
+drift confirms no weakness until an active check does. A protocol version
+drift is raised at all only below the accepted floor (`CTEM_TLS_MIN_VERSION`,
+default TLS 1.2): TLS 1.3 then TLS 1.2 joins the baseline silently.
+
 ### 4.1 OpenAEV findings: the class before the policy (#4557)
 
 An OpenAEV `finding_created` signal is classified after the accepted risks
@@ -488,21 +495,27 @@ capped at the finding's own (critical P1, high P2, else P3; none stated: P3),
 
 A weakness opens one case per remediation, never one per host
 (`ctem_case_loop.finding_family_fix`): a `vulnerability` / `weakness` finding
-keys on its value, `<kind>:finding/<family>`, and a TLS-PQC id
+keys on its weakness, never its host, port or certificate
+(`finding_family_of_value`: a TLS-PQC id anywhere in the value, else the
+trailing bracketed tag such as `[key below transition floor]`, else the value),
+`<kind>:finding/<family>`, and a TLS-PQC id
 (`TLS-PQC-CLASSICAL-KEY-EXCHANGE`) on `migrate_cryptography:tls/<id>`. Every
 host the weakness is found on joins that case under the key's lock, so a burst
 of one family opens one case; the title names the weakness and the host, then
 counts the hosts (`Classical-only TLS key exchange on 12 hosts`). A CVE keeps
 its patch case.
 
-Boot repair `ctem_openaev_finding_class_repair` (version `4557-1`, one replica,
+Boot repair `ctem_openaev_finding_class_repair` (version `4557-2`, one replica,
 a Redis marker): over the open cases no person decided whose members are all
 OpenAEV findings, a member stored without `finding_type` or
 `finding_observation` is read again (at most 1,000 per organization and boot;
 a finding OpenAEV no longer has is flagged `finding_orphan`). A case whose
 members are only notes, passive, orphan or unlinked findings closes
 `not_relevant` with the classes named, its cards and timers cancelled (a gate
-waiting for a person gets the close proposed instead); the per-host weakness
+waiting for a person gets the close proposed instead). A case whose weakness
+members share one family and whose other members are notes, passive, orphan or
+unlinked findings sets those members aside (issue closed on the case, signal
+re-decided by its class, counted `set_aside`) and keeps the case; the per-host weakness
 cases of one family take the family key, fold into the oldest
 (`merge_open_duplicates`) and are re-titled with their host count. The run is
 recorded only when no finding was left unread and no case failed to repair
@@ -537,7 +550,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
-  "severity_capped_by": "no_exposure_recorded (#4243, only when capped)",
+  "severity_capped_by": "no_exposure_recorded (#4243) | crypto_drift (#4790) | finding_severity_inferred_link (#4557), only when capped",
   "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",

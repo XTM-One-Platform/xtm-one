@@ -642,7 +642,8 @@ _FULL_OUTPUT_PAYLOAD_FIELDS = (
 
 
 #: Commands that leave an endpoint changed after the run (xtm-one #4108): a
-#: service, a scheduled task, an account added or enabled, a registry value.
+#: service, a scheduled task, an account added or enabled, a registry value;
+#: a file written outside temp is matched by file_write_markers (#4652).
 #: Small and conservative on purpose: a match without a cleanup command keeps
 #: the inject disabled, a miss changes nothing.
 _DESTRUCTIVE_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -657,10 +658,190 @@ _DESTRUCTIVE_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+#: File-writing commands (xtm-one #4652): a copy, an expand, a download or a
+#: redirection whose destination is a persistent path. Only an absolute
+#: destination (a drive, a share, an environment variable, a rooted Unix path)
+#: outside the temp folders counts; a relative or placeholder one does not.
+#: An administrative share (``\\host\c$\...``) always counts.
+_COPY_VERBS = frozenset({"copy", "xcopy", "robocopy", "move", "expand", "cp", "mv", "copy-item", "move-item"})
+_PATH_VERBS = frozenset({"set-content", "out-file", "add-content", "tee", "tee-object"})
+_DOWNLOAD_OUTPUT_FLAGS = {
+    "invoke-webrequest": ("-outfile",),
+    "iwr": ("-outfile",),
+    "curl": ("-o", "--output"),
+    "wget": ("-O", "--output-document"),
+}
+_VALUE_FLAGS = ("-destination", "-path", "-filepath", "-literalpath")
+#: The switches of the PowerShell write cmdlets: every other ``-Flag`` takes a value.
+_POWERSHELL_SWITCHES = frozenset(
+    {"-append", "-asbytestream", "-confirm", "-force", "-noclobber", "-nonewline", "-passthru", "-whatif"}
+)
+_WRITE_VERBS = _COPY_VERBS | _PATH_VERBS | frozenset(_DOWNLOAD_OUTPUT_FLAGS) | {"certutil", "new-item"}
+_STATEMENT_TOKEN = re.compile(r'"[^"]*"|\'[^\']*\'|&&|\|\||[;&|\n]|[^\s;&|"\']+')
+_SEPARATORS = frozenset({"&&", "||", ";", "&", "|", "\n"})
+_STREAM_MERGE = re.compile(r"\d?>&\d")
+_WINDOWS_SWITCH = re.compile(r"^/[A-Za-z0-9?:+*-]+$")
+_ADMIN_SHARE = re.compile(r"^\\\\[^\\]+\\[a-z]\$(?:\\|$)")
+_ABSOLUTE_PATH = re.compile(r"^(?:[a-z]:\\|\\\\|\\|~\\|%[a-z_()]+%|\$env:|\$\{env:|\$\{?[a-z_]+\}?\\)")
+_TEMP_PREFIXES = (
+    "%temp%",
+    "%tmp%",
+    "$env:temp",
+    "$env:tmp",
+    "${env:temp}",
+    "${env:tmp}",
+    "$tmpdir",
+    "${tmpdir}",
+    "c:\\windows\\temp",
+    "%systemroot%\\temp",
+    "%windir%\\temp",
+    "\\tmp",
+    "\\var\\tmp",
+)
+_NULL_SINKS = frozenset({"nul", "$null", "\\dev\\null", "\\dev\\stdout", "\\dev\\stderr"})
+
+
+def _persistent_destination(raw: str) -> bool:
+    """Whether *raw* names a path a run leaves behind: absolute and outside temp."""
+    path = raw.strip().strip("\"'").lower().replace("/", "\\")
+    if not path or path in _NULL_SINKS:
+        return False
+    if _ADMIN_SHARE.match(path):
+        return True
+    if not _ABSOLUTE_PATH.match(path):
+        return False
+    if "\\appdata\\local\\temp" in path:
+        return False
+    return not any(path == prefix or path.startswith(prefix + "\\") for prefix in _TEMP_PREFIXES)
+
+
+def _statements(text: str) -> list[list[str]]:
+    """*text* split into statements of tokens; a quoted argument with a space
+    (``powershell -c "..."``, ``cmd /c "..."``) is also read as its own text."""
+    statements: list[list[str]] = [[]]
+    nested: list[list[str]] = []
+    for token in _STATEMENT_TOKEN.findall(_STREAM_MERGE.sub(" ", text)):
+        if token in _SEPARATORS:
+            statements.append([])
+            continue
+        if token[:1] in "\"'" and " " in token:
+            nested.extend(_statements(token[1:-1]))
+        statements[-1].append(token.strip("\"'"))
+    return [statement for statement in statements + nested if statement]
+
+
+def _flag_value(args: list[str], flags: tuple[str, ...], *, case_sensitive: bool = False) -> str | None:
+    """The value after the first of *flags* in *args* (``-o x``, ``-o=x``, ``-OutFile:x``)."""
+    for index, arg in enumerate(args):
+        key = arg if case_sensitive else arg.lower()
+        for flag in flags:
+            if key == flag:
+                return args[index + 1] if index + 1 < len(args) else None
+            if key.startswith((flag + "=", flag + ":")) and len(arg) > len(flag) + 1:
+                return arg[len(flag) + 1 :]
+    return None
+
+
+def _positionals(args: list[str], *, windows: bool) -> list[str]:
+    """The arguments of *args* that are not switches (``-x``, and ``/x`` for a Windows verb)."""
+    return [a for a in args if not a.startswith("-") and not (windows and _WINDOWS_SWITCH.match(a))]
+
+
+def _powershell_positionals(args: list[str]) -> list[str]:
+    """The positional arguments of a PowerShell cmdlet call: a ``-Flag value``
+    pair is skipped whole (``-Encoding utf8``, ``-Value 1``), a switch alone."""
+    positionals: list[str] = []
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        if arg.startswith("-"):
+            skip = ":" not in arg and arg.lower() not in _POWERSHELL_SWITCHES
+            continue
+        positionals.append(arg)
+    return positionals
+
+
+def _redirect_targets(tokens: list[str]) -> list[str]:
+    """The targets of the ``>`` / ``>>`` redirections of a statement."""
+    targets: list[str] = []
+    for index, token in enumerate(tokens):
+        match = re.match(r"^\d?>>?(.*)$", token)
+        if not match:
+            continue
+        target = match.group(1) or (tokens[index + 1] if index + 1 < len(tokens) else "")
+        if target:
+            targets.append(target)
+    return targets
+
+
+def _write_destinations(verb: str, args: list[str]) -> list[str]:
+    """The destinations a file-writing *verb* writes with *args*."""
+    if verb in _DOWNLOAD_OUTPUT_FLAGS:
+        value = _flag_value(args, _DOWNLOAD_OUTPUT_FLAGS[verb], case_sensitive=verb in ("curl", "wget"))
+        return [value] if value else []
+    if verb == "certutil":
+        if not any(a.lower() in ("-urlcache", "/urlcache") for a in args):
+            return []
+        files = [a for a in _positionals(args, windows=True) if "://" not in a]
+        return files[-1:]
+    if verb == "new-item":
+        if (_flag_value(args, ("-itemtype", "-type")) or "").lower() != "file":
+            return []
+        value = _flag_value(args, ("-path",))
+        return [value] if value else _positionals(args, windows=False)[:1]
+    if verb in _PATH_VERBS:
+        value = _flag_value(args, _VALUE_FLAGS[1:])
+        if value:
+            return [value]
+        if verb == "tee":
+            return _positionals(args, windows=False)
+        return _powershell_positionals(args)[:1]
+    value = _flag_value(args, ("-destination",))
+    if value:
+        return [value]
+    positionals = _positionals(args, windows=verb in ("copy", "xcopy", "robocopy", "move", "expand"))
+    if len(positionals) < 2:
+        return []
+    return [positionals[1]] if verb == "robocopy" else [positionals[-1]]
+
+
+def file_write_markers(command: str) -> list[str]:
+    """The file-writing verbs of *command* whose destination outlives the run.
+
+    Names each verb once, in the order met: ``expand outside temp``,
+    ``Copy-Item outside temp``, ``> outside temp`` for a redirection.
+    """
+    found: list[str] = []
+    for tokens in _statements(command or ""):
+        redirects = _redirect_targets(tokens)
+        if any(_persistent_destination(target) for target in redirects) and "> outside temp" not in found:
+            found.append("> outside temp")
+        plain = [
+            token
+            for i, token in enumerate(tokens)
+            if not re.match(r"^\d?>", token) and not (i and re.match(r"^\d?>>?$", tokens[i - 1]))
+        ]
+        # The first write verb of the statement, so `cmd /c copy` and `sudo cp` count.
+        for index, token in enumerate(plain):
+            verb = re.sub(r"\.exe$", "", token.lower().rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+            if verb not in _WRITE_VERBS:
+                continue
+            if any(_persistent_destination(d) for d in _write_destinations(verb, plain[index + 1 :])):
+                name = f"{token.rsplit(chr(92), 1)[-1]} outside temp"
+                if name.lower() not in (f.lower() for f in found):
+                    found.append(name)
+            break
+    return found
+
+
 def destructive_command_markers(command: str) -> list[str]:
-    """The destructive patterns *command* matches, in list order."""
+    """The destructive patterns *command* matches, in list order, then its
+    file writes outside temp (:func:`file_write_markers`)."""
     text = command or ""
-    return [name for name, pattern in _DESTRUCTIVE_COMMAND_PATTERNS if pattern.search(text)]
+    markers = [name for name, pattern in _DESTRUCTIVE_COMMAND_PATTERNS if pattern.search(text)]
+    return markers + file_write_markers(text)
 
 
 def destructive_without_cleanup(payload: Any) -> list[str]:
@@ -1521,6 +1702,53 @@ TECHNICAL_EXPECTATION_TYPES = ["PREVENTION", "DETECTION", "VULNERABILITY"]
 #: expectations (MANUAL / ARTICLE / CHALLENGE) belong to the manual, email and
 #: challenge inject contracts, never to a payload.
 PAYLOAD_EXPECTATION_TYPES = ["PREVENTION", "DETECTION", "VULNERABILITY"]
+
+#: The ``expectation_type`` values an inject's ``inject_content.expectations``
+#: may carry: the stored types plus LOGGING, OpenAEV's newer payload type.
+INJECT_CONTENT_EXPECTATION_TYPES = [*EXPECTATION_TYPES, "LOGGING"]
+
+#: One well-formed item of ``inject_content.expectations``, quoted in refusals.
+_EXPECTATION_EXAMPLE = (
+    '{"expectation_type": "VULNERABILITY", "expectation_name": "Not vulnerable", '
+    '"expectation_description": "", "expectation_score": 100, '
+    '"expectation_expectation_group": false, '
+    '"expectation_expected_security_platform_types": []}'
+)
+
+
+def inject_content_expectations_refusal(content: Any) -> str | None:
+    """Refuse an ``inject_content`` whose ``expectations`` OpenAEV cannot read.
+
+    OpenAEV stores ``inject_content`` as free JSON at create and update, and
+    deserialises ``expectations`` into ``Expectation`` objects only when the
+    inject executes: a list of type names such as ``["VULNERABILITY"]`` is
+    accepted, then the execution fails (#4782). This check runs before any
+    call. Absent ``expectations`` (the contract's predefined ones apply) and a
+    content that is not a JSON object pass. Returns the refusal, or None.
+    """
+    if not isinstance(content, dict) or "expectations" not in content:
+        return None
+    expectations = content["expectations"]
+    head = (
+        "Nothing was sent to OpenAEV: content.expectations must be an array of "
+        "objects, each with expectation_type, expectation_name, expectation_score "
+        "(and optionally expectation_description, expectation_expectation_group, "
+        "expectation_expected_security_platform_types), never type names."
+    )
+    tail = (
+        f" Allowed expectation_type values: {', '.join(INJECT_CONTENT_EXPECTATION_TYPES)}."
+        f" Example item: {_EXPECTATION_EXAMPLE}. Leave expectations out to keep the"
+        " contract's predefined ones."
+    )
+    if not isinstance(expectations, list):
+        return f"{head} Got {type(expectations).__name__}.{tail}"
+    for index, item in enumerate(expectations):
+        if not isinstance(item, dict):
+            return f"{head} Item {index} is {json.dumps(item)}.{tail}"
+        expectation_type = item.get("expectation_type")
+        if expectation_type not in INJECT_CONTENT_EXPECTATION_TYPES:
+            return f"{head} Item {index} has expectation_type {json.dumps(expectation_type)}.{tail}"
+    return None
 
 #: ``SecurityPlatform.SECURITY_PLATFORM_TYPE`` - the product families an
 #: expectation can be scoped to. Empty scope for a given expectation means
@@ -3259,6 +3487,9 @@ def _fmt_injector_contract(c: dict) -> str:
         executor = payload.get("command_executor") or payload.get("payload_executor")
         if executor:
             lines.append(f"  Executor: {executor}")
+        cleanup = _fmt_cleanup_line(payload, "payload", runs_a_command="payload_cleanup_command" in payload)
+        if cleanup:
+            lines.append(cleanup)
     payload_based = _is_payload_based_contract(c)
     lines.append(_KIND_PAYLOAD if payload_based else _KIND_NATIVE)
     if c.get("injector_contract_platforms"):
@@ -3409,7 +3640,66 @@ def _fmt_contract_fields(content: Any) -> list[str]:
     return lines
 
 
-def _fmt_payload(p: dict, base_url: str = "") -> str:
+_CLEANUP_SHOWN_CHARS = 300
+
+
+def _fmt_cleanup_line(record: dict[str, Any], prefix: str, *, runs_a_command: bool) -> str | None:
+    """The ``Cleanup:`` line of a payload (prefix ``payload``) or action (``action``).
+
+    A cleanup command shows its executor and first 300 characters; an empty
+    or null one on a command reads ``none``. A field the API did not return
+    is unknown, never ``none`` (xtm-one #4651, after #3116): an agent decides
+    on this line whether a destructive command leaves its target clean.
+    """
+    key = f"{prefix}_cleanup_command"
+    command = str(record.get(key) or "").strip()
+    if command:
+        executor = record.get(f"{prefix}_cleanup_executor") or "?"
+        return f"  Cleanup: {executor}: {command[:_CLEANUP_SHOWN_CHARS]}"
+    if not runs_a_command:
+        return None
+    if key in record:
+        return "  Cleanup: none"
+    return "  Cleanup: unknown - not returned by this read; read the payload with get_openaev_payload."
+
+
+def _fmt_prerequisite_lines(prerequisites: Any) -> list[str]:
+    """One line per prerequisite: executor, get command, check command."""
+    if not isinstance(prerequisites, list) or not prerequisites:
+        return []
+    lines = ["  Prerequisites:"]
+    for pre in prerequisites:
+        if not isinstance(pre, dict):
+            continue
+        parts = [str(pre.get("executor") or "?")]
+        if pre.get("get_command"):
+            parts.append(f"get: {str(pre['get_command'])[:_CLEANUP_SHOWN_CHARS]}")
+        if pre.get("check_command"):
+            parts.append(f"check: {str(pre['check_command'])[:_CLEANUP_SHOWN_CHARS]}")
+        lines.append("    - " + "; ".join(parts))
+    return lines
+
+
+def _fmt_argument_lines(arguments: Any) -> list[str]:
+    """One line per argument: key, type and default value."""
+    if not isinstance(arguments, list) or not arguments:
+        return []
+    lines = ["  Arguments:"]
+    for arg in arguments:
+        if not isinstance(arg, dict):
+            continue
+        line = f"    - {arg.get('key', '?')} ({arg.get('type', '?')})"
+        if arg.get("default_value") not in (None, ""):
+            line += f", default: {arg['default_value']}"
+        lines.append(line)
+    return lines
+
+
+def _fmt_payload(p: dict[str, Any], base_url: str = "", *, detailed: bool = False) -> str:
+    """Format a payload; *detailed* (the ``get`` read) adds prerequisites and arguments.
+
+    The ``Cleanup:`` line is on every command payload, in the list form too.
+    """
     payload_id = p.get("payload_id", "N/A")
     lines = [f"[Payload] {p.get('payload_name', '?')}"]
     lines.append(f"  ID: {payload_id}")
@@ -3426,6 +3716,13 @@ def _fmt_payload(p: dict, base_url: str = "") -> str:
     if p.get("command_content"):
         cmd = p["command_content"][:300]
         lines.append(f"  Command: {cmd}")
+    runs_a_command = p.get("payload_type") == "Command" or "command_content" in p
+    cleanup = _fmt_cleanup_line(p, "payload", runs_a_command=runs_a_command)
+    if cleanup:
+        lines.append(cleanup)
+    if detailed:
+        lines.extend(_fmt_prerequisite_lines(p.get("payload_prerequisites")))
+        lines.extend(_fmt_argument_lines(p.get("payload_arguments")))
     if p.get("payload_status"):
         lines.append(f"  Status: {p['payload_status']}")
     return "\n".join(lines)
@@ -3761,6 +4058,17 @@ def _fmt_arsenal_action(a: dict, base_url: str = "", *, detailed: bool = False) 
             lines.append(link)
     payload_based = _is_payload_based_contract(a)
     lines.append(_KIND_PAYLOAD if payload_based else _KIND_NATIVE)
+    if detailed:
+        runs_a_command = "command_content" in a or (
+            isinstance(payload, dict) and payload.get("payload_type") == "Command"
+        )
+        cleanup = _fmt_cleanup_line(a, "action", runs_a_command=runs_a_command)
+        if cleanup is None and isinstance(payload, dict):
+            cleanup = _fmt_cleanup_line(payload, "payload", runs_a_command=False)
+        if cleanup:
+            lines.append(cleanup)
+        lines.extend(_fmt_prerequisite_lines(a.get("action_prerequisites")))
+        lines.extend(_fmt_argument_lines(a.get("action_arguments")))
     if a.get("action_injector_type"):
         lines.append(f"  Injector: {a['action_injector_type']}")
     platforms = a.get("action_platforms") or []

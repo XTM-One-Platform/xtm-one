@@ -126,7 +126,7 @@ export default function IntegrationDetail() {
   const canAuthorize = !!integration && canAuthorizeIntegration(integration, user?.id, isAdmin);
 
   const handleOAuth = () => {
-    if (integration) oauth.start(integration.id);
+    if (integration) oauth.start(integration.id, { withCode: Boolean(catalogEntry?.device_sign_in) });
   };
 
   const handleDelete = async () => {

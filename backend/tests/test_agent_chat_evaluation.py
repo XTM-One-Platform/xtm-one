@@ -2736,6 +2736,7 @@ def _mcp_manager(*, failed: list[str] | None = None, unreachable: list[str] | No
         failed_servers=failed or [],
         unreachable_servers=unreachable or [],
         failed_server_durations={},
+        disabled_servers=[],
         auth_broken_servers=AsyncMock(return_value=[]),
     )
 

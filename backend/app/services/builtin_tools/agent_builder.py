@@ -480,6 +480,17 @@ def _unapplied_share_choice_note(integration: Any, share_choice: bool) -> str:
     return ""
 
 
+def _canonical_owner_is(entity: Any, uid: uuid.UUID | str | None) -> bool:
+    """Whether *uid* owns *entity* (ids compared in canonical form)."""
+    owner = getattr(entity, "user_id", None)
+    if owner is None or uid is None:
+        return False
+    try:
+        return uuid.UUID(str(owner)) == uuid.UUID(str(uid))
+    except ValueError:
+        return False
+
+
 async def _load_caller_user_for_builder(_db: AsyncSession, uid: uuid.UUID):
     """Load the caller's ``User`` row.
 
@@ -5251,6 +5262,8 @@ def build_agent_builder_tool(
                     if _g("llm_model_source", None) == "routing"
                     else ["  • LLM model source: decision model (answers config.decision's labels only)"]
                     if _g("llm_model_source", None) == "decision"
+                    else ["  • LLM model source: flow (each turn runs the flow config.flow names)"]
+                    if _g("llm_model_source", None) == "flow"
                     else []
                 ),
                 f"  • LLM model: {_g('llm_model', None) or 'Inherit (platform/user default)'}",
@@ -5914,6 +5927,21 @@ def build_agent_builder_tool(
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
             audience_before = agent_audience(agent)
+            # Share grants and tiers are the owner's and an admin's alone,
+            # as on the REST update (#4681).
+            from app.api.v1.helpers import share_grants_snapshot
+
+            share_grants_before = share_grants_snapshot(agent)
+            # The caller is read before any edit: a read after them would
+            # autoflush the agent UPDATE and wait on another writer of the row
+            # with no lock_timeout, past the bounded versioning lock.
+            # The owner may change the grants whatever its role: no read.
+            # A company-managed agent passed the writable gate only for an
+            # admin (gate 2 of writable_agent_error): no read either.
+            _share_caller_is_admin = bool(getattr(agent, "is_company_managed", False))
+            if not _share_caller_is_admin and not _canonical_owner_is(agent, uid):
+                _share_caller = await _load_caller_user_for_builder(_db, uid)
+                _share_caller_is_admin = bool(getattr(_share_caller, "is_admin", False))
             updated: list[str] = []
             text_read_back = ""
             if text_mode != "replace":
@@ -5992,16 +6020,17 @@ def build_agent_builder_tool(
                     )
             # Refused before anything is written, like the REST body's Literal.
             _model_source = (llm_model_source or "").strip().lower()
-            if _model_source not in ("", "routing", "decision", "none", "clear"):
+            if _model_source not in ("", "routing", "decision", "flow", "none", "clear"):
                 return (
                     "Invalid llm_model_source: use 'routing' to run the agent on "
                     "the platform routing model, 'decision' to make it a decision "
-                    "agent, or 'none' to return it to its own model."
+                    "agent, 'flow' to make each turn run the flow config.flow "
+                    "names, or 'none' to return it to its own model."
                 )
             # On the routing or decision source the agent keeps no model of its
             # own, so a model passed with it would be dropped once written;
             # 'none'/'clear' empties a field and agrees with the source.
-            if _model_source in ("routing", "decision"):
+            if _model_source in ("routing", "decision", "flow"):
                 _own_model = [
                     _name
                     for _name, _val in (
@@ -6012,11 +6041,11 @@ def build_agent_builder_tool(
                     if (_val or "").strip().lower() not in ("", "none", "clear")
                 ]
                 if _own_model:
-                    _runs_on = (
-                        "the platform routing model"
-                        if _model_source == "routing"
-                        else "a decision model (config.decision.model, or the platform's)"
-                    )
+                    _runs_on = {
+                        "routing": "the platform routing model",
+                        "decision": "a decision model (config.decision.model, or the platform's)",
+                        "flow": "the flow config.flow names",
+                    }[_model_source]
                     return (
                         f"llm_model_source '{_model_source}' runs the agent on "
                         f"{_runs_on}, which keeps no model of its own: leave "
@@ -6179,7 +6208,7 @@ def build_agent_builder_tool(
             # model the agent keeps no model of its own.
             if _model_source:
                 agent.llm_model_source = (
-                    _model_source if _model_source in ("routing", "decision") else None
+                    _model_source if _model_source in ("routing", "decision", "flow") else None
                 )
                 updated.append("llm_model_source")
             elif (
@@ -6856,6 +6885,17 @@ def build_agent_builder_tool(
                     try:
                         parse_decision_config(agent.config)
                     except DecisionConfigError as exc:
+                        return f"Error: {exc}"
+                from app.services.flow_agent import (
+                    FlowAgentConfigError,
+                    is_flow_agent,
+                    parse_flow_agent_config,
+                )
+
+                if is_flow_agent(agent):
+                    try:
+                        parse_flow_agent_config(agent.config)
+                    except FlowAgentConfigError as exc:
                         return f"Error: {exc}"
 
             # shared_group_permissions — per-group access map. The pair goes
@@ -7581,6 +7621,20 @@ def build_agent_builder_tool(
                 _skill_pkg_changes = await reconcile_agent_skill_package_bindings(
                     _db, agent
                 )
+
+            # A config grantee edits the configuration, never who reaches the
+            # agent or with which tier (#4681): refused whole, nothing written.
+            from app.api.v1.helpers import share_grants_change_refusal
+
+            _share_refusal = share_grants_change_refusal(
+                uid,
+                _share_caller_is_admin,
+                agent,
+                share_grants_before,
+            )
+            if _share_refusal is not None:
+                await _db.rollback()
+                return f"Cannot update agent **{agent.name}**: {_share_refusal}"
 
             # Every value that changed is versioned, whatever label ``updated``
             # shows it under: the before/after comparison decides.
@@ -11379,7 +11433,7 @@ def build_agent_builder_tool(
 
     async def _create_mcp_server(
         name: str,
-        transport: str = "stdio",
+        transport: str = "streamable_http",
         command: str = "",
         args: str = "",
         url: str = "",
@@ -11390,6 +11444,7 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.mcp_server import MCPServer
+        from app.tools.mcp_client import stdio_server_refusal
 
         try:
             uid = uuid.UUID(user_id)
@@ -11401,6 +11456,8 @@ def build_agent_builder_tool(
         valid_transports = ("stdio", "sse", "streamable_http")
         if transport not in valid_transports:
             return f"Invalid transport: must be one of {', '.join(valid_transports)}"
+        if refusal := stdio_server_refusal(transport):
+            return f"MCP server not created - {refusal}"
         # Canonicalise the free-text transport fields up front so a
         # whitespace-only value (e.g. ``url=" "``) can't slip past the
         # truthiness checks below and persist a blank, unusable server — the
@@ -11502,6 +11559,7 @@ def build_agent_builder_tool(
         from app.core.database import async_session as _builder_session
         from app.core.security import encrypt_value
         from app.models.mcp_server import MCPServer
+        from app.tools.mcp_client import stdio_server_refusal
 
         try:
             uid = uuid.UUID(user_id)
@@ -11640,6 +11698,8 @@ def build_agent_builder_tool(
                 return f"MCP server not updated - {problem}."
 
             updated: list[str] = []
+            if transport and transport != srv.transport and (refusal := stdio_server_refusal(transport)):
+                return f"MCP server not updated - {refusal}"
             if (name or "").strip():
                 srv.name = (name or "").strip()
                 updated.append("name")
@@ -11743,7 +11803,7 @@ def build_agent_builder_tool(
 
         from app.api.v1.helpers import build_mcp_runtime
         from app.services.mcp_user_credentials import credential_for_runtime
-        from app.tools.mcp_client import MCPManager
+        from app.tools.mcp_client import STDIO_DISABLED, MCPManager
 
         try:
             runtime = await build_mcp_runtime(srv, await credential_for_runtime(_db, srv, uid))
@@ -11752,6 +11812,8 @@ def build_agent_builder_tool(
             logger.warning("Tool rediscovery failed for MCP server %s", srv.id, exc_info=True)
             return " Its tools were not rediscovered: the connection failed."
         tools = result.get("tools") or []
+        if result.get("error_code") == STDIO_DISABLED:
+            return f" Its tools were not rediscovered: {result.get('message')}"
         if result.get("status") not in ("ok", "auth_required") or not tools:
             return " Its tools were not rediscovered: the server did not list any."
         srv.discovered_tools = tools
@@ -13564,7 +13626,7 @@ def build_agent_builder_tool(
             # can bind and run the integration ("use", read_only) or also edit
             # it ("manage", config). The REST route's columns, written as it
             # writes them; the run-time rule that a shared agent only resolves
-            # the bindings its user may use is ``shadow_invisible_bindings``.
+            # the bindings its user may use is ``integration_tools.resolve_agent_integration_bindings``.
             if sharing_given:
                 share_err = await _apply_group_sharing(
                     _db, integ, share_ids, share_perms
@@ -14864,7 +14926,8 @@ def build_agent_builder_tool(
                             "'routing': the platform routing model (small, for "
                             "narrow repeated decisions); 'decision': a decision "
                             "agent, answering only a decision model's pick among "
-                            "config.decision.choices; 'none': its own model."
+                            "config.decision.choices; 'flow': runs "
+                            "config.flow.flow_id; 'none': its own model."
                         ),
                         "default": "",
                     },
@@ -16805,8 +16868,8 @@ def build_agent_builder_tool(
             name="create_mcp_server",
             description=(
                 "Create an MCP (Model Context Protocol) server connection. For "
-                "'stdio' provide command + args; for 'sse'/'streamable_http' "
-                "provide a url (+ optional headers). Secrets in env/headers are "
+                "'sse'/'streamable_http' give a url (+ optional headers); for "
+                "'stdio' command + args. Secrets in env/headers are "
                 "stored encrypted. Attach it to an agent with update_agent "
                 "(mcp_server_ids)."
             ),
@@ -16817,9 +16880,9 @@ def build_agent_builder_tool(
                     "transport": {
                         "type": "string",
                         "description": (
-                            "'stdio' (default), 'sse', or 'streamable_http'"
+                            "'streamable_http' (default), 'sse', or 'stdio'"
                         ),
-                        "default": "stdio",
+                        "default": "streamable_http",
                     },
                     "command": {
                         "type": "string",

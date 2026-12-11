@@ -48,6 +48,19 @@ def test_the_first_build_has_no_previous_one():
     assert data["git_sha"] is None and data["previous_version"] is None and data["previous_git_sha"] is None
     # #3970: the builds the range covers and the ones still seen are always lists.
     assert data["covered_builds"] == [] and data["still_seen_builds"] == []
+    # #4664: a release with nothing older still seen is a complete rollout, and subscribers can filter on it.
+    assert data["rollout_complete"] is True
+    assert "rollout_complete" in next(e for e in pe.catalog() if e["event"] == NAME)["filter_keys"]
+    mixed = pb.release_deployed_data(
+        version="1.0.1",
+        git_sha="",
+        first_seen_at=datetime.now(UTC),
+        previous_version="1.0.0",
+        previous_git_sha=None,
+        still_seen_builds=[{"version": "1.0.0", "git_sha": None}],
+        rollout_complete=False,
+    )
+    assert mixed["rollout_complete"] is False
 
 
 def test_a_previous_build_seen_past_the_settle_limit_reads_as_mixed_versions():
@@ -66,10 +79,12 @@ def test_a_previous_build_seen_past_the_settle_limit_reads_as_mixed_versions():
         new,
     )
     found = pb.rollout([late, newest], ("1.1.0", "bbbbbbb2"), now=late.last_seen_at + timedelta(seconds=30))
-    assert found.state == pb.ROLLOUT_DRAINING and found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    # #4843: the state says it too, never draining beside a mixed-versions sentence.
+    assert found.state == pb.ROLLOUT_MIXED and found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert found.payload()["state"] == "mixed"
     early = pb.ReleaseWindow(old.label, old.version, old.git_sha, old.first_seen_at, new + timedelta(minutes=2), new)
     drain = pb.rollout([early, newest], ("1.1.0", "bbbbbbb2"), now=new + timedelta(minutes=3))
-    assert "may still be draining" in drain.words()
+    assert drain.state == pb.ROLLOUT_DRAINING and "may still be draining" in drain.words()
 
 
 def test_the_event_id_is_stable_per_build_and_fits_a_watch():
@@ -77,6 +92,15 @@ def test_the_event_id_is_stable_per_build_and_fits_a_watch():
     assert a == pb.release_event_id("1.0.0", "abc")
     assert a != pb.release_event_id("1.0.0", "abd") and a != pb.release_event_id("1.0.1", "abc")
     assert len(pb.release_event_id("v" * 100, "f" * 64)) <= 64
+    # #4701: the follow-up of a mixed rollout has its own stable id, within a watch's 64 characters.
+    complete = pb.release_complete_event_id("1.0.0", "abc")
+    assert complete == pb.release_complete_event_id("1.0.0", "abc") and complete != a
+    assert len(pb.release_complete_event_id("v" * 100, "f" * 64)) <= 64
+
+
+def test_the_follow_up_is_a_filter_key_and_false_on_a_release():
+    assert "follow_up" in next(e for e in pe.catalog() if e["event"] == NAME)["filter_keys"]
+    assert _payload()["follow_up"] is False
 
 
 def test_an_own_scope_subscriber_hears_it_without_taking_part():
@@ -103,7 +127,7 @@ def test_an_object_event_is_not_platform_wide():
 async def test_a_first_boot_publishes_once_with_a_stable_id(monkeypatch):
     published: list = []
 
-    async def upsert(db, *, now):
+    async def upsert(db: object, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
         return dict(_payload()) if not published else None
 
     async def publish(name, data, *, event_id=None):
@@ -127,6 +151,33 @@ async def test_a_first_boot_publishes_once_with_a_stable_id(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_follow_up_publishes_under_its_own_id_and_runs_no_release_step(monkeypatch):
+    """#4701: the follow-up of a mixed rollout is published once under the -complete id; the release steps
+    (deployment check, tool notice, ask backfill) already ran with the release and do not run again."""
+    published: list = []
+    follow_up = {**_payload(), "follow_up": True, "rollout_complete": True}
+
+    async def upsert(db: object, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
+        return dict(follow_up)
+
+    async def publish(name, data, *, event_id=None):
+        published.append((name, data, event_id))
+        return event_id
+
+    from app.services import work_item_blocked_refs as refs_mod
+
+    checked: list = []
+    monkeypatch.setattr(pb, "_upsert_running_build", upsert)
+    monkeypatch.setattr(pe, "publish", publish)
+    monkeypatch.setattr(refs_mod, "schedule_release_check", checked.append)
+    await pb.record_running_build(object())
+    assert checked == []
+    [(name, data, event_id)] = published
+    assert name == NAME and data["rollout_complete"] is True and data["follow_up"] is True
+    assert event_id == pb.release_complete_event_id("1.261104.0-dev.abc1234", "abc1234def")
+
+
+@pytest.mark.asyncio
 async def test_a_failed_record_publishes_nothing_and_never_raises(monkeypatch):
     published: list = []
 
@@ -134,7 +185,7 @@ async def test_a_failed_record_publishes_nothing_and_never_raises(monkeypatch):
         async def rollback(self):
             return None
 
-    async def upsert(db, *, now):
+    async def upsert(db: object, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
         raise RuntimeError("database down")
 
     async def publish(name, data, *, event_id=None):

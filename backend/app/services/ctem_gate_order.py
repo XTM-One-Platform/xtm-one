@@ -41,6 +41,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from app.services.ctem_case_gate_records import GATE_ITEM_PREFIXES
@@ -152,14 +153,15 @@ async def pending_decisions(
     if state in CLOSED_STATES:
         return []
 
+    faults = await _open_execution_faults(case_id, user_id=user_id, fixed_version=fixed_version)
     try:
         found = await work_item_service.list_work_items(
             user_id=user_id, correlation_key_prefix="ctem:", search=case_id, open_only=True, limit=50
         )
     except Exception:
         logger.warning("CTEM case pending decisions unreadable; the case read answers without them", exc_info=True)
-        return []
-    pending = [
+        found = []
+    pending = [*faults] + [
         {
             "work_item_id": item.get("id"),
             "key": item.get("correlation_key"),
@@ -173,6 +175,40 @@ async def pending_decisions(
     ]
     pending.sort(key=lambda p: str(p.pop("_at")))
     return pending
+
+
+async def _open_execution_faults(case_id: str, *, user_id: str, fixed_version: str | None) -> list[dict[str, Any]]:
+    """The open OpenAEV execution faults of *case_id* (#4682): its next re-run waits on each.
+
+    Keyed on the injector, never on the case, so the ``ctem:`` read misses them; the case is
+    in their payload. Never raises: an unreadable list answers ``[]``.
+    """
+    from app.agents.openaev_detection_desk import EXECUTION_FAILURE_PREFIX
+    from app.services import work_item as work_item_service
+    from app.services.ctem_decision_retarget import decision_version
+    from app.services.ctem_execution_failure_link import failure_case
+
+    try:
+        found = await work_item_service.list_work_items(
+            user_id=user_id, correlation_key_prefix=EXECUTION_FAILURE_PREFIX, open_only=True, limit=50
+        )
+    except Exception:
+        logger.warning("CTEM case execution faults unreadable; the case read answers without them", exc_info=True)
+        return []
+    return [
+        {
+            "work_item_id": item.get("id"),
+            "key": item.get("correlation_key"),
+            "title": item.get("title"),
+            "deadline": item.get("due_at") or ((item.get("ask") or {}).get("deadline")),
+            **decision_version(item.get("payload"), fixed_version),
+            # The case's next re-run gate is parked behind it until it is answered fixed or accepted.
+            "blocks": "validation",
+            "_at": item.get("created_at") or "",
+        }
+        for item in found
+        if failure_case(item.get("correlation_key"), item.get("payload")) == case_id
+    ]
 
 
 async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
@@ -398,6 +434,34 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
         elif key:
             pending[key] = what
     return list(pending.values())
+
+
+def open_evidence_requests_asked_by(events: Iterable[Any], bound: datetime | None) -> list[str]:
+    """The open evidence requests of *events* last asked at or before *bound* (#3560, #4847). Pure.
+
+    :func:`open_evidence_requests`, less every request whose newest ``open`` event is after *bound*:
+    a question asked later is new and stays open. *bound* ``None``: every open request.
+    """
+    history = list(events)
+    pending = open_evidence_requests(history)
+    if bound is None:
+        return pending
+    limit = _utc(bound)
+    opened: dict[str, datetime | None] = {}
+    for event in history:
+        if getattr(event, "kind", None) == "evidence_request" and getattr(event, "to_value", None) != "answered":
+            opened[" ".join(str(getattr(event, "reason", "") or "").lower().split())] = _utc(getattr(event, "at", None))
+    return [
+        what
+        for what in pending
+        if (at := opened.get(" ".join(what.lower().split()))) is None or limit is None or at <= limit
+    ]
+
+
+def _utc(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:

@@ -680,7 +680,9 @@ async def test_delete_variable_happy_path_commits(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_create_mcp_server_rejects_malformed_env_json():
+async def test_create_mcp_server_rejects_malformed_env_json(monkeypatch):
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
     result = await _call(
         executor,
@@ -1142,9 +1144,11 @@ async def test_update_skill_url_with_whitespace_content_refetches(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_create_mcp_server_validates_transport_fields():
+async def test_create_mcp_server_validates_transport_fields(monkeypatch):
     """A transport/field mismatch must fail fast rather than persist a broken
     server the MCP runtime would later reject."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     stdio = await _call(executor, "create_mcp_server", name="srv", transport="stdio")
@@ -2174,11 +2178,13 @@ async def test_the_builder_saves_a_loopback_token_url_unless_strict(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_create_mcp_server_rejects_whitespace_only_required_field():
+async def test_create_mcp_server_rejects_whitespace_only_required_field(monkeypatch):
     """A whitespace-only command/url must be rejected up front (not persisted as
     a blank, unusable server) — the truthiness validation would otherwise let
     ``url=" "`` through. Mirrors the update_mcp_server whitespace hardening.
     """
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
 
     stdio = await _call(
@@ -2201,6 +2207,8 @@ async def test_update_mcp_server_rejects_transport_switch_without_required_field
     must be rejected before commit, so a transport switch can't persist a
     server the MCP runtime would reject.
     """
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     # A stdio server (has a command, no url). Switching it to 'sse' without
     # also providing a url must be refused.
     srv = SimpleNamespace(
@@ -2619,6 +2627,8 @@ async def test_update_mcp_server_handles_null_transport_fields(monkeypatch):
 async def test_create_mcp_server_handles_null_command(monkeypatch):
     """``null`` command with the stdio transport must yield the friendly
     "requires a 'command'" validation message, not ``None.strip()`` crash."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", False)
     created: list = []
     monkeypatch.setattr(database, "async_session", _session_factory(created))
     _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
@@ -4590,7 +4600,9 @@ async def test_update_agent_sets_llm_provider_and_provider_id(monkeypatch):
     """llm_provider + llm_provider_id are editable (full parity with REST
     UpdateAgentRequest, which exposes both)."""
     pid = str(uuid.uuid4())
-    agent = Agent(id=uuid.uuid4(), name="Pinned")
+    owner = uuid.uuid4()
+    # The caller owns the agent: no caller read for the share-grant guard.
+    agent = Agent(id=uuid.uuid4(), name="Pinned", user_id=owner)
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     # The provider config lock (advisory, then rows), then the config
@@ -4601,7 +4613,7 @@ async def test_update_agent_sets_llm_provider_and_provider_id(monkeypatch):
         _session_factory(created, execute_results=[None, None, uuid.UUID(pid)]),
     )
 
-    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
     result = await _call(
         executor,
         "update_agent",
@@ -4996,9 +5008,12 @@ async def test_update_agent_shared_group_permissions_empty_dict_collapses_to_non
     """An empty shared_group_permissions dict collapses to None (parity with
     REST, both through ``normalize_group_grants``); a non-empty map is kept."""
     gid = str(uuid.uuid4())
+    owner = uuid.uuid4()
+    # Share grants are the owner's to change (#4681).
     agent = Agent(
         id=uuid.uuid4(),
         name="Shared",
+        user_id=owner,
         shared_group_ids=[gid],
         shared_group_permissions={gid: "config"},
     )
@@ -5009,7 +5024,7 @@ async def test_update_agent_shared_group_permissions_empty_dict_collapses_to_non
         database, "async_session", _session_factory(created, execute_results=[[(gid,)]])
     )
 
-    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
     # Empty dict → None (never persisted as non-canonical {}).
     empty = await _call(
         executor,
@@ -5037,13 +5052,15 @@ async def test_update_agent_group_grants_go_through_the_rest_writer(monkeypatch)
     """``update_agent`` stores group grants as the REST routes do: an
     added group must exist, an unknown tier is refused, and nothing is written."""
     stored, unknown = str(uuid.uuid4()), str(uuid.uuid4())
-    agent = Agent(id=uuid.uuid4(), name="Shared", shared_group_ids=[stored])
+    owner = uuid.uuid4()
+    # Share grants are the owner's to change (#4681).
+    agent = Agent(id=uuid.uuid4(), name="Shared", user_id=owner, shared_group_ids=[stored])
     _stub_writable_agent(monkeypatch, agent=agent)
     created: list = []
     monkeypatch.setattr(
         database, "async_session", _session_factory(created, execute_results=[[(stored,)]])
     )
-    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(owner))
 
     added = await _call(
         executor, "update_agent", agent_id=str(agent.id), shared_group_ids=f"{stored},{unknown}"
@@ -5060,6 +5077,38 @@ async def test_update_agent_group_grants_go_through_the_rest_writer(monkeypatch)
     assert tier.content.startswith("Cannot share agent **Shared**: Invalid share permission.")
     assert (agent.shared_group_ids, agent.shared_group_permissions) == ([stored], None)
     assert [session.commits for session in created] == [0, 0]
+
+
+@pytest.mark.asyncio
+async def test_update_agent_refuses_a_grant_change_by_a_non_owner_non_admin(monkeypatch):
+    """A ``config`` grantee (not the owner, not an admin) raising a group's
+    tier through ``update_agent`` is refused whole and nothing is committed (#4681)."""
+    gid = str(uuid.uuid4())
+    agent = Agent(
+        id=uuid.uuid4(),
+        name="Shared",
+        user_id=uuid.uuid4(),
+        shared_group_ids=[gid],
+        shared_group_permissions={gid: "config"},
+    )
+    _stub_writable_agent(monkeypatch, agent=agent)
+    _admin_caller(monkeypatch, is_admin=False)
+    created: list = []
+    monkeypatch.setattr(
+        database, "async_session", _session_factory(created, execute_results=[[(gid,)]])
+    )
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(
+        executor,
+        "update_agent",
+        agent_id=str(agent.id),
+        shared_group_permissions=f'{{"{gid}": "config_with_chats"}}',
+    )
+    assert "Only the owner or an admin can change who this agent is shared with" in (
+        result.content
+    )
+    assert all(session.commits == 0 for session in created)
 
 
 @pytest.mark.asyncio
@@ -6318,3 +6367,47 @@ async def test_update_mcp_server_of_a_routed_server_judges_only_what_the_url_spe
 
     assert not result.is_error, result.content
     assert srv.url == "http://10.0.0.5:8080/sse"
+
+
+@pytest.mark.asyncio
+async def test_create_mcp_server_refuses_stdio_while_the_platform_disables_it(monkeypatch):
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", True)
+    created: list = []
+    monkeypatch.setattr(database, "async_session", _session_factory(created))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(executor, "create_mcp_server", name="srv", transport="stdio", command="node")
+
+    assert "stdio MCP servers are disabled on this platform" in result.content
+    assert created == [] or created[0].commits == 0
+
+
+@pytest.mark.asyncio
+async def test_create_mcp_server_defaults_to_streamable_http():
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(executor, "create_mcp_server", name="srv")
+
+    assert "the 'streamable_http' transport requires a 'url'" in result.content
+
+
+@pytest.mark.asyncio
+async def test_update_mcp_server_refuses_a_switch_to_stdio_while_the_platform_disables_it(monkeypatch):
+    monkeypatch.setattr(config_module.settings, "disable_stdio_mcp_servers", True)
+    srv = SimpleNamespace(
+        id=uuid.uuid4(),
+        name="Remote MCP",
+        transport="streamable_http",
+        command=None,
+        url="https://mcp.example.com",
+    )
+    _stub_manageable_gate(monkeypatch, entity=srv)
+    created: list = []
+    monkeypatch.setattr(database, "async_session", _session_factory(created))
+    _, executor = build_agent_builder_tool(SimpleNamespace(), str(uuid.uuid4()))
+
+    result = await _call(executor, "update_mcp_server", server_id=str(srv.id), transport="stdio", command="node")
+
+    assert "stdio MCP servers are disabled on this platform" in result.content
+    assert srv.transport == "streamable_http"
+    assert created[0].commits == 0

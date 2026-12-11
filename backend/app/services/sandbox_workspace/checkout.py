@@ -55,6 +55,9 @@ RECORD_NAME = ".xtm-checkout"
 LEGACY_RECORD_NAME = ".xtm-checkout.json"
 #: Every name a checkout record may carry, the current one first.
 RECORD_NAMES = (RECORD_NAME, LEGACY_RECORD_NAME)
+#: The files the platform writes at a checkout's root that are never a change of the repository: the record
+#: under either name and the git history bundle of a ``history=true`` checkout (``history.BUNDLE_NAME``, #4622).
+CHECKOUT_FILES = (*RECORD_NAMES, ".xtm-history.bundle")
 #: The record's format version: a reader refuses a version it does not know.
 RECORD_VERSION = 1
 #: Directory names an install or a tool writes: a file under one, outside the scope, is never named (#10144).
@@ -201,7 +204,7 @@ class CheckoutRecord:
         out: list[str] = []
         for path in workspace_paths:
             repo_path = self.repo_path(path)
-            if repo_path and repo_path not in RECORD_NAMES and not self.tracks(repo_path):
+            if repo_path and repo_path not in CHECKOUT_FILES and not self.tracks(repo_path):
                 out.append(repo_path)
         return sorted(set(out))
 
@@ -328,7 +331,7 @@ def outside_baseline(
         if not text.startswith(prefix):
             continue
         repo_path = text[len(prefix) :]
-        if repo_path in RECORD_NAMES or repo_path in known or any(is_under(repo_path, s) for s in subs):
+        if repo_path in CHECKOUT_FILES or repo_path in known or any(is_under(repo_path, s) for s in subs):
             continue
         if is_generated(repo_path):
             continue
@@ -521,7 +524,7 @@ def changes_since(
     ignored = 0
     for workspace_path, entry in entries.items():
         repo_path = record.repo_path(str(workspace_path))
-        if repo_path is None or repo_path in RECORD_NAMES:
+        if repo_path is None or repo_path in CHECKOUT_FILES:
             continue
         try:
             repo_path = normalize(repo_path)

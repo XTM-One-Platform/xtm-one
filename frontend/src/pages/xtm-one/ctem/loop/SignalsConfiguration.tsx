@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The signals configuration page (#4640, distribution S1b of #4639), reached from the Signals header button
+ * "Configuration": `/ctem/signals/configuration/<tab>` (its own route in App.tsx; `/ctem/signals/configuration`
+ * and the former `/ctem/signals/sources` redirect to it), with "Back to Signals" first and three tabs.
+ *
+ * - Sources: one row per integration of a finding source, its intake switch (#4642: off, the integration is never
+ *   read and its deliveries keep nothing), the kinds of finding it produces, its open findings of 30 days, its last
+ *   sighting, the trigger paths it can feed and its state. Administrators switch the intake; a reader sees it.
+ * - Paths: the trigger paths by lens and the sources each one routes (the former signal sources page, #1519),
+ *   with the case opening switch.
+ * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default and shown as coming until its slice ships.
+ */
+import { useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Icon } from "@filigran/design-system";
+import { BackButton } from "@/components/ui/back-button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { useRowIsTarget } from "@/components/ui/row-target-context";
+import { DateTimeCell } from "@/components/ui/date-time-cell";
+import { DetailTabs, type DetailTab } from "@/components/ui/detail-tabs";
+import { ListPageHeader } from "@/components/ui/list-page-header";
+import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { SegmentedFilter } from "@/components/ui/segmented-filter";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { ProviderLogo } from "@/components/ui/provider-logo";
+import { Switch } from "@/components/ui/switch";
+import { useToast } from "@/components/ui/toast";
+import { Tip } from "@/components/ui/tooltip";
+import { TruncatedText } from "@/components/ui/truncated-text";
+import {
+  useChangeCtemSources,
+  useCtemAddedSources,
+  useCtemSignalPaths,
+  useCtemSourceCatalog,
+  type CtemAddedSource,
+  type CtemSourceRef,
+} from "@/hooks/api/useCtemSignalsApi";
+import { useAuth } from "@/hooks/useAuth";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
+import { readTableState, storedPageSize, type DataTableDefaults } from "@/lib/data-table-state";
+import { useFormatter } from "@/i18n";
+import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { cn } from "@/lib/utils";
+import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
+import { AddSourceDialog } from "./AddSourceDialog";
+import { SignalPathsTab } from "./SignalPathsTab";
+import { SignalsOverviewTab } from "./SignalsOverviewTab";
+import { SignalsRoutingMatrix } from "./SignalsRoutingMatrix";
+import {
+  CONFIGURATION_TABS,
+  configurationHref,
+  DESTINATION_MODULES,
+  DESTINATION_PURPOSE,
+  readConfigurationTab,
+  signalSourceHref,
+  type ConfigurationTab,
+  type DestinationModule,
+} from "./signals-configuration";
+import {
+  ADDED_SOURCE_STATE_LABEL,
+  addedSourceKey,
+  addedSourceName,
+  addedSourceState,
+  FINDING_KIND_LABEL,
+  findingKindLabel,
+  sourceRefOfKey,
+  sourcesApiSort,
+  type AddedSourceState,
+} from "./signals-sources-model";
+import { SIGNALS_PATH } from "./signals-route";
+
+/** The tab labels. @i18n-keys */
+const TAB_LABEL = { overview: "Overview", sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
+const TAB_GLYPH = { overview: "layout-dashboard", sources: "satellite-dish", paths: "route", destinations: "send" } as const;
+
+/** The views of the Sources tab: the table, or the routing matrix (#4686 slice 3c). @i18n-keys */
+const SOURCES_VIEW_LABEL = { table: "Table", matrix: "Routing matrix" } as const;
+type SourcesView = keyof typeof SOURCES_VIEW_LABEL;
+
+function providerName(provider: string): string {
+  return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
+}
+
+export default function SignalsConfiguration() {
+  const { t_i18n } = useFormatter();
+  const { tab: segment } = useParams();
+  const tab = readConfigurationTab(segment);
+  // Each tab names its own route: the page sits under /ctem/signals, so the bar never derives it from the path.
+  const tabs: DetailTab<ConfigurationTab>[] = CONFIGURATION_TABS.map((key) => ({
+    key,
+    label: TAB_LABEL[key],
+    glyph: TAB_GLYPH[key],
+    to: configurationHref(key),
+    testId: `ctem-signals-configuration-tab-${key}`,
+  }));
+  return (
+    <div className="space-y-4" data-testid="ctem-signals-configuration-page">
+      <BackButton to={SIGNALS_PATH} label="Back to Signals" />
+      <ListPageHeader
+        title={t_i18n("Signals configuration")}
+        info={t_i18n("Where the findings come from, which trigger paths route them to the exposure management loop, and which modules they are pushed to.")}
+        infoLabel={t_i18n("About the signals configuration")}
+        actions={tab === "paths" ? <CaseOpeningSwitch testId="ctem-signal-sources-case-opening" /> : undefined}
+      />
+      <DetailTabs tabs={tabs} active={tab} ariaLabel={t_i18n("Signals configuration")} testId="ctem-signals-configuration-tabs" />
+      {tab === "overview" && <SignalsOverviewTab />}
+      {tab === "sources" && <SourcesTab />}
+      {tab === "paths" && (
+        <div data-testid="ctem-signal-sources-page">
+          <SignalPathsTab />
+        </div>
+      )}
+      {tab === "destinations" && <DestinationsTab />}
+    </div>
+  );
+}
+
+/** A row's path count with the path names on hover: one tab stop of its own only when the row is not the target (#12070). */
+function PathCount({ count }: { count: number }) {
+  const { t_i18n } = useFormatter();
+  const rowIsTarget = useRowIsTarget();
+  return (
+    <span tabIndex={rowIsTarget ? undefined : 0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
+      {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count })}
+    </span>
+  );
+}
+
+const SOURCES_URL_KEY = "src_";
+const SOURCES_STORAGE_KEY = "ctem-signals-sources";
+const SOURCES_PAGE_SIZE = 25;
+const SOURCES_SORT = { key: "name", direction: "asc" } as const;
+
+/**
+ * The Sources tab (#4686): only the sources someone added, the single list of what feeds the signals. Being listed is
+ * intake on; Pause keeps the routes; Remove takes the routes with it. Searched, filtered and paged on the server, so it
+ * holds hundreds of rows. Columns are content-sized: a flexible name column capped with an ellipsis, numbers narrow
+ * and right-aligned, the state at its longest label, the paths as a plain count with the names in a tooltip.
+ */
+function SourcesTab() {
+  const { t_i18n } = useFormatter();
+  const { isAdmin } = useAuth();
+  const { toast } = useToast();
+  const [searchParams] = useSearchParams();
+  // The view is a display choice of this tab, not a route (path routes gate #10203): kept in the component.
+  const [view, setView] = useState<SourcesView>("table");
+  const [adding, setAdding] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [ConfirmEl, confirm] = useConfirm();
+  const navigate = useNavigate();
+  const change = useChangeCtemSources();
+  const { count } = useNumberFormat();
+  const defaults: DataTableDefaults = { sort: SOURCES_SORT, pageSize: storedPageSize(SOURCES_STORAGE_KEY, SOURCES_PAGE_SIZE) };
+  const table = readTableState(searchParams, SOURCES_URL_KEY, defaults);
+  const sources = useCtemAddedSources(
+    {
+      q: table.search,
+      // Every selected provider: the filter is multi-select, the API filters on the list (B7 on #4736).
+      providers: table.filters.provider ?? [],
+      states: table.filters.state ?? [],
+      kinds: table.filters.kind ?? [],
+      sort: sourcesApiSort(table.sort),
+      offset: table.page * table.pageSize,
+      limit: table.pageSize,
+    },
+    isAdmin,
+  );
+  const catalog = useCtemSourceCatalog(isAdmin);
+  const { data: pathData } = useCtemSignalPaths();
+  const pathLabel = new Map((pathData?.paths ?? []).map((p) => [p.id, t_i18n(p.label)]));
+  if (!isAdmin) {
+    return (
+      <p className="content-base text-default-secondary" data-testid="ctem-signals-sources-admin-only">
+        {t_i18n("Only an administrator sees and changes the signal sources.")}
+      </p>
+    );
+  }
+  const rows = sources.data?.sources ?? [];
+  const pathNames = (r: CtemAddedSource) => r.paths.map((p) => pathLabel.get(p) ?? p).join(", ");
+  const kindsText = (r: CtemAddedSource) => (r.kinds ?? []).map((k) => t_i18n(findingKindLabel(k))).join(", ");
+  const nameOf = (r: CtemAddedSource) => addedSourceName(r, providerName);
+
+  const run = (action: "pause" | "resume" | "remove", refs: CtemSourceRef[]) =>
+    change.mutate(
+      { action, sources: refs },
+      {
+        onSuccess: () => {
+          setSelected([]);
+          toast({
+            title: t_i18n(SOURCE_ACTION_DONE[action], { count: refs.length }),
+            variant: "success",
+          });
+        },
+        onError: (err) => toast({ title: t_i18n("The sources were not changed"), description: err.message, variant: "error" }),
+      },
+    );
+  const remove = async (refs: CtemSourceRef[], routed: number) => {
+    const ok = await confirm({
+      title: t_i18n("{count, plural, =0 {Remove no source?} one {Remove this source?} other {Remove # sources?}}", { count: refs.length }),
+      description: t_i18n(
+        "{paths, plural, =0 {It feeds no trigger path.} one {Its routes to # trigger path are removed with it.} other {Its routes to # trigger paths are removed with it.}} The signals already recorded stay.",
+        { paths: routed },
+      ),
+      confirmLabel: t_i18n("Remove"),
+    });
+    if (ok) run("remove", refs);
+  };
+
+  const columns: DataTableColumn<CtemAddedSource>[] = [
+    {
+      key: "name",
+      header: "Source",
+      // The primary name column takes the free width: the table spans its card like every other table (Sam, 10 Dec 2026,
+      // #4686 "Column widths"); the secondary columns step aside below 56rem (hideBelow), so 1080 never scrolls (B5 on #4736).
+      fill: true,
+      cell: (r) => (
+        // The primary column takes the free width; a long name ends with an ellipsis (#4686 "Column widths").
+        <span className="flex min-w-0 items-center gap-2">
+          <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
+          <span className="block min-w-0 flex-1">
+            <TruncatedText text={nameOf(r)} className="block" />
+            {r.integration_id && (
+              <TruncatedText text={providerName(r.provider)} className="block content-compact text-default-secondary" />
+            )}
+          </span>
+        </span>
+      ),
+      sortValue: (r) => nameOf(r).toLowerCase(),
+      csv: (r) => nameOf(r),
+    },
+    {
+      key: "kinds",
+      header: "Produces",
+      // Capped with an ellipsis and the full list in its tooltip, so the free width goes to Source (B1, B4 on #4736).
+      cell: (r) => <TruncatedText text={kindsText(r) || "-"} className="max-w-[12rem]" />,
+      sortValue: (r) => kindsText(r),
+      csv: (r) => kindsText(r),
+      hideable: true,
+      // Steps aside with Last finding below 56rem, so the table fits the 846 px card at 1080 in every language (B5 on #4736).
+      hideBelow: "4xl",
+    },
+    {
+      key: "findings",
+      header: "Findings (30 days)",
+      align: "right",
+      cell: (r) => <span className="whitespace-nowrap tabular-nums">{count(r.findings_30d ?? 0)}</span>,
+      sortValue: (r) => r.findings_30d ?? 0,
+      csv: (r) => r.findings_30d ?? 0,
+      firstSort: "desc",
+      hideable: true,
+    },
+    {
+      key: "last_seen",
+      header: "Last finding",
+      cell: (r) => <DateTimeCell value={r.last_seen_at ?? null} />,
+      sortValue: (r) => r.last_seen_at ?? "",
+      csv: (r) => r.last_seen_at ?? "",
+      firstSort: "desc",
+      hideable: true,
+      // Steps aside below 56rem (the 844 px card at 1080), still in the Columns pill and the CSV, as on main (#4670).
+      hideBelow: "4xl",
+    },
+    {
+      key: "paths",
+      header: "Paths",
+      align: "right",
+      sortValue: (r) => r.paths.length,
+      firstSort: "desc",
+      cell: (r) =>
+        r.paths.length === 0 ? (
+          <span className="whitespace-nowrap text-default-secondary">{t_i18n("None")}</span>
+        ) : (
+          <Tip content={pathNames(r)}>
+            <PathCount count={r.paths.length} />
+          </Tip>
+        ),
+      csv: (r) => pathNames(r),
+      interactive: true,
+    },
+    {
+      key: "state",
+      header: "State",
+      cell: (r) => {
+        const state = addedSourceState(r);
+        const icon = SOURCE_STATE_ICON[state];
+        return (
+          <span className="flex items-center gap-1.5 whitespace-nowrap" data-testid="ctem-signals-source-state" data-state={state}>
+            <Icon name={icon.icon} size={16} className={cn("shrink-0", icon.className)} aria-hidden />
+            {t_i18n(ADDED_SOURCE_STATE_LABEL[state])}
+          </span>
+        );
+      },
+      sortValue: (r) => addedSourceState(r),
+      csv: (r) => addedSourceState(r),
+    },
+    {
+      key: "created",
+      header: "Added",
+      cell: (r) => <DateTimeCell value={r.created_at} />,
+      sortValue: (r) => r.created_at ?? "",
+      csv: (r) => r.created_at ?? "",
+      firstSort: "desc",
+      hideable: true,
+    },
+  ];
+  const selectedRefs = selected.map(sourceRefOfKey);
+  const selectedRows = rows.filter((r) => selected.includes(addedSourceKey(r)));
+  const routedOf = (list: CtemAddedSource[]) => new Set(list.flatMap((r) => r.paths)).size;
+  return (
+    <div className="space-y-3" data-testid="ctem-signals-sources">
+      {ConfirmEl}
+      <AddSourceDialog open={adding} onOpenChange={setAdding} />
+      <SegmentedFilter
+        options={(Object.keys(SOURCES_VIEW_LABEL) as SourcesView[]).map((key) => ({ key, label: t_i18n(SOURCES_VIEW_LABEL[key]) }))}
+        value={view}
+        onChange={setView}
+        selection="radio"
+        ariaLabel={t_i18n("Sources view")}
+        testId="ctem-signals-sources-view"
+      />
+      {view === "matrix" ? (
+        <SignalsRoutingMatrix />
+      ) : (
+      <DataTable
+        rows={rows}
+        columns={columns}
+        rowKey={addedSourceKey}
+        server={{ total: sources.data?.total ?? 0 }}
+        // Full width, the Source column takes the free width (#4686 "Column widths" as corrected 10 Dec 2026 22:14Z).
+        // A row opens the source's page (#4686 slice 3b).
+        onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
+        searchPlaceholder={t_i18n("Search sources")}
+        filters={[
+          {
+            key: "provider",
+            label: "Provider",
+            options: (catalog.data?.providers ?? []).map((p) => ({ value: p.provider, label: providerName(p.provider) })),
+          },
+          {
+            key: "kind",
+            label: "Produces",
+            options: Object.entries(FINDING_KIND_LABEL).map(([value, label]) => ({ value, label: t_i18n(label) })),
+          },
+          {
+            key: "state",
+            label: "State",
+            // The four states the State column shows, filtered by the API on the same computed state (B3 on #4736).
+            options: (Object.keys(ADDED_SOURCE_STATE_LABEL) as AddedSourceState[]).map((value) => ({
+              value,
+              label: t_i18n(ADDED_SOURCE_STATE_LABEL[value]),
+            })),
+          },
+        ]}
+        toolbar={
+          <Button className="gap-1.5" onClick={() => setAdding(true)} data-testid="ctem-signals-add-source">
+            <Icon name="plus" size={16} aria-hidden />
+            {t_i18n("Add source")}
+          </Button>
+        }
+        selection={{
+          selected,
+          onChange: setSelected,
+          actions: (
+            <span className="flex gap-2">
+              <Button variant="secondary" size="sm" onClick={() => run("pause", selectedRefs)}>
+                {t_i18n("Pause")}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => run("resume", selectedRefs)}>
+                {t_i18n("Resume")}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void remove(selectedRefs, routedOf(selectedRows))}>
+                {t_i18n("Remove")}
+              </Button>
+            </span>
+          ),
+        }}
+        rowActions={(r) => (
+          <OverflowMenu
+            label={t_i18n("Actions for {name}", { name: r.name })}
+            items={[
+              r.paused
+                ? { id: "resume", label: t_i18n("Resume"), glyph: "circle-play", onSelect: () => run("resume", [r]) }
+                : { id: "pause", label: t_i18n("Pause"), glyph: "circle-stop", onSelect: () => run("pause", [r]) },
+              { id: "remove", label: t_i18n("Remove"), glyph: "trash-2", destructive: true, separatorBefore: true, onSelect: () => void remove([r], r.paths.length) },
+            ]}
+          />
+        )}
+        defaultSort={SOURCES_SORT}
+        defaultPageSize={SOURCES_PAGE_SIZE}
+        storageKey={SOURCES_STORAGE_KEY}
+        exportName="ctem-signals-sources"
+        urlKey={SOURCES_URL_KEY}
+        isLoading={sources.isLoading}
+        isError={sources.isError}
+        onRetry={() => sources.refetch()}
+        emptyLabel={t_i18n("No signal source added")}
+        emptyContent={
+          <div className="space-y-2 content-base text-default-secondary" data-testid="ctem-signals-sources-empty">
+            <p>{t_i18n("No signal source added. Add the integrations you want signals from, then route them to trigger paths.")}</p>
+            <Button className="gap-1.5" onClick={() => setAdding(true)}>
+              <Icon name="plus" size={16} aria-hidden />
+              {t_i18n("Add source")}
+            </Button>
+          </div>
+        }
+        rowTestId="ctem-signals-source-row"
+      />
+      )}
+    </div>
+  );
+}
+
+/** The toast of a bulk action. @i18n-keys */
+const SOURCE_ACTION_DONE = {
+  pause: "{count, plural, =0 {No source paused} one {Source paused} other {# sources paused}}",
+  resume: "{count, plural, =0 {No source resumed} one {Source resumed} other {# sources resumed}}",
+  remove: "{count, plural, =0 {No source removed} one {Source removed} other {# sources removed}}",
+} as const;
+
+const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circle-stop" | "circle-alert" | "circle-plus"; className: string }> = {
+  reading: { icon: "circle-check", className: "text-feedback-success-primary" },
+  paused: { icon: "circle-stop", className: "text-default-secondary" },
+  error: { icon: "circle-alert", className: "text-feedback-error-primary" },
+  not_connected: { icon: "circle-plus", className: "text-default-secondary" },
+  pass_not_set_up: { icon: "circle-alert", className: "text-feedback-warning-primary" },
+  unrouted: { icon: "circle-alert", className: "text-feedback-warning-primary" },
+};
+
+
+function DestinationCard({ module }: { module: DestinationModule }) {
+  const { t_i18n } = useFormatter();
+  return (
+    <Card data-testid="ctem-signals-destination" data-module={module} className="flex flex-col">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          <ProviderLogo provider={module} className="size-5 shrink-0" decorative />
+          <span className="truncate">{providerName(module)}</span>
+        </CardTitle>
+        <Badge variant="outline" data-testid="ctem-signals-destination-coming">{t_i18n("Coming")}</Badge>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3 content-base">
+        <p className="text-default-secondary">{t_i18n(DESTINATION_PURPOSE[module])}</p>
+        <div className="mt-auto flex items-center justify-between gap-3">
+          <span className="text-default-secondary">{t_i18n("Off")}</span>
+          <Tip content={t_i18n("This destination ships in a coming release")}>
+            <span tabIndex={0} className="inline-flex rounded-sm">
+              <Switch checked={false} disabled aria-label={t_i18n("Push findings to {module}", { module: providerName(module) })} />
+            </span>
+          </Tip>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DestinationsTab() {
+  const { t_i18n } = useFormatter();
+  return (
+    // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).
+    <div className="@container space-y-3" data-testid="ctem-signals-destinations">
+      <p className="content-base text-default-secondary">
+        {t_i18n("Push the findings of your sources to the other modules of the XTM Platform. Every destination is off by default.")}
+      </p>
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
+        {DESTINATION_MODULES.map((m) => (
+          <DestinationCard key={m} module={m} />
+        ))}
+      </div>
+    </div>
+  );
+}

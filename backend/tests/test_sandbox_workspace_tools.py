@@ -1969,6 +1969,75 @@ async def test_materialize_repository_passes_sub_paths_to_an_archive_tool_that_n
     assert "public/video.mp4 (outside the sub_paths of an archive over its limit)" in result.content
 
 
+@pytest.mark.parametrize("bundle_registered_first", [True, False])
+async def test_materialize_repository_reads_the_archive_whatever_the_order_of_the_history_bundle(
+    store: MemoryWorkspaceStore, bundle_registered_first: bool
+) -> None:
+    """#4622 retest: the history bundle registered as a fetched file before the archive was read as the archive
+    ('not a gzip file'); the archive is found by name, the bundle written apart."""
+    from app.services.sandbox_workspace.history import BUNDLE_NAME
+    from app.tools.base import register_fetched_file
+
+    conversation, user = uuid.uuid4(), uuid.uuid4()
+    composite, _ = _composite(conversation, user)
+    executor = CallableToolExecutor()
+
+    async def download_github_repository_archive(repo: str, ref: str = "", history: bool = False) -> ToolResult:
+        bundle = FileRef.from_bytes(
+            data=b"# v2 git bundle\n", filename=BUNDLE_NAME, content_type="application/octet-stream"
+        )
+        archive = FileRef.from_bytes(data=_fixture_archive(), filename="a.tar.gz", content_type="application/gzip")
+        if bundle_registered_first:
+            register_fetched_file(None, bundle)
+        register_fetched_file(None, archive)
+        return ToolResult(
+            tool_call_id="",
+            content="archive",
+            files=[archive, bundle],
+            structured={"history": True, "history_note": "History: 1 branch(es)."},
+        )
+
+    executor.register("download_github_repository_archive", download_github_repository_archive)
+    composite.add_tools(
+        [
+            ToolDefinition(
+                name="download_github_repository_archive",
+                description="archive",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "repo": {"type": "string"},
+                        "ref": {"type": "string"},
+                        "history": {"type": "boolean"},
+                    },
+                },
+                source="integration:github",
+                source_label="GitHub",
+                workspace_ingest=True,
+                repository_archive=True,
+            )
+        ],
+        executor,
+    )
+    with offering_tools(composite.all_tools):
+        result = await composite.execute_tool(
+            ToolCall(
+                id="m1",
+                name="materialize_repository",
+                arguments={
+                    "provider": "github",
+                    "repository": "acme/repo",
+                    "ref": "v1",
+                    "path": "repo",
+                    "history": True,
+                },
+            )
+        )
+    assert not result.is_error, result.content
+    assert await _workspace_bytes(store, conversation, f"repo/{BUNDLE_NAME}") == b"# v2 git bundle\n"
+    assert await _workspace_bytes(store, conversation, "repo/src/app.py")
+
+
 async def test_materialize_repository_writes_a_checkout_record_next_to_the_tree(store):
     from app.services.sandbox_workspace.checkout import RECORD_NAME, CheckoutRecord
 

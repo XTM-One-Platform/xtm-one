@@ -65,7 +65,7 @@ MODULE = "openaev"
 PLATFORM_IDENTIFIER = "openaev"
 #: The thresholds when none is stored (Settings > Platform Health, #101 S10b).
 DEFAULTS = HealthOpenAEVThresholds()
-DOC_LINK = docs_url("administration/health", "openaev-checks")
+DOC_LINK = docs_url("xtm-one/administer/platform-health")
 SOURCE = "OpenAEV health snapshot"
 
 Read = Callable[[Any, dict[str, Any] | None, datetime, HealthOpenAEVThresholds], list[CheckResult]]

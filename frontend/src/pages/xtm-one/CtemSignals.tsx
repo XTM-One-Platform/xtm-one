@@ -9,9 +9,10 @@
  * "Opened by" and the Discovery stage.
  *
  * No tabs (#1519, the Inventory Sources pattern of #1476 and Platform Health's
- * settings button): the header carries a secondary "Sources" button top right
- * with the connected count, which opens the signal sources as a page of their
- * own, `/ctem/signals/sources` (SignalSourcesPanel), with "Back to Signals" first.
+ * settings button): the header carries a secondary "Configuration" button top
+ * right with a status dot (#4640), which opens the signals configuration as a
+ * page of its own, `/ctem/signals/configuration/<tab>` (SignalsConfiguration:
+ * Sources, Paths, Destinations), with "Back to Signals" first.
  *
  * Signals: the state filter carries the API's counts (the key row's), the
  * trigger path filter is read by the server, the table searches, sorts, pages
@@ -23,7 +24,7 @@
  * logos, so the page never reads empty (Sam, 22 Nov 2026).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { DataTable, TOOLBAR_CONTROL_HEIGHT, type DataTableColumn } from "@/components/ui/data-table";
@@ -31,7 +32,6 @@ import { OverflowMenu, type OverflowMenuItem } from "@/components/ui/overflow-me
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
-import { BackButton } from "@/components/ui/back-button";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { SourceBadge, SourceMark, sourceKeys } from "@/components/ui/source-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -51,24 +51,23 @@ import {
   type CtemSignalTriage,
   type CtemSignalTriageAction,
   useCtemSignalPaths,
+  useExposureIntake,
   type CtemSignal,
   type CtemSignalFilterState,
 } from "@/hooks/api/useCtemSignalsApi";
-import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { FilterClearButton } from "@/components/ui/filter-pill";
 import { readTableState, storedPageSize } from "@/lib/data-table-state";
 import { useFormatter } from "@/i18n";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { DecisionReason, decisionSentence, SIGNAL_STATE_LABEL } from "./ctem/loop/DecisionReason";
-import { SignalSourcesPanel } from "./ctem/loop/SignalSourcesPanel";
+import { configurationHref, configurationStatus } from "./ctem/loop/signals-configuration";
 import { SignalsPurgeAction } from "./ctem/loop/SignalsPurgeAction";
-import { CaseOpeningSwitch } from "./ctem/CaseOpeningSwitch";
 import { signalProviderName } from "./ctem/loop/SignalLoopTrace";
 import { LoopTraceSheet } from "./ctem/loop/LoopTraceSheet";
 import { SignalsSummaryStrip } from "./ctem/loop/SignalsSummaryStrip";
 import { connectedCount, LENS_ICON, PATH_ICON } from "./ctem/loop/signal-sources";
 import { SIGNALS_NARROW_QUERY, SIGNALS_WIDE_QUERY, signalLensLabel, signalPathColumnWidth, signalSubjectText } from "./ctem/loop/signal-row-subject";
-import { readSignalsView, SIGNAL_SOURCES_PATH, SIGNALS_PARAMS, SIGNALS_PATH, SIGNALS_TABLE_URL_KEY, selectAllScope } from "./ctem/loop/signals-route";
+import { readSignalsView, SIGNALS_PARAMS, SIGNALS_TABLE_URL_KEY, selectAllScope } from "./ctem/loop/signals-route";
 
 type StateFilter = CtemSignalFilterState | "all";
 
@@ -87,10 +86,19 @@ const COLUMN_WIDTH = { lens: 104, source: 130, state: 220, firstSeen: 140, case:
 
 export default function CtemSignals() {
   const { tab } = useParams();
-  // The signal sources are a page of their own (#1519), the Inventory Sources pattern (#1476): any other
-  // segment under /ctem/signals reads as the list.
-  return tab === "sources" ? <SignalSourcesPage /> : <SignalsListPage />;
+  const { search } = useLocation();
+  // The configuration is a page of its own (#4640, the signal sources page of #1519 before it): any other
+  // segment under /ctem/signals reads as the list. The former /ctem/signals/sources opens its Paths tab.
+  if (tab === "configuration") return <Navigate to={configurationHref("overview", search)} replace />;
+  if (tab === "sources") return <Navigate to={configurationHref("paths", search)} replace />;
+  return <SignalsListPage />;
 }
+
+/** The status dot of the Configuration button (#4640): red on an error, amber when a webhook waits. @i18n-keys */
+const CONFIGURATION_STATUS_TIP = {
+  error: "A source or a trigger path is in error",
+  attention: "A webhook waits for its secret",
+} as const;
 
 /**
  * The signals list (#1519: no tabs): the standard list header with Sources as its secondary action top
@@ -98,9 +106,11 @@ export default function CtemSignals() {
  */
 function SignalsListPage() {
   const { t_i18n } = useFormatter();
-  const { count } = useNumberFormat();
+  const { isAdmin } = useAuth();
   const { data: pathData } = useCtemSignalPaths();
+  const { data: intake } = useExposureIntake(isAdmin);
   const paths = pathData?.paths ?? [];
+  const status = configurationStatus(paths, intake?.integrations ?? []);
   return (
     <div className="space-y-6" data-testid="ctem-signals-page">
       <ListPageHeader
@@ -112,12 +122,18 @@ function SignalsListPage() {
           // The purge (#2528) is icon-only and administrators only, after the labelled action (13.af).
           <>
           <Button variant="secondary" className="gap-1.5" asChild>
-            <Link to={SIGNAL_SOURCES_PATH} data-testid="ctem-signals-sources">
-              <Icon name="satellite-dish" size={16} aria-hidden /> {t_i18n("Sources")}
-              {paths.length > 0 && (
-                <span className="tabular-nums text-default-secondary" data-testid="ctem-signals-sources-count">
-                  {count(connectedCount(paths))}/{count(paths.length)}
-                </span>
+            <Link to={configurationHref()} data-testid="ctem-signals-configuration">
+              <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
+              {status !== "none" && (
+                <Tip content={t_i18n(CONFIGURATION_STATUS_TIP[status])}>
+                  <span
+                    role="img"
+                    aria-label={t_i18n(CONFIGURATION_STATUS_TIP[status])}
+                    className={cn("size-2 shrink-0 rounded-full", status === "error" ? "bg-feedback-error-primary" : "bg-feedback-warning-primary")}
+                    data-testid="ctem-signals-configuration-status"
+                    data-status={status}
+                  />
+                </Tip>
               )}
             </Link>
           </Button>
@@ -131,23 +147,6 @@ function SignalsListPage() {
   );
 }
 
-/** The signal sources page (#1519): the standard back link to the signals first, its title, the sources table. */
-function SignalSourcesPage() {
-  const { t_i18n } = useFormatter();
-  return (
-    <div className="space-y-4" data-testid="ctem-signal-sources-page">
-      <BackButton to={SIGNALS_PATH} label="Back to Signals" />
-      <ListPageHeader
-        title={t_i18n("Signal sources")}
-        info={t_i18n("The trigger paths that start the exposure management loop, by lens, with the sources that feed each one on this platform and whether they are connected.")}
-        infoLabel={t_i18n("About the signal sources")}
-        // #1951: the case opening switch also sits where the thresholds are configured.
-        actions={<CaseOpeningSwitch testId="ctem-signal-sources-case-opening" />}
-      />
-      <SignalSourcesPanel />
-    </div>
-  );
-}
 
 /**
  * The type of a bulk action button: the toolbar's compact 12 px / 500, like Filters and Columns.

@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -555,6 +555,10 @@ def nothing_to_upgrade(signal: CtemSignal, fix: CaseFix) -> bool:
 FAMILY_FINDING_TYPES: frozenset[str] = frozenset({"vulnerability", "weakness"})
 #: #4557: the TLS post-quantum readiness ids the ``tls-pqc`` injector reports as a weakness value.
 _PQC_FINDING = re.compile(r"^TLS-PQC-[A-Z0-9-]+$", re.IGNORECASE)
+#: #4557: a TLS-PQC id anywhere in a finding value (``... [TLS-PQC-CLASSICAL-KEY-EXCHANGE]``).
+_PQC_FINDING_IN_VALUE = re.compile(r"(?<![A-Z0-9-])TLS-PQC-[A-Z0-9]+(?:-[A-Z0-9]+)*", re.IGNORECASE)
+#: #4557: the weakness tag a finding value ends with (``host:443: ... floor [key below transition floor]``).
+_FINDING_TAG = re.compile(r"\[([^\[\]]+)\]\s*$")
 #: #4557: the words a known TLS-PQC id is titled with; any other id is titled from its own words.
 _PQC_FINDING_TITLES: dict[str, str] = {"TLS-PQC-CLASSICAL-KEY-EXCHANGE": "Classical-only TLS key exchange"}
 #: #4557: the axis of the family key (``<kind>:finding/<family>``, ``migrate_cryptography:tls/<id>``).
@@ -562,17 +566,36 @@ FINDING_FAMILY_AXES: tuple[str, ...] = (":finding/", f"{MIGRATE_CRYPTOGRAPHY}:tl
 _FAMILY_LABEL_MAX = 120
 
 
+def finding_family_of_value(value: str) -> str:
+    """#4557: the weakness a finding value names, never its host, port or certificate (pure).
+
+    A TLS-PQC id anywhere in the value (upper-cased), else the trailing bracketed tag
+    (``[key below transition floor]``), else the value itself: the ``tls-pqc`` injector writes
+    ``<host>:<port>: certificate '<name>' ... [<tag>]``, so the tag is what every host shares.
+    """
+    text = (value or "").strip()
+    found = _PQC_FINDING_IN_VALUE.search(text)
+    if found:
+        return found.group(0).upper()
+    tag = _FINDING_TAG.search(text)
+    if tag and tag.group(1).strip():
+        return f"[{tag.group(1).strip()}]"
+    return text[:200]
+
+
 def finding_family(evidence: Any) -> str:
-    """#4557: the weakness an OpenAEV finding names (its value), ``""`` for any other signal (pure).
+    """#4557: the weakness an OpenAEV finding names (its tag or TLS-PQC id), ``""`` for any other signal (pure).
 
     Only a ``vulnerability`` / ``weakness`` finding has a family: a CVE keeps its patch case, a note,
-    a passive or an orphan finding never reaches a case (``ctem_scope_gate.finding_class``).
+    a passive or an orphan finding never reaches a case (``ctem_scope_gate.finding_class``). The
+    family is read from the value by :func:`finding_family_of_value`, so two hosts or two
+    certificates with the same weakness share it.
     """
     if not isinstance(evidence, dict) or str(evidence.get("resource_type") or "").strip().lower() != "finding":
         return ""
     if str(evidence.get("finding_type") or "").strip().lower() not in FAMILY_FINDING_TYPES:
         return ""
-    return str(evidence.get("finding_value") or "").strip()[:200]
+    return finding_family_of_value(str(evidence.get("finding_value") or ""))
 
 
 def finding_family_label(family: str) -> str:
@@ -1721,12 +1744,25 @@ async def record_validation(
     scope_label: str | None = None,
     source_mode: str | None = None,
     observed_at: datetime | str | None = None,
+    weakness: bool | None = None,
+    control: dict[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``weakness`` (#4790), set by the agent that read the check: false when the check confirms
+    the observation but finds no weakness in it (TLS 1.2 accepted beside TLS 1.3, under a rule
+    that does not count TLS 1.2 as one). Such a check is written ``not_exposed`` with
+    ``validation`` evidence: a ``failed`` result is refused with it, naming that path, so a
+    benign confirmation never sends the case to remediation and its decision gate. Kept on the
+    entry when given.
+
+    ``control`` (#4772): the reachability control of a port check as
+    ``ctem_reachability_control.parse_control`` returns it, kept on the entry; ``answered`` is
+    ``None`` on a pending entry, and the final write of the same reference reads its target back.
 
     ``source_mode`` and ``observed_at`` (#4303): how the evidence was read (``active`` or
     ``passive``) and the source's own observation time, kept on the entry and named in the
@@ -1759,9 +1795,10 @@ async def record_validation(
     inject is (#1810). ``evidence_type`` (#1500):
     ``remediation`` (the fix in place: a version inventory showing every
     in-scope endpoint at or above the fixed build) or ``validation`` (a
-    detection or behaviour test) or ``exposure`` (#2118: a passive read that
-    confirms the case affected, written as ``failed``; ``conclusive`` then says
-    the read proves its claim). A pass that proves nothing is stored as
+    detection or behaviour test) or ``exposure`` (#2118: a read that confirms
+    a weakness on the case, written as ``failed``; ``conclusive`` then says the
+    read proves its claim; a read that confirms the observation but finds no
+    weakness is ``validation`` evidence written ``not_exposed``, #4790). A pass that proves nothing is stored as
     ``inconclusive`` (``reported_result`` keeps the word given), in the entry
     and the history event (#1692); one entry per ``(provider, ref)`` replaces a
     pending one, and the same outcome repeated only refreshes it. A patch or upgrade case resolves only on
@@ -1806,6 +1843,14 @@ async def record_validation(
         raise rules.CaseRuleError(
             "exposure evidence confirms the exposure: write it as failed (still exposed), never as a pass"
         )
+    if weakness is False and result == "failed":
+        # #4790: a check that confirms the observation but finds no weakness is not a failure.
+        raise rules.CaseRuleError(
+            "the check found no weakness: write it as not_exposed with evidence_type validation "
+            "and a note naming what it confirmed, never as failed"
+        )
+    if weakness is not None:
+        entry["weakness"] = bool(weakness)
     mode = (source_mode or "").strip().lower() or None
     if mode is not None and mode not in SOURCE_MODES:
         raise rules.CaseRuleError(f"unknown source_mode {source_mode!r}: active or passive")
@@ -1816,6 +1861,12 @@ async def record_validation(
         entry["source_mode"] = mode
     if observed is not None:
         entry["observed_at"] = observed.isoformat()
+    if control and str(control.get("target") or "").strip():
+        entry["control"] = {
+            "target": str(control["target"]).strip()[:200],
+            "answered": control.get("answered") if isinstance(control.get("answered"), bool) else None,
+            "source": str(control.get("source") or "profile")[:40],
+        }
     stale_reason = (
         passive_exposure_reason(observed, now, passive_exposure_max_age_days())
         if evidence_type == EXPOSURE_EVIDENCE and mode == PASSIVE_SOURCE
@@ -2215,8 +2266,9 @@ def record_attack_path(
     return case
 
 
-#: What happened at a gate of the fleet's approval catalog (CTEM-34, #916).
-GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered")
+#: What happened at a gate of the fleet's approval catalog (CTEM-34, #916). ``cancelled``: the wait ended
+#: without an answer, its decision withdrawn or the case closed (#4777); it moves no status.
+GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered", "cancelled")
 
 #: The gate whose outcome is bound to the threat package it was filed for (#4177).
 REVIEW_GATE_KEY = "ctem.analyst_review"
@@ -2365,6 +2417,7 @@ def record_gate(
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
     package: str | None = None,
+    history: Iterable[Any] | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -2376,15 +2429,22 @@ def record_gate(
     status (``ctem_case_status.after_gate``, #1503). *package* is the
     :func:`package_ref` a review gate is bound to (#4177), kept in ``issue``
     (a gate names no member): the package the decision was filed for, passed
-    or answered for. The caller commits.
+    or answered for. *history* (the case events before this write) makes a ``waited``
+    idempotent (#4839): when the newest event of the gate already waits, unanswered, the
+    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). The
+    caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+    from app.services.ctem_gate_answer import unpaired_waited
 
     key = (key or "").strip()
     if key not in CTEM_GATE_KEYS:
         raise rules.CaseRuleError(f"unknown gate {key!r}: one of {', '.join(CTEM_GATE_KEYS)}")
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
+    if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
+        # Already asked and not answered yet: one ask, one answer.
+        return case
     db.add(
         _event(
             case.id,
@@ -2473,6 +2533,13 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
     asked (``waiting_decision``); a case parked there by evidence requests that are all answered
     goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
     an answer written by any other path. No platform event: the board reads the status.
+
+    A question nobody holds any more is answered first (#4847): when the case has no open
+    ``ctem:evidence:<case>`` item but one ended (cancelled or done without an answer event),
+    every request asked at or before that item was filed gets ``answered`` with
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`, so the case is never parked on it again and a case
+    parked on it goes back to ``analyzing``. A request asked after it, or with no item ever
+    filed, is untouched.
     """
     now = now or datetime.now(UTC)
     asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
@@ -2492,14 +2559,87 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         .scalars()
         .all()
     )
+    withdrawn_by = await _withdrawn_evidence_bounds(db, cases)
     moved_count = 0
     for case in cases:
-        events = (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
-        moved = _evidence_move(case, list(events), now, actor=rules.SYSTEM_ACTOR)
+        events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
+        if case.id in withdrawn_by:
+            events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
+        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
         if moved is not None:
             db.add(moved)
             moved_count += 1
     return moved_count
+
+
+#: The answer written on an evidence request whose question item ended unanswered (#4847).
+WITHDRAWN_EVIDENCE_REQUEST = "obsolete: question withdrawn"
+
+#: The correlation key prefix of a case's evidence question item (#2876).
+EVIDENCE_ITEM_PREFIX = "ctem:evidence:"
+
+
+async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, datetime]:
+    """Per case of *cases* with no open evidence question item but an ended one: when the newest ended was filed.
+
+    A requeue stamped on the payload counts as the filing (``ctem_case_delete.filed_at``). A case
+    with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_delete import filed_at
+
+    keys = {f"{EVIDENCE_ITEM_PREFIX}{case.id}": case.id for case in cases}
+    if not keys:
+        return {}
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.status, WorkItem.payload, WorkItem.created_at).where(
+                WorkItem.correlation_key.in_(list(keys))
+            )
+        )
+    ).all()
+    open_cases: set[uuid.UUID] = set()
+    ended: dict[uuid.UUID, datetime] = {}
+    for key, status, payload, created in rows:
+        case_id = keys.get(key)
+        if case_id is None:
+            continue
+        if status not in WORK_ITEM_TERMINAL_STATUSES:
+            open_cases.add(case_id)
+            continue
+        filed = filed_at(created, payload)
+        if filed is not None and (case_id not in ended or filed > ended[case_id]):
+            ended[case_id] = filed
+    return {case_id: at for case_id, at in ended.items() if case_id not in open_cases}
+
+
+def answer_withdrawn_evidence_requests(
+    db: AsyncSession, case: CtemCase, events: list[Any], filed: datetime, *, now: datetime
+) -> list[CtemCaseEvent]:
+    """Answer the open requests of *case* asked at or before *filed*, as withdrawn (#4847); the rows added.
+
+    *events* is the case history; *filed* when its ended evidence question item was filed. One
+    ``evidence_request`` ``answered`` event per request, actor system, evidence
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`. The caller commits.
+    """
+    from app.services.ctem_gate_order import open_evidence_requests_asked_by
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or now)
+    rows = [
+        _event(
+            case.id,
+            rules.SYSTEM_ACTOR,
+            "evidence_request",
+            now,
+            to_value="answered",
+            reason=what,
+            evidence=WITHDRAWN_EVIDENCE_REQUEST,
+        )
+        for what in open_evidence_requests_asked_by(ordered, filed)
+    ]
+    for row in rows:
+        db.add(row)
+    return rows
 
 
 #: How an applied change was carried out (#2061): the ``kind`` of an ``applied_change`` event.

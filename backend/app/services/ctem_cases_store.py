@@ -595,23 +595,28 @@ async def expire_acceptances(db: AsyncSession, *, now: datetime | None = None) -
 
 
 async def close_without_retest_answered(db: AsyncSession, case_id: uuid.UUID) -> bool:
-    """Whether a person answered the ``ctem.close_without_retest`` decision of the case (#1675).
+    """Whether a person decided to close the case without its passing re-test (#1675, #4636).
 
     Read from the case's gate events (``ctem_case_loop.record_gate``: kind
-    ``gate``, the key in ``from_value``, the outcome in ``to_value``). The agent
+    ``gate``, the key in ``from_value``, the outcome in ``to_value``, the option in
+    ``evidence``): the ``ctem.close_without_retest`` decision answered, or any
+    ``ctem.`` gate answered with the option ``close_not_exposed`` (one card per
+    intent, #4636: no second close card after a person chose the close). The agent
     read the answer and decided to close; the rule never refuses that decision.
     """
-    found = await db.scalar(
-        select(CtemCaseEvent.id)
-        .where(
+    rows = await db.scalars(
+        select(CtemCaseEvent).where(
             CtemCaseEvent.case_id == case_id,
             CtemCaseEvent.kind == "gate",
-            CtemCaseEvent.from_value == "ctem.close_without_retest",
             CtemCaseEvent.to_value == "answered",
+            CtemCaseEvent.from_value.like("ctem.%"),
         )
-        .limit(1)
     )
-    return found is not None
+    return any(
+        row.to_value == "answered"
+        and (row.from_value == rules.CLOSE_WITHOUT_RETEST_GATE or rules.closes_on_word(row.evidence))
+        for row in rows
+    )
 
 
 async def dismissal_answer(db: AsyncSession, case_id: uuid.UUID) -> CtemCaseEvent | None:
@@ -839,6 +844,8 @@ async def cancel_on_close(
     itself. A reopen (an expired acceptance, a manual reopen) files fresh items.
     *closed_at* (the cleanup of an earlier close, #3560): only the items, timers and
     evidence requests filed at or before it end; what came after is new work.
+    Every gate still waiting gets its closing answer, option ``closed_with_case``
+    (``ctem_gate_answer.pair_waits_on_close``, #4677), whoever closed it.
     Answers how many items were cancelled.
     """
     from app.services.ctem_case_delete import cancel_case_work
@@ -864,6 +871,10 @@ async def cancel_on_close(
     if actor_kind == "system":
         # A case the platform closed asks no more facts (#3560): a reopen files fresh requests.
         await answer_open_evidence_requests(db, case, now=now, asked_before=closed_at)
+    from app.services.ctem_gate_answer import pair_waits_on_close
+
+    # A closed case waits on nobody (#4677): every gate still waiting is answered closed_with_case.
+    await pair_waits_on_close(db, case, now=now)
     return len(items)
 
 
@@ -1460,6 +1471,72 @@ async def measure_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict
     return out
 
 
+#: Characters of a note read for a case's position (#4152): its opening words name its phase.
+POSITION_NOTE_CHARS = 400
+
+
+async def position_events_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The history a case's position and origin are read from (#4152), oldest first.
+
+    ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and ``at`` per event, as rows: what
+    ``ctem_cases_view.case_position`` and ``ctem_case_delete.origin`` read. :func:`events_of` loads
+    whole rows: for every case of a list page and of the overview that was each note's body, each
+    evidence and every device snapshot of the ``versions`` records, materialised on the web event
+    loop. Those records are left out (:func:`latest_versions_of` reads the newest one where a row
+    needs it) and a note is read up to :data:`POSITION_NOTE_CHARS` characters.
+    """
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    from sqlalchemy import case as sql_case
+    from sqlalchemy import func
+
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+
+    event = CtemCaseEvent
+    reason = sql_case(
+        (event.kind == "note", func.substr(event.reason, 1, POSITION_NOTE_CHARS)), else_=event.reason
+    ).label("reason")
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.from_value, event.to_value, reason, event.actor, event.at)
+        .where(event.case_id.in_(case_ids), event.kind != VERSIONS_KIND)
+        .order_by(event.at.asc())
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
+    return out
+
+
+async def latest_versions_of(db: AsyncSession, case_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Any]]:
+    """The newest ``versions`` record of each case (#4152): ``kind``, ``at`` and ``evidence``, as rows.
+
+    What ``ctem_case_version_history.with_asset_count`` reads for a case whose issues count no
+    asset: one record a case, never its whole history.
+    """
+    out: dict[uuid.UUID, list[Any]] = {cid: [] for cid in case_ids}
+    if not case_ids:
+        return out
+    from sqlalchemy import and_, func
+
+    from app.services.ctem_case_version_history import KIND as VERSIONS_KIND
+
+    event = CtemCaseEvent
+    newest = (
+        select(event.case_id.label("case_id"), func.max(event.at).label("at"))
+        .where(event.case_id.in_(case_ids), event.kind == VERSIONS_KIND)
+        .group_by(event.case_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(event.case_id, event.kind, event.at, event.evidence)
+        .join(newest, and_(event.case_id == newest.c.case_id, event.at == newest.c.at))
+        .where(event.kind == VERSIONS_KIND)
+    )
+    for row in rows.all():
+        out.setdefault(row.case_id, []).append(row)
+    return out
+
+
 async def accepted_control_events(
     db: AsyncSession, *, organization_id: uuid.UUID, keys: Iterable[str]
 ) -> list[CtemCaseEvent]:
@@ -1509,36 +1586,61 @@ async def case_ids_with_prefix(
 
 
 async def case_ids_for_validation_ref(
-    db: AsyncSession, *, organization_id: uuid.UUID, provider: str, ref: str, limit: int = 5
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    ref: str,
+    limit: int = 5,
+    include_closed: bool = False,
 ) -> list[uuid.UUID]:
     """The open cases whose validations name *ref* from *provider* (#2393), at most *limit*.
 
     The detection desk finds the case a simulation validates by the simulation id the
     loop recorded with ``record_ctem_case_validation``. The JSON list is read in Python:
     a case holds a handful of validations and the open cases of one organization are few.
+
+    *include_closed* (#4819): when no open case names the ref, the closed ones are read too,
+    because the loop usually resolves a case on a ``not_exposed`` result before the desk run
+    reaches its gaps. Open matches always win; among closed matches the most recently closed
+    answers alone, and several closed at the same instant are all returned (never guessed).
     """
     wanted_provider, wanted_ref = (provider or "").strip(), (ref or "").strip()
     if not wanted_provider or not wanted_ref:
         return []
+    states = (*OPEN_STATES, *CLOSED_STATES) if include_closed else OPEN_STATES
     rows = await db.execute(
-        select(CtemCase.id, CtemCase.validations, CtemCase.demo).where(
+        select(CtemCase.id, CtemCase.validations, CtemCase.demo, CtemCase.state, CtemCase.state_since).where(
             CtemCase.organization_id == organization_id,
-            CtemCase.state.in_(OPEN_STATES),
+            CtemCase.state.in_(states),
             # A staged demo is never matched; a copy gone live (#3528) is, as in production.
             or_(CtemCase.demo.is_(False), CtemCase.demo_live.is_(True)),
         )
     )
     found: list[uuid.UUID] = []
     copies: list[uuid.UUID] = []
-    for case_id, validations, demo in rows.all():
-        if any(
+    closed: list[tuple[datetime, uuid.UUID]] = []
+    closed_copies: list[tuple[datetime, uuid.UUID]] = []
+    for case_id, validations, demo, state, since in rows.all():
+        if not any(
             isinstance(v, dict) and v.get("provider") == wanted_provider and v.get("ref") == wanted_ref
             for v in validations or []
         ):
+            continue
+        if state in CLOSED_STATES:
+            (closed_copies if demo else closed).append((since, case_id))
+        else:
             (copies if demo else found).append(case_id)
     # A copy reset to mobilize keeps its source's validations: a ref both name is the source's
     # simulation, so a production case wins; a live copy answers only a ref no production case names.
-    return (found or copies)[: max(1, limit)]
+    opened = found or copies
+    if opened or not include_closed:
+        return opened[: max(1, limit)]
+    shut = closed or closed_copies
+    if not shut:
+        return []
+    latest = max(since for since, _case_id in shut)
+    return [case_id for since, case_id in shut if since == latest][: max(1, limit)]
 
 
 @dataclass(frozen=True)

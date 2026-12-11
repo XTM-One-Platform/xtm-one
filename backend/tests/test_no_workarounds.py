@@ -96,9 +96,10 @@ VENDOR_CHANNEL_MODULES = frozenset({"slack", "teams", "discord", "telegram", "wh
 GENERIC_CHANNEL_MODULES = frozenset({"__init__", "base", "router"})
 VENDOR_CHANNEL_ADAPTERS = frozenset(path.stem for path in (APP / "channels").glob("*.py")) - GENERIC_CHANNEL_MODULES
 
-#: Provider slugs too short to tell from an ordinary literal; their catalog
-#: display names are still matched.
-COMMON_WORD_PROVIDERS = frozenset({"x"})
+#: Provider slugs too short or too common to tell from an ordinary literal
+#: ("flow" is also the platform's own Flows); their catalog display names are
+#: still matched.
+COMMON_WORD_PROVIDERS = frozenset({"x", "flow"})
 
 #: Vendor imports of a generic module, still open.
 KNOWN_VENDOR_IMPORTS: dict[str, frozenset[str]] = {
@@ -176,6 +177,7 @@ KNOWN_VENDOR_LITERALS: dict[str, dict[str, int]] = {
         "is_openaev_write_tool": 1,
         "reset_advisory_openaev_writes": 1,
         "set_advisory_openaev_writes": 1,
+        "strip_openaev_run_scoped_tools": 1,
         "strip_openaev_write_tools": 1,
     },
     # Vendors named in the platform builder's tool texts.
@@ -204,12 +206,14 @@ KNOWN_VENDOR_LITERALS: dict[str, dict[str, int]] = {
         "delete_openaev_attack_path_step": 1,
         "ensure_openaev_target_team": 1,
         "evaluate_openaev_attack_path": 1,
+        "get_openaev_run_scope": 1,
         "manage_openaev_": 1,
         "manage_openaev_threat_arsenal": 2,
         "openaev": 3,
         "openaev-attack-path-orchestrator": 2,
         "openaev-payload-creator": 1,
         "promote_openaev_finding_to_asset": 1,
+        "read_openaev_attack_path_state": 1,
         "record_openaev_event": 1,
         "set_openaev_run_scope": 1,
         "update_openaev_attack_path_step": 1,

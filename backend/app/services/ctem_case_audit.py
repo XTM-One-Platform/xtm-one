@@ -29,6 +29,8 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+from app.services.ctem_case_status import EVIDENCE_WAIT_LEAD
 from app.services.ctem_scoring import (
     STAGE_DISCOVERY,
     STAGE_KEYS,
@@ -224,6 +226,9 @@ def autonomy(event: Mapping[str, Any], kind_of_actor: str) -> str:
             return VALIDATED_BY_POLICY
         if outcome == "answered":
             return VALIDATED_BY_PERSON
+        if outcome == "cancelled":
+            # A wait that ended with no answer (#4777): nobody validated it, the platform ended it.
+            return SYSTEM
         return WAITING
     if kind in CHANGE_KINDS:
         return CHANGED
@@ -286,8 +291,10 @@ _REFERENCE_TOKENS = (
     r"(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?:\.{2,3}|\u2026)?",
     # A work item or correlation key (``office:x``, ``ctem:remediation:<id>``), never a time (``10:30``).
     r"[a-z][a-z0-9_-]*:[a-z0-9](?:[a-z0-9_.:-]*[a-z0-9_])?",
-    # A gate key of the CTEM catalog (``ctem.remediation.decision``).
-    r"ctem(?:\.[a-z0-9_]+){1,4}",
+    # A gate key of the CTEM catalog (``ctem.remediation.decision``): possessive, so it never backtracks
+    # to a prefix of a longer dotted word (``ctem.octi.filigran`` out of a hostname, #4632); moved only
+    # when it is a gate of the catalog or named as one (see :func:`_is_key`).
+    r"ctem(?:\.[a-z0-9_]+){1,4}+",
     # A tool or option key (``find_assets_running``, ``act_now``): moved only when the note names it as
     # one (see :func:`_is_key`), so a plain snake_case word (``tls_findings``) stays in the prose (#4581).
     r"[a-z][a-z0-9]*(?:_[a-z0-9]+)+",
@@ -302,10 +309,12 @@ _TOOL_VERB = re.compile(
     r"inspect|record|dispose|send|reply|forward|read|write|edit|attach|detach|archive|approve|start|stop)_",
     re.IGNORECASE,
 )
+#: A token of the CTEM gate key shape (``ctem.<a>.<b>``), never a correlation key (``ctem:x``).
+_CTEM_DOTTED = re.compile(r"ctem(?:\.[a-z0-9_]+)+", re.IGNORECASE)
 #: One entry of an existing References line: ``[2] run <id>``.
 _REFERENCE_ENTRY = re.compile(r"^\[(\d+)\]\s*(.+?)\s*$")
 _REFERENCE = re.compile(
-    r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-])",
+    r"(?<![\w./:\[-])" + _QUALIFIER + r"`?(?P<token>" + "|".join(_REFERENCE_TOKENS) + r")`?(?![\w/:\]-]|\.\w)",
     re.IGNORECASE,
 )
 _RUNNING_VERSION = re.compile(r"\brunning\b[^\n]{0,80}?\b\d+\.\d+(?:\.\d+)+\b", re.IGNORECASE)
@@ -433,9 +442,15 @@ class _References:
 def _is_key(match: re.Match[str]) -> bool:
     """Whether a matched token is a reference: a bare snake_case word is one only when it reads as a key."""
     token = match.group("token")
+    qualifier = (match.group("qualifier") or "").strip().lower()
+    if _CTEM_DOTTED.fullmatch(token):
+        # A gate key of the catalog, or a dotted word named as a gate or key; a hostname
+        # (``ctem.octi.filigran.io``) or its short form (``ctem.ocrq``) stays in the prose (#4632).
+        if token.lower() in CTEM_GATE_KEYS:
+            return True
+        return bool(re.search(r"\b(?:gate|key)$", qualifier)) or "`" in match.group(0)
     if not _SNAKE.fullmatch(token):
         return True
-    qualifier = (match.group("qualifier") or "").strip().lower()
     if re.search(r"\b(?:tool|via|key)$", qualifier) or "`" in match.group(0):
         return True
     return _TOOL_VERB.match(token) is not None
@@ -477,6 +492,26 @@ def refs(event: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def pair_gates(gates: Iterable[tuple[int, str, str | None]]) -> tuple[dict[int, list[int]], list[int]]:
+    """Pair each gate answer with every ask of its gate it answers (#4839), read in history order.
+
+    *gates* are ``(index, key, outcome)`` of the gate events, in the order the history is read.
+    An ``answered`` (or ``passed_automatically``) event answers EVERY earlier unanswered
+    ``waited`` of its key, not only the latest: a gate asked twice before its answer (the loop,
+    then the SLA breach path) is answered once. Returns ``({answer index: its asks, oldest
+    first}, the asks left unanswered, in index order)``. The one derivation ``annotate`` and
+    ``position`` share, so the served history and the Cases list never disagree.
+    """
+    open_asks: dict[str, list[int]] = {}
+    answers: dict[int, list[int]] = {}
+    for index, key, outcome in gates:
+        if outcome == "waited":
+            open_asks.setdefault(key, []).append(index)
+        elif key in open_asks:
+            answers[index] = open_asks.pop(key)
+    return answers, sorted(index for asks in open_asks.values() for index in asks)
+
+
 def annotate(
     events: list[dict[str, Any]],
     *,
@@ -489,7 +524,8 @@ def annotate(
     due, note, SLA) takes the phase the case was in when it happened: the
     phase of the latest phased event before it, ``discovery`` before any. A
     waiting gate names its later answer (``answered_at``, ``answered_by``,
-    ``outcome``) and the answer names since when it waited (``waited_since``).
+    ``outcome``) and the answer names since when it waited (``waited_since``, its first
+    ask): one answer pairs every earlier ask of its gate (:func:`pair_gates`, #4839).
     """
     people = set(people)
     order = sorted(
@@ -497,7 +533,7 @@ def annotate(
     )
     out: list[dict[str, Any]] = [dict(e) for e in events]
     current = STAGE_DISCOVERY
-    waiting: dict[str, int] = {}
+    gates: list[tuple[int, str, str | None]] = []
     for i in order:
         event = out[i]
         phase = own_phase(event)
@@ -512,19 +548,21 @@ def annotate(
         event["headline"] = headline(event)
         event["refs"] = refs(event)
         if event.get("kind") == "gate":
-            key = event.get("from") or ""
+            gates.append((i, event.get("from") or "", event.get("to")))
             if event.get("to") == "waited":
-                waiting[key] = i
                 event["answer"] = None
-            elif key in waiting:
-                asked = out[waiting.pop(key)]
-                asked["answer"] = {
-                    "at": event.get("at"),
-                    "outcome": event.get("to"),
-                    "by": event.get("reason"),
-                    "option": event.get("evidence"),
-                }
-                event["waited_since"] = asked.get("at")
+    answers, _ = pair_gates(gates)
+    for i, asks in answers.items():
+        event = out[i]
+        answer = {
+            "at": event.get("at"),
+            "outcome": event.get("to"),
+            "by": event.get("reason"),
+            "option": event.get("evidence"),
+        }
+        for asked in asks:
+            out[asked]["answer"] = dict(answer)
+        event["waited_since"] = out[asks[0]].get("at")
     return out
 
 
@@ -623,7 +661,9 @@ def open_wait(events: list[dict[str, Any]], owner: object = None) -> dict[str, A
 
     With no open gate, the latest move into ``waiting_decision`` answers (a
     person set the status by hand, with its required reason; UX r1 B2 on #1515):
-    ``gate`` ``None``, ``by`` the actor who moved it, ``since`` that move.
+    ``gate`` ``None``, ``by`` the actor who moved it, ``since`` that move. An evidence
+    park (``waits on evidence: ...``) also answers when it is newer than the newest open
+    gate (#4839): the case was parked again since, and waits on that, not on the older ask.
 
     One derivation of who (#2452): ``by`` is a person's id whenever the case has
     one to name. A gate whose reason names a person keeps that person; any other
@@ -639,6 +679,16 @@ def open_wait(events: list[dict[str, Any]], owner: object = None) -> dict[str, A
     return {**wait, "by": _user_id(owner)}
 
 
+def _evidence_park(reason: object) -> bool:
+    """Whether a move to ``waiting_decision`` parks the case on an open evidence request (#4839).
+
+    Such a park newer than the newest open gate is what the case waits on instead: the case
+    was moved on and parked again since. Any other later move (a gate's own park, a hand
+    move) leaves the open gate named.
+    """
+    return str(reason or "").startswith(EVIDENCE_WAIT_LEAD)
+
+
 def _open_wait(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     annotated = annotate(events)
 
@@ -646,10 +696,13 @@ def _open_wait(events: list[dict[str, Any]]) -> dict[str, Any] | None:
         return _parse(e.get("at")) or datetime.min.replace(tzinfo=UTC)
 
     waiting = [e for e in annotated if e.get("kind") == "gate" and e.get("to") == "waited" and not e.get("answer")]
+    moves = [e for e in annotated if e.get("kind") == "state" and e.get("to") == "waiting_decision"]
     if waiting:
         newest = max(waiting, key=_at)
-        return {"gate": newest.get("from"), "by": newest.get("reason"), "since": newest.get("at")}
-    moves = [e for e in annotated if e.get("kind") == "state" and e.get("to") == "waiting_decision"]
+        later = [m for m in moves if _at(m) > _at(newest) and _evidence_park(m.get("reason"))]
+        if not later:
+            return {"gate": newest.get("from"), "by": newest.get("reason"), "since": newest.get("at")}
+        moves = later
     if not moves:
         return None
     moved = max(moves, key=_at)
@@ -667,6 +720,91 @@ def stalled_since(events: list[dict[str, Any]]) -> str | None:
         return None
     newest = max(dated, key=lambda e: _parse(e.get("at")) or datetime.min.replace(tzinfo=UTC))
     return newest.get("at") if newest.get("kind") == "stalled" else None
+
+
+_NO_DATE = datetime.min.replace(tzinfo=UTC)
+_PHASE_SET: frozenset[str] = frozenset(PHASES)
+
+
+def _first_newest(indexes: list[int], dates: list[datetime | None]) -> int:
+    """Among *indexes* (in history order), the one with the newest date; the first of equals."""
+    best = indexes[0]
+    for index in indexes[1:]:
+        if (dates[index] or _NO_DATE) > (dates[best] or _NO_DATE):
+            best = index
+    return best
+
+
+def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
+    """Where a case stands, read from its events' columns in one pass (#4152).
+
+    ``phase``, ``waiting_on`` and ``stalled_since``: what :func:`current_phase`, :func:`open_wait`
+    and :func:`stalled_since` answer for the same history, without building the served events.
+    Each of *events* carries ``kind``, ``from_value``, ``to_value``, ``reason``, ``actor`` and
+    ``at`` (an event row, or those columns alone), in the order the history is read. The three
+    functions annotate every event twice per case (a copy, its headline, its references): on the
+    Cases list and the overview that was 0.1 s of the web event loop a page, and seconds for the
+    overview of every visible case.
+
+    Only the fields of a gate, a note and a status move are read. The kinds whose fields a viewer
+    may be refused (a treatment plan, a risk, a threat package, a scenario) take their phase from
+    their kind alone, so the answer is the same for every viewer and no restricted field decides it.
+    """
+    rows = list(events)
+    dates = [_parse(row.at) for row in rows]
+    # The order ``annotate`` reads a history in: by date, an undated event first, then as given.
+    order = sorted(range(len(rows)), key=lambda index: (dates[index] or _NO_DATE, index))
+    current = STAGE_DISCOVERY
+    phase: str | None = None
+    newest: int | None = None
+    gates: list[tuple[int, str, str | None]] = []
+    moves: list[int] = []
+    for index in order:
+        row = rows[index]
+        kind = row.kind or ""
+        own = own_phase({"kind": kind, "from": row.from_value, "to": row.to_value, "reason": row.reason})
+        if own is not None:
+            current = own
+        at = dates[index]
+        if at is not None:
+            # The case's phase is the phase of its newest dated event (``phases``' current).
+            if current in _PHASE_SET:
+                phase = current
+            newest_at = dates[newest] if newest is not None else None
+            if newest_at is None or at > newest_at:
+                newest = index
+        if kind == "gate":
+            # One answer pairs every earlier ask of its gate (#4839), the derivation ``annotate`` shares.
+            gates.append((index, row.from_value or "", row.to_value))
+        elif kind == "state" and row.to_value == "waiting_decision":
+            moves.append(index)
+
+    def since(index: int) -> str | None:
+        at = rows[index].at
+        return at.isoformat() if at else None
+
+    _, unanswered = pair_gates(gates)
+    asked_at = _first_newest(unanswered, dates) if unanswered else None
+    if asked_at is not None:
+        # Only an evidence park newer than the newest open gate outranks it (#4839).
+        newest_ask = dates[asked_at] or _NO_DATE
+        moves = [
+            index for index in moves if (dates[index] or _NO_DATE) > newest_ask and _evidence_park(rows[index].reason)
+        ]
+    moved = _first_newest(sorted(moves), dates) if moves else None
+    wait: dict[str, Any] | None = None
+    if moved is not None:
+        # Parked again after the newest open gate (an evidence request, #4839): the case waits on that.
+        actor = rows[moved].actor
+        wait = {"gate": None, "by": None if actor in (None, "", SYSTEM_ACTOR) else actor, "since": since(moved)}
+    elif asked_at is not None:
+        gate = rows[asked_at]
+        wait = {"gate": gate.from_value, "by": gate.reason, "since": since(asked_at)}
+    if wait is not None and not _user_id(wait["by"]):
+        # One derivation of who (#2452): a wait that names no person answers the case owner.
+        wait = {**wait, "by": _user_id(owner)}
+    stalled = since(newest) if newest is not None and rows[newest].kind == "stalled" else None
+    return {"phase": phase, "waiting_on": wait, "stalled_since": stalled}
 
 
 def run_phase(created_at: Any, annotated: list[dict[str, Any]]) -> str:

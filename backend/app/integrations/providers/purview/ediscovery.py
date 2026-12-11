@@ -47,8 +47,35 @@ def _fmt_search(s: dict[str, Any]) -> str:
     return (
         f"- {s.get('displayName', 'Untitled')} | id: {s.get('id', '?')}\n"
         f"  query: {trunc(s.get('contentQuery'), 160) or '-'} | "
-        f"created: {dt(s.get('createdDateTime'))}"
+        f"created: {dt(s.get('createdDateTime'))}\n"
+        f"  data source scopes: {s.get('dataSourceScopes') or 'none'}"
     )
+
+
+# The ediscoverySearch dataSourceScopes flags a search can be scoped to.
+DATA_SOURCE_SCOPES = (
+    "allTenantMailboxes",
+    "allTenantSites",
+    "allCaseCustodians",
+    "allCaseNoncustodialDataSources",
+)
+
+
+def _data_source_scopes(values: list[str] | None) -> tuple[str, str | None]:
+    """The Graph flags string of *values*, or an error naming the valid scopes."""
+    picked = [v.strip() for v in values or [] if v and v.strip()]
+    unknown = [v for v in picked if v not in DATA_SOURCE_SCOPES]
+    if unknown:
+        return "", (f"Error: unknown data_source_scopes {', '.join(unknown)}. Valid: {', '.join(DATA_SOURCE_SCOPES)}.")
+    return ",".join(dict.fromkeys(picked)), None
+
+
+def _fmt_source(s: dict[str, Any]) -> str:
+    """One additional source of a search: a user (mailbox) or a site."""
+    kind = str(s.get("@odata.type") or "").rsplit(".", 1)[-1] or "source"
+    site = s.get("site") or {}
+    where = s.get("email") or site.get("webUrl") or s.get("displayName") or "?"
+    return f"- {kind}: {where} | id: {s.get('id', '?')}"
 
 
 def _fmt_hold(h: dict[str, Any]) -> str:
@@ -66,14 +93,94 @@ def _fmt_review_set(r: dict[str, Any]) -> str:
     )
 
 
+# The counts an estimate operation carries (ediscoveryEstimateOperation).
+_ESTIMATE_FIELDS = (
+    "indexedItemCount",
+    "indexedItemsSize",
+    "unindexedItemCount",
+    "unindexedItemsSize",
+    "mailboxCount",
+    "siteCount",
+)
+
+
+def _fmt_estimate_stats(o: dict[str, Any]) -> str:
+    """The statistics line of an estimate operation, or ``""`` when it has none."""
+    parts = [f"{name}: {o[name]}" for name in _ESTIMATE_FIELDS if o.get(name) is not None]
+    return " | ".join(parts)
+
+
 def _fmt_operation(o: dict[str, Any]) -> str:
     pct = o.get("percentProgress")
     pct_str = f" | {pct}%" if pct is not None else ""
-    return (
+    text = (
         f"- {o.get('action', '?')} | status: {o.get('status', '?')}{pct_str}\n"
         f"  id: {o.get('id', '?')} | created: {dt(o.get('createdDateTime'))} | "
         f"completed: {dt(o.get('completedDateTime'))}"
     )
+    if o.get("action") == "estimateStatistics":
+        stats = _fmt_estimate_stats(o)
+        if stats:
+            text += f"\n  {stats}"
+    return text
+
+
+def _purge_refusal(
+    estimate: dict[str, Any],
+    expected_items: int | None,
+    expected_mailboxes: int | None,
+) -> str | None:
+    """Why a purge must not start, or ``None`` when the estimate allows it.
+
+    The caller passes back the counts it read from the last estimate, so a
+    purge only ever removes what a person or an agent saw counted, and a search
+    whose results changed since (a new estimate, an edited query) is refused.
+    """
+    if expected_items is None or expected_mailboxes is None:
+        return (
+            "Error: purge needs expected_items and expected_mailboxes, the counts "
+            "of the last estimate (read them with action 'last_estimate')."
+        )
+    if not estimate:
+        return (
+            "Error: this search has no estimate. Run action "
+            "'estimate_statistics', wait for it to succeed, then read it with "
+            "'last_estimate'."
+        )
+    status = str(estimate.get("status") or "")
+    if status.lower() != "succeeded":
+        return (
+            f"Error: the last estimate of this search is '{status or 'unknown'}', "
+            "not 'succeeded'. Purge only after a succeeded estimate."
+        )
+    items = estimate.get("indexedItemCount")
+    mailboxes = estimate.get("mailboxCount")
+    if items != expected_items or mailboxes != expected_mailboxes:
+        return (
+            f"Error: the last estimate counts {items} item(s) in {mailboxes} "
+            f"mailbox(es), not the expected {expected_items} in "
+            f"{expected_mailboxes}. Nothing was purged: read 'last_estimate' "
+            "again and confirm the counts."
+        )
+    if not mailboxes:
+        return (
+            "Error: the last estimate searched 0 mailboxes, so the search has "
+            "no mailbox in scope. Set data_source_scopes allTenantMailboxes "
+            "(action 'update') or add a user source (action 'add_source'), "
+            "then estimate again. Nothing was purged."
+        )
+    if not items:
+        return "Error: the last estimate matched no item; nothing to purge."
+    return None
+
+
+def _operation_id(resp: Any) -> str:
+    """The operation id of an async Graph call: its Location header's last segment."""
+    headers = getattr(resp, "headers", None) or {}
+    location = headers.get("Location") or headers.get("location") or ""
+    if location:
+        return location.rstrip("/").rsplit("/", 1)[-1].strip("'()")
+    return str(safe_json(resp).get("id") or "")
 
 
 def register(
@@ -255,9 +362,19 @@ def register(
         display_name: str = "",
         content_query: str = "",
         description: str = "",
+        expected_items: int | None = None,
+        expected_mailboxes: int | None = None,
+        purge_type: str = "recoverable",
+        include_teams: bool = False,
+        data_source_scopes: list[str] | None = None,
+        source_email: str = "",
+        site_url: str = "",
     ) -> str:
         cid = _case_id(case_id)
         base = f"{_CASES}/{cid}/searches"
+        scopes, scope_err = _data_source_scopes(data_source_scopes)
+        if scope_err:
+            return scope_err
         if action == "create":
             if not display_name:
                 return "Error: display_name is required to create a search."
@@ -266,6 +383,8 @@ def register(
                 body["contentQuery"] = content_query
             if description:
                 body["description"] = description
+            if scopes:
+                body["dataSourceScopes"] = scopes
             resp, err = await client.graph_request(
                 "post", base, "create search", json=body
             )
@@ -278,7 +397,60 @@ def register(
         sid = _case_id(search_id)
         if action == "get":
             data, err = await client.graph_get_json(f"{base}/{sid}", "get search")
-            return err or _fmt_search(data or {})
+            if err:
+                return err
+            sources, src_err, _ = await client.graph_paged(
+                f"{base}/{sid}/additionalSources",
+                "list search additional sources",
+                top=100,
+            )
+            listed = (
+                f"could not be read: {src_err}" if src_err else "\n".join(_fmt_source(s) for s in sources) or "none"
+            )
+            return f"{_fmt_search(data or {})}\n  additional sources:\n{listed}"
+        if action == "list_sources":
+            sources, err, next_tok = await client.graph_paged(
+                f"{base}/{sid}/additionalSources",
+                "list search additional sources",
+                top=100,
+            )
+            if err:
+                return err
+            return fmt_list(
+                sources,
+                _fmt_source,
+                noun="source",
+                skiptoken=next_tok,
+                empty_msg="No additional sources on this search.",
+            )
+        if action == "add_source":
+            if bool(source_email) == bool(site_url):
+                return "Error: add_source needs exactly one of source_email or site_url."
+            if source_email:
+                source: dict[str, Any] = {
+                    "@odata.type": "microsoft.graph.security.userSource",
+                    "email": source_email.strip(),
+                    "includedSources": "mailbox",
+                }
+            else:
+                source = {
+                    "@odata.type": "microsoft.graph.security.siteSource",
+                    "site": {"webUrl": site_url.strip()},
+                }
+            resp, err = await client.graph_request(
+                "post",
+                f"{base}/{sid}/additionalSources",
+                "add search additional source",
+                json=source,
+            )
+            if err:
+                return err
+            added = safe_json(resp)
+            return (
+                f"Added {source_email.strip() or site_url.strip()} to search "
+                f"{search_id} (source id: {added.get('id', '?')}). Estimate again "
+                "before a purge."
+            )
         if action == "update":
             patch: dict[str, Any] = {}
             if display_name:
@@ -287,11 +459,11 @@ def register(
                 patch["contentQuery"] = content_query
             if description:
                 patch["description"] = description
+            if scopes:
+                patch["dataSourceScopes"] = scopes
             if not patch:
-                return "Error: provide display_name, content_query, or description."
-            _, err = await client.graph_request(
-                "patch", f"{base}/{sid}", "update search", json=patch
-            )
+                return "Error: provide display_name, content_query, description, or data_source_scopes."
+            _, err = await client.graph_request("patch", f"{base}/{sid}", "update search", json=patch)
             return err or f"Updated search {search_id}."
         if action == "estimate_statistics":
             _, err = await client.graph_request(
@@ -301,11 +473,59 @@ def register(
             )
             return err or (
                 f"Started statistics estimation for search {search_id} (async - "
-                f"poll list_purview_ediscovery_operations for the result)."
+                f"read the result with action 'last_estimate')."
+            )
+        if action == "last_estimate":
+            data, err = await client.graph_get_json(
+                f"{base}/{sid}/lastEstimateStatisticsOperation",
+                "get last estimate",
+            )
+            if err:
+                return err
+            if not data:
+                return f"Search {search_id} has no estimate yet."
+            stats = _fmt_estimate_stats(data)
+            return (
+                f"Last estimate of search {search_id} | status: "
+                f"{data.get('status', '?')} | id: {data.get('id', '?')} | "
+                f"completed: {dt(data.get('completedDateTime'))}\n"
+                f"  {stats or 'no statistics yet'}"
+            )
+        if action == "purge":
+            if purge_type != "recoverable":
+                return (
+                    f"Error: purge_type '{purge_type}' is refused. Only "
+                    "'recoverable' (soft delete, recoverable for 14 days) is "
+                    "allowed; permanentlyDelete is never sent."
+                )
+            estimate, err = await client.graph_get_json(
+                f"{base}/{sid}/lastEstimateStatisticsOperation",
+                "get last estimate",
+            )
+            if err:
+                return f"Error: could not read the last estimate, nothing purged. {err}"
+            refusal = _purge_refusal(estimate or {}, expected_items, expected_mailboxes)
+            if refusal:
+                return refusal
+            areas = "mailboxes,teamsMessages" if include_teams else "mailboxes"
+            resp, err = await client.graph_request(
+                "post",
+                f"{base}/{sid}/purgeData",
+                "purge search results",
+                json={"purgeType": "recoverable", "purgeAreas": areas},
+            )
+            if err:
+                return err
+            op_id = _operation_id(resp) or "unknown"
+            return (
+                f"Started a recoverable purge of search {search_id} "
+                f"({expected_items} item(s) in {expected_mailboxes} mailbox(es), "
+                f"areas: {areas}). Operation id: {op_id} (async - poll "
+                f"list_purview_ediscovery_operations)."
             )
         return (
             "Error: unknown action. Valid actions: create, get, update, "
-            "estimate_statistics."
+            "add_source, list_sources, estimate_statistics, last_estimate, purge."
         )
 
     async def list_purview_ediscovery_holds(
@@ -551,17 +771,32 @@ def register(
             name="manage_purview_ediscovery_search",
             description=(
                 "Manage searches on an eDiscovery case. action is one of: 'create' "
-                "(new search with display_name + optional content_query KQL), 'get' "
-                "(one search by search_id), 'update' (change the query/name), or "
-                "'estimate_statistics' (kick off an async estimate of how much data "
-                "the search matches - poll list_purview_ediscovery_operations)."
+                "(new search with display_name + optional content_query KQL and "
+                "data_source_scopes), 'get' (one search by search_id, with its "
+                "scopes and additional sources), 'update' (change the query, name "
+                "or scopes), 'add_source' (a user mailbox by source_email or a site "
+                "by site_url), 'list_sources' (the additional sources), "
+                "'estimate_statistics' (start an async estimate), 'last_estimate' "
+                "(the last estimate's status and item, mailbox and site counts), or "
+                "'purge' (recoverable soft delete of the results from mailboxes; "
+                "refused unless the last estimate succeeded and matches "
+                "expected_items and expected_mailboxes; returns the operation id)."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["create", "get", "update", "estimate_statistics"],
+                        "enum": [
+                            "create",
+                            "get",
+                            "update",
+                            "add_source",
+                            "list_sources",
+                            "estimate_statistics",
+                            "last_estimate",
+                            "purge",
+                        ],
                     },
                     "case_id": {"type": "string"},
                     "search_id": {"type": "string"},
@@ -571,11 +806,41 @@ def register(
                         "description": "KQL content query, e.g. \"subject:contract AND date>=2024-01-01\".",
                     },
                     "description": {"type": "string"},
+                    "expected_items": {
+                        "type": "integer",
+                        "description": "purge: indexedItemCount read from last_estimate.",
+                    },
+                    "expected_mailboxes": {
+                        "type": "integer",
+                        "description": "purge: mailboxCount read from last_estimate.",
+                    },
+                    "purge_type": {
+                        "type": "string",
+                        "enum": ["recoverable"],
+                        "description": "purge: only recoverable (soft delete) is allowed.",
+                    },
+                    "include_teams": {
+                        "type": "boolean",
+                        "description": "purge: also purge Teams messages (default mailboxes only).",
+                    },
+                    "data_source_scopes": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(DATA_SOURCE_SCOPES)},
+                        "description": "create/update: where the search looks, e.g. allTenantMailboxes for every mailbox.",
+                    },
+                    "source_email": {
+                        "type": "string",
+                        "description": "add_source: the user whose mailbox is added.",
+                    },
+                    "site_url": {
+                        "type": "string",
+                        "description": "add_source: the SharePoint or OneDrive site URL added.",
+                    },
                 },
                 "required": ["action", "case_id"],
             },
             source=SRC,
-            priority=1,
+            priority=2,
         ),
         ToolDefinition(
             name="list_purview_ediscovery_holds",

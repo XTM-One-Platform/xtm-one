@@ -77,7 +77,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, table: _Table, record: Any, workers:
     monkeypatch.setattr(database, "async_session", lambda: _Session())
     monkeypatch.setattr(inbox, "claim", table.claim)
     monkeypatch.setattr(inbox, "record", record)
-    monkeypatch.setattr(inbox, "_delete", table.delete)
+    monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=table.delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_give_back", table.give_back)
     monkeypatch.setattr(inbox, "_gate_reads_ready", ready)
     monkeypatch.setattr(inbox, "DRAIN_WORKERS", workers)

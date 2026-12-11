@@ -596,7 +596,23 @@ async def test_a_build_serving_alone_is_released_while_an_older_build_is_still_s
         assert released_b["previous_git_sha"] == "aaaaaaa1" and released_b["covered_builds"] == []
         assert [build["version"] for build in released_b["still_seen_builds"]] == [a_version]
         assert released_b["still_seen_builds"][0]["git_sha"] == "aaaaaaa1"
+        assert released_b["rollout_complete"] is False  # #4664: subscribers can wait for a complete rollout
+        assert released_b["follow_up"] is False
         assert await boot(b_version, "bbbbbbb2", moment + tick) is None  # once per build
+
+        # #4701: A keeps answering a little longer, then stops; B raises one follow-up once A is gone.
+        a_last = moment + 2 * tick
+        assert await boot(a_version, "aaaaaaa1", a_last) is None
+        assert await boot(b_version, "bbbbbbb2", a_last + DRAIN_GRACE - tick) is None, "A still within the grace"
+        complete_at = a_last + DRAIN_GRACE + timedelta(seconds=1)
+        follow_up = await boot(b_version, "bbbbbbb2", complete_at)
+        assert follow_up is not None and follow_up["follow_up"] is True
+        assert follow_up["rollout_complete"] is True and follow_up["still_seen_builds"] == []
+        assert follow_up["git_sha"] == "bbbbbbb2" and follow_up["previous_git_sha"] == "aaaaaaa1"
+        # A second web process at the same moment, and every later refresh, publishes nothing more.
+        assert await boot(b_version, "bbbbbbb2", complete_at) is None
+        assert await boot(b_version, "bbbbbbb2", complete_at + tick) is None
+        moment = complete_at
 
         # D boots and is superseded by C within minutes: C's release lists D as covered.
         t_d = moment + timedelta(hours=1)
@@ -635,6 +651,51 @@ async def test_a_newer_build_booted_after_the_running_one_still_holds_its_releas
         assert await boot("5.0.0-dev.fffffff", "fffffff6", late) is not None
 
 
+async def test_an_older_worker_refreshing_its_build_holds_the_release_until_it_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4664: the newest build first seen 5 minutes ago, a SAQ worker of the older build refreshing its row every
+    45 s without ever claiming: no release while it refreshes, the release once it stopped for DRAIN_GRACE, with
+    nothing still seen and ``rollout_complete`` true."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services.platform_builds import DRAIN_GRACE, _upsert_running_build
+
+    async with _platform() as (sessions, _people, _groups), sessions() as session:
+        start = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+        tick = timedelta(seconds=45)
+        old_version, new_version = "6.0.0-dev.1111111", "6.0.0-dev.2222222"
+
+        async def seen(version: str, sha: str, at: datetime, *, claim: bool = True) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await _upsert_running_build(session, now=at, claim=claim)
+
+        assert await seen(old_version, "11111111", start - timedelta(hours=2)) is None
+        assert await seen(old_version, "11111111", start - timedelta(hours=1)) is not None  # the old one released
+        t_new = start
+        assert await seen(new_version, "22222222", t_new) is None
+        # The old build's worker keeps answering, refreshing every 45 s, never claiming.
+        moment = t_new
+        while moment < t_new + timedelta(minutes=5):
+            moment += tick
+            assert await seen(old_version, "11111111", moment, claim=False) is None
+            assert await seen(new_version, "22222222", moment) is None, "held while the old worker is seen"
+        worker_last = moment
+        # The worker stopped: still held within DRAIN_GRACE of its last refresh, released right after.
+        assert await seen(new_version, "22222222", worker_last + DRAIN_GRACE - tick) is None
+        released = await seen(new_version, "22222222", worker_last + DRAIN_GRACE + timedelta(seconds=1))
+        assert released is not None and released["git_sha"] == "22222222"
+        assert released["still_seen_builds"] == [] and released["rollout_complete"] is True
+        # #4701: released complete the first time, so no follow-up ever.
+        assert released["follow_up"] is False
+        assert await seen(new_version, "22222222", worker_last + timedelta(minutes=30)) is None
+        # A worker's refresh never claims, even for a build whose rollout is complete.
+        assert await seen("6.0.0-dev.3333333", "33333333", worker_last + timedelta(hours=1), claim=False) is None
+        assert await seen("6.0.0-dev.3333333", "33333333", worker_last + timedelta(hours=2), claim=False) is None
+
+
 async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):
     class _FakeRedis:
         def __init__(self) -> None:
@@ -665,3 +726,30 @@ async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):
         assert reads == 2
         too_many = await _call(admin, "query_audit_log", limit=1000)
         assert len(too_many["entries"]) <= 200
+
+
+async def test_the_overview_caveats_carry_the_mixed_versions_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4843: the previous build still seen past the settle limit serves ``rollout.state`` ``mixed`` and the
+    overview's caveats carry the mixed-versions sentence; never ``draining`` beside it."""
+    from app.services import platform_builds
+    from app.services.platform_insights import overview as overview_module
+
+    new = datetime.now(UTC) - timedelta(minutes=25)
+    last_seen = datetime.now(UTC) - timedelta(seconds=30)
+    windows = [
+        platform_builds.ReleaseWindow("1.0.0 (aaaaaaa)", "1.0.0", "aaaaaaa1", new - timedelta(days=1), last_seen, new),
+        platform_builds.ReleaseWindow("1.1.0 (bbbbbbb)", "1.1.0", "bbbbbbb2", new, last_seen, None),
+    ]
+
+    async def _windows_of(_db: object) -> list[platform_builds.ReleaseWindow]:
+        return list(windows)
+
+    monkeypatch.setattr(overview_module, "release_windows", _windows_of)
+    monkeypatch.setattr(overview_module, "running_build", lambda: ("1.1.0", "bbbbbbb2"))
+    async with _platform() as (_sessions, people, _groups):
+        overview = await _call(people["admin"], "get_platform_overview")
+    assert isinstance(overview, dict)
+    rollout = overview["deployed_build"]["rollout"]
+    assert rollout["state"] == platform_builds.ROLLOUT_MIXED
+    assert rollout["words"].startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert rollout["words"] in overview["caveats"]

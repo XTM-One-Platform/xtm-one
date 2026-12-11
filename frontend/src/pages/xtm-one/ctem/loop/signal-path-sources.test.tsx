@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
-import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
+import { SignalPathSettings } from "./SignalPathSettings";
 import { canExclude, connectTarget, connectedProviders, pathStatus, profilePassPaths, sourceState, withExclusion } from "./signal-sources";
 
 const state = vi.hoisted(() => ({
@@ -80,7 +80,7 @@ function open(path: CtemSignalPath = EXPOSURE) {
   const paths = [path, ...OTHERS];
   const view = renderWithProviders(
     <MemoryRouter>
-      <SignalPathSourcesSheet path={path} paths={paths} connected={connectedProviders(paths)} onClose={() => undefined} />
+      <SignalPathSettings path={path} paths={paths} connected={connectedProviders(paths)} />
     </MemoryRouter>,
   );
   // #2506: the panel is a table; each row opens its configuration from its Configure button.
@@ -241,7 +241,7 @@ describe("the sources side panel (#1445)", () => {
     const paths = [EXPOSURE, ...OTHERS];
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={EXPOSURE} paths={paths} connected={connectedProviders(paths)} onClose={() => undefined} onOpenPath={(id) => opened.push(id)} />
+        <SignalPathSettings path={EXPOSURE} paths={paths} connected={connectedProviders(paths)} onOpenPath={(id) => opened.push(id)} />
       </MemoryRouter>,
     );
     fireEvent.click(rowsBy()[0]);
@@ -315,26 +315,11 @@ describe("the sources side panel (#1445)", () => {
     }
   });
 
-  it("moves focus into the panel, keeps Tab inside it and gives focus back on close (UX r1 #1461 B2)", () => {
-    const opener = document.createElement("button");
-    opener.textContent = "row";
-    document.body.appendChild(opener);
-    opener.focus();
-    const view = open();
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    const close = screen.getByTestId("ctem-path-sources-close");
-    const focusables = Array.from(dialog.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])"));
-    const last = focusables[focusables.length - 1];
-    last.focus();
-    fireEvent.keyDown(window, { key: "Tab" });
-    expect(document.activeElement).toBe(focusables[0]);
-    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(last);
-    expect(close).toBeTruthy();
-    view.unmount();
-    expect(document.activeElement).toBe(opener);
-    opener.remove();
+  it("sits on the path page as its settings card: no dialog, no Close (#4686 slice 3b)", () => {
+    open();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByTestId("ctem-path-sources-close")).toBeNull();
+    expect(screen.getByTestId("ctem-path-sources")).toHaveTextContent("Path settings");
   });
 
   it("names every integration feeding a GitHub listener, says No integration in words, and opens a row on a click anywhere (#2736)", () => {
@@ -351,7 +336,7 @@ describe("the sources side panel (#1445)", () => {
     const paths = [code, ...OTHERS];
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={code} paths={paths} connected={connectedProviders(paths)} onClose={() => undefined} />
+        <SignalPathSettings path={code} paths={paths} connected={connectedProviders(paths)} />
       </MemoryRouter>,
     );
     const rows = screen.getAllByTestId("ctem-path-source-row");
@@ -409,7 +394,7 @@ describe("the sources side panel (#1445)", () => {
     const waiting = codePath(GH({ integrations: [{ id: "i-gh-2", name: "GitHub Labs", status: "connected", webhook_secret_set: false, last_delivery_at: null, used: true }] }));
     const first = renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={waiting} paths={[waiting, ...OTHERS]} connected={connectedProviders([waiting])} onClose={() => undefined} />
+        <SignalPathSettings path={waiting} paths={[waiting, ...OTHERS]} connected={connectedProviders([waiting])} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-path-source-row").getAttribute("data-state")).toBe("waiting");
@@ -418,7 +403,7 @@ describe("the sources side panel (#1445)", () => {
     const fresh = codePath(GH({ integrations: [{ id: "i-gh-1", name: "GitHub Filigran", status: "connected", webhook_secret_set: true, last_delivery_at: null, used: true }] }));
     const second = renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={fresh} paths={[fresh, ...OTHERS]} connected={connectedProviders([fresh])} onClose={() => undefined} />
+        <SignalPathSettings path={fresh} paths={[fresh, ...OTHERS]} connected={connectedProviders([fresh])} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-path-source-state").textContent).toBe("On, no delivery yet");
@@ -426,7 +411,7 @@ describe("the sources side panel (#1445)", () => {
     const allOff = codePath(GH({ integrations: [{ id: "i-gh-1", name: "GitHub Filigran", status: "connected", webhook_secret_set: true, last_delivery_at: null, used: false }] }));
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={allOff} paths={[allOff, ...OTHERS]} connected={connectedProviders([allOff])} onClose={() => undefined} />
+        <SignalPathSettings path={allOff} paths={[allOff, ...OTHERS]} connected={connectedProviders([allOff])} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-path-source-row").getAttribute("data-state")).toBe("off");
@@ -477,7 +462,7 @@ describe("the sources side panel (#1445)", () => {
     const path: CtemSignalPath = { ...codePath(waiting), sources: [waiting, { provider: "aikido", kind: "listener", event: "A new issue", bound: false }] };
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} onClose={() => undefined} />
+        <SignalPathSettings path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-path-sources-missing").textContent).toBe("1 source waiting for its webhook, 1 not connected");
@@ -501,7 +486,7 @@ describe("the sources side panel (#1445)", () => {
     const path = codePath(GH());
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} initialSource="github:listener" onClose={() => undefined} />
+        <SignalPathSettings path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} initialSource="github:listener" />
       </MemoryRouter>,
     );
     expect(within(configOf("github")).getByTestId("ctem-path-source-integration-add")).toBeTruthy();
@@ -540,7 +525,7 @@ describe("the sources side panel (#1445)", () => {
     const path: CtemSignalPath = { ...codePath(four), sources: [four] };
     renderWithProviders(
       <MemoryRouter>
-        <SignalPathSourcesSheet path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} onClose={() => undefined} />
+        <SignalPathSettings path={path} paths={[path, ...OTHERS]} connected={connectedProviders([path])} />
       </MemoryRouter>,
     );
     expect(screen.getByTestId("ctem-path-sources-missing").textContent).toBe("1 not connected");

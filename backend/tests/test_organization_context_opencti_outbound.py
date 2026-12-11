@@ -133,6 +133,137 @@ def test_more_than_5000_installations_are_all_planned() -> None:
     assert len(plan.software) == 5  # one observable per distinct software
 
 
+# --------------------------------------------------------------------------- #4648: the bundle writer
+
+
+def test_stix_ids_are_the_ones_opencti_derives() -> None:
+    # Reference values: pycti Identity.generate_id("web-01", "System"), Software via stix2's SCO rule.
+    import uuid as _uuid
+
+    from stix2.canonicalization.Canonicalize import canonicalize
+
+    ns = _uuid.UUID("00abedb4-aa42-466c-9c01-fed23315a9b7")
+    expected = _uuid.uuid5(ns, canonicalize({"name": "web-01", "identity_class": "system"}, utf8=False))
+    assert cti.system_stix_id("Web-01 ") == f"identity--{expected}"
+    soft = {"name": "NGINX", "vendor": "F5", "version": "1.25.3"}
+    expected_soft = _uuid.uuid5(ns, canonicalize({"name": "nginx", "vendor": "F5", "version": "1.25.3"}, utf8=False))
+    assert cti.software_stix_id(soft) == f"software--{expected_soft}"
+    assert cti.connector_id("i-1") == cti.connector_id("i-1") != cti.connector_id("i-2")
+
+
+def test_first_run_is_one_bundle_of_systems_software_and_uses() -> None:
+    plan = cti.plan_opencti_outbound(_profile(WEB, DB), {"web-01": [NGINX]}, {}, {})
+    ids: dict[str, str] = {}
+    upserts, deletions, forget = cti.build_bundle_objects(plan, ids, {})
+    assert deletions == [] and forget == {}
+    types = [o["type"] for o in upserts]
+    assert types == ["identity", "identity", "software", "relationship"]
+    web = upserts[0]
+    assert web["identity_class"] == "system" and web["x_opencti_criticality"] == "high"
+    uses = upserts[3]
+    assert uses["relationship_type"] == "uses"
+    assert uses["source_ref"] == cti.system_stix_id("web-01") == ids["system:web-01"]
+    assert uses["target_ref"] == upserts[2]["id"] == ids["software:f5|nginx|1.25.3"]
+    assert ids["uses:web-01|f5|nginx|1.25.3"] == uses["id"]
+    bundle = cti.bundles(upserts)[0]
+    assert bundle["type"] == "bundle" and bundle["id"].startswith("bundle--")
+    assert cti.bundles(upserts) == cti.bundles(upserts)  # deterministic
+
+
+def test_deletions_are_bundle_delete_operations_on_the_standard_id() -> None:
+    sid = cti.system_stix_id("db-01")
+    ids = {"system:db-01": "internal-s2", "uses:db-01|f5|nginx|1.25.3": "r2", "software:f5|nginx|1.25.3": "o1"}
+    current = {
+        "internal-s2": {"id": "internal-s2", "standard_id": sid, "name": "db-01"},
+        "r2": {"id": "r2"},
+        "o1": {"id": "o1"},
+    }
+    plan = cti.plan_opencti_outbound(_profile(WEB, DB), {}, current, ids, {"tags": ["dmz"]})
+    upserts, deletions, forget = cti.build_bundle_objects(plan, ids, current)
+    assert [o["id"] for o in deletions] == [sid]
+    ext = deletions[0]["extensions"][cti.OPENCTI_EXTENSION]
+    assert ext["opencti_operation"] == "delete"
+    # Kept until the bundle carrying the deletion is accepted.
+    assert "system:db-01" in ids and "uses:db-01|f5|nginx|1.25.3" in ids
+    cti.forget_deleted(ids, cti.bundles(deletions)[0], forget)
+    assert "system:db-01" not in ids and "uses:db-01|f5|nginx|1.25.3" not in ids
+    assert "software:f5|nginx|1.25.3" not in ids  # released, never deleted
+    assert [o["name"] for o in upserts] == ["web-01"]
+
+
+def test_an_internal_id_of_an_earlier_run_becomes_its_standard_id() -> None:
+    ids = {"system:web-01": "s1"}
+    current = {"s1": {"id": "s1", "standard_id": "identity--x"}, "identity--x": {"id": "s1"}}
+    cti._to_stix_ids(ids, current)
+    assert ids == {"system:web-01": "identity--x"}
+
+
+class _Gql:
+    def __init__(self, fail: str = "") -> None:
+        self.calls: list[tuple[str, dict[str, Any] | None]] = []
+        self.fail = fail
+
+    async def __call__(self, query: str, variables: dict[str, Any] | None = None) -> tuple[dict[str, Any], str | None]:
+        self.calls.append((query, variables))
+        if self.fail and self.fail in query:
+            return {}, 'Cannot query field "stixBundlePush" on type "Mutation".'
+        if "workAdd" in query:
+            return {"workAdd": {"id": "work_1"}}, None
+        if "registerConnector" in query:
+            return {"registerConnector": {"id": variables["input"]["id"]}}, None  # type: ignore[index]
+        return {"stixBundlePush": True}, None
+
+
+async def test_apply_opens_one_work_and_pushes_bundles_without_knowledge_mutations() -> None:
+    import json
+
+    plan = cti.plan_opencti_outbound(_profile(WEB), {"web-01": [NGINX]}, {}, {})
+    gql = _Gql()
+    ids = await cti._apply(gql, plan, {}, connector="c-1")
+    queries = [q for q, _ in gql.calls]
+    assert len(queries) == 2 and "workAdd" in queries[0] and "stixBundlePush" in queries[1]
+    for forbidden in ("systemAdd", "stixCyberObservableAdd", "stixCoreRelationshipAdd", "fieldPatch", "delete }"):
+        assert not any(forbidden in q for q in queries)
+    variables = gql.calls[1][1] or {}
+    assert variables["connectorId"] == "c-1" and variables["work_id"] == "work_1"
+    assert len(json.loads(variables["bundle"])["objects"]) == 3
+    assert not plan.error and ids["system:web-01"].startswith("identity--")
+
+
+def _deleting_plan() -> tuple[Any, dict[str, str], dict[str, dict[str, Any]]]:
+    sid = cti.system_stix_id("db-01")
+    ids = {"system:db-01": sid, "uses:db-01|f5|nginx|1.25.3": "relationship--r2"}
+    current = {sid: {"id": "s2", "standard_id": sid, "name": "db-01"}, "relationship--r2": {"id": "r2"}}
+    plan = cti.plan_opencti_outbound(_profile(WEB, DB), {}, current, ids, {"tags": ["dmz"]})
+    assert plan.delete
+    return plan, ids, current
+
+
+async def test_a_failed_delete_push_keeps_the_ids_for_the_next_run() -> None:
+    for fail in ("stixBundlePush", "workAdd"):
+        plan, ids, current = _deleting_plan()
+        ids = await cti._apply(_Gql(fail=fail), plan, ids, connector="c-1", current=current)
+        assert plan.error
+        assert "system:db-01" in ids and "uses:db-01|f5|nginx|1.25.3" in ids
+        again = cti.plan_opencti_outbound(_profile(WEB, DB), {}, current, ids, {"tags": ["dmz"]})
+        assert [key for key, _ in again.delete] == ["system:db-01"]
+
+
+async def test_an_accepted_delete_push_forgets_the_ids() -> None:
+    plan, ids, current = _deleting_plan()
+    ids = await cti._apply(_Gql(), plan, ids, connector="c-1", current=current)
+    assert not plan.error
+    assert "system:db-01" not in ids and "uses:db-01|f5|nginx|1.25.3" not in ids
+
+
+async def test_an_opencti_without_the_bundle_queue_answers_not_supported() -> None:
+    connector, err = await cti._register(_Gql(fail="registerConnector"), "c-1")
+    assert connector == "c-1" and err == cti.NOT_SUPPORTED
+    plan = cti.plan_opencti_outbound(_profile(WEB), {}, {}, {})
+    await cti._apply(_Gql(fail="stixBundlePush"), plan, {}, connector="c-1")
+    assert cti.NOT_SUPPORTED in plan.error
+
+
 class _Rows:
     def __init__(self, rows: list[tuple[Any, ...]]) -> None:
         self._rows = rows

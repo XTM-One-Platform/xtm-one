@@ -62,6 +62,7 @@ from app.services.sandbox_workspace import (
     audit,
     codemod,
     commands,
+    edit_hooks,
     editing,
     eviction,
     filediff,
@@ -86,6 +87,7 @@ from app.services.sandbox_workspace.checkout import RECORD_NAME, build_record, i
 from app.services.sandbox_workspace.checks import MAX_ARGS, WHOLE_ARG, ChecksError
 from app.services.sandbox_workspace.detect import WORKFLOWS_DIR
 from app.services.sandbox_workspace.gitignore import GitIgnore, gitignore_paths
+from app.services.sandbox_workspace.history import BUNDLE_NAME, is_bundle_name, stale_bundle_paths
 from app.services.sandbox_workspace.ingest import WorkspaceIngestor, read_ref_bytes
 from app.services.sandbox_workspace.kube import KubeError
 from app.services.sandbox_workspace.manifest import QuotaExceededError, format_diff, format_size
@@ -392,6 +394,39 @@ def build_sandbox_workspace_tools(
     from app.core.utils import safe_uuid
 
     owner = safe_uuid(user_id) if user_id else None
+
+    async def _edit_hooks(event: str, tool: str, changes: list[tuple[str, dict[str, Any]]]) -> edit_hooks.HookReport:
+        """The repository's *event* edit hooks run on *changes* (#4650); an empty report when none applies."""
+        from app.core.config import settings
+
+        try:
+            return await edit_hooks.run_edit_hooks(
+                session,
+                event=event,
+                tool=tool,
+                changes=changes,
+                known_images=set(settings.opensandbox_images),
+                max_timeout=max(1, int(settings.code_interpreter_command_max_seconds)),
+                user_id=owner,
+                db=db,
+            )
+        except Exception as exc:
+            # Fail open: a hook layer that cannot run never stops an edit; the answer names it.
+            report = edit_hooks.HookReport()
+            report.failures.append((changes[0][0] if changes else "", "(hooks)", format_exception_message(exc)))
+            return report
+
+    async def _pre_edit(tool: str, changes: list[tuple[str, dict[str, Any]]]) -> ToolResult | None:
+        """A refusal by a pre-edit hook as the tool's error answer, ``None`` when the edit may go on."""
+        report = await _edit_hooks(edit_hooks.PRE_EDIT, tool, changes)
+        if report.refusals:
+            metrics.operation("edit_hook", "refused")
+            return _error(report.refusal_text())
+        return None
+
+    async def _post_edit(tool: str, changes: list[tuple[str, dict[str, Any]]]) -> str:
+        """The post-edit hooks' findings and the hooks that did not decide, as lines for the answer."""
+        return (await _edit_hooks(edit_hooks.POST_EDIT, tool, changes)).note()
 
     async def sandbox_put_file(file_id: str, path: str, file_context: FileContext | None = None) -> str | ToolResult:
         ref, refusal = await _resolve_put_ref(
@@ -1003,6 +1038,11 @@ def build_sandbox_workspace_tools(
             return _error(f"{display(entry.path)}: {exc}")
         if applied.text == before:
             return f"{display(entry.path)} is unchanged: every edit replaced text with itself. Nothing was written."
+        # The repository's own edit hooks (#4650), in Claude Code's terms: the whole file as one Edit.
+        hooked = [(entry.path, {"old_string": before, "new_string": applied.text})]
+        refused = await _pre_edit("sandbox_edit_file", hooked)
+        if refused is not None:
+            return refused
         try:
             new_entry, plan = await session.put_bytes(entry.path, applied.text.encode("utf-8"), operation="edit")
         except (QuotaExceededError, WorkspaceUnavailableError) as exc:
@@ -1013,6 +1053,7 @@ def build_sandbox_workspace_tools(
             return _error(f"the edited file could not be written to the workspace ({format_exception_message(exc)}).")
         added, removed = editing.summarize(before, applied.text)
         outside_note = await _outside_record_note([new_entry.path])
+        outside_note += await _post_edit("sandbox_edit_file", hooked)
         metrics.operation("edit", "ok")
         await audit.record(
             "workspace_edit",
@@ -1173,6 +1214,10 @@ def build_sandbox_workspace_tools(
         # (or sandbox_checkout_diff) is where the whole diff is read.
         stats, _diffs = replacing.report(planned.changes, display)
         changed = replacing.distinct_changes(planned.changes)
+        hooked = [(c.path, {"old_string": c.before, "new_string": c.after}) for c in planned.changes]
+        refused = await _pre_edit("sandbox_replace_in_files", hooked)
+        if refused is not None:
+            return refused
         try:
             plan = await session.put_tree(
                 ((c.path, c.after.encode("utf-8")) for c in planned.changes), operation="edit"
@@ -1192,6 +1237,7 @@ def build_sandbox_workspace_tools(
             details={"paths": [c.path for c in planned.changes], "replacements": planned.replacements},
         )
         outside_note = await _outside_record_note([c.path for c in planned.changes])
+        outside_note += await _post_edit("sandbox_replace_in_files", hooked)
         return (
             f"Replaced: {head}, in one write. Workspace {format_size(plan.size_bytes)} of "
             f"{format_size(session.limits.quota_bytes)}.{outside_note}{notes}\n{stats}\n\n{changed}"
@@ -1470,6 +1516,10 @@ def build_sandbox_workspace_tools(
             return f"Dry run, nothing written: {head}.\n" + "\n".join(lines) + excluded_note
         if not writes and not removals:
             return f"{head}: nothing to write.\n" + "\n".join(lines) + excluded_note
+        hooked = [(path, {"content": data.decode("utf-8", errors="replace")}) for path, data in sorted(writes.items())]
+        refused = await _pre_edit("sandbox_apply_patch", hooked)
+        if refused is not None:
+            return refused
         try:
             plan = await session.put_tree(writes.items(), remove=removals, operation="edit")
         except (QuotaExceededError, WorkspaceUnavailableError, WorkspacePathError) as exc:
@@ -1486,6 +1536,7 @@ def build_sandbox_workspace_tools(
             summary=f"Applied a patch to {len(writes) + len(removals)} file(s) of the sandbox workspace",
             details={"patch": patch_entry.path, "written": sorted(writes), "removed": removals, "excluded": left_out},
         )
+        excluded_note += await _post_edit("sandbox_apply_patch", hooked)
         return (
             f"Applied: {head}, in one write ({len(writes)} written, {len(removals)} removed). Workspace "
             f"{format_size(plan.size_bytes)} of {format_size(session.limits.quota_bytes)}. sandbox_checkout_diff reads the result.\n"
@@ -1531,6 +1582,10 @@ def build_sandbox_workspace_tools(
         if not create_dirs and parents and not any(p.startswith(parents[0] + "/") for p in current):
             metrics.operation("write", "refused")
             return _error(f"{display(parents[0])} does not exist and create_dirs is false. Nothing was written.")
+        hooked = [(rel, {"content": content})]
+        refused = await _pre_edit("sandbox_write_file", hooked)
+        if refused is not None:
+            return refused
         try:
             # put_bytes uploads the content and commits the manifest before it
             # returns: a sandbox_run_command or code_interpreter call made
@@ -1553,6 +1608,7 @@ def build_sandbox_workspace_tools(
         )
         lines = content.count("\n") + (1 if content and not content.endswith("\n") else 0)
         outside_note = await _outside_record_note([entry.path])
+        outside_note += await _post_edit("sandbox_write_file", hooked)
         return (
             f"{verb} {display(entry.path)}: {lines} line(s), {format_size(entry.size)}, sha256 {entry.sha256}. "
             f"Workspace {format_size(plan.size_bytes)} of {format_size(session.limits.quota_bytes)}.{outside_note}"
@@ -1698,6 +1754,7 @@ def build_sandbox_workspace_tools(
         operation: str,
         extra_files: list[str] | None = None,
         exact_files: bool = False,
+        history: bool = False,
     ) -> tuple[Any, str] | ToolResult:
         """The tree at *ref* through the provider's archive tool, filtered to *subs* (and *extra_files*, kept as they
         are; with *exact_files* a sub naming a file stays that file): ``(tree, tool name)``, or the error."""
@@ -1724,8 +1781,12 @@ def build_sandbox_workspace_tools(
             # An archive tool that narrows to paths (GitHub: a repository whose whole archive is over its
             # in-memory limit) gets the sub_paths and the extra files, so a narrow checkout of a heavy
             # repository is never refused for the media it leaves out.
-            if subs and "paths" in ((definition.input_schema or {}).get("properties") or {}):
+            properties = (definition.input_schema or {}).get("properties") or {}
+            if subs and "paths" in properties:
                 arguments["paths"] = [*subs, *(extra_files or [])]
+            # The git history (#4622): an archive tool that can add it returns the bundle as its second file.
+            if history and "history" in properties:
+                arguments["history"] = True
             call = ToolCall(
                 id=f"materialize-{uuid.uuid4().hex[:12]}",
                 name=definition.name,
@@ -1743,6 +1804,10 @@ def build_sandbox_workspace_tools(
                 last_error = result.content
                 continue
             archives = [*captured, *(result.files or [])]
+            # The archive first, the history bundle apart (#4622): whatever order the tool captured or returned
+            # them in, a bundle is never read as the archive.
+            bundles = [a for a in archives if is_bundle_name(str(getattr(a, "filename", "") or ""))]
+            archives = [a for a in archives if a not in bundles]
             if not archives:
                 last_error = f"{definition.name} returned no archive"
                 continue
@@ -1755,9 +1820,18 @@ def build_sandbox_workspace_tools(
                     extra_files=extra_files,
                     exact_files=exact_files,
                 )
-                left_out = (result.structured or {}).get("left_out") if isinstance(result.structured, dict) else None
+                structured = result.structured if isinstance(result.structured, dict) else {}
+                left_out = structured.get("left_out")
                 if left_out:
                     tree.skipped.extend(f"{p} (outside the sub_paths of an archive over its limit)" for p in left_out)
+                tree.history = (
+                    await read_ref_bytes(bundles[0], composite.file_context)
+                    if structured.get("history") and bundles
+                    else None
+                )
+                tree.history_note = str(structured.get("history_note") or "") if history else ""
+                if history and not structured.get("history") and not tree.history_note:
+                    tree.history_note = f"No history: {definition.name} cannot add it."
             except (ArchiveTooLargeError, WorkspacePathError) as exc:
                 metrics.operation(operation, "refused")
                 return _error(f"{repository} was not written: {exc}.")
@@ -1777,6 +1851,7 @@ def build_sandbox_workspace_tools(
         add_paths: list[str] | None = None,
         prune_clean_checkouts: bool = False,
         exact_files: bool = False,
+        history: bool = False,
     ) -> str | ToolResult:
         try:
             destination = normalize(path or _default_destination(repository))
@@ -1794,7 +1869,13 @@ def build_sandbox_workspace_tools(
         # exact_files (#2056): a sub_path naming a file is that file alone, as add_paths keeps it (#1919), so a
         # read or a two-file edit never pays the whole directory a declared check runs from.
         fetched = await _archive_tree(
-            provider, repository, ref, subs, operation="materialize_repository", exact_files=bool(exact_files)
+            provider,
+            repository,
+            ref,
+            subs,
+            operation="materialize_repository",
+            exact_files=bool(exact_files),
+            history=bool(history),
         )
         if isinstance(fetched, ToolResult):
             return fetched
@@ -1834,6 +1915,13 @@ def build_sandbox_workspace_tools(
             files=tree.files,
         )
         files_out = [*tree.files, (RECORD_NAME, record.to_json())]
+        if tree.history is not None:
+            # The history bundle (#4622): never a change of the checkout (checkout.CHECKOUT_FILES); a command's
+            # prelude builds the checkout's .git from it in the container (history.HISTORY_PRELUDE).
+            files_out.append((BUNDLE_NAME, tree.history))
+        # A rewrite without history drops the bundle an earlier history checkout at this path left: the replace
+        # scopes of a narrow checkout never reach the root, and a stale bundle would rebuild .git at the old commit.
+        stale = stale_bundle_paths(destination, writes_bundle=tree.history is not None)
         # A narrow checkout replaces its companions too: the
         # workflows directory whole, each manifest by its path.
         replace_scopes = [*subs, *tree.companions, *([WORKFLOWS_DIR] if subs else [])] or [""]
@@ -1843,7 +1931,7 @@ def build_sandbox_workspace_tools(
                 files_out,
                 under=destination,
                 replace=replace_scopes,
-                remove=[record.legacy_record_path],
+                remove=[record.legacy_record_path, *stale],
                 operation="materialize_repository",
             )
         except WorkspaceUnavailableError as exc:
@@ -1858,7 +1946,7 @@ def build_sandbox_workspace_tools(
                     files_out,
                     under=destination,
                     replace=replace_scopes,
-                    remove=remove,
+                    remove=[*remove, *stale],
                     operation="materialize_repository",
                 )
 
@@ -1888,6 +1976,7 @@ def build_sandbox_workspace_tools(
                 "companions": len(tree.companions),
                 "size": size,
                 "tool": tool_name,
+                "history": tree.history is not None,
             },
         )
         skipped = (
@@ -1928,7 +2017,15 @@ def build_sandbox_workspace_tools(
                 if tree.companions
                 else ""
             )
-            + f". The tree only: no .git directory and no credential is written. {format_diff(plan.diff)}"
+            + (
+                f". With its git history in {BUNDLE_NAME} ({format_size(len(tree.history))}): every command run "
+                "under it sees a git repository (origin/* branches, tags, HEAD on the checked-out ref); no "
+                "credential is written."
+                if tree.history is not None
+                else ". The tree only: no .git directory and no credential is written."
+            )
+            + (f" {tree.history_note}" if tree.history_note else "")
+            + f" {format_diff(plan.diff)}"
             + (" " + eviction.evicted_line(evicted, pruned=bool(prune_clean_checkouts)) if evicted else "")
             + f" Workspace now {format_size(plan.size_bytes)} of {format_size(session.limits.quota_bytes)}.{skipped}"
             f" Checkout record: {display(destination)}/{RECORD_NAME}"
@@ -4262,7 +4359,7 @@ def build_sandbox_workspace_tools(
                 "Check a repository out into the sandbox workspace, on the server, with the connected "
                 "integration's credential (the sandbox stays offline): the tree at ref, optionally only "
                 "sub_paths, under path (default: the repository name). Re-running it replaces that tree. "
-                "No .git directory and no credential is written. A checkout record (.xtm-checkout under path: "
+                "No credential is written; no .git unless history. A checkout record (.xtm-checkout under path: "
                 "repository, ref, commit, the hash of every file) is written with it, so "
                 "create_github_commit(from_checkout=path) commits exactly what the sandbox changed."
             ),
@@ -4295,6 +4392,13 @@ def build_sandbox_workspace_tools(
                             "Grow the existing checkout at path instead of replacing it: these repository paths are "
                             "written at the commit its record names, nothing is removed, an edit is kept (a stale "
                             "file an earlier checkout left is rewritten), and the record covers them. Not with sub_paths or ref."
+                        ),
+                    },
+                    "history": {
+                        "type": "boolean",
+                        "description": (
+                            "Also write the git history (every branch as origin/*, tags; one bundle file): "
+                            "sandbox_run_command then runs git log, merge-base, show, switch -c on it. Default false."
                         ),
                     },
                     "exact_files": {

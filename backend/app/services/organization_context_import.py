@@ -550,10 +550,14 @@ def openaev_asset_taxonomy(asset: dict[str, Any], batch_type: str = "") -> tuple
 
 def openaev_asset(asset: dict[str, Any], batch_type: str = "") -> AssetEntry | None:
     """An OpenAEV asset (endpoint) as an ``assets_exposure`` row, or ``None`` without a name or id."""
+    from app.services.xtm_one_authorship import OPENAEV, is_xtm_one_authored
+
     name = str(asset.get("asset_name") or "").strip()
     asset_id = str(asset.get("asset_id") or "").strip()
     if not name or not asset_id:
         return None
+    if is_xtm_one_authored(asset, OPENAEV):
+        return None  # #4641: an asset XTM One pushed to OpenAEV is never imported back
     category, subcategory = openaev_asset_taxonomy(asset, batch_type)
     criticality = str(asset.get("asset_criticality") or "").strip().lower()
     status = str(asset.get("asset_status") or "").strip().lower()
@@ -729,10 +733,14 @@ def opencti_system(node: dict[str, Any], batch_type: str) -> AssetEntry | None:
     markings have no profile field: they are kept as the tags
     ``platform:<value>`` and ``marking:<definition>``.
     """
+    from app.services.xtm_one_authorship import OPENCTI, is_xtm_one_authored
+
     name = str(node.get("name") or "").strip()
     system_id = str(node.get("id") or "").strip()
     if not name or not system_id:
         return None
+    if is_xtm_one_authored(node, OPENCTI):
+        return None  # #4641: a System XTM One pushed to OpenCTI is never imported back
     category = _lower(node.get("x_opencti_system_category"))
     subcategory = _lower(node.get("x_opencti_system_subcategory"))
     if category in ASSET_TAXONOMY:
@@ -1567,7 +1575,10 @@ async def _read_openaev(
     return ReadResult(error=f"OpenAEV cannot feed {section}")
 
 
-_OCTI_SYSTEM_BASE = "id name createdBy { name } objectLabel { value } objectMarking { definition }"
+_OCTI_SYSTEM_BASE = (
+    "id name description createdBy { name } objectLabel { value } objectMarking { definition } "
+    "externalReferences { edges { node { source_name } } }"
+)
 _OCTI_SYSTEM_TAXONOMY = " ".join(OPENCTI_SYSTEM_ATTRIBUTES.values()) + " x_opencti_owner"
 
 

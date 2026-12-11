@@ -219,13 +219,13 @@ async def evaluate(
     and counts. Without a deadline the whole inventory is evaluated.
     """
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_signal_sources import is_excluded, parse_excluded
+    from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     surface = getattr(profile, "attack_surface", None)
     stale_days = int(getattr(surface, "stale_after_days", DEFAULT_STALE_DAYS) or DEFAULT_STALE_DAYS)
     started = _resumed_from(resume, organization_id)
     at: datetime = started["at"] if started else (now or datetime.now(UTC))
-    if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
+    if is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND):
         # #3927 slice 4b: path 12's device coverage has its own switch; path 6 off does not stop it,
         # nor the #4216 re-scope of the blind_spot cases that coverage raises.
         return {

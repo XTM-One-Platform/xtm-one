@@ -15,8 +15,12 @@ import asyncio
 import json
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from app.services.platform_builds import ReleaseWindow
 
 SUITE = "platform_insights"
 TOOLS = {
@@ -404,6 +408,40 @@ def test_every_scheduler_loop_refreshes_its_build_before_the_tick_lock() -> None
     assert source.index("refresh_running_build_if_due()") < source.index("copilot:scheduler_tick_lock")
 
 
+def test_the_saq_worker_keeps_its_build_seen_without_claiming(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4664: the SAQ worker serves tool calls but runs no scheduler loop; it starts its own refresh loop at startup
+    and that loop refreshes every TOUCH_INTERVAL_SECONDS with ``claim=False`` (a web process claims the release)."""
+    import inspect
+
+    from app import worker
+    from app.services import platform_builds
+
+    startup = inspect.getsource(worker.startup)
+    assert "keep_running_build_seen()" in startup
+    assert "_build_seen_task" in inspect.getsource(worker.shutdown)
+
+    calls: list[bool] = []
+    sleeps: list[float] = []
+
+    async def _refresh(*, claim: bool = True) -> bool:
+        calls.append(claim)
+        if len(calls) == 2:
+            raise RuntimeError("database down")  # logged, the loop goes on
+        return True
+
+    async def _sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(platform_builds, "refresh_running_build_if_due", _refresh)
+    monkeypatch.setattr(asyncio, "sleep", _sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(platform_builds.keep_running_build_seen())
+    assert calls == [False, False, False]
+    assert sleeps == [platform_builds.TOUCH_INTERVAL_SECONDS] * 3
+
+
 def test_a_rollout_is_complete_once_the_newest_build_answers_and_the_previous_one_is_gone():
     from app.services.platform_builds import (
         DRAIN_GRACE,
@@ -441,6 +479,52 @@ def test_a_rollout_is_complete_once_the_newest_build_answers_and_the_previous_on
     # Nothing recorded: nothing known.
     nothing = rollout([], ("1.1.0", "bbbbbbb2"))
     assert nothing.state == ROLLOUT_UNKNOWN and nothing.payload()["release"] is None
+
+
+def _previous_seen_after(minutes: float) -> tuple[list[ReleaseWindow], datetime]:
+    """The previous build last seen *minutes* after the newest one's first boot, the newest answering."""
+    from app.services.platform_builds import ReleaseWindow
+
+    old, newest = _windows()  # type: ignore[no-untyped-call]
+    new = newest.first_seen_at
+    late = ReleaseWindow(old.label, old.version, old.git_sha, old.first_seen_at, new + timedelta(minutes=minutes), new)
+    return [late, newest], late.last_seen_at
+
+
+def test_a_previous_build_seen_past_the_settle_limit_is_the_mixed_state() -> None:
+    """#4843: 11 minutes after the newest build's first boot, the previous build still seen within the grace is
+    mixed-version serving in the state itself, not only in the words."""
+    from app.services.platform_builds import ROLLOUT_MIXED, rollout
+
+    windows, last_seen = _previous_seen_after(11)
+    found = rollout(windows, ("1.1.0", "bbbbbbb2"), now=last_seen + timedelta(seconds=30))
+    assert found.state == ROLLOUT_MIXED
+    assert found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert found.payload()["state"] == "mixed" and found.payload()["words"] == found.words()
+
+
+def test_a_previous_build_seen_under_the_settle_limit_is_still_draining() -> None:
+    """#4843: at 9 minutes the same rows are a drain, with the 'may still be draining' sentence."""
+    from app.services.platform_builds import ROLLOUT_DRAINING, rollout
+
+    windows, last_seen = _previous_seen_after(9)
+    found = rollout(windows, ("1.1.0", "bbbbbbb2"), now=last_seen + timedelta(seconds=30))
+    assert found.state == ROLLOUT_DRAINING
+    assert "may still be draining" in found.words() and "mixed versions" not in found.words()
+
+
+def test_no_rollout_reads_draining_beside_a_mixed_versions_sentence() -> None:
+    """#4843: the state and the words are decided once; no path pairs ``draining`` with "mixed versions"."""
+    from app.services.platform_builds import DRAIN_GRACE, ROLLOUT_DRAINING, ROLLOUT_MIXED, rollout
+
+    for minutes in (0.5, 2, 5, 9, 9.99, 10, 10.01, 11, 30, 240):
+        windows, last_seen = _previous_seen_after(minutes)
+        for after in (timedelta(0), timedelta(seconds=30), DRAIN_GRACE - timedelta(seconds=1), DRAIN_GRACE):
+            for running in (("1.1.0", "bbbbbbb2"), ("1.0.0", "aaaaaaa1"), ("1.1.0", "")):
+                found = rollout(windows, running, now=last_seen + after)
+                mixed_words = found.words().startswith("mixed versions")
+                assert not (found.state == ROLLOUT_DRAINING and mixed_words), (minutes, after, running)
+                assert (found.state == ROLLOUT_MIXED) == mixed_words, (minutes, after, running)
 
 
 def test_a_process_without_its_commit_reads_its_own_build_as_complete():
@@ -665,6 +749,31 @@ def test_running_only_answers_the_running_build_and_the_rollout_alone(monkeypatc
     }
     assert answer["rollout"]["release"] == running.label and answer["window"]["recorded_releases"] == 20
     assert len(raw.encode()) < 2_500
+
+
+def test_an_answering_build_that_is_not_the_newest_is_placed_from_its_own_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4664: an older build still answering during a rollout (never released, or released before) reads its own
+    release and first sighting in ``running``, in the full history and in ``running_only``; never null."""
+    from app.services.platform_builds import answering_build
+
+    windows = _many_windows(5)
+    older = windows[2]
+    for running in ((older.version, older.git_sha), (older.version, "")):
+        call = _history_tool(monkeypatch, windows, running=running)  # type: ignore[no-untyped-call]
+        full = json.loads(call())["running"]
+        assert full["release"] == older.label and full["first_seen_at"] == older.first_seen_at.isoformat()
+        alone = json.loads(call(running_only=True))["running"]
+        assert alone["release"] == older.label and alone["first_seen_at"] == older.first_seen_at.isoformat()
+        assert alone["previous_release"] == windows[1].label
+    # The same commit under the other version string form is the same build (#4253).
+    placed = answering_build(windows, f"{older.version}-dev.{older.git_sha[:7]}", "")
+    assert placed["release"] == older.label and placed["last_seen_at"] == older.last_seen_at.isoformat()
+    # Only a build no row names stays unplaced.
+    assert answering_build(windows, "9.9.9", "fffffff9") == {
+        "release": None,
+        "first_seen_at": None,
+        "last_seen_at": None,
+    }
 
 
 def test_the_release_history_tool_documents_its_window():

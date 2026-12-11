@@ -2394,8 +2394,13 @@ async def create_work_item(
         from app.services.ctem_mobilize_premise import with_ticketing_premise
 
         payload = await with_ticketing_premise(db, key, payload)
-        # The card the platform completed is held to the same readability rule as the agent's text (#3262).
-        structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
+        # The card the platform completed is held to the same readability rule as the agent's text (#3262);
+        # an internal name in a platform line of a CTEM gate is cleaned with a warning, never refused (#4818).
+        from app.services.ctem_card_quality import internal_name_check
+
+        structured_ask, composed_warnings = keep_composed_ask_readable(
+            structured_ask, written_ask, internal_name_check(key, written_ask)
+        )
         ask_warnings += composed_warnings
         named_workspace = workspace_id
         if workspace_id is None:
@@ -2512,11 +2517,20 @@ async def create_work_item(
         )
         # A CTEM decision of a kind already asked of the same person joins one grouped card (#2451).
         grouped = None
+        link_report: dict[str, Any] | None = None
         new_item_id = uuid.uuid4()
         if needs_human and key:
-            from app.services import ctem_decision_groups
+            from app.services import ctem_decision_groups, ctem_execution_failure_link
 
-            if ctem_decision_groups.case_id_of(key) is not None:
+            group_case = ctem_decision_groups.case_id_of(key)
+            # A re-run of a case with an open injector fault is parked behind it (#4682), never grouped.
+            if (
+                group_case is not None
+                and ctem_execution_failure_link.gate_case(key) is not None
+                and await ctem_execution_failure_link.open_failure_ids(db, group_case)
+            ):
+                group_case = None
+            if group_case is not None:
                 grouped = await ctem_decision_groups.join_group(
                     db,
                     member_id=new_item_id,
@@ -2614,6 +2628,9 @@ async def create_work_item(
                     blockers = list(dict.fromkeys([*(blockers or []), *linked.park_on]))
                     reason = ctem_execution_failure_link.parked_reason(linked.park_on)
                     # Its recipient is kept: the card it gets back goes to the same person.
+                if linked.report is not None:
+                    # The caller is told whether a link was made (#4682), never left to assume one.
+                    link_report = linked.report
         item = WorkItem(
             id=new_item_id,
             user_id=user_uuid,
@@ -2701,6 +2718,8 @@ async def create_work_item(
     warnings = [w for w in (gate_warning, *ask_warnings) if w]
     if warnings:
         created = {**created, "warnings": warnings}
+    if link_report is not None:
+        created = {**created, "execution_failure_link": link_report}
     return created
 
 
@@ -2713,6 +2732,22 @@ def _names_workflow_run(refs: object) -> bool:
     """Whether *refs* (normalised ``blocked_on_refs``) waits for a workflow run."""
     items = refs if isinstance(refs, list) else []
     return any(isinstance(r, dict) and r.get("kind") == "workflow_run" for r in items)
+
+
+async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
+    """A CTEM gate decision cancelled ends its gate's wait as withdrawn, never answered (#4777).
+
+    Any other item writes nothing (``ctem_gate_answer.pair_withdrawn`` reads its key first).
+    Never raises: the cancel stands whatever the case bookkeeping does.
+    """
+    from app.services import ctem_gate_answer
+
+    if ctem_gate_answer.gate_key(getattr(item, "correlation_key", None)) is None:
+        return
+    try:
+        await ctem_gate_answer.pair_withdrawn(db, item, now=now)
+    except Exception:
+        logger.warning("CTEM gate withdrawal of work item %s not recorded on its case", item.id, exc_info=True)
 
 
 async def update_work_item(
@@ -2994,6 +3029,14 @@ async def update_work_item(
             _refuse_lifting_decision_without_answer(item, landing)
             # A note the run has not seen yet holds its terminal write (#2266).
             await _refuse_terminal_over_unseen_notes(item.id, status, writer_run_ids)
+            # An answer the run has not seen holds its note, park or close; an ask's run never
+            # re-parks a decision answered after it was started (#4626).
+            await _refuse_write_over_unseen_answer(
+                item.id, writer_run_ids, note=note, landing=landing, needs_human=needs_human, status=status
+            )
+            _refuse_ask_run_reblocking_answer(
+                item, writer_run_ids, landing=landing, needs_human=needs_human, new_ask=new_ask
+            )
         # The stored card stands only for the decision it was written for: a
         # new park for a person brings its own (#762, never a stale question).
         landing_ask = (
@@ -3228,8 +3271,13 @@ async def update_work_item(
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(db, item.correlation_key, new_ask)
-            # The card the platform completed is held to the same readability rule as the agent's text (#3262).
-            completed, composed_warnings = keep_composed_ask_readable(completed, new_ask)
+            # The card the platform completed is held to the same readability rule as the agent's text (#3262),
+            # a CTEM gate's internal names in a platform line included (#4818).
+            from app.services.ctem_card_quality import internal_name_check
+
+            completed, composed_warnings = keep_composed_ask_readable(
+                completed, new_ask, internal_name_check(item.correlation_key, new_ask)
+            )
             ask_warnings += composed_warnings
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
@@ -3259,6 +3307,8 @@ async def update_work_item(
             item.needs_human = None
             item.ask = None
         _clear_person_wait_if_finished(item)
+        if item.status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_withdrawn_gate(db, item, now)
         if fleet_impact is not None:
             await check_targets(
                 db, impact, owner_agent_id=item.owner_agent_id, created_by_agent_id=item.created_by_agent_id
@@ -3446,6 +3496,91 @@ def _refuse_work_on_finished_item(item: WorkItem, status: str | None) -> None:
         f"this item is already {item.status}: nothing is left to work on, so it stays {item.status}. "
         "Read its result with get_work_item and end the run; to reopen it on purpose, set status open"
     )
+
+
+#: An agent write over an answer its run has not seen (#4626).
+STALE_ANSWER_REFUSAL = (
+    "the decision on this item was answered after this run read it: read it again with get_work_item. "
+    "It no longer waits: write no pending note, do not block it, and report the answer as received. "
+    "Nothing was written"
+)
+#: An ask's run parking a decision answered after the ask (#4626).
+ANSWERED_REBLOCK_REFUSAL = (
+    "the decision on this item was answered after your Re-check started, so it no longer waits for that "
+    "person: it is not blocked again without a new ask (question, context, options). Report the answer "
+    "as received. Nothing was written"
+)
+
+
+async def _refuse_write_over_unseen_answer(
+    item_id: str | uuid.UUID,
+    writer_run_ids: Sequence[str | uuid.UUID] | None,
+    *,
+    note: str | None,
+    landing: str,
+    needs_human: bool | None,
+    status: str | None,
+) -> None:
+    """Refuse a note, a park or a terminal write by a run an answer was relayed to and that has not read it.
+
+    The answer reached the runs an earlier ask started on the item
+    (``work_item_note_steering.relay_answer``); until the run reads the item
+    again, it acts on a read taken while the decision still waited (#4626).
+    """
+    if not writer_run_ids:
+        return
+    if not (note or needs_human or landing == "blocked" or status in WORK_ITEM_TERMINAL_STATUSES):
+        return
+    from app.services import work_item_note_steering
+
+    if await work_item_note_steering.unseen_notes(writer_run_ids, item_id, kind=work_item_note_steering.ANSWER_KIND):
+        raise ValueError(STALE_ANSWER_REFUSAL)
+
+
+def _refuse_ask_run_reblocking_answer(
+    item: WorkItem,
+    writer_run_ids: Sequence[str | uuid.UUID] | None,
+    *,
+    landing: str,
+    needs_human: bool | None,
+    new_ask: Any,
+) -> None:
+    """Refuse an ask's run parking an item whose decision was answered after the ask (#4626).
+
+    Holds even when the relay was lost (the store down): the answer is on
+    the item, later than the ask that started the run. A park that brings a
+    new ask is a new decision and goes through.
+    """
+    from app.services.ctem_decision_retarget import NOT_APPLIED_KEY
+
+    if not writer_run_ids or new_ask or not (needs_human or landing == "blocked"):
+        return
+    if item.status == "blocked" and getattr(item, "needs_human", None):
+        return
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    runs = set(ask_run_ids(payload))
+    if not runs or not runs & {str(r) for r in writer_run_ids if r}:
+        return
+    answer = payload.get("answer")
+    sent = payload.get("_ask") or {}
+    if not isinstance(answer, dict) or not answer.get("answered_at") or answer.get(NOT_APPLIED_KEY):
+        return
+    answered = _parse_iso(answer.get("answered_at"))
+    asked = _parse_iso(sent.get("at")) if isinstance(sent, dict) else None
+    if answered is None or asked is None or answered < asked:
+        return
+    raise ValueError(ANSWERED_REBLOCK_REFUSAL)
+
+
+def _parse_iso(value: object) -> datetime | None:
+    """An ISO-8601 time as an aware datetime, ``None`` when unreadable."""
+    try:
+        parsed = datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+    if parsed is not None and parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 DECISION_LIFT_REFUSAL = (
@@ -4297,6 +4432,8 @@ async def complete_work_item(
         had_due = getattr(item, "due_at", None) is not None
         item.status = status
         _clear_person_wait_if_finished(item)
+        if status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_withdrawn_gate(db, item, now)
         if result is not None:
             item.result = result
         if stated_verdict is not None:
@@ -5595,6 +5732,11 @@ async def answer_work_item(
             )
             if chosen is None:
                 raise ValueError(f"option {key!r} is not one of the ask's options")
+            from app.services.decision_ask import NEEDS_TEXT_MESSAGE, needs_text
+
+            if needs_text(chosen) and not words:
+                # The option's answer is the typed value (#4794): never recorded without it.
+                raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
@@ -5681,6 +5823,8 @@ async def answer_work_item(
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         note = stamped_note(f"ANSWERED{who}: {said}", now)
         item.description = f"{note}\n\n{item.description}" if item.description else note
+        # The runs an earlier ask started read the item while it waited: they hear the answer (#4626).
+        asked_runs, item_title = ask_run_ids(payload), item.title
         from app.services import ctem_case_demo
 
         demo_case = await ctem_case_demo.demo_case_of_key(db, item.correlation_key)
@@ -5723,6 +5867,7 @@ async def answer_work_item(
             item.last_activity_at = now
             await db.commit()
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         from app.services import ctem_case_asset_retire
 
@@ -5763,6 +5908,7 @@ async def answer_work_item(
                 close_actor.reset(close_token)
             await ctem_case_loop.publish_pending(pending)
             await publish_transition(wid, previous_status=previous_status, note=note, answered=False)
+            await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
             return await _read_back(work_item_id, user_id=user_id, writer=writer)
         fanned: list[uuid.UUID] = []
         group_answer = bool(ctem_decision_groups.is_group_key(item.correlation_key) and key)
@@ -5801,6 +5947,18 @@ async def answer_work_item(
 
                 # An injector fault answered fixed or accept gives the CTEM re-run gate it held its card (#4334).
                 await ctem_execution_failure_link.release_on_answer(db, item, option=key, now=now)
+            from app.services import ctem_gate_answer
+
+            # A CTEM gate's answer pairs its wait on the case and moves it out of waiting_decision when
+            # the answer starts work (#4655); grouped members are answered with their own option.
+            gate_by = str(uid) if uid is not None else answered_by
+            if group_answer and fanned:
+                members = (await db.execute(select(WorkItem).where(WorkItem.id.in_(fanned)))).scalars().all()
+                for member in members:
+                    chosen_option = str(((member.payload or {}).get("answer") or {}).get("option") or "")
+                    await ctem_gate_answer.apply_answer(db, member, option=chosen_option, by=gate_by, now=now)
+            elif not group_answer:
+                await ctem_gate_answer.apply_answer(db, item, option=key, by=gate_by, now=now)
             unapplied = False
             if item.status == "open":
                 from app.services.work_item_answer_consumers import UNAPPLIED_KEY, has_answer_consumer
@@ -5820,6 +5978,7 @@ async def answer_work_item(
         await publish_transition(fanned_id, previous_status="blocked", note=note, answered=True)
     # A group answered whole is done: its cases carry the answer, nothing reopens it.
     await publish_transition(wid, previous_status=previous_status, note=note, answered=not fanned)
+    await _relay_answer_to_ask_runs(wid, asked_runs, note, item_title)
     view = await _read_back(work_item_id, user_id=user_id, writer=writer)
     if unapplied and view is not None:
         view = {**view, "answer_warning": UNAPPLIED_ANSWER_WARNING}
@@ -5838,7 +5997,9 @@ _ASK_NOTES = {
 _ASK_PROMPTS = {
     "recheck": (
         "Re-check work item {id} live: is what it waits for still pending, and is a person's decision still needed? "
-        "If it is solved, close it with a note saying why; otherwise update it and record what changed."
+        "If it is solved, close it with a note saying why; otherwise update it and record what changed. "
+        "Read it again right before you write your verdict: if its decision was answered meanwhile, write "
+        "nothing, do not block it, and report the answer as received."
     ),
     "solved": (
         "The person says work item {id} is solved on their side. Verify it live, then close it with a note, "
@@ -6112,7 +6273,7 @@ async def ask_work_item(
     if via == "run" and uid is not None:
         from app.services.sub_agent import RUN_ONCE_TRIGGER_TYPE, create_sub_agent_task
 
-        await create_sub_agent_task(
+        task = await create_sub_agent_task(
             None,
             user_id=str(uid),
             parent_agent_id=agent_ref["id"],
@@ -6122,8 +6283,55 @@ async def ask_work_item(
             extra_metadata={"origin": "work_item_ask", "work_item_id": str(wid), "action": action},
             own_run_trigger=RUN_ONCE_TRIGGER_TYPE,
         )
+        # The run is tied to the item, so an answer that lands after it read it reaches it (#4626).
+        await _record_ask_runs(wid, ask_task_run_ids(task))
     item_view = await _read_back(work_item_id, user_id=user_id, writer=writer)
     return {"item": item_view, "agent": agent_ref, "via": via}
+
+
+def ask_task_run_ids(task: Any) -> list[str]:
+    """The run ids a run started by an ask writes from: its task id and its own run (#4626)."""
+    if task is None:
+        return []
+    meta = getattr(task, "metadata_json", None) or {}
+    ids = [getattr(task, "id", None), meta.get("assignment_run_id") if isinstance(meta, dict) else None]
+    return list(dict.fromkeys(str(i) for i in ids if i))
+
+
+def ask_run_ids(payload: Any) -> list[str]:
+    """The runs the latest ask started on an item (``payload._ask.run_ids``), else ``[]``."""
+    sent = (payload or {}).get("_ask") if isinstance(payload, dict) else None
+    runs = sent.get("run_ids") if isinstance(sent, dict) else None
+    return [str(r) for r in runs or [] if r] if isinstance(runs, list) else []
+
+
+async def _record_ask_runs(wid: uuid.UUID, run_ids: Sequence[str]) -> None:
+    """Store on ``payload._ask`` the runs the ask started (never raises: the ask is already sent)."""
+    if not run_ids:
+        return
+    from app.core.database import async_session
+
+    try:
+        async with async_session() as db:
+            item = (await db.execute(select(WorkItem).where(WorkItem.id == wid).with_for_update())).scalar_one_or_none()
+            if item is None:
+                return
+            sent = (item.payload or {}).get("_ask")
+            if not isinstance(sent, dict):
+                return
+            item.payload = {**(item.payload or {}), "_ask": {**sent, "run_ids": list(run_ids)}}
+            await db.commit()
+    except Exception as exc:
+        logger.warning("Ask on work item %s: could not record its run: %s", wid, format_exception_message(exc))
+
+
+async def _relay_answer_to_ask_runs(wid: uuid.UUID, run_ids: Sequence[str], note: str | None, title: str) -> None:
+    """Tell the runs an earlier ask started on the item that its decision was answered (#4626)."""
+    if not run_ids or not note:
+        return
+    from app.services import work_item_note_steering
+
+    await work_item_note_steering.relay_answer(str(wid), run_ids, note, title=title)
 
 
 async def get_work_item(

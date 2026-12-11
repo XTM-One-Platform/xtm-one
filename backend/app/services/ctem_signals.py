@@ -377,6 +377,17 @@ def normalize(inp: SignalInput) -> SignalInput:
     ref = _clean(inp.subject_ref, 300)
     if not ref:
         raise SignalError("subject_ref is required (hostname, IP, URL, CPE, CVE id, account, organization...)")
+    from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+
+    named = signal_provider_named_as_inventory_gap(inp.trigger_path, ref)
+    if named:
+        # #4815: a source bound as a signal provider is no inventory source: what it sees and the
+        # inventory lacks is no blind spot, and the case it would open could only ask for a Settings change.
+        raise SignalError(
+            f"blind_spot refused: {named} is a signal source, not an inventory source; software or devices it "
+            "sees that the inventory lacks are no coverage gap. Record the finding on its own path (cite related "
+            "cases as related_case text)"
+        )
     external_id = _clean(inp.source_external_id, 300) or None
     evidence = dict(inp.evidence or {})
     if inp.trigger_path == "credential_leak":
@@ -586,6 +597,22 @@ async def record_signal(
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
     clean = normalize(signal)
+    if recorded_via in ("tool", "api") and clean.trigger_path == "blind_spot":
+        # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
+        # question the stale-asset policy answers, never a coverage case: refused with the reason.
+        from app.services.ctem_case_rescope import refused_premise
+
+        why = await refused_premise(
+            db,
+            organization_id,
+            trigger_path=clean.trigger_path,
+            dedupe_key=clean.dedupe_key or "",
+            evidence=clean.evidence,
+            observed_at=clean.observed_at,
+            now=now,
+        )
+        if why:
+            raise SignalError(f"blind_spot refused, its premise does not hold (#4803): {why}")
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
         from app.services import ctem_signal_refused

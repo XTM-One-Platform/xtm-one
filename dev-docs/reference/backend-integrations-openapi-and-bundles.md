@@ -155,11 +155,11 @@ Invariants worth keeping:
 - **No per-user (template) binding.** "The user's own `openapi` integration"
   names no API in particular, so `PER_USER_UNRESOLVABLE_PROVIDERS`
   (`openapi_import/service.py`) keeps the provider out of
-  `template_candidate_clause`, out of the shadowed-binding fallback, out of
+  `template_candidate_clause`, out of
   `/per-user-readiness`, and refuses it in the agent create/update schemas and
   the agent builder. The frontend mirrors it with `resolvesPerUser()`
-  (`lib/utils.ts`). A shared agent's members get an OpenAPI integration's tools
-  only when the integration itself is shared with them. For each member to
+  (`lib/utils.ts`). An agent's direct binding to an OpenAPI integration is
+  used as bound for whoever its runs act for, like any other. For each member to
   act with their own account on a shared OpenAPI integration, the integration
   takes `credential_mode = "per_user"` (below): one spec and one OAuth
   app, one account per person.

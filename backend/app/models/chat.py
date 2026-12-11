@@ -198,6 +198,12 @@ class Conversation(Base):
     # foreign key, no index).
     fleet_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
+    # Case page "Chat" (#4629): the CTEM case this conversation was opened to
+    # talk about, with the agent that runs it - the same binding, for the same
+    # reasons (no foreign key, no index; a case gone or no longer visible
+    # leaves an ordinary chat).
+    ctem_case_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
     # Human-readable title (auto-generated from first message)
     title: Mapped[str] = mapped_column(
         String(500), nullable=False, default="New conversation"

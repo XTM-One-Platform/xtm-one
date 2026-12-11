@@ -136,7 +136,8 @@ def after_gate(case: CtemCase, at: datetime, *, key: str, outcome: str, by: str,
         return None
     if outcome == "waited":
         return move(case, "waiting_decision", at, actor=actor, reason=f"waits on {by or 'a person'} at gate {key}")
-    if outcome == "answered":
+    if outcome in ("answered", "cancelled"):
+        # An answer moves nothing by code (#1675); a withdrawn wait moves nothing either (#4777).
         return None
     target = GATE_NEXT.get(key)
     if case.state == "waiting_decision":

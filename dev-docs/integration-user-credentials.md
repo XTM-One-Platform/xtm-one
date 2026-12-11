@@ -6,13 +6,22 @@ this page keeps the reasoning. Where the build departs from the review text belo
 
 - **The flow does not change** (maintainer decision): sharing an OAuth
   integration still asks one thing - lend the connected account (the default)
-  or `Don't share my connected account`. There is no separate mode choice,
-  no `credential_mode` request field and no per-person API key: the opt-out
+  or `Don't share my connected account`. There is no separate mode choice
+  and no `credential_mode` request field: the opt-out
   *is* `per_user`, written by `apply_oauth_share_consent()`, and the fix is
   what it means - the owner's token is kept (it used to be removed, so the
   owner lost the connection), re-authorizing never lends it, and everyone
   else authorizes their own account. Migration `u5545ucred02` stores the
   opt-out of the integrations already shared that way.
+- **API keys follow** (delivery step 2): an `api_key` integration lends its
+  key by default, as before, and only an explicit
+  `keep_oauth_credentials_on_share: false` makes it `per_user` (no consent
+  to record, no implicit opt-out). Each person then saves their own key with
+  `PUT /integrations/{id}/my-credential` (`IntegrationUserCredential.api_key_enc`,
+  migration `t4714ucredkey1`), audited with action `update` and
+  `details.credential = "own_account"`, never read back; the response
+  carries `my_credential.has_api_key`. No `validate_connection` call: the
+  first run reports a wrong key as any tool error does.
 
 - **The credential row is the token holder**, rather than a transient view of
   the integration: `IntegrationUserCredential` holds its tokens, expiry,
@@ -257,10 +266,10 @@ account to a run acting as someone else is exactly what the mode refuses.
   helpers take the credential; `start_device_sign_in` and the implicit
   route call `can_authorize_integration` like `start_oauth`.
 - API key: `PUT /integrations/{id}/my-credential` `{api_key}` stores the
-  caller's key (validated by the provider's `validate_connection`, as the
-  create form does); `DELETE /integrations/{id}/my-credential` disconnects the
-  caller. Both audited (`entity_type="integration"`, action
-  `credential_connect` / `credential_disconnect`, no secret in details).
+  caller's key; `DELETE /integrations/{id}/my-credential` disconnects the
+  caller. Both audited (`entity_type="integration"`, action `update`,
+  `details.credential = "own_account"`, no secret in details). As built:
+  see the API keys line at the top.
 
 ### Refresh - the bulk of the work
 

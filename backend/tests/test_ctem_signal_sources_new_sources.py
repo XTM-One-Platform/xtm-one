@@ -253,27 +253,60 @@ async def test_a_new_source_records_nothing_until_it_is_included(monkeypatch: py
     assert len(recorded) == 1 and recorded[0]["signal"].trigger_path == "code_flaw"
 
 
-async def test_an_excluded_delivery_opens_no_session_once_the_exclusions_are_cached(
+async def test_an_excluded_delivery_keeps_its_finding_and_records_no_signal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2583 point 7: the per-path exclusion is decided from the cached map before any database session."""
+    """#2583 point 7, as #4642 changes it: the per-path exclusion is still decided from the cached map
+    (no exclusion read), and the delivery records no signal; its finding is kept in the findings layer."""
     from app.core.config import settings
+    from app.services import exposure_findings
 
     monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda _s: False), raising=False)
-    opened: list[int] = []
+    kept: list[dict[str, Any]] = []
+    recorded: list[Any] = []
 
-    def _session() -> Any:
-        opened.append(1)
-        raise AssertionError("an excluded delivery must not open a session")
+    class _Db:
+        async def __aenter__(self) -> _Db:
+            return self
 
+        async def __aexit__(self, *a: object) -> bool:
+            return False
+
+        async def commit(self) -> None:
+            return None
+
+    async def _primary(_db: object) -> SimpleNamespace:
+        return SimpleNamespace(id="org")
+
+    async def _no_read(*_a: object, **_k: Any) -> Any:
+        raise AssertionError("the cached map decides: the exclusions are not read again")
+
+    async def _on(*_a: object, **_k: Any) -> bool:
+        return True
+
+    async def _keep(_db: object, **kw: Any) -> exposure_findings.RecordResult:
+        kept.append(kw)
+        return exposure_findings.RecordResult(written=1)
+
+    async def _record(*_a: object, **kw: Any) -> None:
+        recorded.append(kw)
+
+    import app.services.ctem_signals as ctem_signals
+    import app.services.organizations as organizations
+
+    monkeypatch.setattr(organizations, "get_primary", _primary)
+    monkeypatch.setattr(sources, "excluded_sources", _no_read)
+    monkeypatch.setattr(exposure_findings, "intake_enabled", _on)
+    monkeypatch.setattr(exposure_findings, "record", _keep)
+    monkeypatch.setattr(ctem_signals, "record_signal", _record)
     sources.remember_exclusions("org", sources.parse_excluded(_profile()))
     assert (
         await listeners.note_event(
-            "github", "code_scanning_alert.created", _code(), verified=True, session_factory=_session
+            "github", "code_scanning_alert.created", _code(), verified=True, session_factory=lambda: _Db()
         )
         is False
     )
-    assert opened == []
+    assert recorded == [] and len(kept) == 1 and kept[0]["close_gone"] is False
     sources.forget_exclusions()
     assert sources.cached_exclusions() is None
 

@@ -39,7 +39,11 @@ HEARTBEAT_KEY = "xtm:background-work:worker"
 #: How often a worker renews it.
 HEARTBEAT_EVERY_SECONDS = 10.0
 #: How long it lives: a worker silent this long has left the work to the web processes.
-HEARTBEAT_TTL_SECONDS = 30
+#: #4671: minutes, not 30 s. A worker whose loop a CPU-bound pass holds for 30 s is busy, not gone:
+#: with 30 s the web pods took the passes over and the same pass stopped their loop (ctem.one,
+#: 10 Dec 2026: 24 stall dumps and 23 readiness 503 on one web pod in 3.5 minutes). A worker that
+#: stops clears the key at once (:func:`stop_holding_it`); only a worker that dies silently waits this long.
+HEARTBEAT_TTL_SECONDS = 180
 #: Seconds between two runs of the due organization syncs in the worker (the scheduler tick's cadence).
 SYNC_LOOP_SECONDS = 60.0
 
@@ -117,20 +121,34 @@ async def _sync_loop() -> None:
         await asyncio.sleep(SYNC_LOOP_SECONDS)
 
 
+async def _upgrade_repairs_once() -> None:
+    """#4671: the CTEM one-off repairs of an upgrade, once at the worker's start, one after the other."""
+    try:
+        from app.services.ctem_upgrade_repairs import run_in_worker
+
+        await run_in_worker()
+    except Exception as exc:  # never stops the heartbeat or the loops beside it
+        logger.error("CTEM upgrade repairs not run in the worker: %s", format_exception_message(exc))
+
+
 async def run_worker_loops() -> None:
-    """The worker's background work: the heartbeat, the CTEM passes' loop and the due syncs' loop.
+    """The worker's background work: the heartbeat, the CTEM passes' loop, the signal inbox's own drain
+    loop (#4671 slice 4b), the due syncs' loop and, once, the CTEM upgrade repairs (#4671).
 
     The heartbeat is written before either loop starts, so a web process stops taking the work at
     its next cycle. Cancelled at the worker's stop, which clears the heartbeat.
     """
     from app.services.ctem_background_passes import run_loop as run_ctem_passes
+    from app.services.ctem_background_passes import run_signal_inbox_loop
 
     await say_worker_holds_it()
     logger.info("Background work (CTEM passes, scheduled organization syncs) runs in this worker")
     tasks = [
         asyncio.create_task(_heartbeat_loop(), name="background-work-heartbeat"),
         asyncio.create_task(run_ctem_passes(role="worker"), name="ctem-background-passes"),
+        asyncio.create_task(run_signal_inbox_loop(), name="ctem-signal-inbox-drain"),
         asyncio.create_task(_sync_loop(), name="organization-sync-schedule"),
+        asyncio.create_task(_upgrade_repairs_once(), name="ctem-upgrade-repairs"),
     ]
     try:
         await asyncio.gather(*tasks)

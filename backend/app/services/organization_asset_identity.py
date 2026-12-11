@@ -671,6 +671,12 @@ def _software_key(entry: Mapping[str, Any]) -> tuple[str, str, str] | None:
     return vendor, product, version.casefold()
 
 
+def manifest_paths(value: Any) -> list[str]:
+    """The manifest paths of a software entry (#4827): one per line of a text, or a list's items."""
+    items = value.splitlines() if isinstance(value, str) else value if isinstance(value, (list, tuple)) else ()
+    return list(dict.fromkeys(p for p in (str(i or "").strip() for i in items) if p))
+
+
 def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
     """The software of *records*: one entry per vendor, product and version, its sources and seen dates.
 
@@ -717,6 +723,7 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                     "raw_product": "",
                     "install_date": None,
                     "bundled_in": "",
+                    "manifest_paths": [],
                     "type": "",
                     "depends_on": [],
                     "first_seen": None,
@@ -732,6 +739,10 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                 entry["install_date"] = raw["install_date"]
             if not entry["bundled_in"] and raw.get("bundled_in"):
                 entry["bundled_in"] = str(raw["bundled_in"]).strip()
+            # The manifests that declare this version on a repository (#4827): the union of the sources.
+            for path in manifest_paths(raw.get("manifest_path")):
+                if path not in entry["manifest_paths"]:
+                    entry["manifest_paths"].append(path)
             # A declared type (an SBOM's component type) other than the default wins over none.
             if raw.get("type") and entry["type"] in ("", "application"):
                 entry["type"] = str(raw["type"]).strip()
@@ -858,7 +869,37 @@ def _asset_ids(row: Mapping[str, Any]) -> dict[str, list[str]]:
     ids["repository"] = _repository_ids(row)
     if not ids["hostname"] and row.get("name"):
         ids["hostname"] = [str(row["name"])]
-    return ids
+    return with_hostname_fqdns(ids)
+
+
+def with_hostname_fqdns(ids: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    """*ids* with each FQDN a ``hostname`` value spells added to its ``fqdn`` values (#4627).
+
+    A source that writes the full name in its hostname field (or a dotted name taken as hostname)
+    carries that FQDN too: else two machines whose FQDNs differ but share a first label
+    (``worker-017.apac-au...`` and ``worker-017.staging...``) merge on the short hostname, the FQDN
+    veto of :func:`match_records` never seeing the FQDN of the record that names it only there.
+    """
+    out = {
+        kind: [str(v) for v in ([values] if isinstance(values, str) else values or [])] for kind, values in ids.items()
+    }
+    fqdns = out.setdefault("fqdn", [])
+    fqdns += [v for v in out.get("hostname", []) if _hostname_fqdn(v) and v not in fqdns]
+    return out
+
+
+#: Suffixes a host takes without any DNS domain (mDNS, an unconfigured resolver): a hostname that
+#: ends in one names the machine by its short name only, never an FQDN another source could contradict.
+_LOCAL_SUFFIXES: tuple[str, ...] = (".local", ".localdomain")
+
+
+def _hostname_fqdn(value: str) -> str:
+    """The FQDN a ``hostname`` value spells (``worker-017.apac-au.example.io``), or ``""``.
+
+    ``Amanis-MacBook-Pro.local`` is the macOS LocalHostName, not a domain: it stays a short hostname.
+    """
+    name = _fqdn(value)
+    return "" if name.endswith(_LOCAL_SUFFIXES) else name
 
 
 def _as_list(value: Any) -> list[str]:
@@ -913,6 +954,29 @@ def _row_last_seen(value: Any) -> datetime | None:
     except ValueError:
         return None
     return seen.replace(tzinfo=UTC) if seen.tzinfo is None else seen
+
+
+def splits_on_rematch(
+    records: Sequence[SourceRecord],
+    *,
+    key_order: Sequence[str] = DEFAULT_KEY_ORDER,
+    decisions: Decisions | None = None,
+) -> bool:
+    """Whether the records of ONE stored asset are no longer one thing under today's rules (#4627).
+
+    Every merge of an asset's records goes through keys its own records carry (and the decisions
+    naming them), so matching them alone answers what a rebuild of the organization would: more
+    than one canonical thing means the asset was merged by an older rule and needs a rebuild.
+    The identifiers are read again through :func:`with_hostname_fqdns`, as a stored record's
+    identifiers predate it.
+    """
+    if len(records) < 2:
+        return False
+    fresh = [
+        SourceRecord(source=r.source, external_id=r.external_id, identifiers=with_hostname_fqdns(r.identifiers))
+        for r in records
+    ]
+    return len(match_records(fresh, key_order=key_order, decisions=decisions)) > 1
 
 
 def dedupe_section(

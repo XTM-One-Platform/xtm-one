@@ -2739,6 +2739,10 @@ class Settings(BaseSettings):
     #   - The same for a watchlist signal (re-decided by the gate on every new
     #     sighting).
     ctem_signal_watchlist_retention_days: int = 90
+    #   - #4642: an exposure finding (``exposure_findings``) no CTEM path and no
+    #     distribution destination used, not seen for this many days, is deleted.
+    #     0 keeps them.
+    exposure_findings_unused_retention_days: int = 30
     #   - The same for an unmatched (``to_validate``) signal; within the window it
     #     is also the bound of the profile-change re-decision (``recheck_parked``),
     #     an older one is decided again at its next sighting.
@@ -2751,6 +2755,13 @@ class Settings(BaseSettings):
     #     undated one is stored not conclusive. Active reads are not bounded.
     #     0 makes every passive exposure read not conclusive.
     ctem_passive_exposure_max_age_days: int = 7
+
+    # --- CTEM TLS version floor (#4790, services/ctem_surface_crypto.py) ---
+    #   - The lowest protocol version the policy accepts (TLS 1.2, TLS 1.3). A
+    #     service now accepting a lower version than before is a crypto drift
+    #     only when that version is below this floor; above it the new posture
+    #     joins the baseline silently. Unreadable: TLS 1.2.
+    ctem_tls_min_version: str = "TLS 1.2"
 
     # --- Workset lifecycle ---
     # A workset is a WORKSPACE, not a deliverable: a scoped corpus an agent
@@ -2921,6 +2932,12 @@ class Settings(BaseSettings):
     disable_code_interpreter: bool | None = None
     disable_custom_tools: bool | None = None
     disable_custom_variables: bool | None = None
+    # Refuses to start any stdio MCP server, the saved ones included. On by
+    # default; a deployment that runs stdio servers sets it to false. Read from
+    # the environment only: the deployment decides, not Settings > Access and
+    # security. Checked where the process starts (``tools/mcp_client.py``),
+    # whatever path asked.
+    disable_stdio_mcp_servers: bool = True
     # Opt-out for per-user sandbox usage quota counting (usage_type="sandbox"
     # rows in quota_usage). False by default — sandbox calls are metered like
     # llm_proxy/agentic usage out of the box. Set True for self-hosted/on-prem

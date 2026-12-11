@@ -39,8 +39,10 @@ needs the workspace's `config` tier (``services/workspaces.py``,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import math
 import time
 import uuid
 from collections.abc import Sequence
@@ -1818,6 +1820,93 @@ def apply_unset_keys(
     return write_at_path(value, path, kept, replace=True)
 
 
+def increment_shape(increments: object) -> dict[str, int | float]:
+    """Check ``increment_json``: dot paths to finite numbers, or refuse (#4763).
+
+    ``None`` answers ``{}``. A key is a dot path (``counters.entities_filed``)
+    relative to the write's ``path``; a step is an int or a float (never a
+    boolean, never NaN or infinite). Refused with :class:`ValueError`, nothing
+    written.
+    """
+    if increments is None:
+        return {}
+    if not isinstance(increments, dict):
+        raise ValueError('increment_json must map dot paths to numbers, e.g. {"counters.a": 1}; nothing was written')
+    out: dict[str, int | float] = {}
+    for raw, step in increments.items():
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("increment_json keys must be non-empty dot paths, e.g. 'counters.a'; nothing was written")
+        parse_value_path(raw)
+        if isinstance(step, bool) or not isinstance(step, (int, float)) or not math.isfinite(step):
+            raise ValueError(
+                f"increment_json {raw.strip()!r} must step by a number, not "
+                f"{json.dumps(step, default=str)[:80]}; nothing was written"
+            )
+        out[raw.strip()] = step
+    return out
+
+
+def apply_increments(
+    value: dict[str, Any],
+    increments: dict[str, int | float],
+    base: Sequence[str],
+    done: dict[str, int | float],
+) -> dict[str, Any]:
+    """Answer a copy of *value* with each counter of *increments* moved by its step (#4763).
+
+    Each dot path is relative to *base* (the write's ``path``). A missing field
+    is created at the step, the objects along it too; a field holding anything
+    but a number (a boolean included), or a path through a non-object, is
+    refused with :class:`ValueError` and *value* is left untouched. *done*
+    receives each full dotted path and its new value. Run under the row lock,
+    so two runs adding to one counter never lose an increment.
+    """
+    out = value
+    for dotted, step in increments.items():
+        full = [*base, *parse_value_path(dotted)]
+        for depth in range(1, len(full)):
+            parent = value_at_path(out, full[:depth])
+            if parent is not None and not isinstance(parent, dict):
+                raise ValueError(
+                    f"increment_json {'.'.join(full)!r} goes through {'.'.join(full[:depth])!r}, "
+                    "which is not an object; nothing was written"
+                )
+        current = value_at_path(out, full)
+        if current is not None and (isinstance(current, bool) or not isinstance(current, (int, float))):
+            raise ValueError(
+                f"increment_json {'.'.join(full)!r} holds {json.dumps(current, default=str)[:80]}, "
+                "not a number, so it cannot be incremented; nothing was written"
+            )
+        new = (current or 0) + step
+        out = write_at_path(out, full[:-1], {full[-1]: new})
+        done[".".join(full)] = new
+    return out
+
+
+def value_revision(value: object) -> str:
+    """The revision of a stored value: a digest of its canonical JSON (#4763).
+
+    Every read and write answers it; a write passing ``expected_revision`` is
+    refused when the value moved since that read. An empty or missing value
+    has the revision of ``{}``.
+    """
+    canonical = json.dumps(value or {}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+class SharedStateStaleRevisionError(ValueError):
+    """A write whose ``expected_revision`` is not the stored one: nothing written (#4763).
+
+    Carries the current *revision* and *value*, so the caller applies its
+    change to what is stored and writes again.
+    """
+
+    def __init__(self, message: str, *, revision: str, value: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.revision = revision
+        self.value = value
+
+
 def _stale_after() -> timedelta | None:
     """The active-entry staleness window, or ``None`` when staleness is disabled.
 
@@ -1997,6 +2086,7 @@ def serialize_state(state: SharedState, *, now: datetime | None = None) -> dict:
         "retention": getattr(state, "retention", None) or None,
         "retention_usage": retention_usage(value, getattr(state, "retention", None)),
         "value_updated_at": _iso_or_none(value_changed_at(state)),
+        "revision": value_revision(value),
         "value_age_days": _age_days(value_changed_at(state), now),
         "status": state.status,
         "is_stale": is_shared_state_stale(state, now),
@@ -2615,8 +2705,19 @@ async def upsert_state(
     path_appends: Sequence[tuple[Sequence[str], list[Any]]] | None = None,
     unset_guard_chars: int | None = None,
     archive_evict: bool = False,
+    increment: dict[str, Any] | None = None,
+    expected_revision: str | None = None,
 ) -> dict:
     """Create or update the shared-state entry for ``key`` (idempotent).
+
+    Counters (#4763): ``increment`` maps dot paths (relative to ``path``) to
+    numbers; each counter moves by its step on the value as stored, under the
+    row lock (:func:`apply_increments`), a missing one created at the step, a
+    non-number refused with nothing written; the answer carries
+    ``incremented`` (each full path and its new value). ``expected_revision``
+    is the ``revision`` a read answered (:func:`value_revision`): a write whose
+    entry moved since is refused with :class:`SharedStateStaleRevisionError`,
+    carrying the current value and revision, nothing written.
 
     Overflowed fields (#12301): an ``update`` append on a field the entry's
     retention moved to its overflow key (an ``overflow://`` pointer) is
@@ -2787,8 +2888,12 @@ async def upsert_state(
     value_path = parse_value_path(path)
     path_list_ops = bool(value_path) and bool(append or remove or keep_last or update or fold)
     unset = [k for k in dict.fromkeys(unset_keys or []) if isinstance(k, str) and k]
-    if value_path and value is None and not path_list_ops and not unset:
-        raise ValueError("path needs a value to write under it, or list changes or unset_keys to apply under it")
+    increments = increment_shape(increment)
+    expected = (expected_revision or "").strip() or None
+    if value_path and value is None and not path_list_ops and not unset and not increments:
+        raise ValueError(
+            "path needs a value to write under it, or list changes, increments or unset_keys to apply under it"
+        )
     hold_action = (hold or "").strip().lower() or None
     if hold_action is not None and hold_action not in SHARED_STATE_HOLD_ACTIONS:
         raise ValueError("hold must be 'take' or 'release'")
@@ -2812,6 +2917,8 @@ async def upsert_state(
     overflow_appends: list[dict[str, Any]] = []
     overflow_answer: dict[str, Any] = {}
     path_appended: list[int] = []
+    # Each counter an increment moved, by its full dotted path, and its new value (#4763).
+    incremented: dict[str, int | float] = {}
 
     async def _check_hold(db, state: SharedState) -> None:
         """Refuse a take or release of an entry a live other run holds."""
@@ -2862,6 +2969,17 @@ async def upsert_state(
     def _apply(state: SharedState) -> None:
         # The value first: a refused list change raises before anything else
         # of the row is touched, and the caller never commits.
+        if expected is not None:
+            stored = dict(state.value or {})
+            current = value_revision(stored)
+            if current != expected:
+                raise SharedStateStaleRevisionError(
+                    f"the shared state {key!r} changed since revision {expected}: it is now at "
+                    f"revision {current}; nothing was written: apply your change to the current "
+                    "value and write again (a counter moves with increment_json, never by a value read earlier)",
+                    revision=current,
+                    value=stored,
+                )
         new_value: dict | None = None
         if value is not None:
             if value_path:
@@ -2875,6 +2993,10 @@ async def upsert_state(
             else:
                 new_value = dict(state.value or {})
                 new_value.update(value)
+        incremented.clear()
+        if increments:
+            base_value = new_value if new_value is not None else dict(state.value or {})
+            new_value = apply_increments(base_value, increments, value_path, incremented)
         policy = policy_set if policy_set is not None else (getattr(state, "retention", None) or {})
         overflow_appends.clear()
         replaced_items.clear()
@@ -3110,6 +3232,8 @@ async def upsert_state(
         out.update(overflow_answer)
         if path_appended:
             out["path_appended"] = path_appended[0]
+        if incremented:
+            out["incremented"] = dict(incremented)
         policy = getattr(state, "retention", None) or {}
         if held_open:
             out["retention_held_open"] = dict(held_open)

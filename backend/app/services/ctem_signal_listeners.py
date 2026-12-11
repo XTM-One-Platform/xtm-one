@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -1423,6 +1424,22 @@ def _wiz_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any] | N
     }
 
 
+def delivery_is_xtm_one_authored(provider: str, payload: Mapping[str, Any]) -> bool:
+    """#4641: whether a module delivery is about an object XTM One wrote there (the loop guard).
+
+    OpenCTI: the delivered STIX object (``data``), a PIR playbook event included. OpenAEV: the
+    normalized event (``_openaev_event``, the finding or asset facts stamped on it). Other
+    providers are not destinations of XTM One: never skipped.
+    """
+    from app.services.xtm_one_authorship import OPENAEV, OPENCTI, is_xtm_one_authored
+
+    if provider == OPENCTI:
+        return is_xtm_one_authored(payload.get("data"), OPENCTI)
+    if provider == OPENAEV:
+        return is_xtm_one_authored(payload.get("_openaev_event"), OPENAEV)
+    return False
+
+
 _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | None]] = {
     "opencti": _opencti_signal,
     "aikido": _aikido_signal,
@@ -1433,9 +1450,15 @@ _EXTRACTORS: dict[str, Callable[[Listener, Mapping[str, Any]], dict[str, Any] | 
 
 
 def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Listener, dict[str, Any]] | None:
-    """The listener row and the extracted signal fields of a delivery, ``None`` when it is not one."""
+    """The listener row and the extracted signal fields of a delivery, ``None`` when it is not one.
+
+    #4641: an object XTM One itself wrote to the module (``xtm_one_authorship``) is not one:
+    a pushed finding, asset or System that comes back through a listener records nothing.
+    """
     extract = _EXTRACTORS.get(provider)
     if extract is None:
+        return None
+    if delivery_is_xtm_one_authored(provider, payload):
         return None
     for row in LISTENERS:
         if row.provider != provider or ("*" not in row.event_keys and event_key not in row.event_keys):
@@ -1444,6 +1467,50 @@ def match(provider: str, event_key: str, payload: Mapping[str, Any]) -> tuple[Li
         if found is not None:
             return row, found
     return None
+
+
+async def _keep_finding(
+    db: Any,
+    organization_id: Any,
+    provider: str,
+    kind: str,
+    trigger_path: str,
+    fields: Mapping[str, Any],
+    integration_id: str | None,
+    *,
+    used: bool,
+    replay: bool,
+) -> bool:
+    """Write the finding one delivery carries to the exposure findings layer (#4642); never raises.
+
+    A delivery carries one finding, never a whole asset: nothing is closed here. A resync replay
+    (#3193) writes nothing: the finding was kept when it was first delivered. ``False`` when nothing
+    was written (no asset, a replay). The caller checked the integration's intake.
+    """
+    from app.services import exposure_findings
+
+    if replay:
+        return False
+    evidence = fields.get("evidence") or {}
+    assets = [str(a) for a in (evidence.get("assets") or []) if a]
+    asset = assets[0] if assets else str(evidence.get("repository") or evidence.get("host") or fields.get("ref") or "")
+    finding = exposure_findings.from_signal_fields(fields, asset_key=asset, trigger_path=trigger_path)
+    if finding is None:
+        return False
+    done = await exposure_findings.record(
+        db,
+        organization_id=organization_id,
+        provider=provider,
+        source_kind=kind,
+        integration_id=integration_id,
+        rows={finding.asset_key: [finding]},
+        close_gone=False,
+    )
+    if done.written and used:
+        await exposure_findings.mark_used(
+            db, organization_id=organization_id, provider=provider, finding_keys=[finding.finding_key]
+        )
+    return done.written > 0
 
 
 async def note_event(
@@ -1471,13 +1538,17 @@ async def note_event(
     stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
+    from app.services.ctem_signal_inbox import record_step
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
+    # #4671: each step of a recording is added to the record phase of the inbox pass under way.
+    lap = time.monotonic()
     if integration_id and not replay:
         from app.services.ctem_signal_sources import note_delivery
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
+        lap = record_step("delivery stamp", lap)
     if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
         await _close_at_source(provider, aikido_issue_id(payload))
         return False
@@ -1509,6 +1580,7 @@ async def note_event(
             await _close_at_source(provider, wiz_object_id(payload))
             return False
     found = match(provider, event_key, payload)
+    lap = record_step("match", lap)
     if found is None:
         return False
     row, fields = found
@@ -1531,31 +1603,46 @@ async def note_event(
 
     # A delivery of the provisioned PIR playbook is the playbook source, any other the listener (#1445).
     kind = "pir_playbook" if payload.get("xtm_source") == "pir_playbook" else "listener"
-    # #2583 point 7: a delivery of a source excluded from its path is dropped from the cached map,
-    # before any database session, so an excluded catch-up never takes a connection.
+    # #2583 point 7: a delivery of a source excluded from its path records no signal (cached map). #4642: the
+    # routing no longer drops the finding itself: it is kept in the exposure findings layer below.
     cached = cached_exclusions()
-    if cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source):
-        return False
+    routed = not (cached is not None and is_excluded(cached[1], row.trigger_path, provider, kind, row.source))
     cached_ids = cached_integration_exclusions() if integration_id else None
     if cached_ids is not None and integration_excluded(cached_ids[1], provider, kind, row.source, integration_id):
-        return False
+        routed = False
 
     try:
         async with open_session() as db:
             primary = await get_primary(db)
             if primary is None:
                 return False
-            if cached is None or cached[0] != primary.id:
+            from app.services.exposure_findings import intake_enabled
+
+            # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
+            if not await intake_enabled(db, integration_id):
+                return False
+            lap = record_step("session and organization", lap)
+            if routed and (cached is None or cached[0] != primary.id):
                 excluded = await excluded_sources(db, primary.id)
                 remember_exclusions(primary.id, excluded)
                 if is_excluded(excluded, row.trigger_path, provider, kind, row.source):
-                    return False
-            if integration_id and (cached_ids is None or cached_ids[0] != primary.id):
+                    routed = False
+            if routed and integration_id and (cached_ids is None or cached_ids[0] != primary.id):
                 # #2736: a delivery of an integration taken off this source records nothing for it.
                 by_integration = await excluded_integrations(db, primary.id)
                 remember_integration_exclusions(primary.id, by_integration)
                 if integration_excluded(by_integration, provider, kind, row.source, integration_id):
-                    return False
+                    routed = False
+            # #4642: the finding first, whatever the routing.
+            lap = record_step("exclusions", lap)
+            kept = await _keep_finding(
+                db, primary.id, provider, kind, row.trigger_path, fields, integration_id, used=routed, replay=replay
+            )
+            lap = record_step("finding", lap)
+            if not routed:
+                if kept:
+                    await db.commit()
+                return False
             if row.trigger_path in ("relevant_threat", "new_vulnerability") and fields["evidence"].get("pir"):
                 from app.services.ctem_trigger_rules import PIR_FLOOR_KEY
 
@@ -1594,12 +1681,16 @@ async def note_event(
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,
             )
+            lap = record_step("signal", lap)
             from app.services import ctem_case_loop, ctem_scope_gate_store
 
             pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            lap = record_step("scope gate", lap)
             await db.commit()
+            lap = record_step("commit", lap)
             await ctem_case_loop.publish_pending(pending)
             await publish_signal_update(db, signal)
+            record_step("publish", lap)
             return True
     except Exception:
         logger.warning("CTEM signal from a %s %s delivery not recorded", provider, event_key, exc_info=True)

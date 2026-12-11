@@ -208,6 +208,8 @@ async def test_backstop_immediate_fallback_when_deadline_below_minimum(monkeypat
     monkeypatch.setattr(al, "_IN_LOOP_MIN_REMAINING_SECS", 1)
     monkeypatch.setattr(al, "_FORCED_ANSWER_MIN_REMAINING_SECS", 5)
     monkeypatch.setattr(al, "_FORCED_ANSWER_DEADLINE_RESERVE_SECS", 2)
+    # A 1 s closing window (#4789), so the echo calls of the 3 s budget run.
+    monkeypatch.setattr(al, "_closing_reserve_secs", lambda: 1.0)
 
     definitions, composite = _build_echo_executor()
     llm = _BudgetBurnerLLM()
@@ -296,6 +298,8 @@ async def test_backstop_caps_llm_timeout_to_remaining_budget(monkeypatch):
     monkeypatch.setattr(al, "_IN_LOOP_MIN_REMAINING_SECS", 1)
     monkeypatch.setattr(al, "_FORCED_ANSWER_MIN_REMAINING_SECS", 2)
     monkeypatch.setattr(al, "_FORCED_ANSWER_DEADLINE_RESERVE_SECS", 1)
+    # A 1 s closing window (#4789), so the echo calls of the 3 s budget run.
+    monkeypatch.setattr(al, "_closing_reserve_secs", lambda: 1.0)
 
     class _SlowForcedAnswerLLM(_BudgetBurnerLLM):
         """Overrides only the forced-answer call so it never answers: the

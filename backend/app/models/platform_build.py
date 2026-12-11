@@ -42,6 +42,11 @@ class PlatformBuild(Base):
     #: group which new functions their allowlist leaves out (#12192).
     builtin_tools: Mapped[dict[str, list[str]] | None] = mapped_column(JSON, nullable=True, default=None)
     #: When ``platform.release.deployed`` was raised for the build: once its rollout
-    #: completed (``services/platform_builds.mark_released``), never at a first boot a
+    #: completed (``services/platform_builds._claim_release``), never at a first boot a
     #: newer build may supersede within minutes. NULL until then.
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    #: When no older build, worker included, was seen beside the released build any more: stamped with
+    #: ``released_at`` when the release found nothing older still seen, else later by the process that sees the
+    #: drain end and publishes the follow-up ``platform.release.deployed`` with ``rollout_complete: true``
+    #: (#4701). NULL while the build is unreleased or released beside older builds still answering.
+    rollout_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)

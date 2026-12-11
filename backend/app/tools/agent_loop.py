@@ -151,6 +151,9 @@ from app.services.langfuse_tracing import (
     start_empty_response_retry_generation as _lf_start_empty_retry_gen,
 )
 from app.services.langfuse_tracing import (
+    start_finalize_delivery_span as _lf_start_finalize_delivery_span,
+)
+from app.services.langfuse_tracing import (
     start_iteration_span as _lf_start_iter_span,
 )
 from app.services.langfuse_tracing import (
@@ -319,6 +322,10 @@ class TerminalToolDecision:
     final_content: str | None
     reason: str
     detail: str | None = None
+    # Time spent serialising the final output, the one serialisation of the
+    # fast path: the string is reused for the response, the preview and the
+    # token stream.
+    serialize_ms: int = 0
 
 # ---------------------------------------------------------------------------
 # Model-aware context budgeting
@@ -2461,6 +2468,68 @@ _WAIT_TIMEOUT_RESULT = WaitResult(
 )
 
 
+def _closing_reserve_secs() -> float:
+    """Seconds of the run's budget no tool call may use: the closing window (#4789).
+
+    A tool cut by the deadline returns with this much left, which is enough to
+    START one more iteration (``_IN_LOOP_MIN_REMAINING_SECS``) plus the in-loop
+    reserve, so the model gets a real turn to record its state and answer
+    instead of the backstop's pre-built fallback. Read at call time: tests
+    patch the two constants it is derived from.
+    """
+    return float(_IN_LOOP_MIN_REMAINING_SECS) + _IN_LOOP_DEADLINE_RESERVE_SECS
+
+
+# A tool call needs at least this many seconds past the closing window to be
+# worth starting; below it the call is answered unrun (#4789).
+_CLOSING_MIN_TOOL_SECS = 1.0
+
+# The closing-window nudge fires once, when the remaining budget falls under
+# this multiple of the closing reserve, on a run whose whole budget is at least
+# twice that window (a short run is told nothing it does not already live by).
+_CLOSING_NUDGE_RESERVE_MULTIPLE = 3
+
+
+def _closing_window_nudge(remaining: float) -> str:
+    """The one-shot system nudge of a run entering its closing window (#4789)."""
+    return (
+        "[SYSTEM - closing window] About "
+        f"{int(remaining)} s of this run's time budget remain. Do not start long "
+        "calls (a consult, a wait, a long job): every tool call is cut "
+        f"{int(_closing_reserve_secs())} s before the deadline. Write your state "
+        "and follow-ups now, then produce the final answer."
+    )
+
+
+def _closing_window_refusal(name: str, wall_clock_deadline: float | None) -> str | None:
+    """The answer of a tool call issued inside the closing window, else ``None`` (#4789).
+
+    Started there, the call could only be cut at once, and every second it ran
+    would come out of the turn the model needs to record its state and answer.
+    """
+    if wall_clock_deadline is None:
+        return None
+    remaining = wall_clock_deadline - time.monotonic()
+    if remaining - _closing_reserve_secs() >= _CLOSING_MIN_TOOL_SECS:
+        return None
+    return (
+        f"Not started: tool '{name}' was called with {max(0, int(remaining))} s left "
+        "of this run's time budget, which is kept for closing. Record your state "
+        "and follow-ups and produce the final answer now."
+    )
+
+
+def _tool_tier_timeout(name: str, effective: float, declared: int = 0) -> float:
+    """The timeout of a tool's tier, before any wall-clock cap."""
+    if declared > 0:
+        return declared
+    if name in _AGENT_TOOL_NAMES:
+        return _AGENT_TOOL_TIMEOUT
+    if name == WAIT_TOOL_NAME:
+        return WAIT_TOOL_TIMEOUT
+    return effective
+
+
 def _tool_timeout_for(
     name: str,
     effective: float,
@@ -2477,28 +2546,47 @@ def _tool_timeout_for(
     report it to the model as a tool failure.
 
     With a ``wall_clock_deadline`` every tier is also capped to what remains of
-    the run's budget, like the in-loop LLM calls (``_remaining_llm_timeout``):
-    a call still running at the deadline is cancelled together with the whole
+    the run's budget minus the closing reserve (``_closing_reserve_secs``): a
+    call still running at the deadline is cancelled together with the whole
     run by the caller's outer ``asyncio.wait_for``, while one that times out
-    here returns to the loop, whose deadline guard then answers with what the
-    run gathered.
+    here returns to the loop with enough time left for one more model turn,
+    which records the run's state and answers (#4789).
 
     ``declared`` is the tool's own ``ToolDefinition.execution_timeout``: a
     tool whose one call does long work by design declares it, and it replaces
     the regular ceiling as the agent tier does.
     """
-    if declared > 0:
-        timeout = declared
-    elif name in _AGENT_TOOL_NAMES:
-        timeout = _AGENT_TOOL_TIMEOUT
-    elif name == WAIT_TOOL_NAME:
-        timeout = WAIT_TOOL_TIMEOUT
-    else:
-        timeout = effective
+    timeout = _tool_tier_timeout(name, effective, declared)
     if wall_clock_deadline is None:
         return timeout
-    remaining = wall_clock_deadline - time.monotonic() - _IN_LOOP_DEADLINE_RESERVE_SECS
+    remaining = wall_clock_deadline - time.monotonic() - _closing_reserve_secs()
     return min(timeout, max(1, int(remaining)))
+
+
+def _tool_timeout_text(name: str, timeout: float, ceiling: float) -> str:
+    """What a tool call that timed out after *timeout* seconds answers (#4784).
+
+    *ceiling* is the tool's own limit (``_tool_tier_timeout``): a lower
+    *timeout* was the run's remaining wall clock minus the closing reserve,
+    so the text names that bound instead of blaming the query and asks for
+    the closing turn (#4789); an agent tool is pointed at
+    ``spawn_background_task`` for long work.
+    """
+    if timeout < ceiling:
+        cause = (
+            f"Error: tool '{name}' timed out after {timeout}s, at the run's deadline: it was cut by "
+            f"the run's time budget, not by its own limit (its own limit is {int(ceiling)}s), and it "
+            "is not a sign the request was too hard. The time left is kept for closing: record "
+            "your state and follow-ups and produce the final answer now. "
+        )
+    else:
+        cause = f"Error: tool '{name}' timed out after {timeout}s, its own limit. "
+    if name in _AGENT_TOOL_NAMES:
+        return cause + (
+            "For long work by another agent, hand it over with spawn_background_task and "
+            "collect it later instead of waiting in this call."
+        )
+    return cause + "Try a smaller step or a different approach."
 
 
 class _ExecutorNameMap(Mapping[str, str]):
@@ -5276,9 +5364,27 @@ class TaskLabel:
         return " - ".join(parts)
 
 
+#: The sentence that replaces the pick-up promise when nothing collects a task (#4785).
+NO_COLLECTOR_SENTENCE = (
+    "Nothing will collect {what} after this run ends: file a work item or arm "
+    "a timer naming {which} to collect {pronoun}."
+)
+
+
+def _no_collector_sentence(count: int) -> str:
+    """The plain statement that *count* running tasks have no collector (#4785)."""
+    plural = count > 1
+    return NO_COLLECTOR_SENTENCE.format(
+        what="their results" if plural else "its result",
+        which="the tasks" if plural else "the task",
+        pronoun="them" if plural else "it",
+    )
+
+
 def waiting_on_tasks_message(
     task_ids: list[str] | None = None,
     labels: Mapping[str, TaskLabel] | None = None,
+    uncollected: list[str] | None = None,
 ) -> str:
     """User-facing text when a run dies waiting on still-running children.
 
@@ -5290,9 +5396,16 @@ def waiting_on_tasks_message(
     way, and a raw UUID in the sentence gave the user nothing to recognise.
     A task without a resolvable label is counted ("and 1 other background
     task"), and the follow-up agrees in number with what is listed.
+
+    *uncollected* names the tasks nothing collects once the run ends (a run
+    with no conversation, no adopting work item and no armed timer, #4785):
+    the message then says so plainly instead of promising a pick-up.
     """
     ids = [t for t in (task_ids or []) if t]
+    orphans = [t for t in (uncollected or []) if t]
     if not ids:
+        if orphans:
+            return f"Background work is still running. {_no_collector_sentence(len(orphans))}"
         return (
             "Background work is still in flight. I'll pick this up automatically "
             "as soon as it finishes and continue from there - no need to prompt me."
@@ -5318,6 +5431,8 @@ def waiting_on_tasks_message(
             f"{len(ids)} background {'tasks are' if plural else 'task is'} "
             "still running."
         )
+    if orphans:
+        return f"{lead} {_no_collector_sentence(len(orphans))}"
     finish = "they finish" if plural else "it finishes"
     return (
         f"{lead} I'll pick this up automatically as soon as {finish} and "
@@ -5514,13 +5629,35 @@ async def build_waiting_on_tasks_message(
     how a still-running task is named. *lookup_timeout* bounds the
     database half; in-loop sites pass :func:`_label_lookup_budget` so it also
     respects the run's wall-clock deadline.
+
+    A run with no conversation (its *wait_condition* carries ``uncollected``)
+    reads which tasks nothing collects after it ends (#4785), under the same
+    bound; a failed or slow read keeps the default text.
     """
+    labels = await resolve_task_labels(
+        messages, task_ids, wait_condition, lookup_timeout=lookup_timeout
+    )
     return waiting_on_tasks_message(
         task_ids,
-        await resolve_task_labels(
-            messages, task_ids, wait_condition, lookup_timeout=lookup_timeout
-        ),
+        labels,
+        await _read_uncollected(task_ids, wait_condition, lookup_timeout),
     )
+
+
+async def _read_uncollected(
+    task_ids: list[str], wait_condition: WaitCondition | None, lookup_timeout: float
+) -> list[str]:
+    """The ids nothing collects after the run (#4785), or ``[]``; never raises."""
+    lookup = getattr(wait_condition, "uncollected", None)
+    ids = [t for t in task_ids if t]
+    if lookup is None or not ids or lookup_timeout <= 0:
+        return []
+    try:
+        found = await asyncio.wait_for(lookup(ids), timeout=lookup_timeout)
+    except Exception:
+        logger.debug("Agent loop: could not read task collectors", exc_info=True)
+        return []
+    return [str(t) for t in (found or []) if t]
 
 
 def collect_pending_wait_task_ids(messages: list[ChatMessage]) -> list[str]:
@@ -6997,9 +7134,12 @@ def _terminal_tool_decision(
             f"type={type(output_schema).__name__} keys={list(output_schema.keys())[:8]}",
         )
 
+    _serialize_started = time.perf_counter()
+    final_content = json.dumps(final_output, ensure_ascii=False)
     return TerminalToolDecision(
-        json.dumps(final_output, ensure_ascii=False),
+        final_content,
         "final_llm_call_skipped",
+        serialize_ms=_elapsed_ms(_serialize_started),
     )
 
 
@@ -9969,6 +10109,13 @@ async def _emit_budget_warning(
 # frontend's incremental renderer is already smooth at these sizes.
 _SIMULATED_CHUNK_SIZE = 256
 _SIMULATED_CHUNK_DELAY = 0.002
+# Above this size a pre-generated text is delivered in large pieces with no
+# pacing: a multi-megabyte answer (a finalize tool's STIX bundle) typed out
+# 256 characters at a time cost thousands of callbacks and sleeps, minutes of
+# silent time for a machine caller with a step timeout, and no reader
+# watches a typing effect on that much text.
+_BULK_DELIVERY_THRESHOLD_CHARS = 64_000
+_BULK_DELIVERY_CHUNK_CHARS = 1_000_000
 
 # Hold-back window (chars) for text produced by a stream-with-tools LLM call.
 # While such a call is in flight we cannot know whether the text is a short
@@ -10011,6 +10158,10 @@ async def _stream_text_chunked(on_token: OnTokenCallback, text: str) -> None:
         return
     if len(text) <= _SIMULATED_CHUNK_SIZE:
         await _stream_token(on_token, text)
+        return
+    if len(text) > _BULK_DELIVERY_THRESHOLD_CHARS:
+        for i in range(0, len(text), _BULK_DELIVERY_CHUNK_CHARS):
+            await _stream_token(on_token, text[i : i + _BULK_DELIVERY_CHUNK_CHARS])
         return
     for i in range(0, len(text), _SIMULATED_CHUNK_SIZE):
         if i:
@@ -12879,6 +13030,7 @@ async def run_agent_loop(
         else None
     )
     wall_clock_nudge_injected = False
+    closing_nudge_injected = False
     # Wait pauses are not "acting" time: Stage-1 / wall-clock "stop exploring"
     # nudges must not fire because the parent spent five minutes parked.
     _wait_paused_total = 0.0
@@ -13312,6 +13464,29 @@ async def run_agent_loop(
                     "I will prioritize consolidating results and finishing."
                 ),
             )
+
+        # ── Closing-window nudge (#4789) ──────────────────────────────
+        # One-shot, near the end: the 50% nudge above fires once, long
+        # before a late long call can eat the turn that records the run's
+        # state. Told the time left and that every call is cut before the
+        # closing window, the model writes its state before the deadline.
+        if (
+            wall_clock_deadline is not None
+            and _wall_clock_total is not None
+            and not closing_nudge_injected
+            and _wall_clock_total >= 2 * _CLOSING_NUDGE_RESERVE_MULTIPLE * _closing_reserve_secs()
+        ):
+            _closing_remaining = wall_clock_deadline - _watchdog_now
+            if _closing_remaining < _CLOSING_NUDGE_RESERVE_MULTIPLE * _closing_reserve_secs():
+                closing_nudge_injected = True
+                logger.warning(
+                    "Agent loop entering its closing window at iteration %d: "
+                    "%.0fs of %.0fs remain — injecting the closing nudge",
+                    iteration + 1,
+                    _closing_remaining,
+                    _wall_clock_total,
+                )
+                messages.append(LLMMessage(role="system", content=_closing_window_nudge(_closing_remaining)))
 
         _offer_checkpoint()
 
@@ -16423,6 +16598,12 @@ async def run_agent_loop(
                 """
                 from app.services.tool_classification import classify_tool_name
 
+                # Issued inside the closing window: answered unrun, so the
+                # time left stays the model's to record state and answer (#4789).
+                # The live deadline (a wait extends it), read at the call.
+                if (closing := _closing_window_refusal(tc.name, wall_clock_deadline)) is not None:  # noqa: B023
+                    logger.warning("Tool '%s' (id=%s) not started: closing window", tc.name, tc.id)
+                    return ToolResult(tool_call_id=tc.id, content=closing, is_error=False)
                 call = _exec_call(tc)
                 if (
                     turn_writer_bound()
@@ -17933,10 +18114,10 @@ async def run_agent_loop(
                         tc.id,
                         _agent_tool_target_ctx(tc),
                     )
-                    content = (
-                        f"Error: tool '{tc.name}' timed out after "
-                        f"{_tc_timeout}s. Try a simpler query or "
-                        f"a different approach."
+                    content = _tool_timeout_text(
+                        tc.name,
+                        _tc_timeout,
+                        _tool_tier_timeout(tc.name, effective_tool_timeout, _declared_timeout(tc.name)),
                     )
                     messages.append(
                         LLMMessage(
@@ -18206,14 +18387,36 @@ async def run_agent_loop(
                                 "final_llm_call_skipped": True,
                                 "final_output_source": "tool.bundle",
                                 "content_preview": _terminal_decision.final_content[:500],
+                                "final_content_chars": len(_terminal_decision.final_content),
+                                "finalize_serialize_ms": _terminal_decision.serialize_ms,
                             }
                         )
+                        # The delivery after the terminal tool is its own span,
+                        # so its time (serialisation, then the token stream)
+                        # shows in the trace instead of as silence.
+                        _delivery_ctx = _lf_start_finalize_delivery_span(
+                            _iter_ctx,
+                            tool_name=tc.name,
+                            content_chars=len(_terminal_decision.final_content),
+                            serialize_ms=_terminal_decision.serialize_ms,
+                            streamed=on_token is not None,
+                        )
+                        _delivery_started = time.perf_counter()
                         if on_token:
                             await _emit(on_event, {"status": "streaming"})
                             await _stream_text_chunked(
                                 on_token,
                                 _terminal_decision.final_content,
                             )
+                        _stream_ms = _elapsed_ms(_delivery_started)
+                        _iter_outcome["finalize_stream_ms"] = _stream_ms
+                        _lf_end_span(
+                            _delivery_ctx,
+                            output={
+                                "stream_ms": _stream_ms,
+                                "serialize_ms": _terminal_decision.serialize_ms,
+                            },
+                        )
                         return _fin_response
                     messages.append(
                         LLMMessage(
@@ -18649,10 +18852,10 @@ async def run_agent_loop(
                             tc.id,
                             _agent_tool_target_ctx(tc),
                         )
-                        content = (
-                            f"Error: tool '{tc.name}' timed out after "
-                            f"{_par_timeout}s. Try a simpler query or "
-                            f"a different approach."
+                        content = _tool_timeout_text(
+                            tc.name,
+                            _par_timeout,
+                            _tool_tier_timeout(tc.name, effective_tool_timeout, _declared_timeout(tc.name)),
                         )
                         _track_tool_result(tc.name, is_error=True, result_content=content)
                         await _emit(
