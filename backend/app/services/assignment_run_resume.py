@@ -257,7 +257,9 @@ def checkpoint_for(
     )
 
 
-async def load_replay(run_id: Any, *, user_id: Any = None, code_interpreter: bool = False) -> TaskReplay:
+async def load_replay(
+    run_id: Any, *, user_id: Any = None, code_interpreter: bool = False, file_reader: bool = True
+) -> TaskReplay:
     """The checkpointed work of *run_id*'s lost attempt: read before the resume is decided.
 
     Its :attr:`TaskReplay.completed_calls` is the progress the streak reads
@@ -271,6 +273,7 @@ async def load_replay(run_id: Any, *, user_id: Any = None, code_interpreter: boo
         assignment_run_id=run_id if user_id else None,
         user_id=user_id,
         code_interpreter=code_interpreter,
+        file_reader=file_reader,
     )
 
 

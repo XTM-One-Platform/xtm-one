@@ -61,6 +61,11 @@ class RunStats:
     rejected: int = 0
     error: str = ""
     supported: bool = True
+    #: The findings the filters matched on the run, already in the destination or not (#4944): with
+    #: ``pushed`` 0 it tells "nothing new" (matched > 0) from "nothing found" (matched 0). None: not counted.
+    matched: int | None = None
+    #: The read stopped at its cap, so the run withdrew nothing (#4944).
+    partial: bool = False
 
     @property
     def outcome(self) -> str:
@@ -103,6 +108,8 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         withdrawn=0 if error else len(getattr(plan, "findings_delete", []) or []),
         rejected=planned if error else 0,
         error=error[:500],
+        matched=None if error else int(getattr(plan, "findings_matched", 0) or 0),
+        partial=bool(getattr(plan, "findings_partial", False)),
     )
 
 
@@ -225,6 +232,8 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "pushed": stats.pushed,
         "withdrawn": stats.withdrawn,
         "rejected": stats.rejected,
+        "matched": stats.matched,
+        "partial": stats.partial,
         "error": stats.error,
         "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
     }
@@ -257,6 +266,8 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "pushed": int(block.get("pushed") or 0),
         "withdrawn": int(block.get("withdrawn") or 0),
         "rejected": int(block.get("rejected") or 0),
+        "matched": int(block["matched"]) if isinstance(block.get("matched"), int) else None,
+        "partial": bool(block.get("partial")),
         "error": str(block.get("error") or ""),
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),

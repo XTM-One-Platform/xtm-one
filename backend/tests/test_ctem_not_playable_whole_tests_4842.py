@@ -34,7 +34,7 @@ class _Db:
         self.added.append(row)
 
 
-def _found(playable_tests: object) -> tuple[dict[str, Any], Any]:
+def _found(playable_tests: object, playable: int = 7) -> tuple[dict[str, Any], Any]:
     db = _Db()
     case = SimpleNamespace(id=uuid.uuid4(), title="Phishing intrusion")
     data = {
@@ -42,7 +42,7 @@ def _found(playable_tests: object) -> tuple[dict[str, Any], Any]:
         "name": "Phishing emulation",
         "url": URL,
         "techniques_total": 18,
-        "techniques_playable": 7,
+        "techniques_playable": playable,
         "playable_tests": playable_tests,
     }
     scenario_mod.record_scenario(db, case, data, actor="agent")  # type: ignore[arg-type]
@@ -82,7 +82,8 @@ def test_the_card_line_ends_on_a_whole_test_or_and_k_more() -> None:
 
 
 def test_the_threat_package_stands_in_its_own_sentence() -> None:
-    found, _ = _found("; ".join(SEVEN[:2]))
+    # #4817: only a scenario with no playable technique gets the not-playable card.
+    found, _ = _found("; ".join(SEVEN[:2]), playable=0)
     line = scenario_mod.not_playable_line(found, "Phishing kit")
     assert line.endswith(f"run 2 tests: {SEVEN[0]} and {SEVEN[1]}. None of them tests the threat package Phishing kit.")
     out = scenario_mod.complete_ask(
