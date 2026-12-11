@@ -19,6 +19,8 @@ records them with their provenance:
 - :func:`complete_gate_ask`: the ``Assets:`` line of a remediation or mobilize
   gate card, so a hostname match is shown as inferred;
 - :func:`enrich_source_ids`: the module ids of rows stored before #2448;
+- :func:`enrich_owners`: the inventory ``owner`` (and ``primary_user`` when a
+  source reports it) of each inventory row, read at answer time (#4829);
 - :func:`resolve_named_rows`: the inventory id and module ids of the rows the
   issues name (#2492), resolved at read time; a name several inventory assets
   carry is marked ``ambiguous`` with its match count, never guessed (#4417);
@@ -222,6 +224,53 @@ async def enrich_source_ids(db: AsyncSession, rows: Iterable[Any] | None) -> Non
     for row in targets:
         if "source_ids" not in row:
             row["source_ids"] = ids.get(str(row["asset_id"]), [])
+
+
+async def enrich_owners(db: AsyncSession, rows: Iterable[Any] | None) -> None:
+    """Set ``owner`` (and ``primary_user`` when a source reports it) on the inventory *rows* (#4829).
+
+    Read from the asset record at answer time, so the step that drafts an owner notice has the owner
+    in the record it reads, never only in an earlier note. A row in the inventory whose ``owner`` is
+    empty gets ``owner: None`` (no owner recorded, never "not known in the inventory"); a row without
+    an ``asset_id`` is left as it is. Never fails a read: a store that cannot be read leaves the rows.
+    """
+    targets = [
+        r for r in rows or () if isinstance(r, dict) and r.get("asset_id") and r.get("id_space", ID_SPACE) == ID_SPACE
+    ]
+    wanted: list[uuid.UUID] = []
+    for row in targets:
+        try:
+            wanted.append(uuid.UUID(str(row["asset_id"])))
+        except ValueError:
+            continue
+    if not wanted:
+        return
+    from app.models.organization_asset import OrganizationAsset
+    from app.services.organization_asset_store import owner_value
+
+    try:
+        async with db.begin_nested():
+            found = (
+                await db.execute(
+                    select(
+                        OrganizationAsset.id,
+                        owner_value(OrganizationAsset.fields),
+                        OrganizationAsset.fields["primary_user"]["value"].astext,
+                    ).where(OrganizationAsset.id.in_(list(dict.fromkeys(wanted))))
+                )
+            ).all()
+    except Exception:  # a read is served whatever the inventory answers
+        logger.info("CTEM case asset owners unavailable", exc_info=True)
+        return
+    people = {str(asset_id): (owner, primary_user) for asset_id, owner, primary_user in found}
+    for row in targets:
+        hit = people.get(str(row["asset_id"]))
+        if hit is None:
+            continue
+        owner, primary_user = hit
+        row["owner"] = (str(owner).strip() or None) if owner is not None else None
+        if primary_user is not None and str(primary_user).strip():
+            row["primary_user"] = str(primary_user).strip()
 
 
 #: The provenances whose rows carry a name only until the read resolves them (#2492).
