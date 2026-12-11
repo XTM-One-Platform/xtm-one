@@ -42,7 +42,9 @@ def test_an_embedded_item_waits_for_the_summary_pass() -> None:
 def test_a_transient_retry_names_the_attempt_the_time_and_the_error() -> None:
     item = _item(attempt_count=1, error_message="429 rate limited", updated_at=_NOW)
     stage = pending_stage(_workset(), item, _DocumentState("ready"), now=_NOW)
-    assert stage == "transient retry scheduled (attempt 1, next at 2026-12-11T18:00+00:00, last error: 429 rate limited)"
+    assert (
+        stage == "transient retry scheduled (attempt 1, next at 2026-12-11T18:00+00:00, last error: 429 rate limited)"
+    )
     assert retry_due_at(item) == _NOW + timedelta(seconds=30)
 
 
@@ -57,9 +59,13 @@ def test_an_item_that_is_not_pending_has_no_stage() -> None:
 
 
 def test_a_stall_names_its_stage_and_drops_the_no_estimate_line() -> None:
-    progress = Progress(added=2, pending=1, ready=1, stalled=True, waiting_seconds=900, waiting_on="summary pass queued")
+    progress = Progress(
+        added=2, pending=1, ready=1, stalled=True, waiting_seconds=900, waiting_on="summary pass queued"
+    )
     described = progress.describe()
-    assert "STALLED: an outstanding item has made no progress for 15 minute(s) (stage: summary pass queued)" in described
+    assert (
+        "STALLED: an outstanding item has made no progress for 15 minute(s) (stage: summary pass queued)" in described
+    )
     assert "No estimate yet" not in described
 
 

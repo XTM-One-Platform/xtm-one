@@ -1245,7 +1245,9 @@ async def list_items(
             tags=list(row.tags or []),
             revision=row.revision,
             chars=row.content_chars,
-            stage=pending_stage(workset, row, documents.get(row.knowledge_document_id), now=now),
+            stage=pending_stage(
+                workset, row, documents.get(row.knowledge_document_id) if row.knowledge_document_id else None, now=now
+            ),
         )
         for row in rows
         # A tag filter in SQL would mean a JSON containment predicate per
@@ -1494,8 +1496,10 @@ async def _measure_stall(db: AsyncSession, workset: Workset, result: Progress) -
     if touched:
         result.waiting_seconds = max(0, int((now - max(touched)).total_seconds()))
     result.stalled = result.waiting_seconds > _STALL_AFTER_SECONDS
-    documents = await _document_states(db, [oldest.knowledge_document_id] if oldest.knowledge_document_id else [])
-    result.waiting_on = pending_stage(workset, oldest, documents.get(oldest.knowledge_document_id), now=now)
+    document = None
+    if oldest.knowledge_document_id is not None:
+        document = (await _document_states(db, [oldest.knowledge_document_id])).get(oldest.knowledge_document_id)
+    result.waiting_on = pending_stage(workset, oldest, document, now=now)
 
 
 async def progress_of(db: AsyncSession, workset: Workset) -> Progress:

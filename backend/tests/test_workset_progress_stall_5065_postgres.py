@@ -130,12 +130,16 @@ async def test_the_automatic_pass_gives_duration_samples_and_an_eta(monkeypatch)
 
         async with factory() as session:
             started = (
-                await session.execute(
-                    select(WorksetItem.processing_started_at).where(
-                        WorksetItem.workset_id == workset_id, WorksetItem.status == "ready"
+                (
+                    await session.execute(
+                        select(WorksetItem.processing_started_at).where(
+                            WorksetItem.workset_id == workset_id, WorksetItem.status == "ready"
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             assert len(started) == 3
             assert all(moment is not None for moment in started)
             result = await progress_of(session, await session.get(Workset, workset_id))
@@ -152,7 +156,7 @@ async def test_a_large_tool_result_into_an_idle_workset_is_embedding_then_summar
         del outcome
 
     monkeypatch.setattr("app.services.workset.queue_pending", _no_queue)
-    large = "\n".join(f"Paragraph {n}: " + "observed activity " * 6 for n in range(1100))
+    large = "\n".join(f"Paragraph {n}: " + "observed activity " * 6 for n in range(930))
     assert 100_000 < len(large) < 130_000
 
     async with _temp_database() as factory:
@@ -177,7 +181,11 @@ async def test_a_large_tool_result_into_an_idle_workset_is_embedding_then_summar
             source.register("read_report", _report)
             composite = CompositeToolExecutor()
             composite.add_tools(
-                [ToolDefinition(name="read_report", description="A report.", input_schema={"type": "object"}, source="mcp:test")],
+                [
+                    ToolDefinition(
+                        name="read_report", description="A report.", input_schema={"type": "object"}, source="mcp:test"
+                    )
+                ],
                 source,
             )
             definitions, _ = build_workset_tools(None, "u", None)
