@@ -5218,6 +5218,7 @@
 <li><code>Register again</code>: the platform's instance ID changed since the registration (<code>PLATFORM_ID</code> set later, a restored or copied database). Nothing is sent to the XTM Hub while the instance ID differs. If the instance ID is restored, the next check asks the XTM Hub again.</li>
 </ul>
 <p>XTM One also checks that its backend reaches the XTM Hub. When the XTM Hub runs on an address XTM One must reach differently from the one people use (an internal address), set <a href="../../deployment/configuration/#xtm-hub-registration"><code>XTM_HUB_API_URL</code></a>: it is used by XTM One only and is never shown here.</p>
+<p>XTM One also keeps who connected the platform (the name and account of the administrator whose session registered it, never anything the XTM Hub window sent) and the name of the XTM Hub organization the platform is linked to. The XTM Hub names the organization at every check, so a change on the XTM Hub shows up at the next one; a check that names none keeps the last name known. A registration made by the trial's deployer has no person, only the organization. Both are shown to administrators only (the home dashboard pill, which every member sees, stays as it is), are removed with the registration (<code>Forget locally</code>, or the XTM Hub no longer knowing it), and are not recorded or shown by a platform running in Copilot mode. A registration that must be made again, because the instance ID changed, is reported as not connected, with that reason.</p>
 <p>When the XTM Hub no longer knows the registration (it was removed on the XTM Hub), XTM One forgets it and records it in the audit log. <code>Unregister</code> removes the registration on the XTM Hub, from an XTM Hub window, and then here; <code>Forget locally</code> only removes it here, for an XTM Hub that cannot be reached. The home dashboard shows the registration next to OpenCTI, OpenAEV and OpenCRQ.</p>
 <p>An XTM One deployed in an XTM Platform trial is registered automatically by its deployer, like the trial's OpenCTI and OpenAEV (see <a href="../../deployment/configuration/#xtm-hub-registration">XTM Hub registration</a>). With a trial licence, like OpenCTI, the registration cannot be removed from the card (on <code>Settings</code> → <code>Parameters</code>, and in the <code>XTM Hub</code> section of <code>Administration</code> → <code>Filigran Experience</code> when that page is on): <code>Unregister</code> and <code>Forget locally</code> are not offered, and the XTM Hub URL is the default one, shown read-only.</p>
 <p><code>Default Presentation Template</code> is the brand template applied to every deck an agent generates when the request names no template. Only company-managed presentation templates qualify — the default is applied for every user, so a private template would leave everyone else's decks unstyled. When none is chosen, the platform's seeded brand deck is used — the <code>XTM One Brand Deck</code> on an XTM One platform, the <code>Filigran Brand Deck</code> on Filigran XTM One; clearing the field returns to it, and so does a default template that has been removed. See <a href="../../usage/resources/templates/">Templates</a>.</p>
@@ -6189,7 +6190,7 @@ used.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"></path></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 10, 2026 18:16:47 UTC"><span class="timeago" datetime="2026-12-10T18:16:47+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 10, 2026 18:16:47 UTC">2026-12-10</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-timeago" title="December 11, 2026 10:14:02 UTC"><span class="timeago" datetime="2026-12-11T10:14:02+00:00" locale="en"></span></span><span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-iso_date" title="December 11, 2026 10:14:02 UTC">2026-12-11</span>
   </span>
 
     
@@ -6217,6 +6218,11 @@ used.</p>
     
     <nav>
       
+        <a href="https://github.com/Kroustille" class="md-author" title="@Kroustille">
+          
+          <img src="https://avatars.githubusercontent.com/u/6004961?v=4&amp;size=72" alt="Kroustille">
+        </a>
+      
         <a href="https://github.com/T0t1n" class="md-author" title="@T0t1n">
           
           <img src="https://avatars.githubusercontent.com/u/3025203?v=4&amp;size=72" alt="T0t1n">
@@ -6225,11 +6231,6 @@ used.</p>
         <a href="https://github.com/SamuelHassine" class="md-author" title="@SamuelHassine">
           
           <img src="https://avatars.githubusercontent.com/u/1334279?v=4&amp;size=72" alt="SamuelHassine">
-        </a>
-      
-        <a href="https://github.com/Kroustille" class="md-author" title="@Kroustille">
-          
-          <img src="https://avatars.githubusercontent.com/u/6004961?v=4&amp;size=72" alt="Kroustille">
         </a>
       
         <a href="https://github.com/AreDee-Bangs" class="md-author" title="@AreDee-Bangs">
