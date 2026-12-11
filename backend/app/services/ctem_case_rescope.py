@@ -283,6 +283,24 @@ def _other_sources(coverage: CoverageContext, keys: list[str], exclude: tuple[st
     return out
 
 
+def clip_at_word(text: str, limit: int) -> str:
+    """*text* cut to at most *limit* characters at a word boundary, ``…`` appended when cut (#4991, pure)."""
+    if len(text) <= limit:
+        return text
+    cut = text[: max(0, limit - 1)]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:") + "\u2026"
+
+
+def _sensor_source(coverage: CoverageContext, keys: list[str], names: tuple[str, ...], fallback: str) -> str:
+    """The source among *names* that last saw the device under *keys*, else *fallback* (#4991)."""
+    dated = _other_sources(coverage, keys, ())
+    named = [(at, name) for name, at in dated.items() if name in names]
+    return max(named)[1] if named else fallback
+
+
 def silent_everywhere(
     sensor_seen: datetime | None,
     others: dict[str, datetime],
@@ -291,6 +309,7 @@ def silent_everywhere(
     stale_days: int,
     subject: str,
     signal_id: Any = None,
+    sensor_source: str = "",
 ) -> Verdict | None:
     """#4803 (pure): the verdict of a coverage gap whose sensor stopped with every other source, else ``None``.
 
@@ -298,7 +317,8 @@ def silent_everywhere(
     when the sensor's last report is unknown, no other source is dated, or one is fresher than the sensor by
     more than :data:`SILENT_TOLERANCE` (the device lives elsewhere: a real gap). Otherwise the device is
     offline, not uncovered: under ``stale_after_days`` the gap no longer holds (``silent_everywhere``), past it
-    the stale-asset path owns the device (``handed_to_stale``).
+    the stale-asset path owns the device (``handed_to_stale``). The evidence names the sensor's source and
+    date first, then every other source (#4991).
     """
     sensor = _utc(sensor_seen)
     if sensor is None or not others:
@@ -309,18 +329,24 @@ def silent_everywhere(
     days = max(0, (now - freshest).days)
     sources = ", ".join(f"{name}: {at.isoformat()}" for name, at in sorted(others.items()))
     tail = f"; signal {signal_id}" if signal_id else ""
+    handover = freshest + timedelta(days=stale_days)
+    head = (
+        f"{subject}: sensor {sensor_source or 'not named'} last seen {sensor.isoformat()}; other sources {sources}; "
+        f"freshest {freshest.isoformat()}"
+    )
     if freshest >= now - timedelta(days=stale_days):
         return Verdict(
             False,
             SILENT_EVERYWHERE,
-            f"{subject}: sources {sources}, freshest {freshest.isoformat()}, {days} days, under the "
-            f"{stale_days}-day threshold{tail}",
+            f"{head}; every source silent since {freshest.isoformat()} ({days} days): the device is offline, not "
+            f"uncovered, so the coverage gap no longer holds; the stale-asset path takes it at {stale_days} days "
+            f"({handover.isoformat()}){tail}",
         )
     return Verdict(
         False,
         HANDED_TO_STALE,
-        f"{subject}: sources {sources}, freshest {freshest.isoformat()}, {days} days, past the "
-        f"{stale_days}-day threshold: the stale-asset path owns the device{tail}",
+        f"{head}; every source silent since {freshest.isoformat()} ({days} days), past the {stale_days}-day "
+        f"threshold since {handover.isoformat()}: the device is offline, the stale-asset path owns it{tail}",
     )
 
 
@@ -395,6 +421,7 @@ def _decide_blind_spot(
                 stale_days=stale_days,
                 subject=f"device {device}",
                 signal_id=getattr(signal, "id", None),
+                sensor_source=_sensor_source(coverage, [device], EDR_SOURCES, "EDR"),
             )
             return offline or Verdict(True, STILL_STALE)
         before = _instant(evidence.get("sensor_last_seen_at"))
@@ -441,6 +468,7 @@ def _decide_blind_spot(
             stale_days=stale_days,
             subject=f"asset {(ids[0] if ids else '') or getattr(record, 'external_id', '') or host}",
             signal_id=getattr(signal, "id", None),
+            sensor_source=f"{_OPENAEV_SOURCE} agent",
         )
         return offline or Verdict(True, STILL_STALE)
     return Verdict(
@@ -498,6 +526,7 @@ def _decide_by_executor(
     if record is not None:
         device_keys.extend(_record_keys(record, host))
     exclude: tuple[str, ...] = tuple(EDR_SOURCES)
+    sensor_source = _sensor_source(coverage, device_keys, EDR_SOURCES, "EDR")
     if seen is None:
         edr = _other_sources(coverage, device_keys, ())
         dated = [at for name, at in edr.items() if name in EDR_SOURCES]
@@ -507,6 +536,7 @@ def _decide_by_executor(
         # the gap's sensor date is the OpenAEV record's last report, else the gap's own sighting; OpenAEV then
         # stands for the sensor and is left out of the other sources it is compared with.
         seen = _utc(getattr(record, "last_seen_at", None)) if record is not None else None
+        sensor_source = f"{_OPENAEV_SOURCE} record" if seen is not None else "the gap's own sighting"
         seen = seen or _utc(sighting)
         exclude = (*exclude, _OPENAEV_SOURCE)
     if seen is not None:
@@ -517,6 +547,7 @@ def _decide_by_executor(
             stale_days=stale_days,
             subject=f"asset {(ids[0] if ids else '') or label}",
             signal_id=signal_id,
+            sensor_source=sensor_source,
         )
         if offline is not None:
             return offline
@@ -1385,7 +1416,7 @@ async def rescope(
     by_path: Counter[str] = Counter()
     gates_cancelled = labels_refreshed = read = refiled = 0
     version_no = getattr(version, "version", None)
-    lead = f"{EVIDENCE_LEAD}: {(reason or '').strip()}".rstrip(": ")[:200]
+    lead = clip_at_word(f"{EVIDENCE_LEAD}: {(reason or '').strip()}".rstrip(": "), 200)
     for index, case in enumerate(cases):
         if index and clock() >= deadline:
             break
@@ -1451,33 +1482,11 @@ async def rescope(
             if held:
                 through_held.pop()
             continue
-        # #4994: the case's side findings become signals before the close; one that cannot be recorded
-        # turns the close into a proposed close, the reason in the history.
-        from app.services import ctem_case_side_findings as side
-
-        recorded: list[Any] = []
-        unrecorded = await side.record_pending_before_close(
-            db, locked, actor=actor or rules.SYSTEM_ACTOR, now=at, pending=recorded
-        )
-        side.merge_pending(pending, recorded)
-        if unrecorded:
-            closing.pop()
-            by_reason[why] -= 1
-            if held:
-                through_held.pop()
-            proposing.append(str(case.id))
-            await _propose_close(
-                db,
-                locked,
-                reason=f"{side.held_close_message(unrecorded)}; {EVIDENCE_LEAD}: no longer holds: {why}",
-                resolution=close_resolution(why),
-                now=at,
-            )
-            continue
-        evidence_text = (
+        evidence_text = clip_at_word(
             f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "
-            + "; ".join(lines)
-        )[:4000]
+            + "; ".join(lines),
+            4000,
+        )
         member_reason = f"no longer holds: {why}"
         mine_ids = {str(s.id) for s in mine}
         for member in (m for m in rows if m.external_id in mine_ids):
@@ -1503,10 +1512,11 @@ async def rescope(
         item_result = f"Cancelled: CTEM case {locked.id} closed as not relevant ({why}, #4181)."
         if held:
             # #4381: the person's decision is cancelled with the evidence that made it moot.
-            item_result = (
+            item_result = clip_at_word(
                 f"Cancelled: CTEM case {locked.id} {SOURCE_CLOSE_LEAD}: {why}, read {at.isoformat()}: "
-                + "; ".join(lines)
-            )[:1000]
+                + "; ".join(lines),
+                1000,
+            )
         items, _ = await cancel_case_work(
             db,
             locked,
