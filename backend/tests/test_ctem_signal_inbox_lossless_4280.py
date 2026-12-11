@@ -67,15 +67,16 @@ async def test_the_claim_skips_dead_letters_and_live_leases() -> None:
 
 async def test_fresh_deliveries_are_claimed_first_newest_first_within_their_share() -> None:
     """A new detection records within one pass while a 1M backlog drains behind it."""
-    db = _Session([[_row(9)], [_row(1), _row(2)]])
+    db = _Session([[_row(9)], [], [_row(1), _row(2)]])
     rows = await inbox.claim(db, 8)
-    fresh, backlog = (_sql(s) for s in db.statements[:2])
+    # #4973: the other-kinds lane reads between the fresh lane and the backlog; empty here, its share goes back.
+    fresh, backlog = (_sql(s) for s in (db.statements[0], db.statements[2]))
     assert "created_at >=" in fresh and "ORDER BY ctem_signal_inbox.created_at DESC" in fresh
     assert "LIMIT %(param_1)s" in fresh
     assert db.statements[0]._limit_clause.value == max(1, int(8 * inbox.FRESH_SHARE))
     assert "ORDER BY ctem_signal_inbox.attempts, ctem_signal_inbox.created_at" in backlog
     assert "NOT IN" in backlog
-    assert db.statements[1]._limit_clause.value == 7
+    assert db.statements[2]._limit_clause.value == 7
     assert [row.id for row in rows] == [9, 1, 2]
 
 
