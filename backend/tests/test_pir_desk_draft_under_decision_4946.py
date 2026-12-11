@@ -65,7 +65,9 @@ def test_delegated_hunt_and_detection_tasks_write_into_the_new_draft(name: str) 
 @pytest.mark.parametrize("name", _STAGING_RUNS)
 def test_the_new_draft_is_stored_as_the_pending_draft_of_its_pir(name: str) -> None:
     flat = _flat(name)
-    assert f"store its id as the pending_draft_id of that PIR next to the case id in shared state {pir.STATE_KEY}" in flat
+    assert (
+        f"store its id as the pending_draft_id of that PIR next to the case id in shared state {pir.STATE_KEY}" in flat
+    )
     assert "the draft under decision keeps its draft id until the gate answer applies it" in flat
     # The answered-card branch of the refresh rule now names the consequence.
     assert "this run's later writes go into a new draft with its own item, never into it" in flat
@@ -74,7 +76,9 @@ def test_the_new_draft_is_stored_as_the_pending_draft_of_its_pir(name: str) -> N
 def test_the_gate_answer_promotes_the_pending_draft() -> None:
     flat = _seeded("Gate answered")["prompt"].replace("\n", " ")
     applied = flat.index("validate exactly that draft with apply_opencti_draft")
-    promoted = flat.index("a pending_draft_id of that PIR (additions staged while this draft was under decision) then becomes its draft id")
+    promoted = flat.index(
+        "a pending_draft_id of that PIR (additions staged while this draft was under decision) then becomes its draft id"
+    )
     assert applied < promoted
     assert "a pending_draft_id becomes the draft id, decided by its own item" in flat
 
