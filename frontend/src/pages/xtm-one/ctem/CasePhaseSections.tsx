@@ -15,6 +15,7 @@
  *
  * Each is left out of the page while it holds nothing (#2786).
  */
+import type { ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -68,9 +69,71 @@ const SCOPING_VERDICT_LABEL: Record<CtemCaseScopingRecord["verdict"], string> = 
   unproven: "Unproven",
 };
 
-function contextLabel(entry: CtemCaseScopingRecord["context_fields"][number]): string {
-  if (typeof entry === "string") return entry;
-  return [entry.name, entry.value].filter(Boolean).join(": ");
+/**
+ * The six relevance factors in words (#4954 UX B3), keyed by the name the loop writes in lower case
+ * (`ctem_case_loop._NOTE_FACTOR`); a factor outside the set stays as the analyst wrote it. @i18n-keys
+ */
+const SCOPING_FACTOR_LABEL = {
+  sector: "Sector",
+  region: "Region",
+  software: "Software",
+  "primary assets": "Primary assets",
+  pir: "PIR",
+  activity: "Activity",
+} as const;
+
+/** The organization profile fields a scoping record names, in words (#4954 UX B3), keyed by the contract field. @i18n-keys */
+const SCOPING_CONTEXT_LABEL = {
+  name: "Organization name",
+  sector: "Sector",
+  sub_sector: "Sub-sector",
+  regions: "Regions",
+  size: "Size",
+  primary_assets: "Primary assets",
+  software: "Software",
+  pir_ids: "PIRs",
+  risk_appetite: "Risk tolerance per scenario",
+} as const;
+
+/** The other spellings of a profile field the analysts write ("region", "pirs", "primary asset"). */
+const SCOPING_CONTEXT_ALIAS: Record<string, keyof typeof SCOPING_CONTEXT_LABEL> = {
+  region: "regions",
+  pir: "pir_ids",
+  pirs: "pir_ids",
+  primary_asset: "primary_assets",
+  subsector: "sub_sector",
+};
+
+function labelKey(name: string): string {
+  return name.trim().toLowerCase().replace(/[\s-]+/g, "_");
+}
+
+/** The catalog label of a factor name of the closed set, else null (the name stays as written). */
+function scopingFactorLabel(name: string | null | undefined): string | null {
+  const key = (name ?? "").trim().toLowerCase().replace(/\s+/g, " ").replace(/^primary asset$/, "primary assets");
+  return key in SCOPING_FACTOR_LABEL ? SCOPING_FACTOR_LABEL[key as keyof typeof SCOPING_FACTOR_LABEL] : null;
+}
+
+/** The catalog label of a profile field key ("sector", "primary_assets", "regions"), else null. */
+function scopingContextLabel(name: string | null | undefined): string | null {
+  const key = labelKey(name ?? "");
+  const field = key in SCOPING_CONTEXT_LABEL ? (key as keyof typeof SCOPING_CONTEXT_LABEL) : SCOPING_CONTEXT_ALIAS[key];
+  return field ? SCOPING_CONTEXT_LABEL[field] : null;
+}
+
+/** One row of a scoping list (#4954 UX B2): name, figure, basis, aligned across the rows of the group. */
+const SCOPING_ROW = "grid grid-cols-[minmax(0,10rem)_minmax(0,7rem)_minmax(0,1fr)] items-baseline gap-x-3";
+
+/** A labelled group of the scoping record (#4954 UX B1), the group label as the case event dialog writes its own. */
+function ScopingGroup({ label, testId, children }: { label: string; testId: string; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-1" aria-label={label}>
+      <h4 className="content-compact text-default-secondary">{label}</h4>
+      <ul className="flex min-w-0 flex-col gap-1" data-testid={testId}>
+        {children}
+      </ul>
+    </section>
+  );
 }
 
 /**
@@ -82,7 +145,13 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
   const { t_i18n, intl } = useFormatter();
   const { count } = useNumberFormat();
   const relevance = record.relevance;
-  const context = record.context_fields.map(contextLabel).filter(Boolean);
+  const words = (name: string | null | undefined, label: string | null) => (label ? t_i18n(label) : (name ?? ""));
+  const context = record.context_fields
+    .map((entry) => {
+      if (typeof entry === "string") return words(entry, scopingContextLabel(entry));
+      return [words(entry.name, scopingContextLabel(entry.name)), entry.value].filter(Boolean).join(": ");
+    })
+    .filter(Boolean);
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="ctem-case-scoping-verdict" data-verdict={record.verdict} data-source={record.source}>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
@@ -99,39 +168,42 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
       )}
       {record.summary && <p className="min-w-0 whitespace-pre-line break-words" data-testid="ctem-case-scoping-summary">{record.summary}</p>}
       {record.factors.length > 0 && (
-        <ul className="space-y-1" aria-label={t_i18n("Relevance factors")} data-testid="ctem-case-scoping-factors">
+        <ScopingGroup label={t_i18n("Relevance factors")} testId="ctem-case-scoping-factors">
           {record.factors.map((factor, index) => (
-            <li key={`${factor.name ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2" data-applicable={factor.applicable ?? undefined}>
-              <span className="font-medium">{factor.name ?? t_i18n("Factor")}</span>
-              {factor.score != null && <span>{count(factor.score)}</span>}
-              {factor.applicable === false && <span className="text-default-secondary">{t_i18n("Not applicable")}</span>}
-              {factor.basis && <span className="min-w-0 break-words text-default-secondary">{factor.basis}</span>}
+            <li key={`${factor.name ?? ""}-${index}`} className={SCOPING_ROW} data-applicable={factor.applicable ?? undefined}>
+              <span className="min-w-0 break-words font-medium">{factor.name ? words(factor.name, scopingFactorLabel(factor.name)) : t_i18n("Factor")}</span>
+              <span className="min-w-0 break-words text-default-secondary">
+                {factor.applicable === false ? t_i18n("Not applicable") : factor.score != null ? t_i18n("Score {score}", { score: count(factor.score) }) : null}
+              </span>
+              <span className="min-w-0 break-words text-default-secondary">{factor.basis}</span>
             </li>
           ))}
-        </ul>
+        </ScopingGroup>
       )}
       {record.assets.length > 0 && (
-        <ul className="space-y-1" aria-label={t_i18n("Assets in scope")} data-testid="ctem-case-scoping-assets">
+        <ScopingGroup label={t_i18n("Assets in scope")} testId="ctem-case-scoping-assets">
           {record.assets.map((asset, index) => (
-            <li key={`${asset.name ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="font-medium">{asset.name ?? t_i18n("Asset")}</span>
-              {asset.primary && <span className="text-default-secondary">{t_i18n("Primary asset")}</span>}
-              {asset.basis && <span className="min-w-0 break-words text-default-secondary">{asset.basis}</span>}
+            <li key={`${asset.name ?? ""}-${index}`} className={SCOPING_ROW}>
+              <span className="min-w-0 break-words font-medium">{asset.name ?? t_i18n("Asset")}</span>
+              <span className="min-w-0 break-words text-default-secondary">{asset.primary ? t_i18n("Primary asset") : null}</span>
+              <span className="min-w-0 break-words text-default-secondary">{asset.basis}</span>
             </li>
           ))}
-        </ul>
+        </ScopingGroup>
       )}
       {record.hunts.length > 0 && (
-        <ul className="space-y-1" aria-label={t_i18n("Hunts")} data-testid="ctem-case-scoping-hunts">
+        <ScopingGroup label={t_i18n("Hunts")} testId="ctem-case-scoping-hunts">
           {record.hunts.map((hunt, index) => (
-            <li key={`${hunt.source ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="font-medium">{hunt.source ?? t_i18n("Hunt")}</span>
-              {hunt.query_summary && <span className="min-w-0 break-words">{hunt.query_summary}</span>}
-              {hunt.window && <span className="text-default-secondary">{hunt.window}</span>}
-              {hunt.result && <span className="min-w-0 break-words text-default-secondary">{hunt.result}</span>}
+            <li key={`${hunt.source ?? ""}-${index}`} className={SCOPING_ROW}>
+              <span className="min-w-0 break-words font-medium">{hunt.source ?? t_i18n("Hunt")}</span>
+              <span className="min-w-0 break-words text-default-secondary">{hunt.window}</span>
+              <span className="min-w-0 break-words">
+                {hunt.query_summary}
+                {hunt.result && <span className="block text-default-secondary">{hunt.result}</span>}
+              </span>
             </li>
           ))}
-        </ul>
+        </ScopingGroup>
       )}
       {context.length > 0 && (
         <div className="text-default-secondary" data-testid="ctem-case-scoping-context">

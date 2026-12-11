@@ -180,8 +180,44 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("Not applicable");
     expect(screen.getByTestId("ctem-case-scoping-assets")).toHaveTextContent("Primary asset");
     expect(screen.getByTestId("ctem-case-scoping-hunts")).toHaveTextContent("no hit");
-    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: sector, region: FR");
+    expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("Score 0.8");
+    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Sector, Regions: FR");
     expect(screen.getByTestId("ctem-case-scoping-earlier")).toHaveTextContent("1 earlier verdict in the history");
+  });
+
+  it("labels each list of the record with a visible heading (#4954 UX B1)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping()} />
+      </MemoryRouter>,
+    );
+    for (const name of ["Relevance factors", "Assets in scope", "Hunts"]) {
+      expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+      expect(screen.getByRole("region", { name })).toBeInTheDocument();
+    }
+  });
+
+  it("writes the six factors and the profile fields in words, an unknown name as written (#4954 UX B3)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="analyzing"
+          gates={[]}
+          history={[]}
+          scoping={scoping({
+            factors: [
+              { name: "primary assets", score: 0.9, applicable: true, basis: null },
+              { name: "Supply chain", score: 0.4, applicable: true, basis: null },
+            ],
+            context_fields: ["primary_assets", "pir_ids", "custom_field"],
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const factors = screen.getByTestId("ctem-case-scoping-factors");
+    expect(factors).toHaveTextContent("Primary assets");
+    expect(factors).toHaveTextContent("Supply chain");
+    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Primary assets, PIRs, custom_field");
   });
 
   it("shows an older case's verdict note alone, no figure invented (#4954)", () => {
