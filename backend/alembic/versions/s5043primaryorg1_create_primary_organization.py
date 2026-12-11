@@ -35,7 +35,7 @@ PRIMARY_ID = "5043a5e1-0000-4000-8000-000000005043"
 DEFAULT_NAME = "My organization"
 
 
-def _has_table(conn) -> bool:
+def _has_table(conn: sa.engine.Connection) -> bool:
     return bool(
         conn.execute(
             sa.text(
@@ -46,11 +46,11 @@ def _has_table(conn) -> bool:
     )
 
 
-def _has_primary(conn) -> bool:
+def _has_primary(conn: sa.engine.Connection) -> bool:
     return bool(conn.execute(sa.text("SELECT 1 FROM organizations WHERE role = 'primary'")).scalar())
 
 
-def create_primary(conn) -> bool:
+def create_primary(conn: sa.engine.Connection) -> bool:
     """Insert the primary organization when none exists; ``True`` when a row was written."""
     if not _has_table(conn) or _has_primary(conn):
         return False
@@ -64,7 +64,7 @@ def create_primary(conn) -> bool:
     return _has_primary(conn)
 
 
-def _referencing_columns(conn) -> list[tuple[str, str]]:
+def _referencing_columns(conn: sa.engine.Connection) -> list[tuple[str, str]]:
     """Every (table, column) of the schema with a single-column foreign key to ``organizations.id``."""
     rows = conn.execute(
         sa.text(
@@ -77,7 +77,7 @@ def _referencing_columns(conn) -> list[tuple[str, str]]:
     return [(str(table), str(column)) for table, column in rows]
 
 
-def remove_primary(conn) -> bool:
+def remove_primary(conn: sa.engine.Connection) -> bool:
     """Delete the row :func:`create_primary` wrote, while nothing references it; ``True`` when deleted."""
     if not _has_table(conn):
         return False

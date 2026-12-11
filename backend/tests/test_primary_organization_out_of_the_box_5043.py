@@ -29,7 +29,11 @@ def _load_migration() -> ModuleType:
     return module
 
 
-async def test_primary_for_signal_returns_the_existing_primary(monkeypatch) -> None:
+#: A session the stubbed reads never touch.
+_DB: Any = object()
+
+
+async def test_primary_for_signal_returns_the_existing_primary(monkeypatch: pytest.MonkeyPatch) -> None:
     existing = SimpleNamespace(id=uuid.uuid4(), name="Acme")
 
     async def get_primary(_db: Any) -> Any:
@@ -40,10 +44,11 @@ async def test_primary_for_signal_returns_the_existing_primary(monkeypatch) -> N
 
     monkeypatch.setattr(orgs, "get_primary", get_primary)
     monkeypatch.setattr(orgs, "ensure_primary", must_not_create)
-    assert await orgs.primary_for_signal(object(), "test") is existing
+    got: Any = await orgs.primary_for_signal(_DB, "test")
+    assert got is existing
 
 
-async def test_primary_for_signal_creates_the_primary_when_missing(monkeypatch) -> None:
+async def test_primary_for_signal_creates_the_primary_when_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     created = SimpleNamespace(id=uuid.uuid4(), name=orgs.DEFAULT_PRIMARY_NAME)
 
     async def get_primary(_db: Any) -> Any:
@@ -54,16 +59,19 @@ async def test_primary_for_signal_creates_the_primary_when_missing(monkeypatch) 
 
     monkeypatch.setattr(orgs, "get_primary", get_primary)
     monkeypatch.setattr(orgs, "ensure_primary", ensure_primary)
-    assert await orgs.primary_for_signal(object(), "test") is created
+    got: Any = await orgs.primary_for_signal(_DB, "test")
+    assert got is created
 
 
-async def test_primary_for_signal_logs_a_warning_with_the_source_when_it_cannot(monkeypatch, caplog) -> None:
+async def test_primary_for_signal_logs_a_warning_with_the_source_when_it_cannot(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     async def broken(_db: Any) -> Any:
         raise RuntimeError("database unreachable")
 
     monkeypatch.setattr(orgs, "get_primary", broken)
     with caplog.at_level(logging.WARNING, logger=orgs.__name__):
-        assert await orgs.primary_for_signal(object(), "a wiz issue.created delivery") is None
+        assert await orgs.primary_for_signal(_DB, "a wiz issue.created delivery") is None
     [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert "a wiz issue.created delivery" in record.getMessage()
     assert "database unreachable" in record.getMessage()
@@ -71,9 +79,9 @@ async def test_primary_for_signal_logs_a_warning_with_the_source_when_it_cannot(
 
 async def test_rename_refuses_an_empty_or_too_long_name() -> None:
     with pytest.raises(ValueError, match="cannot be empty"):
-        await orgs.rename_primary(object(), "   ")  # type: ignore[arg-type]
+        await orgs.rename_primary(_DB, "   ")
     with pytest.raises(ValueError, match="200"):
-        await orgs.rename_primary(object(), "a" * 201)  # type: ignore[arg-type]
+        await orgs.rename_primary(_DB, "a" * 201)
 
 
 def test_the_default_name_is_neutral() -> None:
@@ -87,7 +95,7 @@ def test_the_migration_chains_on_the_inbox_lane_head() -> None:
     assert migration.down_revision == "s4973inboxlane1"
 
 
-def _tables() -> list:
+def _tables() -> list[Any]:
     from typing import cast
 
     from sqlalchemy import Table
