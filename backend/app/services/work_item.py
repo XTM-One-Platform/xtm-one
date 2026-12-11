@@ -2394,8 +2394,13 @@ async def create_work_item(
         from app.services.ctem_mobilize_premise import with_ticketing_premise
 
         payload = await with_ticketing_premise(db, key, payload)
-        # The card the platform completed is held to the same readability rule as the agent's text (#3262).
-        structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
+        # The card the platform completed is held to the same readability rule as the agent's text (#3262);
+        # an internal name in a platform line of a CTEM gate is cleaned with a warning, never refused (#4818).
+        from app.services.ctem_card_quality import internal_name_check
+
+        structured_ask, composed_warnings = keep_composed_ask_readable(
+            structured_ask, written_ask, internal_name_check(key, written_ask)
+        )
         ask_warnings += composed_warnings
         named_workspace = workspace_id
         if workspace_id is None:
@@ -2727,6 +2732,22 @@ def _names_workflow_run(refs: object) -> bool:
     """Whether *refs* (normalised ``blocked_on_refs``) waits for a workflow run."""
     items = refs if isinstance(refs, list) else []
     return any(isinstance(r, dict) and r.get("kind") == "workflow_run" for r in items)
+
+
+async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
+    """A CTEM gate decision cancelled ends its gate's wait as withdrawn, never answered (#4777).
+
+    Any other item writes nothing (``ctem_gate_answer.pair_withdrawn`` reads its key first).
+    Never raises: the cancel stands whatever the case bookkeeping does.
+    """
+    from app.services import ctem_gate_answer
+
+    if ctem_gate_answer.gate_key(getattr(item, "correlation_key", None)) is None:
+        return
+    try:
+        await ctem_gate_answer.pair_withdrawn(db, item, now=now)
+    except Exception:
+        logger.warning("CTEM gate withdrawal of work item %s not recorded on its case", item.id, exc_info=True)
 
 
 async def update_work_item(
@@ -3250,8 +3271,13 @@ async def update_work_item(
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(db, item.correlation_key, new_ask)
-            # The card the platform completed is held to the same readability rule as the agent's text (#3262).
-            completed, composed_warnings = keep_composed_ask_readable(completed, new_ask)
+            # The card the platform completed is held to the same readability rule as the agent's text (#3262),
+            # a CTEM gate's internal names in a platform line included (#4818).
+            from app.services.ctem_card_quality import internal_name_check
+
+            completed, composed_warnings = keep_composed_ask_readable(
+                completed, new_ask, internal_name_check(item.correlation_key, new_ask)
+            )
             ask_warnings += composed_warnings
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
@@ -3281,6 +3307,8 @@ async def update_work_item(
             item.needs_human = None
             item.ask = None
         _clear_person_wait_if_finished(item)
+        if item.status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_withdrawn_gate(db, item, now)
         if fleet_impact is not None:
             await check_targets(
                 db, impact, owner_agent_id=item.owner_agent_id, created_by_agent_id=item.created_by_agent_id
@@ -4404,6 +4432,8 @@ async def complete_work_item(
         had_due = getattr(item, "due_at", None) is not None
         item.status = status
         _clear_person_wait_if_finished(item)
+        if status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_withdrawn_gate(db, item, now)
         if result is not None:
             item.result = result
         if stated_verdict is not None:
@@ -5702,11 +5732,6 @@ async def answer_work_item(
             )
             if chosen is None:
                 raise ValueError(f"option {key!r} is not one of the ask's options")
-            from app.services.decision_ask import NEEDS_TEXT_MESSAGE, needs_text
-
-            if needs_text(chosen) and not words:
-                # The option's answer is the typed value (#4794): never recorded without it.
-                raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:
