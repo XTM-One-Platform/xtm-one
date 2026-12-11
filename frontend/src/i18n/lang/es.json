@@ -24048,6 +24048,7 @@
   "Destination": "Destino",
   "Last good push": "Último envío correcto",
   "Findings pushed": "Enviados",
+  "Findings refreshed": "Actualizados",
   "Findings rejected": "Rechazados",
   "Findings withdrawn": "Retirados",
   "Never pushed": "Nunca enviado",
@@ -24231,5 +24232,8 @@
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Se aplican a cada objeto enviado a {module}: sistemas, software, vulnerabilidades y sus relaciones. Ninguno: sin marcado.",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nada nuevo: {count, plural, one {# hallazgo coincidente ya está} other {# hallazgos coincidentes ya están}} en {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Nada encontrado: ningún hallazgo abierto coincide con los filtros en los activos enviados.",
-  "The last run read only part of the findings, so it withdrew nothing.": "La última ejecución solo leyó una parte de los hallazgos, por lo que no retiró nada."
+  "The last run read only part of the findings, so it withdrew nothing.": "La última ejecución solo leyó una parte de los hallazgos, por lo que no retiró nada.",
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "La próxima ejecución envía {push, plural, one {# hallazgo} other {# hallazgos}} y actualiza la última detección de {refresh, plural, one {# hallazgo ya enviado} other {# hallazgos ya enviados}}.",
+  "Its findings are no longer refreshed from the next run.": "Sus hallazgos dejan de actualizarse a partir de la próxima ejecución.",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One deja de actualizar los hallazgos que envió a {module}: allí envejecen según su última detección."
 }
