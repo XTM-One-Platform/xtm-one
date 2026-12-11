@@ -3681,11 +3681,18 @@ async def _skip_by_case_start(
     """
     from app.services import ctem_case_run_start as case_start_mod
 
-    case_id = case_start_mod.case_of(getattr(run, "trigger_context", None))
-    if case_id is None:
+    context = getattr(run, "trigger_context", None)
+    case_id = case_start_mod.case_of(context)
+    # A stalled run re-checks the stall: a case that gained a gate, a reminder, a re-test item,
+    # another loop run or a newer event since the sweep is not worked again (#4885).
+    stalled_case = None if case_id is not None else case_start_mod.case_of(context, case_start_mod.STALL_CHECKED_EVENTS)
+    if case_id is None and stalled_case is None:
         return False
     try:
-        verdict = await case_start_mod.case_start(db, case_id)
+        if stalled_case is not None:
+            verdict = await case_start_mod.stall_start(db, stalled_case, run_id=getattr(run, "id", None))
+        else:
+            verdict = await case_start_mod.case_start(db, case_id)
     except Exception as exc:  # the check never blocks a run
         logger.warning(
             "Assignment '%s': case start check failed (%s) - the run proceeds",
