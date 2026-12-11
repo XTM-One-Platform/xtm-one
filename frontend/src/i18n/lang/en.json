@@ -24225,5 +24225,7 @@
   "Hunts": "Hunts",
   "Hunt": "Hunt",
   "Context read: {fields}": "Context read: {fields}",
-  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}"
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}",
+  "Show how the gate decided": "Show how the gate decided",
+  "Hide how the gate decided": "Hide how the gate decided"
 }
