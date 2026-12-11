@@ -14,11 +14,11 @@ import { pathStatus, sourceState, connectedProviders } from "./signal-sources";
 
 const SIGNALS_CONFIGURATION_PATH = "/ctem/signals/configuration";
 
-export const CONFIGURATION_TABS = ["overview", "sources", "paths", "destinations"] as const;
+export const CONFIGURATION_TABS = ["sources", "paths", "destinations"] as const;
 export type ConfigurationTab = (typeof CONFIGURATION_TABS)[number];
 
 /** The link to one tab of the configuration page, its query kept (`?path=...` on Paths). */
-export function configurationHref(tab: ConfigurationTab = "overview", search = ""): string {
+export function configurationHref(tab: ConfigurationTab = "sources", search = ""): string {
   const query = search && !search.startsWith("?") ? `?${search}` : search;
   return `${SIGNALS_CONFIGURATION_PATH}/${tab}${query === "?" ? "" : query}`;
 }
@@ -28,9 +28,14 @@ export function signalPathHref(pathId: string): string {
   return `${SIGNALS_CONFIGURATION_PATH}/paths/${encodeURIComponent(pathId)}`;
 }
 
-/** The tab a URL segment names; anything else reads as the Overview, the first tab (#4686 slice 3c). */
+/** The page of one added source (#4686 slice 3b), keyed `provider:integration_id` as its Sources row. */
+export function signalSourceHref(sourceKey: string): string {
+  return `${SIGNALS_CONFIGURATION_PATH}/sources/${encodeURIComponent(sourceKey)}`;
+}
+
+/** The tab a URL segment names; anything else reads as Sources. */
 export function readConfigurationTab(segment: string | undefined): ConfigurationTab {
-  return CONFIGURATION_TABS.find((t) => t === segment) ?? "overview";
+  return CONFIGURATION_TABS.find((t) => t === segment) ?? "sources";
 }
 
 /**

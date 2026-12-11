@@ -6,8 +6,9 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import { readEveryAddedSource, type CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import SignalPathPage from "./SignalPathPage";
+import SignalSourcePage from "./SignalSourcePage";
 import { SignalPathsTab } from "./SignalPathsTab";
 import {
   connectHref,
@@ -314,6 +315,67 @@ describe("the path page (#4686 slice 3a)", () => {
     renderPage("nope");
     expect(await screen.findByTestId("ctem-signal-path-missing")).toBeTruthy();
   });
+
+  it("holds the path settings on the page, no panel to open, and a row opens the source's page (#4686 slice 3b)", async () => {
+    mockAdminReads();
+    renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/signals/configuration/paths/code_flaw"]}>
+        <Routes>
+          <Route path="/ctem/signals/configuration/paths/:pathId" element={<SignalPathPage />} />
+        </Routes>
+        <Probe />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId("ctem-path-sources")).toHaveTextContent("Path settings");
+    expect(screen.queryByTestId("ctem-signal-path-settings")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const rows = await screen.findAllByTestId("ctem-signal-path-source");
+    fireEvent.click(rows.find((r) => r.textContent?.includes("Aikido main")) as HTMLElement);
+    expect(screen.getByTestId("location").textContent).toBe("/ctem/signals/configuration/sources/aikido%3Aa1");
+  });
+});
+
+describe("the source page (#4686 slice 3b)", () => {
+  const renderSource = (key: string) =>
+    renderWithProviders(
+      <MemoryRouter initialEntries={[`/ctem/signals/configuration/sources/${encodeURIComponent(key)}`]}>
+        <Routes>
+          <Route path="/ctem/signals/configuration/sources/:sourceKey" element={<SignalSourcePage />} />
+        </Routes>
+        <Probe />
+      </MemoryRouter>,
+    );
+
+  it("shows the source with the paths it feeds, its destinations, its connection and its activity", async () => {
+    mockAdminReads();
+    renderSource("aikido:a1");
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Aikido main");
+    // B4 of UX round 1 on #4760: the page reads its one source by key, never a first page of 200.
+    expect(get.mock.calls.map((c) => String(c[0]))).toContain("/ctem-signals/added-sources?offset=0&limit=1&provider=aikido&integration_id=a1");
+    const paths = await screen.findAllByTestId("ctem-signal-source-path");
+    expect(paths).toHaveLength(1);
+    expect(paths[0].textContent).toContain("Code or dependency flaw before production");
+    expect(screen.getAllByTestId("ctem-signal-source-destination")).toHaveLength(3);
+    expect(screen.getByTestId("ctem-signal-source-connection")).toBeTruthy();
+    expect(screen.getByTestId("ctem-signal-source-activity")).toBeTruthy();
+  });
+
+  it("names the paths it feeds in the Remove confirmation, then removes the source", async () => {
+    mockAdminReads();
+    const post = vi.mocked(api.post);
+    post.mockResolvedValue({ removed: 1 });
+    renderSource("aikido:a1");
+    fireEvent.click(await screen.findByTestId("ctem-signal-source-remove"));
+    expect(await screen.findByText(/Its routes to Code or dependency flaw before production are removed with it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith("/ctem-signals/added-sources/remove", { sources: [{ provider: "aikido", integration_id: "a1" }] }));
+  });
+
+  it("says when the source is not added", async () => {
+    mockAdminReads();
+    renderSource("aikido:zz");
+    expect(await screen.findByTestId("ctem-signal-source-missing")).toBeTruthy();
+  });
 });
 
 describe("the Kind column width (lab retest of #3966, D1; UX round 1 on #3974, B1)", () => {
@@ -369,22 +431,6 @@ describe("a sync source's integrations (UX round 1 on #3974, B2)", () => {
     expect(sourceIntegrationList(tenable, [{ provider: "tenable", kind: "sync", integration_name: "Platform tenable" }])).toEqual([
       "Platform tenable",
     ]);
-  });
-});
-
-describe("the routing matrix's source list (#4756 review)", () => {
-  it("reads every added source page by page, unfiltered, never one page of the Sources table", async () => {
-    const many = Array.from({ length: 450 }, (_, i) => ({ ...ADDED[1], integration_id: `a${i}`, name: `Aikido ${i}` }));
-    const urls: string[] = [];
-    get.mockImplementation(async (url: string) => {
-      urls.push(url);
-      const offset = Number(new URL(url, "http://x").searchParams.get("offset"));
-      return { total: many.length, offset, limit: 200, sources: many.slice(offset, offset + 200) };
-    });
-    const every = await readEveryAddedSource();
-    expect(every).toHaveLength(450);
-    expect(urls).toHaveLength(3);
-    expect(urls.every((u) => !/[?&](q|provider|state|kind)=/.test(u))).toBe(true);
   });
 });
 

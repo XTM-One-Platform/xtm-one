@@ -718,8 +718,11 @@ export interface CtemAddedSource {
   status: string;
   /** Paused: intake off, its routes and destinations kept. */
   paused: boolean;
-  /** The state the Sources tab shows and filters on, computed by the API. */
-  state: "reading" | "paused" | "error" | "not_connected";
+  /**
+   * The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path;
+   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration).
+   */
+  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
   /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
   kinds: string[];
   /** Its open findings seen in the last 30 days. */
@@ -732,14 +735,18 @@ export interface CtemAddedSource {
   created_at: string | null;
   /** The trigger paths a route of this source feeds. */
   paths: string[];
+  /** The paths of `paths` the path settings take this source off: routed there, it records nothing (Not used here). */
+  excluded_paths?: string[];
 }
 
 export interface CtemAddedSourcesQuery {
   q?: string;
   /** The providers kept (the Provider filter is multi-select). */
   providers?: readonly string[];
-  /** The row states kept (`reading`, `paused`, `error`, `not_connected`). */
+  /** The row states kept (`reading`, `paused`, `error`, `not_connected`, `unrouted`). */
   states?: readonly string[];
+  /** With one provider: the one source of that integration (a source page reads its source by key). */
+  integrationId?: string;
   /** The kinds of finding kept. */
   kinds?: readonly string[];
   /** `key:asc|desc`: name, kinds, paths, findings, last_seen, state, created. */
@@ -778,41 +785,13 @@ export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true
   for (const provider of query.providers ?? []) params.append("provider", provider);
   for (const state of query.states ?? []) params.append("state", state);
   for (const kind of query.kinds ?? []) params.append("kind", kind);
+  if (query.integrationId !== undefined) params.set("integration_id", query.integrationId);
   if (query.sort) params.set("sort", query.sort);
   return useQuery<{ total: number; offset: number; limit: number; sources: CtemAddedSource[] }>({
     queryKey: ["ctem-signals", "added-sources", "list", params.toString()],
     queryFn: () => api.get(`/ctem-signals/added-sources?${params.toString()}`),
     enabled,
     placeholderData: keepPreviousData,
-    retry: 1,
-    throwOnError: false,
-  });
-}
-
-/** The page size of the added sources API (`limit` le=200 in backend/app/api/v1/ctem_signals.py). */
-const ADDED_SOURCES_PAGE = 200;
-
-/**
- * Every added signal source, read 200 at a time until the total (#4756 review): the routing matrix lists every source
- * and rebuilds a provider-wide route from the whole list, never from one page of the Sources table.
- */
-export async function readEveryAddedSource(): Promise<CtemAddedSource[]> {
-  const out: CtemAddedSource[] = [];
-  for (let offset = 0; ; offset += ADDED_SOURCES_PAGE) {
-    const page: { total: number; sources: CtemAddedSource[] } = await api.get(
-      `/ctem-signals/added-sources?offset=${offset}&limit=${ADDED_SOURCES_PAGE}&sort=name%3Aasc`,
-    );
-    out.push(...page.sources);
-    if (page.sources.length === 0 || out.length >= page.total) return out;
-  }
-}
-
-/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Administrators only. */
-export function useEveryCtemAddedSource(enabled = true) {
-  return useQuery<CtemAddedSource[]>({
-    queryKey: ["ctem-signals", "added-sources", "every"],
-    queryFn: readEveryAddedSource,
-    enabled,
     retry: 1,
     throwOnError: false,
   });

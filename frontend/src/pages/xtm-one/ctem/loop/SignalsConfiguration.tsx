@@ -13,18 +13,18 @@
  * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default and shown as coming until its slice ships.
  */
 import { useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { BackButton } from "@/components/ui/back-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { useRowIsTarget } from "@/components/ui/row-target-context";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DetailTabs, type DetailTab } from "@/components/ui/detail-tabs";
 import { ListPageHeader } from "@/components/ui/list-page-header";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
-import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Switch } from "@/components/ui/switch";
@@ -48,14 +48,13 @@ import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { SignalPathsTab } from "./SignalPathsTab";
-import { SignalsOverviewTab } from "./SignalsOverviewTab";
-import { SignalsRoutingMatrix } from "./SignalsRoutingMatrix";
 import {
   CONFIGURATION_TABS,
   configurationHref,
   DESTINATION_MODULES,
   DESTINATION_PURPOSE,
   readConfigurationTab,
+  signalSourceHref,
   type ConfigurationTab,
   type DestinationModule,
 } from "./signals-configuration";
@@ -73,12 +72,8 @@ import {
 import { SIGNALS_PATH } from "./signals-route";
 
 /** The tab labels. @i18n-keys */
-const TAB_LABEL = { overview: "Overview", sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
-const TAB_GLYPH = { overview: "layout-dashboard", sources: "satellite-dish", paths: "route", destinations: "send" } as const;
-
-/** The views of the Sources tab: the table, or the routing matrix (#4686 slice 3c). @i18n-keys */
-const SOURCES_VIEW_LABEL = { table: "Table", matrix: "Routing matrix" } as const;
-type SourcesView = keyof typeof SOURCES_VIEW_LABEL;
+const TAB_LABEL = { sources: "Sources", paths: "Paths", destinations: "Destinations" } as const satisfies Record<ConfigurationTab, string>;
+const TAB_GLYPH = { sources: "satellite-dish", paths: "route", destinations: "send" } as const;
 
 function providerName(provider: string): string {
   return CTEM_PRODUCT_INFO[provider]?.name ?? INTEGRATION_PROVIDER_NAMES[provider] ?? provider;
@@ -106,7 +101,6 @@ export default function SignalsConfiguration() {
         actions={tab === "paths" ? <CaseOpeningSwitch testId="ctem-signal-sources-case-opening" /> : undefined}
       />
       <DetailTabs tabs={tabs} active={tab} ariaLabel={t_i18n("Signals configuration")} testId="ctem-signals-configuration-tabs" />
-      {tab === "overview" && <SignalsOverviewTab />}
       {tab === "sources" && <SourcesTab />}
       {tab === "paths" && (
         <div data-testid="ctem-signal-sources-page">
@@ -115,6 +109,17 @@ export default function SignalsConfiguration() {
       )}
       {tab === "destinations" && <DestinationsTab />}
     </div>
+  );
+}
+
+/** A row's path count with the path names on hover: one tab stop of its own only when the row is not the target (#12070). */
+function PathCount({ count }: { count: number }) {
+  const { t_i18n } = useFormatter();
+  const rowIsTarget = useRowIsTarget();
+  return (
+    <span tabIndex={rowIsTarget ? undefined : 0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
+      {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count })}
+    </span>
   );
 }
 
@@ -134,11 +139,10 @@ function SourcesTab() {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
-  // The view is a display choice of this tab, not a route (path routes gate #10203): kept in the component.
-  const [view, setView] = useState<SourcesView>("table");
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();
+  const navigate = useNavigate();
   const change = useChangeCtemSources();
   const { count } = useNumberFormat();
   const defaults: DataTableDefaults = { sort: SOURCES_SORT, pageSize: storedPageSize(SOURCES_STORAGE_KEY, SOURCES_PAGE_SIZE) };
@@ -205,6 +209,7 @@ function SourcesTab() {
       // #4686 "Column widths"); the secondary columns step aside below 56rem (hideBelow), so 1080 never scrolls (B5 on #4736).
       fill: true,
       cell: (r) => (
+        // The primary column takes the free width; a long name ends with an ellipsis (#4686 "Column widths").
         <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
@@ -261,9 +266,7 @@ function SourcesTab() {
           <span className="whitespace-nowrap text-default-secondary">{t_i18n("None")}</span>
         ) : (
           <Tip content={pathNames(r)}>
-            <span tabIndex={0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
-              {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count: r.paths.length })}
-            </span>
+            <PathCount count={r.paths.length} />
           </Tip>
         ),
       csv: (r) => pathNames(r),
@@ -302,22 +305,14 @@ function SourcesTab() {
     <div className="space-y-3" data-testid="ctem-signals-sources">
       {ConfirmEl}
       <AddSourceDialog open={adding} onOpenChange={setAdding} />
-      <SegmentedFilter
-        options={(Object.keys(SOURCES_VIEW_LABEL) as SourcesView[]).map((key) => ({ key, label: t_i18n(SOURCES_VIEW_LABEL[key]) }))}
-        value={view}
-        onChange={setView}
-        selection="radio"
-        ariaLabel={t_i18n("Sources view")}
-        testId="ctem-signals-sources-view"
-      />
-      {view === "matrix" ? (
-        <SignalsRoutingMatrix />
-      ) : (
       <DataTable
         rows={rows}
         columns={columns}
         rowKey={addedSourceKey}
         server={{ total: sources.data?.total ?? 0 }}
+        // Full width, the Source column takes the free width (#4686 "Column widths" as corrected 10 Dec 2026 22:14Z).
+        // A row opens the source's page (#4686 slice 3b).
+        onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
         searchPlaceholder={t_i18n("Search sources")}
         filters={[
           {
@@ -394,7 +389,6 @@ function SourcesTab() {
         }
         rowTestId="ctem-signals-source-row"
       />
-      )}
     </div>
   );
 }
@@ -411,6 +405,8 @@ const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circ
   paused: { icon: "circle-stop", className: "text-default-secondary" },
   error: { icon: "circle-alert", className: "text-feedback-error-primary" },
   not_connected: { icon: "circle-plus", className: "text-default-secondary" },
+  pass_not_set_up: { icon: "circle-alert", className: "text-feedback-warning-primary" },
+  unrouted: { icon: "circle-alert", className: "text-feedback-warning-primary" },
 };
 
 
