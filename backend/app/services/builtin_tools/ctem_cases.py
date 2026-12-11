@@ -3097,7 +3097,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
-                    "note": {"type": "string"},
+                    "note": {
+                        "type": "string",
+                        "description": (
+                            "Markdown: one **bold** outcome line, then up to 5 bullets of deciding facts "
+                            "(target, ports, blocker, assets not tested). No raw ids, no code statuses."
+                        ),
+                    },
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
