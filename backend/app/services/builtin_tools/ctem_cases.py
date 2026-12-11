@@ -2331,12 +2331,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         organization_id=org_id,
                         provider=str(validation_provider).strip(),
                         ref=str(simulation_id).strip(),
+                        # #4819: the loop often resolves the case before the desk reaches its gaps;
+                        # a closed case found here takes the closed-case branch below.
+                        include_closed=True,
                     )
                     wanted = found[0] if len(found) == 1 else None
                     if len(found) > 1:
                         return (
                             f"Simulation {simulation_id} validates several cases: "
-                            f"{', '.join(str(f) for f in found)}. Pass case_id."
+                            f"{', '.join(str(f) for f in found)}. Pass case_id; nothing was written."
                         )
                 copy_of: str | None = None
                 if wanted is None and str(simulation_id or "").strip():
