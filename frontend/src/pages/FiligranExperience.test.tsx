@@ -41,7 +41,7 @@ vi.mock("@/hooks/api/useXtmHubApi", () => ({
   useXtmHubRegistrationStatus: () => ({ data: { hub_reachable: true }, isFetching: false, isError: false, refetch: vi.fn() }),
   useRegisterXtmHub: () => ({ mutate: vi.fn(), isPending: false }),
   useForgetXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false }),
-  useCheckXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false, isIdle: false }),
+  useXtmHubCheckOnLoad: () => ({ isPending: false, isFetching: false, error: null }),
 }));
 vi.mock("@/hooks/useXtmHubBrowserReachable", () => ({ useXtmHubBrowserReachable: () => "reachable" }));
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({

@@ -39,7 +39,7 @@ import {
   xtmHubUrl,
 } from "@/lib/xtm-hub";
 import {
-  useCheckXtmHubRegistration,
+  useXtmHubCheckOnLoad,
   useXtmHubRegistration,
   useXtmHubRegistrationStatus,
 } from "@/hooks/api/useXtmHubApi";
@@ -71,8 +71,7 @@ export function XtmHubExperienceCard() {
   const trial = isTrialLicense(useXTMLicense());
   const { data: registration } = useXtmHubRegistration();
   const hubStatus = useXtmHubRegistrationStatus();
-  const check = useCheckXtmHubRegistration();
-  const { mutate: checkMutate } = check;
+  const check = useXtmHubCheckOnLoad();
   const { refetch: refetchStatus } = hubStatus;
 
   // The Hub the Connect action targets: the stored one, else the default one.
@@ -84,21 +83,18 @@ export function XtmHubExperienceCard() {
     hubUrl: targetHubUrl,
   });
 
-  // Once per visit, a ref (not state) so StrictMode's second effect run does not ask the Hub twice.
-  const asked = useRef(false);
+  // The check is a query shared by key, so StrictMode's remount joins it instead of losing its answer or asking twice.
+  const checkError = check.error;
+  const reported = useRef<Error | null>(null);
   useEffect(() => {
-    if (asked.current) return;
-    asked.current = true;
-    checkMutate(undefined, {
-      onError: (error) => {
-        fail(error.message);
-        // A failed check updates nothing by itself: read the backend's reachability anew.
-        void refetchStatus();
-      },
-    });
-  }, [checkMutate, fail, refetchStatus]);
+    if (!checkError || reported.current === checkError) return;
+    reported.current = checkError;
+    fail(checkError.message);
+    // A failed check updates nothing by itself: read the backend's reachability anew.
+    void refetchStatus();
+  }, [checkError, fail, refetchStatus]);
 
-  const checking = check.isIdle || check.isPending;
+  const checking = check.isPending || check.isFetching;
   const backend = hubStatus.isError
     ? "unknown"
     : xtmHubReachability(hubStatus.data?.hub_reachable, checking || hubStatus.isFetching);

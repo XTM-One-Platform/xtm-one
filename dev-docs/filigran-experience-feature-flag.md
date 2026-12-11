@@ -71,7 +71,9 @@ links to it lead.
 - **Check on load**: the card asks the Hub once per visit (`POST
   /xtm-hub/registration/check`, no Check now button), registered or not (the
   backend forgets its cached reachability with it), waits for the answer, and
-  keeps the last known data with an error toast when the check fails.
+  keeps the last known data with an error toast when the check fails. It is a
+  query (`useXtmHubCheckOnLoad`), not a mutation fired from an effect: under
+  `React.StrictMode` a remounted mutation observer never receives its result.
 - **Actions**: Disconnect while Connected; Connect to XTM Hub when Connectivity
   lost or Not connected; the Open XTM Hub link always. A valid trial licence
   gets neither Connect nor Disconnect (the platform is the XTM Hub trial's own;
@@ -179,6 +181,8 @@ the docs; `frontend/src/pages/FiligranExperience.test.tsx` and
 `frontend/src/components/layout/nav-model.test.ts` pin the route and the nav;
 `frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`,
 `pages/settings/XtmHubExperienceCard.test.tsx`,
+`pages/settings/XtmHubExperienceCard.strict-mode.test.tsx` (the check under
+`React.StrictMode`, with the real query client),
 `backend/tests/test_xtm_hub_connect_origins.py` (the origins and the flag gate),
 `lib/commands/xtm-hub-commands.test.ts` and
 `pages/settings/ParametersSection.xtm-hub.test.tsx` pin the card and its links.

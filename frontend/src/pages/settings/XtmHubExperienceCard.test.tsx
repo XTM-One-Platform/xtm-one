@@ -3,7 +3,7 @@
 // reachability lock (backend and browser), the check made once per visit and
 // the legacy Hub window the actions still open.
 
-import { StrictMode, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { IntlProvider } from "react-intl";
@@ -60,11 +60,10 @@ const hub = vi.hoisted(() => ({
   hubReachable: true as boolean | null | undefined,
   statusFetching: false,
   statusError: false,
-  check: { isIdle: false, isPending: false },
+  check: { isPending: false, isFetching: false, error: null as Error | null },
   browser: "reachable" as "pending" | "reachable" | "unreachable" | "unknown",
   xtmLicense: null as { valid: boolean; license_type: string | null } | null,
 }));
-const checkMutate = vi.fn();
 const refetchStatus = vi.fn();
 const registerMutate = vi.fn();
 const forgetMutate = vi.fn();
@@ -78,7 +77,7 @@ vi.mock("@/hooks/api/useXtmHubApi", () => ({
     isError: hub.statusError,
     refetch: refetchStatus,
   }),
-  useCheckXtmHubRegistration: () => ({ mutate: checkMutate, ...hub.check }),
+  useXtmHubCheckOnLoad: () => ({ ...hub.check }),
   useRegisterXtmHub: () => ({ mutate: registerMutate, isPending: false }),
   useForgetXtmHubRegistration: () => ({ mutate: forgetMutate, isPending: false }),
 }));
@@ -120,13 +119,12 @@ beforeEach(() => {
   hub.hubReachable = true;
   hub.statusFetching = false;
   hub.statusError = false;
-  hub.check = { isIdle: false, isPending: false };
+  hub.check = { isPending: false, isFetching: false, error: null };
   hub.browser = "reachable";
   hub.xtmLicense = null;
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  checkMutate.mockReset();
   refetchStatus.mockReset();
   registerMutate.mockReset();
   forgetMutate.mockReset();
@@ -226,7 +224,7 @@ describe("XtmHubExperienceCard states", () => {
     expect(screen.queryAllByRole("term")).toHaveLength(0);
 
     cleanup();
-    hub.check = { isIdle: false, isPending: true };
+    hub.check = { isPending: true, isFetching: true, error: null };
     renderCard(connected);
     expect(screen.getByText("Checking the XTM Hub connection...")).toBeInTheDocument();
     expect(screen.queryByText("Ada Lovelace")).toBeNull();
@@ -330,27 +328,11 @@ describe("XtmHubExperienceCard unreachable Hub", () => {
   });
 });
 
+// The check itself, sent once per visit and surviving StrictMode, is pinned with the real
+// query client in XtmHubExperienceCard.strict-mode.test.tsx.
 describe("XtmHubExperienceCard check", () => {
-  it("asks the Hub once on mount, however often the card renders and even in StrictMode, registered or not", () => {
-    const { rerender } = render(<XtmHubExperienceCard />, { wrapper: Providers });
-    for (let i = 0; i < 3; i += 1) rerender(<XtmHubExperienceCard />);
-    expect(checkMutate).toHaveBeenCalledTimes(1);
-
-    checkMutate.mockClear();
-    hub.registration = base;
-    render(
-      <StrictMode>
-        <XtmHubExperienceCard />
-      </StrictMode>,
-      { wrapper: Providers },
-    );
-    expect(checkMutate).toHaveBeenCalledTimes(1);
-  });
-
   it("tells the user when the check failed and keeps the last known data, reading the reachability anew", () => {
-    checkMutate.mockImplementation((_: unknown, options: { onError: (error: Error) => void }) =>
-      options.onError(new Error("The XTM Hub check failed")),
-    );
+    hub.check = { isPending: false, isFetching: false, error: new Error("The XTM Hub check failed") };
     renderCard(connected);
 
     expect(screen.getByText("XTM Hub registration failed")).toBeInTheDocument();
