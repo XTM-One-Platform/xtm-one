@@ -24164,5 +24164,10 @@
   "Top sources, 30 days": "Principales fuentes, 30 días",
   "Top trigger paths, 30 days": "Principales rutas de activación, 30 días",
   "No source recorded a signal in 30 days": "Ninguna fuente registró una señal en 30 días",
-  "No trigger path recorded a signal in 30 days": "Ninguna ruta de activación registró una señal en 30 días"
+  "No trigger path recorded a signal in 30 days": "Ninguna ruta de activación registró una señal en 30 días",
+  "Agent read by {agent}, next try {date}: {what}": "Lectura del agente {agent}, próximo intento el {date}: {what}",
+  "Agent read by {agent}: {what}": "Lectura del agente {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Lectura de un agente, próximo intento el {date}: {what}",
+  "Agent read: {what}": "Lectura de un agente: {what}",
+  "Agent read (list cell)": "Lectura de agente"
 }
