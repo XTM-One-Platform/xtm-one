@@ -21,9 +21,9 @@ describe("caseEvidenceRead", () => {
 });
 
 describe("caseEvidenceReadSentence", () => {
-  it("names the read, the agent and the next try", () => {
+  it("names the read, the next try before the agent, so a cut card line keeps the date", () => {
     expect(caseEvidenceReadSentence(READ, "11 Dec, 09:15", t)).toBe(
-      "[Agent read by Remediation Coordinator, next try 11 Dec, 09:15: Defender hunting hits]",
+      "[Agent read, next try 11 Dec, 09:15, Remediation Coordinator: Defender hunting hits]",
     );
   });
   it("drops what it does not know", () => {

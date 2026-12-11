@@ -24,11 +24,14 @@ export function caseEvidenceRead(c: Pick<CtemCaseSummary, "state" | "evidence_re
   return c.evidence_read && OPEN_STATES.has(c.state) && c.state !== "waiting_decision" ? c.evidence_read : null;
 }
 
-/** The sentence of an agent read: what is read, by which agent, and when it is tried next. Pure. */
+/**
+ * The sentence of an agent read: what is read, when it is tried next, and by which agent. Pure.
+ * The next try comes first, as in the sibling "Next check {date}: {action}", so a cut card line still shows it.
+ */
 export function caseEvidenceReadSentence(read: EvidenceRead, date: string | null, t_i18n: Translate): string {
   const what = (read.what ?? "").trim();
   const agent = (read.agent ?? "").trim();
-  if (agent && date) return t_i18n("Agent read by {agent}, next try {date}: {what}", { agent, date, what });
+  if (agent && date) return t_i18n("Agent read, next try {date}, {agent}: {what}", { agent, date, what });
   if (agent) return t_i18n("Agent read by {agent}: {what}", { agent, what });
   if (date) return t_i18n("Agent read, next try {date}: {what}", { date, what });
   return t_i18n("Agent read: {what}", { what });
@@ -41,15 +44,29 @@ function useSentence(read: EvidenceRead | null): string | null {
   return caseEvidenceReadSentence(read, date, t_i18n);
 }
 
-/** The agent-read line of an open case (Kanban card, case page): icon and sentence. Null when none. */
-export function CaseEvidenceReadLine({ c, className }: { c: Pick<CtemCaseSummary, "state" | "evidence_read">; className?: string }) {
+/**
+ * The agent-read line of an open case (Kanban card, case page): icon and sentence. Null when none.
+ * `lines` lets a narrow card wrap the sentence on two lines before it cuts.
+ */
+export function CaseEvidenceReadLine({
+  c,
+  className,
+  lines,
+}: {
+  c: Pick<CtemCaseSummary, "state" | "evidence_read">;
+  className?: string;
+  lines?: 2;
+}) {
   const read = caseEvidenceRead(c);
   const sentence = useSentence(read);
   if (!read || !sentence) return null;
   return (
-    <span className={cn("flex min-w-0 items-center gap-1 content-caption text-default-secondary", className)} data-testid="ctem-case-evidence-read">
+    <span
+      className={cn("flex min-w-0 gap-1 content-caption text-default-secondary", lines ? "items-start" : "items-center", className)}
+      data-testid="ctem-case-evidence-read"
+    >
       <Icon name="clock" size={16} className="shrink-0" aria-hidden />
-      <TruncatedText text={sentence} />
+      <TruncatedText text={sentence} lines={lines} />
     </span>
   );
 }

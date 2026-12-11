@@ -81,7 +81,7 @@ function KanbanCard({ c, by, now, ownerName }: { c: CtemCaseSummary; by: KanbanC
         </span>
       )}
       {/* The agent read the case waits on, never a person (#4849). */}
-      <CaseEvidenceReadLine c={c} />
+      <CaseEvidenceReadLine c={c} lines={2} />
       {/* When the loop looks again at a deferred case, and for what (#4309), on any open state. */}
       <CaseNextCheckLine c={c} />
       <CaseLoopLine c={c} now={now} />
