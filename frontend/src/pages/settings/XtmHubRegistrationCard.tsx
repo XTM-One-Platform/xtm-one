@@ -73,6 +73,7 @@ export function XtmHubRegistrationCard() {
   const { waiting, openHubPage, cancel, saveToken, fail, register, forget } = useXtmHubLegacyFlow({
     registration,
     hubUrl: targetHubUrl,
+    onRegistered: () => setPastedToken(""),
   });
   const badgeLabels: Record<XtmHubRegistrationStatus, string> = {
     registered: t_i18n("Registered"),
@@ -231,7 +232,7 @@ export function XtmHubRegistrationCard() {
                   <Button
                     variant="outline"
                     disabled={busy || hubUrlInvalid || !isXtmHubPlatformToken(pastedToken)}
-                    onClick={() => saveToken(pastedToken.trim(), hubUrl, () => setPastedToken(""))}
+                    onClick={() => saveToken(pastedToken.trim(), hubUrl)}
                   >
                     {t_i18n("Save")}
                   </Button>

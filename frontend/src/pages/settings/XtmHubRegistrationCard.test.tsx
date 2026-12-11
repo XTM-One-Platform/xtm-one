@@ -194,6 +194,23 @@ describe("XtmHubRegistrationCard legacy Hub flow", () => {
     expect(screen.getByText("The Hub refused the token")).toBeTruthy();
   });
 
+  it("clears a token typed beforehand once the Hub confirms the token its popup posted", () => {
+    const { popup, open } = openPopup();
+    render(<XtmHubRegistrationCard />, { wrapper: Providers });
+    const field = () => screen.getByLabelText("Platform token") as HTMLInputElement;
+    fireEvent.change(field(), { target: { value: TOKEN } });
+    expect(field().value).toBe(TOKEN);
+
+    // The field is unmounted while the popup is open: the typed value lives in the card.
+    fireEvent.click(screen.getByText("Register on the XTM Hub"));
+    answer(popup, { action: "register", token: TOKEN, state: stateOf(open) });
+    expect(field().value).toBe(TOKEN);
+
+    const handlers = registerMutate.mock.calls[0][1] as { onSuccess: () => void };
+    act(() => handlers.onSuccess());
+    expect(field().value).toBe("");
+  });
+
   it("forgets the registration when the unregister page of the Hub answers", () => {
     registration = registeredHub;
     const { popup, open } = openPopup();

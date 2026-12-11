@@ -37,10 +37,13 @@ type Waiting = { action: "register" | "unregister"; popup: Window; state: string
 export function useXtmHubLegacyFlow({
   registration,
   hubUrl,
+  onRegistered,
 }: {
   registration: XtmHubRegistration | undefined;
   /** The validated Hub the popup targets, `null` when there is none (a refused address). */
   hubUrl: string | null;
+  /** Runs once the Hub confirmed a token, whether it came from the popup or was pasted. */
+  onRegistered?: () => void;
 }) {
   const { t_i18n } = useFormatter();
   const { toast: showToast } = useToast();
@@ -56,20 +59,23 @@ export function useXtmHubLegacyFlow({
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const waitingRef = useRef<Waiting | null>(null);
   waitingRef.current = waiting;
+  // Read at call time: a callback that changes on every render must not re-arm the message listener.
+  const onRegisteredRef = useRef(onRegistered);
+  onRegisteredRef.current = onRegistered;
 
   const fail = useCallback(
     (description: string) => showToast({ title: t_i18n("XTM Hub registration failed"), description, variant: "error" }),
     [showToast, t_i18n],
   );
 
-  /** Send a platform token to the backend; `onSaved` runs once the Hub confirmed it. */
+  /** Send a platform token to the backend; `onRegistered` runs once the Hub confirmed it. */
   const saveToken = useCallback(
-    (token: string, url: string, onSaved?: () => void) =>
+    (token: string, url: string) =>
       registerMutate(
         { hub_url: url, token },
         {
           onSuccess: () => {
-            onSaved?.();
+            onRegisteredRef.current?.();
             showToast({ title: t_i18n("This platform is registered with the XTM Hub"), variant: "success" });
           },
           onError: (error) => fail(error.message),
