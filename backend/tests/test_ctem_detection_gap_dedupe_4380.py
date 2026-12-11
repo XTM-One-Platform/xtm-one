@@ -59,7 +59,9 @@ def items(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 @pytest.fixture
 def validated(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
-    async def _for_ref(_db: object, *, organization_id: object, provider: str, ref: str, limit: int = 5) -> list:
+    async def _for_ref(
+        _db: object, *, organization_id: object, provider: str, ref: str, limit: int = 5, **_kw: object
+    ) -> list:
         return [env.case.id] if provider == "openaev" and ref in SIMULATIONS else []
 
     monkeypatch.setattr(store, "case_ids_for_validation_ref", _for_ref)

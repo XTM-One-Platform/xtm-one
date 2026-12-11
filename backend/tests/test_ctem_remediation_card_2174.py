@@ -125,6 +125,10 @@ def test_the_context_names_the_severity_and_the_sla_is_the_deadline() -> None:
     assert ask["deadline"] == due.isoformat()
     bare = rd.decision_ask("Chrome", options, "A", figures=False, reason="the gate waits")
     assert "deadline" not in bare and bare["context"].startswith("The remediation decision waits")
+    facts = rd.decision_ask(
+        "Chrome", options, "A", figures=False, reason="the gate waits", severity="P1", summary="Seen on 3 hosts"
+    )
+    assert facts["context"].startswith("P1 case. Seen on 3 hosts. The remediation decision waits")
 
 
 def test_the_blind_action_never_prescribes_an_upgrade_and_the_old_wording_is_not_repeated() -> None:
