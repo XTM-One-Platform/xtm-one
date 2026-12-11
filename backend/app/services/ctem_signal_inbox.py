@@ -471,6 +471,45 @@ def add_record_seconds(steps: Mapping[str, float]) -> None:
         phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
 
 
+#: #4671: the prefix of the CPU seconds a pass spent in the threads of the CPU lane, per work (:func:`add_lane_cpu`).
+LANE_CPU_PREFIX = "lane cpu."
+
+
+def add_lane_cpu(work: str, seconds: float) -> None:
+    """#4671: add the CPU seconds a CPU-lane thread spent on *work* to the pass under way; no-op outside one.
+
+    The record steps are wall time summed over the workers: on a worker whose CPU is saturated every
+    step inflates with whatever else runs (``gate resolve`` did not move on ctem.one after #5003 while
+    the process spent 13 to 14.5 s of CPU a 16 s pass). The CPU a thread itself spent is exact.
+    """
+    phases = _PASS_PHASES.get()
+    if phases is None:
+        return
+    key = LANE_CPU_PREFIX + work
+    phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
+
+
+def cpu_split(cpu: float, loop_cpu: float, phases: Mapping[str, float]) -> str:
+    """#4671: who spent the process CPU of a pass: the event loop thread, each work of the CPU lane, the rest. Pure.
+
+    ``other`` is what neither the loop thread nor a lane thread spent: other threads (``to_thread`` work
+    outside the lane, the drivers' threads) and the web or scheduler tasks of the same process.
+    """
+    lane = sorted(
+        (
+            (name[len(LANE_CPU_PREFIX) :], seconds)
+            for name, seconds in phases.items()
+            if name.startswith(LANE_CPU_PREFIX)
+        ),
+        key=lambda work: -work[1],
+    )
+    other = max(0.0, cpu - loop_cpu - sum(seconds for _, seconds in lane))
+    parts = [f"loop {loop_cpu:.1f}s"]
+    parts += [f"lane {name} {seconds:.1f}s" for name, seconds in lane]
+    parts.append(f"other {other:.1f}s")
+    return ", ".join(parts)
+
+
 def phase_line(
     phases: Mapping[str, float],
     counts: Mapping[str, int],
@@ -478,13 +517,15 @@ def phase_line(
     workers: int,
     wall: float,
     cpu: float | None = None,
+    loop_cpu: float | None = None,
 ) -> str:
     """#4671: one pass's phases as the log reads them: seconds summed over its workers, and per recording.
 
     What a pass spends where, so the recordings a pass settles are read against what it spent on
     claiming, folding, recording and deleting (the per-delivery cost of #4671 item 4). The steps
     of the record phase (:func:`record_step`) follow, largest first, and *cpu*, the process CPU
-    seconds the pass spanned: near *wall*, the worker's CPU, not a wait, bounds the drain. Pure.
+    seconds the pass spanned: near *wall*, the worker's CPU, not a wait, bounds the drain. With
+    *loop_cpu*, the CPU seconds of the event loop thread, that CPU is split (:func:`cpu_split`). Pure.
     """
     parts = ", ".join(f"{name} {phases.get(name, 0.0):.2f}s" for name in PASS_PHASES)
     recorded = int(counts.get("recorded", 0) or 0) + int(counts.get("retried", 0) or 0)
@@ -502,6 +543,8 @@ def phase_line(
         line += "; record steps: " + ", ".join(f"{name} {seconds:.2f}s" for name, seconds in steps)
     if cpu is not None:
         line += f"; process CPU {cpu:.1f}s"
+        if loop_cpu is not None:
+            line += f" ({cpu_split(cpu, loop_cpu, phases)})"
     return line
 
 
@@ -877,15 +920,23 @@ async def drain_within(
     phases = _phases()
     token = _PASS_PHASES.set(phases)
     try:
-        return await _drain_pass(limit, stop, started, totals, phases, time.process_time())
+        return await _drain_pass(limit, stop, started, totals, phases, (time.process_time(), time.thread_time()))
     finally:
         _PASS_PHASES.reset(token)
 
 
 async def _drain_pass(
-    limit: int, stop: float, started: float, totals: dict[str, int], phases: dict[str, float], cpu_started: float
+    limit: int,
+    stop: float,
+    started: float,
+    totals: dict[str, int],
+    phases: dict[str, float],
+    cpu_started: tuple[float, float],
 ) -> dict[str, int]:
-    """The body of :func:`drain_within`, its phases bound to the context."""
+    """The body of :func:`drain_within`, its phases bound to the context.
+
+    *cpu_started*: the process CPU and the CPU of this (the event loop's) thread when the pass began.
+    """
     from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
 
     # #4152: each delivery records in its own session, so the scope gate rebuilt the organization's
@@ -915,7 +966,8 @@ async def _drain_pass(
                 totals,
                 workers=workers,
                 wall=time.monotonic() - started,
-                cpu=time.process_time() - cpu_started,
+                cpu=time.process_time() - cpu_started[0],
+                loop_cpu=time.thread_time() - cpu_started[1],
             ),
         )
     return totals
