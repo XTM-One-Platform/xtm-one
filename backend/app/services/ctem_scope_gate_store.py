@@ -171,6 +171,7 @@ def facts_of(row: CtemSignal) -> gate.SignalFacts:
         source_external_id=row.source_external_id,
         subject_label=row.subject_label,
         evidence=dict(row.evidence or {}),
+        dedupe_key=str(getattr(row, "dedupe_key", "") or ""),
     )
 
 

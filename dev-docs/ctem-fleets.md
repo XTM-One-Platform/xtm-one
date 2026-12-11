@@ -2569,6 +2569,12 @@ platform citing the case; a hits card is a new fact, kept and noted on the case.
 On another closed case the card is kept and noted. A card with no case yet is
 left open and the version marker is not written, so the next boot folds it. No
 draft is applied and no card is answered. It runs before `ctem-case-decision-fold`.
+Scope gate (slice 3): a signal with `dedupe_key` `pir-desk:hunt:<OpenCTI id>` (source
+opencti, subject threat) that resolves to no asset is decided `case` with reason code
+`pir_desk_hunt`, P3, `reconcile.reach` "unproven", and keys on the OpenCTI id (#4953)
+without a `stix_type`; any other unresolved threat stays `to_validate`. The repair
+(version `4968.3`) decides again a hunt signal parked before that rule and opens or joins
+its case (`open_parked_hunt_case`, through `open_from_signal`).
 Tests: `tests/test_pir_desk_case_fold_4968.py`.
 
 PIR criteria: today's PIRs carry sectors and regions; the personas use any

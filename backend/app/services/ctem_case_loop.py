@@ -392,7 +392,14 @@ def opencti_threat_key(signal: Any, kind: str) -> str:
     evidence = getattr(signal, "evidence", None)
     stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
     internal = str(getattr(signal, "source_external_id", "") or "").strip()
-    if stix_type not in OPENCTI_THREAT_TYPES or not internal:
+    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX, pir_desk_hunt
+
+    dedupe = str(getattr(signal, "dedupe_key", "") or "").strip()
+    hunt = pir_desk_hunt(getattr(signal, "source_provider", ""), getattr(signal, "subject_kind", None), dedupe)
+    if hunt and not internal:
+        # #4968: a PIR desk hunt signal names its threat's OpenCTI id in its dedupe key and subject.
+        internal = dedupe[len(PIR_DESK_HUNT_PREFIX) :].strip()
+    if (stix_type not in OPENCTI_THREAT_TYPES and not hunt) or not internal:
         return ""
     return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
 
