@@ -1068,6 +1068,121 @@ def reading_rows(found: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+#: Why an asset of a case keyed on one file or bundle is not compared (#4872): no reading names that copy.
+COMPONENT_NOT_READ = "version of this component not read"
+#: A file path a case names (#4872): a Windows drive or UNC path (spaces allowed, cut at `` (`` or
+#: `` to ``), or an absolute POSIX path of at least two segments (``/opt/tool/bin/7z``).
+_COMPONENT_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\"<>|*?\r\n]+|(?<![\w.])/(?:[\w.+-]+/)+[\w.+-]+")
+#: Where a path written in a title ends: the bundle note or the target version.
+_PATH_END = re.compile(r"\s+(?:\(|to\s)")
+#: The evidence keys a signal names the file or bundle of its component with (#4872).
+_COMPONENT_KEYS: tuple[str, ...] = ("component_path", "file_path", "install_path", "path")
+
+
+def _fold_path(value: Any) -> str:
+    """*value* as a path compared case- and separator-insensitively (pure, #4872)."""
+    return str(value or "").strip().strip("'\"").replace("\\", "/").rstrip("/").casefold()
+
+
+def component_path_of(title: Any, evidences: Iterable[Mapping[str, Any]] = ()) -> str | None:
+    """The file or bundle an upgrade case is keyed on, as written, ``None`` for a product-wide case (pure, #4872).
+
+    A signal's evidence that names it (``component_path``, ``file_path``, ``install_path``, ``path``)
+    wins; else the case title's path ("Upgrade C:\\ProgramData\\tool\\7z.exe (tool bundle) to 24.09").
+    """
+    for evidence in evidences:
+        for key in _COMPONENT_KEYS:
+            raw = evidence.get(key)
+            if isinstance(raw, str) and _COMPONENT_PATH.fullmatch(raw.strip()):
+                return raw.strip()
+    found = _COMPONENT_PATH.search(str(title or ""))
+    if found is None:
+        return None
+    return _PATH_END.split(found.group(0), maxsplit=1)[0].strip() or None
+
+
+def covers_component(component: str, install_paths: Iterable[Any]) -> bool:
+    """Whether one of *install_paths* is the *component* file, or a file inside the *component* folder (pure, #4872)."""
+    target = _fold_path(component)
+    if not target:
+        return False
+    return any((p := _fold_path(path)) == target or p.startswith(target + "/") for path in install_paths)
+
+
+def install_paths(row: Mapping[str, Any]) -> list[str]:
+    """The install paths an inventory row names (stored one per line, #4872), ``[]`` when none."""
+    raw = row.get("install_path")
+    items = raw.splitlines() if isinstance(raw, str) else raw if isinstance(raw, (list, tuple)) else ()
+    return [str(p).strip() for p in items if str(p or "").strip()]
+
+
+def component_rows(
+    found: Iterable[Mapping[str, Any]], component: str, product_label: str | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """*found* kept to the readings of the case's *component*, and the product's other installs (pure, #4872).
+
+    A row of the case's product counts only when one of its install paths is the component (or
+    lies inside the component's folder); a row naming no path, or another path, is another install
+    (the main one, most often): it never decides the asset. An asset running the product with no
+    reading of the component gets one row at :data:`UNKNOWN` (``component_unread``), so it is never
+    read as fixed from another install's version. The other installs come back as
+    ``{asset_id, asset_name, version, install_paths}``, context only.
+    """
+    kept: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
+    seen_component: set[str] = set()
+    product_assets: dict[str, dict[str, Any]] = {}
+    for raw in found:
+        row = dict(raw)
+        asset = str(row.get("asset_id") or "")
+        if not matches_case(product_label, row.get("vendor"), row.get("product")):
+            kept.append(row)
+            continue
+        product_assets.setdefault(asset, row)
+        if covers_component(component, install_paths(row)):
+            kept.append(row)
+            seen_component.add(asset)
+        else:
+            others.append(
+                {
+                    "asset_id": asset,
+                    "asset_name": str(row.get("display") or row.get("name") or asset),
+                    "version": str(row.get("version") or "") or UNKNOWN,
+                    "install_paths": install_paths(row),
+                }
+            )
+    for asset, row in product_assets.items():
+        if asset not in seen_component:
+            kept.append({**row, "version": UNKNOWN, "install_path": "", "component_unread": True})
+    return kept, others
+
+
+def with_component(
+    answer: dict[str, Any],
+    component: str,
+    newest: Iterable[Mapping[str, Any]],
+    others: Iterable[Mapping[str, Any]],
+    counted: set[str],
+) -> None:
+    """#4872: *answer* names the case's component, the assets whose copy is unread and the other installs (pure).
+
+    The unread assets' row (version :data:`UNKNOWN`) says why (:data:`COMPONENT_NOT_READ`); the other
+    installs of the counted assets are context (``other_installs``, at most :data:`MAX_ROW_ASSET_IDS`),
+    never a status.
+    """
+    unread = sorted({str(r.get("asset_id") or "") for r in newest if r.get("component_unread")} & counted)
+    answer["component_path"] = component
+    answer["component_unread"] = {"asset_count": len(unread), "asset_ids": unread[:MAX_ROW_ASSET_IDS]}
+    if unread:
+        for row in answer.get("versions") or ():
+            if row.get("version") == UNKNOWN and row.get("status") == "not_comparable":
+                row["status_reason"] = COMPONENT_NOT_READ
+    shown = [dict(o) for o in others if str(o.get("asset_id") or "") in counted]
+    shown.sort(key=lambda o: (_key(o["asset_name"]), o["version"]))
+    answer["other_installs"] = shown[:MAX_ROW_ASSET_IDS]
+    answer["more_other_installs"] = max(0, len(shown) - MAX_ROW_ASSET_IDS)
+
+
 async def fixed_in_inventory(db: AsyncSession, case: Any) -> bool:
     """Whether the inventory shows an upgrade or patch *case* fixed on every asset (it leaves the case scope)."""
     kind = getattr(case, "remediation_kind", None)
@@ -1103,6 +1218,8 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         scope = await member_asset_names(db, case) or None
     # #4360: read at view time, so an open case is corrected without a new joining signal.
     ranges = signal_fix_ranges(evidences)
+    # #4872: a case keyed on one file or bundle reads that copy only, never the main install.
+    component = component_path_of(getattr(case, "title", None), evidences) if product_case else None
     return await read_running_versions(
         db,
         case.organization_id,
@@ -1117,6 +1234,7 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         # #4871: per asset only its newest reading counts, as a patch case's (#3895).
         newest_reading=product_case,
         case_view=True,
+        component=component,
     )
 
 
@@ -1148,8 +1266,14 @@ async def read_running_versions(
     fixed_lines: tuple[str, ...] = (),
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     case_view: bool = False,
+    component: str | None = None,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
+
+    *component* (#4872): the file or bundle an upgrade case is keyed on (:func:`component_path_of`).
+    Only the readings installed there count (:func:`component_rows`); an asset with none is not
+    comparable (:data:`COMPONENT_NOT_READ`), and the read is ``None`` when the per-asset read cannot
+    answer, never the grouped read that folds every install of the product.
 
     *case_view* (an upgrade case, #4871): the answer says whether its totals count the case's own
     assets (``inventory_scope`` ``case``) or every asset running the product (``product``), and the
@@ -1186,9 +1310,12 @@ async def read_running_versions(
             fixed_ranges=fixed_ranges,
             scope_names=scope_names,
             case_view=case_view,
+            component=component,
         )
         if newest is not _NOT_READ:
             return cast("dict[str, Any] | None", newest)
+        if component:
+            return None
     try:
         # A savepoint, so a failed read never leaves the caller's transaction aborted.
         async with db.begin_nested():
@@ -1272,8 +1399,13 @@ async def _read_newest_versions(
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
     scope_names: list[str] | None = None,
     case_view: bool = False,
+    component: str | None = None,
 ) -> Any:
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
+
+    *component* (#4872): only the readings of that file or bundle count, before the newest reading
+    is picked (:func:`component_rows`); the answer names it (``component_path``), the assets whose
+    copy no reading names (``component_unread``) and the product's other installs (``other_installs``).
 
     *case_view* (an upgrade case, #4871): the reading before the newest is read too, so an asset whose
     older source disagrees is named in ``disagreements`` (:func:`reading_disagreements`); with
@@ -1297,6 +1429,9 @@ async def _read_newest_versions(
         return _NOT_READ
     if len(found) >= MAX_INVENTORY_JOIN_ROWS:
         return _NOT_READ
+    others: list[dict[str, Any]] = []
+    if component:
+        found, others = component_rows(found, component, product_label)
     newest = newest_readings(found)
     rows = await asyncio.to_thread(reading_rows, newest)
     rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label)
@@ -1323,6 +1458,8 @@ async def _read_newest_versions(
         answer["disagreements"] = conflicts[:MAX_ALSO_REPORTED_ASSETS]
         answer["more_disagreements"] = max(0, len(conflicts) - MAX_ALSO_REPORTED_ASSETS)
         answer["inventory_scope"] = "case" if in_scope else "product"
+    if answer is not None and component:
+        with_component(answer, component, newest, others, {a for row in rows for a in row["asset_ids"]})
     if answer is not None and elsewhere_ids:
         if with_devices:
             # Uncapped, for the history only (#3940): never served, like ``devices``.
@@ -2691,6 +2828,8 @@ async def _read_asset_rows(
         asset.fields["os_family"]["value"].astext.label("platform"),
         soft.last_seen_at.label("last_seen"),
         soft.raw_product.label("raw_product"),
+        # #4872: where the version is installed, so a case keyed on one file reads that copy only.
+        soft.install_path.label("install_path"),
     )
     where = (
         soft.organization_id == organization_id,
@@ -2740,8 +2879,21 @@ async def _read_asset_rows(
             "platform": _platform(platform),
             "last_seen": last_seen,
             "raw_product": raw_product,
+            "install_path": install_path or "",
         }
-        for name, display, asset_id, vendor, product, version, sources, platform, last_seen, raw_product in result.all()
+        for (
+            name,
+            display,
+            asset_id,
+            vendor,
+            product,
+            version,
+            sources,
+            platform,
+            last_seen,
+            raw_product,
+            install_path,
+        ) in result.all()
     ]
 
 

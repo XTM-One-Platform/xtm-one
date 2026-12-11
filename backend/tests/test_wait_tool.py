@@ -16,6 +16,7 @@ import asyncio
 import re
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1328,6 +1329,209 @@ async def test_final_answer_with_only_never_started_children_ends_the_run(
 def test_never_started_task_ids(statuses: dict[str, str], answer: str, expected: list[str]) -> None:
     """Only an all-pending set under a deliverable answer is left behind."""
     assert al.never_started_task_ids(["a", *(["b"] if "b" in statuses else [])], statuses, answer) == expected
+
+
+def _spawned_transcript() -> list[ChatMessage]:
+    """A turn that spawned one background task, still running (#4905)."""
+    return [
+        ChatMessage(role="user", content="do the work"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=[ToolCall(id="s1", name="spawn_background_task", arguments={"agent_id": "x", "task": "go"})],
+        ),
+        ChatMessage(
+            role="tool",
+            name="spawn_background_task",
+            tool_call_id="s1",
+            content=(
+                f"Background task spawned successfully.\nTask ID: {_PENDING_TASK_ID}\nTarget agent: x\nStatus: running\n"
+            ),
+        ),
+    ]
+
+
+def _running_condition(
+    *, collected: list[str] | None = None, uncollected: list[str] | None = None
+) -> Callable[[list[str]], Awaitable[tuple[bool, dict[str, str]]]]:
+    """A wait condition whose children always run, with the collector reads of a run with no conversation."""
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        return False, dict.fromkeys(ids, "running")
+
+    if collected is not None:
+
+        async def _collected(ids: list[str]) -> list[str]:
+            return [t for t in ids if t in collected]
+
+        _condition.collected = _collected  # type: ignore[attr-defined]
+    if uncollected is not None:
+
+        async def _uncollected(ids: list[str]) -> list[str]:
+            return [t for t in ids if t in uncollected]
+
+        _condition.uncollected = _uncollected  # type: ignore[attr-defined]
+    return _condition
+
+
+async def test_a_child_an_armed_timer_collects_is_not_parked_on(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """A running child the run handed off (a timer names it) ends the turn on the answer (#4905)."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM([ChatResponse(content="Report: delegated, reminder armed.", model="stub", stop_reason="stop")])  # type: ignore[no-untyped-call]
+    messages = _spawned_transcript()
+
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=5,
+        wait_policy=wp.WaitPolicy(per_call_seconds=1, total_seconds=30),
+        wait_condition=_running_condition(collected=[_PENDING_TASK_ID], uncollected=[]),
+        wall_clock_deadline=time.monotonic() + 600,
+    )
+
+    assert response.content == "Report: delegated, reminder armed."
+    assert llm.call_count == 1
+    assert response.stop_reason != "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+    assert not [m for m in messages if m.role == "tool" and m.name == "wait"]
+
+
+async def test_a_child_nothing_collects_still_parks_when_time_remains(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """Without a collector and with time left, the park holds as before (#4905 keeps it)."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    polls = {"n": 0}
+
+    async def _condition(ids: list[str]) -> tuple[bool, dict[str, str]]:
+        polls["n"] += 1
+        if polls["n"] == 1:
+            return False, dict.fromkeys(ids, "running")
+        return True, dict.fromkeys(ids, "completed")
+
+    async def _nothing(ids: list[str]) -> list[str]:
+        return []
+
+    _condition.collected = _nothing  # type: ignore[attr-defined]
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM(  # type: ignore[no-untyped-call]
+        [
+            ChatResponse(content="Launched, waiting for the task.", model="stub", stop_reason="stop"),
+            ChatResponse(content="All done.", model="stub", stop_reason="stop"),
+        ]
+    )
+    messages = _spawned_transcript()
+
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=5,
+        wait_policy=wp.WaitPolicy(per_call_seconds=1, total_seconds=30),
+        wait_condition=_condition,
+        wall_clock_deadline=time.monotonic() + 600,
+    )
+
+    assert response.content == "All done."
+    assert [m for m in messages if m.role == "tool" and m.name == "wait"]
+
+
+async def test_no_park_into_the_closing_window_and_the_orphan_is_named(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """Under the closing reserve plus one turn, the answer is delivered and the uncollected child named (#4905)."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM([ChatResponse(content="Report: launched.", model="stub", stop_reason="stop")])  # type: ignore[no-untyped-call]
+    messages = _spawned_transcript()
+    deadline = time.monotonic() + al._closing_reserve_secs() + al._IMPLICIT_PARK_TURN_SECS - 10
+
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=5,
+        wait_policy=wp.WaitPolicy(per_call_seconds=300, total_seconds=1800),
+        wait_condition=_running_condition(collected=[], uncollected=[_PENDING_TASK_ID]),
+        wall_clock_deadline=deadline,
+    )
+
+    content = response.content or ""
+    assert content.startswith("Report: launched.")
+    assert "Nothing will collect its result after this run ends" in content
+    assert llm.call_count == 1
+    assert response.stop_reason != "waiting_on_tasks"
+    assert response.pending_task_ids == [_PENDING_TASK_ID]
+    assert not [m for m in messages if m.role == "tool" and m.name == "wait"]
+
+
+async def test_a_park_cut_by_the_closing_time_tells_the_model_and_leaves_a_turn(
+    monkeypatch: pytest.MonkeyPatch, _quiet_langfuse: None
+) -> None:
+    """The last park ends before the closing reserve plus one turn, and the model is told (#4905)."""
+    monkeypatch.setattr(wp, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(al, "MIN_GRANTED_WAIT_SECONDS", 0.05)
+    definitions, executor = _dummy_executor()
+    llm = _ScriptedLLM(  # type: ignore[no-untyped-call]
+        [
+            ChatResponse(content="Launched, waiting for the task.", model="stub", stop_reason="stop"),
+            ChatResponse(content="Report: reminder armed.", model="stub", stop_reason="stop"),
+        ]
+    )
+    messages = _spawned_transcript()
+    # Room for a park of about 1.5 s before the closing reserve plus one turn.
+    deadline = time.monotonic() + al._closing_reserve_secs() + al._IMPLICIT_PARK_TURN_SECS + 1.5
+
+    response = await al.run_agent_loop(
+        llm=llm,
+        messages=messages,
+        tools=definitions,
+        executor=executor,
+        max_iterations=5,
+        wait_policy=wp.WaitPolicy(per_call_seconds=300, total_seconds=1800),
+        wait_condition=_running_condition(collected=[], uncollected=[]),
+        wall_clock_deadline=deadline,
+    )
+
+    assert response.content == "Report: reminder armed."
+    assert llm.call_count == 2
+    assert len([m for m in messages if m.role == "tool" and m.name == "wait"]) == 1
+    second_call = llm.seen_messages[1]
+    assert any(
+        m.role == "system" and "automatic wait on background tasks ended early" in (m.content or "")
+        for m in second_call
+    )
+    # The turn after the park keeps the closing reserve plus a turn: a tool
+    # such as arm_timer still starts.
+    assert deadline - time.monotonic() > al._closing_reserve_secs() + al._IMPLICIT_PARK_TURN_SECS - 5
+    assert al._closing_window_refusal("arm_timer", deadline) is None
+
+
+def test_implicit_park_wall_clock_keeps_the_closing_reserve_and_a_turn() -> None:
+    """No deadline: unbounded (chat). With one: the grant ends a turn before the closing reserve (#4905)."""
+    assert al.implicit_park_wall_clock(None) is None
+    assert al.implicit_park_room(None) is None
+    now = 1000.0
+    remaining = al.implicit_park_wall_clock(now + 200, now=now)
+    assert remaining is not None
+    grant = wp.grant_wait(
+        300,
+        budget=wp.WaitBudget(wp.WaitPolicy(per_call_seconds=300, total_seconds=1800)),
+        remaining_wall_clock=remaining,
+    )
+    assert grant.limit == "run_deadline"
+    assert grant.granted == pytest.approx(200 - al._closing_reserve_secs() - al._IMPLICIT_PARK_TURN_SECS)
+    assert al.implicit_park_room(now + 200, now=now) == pytest.approx(grant.granted)
 
 
 async def test_implicit_park_announces_wait_start_to_the_ui(

@@ -112,6 +112,11 @@ describe("validation sample groups (#3023)", () => {
     expect(validationScopeLine({ scope: "sample" }, t)).toBeNull();
   });
 
+  it("never repeats the scope word a label already opens with (#4805)", () => {
+    expect(validationScopeLine({ asset_count: 3, scope: "case_assets", scope_label: "Case assets: 3 laptops" }, t)).toBe("Validated on 3 assets (3 laptops)");
+    expect(validationScopeLine({ asset_count: 1, scope: "sample", scope_label: "Sample: lab-01" }, t)).toBe("Validated on 1 asset (lab-01)");
+  });
+
   it("names the groups of a validation recorded before the scope fields (#3050)", () => {
     expect(validationScopeLine({ run_order: ["Windows workstations", " Linux servers "] }, t)).toBe("Scope not recorded (groups: Windows workstations, Linux servers)");
     expect(validationScopeLine({ run_order: [""] }, t)).toBeNull();
