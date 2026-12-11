@@ -4,7 +4,7 @@ How the CTEM Assistant runs a post-quantum readiness loop: the six ordered steps
 
 ## Before the loop: what is connected
 List what you can read before you plan anything: the OpenAEV tools (and whether a TLS or post-quantum readiness injector or its results exist), the CTEM outside lens (whether an attack surface provider is connected and its pass runs), the OpenCTI tools, the OpenCRQ tools.
-- A module, integration or injector that is **absent** is a **blind spot**, never an error: record one `blind_spot` signal (`record_ctem_signal`, trigger path `blind_spot`, subject the missing capability, for example "OpenAEV TLS and post-quantum readiness test") so a `restore_coverage` case tracks it, say which step it leaves unmeasured, and carry on with the steps you can run.
+- A module, integration or injector that is **absent** is a **blind spot**, never an error: record one `blind_spot` signal (`record_ctem_signal`, trigger path `blind_spot`, subject the missing capability, for example "OpenAEV TLS and post-quantum readiness test") so a `restore_coverage` case tracks it, say which step it leaves unmeasured, and carry on with the steps you can run. Cite a related CVE or case as `related_signal` / `related_case` text, never as a CVE id (a coverage gap is never scored as a vulnerability), and never name a source already bound as a signal source as a missing inventory source (#4815).
 - Never invent a result for a step you could not measure. "Not measured: MODULE not connected" is an answer; a guess is not.
 
 ## The six steps

@@ -708,6 +708,30 @@ export interface CtemCatalogProvider {
   sources: CtemCatalogSource[];
 }
 
+/** One destination a finding is pushed to (`GET /exposure-findings/destinations`, `destination_view` of exposure_distribution.py). */
+export interface ExposureDestination {
+  sync_id: string;
+  /** The module it pushes to (`opencrq`, `opencti`, `openaev`). */
+  destination: string;
+  /** Switched on and not paused. */
+  enabled: boolean;
+  /** `ok`, `error`, `never_run` or `not_supported`. */
+  state: string;
+  last_run_at: string | null;
+  last_success_at: string | null;
+}
+
+/** The destinations findings are pushed to, administrators only (the signals configuration Overview, #4786). */
+export function useExposureDestinations(enabled = true) {
+  return useQuery<{ destinations: ExposureDestination[] }>({
+    queryKey: ["exposure-findings", "destinations"],
+    queryFn: () => api.get("/exposure-findings/destinations"),
+    enabled,
+    retry: false,
+    throwOnError: false,
+  });
+}
+
 /** One signal source a person added (`GET /ctem-signals/added-sources`, #4686). */
 export interface CtemAddedSource {
   provider: string;
