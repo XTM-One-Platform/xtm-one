@@ -18432,6 +18432,7 @@
   "The assets your business cannot afford to lose.": "Les actifs que votre activité ne peut pas perdre.",
   "The intelligence needs your agents follow.": "Les besoins de renseignement que suivent vos agents.",
   "Markings": "Marquages",
+  "Choose markings": "Choisir des marquages",
   "Creator": "Créateur",
   "Only Systems with one of these labels. Empty: every label.": "Seulement les Systèmes portant l'un de ces labels. Vide : tous les labels.",
   "The labels of the System in OpenCTI.": "Les labels du Système dans OpenCTI.",
@@ -24212,5 +24213,15 @@
   "Agent read by {agent}: {what}": "Lecture par l'agent {agent} : {what}",
   "Agent read, next try {date}: {what}": "Lecture par un agent, prochain essai le {date} : {what}",
   "Agent read: {what}": "Lecture par un agent : {what}",
-  "Agent read (list cell)": "Lecture agent"
+  "Agent read (list cell)": "Lecture agent",
+  "Search markings...": "Rechercher des marquages...",
+  "No markings available": "Aucun marquage disponible",
+  "No matching markings.": "Aucun marquage correspondant.",
+  "The markings could not be read from {module}.": "Les marquages n'ont pas pu être lus depuis {module}.",
+  "Reading the markings from {module}...": "Lecture des marquages depuis {module}...",
+  "Marking not read": "Marquage non lu",
+  "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Appliqués à chaque objet envoyé à {module} : systèmes, logiciels, vulnérabilités et leurs relations. Aucun : sans marquage.",
+  "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Rien de nouveau : {count, plural, one {# constat correspondant est} other {# constats correspondants sont}} déjà dans {module}.",
+  "Nothing found: no open finding matches the filters on the pushed assets.": "Rien trouvé : aucun constat ouvert ne correspond aux filtres sur les actifs envoyés.",
+  "The last run read only part of the findings, so it withdrew nothing.": "La dernière exécution n'a lu qu'une partie des constats, elle n'a donc rien retiré."
 }
