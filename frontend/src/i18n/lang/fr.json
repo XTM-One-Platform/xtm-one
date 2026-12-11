@@ -24225,5 +24225,7 @@
   "Hunts": "Recherches",
   "Hunt": "Recherche",
   "Context read: {fields}": "Contexte lu : {fields}",
-  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# verdict antérieur dans l'historique} other {# verdicts antérieurs dans l'historique}}"
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# verdict antérieur dans l'historique} other {# verdicts antérieurs dans l'historique}}",
+  "Show how the gate decided": "Voir comment le filtre a décidé",
+  "Hide how the gate decided": "Masquer comment le filtre a décidé"
 }
