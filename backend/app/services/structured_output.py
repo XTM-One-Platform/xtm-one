@@ -1513,10 +1513,12 @@ def build_openai_response_format(schema: dict, name: str = "response") -> dict:
 
 
 # Validation keywords Anthropic's structured output rejects on the wire.
-# Unlike OpenAI strict mode, ``output_config.format.schema`` 400s on numeric
-# and length bounds ("For 'integer' type, properties maximum, minimum are not
-# supported"). Anthropic's SDKs strip this same set and validate it client-side,
-# so dropping it here loses nothing.
+# Unlike OpenAI strict mode, ``output_config.format.schema`` 400s on numeric,
+# length and array bounds ("For 'integer' type, properties maximum, minimum are
+# not supported", "For 'array' type, property 'maxItems' is not supported").
+# Anthropic's SDKs strip this same set and validate it client-side, so dropping
+# it here loses nothing: :func:`validate_and_parse` checks the answer against
+# the caller's full schema.
 # Ref: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
 _ANTHROPIC_UNSUPPORTED_KEYWORDS = frozenset({
     "minimum",
@@ -1526,7 +1528,11 @@ _ANTHROPIC_UNSUPPORTED_KEYWORDS = frozenset({
     "multipleOf",
     "minLength",
     "maxLength",
+    "maxItems",
 })
+
+#: The ``minItems`` values Anthropic accepts; any other is stripped (#4779).
+_ANTHROPIC_SUPPORTED_MIN_ITEMS = (0, 1)
 
 
 def _normalize_for_anthropic(schema: dict) -> dict:
@@ -1535,13 +1541,16 @@ def _normalize_for_anthropic(schema: dict) -> dict:
     Anthropic structured output requires ``additionalProperties: false`` on
     object schemas.  Unlike OpenAI strict mode it does *not* require every
     property to be listed in ``required``, so we leave that list as-is.
-    It also rejects numeric/length bounds that OpenAI accepts, so we strip
-    ``_ANTHROPIC_UNSUPPORTED_KEYWORDS``.
+    It also rejects numeric, length and array bounds that OpenAI accepts, so
+    we strip ``_ANTHROPIC_UNSUPPORTED_KEYWORDS`` and a ``minItems`` other than
+    0 or 1.
     """
     schema = dict(schema)  # shallow copy
 
     for kw in _ANTHROPIC_UNSUPPORTED_KEYWORDS:
         schema.pop(kw, None)
+    if "minItems" in schema and schema["minItems"] not in _ANTHROPIC_SUPPORTED_MIN_ITEMS:
+        schema.pop("minItems")
 
     stype = schema.get("type")
 
@@ -1591,13 +1600,18 @@ def build_bedrock_structured_output(schema: dict, name: str = "response") -> dic
     Returns a dict to be set as ``outputConfig`` in the Bedrock Converse
     API request.  The schema is serialized to a JSON **string** as
     required by the API (JSON Schema Draft 2020-12).
+
+    Bedrock's structured outputs serve Claude models, which refuse the same
+    bounds as Anthropic's own API (``maxItems``, a ``minItems`` above 1,
+    numeric and length bounds, #4779): they are stripped as there and
+    validated client-side against the full schema.
     """
     return {
         "textFormat": {
             "type": "json_schema",
             "structure": {
                 "jsonSchema": {
-                    "schema": json.dumps(_normalize_for_strict(schema)),
+                    "schema": json.dumps(_normalize_for_anthropic(_normalize_for_strict(schema))),
                     "name": name,
                 }
             },
