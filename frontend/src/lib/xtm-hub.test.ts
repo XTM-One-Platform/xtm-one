@@ -10,10 +10,15 @@ import {
   isXtmHubPlatformToken,
   readXtmHubRegistrationMessage,
   startXtmHubHandshake,
+  xtmHubActions,
   xtmHubConnectPath,
+  xtmHubConnection,
   xtmHubOrigin,
   xtmHubPill,
   xtmHubPillConnect,
+  xtmHubDisplayOrigin,
+  xtmHubProbeUrl,
+  xtmHubReachability,
   xtmHubRegistrationPageUrl,
   xtmHubRegistrationPath,
   xtmHubRegistrationUrl,
@@ -632,4 +637,122 @@ test("a present pill (registered, or an XTM Hub integration) is always drawn, th
 test("the pill offers no Connect until the flag is known, and never hides a present pill", () => {
   assert.deepEqual(pillConnect(false, true, false, { flagKnown: false }), { shown: false, connectPath: null });
   assert.deepEqual(pillConnect(true, true, false, { flagKnown: false }), { shown: true, connectPath: null });
+});
+
+// ---------------------------------------------------------------------------
+// The Filigran Experience card: state, organization row, actions, probe
+// ---------------------------------------------------------------------------
+
+test("the card reads the registration as Connected, Connectivity lost or Not connected", () => {
+  const state = (status: string) => xtmHubConnection({ status: status as "registered" }).state;
+  assert.equal(state("registered"), "connected");
+  assert.equal(state("lost_connectivity"), "connectivity_lost");
+  assert.equal(state("unregistered"), "not_connected");
+  assert.equal(state("needs_reregistration"), "not_connected");
+  assert.equal(xtmHubConnection(undefined).state, "not_connected");
+  assert.equal(xtmHubConnection(null).state, "not_connected");
+});
+
+test("a platform id change is Not connected, flagged for its explanation", () => {
+  assert.deepEqual(xtmHubConnection({ status: "needs_reregistration" }), {
+    state: "not_connected",
+    platformIdChanged: true,
+    showOrganization: false,
+    organizationName: null,
+  });
+  assert.equal(xtmHubConnection({ status: "unregistered", not_connected_reason: "platform_id_changed" }).platformIdChanged, true);
+  assert.equal(xtmHubConnection({ status: "lost_connectivity", not_connected_reason: "connectivity_lost" }).platformIdChanged, false);
+  assert.equal(xtmHubConnection({ status: "registered" }).platformIdChanged, false);
+});
+
+test("the organization row: its name while Connected or lost, empty before the Hub answered, never when Not connected", () => {
+  const org = (status: string, hub_organization_name: string | null | undefined) =>
+    xtmHubConnection({ status: status as "registered", hub_organization_name });
+  assert.deepEqual(
+    [org("registered", "Acme"), org("lost_connectivity", "Acme")].map((c) => [c.showOrganization, c.organizationName]),
+    [[true, "Acme"], [true, "Acme"]],
+  );
+  // The row stays, its value is empty - never a placeholder.
+  for (const name of [null, undefined, "", "   "]) {
+    assert.deepEqual([org("registered", name).showOrganization, org("registered", name).organizationName], [true, null]);
+  }
+  // Not connected: no row, even if a stale name came along.
+  for (const status of ["unregistered", "needs_reregistration"]) {
+    assert.deepEqual([org(status, "Acme").showOrganization, org(status, "Acme").organizationName], [false, null]);
+  }
+});
+
+test("a reachability answer reads pending until it came, unknown when it cannot tell", () => {
+  assert.equal(xtmHubReachability(undefined, false), "pending");
+  assert.equal(xtmHubReachability(true, true), "pending");
+  assert.equal(xtmHubReachability(true, false), "reachable");
+  assert.equal(xtmHubReachability(false, false), "unreachable");
+  assert.equal(xtmHubReachability(null, false), "unknown");
+});
+
+test("the actions per state: Disconnect when Connected, Connect when lost or Not connected", () => {
+  const ok = { trial: false, backend: "reachable", browser: "reachable" } as const;
+  const shown = (state: "connected" | "connectivity_lost" | "not_connected") => {
+    const { connect, disconnect, open } = xtmHubActions({ ...ok, state });
+    return { connect: connect !== null, disconnect: disconnect !== null, open };
+  };
+  assert.deepEqual(shown("connected"), { connect: false, disconnect: true, open: true });
+  assert.deepEqual(shown("connectivity_lost"), { connect: true, disconnect: false, open: true });
+  assert.deepEqual(shown("not_connected"), { connect: true, disconnect: false, open: true });
+  assert.deepEqual(xtmHubActions({ ...ok, state: "connected" }).disconnect, { disabled: false, reasons: [] });
+});
+
+test("a trial platform is offered neither Connect nor Disconnect, in any state, but keeps the link to the Hub", () => {
+  for (const state of ["connected", "connectivity_lost", "not_connected"] as const) {
+    assert.deepEqual(
+      xtmHubActions({ state, trial: true, backend: "reachable", browser: "reachable" }),
+      { connect: null, disconnect: null, open: true },
+    );
+  }
+});
+
+test("a side that cannot reach the Hub locks the actions and names itself; both are named when both fail", () => {
+  const locked = (backend: "unreachable" | "reachable", browser: "unreachable" | "reachable") =>
+    xtmHubActions({ state: "not_connected", trial: false, backend, browser }).connect;
+  assert.deepEqual(locked("unreachable", "reachable"), { disabled: true, reasons: ["backend"] });
+  assert.deepEqual(locked("reachable", "unreachable"), { disabled: true, reasons: ["browser"] });
+  assert.deepEqual(locked("unreachable", "unreachable"), { disabled: true, reasons: ["backend", "browser"] });
+  assert.deepEqual(
+    xtmHubActions({ state: "connected", trial: false, backend: "unreachable", browser: "reachable" }).disconnect,
+    { disabled: true, reasons: ["backend"] },
+  );
+});
+
+test("a pending answer locks the actions without a reason; an unknown one never locks", () => {
+  const connect = (backend: "pending" | "unknown" | "reachable", browser: "pending" | "unknown" | "reachable") =>
+    xtmHubActions({ state: "not_connected", trial: false, backend, browser }).connect;
+  assert.deepEqual(connect("pending", "reachable"), { disabled: true, reasons: [] });
+  assert.deepEqual(connect("reachable", "pending"), { disabled: true, reasons: [] });
+  assert.deepEqual(connect("unknown", "unknown"), { disabled: false, reasons: [] });
+  assert.deepEqual(connect("unknown", "reachable"), { disabled: false, reasons: [] });
+  // A pending side does not hide the other side's reason.
+  assert.deepEqual(
+    xtmHubActions({ state: "not_connected", trial: false, backend: "unreachable", browser: "pending" }).connect,
+    { disabled: true, reasons: ["backend"] },
+  );
+});
+
+test("the browser probes the Hub's origin plus /health, and nothing that is not a web address", () => {
+  assert.equal(xtmHubProbeUrl("https://hub.example.com"), "https://hub.example.com/health");
+  assert.equal(xtmHubProbeUrl("https://hub.example.com/"), "https://hub.example.com/health");
+  assert.equal(xtmHubProbeUrl("https://hub.example.com:8443/some/path"), "https://hub.example.com:8443/health");
+  assert.equal(xtmHubProbeUrl("http://localhost:3000"), "http://localhost:3000/health");
+  for (const bad of [null, undefined, "", "   ", "javascript:alert(1)", "ftp://hub.example.com", "not a url", "https://user:pw@hub.example.com"]) {
+    assert.equal(xtmHubProbeUrl(bad), null, String(bad));
+  }
+});
+
+test("xtmHubDisplayOrigin reads the origin of a web address and never throws on anything else", () => {
+  assert.equal(xtmHubDisplayOrigin("https://hub.example.com/some/path"), "https://hub.example.com");
+  assert.equal(xtmHubDisplayOrigin("http://localhost:3000/"), "http://localhost:3000");
+  assert.equal(xtmHubDisplayOrigin("not a url"), null);
+  assert.equal(xtmHubDisplayOrigin("ftp://hub.example.com"), null);
+  assert.equal(xtmHubDisplayOrigin("https://user:pass@hub.example.com"), null);
+  assert.equal(xtmHubDisplayOrigin(null), null);
+  assert.equal(xtmHubDisplayOrigin(undefined), null);
 });

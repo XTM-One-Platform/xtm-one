@@ -19,7 +19,7 @@
  * only with the default XTM Hub, whose URL is shown read-only.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { SettingsCard, SettingsField, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { Button } from "@/components/ui/button";
@@ -27,36 +27,20 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { DisclosureSummary } from "@/components/ui/disclosure";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { useToast } from "@/components/ui/toast";
 import { useFormatter } from "@/i18n";
-import { platformOrigin } from "@/lib/base-path";
-import { randomId } from "@/lib/random-id";
 import { PROVIDER_LOGOS } from "@/lib/constants";
 import { formatDateTime, safeExternalUrl } from "@/lib/utils";
 import {
   XTM_HUB_PROVIDER,
   isTrialLicense,
   isXtmHubPlatformToken,
-  readXtmHubRegistrationMessage,
-  xtmHubOrigin,
-  xtmHubRegistrationPageUrl,
   xtmHubRegistrationUrl,
 } from "@/lib/xtm-hub";
-import {
-  useCheckXtmHubRegistration,
-  useForgetXtmHubRegistration,
-  useRegisterXtmHub,
-  useXtmHubRegistration,
-} from "@/hooks/api/useXtmHubApi";
-import { useEdition, usePlatformName, useXTMLicense } from "@/hooks/usePlatformConfig";
+import { useCheckXtmHubRegistration, useXtmHubRegistration } from "@/hooks/api/useXtmHubApi";
+import { useXTMLicense } from "@/hooks/usePlatformConfig";
 import type { XtmHubRegistrationStatus } from "@/types";
 import { Spinner } from "@filigran/design-system";
-
-const POPUP_NAME = "xtm-hub-registration";
-const POPUP_FEATURES = "popup,width=980,height=820";
-const POPUP_POLL_MS = 500;
-
-type Waiting = { action: "register" | "unregister"; popup: Window; state: string; hubOrigin: string; hubUrl: string };
+import { useXtmHubLegacyFlow } from "./useXtmHubLegacyFlow";
 
 const STATUS_BADGE_VARIANTS: Record<XtmHubRegistrationStatus, "success" | "destructive" | "warning" | "outline"> = {
   registered: "success",
@@ -65,32 +49,16 @@ const STATUS_BADGE_VARIANTS: Record<XtmHubRegistrationStatus, "success" | "destr
   unregistered: "outline",
 };
 
-function newState(): string {
-  return randomId();
-}
-
 export function XtmHubRegistrationCard() {
   const { t_i18n } = useFormatter();
-  const { toast: showToast } = useToast();
   const [ConfirmEl, confirm] = useConfirm();
-  const edition = useEdition();
   const xtmLicense = useXTMLicense();
   const trialLicense = isTrialLicense(xtmLicense);
-  const platformName = usePlatformName("XTM One");
   const { data: registration } = useXtmHubRegistration();
-  const register = useRegisterXtmHub();
   const check = useCheckXtmHubRegistration();
-  const forget = useForgetXtmHubRegistration();
-  // The effect below depends on these, not on the mutation results: those
-  // are new objects on every render, mutate is stable.
-  const { mutate: registerMutate } = register;
-  const { mutate: forgetMutate } = forget;
 
   const [hubUrlInput, setHubUrlInput] = useState("");
   const [pastedToken, setPastedToken] = useState("");
-  const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const waitingRef = useRef<Waiting | null>(null);
-  waitingRef.current = waiting;
 
   const status = registration?.status ?? "unregistered";
   // The stored Hub, else the one typed (never on a trial), else the default
@@ -102,85 +70,16 @@ export function XtmHubRegistrationCard() {
     : null;
   const hubUrlInvalid = !!registration && targetHubUrl === null;
   const hubUrl = targetHubUrl ?? "";
+  const { waiting, openHubPage, cancel, saveToken, fail, register, forget } = useXtmHubLegacyFlow({
+    registration,
+    hubUrl: targetHubUrl,
+    onRegistered: () => setPastedToken(""),
+  });
   const badgeLabels: Record<XtmHubRegistrationStatus, string> = {
     registered: t_i18n("Registered"),
     lost_connectivity: t_i18n("Connectivity lost"),
     needs_reregistration: t_i18n("Register again"),
     unregistered: t_i18n("Not registered"),
-  };
-
-  const fail = useCallback(
-    (description: string) => showToast({ title: t_i18n("XTM Hub registration failed"), description, variant: "error" }),
-    [showToast, t_i18n],
-  );
-
-  const saveToken = useCallback(
-    (token: string, url: string) =>
-      registerMutate(
-        { hub_url: url, token },
-        {
-          onSuccess: () => {
-            setPastedToken("");
-            showToast({ title: t_i18n("This platform is registered with the XTM Hub"), variant: "success" });
-          },
-          onError: (error) => fail(error.message),
-        },
-      ),
-    [registerMutate, showToast, t_i18n, fail],
-  );
-
-  // One listener while a popup is open: the first message that reads as the
-  // Hub's answer ends the wait.
-  useEffect(() => {
-    if (!waiting) return;
-    const onMessage = (event: MessageEvent) => {
-      const current = waitingRef.current;
-      if (!current) return;
-      const message = readXtmHubRegistrationMessage(
-        { data: event.data, origin: event.origin, source: event.source },
-        { hubOrigin: current.hubOrigin, popup: current.popup, state: current.state },
-      );
-      if (!message) return;
-      setWaiting(null);
-      current.popup.close();
-      if (message.action === "register" && current.action === "register") {
-        saveToken(message.token, current.hubUrl);
-      } else if (message.action === "unregister" && current.action === "unregister") {
-        forgetMutate(undefined, {
-          onSuccess: () => showToast({ title: t_i18n("This platform is no longer registered with the XTM Hub"), variant: "success" }),
-          onError: (error) => fail(error.message),
-        });
-      }
-    };
-    const timer = window.setInterval(() => {
-      if (waitingRef.current?.popup.closed) setWaiting(null);
-    }, POPUP_POLL_MS);
-    window.addEventListener("message", onMessage);
-    return () => {
-      window.removeEventListener("message", onMessage);
-      window.clearInterval(timer);
-    };
-  }, [waiting, saveToken, forgetMutate, showToast, t_i18n, fail]);
-
-  const openHubPage = (action: "register" | "unregister") => {
-    if (!registration || hubUrlInvalid) return;
-    const state = newState();
-    const url = xtmHubRegistrationPageUrl(action, {
-      hubUrl,
-      platformId: registration.register_params.platform_id,
-      platformUrl: platformOrigin(),
-      platformTitle: platformName,
-      platformContract: edition === "enterprise" ? "EE" : "CE",
-      platformVersion: registration.register_params.platform_version,
-      state,
-    });
-    // Not `noopener`: the Hub page posts its answer to this window.
-    const popup = window.open(url, POPUP_NAME, POPUP_FEATURES);
-    if (!popup) {
-      fail(t_i18n("The browser blocked the XTM Hub window. Allow pop-ups for this site and try again."));
-      return;
-    }
-    setWaiting({ action, popup, state, hubOrigin: xtmHubOrigin(hubUrl), hubUrl });
   };
 
   const forgetLocally = async () => {
@@ -276,7 +175,7 @@ export function XtmHubRegistrationCard() {
           <div className="flex items-center gap-2 content-base text-default-secondary">
             <Spinner size="sm" tone="inherit" />
             {t_i18n("Waiting for the XTM Hub window...")}
-            <Button variant="ghost" onClick={() => { waiting.popup.close(); setWaiting(null); }}>
+            <Button variant="ghost" onClick={cancel}>
               {t_i18n("Cancel")}
             </Button>
           </div>

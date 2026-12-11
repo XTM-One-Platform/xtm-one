@@ -199,6 +199,7 @@ from app.core.csp import (
     GOOGLE_FONTS_SOURCES,
     ContentSecurityPolicyMiddleware,
     PagePolicy,
+    add_response_sources,
     inline_script_hashes,
     register_page_policy,
 )
@@ -229,6 +230,10 @@ from app.services.registered_platform_origins import (
     registered_platform_origins,
 )
 from app.services.vault.errors import SecretUnavailableError
+from app.services.xtm_hub_connect_origins import (
+    refresh_xtm_hub_connect_origins,
+    xtm_hub_connect_origins,
+)
 
 if TYPE_CHECKING:
     from app.llm.env_listing import SeedListing
@@ -2277,6 +2282,10 @@ async def _do_all_startup_work() -> None:
     # Content-Security-Policy's ``frame-ancestors`` from the first page served.
     # One query on a database that is up by now; never raises.
     await refresh_registered_platform_origins()
+    # The Hub the Filigran Experience card probes from the browser is in the
+    # SPA document's ``connect-src`` from the first page too (a no-op unless
+    # that page's flag is on).
+    await refresh_xtm_hub_connect_origins()
     _startup_done.set()
     _startup_settled.set()
     logger.info(
@@ -5403,13 +5412,20 @@ def _install_spa_catchall(application: FastAPI, frontend_dir: Path) -> None:
     """
     frontend_dir_resolved = frontend_dir.resolve()
 
+    def _spa_page(request: Request) -> HTMLResponse:
+        # The SPA document only (never a static file, never an error): its
+        # ``connect-src`` names the XTM Hub the Filigran Experience card probes
+        # from the browser, see ``services/xtm_hub_connect_origins.py``.
+        add_response_sources(request, "connect-src", *xtm_hub_connect_origins())
+        return _spa_shell()
+
     @application.get("/{full_path:path}", include_in_schema=False)
-    async def _serve_frontend(full_path: str):
+    async def _serve_frontend(request: Request, full_path: str):
         head = full_path.split("/", 1)[0]
         if head in _API_NAMESPACES:
             return JSONResponse(status_code=404, content={"detail": "Not Found"})
         if full_path in ("", "index.html"):
-            return _spa_shell()
+            return _spa_page(request)
         if full_path == "site.webmanifest":
             return RedirectResponse(
                 url=with_base_path("/api/v1/platform/manifest.webmanifest"),
@@ -5427,7 +5443,7 @@ def _install_spa_catchall(application: FastAPI, frontend_dir: Path) -> None:
                 return JSONResponse(
                     status_code=404, content={"detail": "Not Found"}, headers={"Cache-Control": "no-store"}
                 )
-        return _spa_shell()
+        return _spa_page(request)
 
 
 if _FRONTEND_DIR.is_dir():

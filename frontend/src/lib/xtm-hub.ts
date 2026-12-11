@@ -201,6 +201,115 @@ export function xtmHubRegistrationUrl(raw: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Connection state, actions and reachability (the Filigran Experience card)
+// ---------------------------------------------------------------------------
+
+/** What the Filigran Experience card tells about the registration. */
+export type XtmHubConnectionState = "connected" | "connectivity_lost" | "not_connected";
+
+/** The fields of `GET /xtm-hub/registration` that decide the card's state. */
+interface XtmHubConnectionLike {
+  status: XtmHubRegistrationStatus;
+  not_connected_reason?: "platform_id_changed" | "connectivity_lost" | null;
+  hub_organization_name?: string | null;
+}
+
+/**
+ * The card's state: Connected while the Hub confirms the registration,
+ * Connectivity lost while it stopped confirming it, Not connected otherwise
+ * (never registered, forgotten, deleted after the Hub answered `not_found`, or
+ * the platform id changed: then `platformIdChanged`, which the card explains).
+ * The organization row is a Connected and Connectivity lost row only (the last
+ * known name while lost); its value is `null`, never a placeholder, until the
+ * Hub has answered.
+ */
+export function xtmHubConnection(registration: XtmHubConnectionLike | null | undefined): {
+  state: XtmHubConnectionState;
+  platformIdChanged: boolean;
+  showOrganization: boolean;
+  organizationName: string | null;
+} {
+  const status = registration?.status ?? "unregistered";
+  const state: XtmHubConnectionState =
+    status === "registered" ? "connected" : status === "lost_connectivity" ? "connectivity_lost" : "not_connected";
+  const name = registration?.hub_organization_name?.trim();
+  return {
+    state,
+    platformIdChanged: status === "needs_reregistration" || registration?.not_connected_reason === "platform_id_changed",
+    showOrganization: state !== "not_connected",
+    organizationName: state !== "not_connected" && name ? name : null,
+  };
+}
+
+/**
+ * Whether one side can reach the Hub, as far as it is known: `pending` until
+ * it answered, `unknown` when it cannot tell (the backend in Copilot mode, a
+ * browser probe the page policy blocked) - which never locks an action.
+ */
+export type XtmHubReachability = "pending" | "reachable" | "unreachable" | "unknown";
+
+/** A reachability answer (`true`, `false`, `null` for "cannot tell"), `pending` while it is being asked. */
+export function xtmHubReachability(answer: boolean | null | undefined, pending: boolean): XtmHubReachability {
+  if (pending || answer === undefined) return "pending";
+  if (answer === null) return "unknown";
+  return answer ? "reachable" : "unreachable";
+}
+
+/** The Connect and Disconnect actions of the card: shown or not, and locked or not. */
+interface XtmHubAction {
+  /** Locked: while a reachability answer is pending (no reason), or for each side that cannot reach the Hub. */
+  disabled: boolean;
+  /** Who cannot reach the Hub, when it is known: the reason the card shows. */
+  reasons: ("backend" | "browser")[];
+}
+
+/**
+ * The actions the card offers. A trial platform is the XTM Hub trial's own: it
+ * is neither connected nor disconnected from here, so no Connect or Disconnect
+ * (the link to the Hub stays, it is navigation). Otherwise Disconnect while
+ * Connected, Connect to XTM Hub when Connectivity lost or Not connected; both
+ * stay visible but locked while a side cannot reach the Hub (with the reasons)
+ * or has not answered yet (without one: no flash of "unreachable").
+ */
+export function xtmHubActions({
+  state,
+  trial,
+  backend,
+  browser,
+}: {
+  state: XtmHubConnectionState;
+  trial: boolean;
+  backend: XtmHubReachability;
+  browser: XtmHubReachability;
+}): { connect: XtmHubAction | null; disconnect: XtmHubAction | null; open: true } {
+  const reasons: XtmHubAction["reasons"] = [];
+  if (backend === "unreachable") reasons.push("backend");
+  if (browser === "unreachable") reasons.push("browser");
+  const action: XtmHubAction = {
+    disabled: reasons.length > 0 || backend === "pending" || browser === "pending",
+    reasons,
+  };
+  if (trial) return { connect: null, disconnect: null, open: true };
+  return {
+    connect: state === "connected" ? null : action,
+    disconnect: state === "connected" ? action : null,
+    open: true,
+  };
+}
+
+/** The origin of a Hub address, `null` for one that is not a web address: safe to call on what the backend stored. */
+export function xtmHubDisplayOrigin(hubUrl: string | null | undefined): string | null {
+  const url = httpUrl(hubUrl);
+  return url ? new URL(url).origin : null;
+}
+
+/** The address a browser probes to tell the Hub is reachable: its origin plus `/health`, `null` for an address that is not a web one. */
+export function xtmHubProbeUrl(hubUrl: string | null | undefined): string | null {
+  const origin = xtmHubDisplayOrigin(hubUrl);
+  return origin ? `${origin}/health` : null;
+}
+
+// ---------------------------------------------------------------------------
 // Registration tab
 // ---------------------------------------------------------------------------
 

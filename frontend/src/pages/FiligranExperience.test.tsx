@@ -1,7 +1,7 @@
 // Administration > Filigran Experience (#3594): the Enterprise Edition section
-// (empty), the XTM Hub section with the registration card added there (#3596),
-// and the route, which a flag off, an unanswered config and a deeper path must
-// not let through.
+// (empty), the XTM Hub section with the XTM Hub card (#3599, whose own tests
+// cover its states and actions), and the route, which a flag off, an
+// unanswered config and a deeper path must not let through.
 
 import { Suspense } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,24 +22,28 @@ vi.mock("@/hooks/useFeatureFlag", () => ({
   }),
 }));
 
-// The registration card reads its registration and licence through these hooks (its own tests cover its flow).
+// The XTM Hub card reads its registration, its reachability and the licence through these hooks (its own tests cover its flow).
 const hub = vi.hoisted(() => ({
   registration: {
-    status: "unregistered",
+    status: "unregistered" as string,
     hub_url: null as string | null,
     default_hub_url: "https://hub.example.com",
     registered_at: null as string | null,
     last_check_at: null as string | null,
     last_check_result: null,
+    connected_by_name: null as string | null,
+    hub_organization_name: null as string | null,
     register_params: { platform_id: "platform-1", platform_version: "1.0.0", platform_identifier: "xtmone" },
   },
 }));
 vi.mock("@/hooks/api/useXtmHubApi", () => ({
   useXtmHubRegistration: () => ({ data: hub.registration }),
+  useXtmHubRegistrationStatus: () => ({ data: { hub_reachable: true }, isFetching: false, isError: false, refetch: vi.fn() }),
   useRegisterXtmHub: () => ({ mutate: vi.fn(), isPending: false }),
   useForgetXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false }),
-  useCheckXtmHubRegistration: () => ({ mutate: vi.fn(), isPending: false }),
+  useXtmHubCheckOnLoad: () => ({ isPending: false, isFetching: false, error: null }),
 }));
+vi.mock("@/hooks/useXtmHubBrowserReachable", () => ({ useXtmHubBrowserReachable: () => "reachable" }));
 vi.mock("@/hooks/usePlatformConfig", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/usePlatformConfig")>()),
   useEdition: () => "community",
@@ -56,7 +60,14 @@ function renderPage(options: Parameters<typeof renderWithProviders>[1] = {}, rou
 
 describe("FiligranExperience", () => {
   beforeEach(() => {
-    hub.registration = { ...hub.registration, status: "unregistered", hub_url: null, registered_at: null };
+    hub.registration = {
+      ...hub.registration,
+      status: "unregistered",
+      hub_url: null,
+      registered_at: null,
+      connected_by_name: null,
+      hub_organization_name: null,
+    };
   });
 
   it("shows the heading, an empty Enterprise Edition section and the XTM Hub section", () => {
@@ -68,23 +79,34 @@ describe("FiligranExperience", () => {
     expect(screen.getByTestId("filigran-experience.xtm-hub")).toHaveTextContent("XTM Hub");
   });
 
-  it("holds the XTM Hub registration card, token-paste fallback included, with its explanation and the Open XTM Hub link", () => {
+  it("holds the XTM Hub card, not connected: the pitch and Connect, no token paste, with the Open XTM Hub link", () => {
     renderPage();
     const section = screen.getByTestId("filigran-experience.xtm-hub");
-    expect(within(section).getByText("Not registered")).toBeInTheDocument();
-    expect(within(section).getByRole("button", { name: "Register on the XTM Hub" })).toBeInTheDocument();
-    expect(within(section).getByText("The XTM Hub showed a platform token instead")).toBeInTheDocument();
-    expect(within(section).getByText("The XTM Hub is Filigran's marketplace and community for cybersecurity resources.")).toBeInTheDocument();
+    expect(within(section).getByRole("heading", { level: 2, name: "XTM Hub" })).toBeInTheDocument();
+    expect(within(section).getByText("Not connected")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Connect to XTM Hub" })).toBeInTheDocument();
+    expect(within(section).queryByText("Not registered")).not.toBeInTheDocument();
+    expect(within(section).queryByText("The XTM Hub showed a platform token instead")).not.toBeInTheDocument();
+    expect(within(section).queryByText("Platform token")).not.toBeInTheDocument();
     expect(within(section).getByRole("link", { name: "Open XTM Hub" })).toHaveAttribute("href", "https://hub.example.com/");
   });
 
-  it("shows an existing registration as it is, and opens the Hub it was made with", () => {
-    hub.registration = { ...hub.registration, status: "registered", hub_url: "https://hub.registered.example.com", registered_at: "2026-10-01T00:00:00Z" };
+  it("shows an existing registration as Connected, and opens the Hub it was made with", () => {
+    hub.registration = {
+      ...hub.registration,
+      status: "registered",
+      hub_url: "https://hub.registered.example.com",
+      registered_at: "2026-10-01T00:00:00Z",
+      connected_by_name: "Ada Lovelace",
+      hub_organization_name: "Acme Security",
+    };
     renderPage();
     const section = screen.getByTestId("filigran-experience.xtm-hub");
-    expect(within(section).getByText("Registered", { selector: "div,span" })).toBeInTheDocument();
-    expect(within(section).getByRole("button", { name: "Check now" })).toBeInTheDocument();
-    expect(within(section).queryByRole("button", { name: "Register on the XTM Hub" })).not.toBeInTheDocument();
+    expect(within(section).getByText("Connected", { selector: "div" })).toBeInTheDocument();
+    expect(within(section).getByText("Acme Security")).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: "Disconnect from XTM Hub" })).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Connect to XTM Hub" })).not.toBeInTheDocument();
     expect(within(section).getByRole("link", { name: "Open XTM Hub" })).toHaveAttribute("href", "https://hub.registered.example.com/");
   });
 
