@@ -24196,5 +24196,10 @@
   "Push the findings of {source} to {module}": "Envoyer les constats de {source} vers {module}",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} n'a pas répondu : vérifiez son URL de base et son jeton dans Intégrations.",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "Le dernier envoi vers {module} a échoué : vérifiez son URL de base et son jeton dans Intégrations.",
-  "Choose a source": "Choisir une source"
+  "Choose a source": "Choisir une source",
+  "Agent read, next try {date}, {agent}: {what}": "Lecture par un agent, prochain essai le {date}, {agent} : {what}",
+  "Agent read by {agent}: {what}": "Lecture par l'agent {agent} : {what}",
+  "Agent read, next try {date}: {what}": "Lecture par un agent, prochain essai le {date} : {what}",
+  "Agent read: {what}": "Lecture par un agent : {what}",
+  "Agent read (list cell)": "Lecture agent"
 }

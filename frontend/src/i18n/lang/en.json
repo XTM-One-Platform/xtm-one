@@ -24196,5 +24196,10 @@
   "Push the findings of {source} to {module}": "Push the findings of {source} to {module}",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} did not answer: check its Base URL and token in Integrations.",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "The last run to {module} failed: check its Base URL and token in Integrations.",
-  "Choose a source": "Choose a source"
+  "Choose a source": "Choose a source",
+  "Agent read, next try {date}, {agent}: {what}": "Agent read, next try {date}, {agent}: {what}",
+  "Agent read by {agent}: {what}": "Agent read by {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Agent read, next try {date}: {what}",
+  "Agent read: {what}": "Agent read: {what}",
+  "Agent read (list cell)": "Agent read"
 }
