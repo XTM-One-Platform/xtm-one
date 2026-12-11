@@ -490,6 +490,15 @@ export const CASE_TICKET_STATUSES = ["open", "in_progress", "done", "cancelled"]
 export const SERVICENOW_RECORD_TYPES = ["incident", "change_request", "problem"] as const;
 export type ServiceNowRecordType = (typeof SERVICENOW_RECORD_TYPES)[number];
 
+/**
+ * Whether the case sync reads a ticket resolution for this provider (#4935): Jira alone
+ * (JiraAdapter reads resolution_map). Gated on the provider's own key, never by
+ * excluding the others, so GitHub, GitLab and no integration show no resolution rows.
+ */
+export function mapsTicketResolutions(provider: string): boolean {
+  return provider === "jira";
+}
+
 /** Whether a record type can be saved for this provider: free for Jira, one of the three tables for ServiceNow. */
 export function isSupportedRecordType(provider: string, recordType: string): boolean {
   const value = recordType.trim();

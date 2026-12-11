@@ -56,8 +56,9 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(SOURCE).toMatch(/<InfoTip content=\{[\s\S]*?info\("status_map"\)/);
   });
 
-  it("maps a Jira resolution with its own rows and info bubble, never for ServiceNow (#4935)", () => {
-    expect(SOURCE).toMatch(/const jira = provider !== "servicenow"/);
+  it("maps a Jira resolution with its own rows and info bubble, on the Jira provider alone (#4935)", () => {
+    expect(SOURCE).toMatch(/const jira = mapsTicketResolutions\(provider\)/);
+    expect(SOURCE).not.toMatch(/provider !== "servicenow"/);
     expect(SOURCE).toMatch(/\{jira && \(\s*<div[^>]*data-testid="settings\.organization\.ticketing-resolution-map"/);
     expect(SOURCE).toMatch(/<InfoTip content=\{[\s\S]*?info\("resolution_map"\)/);
   });

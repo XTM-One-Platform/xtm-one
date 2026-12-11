@@ -10,6 +10,7 @@ import {
   pirNamesOf,
   splitList,
   isSupportedRecordType,
+  mapsTicketResolutions,
   ticketingDefaults,
   ticketingSyncOf,
   toForm,
@@ -180,6 +181,11 @@ describe("organization profile form", () => {
     for (const table of ["sc_task", "Incident", "task"]) assert.equal(isSupportedRecordType("servicenow", table), false, table);
     assert.equal(isSupportedRecordType("jira", "sc_task"), true);
     assert.equal(isSupportedRecordType("", "Bug"), true);
+  });
+
+  it("shows the resolution mapping for Jira alone, never GitHub, GitLab, ServiceNow or no integration (#4935)", () => {
+    assert.equal(mapsTicketResolutions("jira"), true);
+    for (const provider of ["github", "gitlab", "servicenow", ""]) assert.equal(mapsTicketResolutions(provider), false, provider);
   });
 
   it("names the field when an amount is not a number", () => {

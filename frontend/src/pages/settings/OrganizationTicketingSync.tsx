@@ -31,6 +31,7 @@ import {
   CASE_TICKET_STATUSES,
   type CaseTicketStatus,
   isSupportedRecordType,
+  mapsTicketResolutions,
   SERVICENOW_RECORD_TYPES,
   type ServiceNowRecordType,
   type TicketingSync,
@@ -118,8 +119,8 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   const statusLine = statusRows.length
     ? statusRows.map(([name, status]) => `${name} → ${t_i18n(TICKET_STATUS_LABELS[status as CaseTicketStatus] ?? status)}`).join(" · ")
     : t_i18n("The system's own status categories");
-  // #4935: the resolution of a closed Jira ticket; ServiceNow has no resolution the sync reads.
-  const jira = provider !== "servicenow";
+  // #4935: the resolution of a closed Jira ticket; no other provider has a resolution the sync reads.
+  const jira = mapsTicketResolutions(provider);
   const resolutionRows = Object.entries(sync.resolution_map);
   const resolutionLine = resolutionRows.length
     ? resolutionRows.map(([name, status]) => `${name} → ${t_i18n(TICKET_STATUS_LABELS[status as CaseTicketStatus] ?? status)}`).join(" · ")
