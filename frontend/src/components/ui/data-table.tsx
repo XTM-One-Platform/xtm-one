@@ -129,7 +129,10 @@ export interface DataTableColumn<T> {
    * cells keep naming the row whatever column is in view (UX r1 B1 on #4756). The first column only.
    */
   pinned?: boolean;
-  /** The header label wraps on up to two lines in a narrow column instead of widening it (a matrix of many columns). */
+  /**
+   * The header label wraps on as many lines as it needs in a narrow column instead of widening it (a matrix of many
+   * columns); every header of the row then aligns to the bottom, one baseline (UX r2 B2 on #4756).
+   */
   wrapHeader?: boolean;
 }
 
@@ -789,12 +792,22 @@ function DataTableView<T>({
     const role = fillRole(column);
     return role === "fill" ? "w-full" : role === "fit" ? "whitespace-nowrap" : undefined;
   };
-  /** The pinned first column: sticky on the left on an opaque background, a border on its right edge (#4756). */
+  /**
+   * The pinned first column: sticky on the left, a border on its right edge (#4756). Its cells are opaque on the same
+   * surface as the table box (hasPinned paints the box), and take the row's hover and focus tint through the row's
+   * `group/row`, so the row reads as one band at rest and on hover (UX r2 B1 on #4756).
+   */
   const isPinned = (column: DataTableColumn<T>) => Boolean(column.pinned) && column.key === drawnColumns[0]?.key;
+  const hasPinned = drawnColumns.some(isPinned);
   const pinClass = (column: DataTableColumn<T>, part: "head" | "cell") =>
     isPinned(column)
-      ? cn("sticky left-0 border-r border-elevation-subtle-soft", part === "head" ? "z-[2] bg-elevation-hover" : "z-[1] bg-elevation-default")
+      ? cn(
+          "sticky left-0 border-r border-elevation-subtle-soft",
+          part === "head" ? "z-[2] bg-elevation-hover" : "z-[1] bg-elevation-default transition-colors group-hover/row:bg-elevation-hover group-focus-visible/row:bg-elevation-hover",
+        )
       : undefined;
+  /** One header baseline: when any column wraps its label, every header aligns to the bottom (UX r2 B2 on #4756). */
+  const headAlign = drawnColumns.some((column) => column.wrapHeader) ? "align-bottom" : undefined;
 
   const filterOptions = useMemo(
     () =>
@@ -1045,7 +1058,7 @@ function DataTableView<T>({
             <td
               key={column.key}
               data-fill={fillRole(column)}
-              data-pinned={isPinned(column) || undefined}
+              data-pinned={isPinned(column) ? "row-tint" : undefined}
               style={userWidth(column) !== undefined ? columnStyle(column) : undefined}
               className={cn(
                 rowCellPadding,
@@ -1100,7 +1113,8 @@ function DataTableView<T>({
     // cannot open (UX round 1 on #2027, B1).
     const hrefFocusable = Boolean(href && !linkColumnKey);
     const className = cn(
-      "border-t border-elevation-subtle-soft transition-colors",
+      // A named group: a cell's own `group-hover:` content never reacts to the row's hover.
+      "group/row border-t border-elevation-subtle-soft transition-colors",
       ROW_HEIGHT[rowLines],
       (focusable || hrefFocusable) && "outline-none focus-visible:bg-elevation-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus",
       (href || opens) && "cursor-pointer hover:bg-elevation-hover",
@@ -1248,12 +1262,14 @@ function DataTableView<T>({
           ref={setScrollArea}
           data-testid="data-table-scroll"
           data-scroll-fit={scrollRoom === undefined ? "capped" : scrollRoom === null ? "page" : "viewport"}
+          data-opaque={hasPinned || undefined}
           style={typeof scrollRoom === "number" ? { maxHeight: scrollRoom } : undefined}
           className={cn(
             "@container overflow-auto",
             // Not measured yet, or outside the app's page (a dialog): the former cap.
             scrollRoom === undefined && "max-h-[calc(100dvh-12rem)]",
             framed && "rounded-sm border border-elevation-subtle-soft",
+            hasPinned && "bg-elevation-default",
           )}
         >
           <table
@@ -1261,9 +1277,9 @@ function DataTableView<T>({
             className={cn("w-full", layout === "fixed" && "table-fixed", density === "comfortable" ? "content-base" : "content-compact")}
           >
             <thead ref={setTableHead} data-testid="data-table-head" className="sticky top-0 z-10 bg-elevation-hover text-default-secondary">
-              <tr ref={setHeadRow}>
+              <tr ref={setHeadRow} data-align={headAlign ? "bottom" : undefined}>
                 {selection && (
-                  <th scope="col" className="w-8 pl-3 pr-0 py-2">
+                  <th scope="col" className={cn("w-8 pl-3 pr-0 py-2", headAlign)}>
                     {pageKeys.length > 0 && (
                       <SelectionBox
                         checked={pageSelected === 0 ? false : pageSelected === pageKeys.length ? true : "mixed"}
@@ -1299,6 +1315,7 @@ function DataTableView<T>({
                       widthClass(column),
                       fillClass(column),
                       column.headerClassName,
+                      headAlign,
                       pinClass(column, "head"),
                     )}
                   />

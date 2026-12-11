@@ -581,8 +581,28 @@ describe("DataTable", () => {
     expect(screen.getByRole("columnheader", { name: /Status/ }).dataset.pinned).toBeUndefined();
     const firstRow = screen.getAllByRole("row")[1];
     const [nameCell, statusCell] = within(firstRow).getAllByRole("cell");
-    expect(nameCell.dataset.pinned).toBe("true");
+    expect(nameCell.dataset.pinned).toBe("row-tint");
     expect(statusCell.dataset.pinned).toBeUndefined();
+  });
+
+  // UX r2 B1 on #4756: the pinned cell takes the row's hover tint, never a band of its own.
+  it("gives the pinned cell the row's tint and the table box an opaque surface", () => {
+    renderTable({ columns: [{ ...COLUMNS[0], pinned: true }, COLUMNS[1], COLUMNS[2]] });
+    const [nameCell] = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+    expect(nameCell.dataset.pinned).toBe("row-tint");
+    expect(screen.getByTestId("data-table-scroll").dataset.opaque).toBe("true");
+  });
+
+  it("keeps the table box transparent when no column is pinned", () => {
+    renderTable();
+    expect(screen.getByTestId("data-table-scroll").dataset.opaque).toBeUndefined();
+    expect(screen.getAllByRole("row")[0].dataset.align).toBeUndefined();
+  });
+
+  // UX r2 B2 on #4756: one header baseline when any column wraps its label.
+  it("aligns every header to the bottom when one column wraps its label", () => {
+    renderTable({ columns: [{ ...COLUMNS[0], pinned: true }, { ...COLUMNS[1], wrapHeader: true }, COLUMNS[2]] });
+    expect(screen.getAllByRole("row")[0].dataset.align).toBe("bottom");
   });
 
   it("wraps a header label only on a column that asks for it", () => {

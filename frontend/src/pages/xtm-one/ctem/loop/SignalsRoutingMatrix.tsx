@@ -5,7 +5,7 @@
  * trigger paths (in lens order) and the destinations as columns, drawn through the shared DataTable. A checkbox where
  * the source's provider can feed the path writes or removes its routes (`/ctem-signals/routes`); a dash where it cannot.
  * Destinations are shown off until their slices ship (#4639 S2 to S4). The table scrolls sideways when the paths do not
- * fit, the Source column pinned at the left edge and the column headers on up to two lines; a column can be resized and
+ * fit, the Source column pinned at the left edge and the column headers wrapped on as many lines as they need; a column can be resized and
  * is remembered (storageKey).
  */
 import { ProviderLogo } from "@/components/ui/provider-logo";
