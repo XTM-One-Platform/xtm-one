@@ -55,6 +55,18 @@ def test_a_source_state_reads_paused_first_then_its_integration() -> None:
     assert added.source_state(False, "connected", False, False) == "unrouted"
 
 
+def test_the_state_filter_accepts_every_state_at_once() -> None:
+    """Review of #4760: the Sources tab State filter offers every state; the endpoint takes them all in one request."""
+    import inspect
+
+    from annotated_types import MaxLen
+
+    from app.api.v1.ctem_signals import list_ctem_added_sources
+
+    query = inspect.signature(list_ctem_added_sources).parameters["state"].default
+    assert [m.max_length for m in query.metadata if isinstance(m, MaxLen)] == [len(added.SOURCE_STATES)]
+
+
 def test_a_source_fed_by_a_pass_that_does_not_run_on_it_is_not_set_up() -> None:
     """B2 of UX round 3 on #4760: the Sources row, the source page and the path page read the pass's own state."""
     runs_on = {"shodan": {"S-1"}, "opencrq": set()}

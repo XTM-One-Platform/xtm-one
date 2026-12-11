@@ -659,7 +659,7 @@ async def list_ctem_added_sources(
     provider: list[str] = Query(default=[], max_length=50),
     integration_id: str = Query(default="", max_length=200),
     paused: bool | None = None,
-    state: list[str] = Query(default=[], max_length=5),
+    state: list[str] = Query(default=[], max_length=6),
     kind: list[str] = Query(default=[], max_length=10),
     sort: str = Query(default="name:asc", max_length=20),
     offset: int = Query(default=0, ge=0),
