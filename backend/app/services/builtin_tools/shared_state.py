@@ -153,6 +153,13 @@ def json_argument_error(name: str, raw: str, exc: json.JSONDecodeError) -> str:
 _REPLACED_SHOWN = 5
 
 
+def _is_unique_by_fields(fields: object) -> bool:
+    """A unique_by identity: one field name or a non-empty list of them."""
+    return (isinstance(fields, str) and bool(fields)) or (
+        isinstance(fields, list) and bool(fields) and all(isinstance(f, str) and f for f in fields)
+    )
+
+
 def _replaced_item_lines(list_key: str, rows: list[dict[str, Any]]) -> list[str]:
     """One line per item a unique_by append replaced: what the stored item lost or changed.
 
@@ -164,9 +171,11 @@ def _replaced_item_lines(list_key: str, rows: list[dict[str, Any]]) -> list[str]
         ident = json.dumps(row.get("identity") or {}, default=str)[:_WRITE_KEY_CHARS]
         lost = ", ".join(row.get("lost") or []) or "none"
         changed = ", ".join(row.get("changed") or []) or "none"
+        # A replace that dropped fields names the merge mode that keeps them (#5005).
+        hint = "; to keep them, write unique_by_json as {by, merge: true}" if row.get("lost") else ""
         lines.append(
             f"    - replaced {ident}: fields dropped {lost[: _WRITE_KEY_CHARS * 2]}; "
-            f"fields changed {changed[: _WRITE_KEY_CHARS * 2]}"
+            f"fields changed {changed[: _WRITE_KEY_CHARS * 2]}{hint}"
         )
     if len(rows) > _REPLACED_SHOWN:
         lines.append(
@@ -1376,13 +1385,19 @@ def build_shared_state_tools(
                     'e.g. {"runs": 30}. Nothing was written.'
                 )
             if name == "unique_by_json" and not all(
-                (isinstance(v, str) and v)
-                or (isinstance(v, list) and v and all(isinstance(f, str) and f for f in v))
+                _is_unique_by_fields(v)
+                or (
+                    isinstance(v, dict)
+                    and not set(v) - {"by", "merge"}
+                    and _is_unique_by_fields(v.get("by"))
+                    and isinstance(v.get("merge", False), bool)
+                )
                 for v in loaded.values()
             ):
                 return (
-                    "Error: unique_by_json must map each top-level list key to a field name or a "
-                    'non-empty list of field names, e.g. {"prs": "number"}. Nothing was written.'
+                    "Error: unique_by_json must map each top-level list key to a field name, a "
+                    'non-empty list of field names, or {"by": fields, "merge": true}, e.g. {"prs": "number"}. '
+                    "Nothing was written."
                 )
             if name in ("append_json", "remove_json") and not all(isinstance(v, list) for v in loaded.values()):
                 return (
@@ -2181,7 +2196,7 @@ def build_shared_state_tools(
                     "remove_json": {"type": "string", "description": "Top-level keys to lists of matches: drops each item equal to a match or carrying all its fields (where_json operators). Before append_json"},
                     "keep_last_json": {"type": "string", "description": "List keys to a count N: after removals and appends, only the newest N items stay, e.g. {\"runs\": 30}. Trimming more than appended needs confirm_trim"},
                     "confirm_trim": {"type": "boolean", "description": "Let keep_last_json or an unarchived roll drop more items than appended, or unset_keys drop >2,000 chars unarchived"},
-                    "unique_by_json": {"type": "string", "description": "List keys to identity field(s), e.g. {\"prs\": \"number\"}: an append replaces the item with the same values"},
+                    "unique_by_json": {"type": "string", "description": "List keys to identity field(s), e.g. {\"prs\": \"number\"}: a match is replaced; {by, merge: true} merges"},
                     "update_json": {"type": "string", "description": "Patch matched list items in place: {\"gaps\": {\"match\": {\"slug\": \"x\"}, \"set\": {}, \"increment\": {\"count\": 1}, \"append\": {\"runs\": []}, \"unset\": [\"f\"]}}; match may be a list (any matches; one matching nothing refuses all). Applied after the removals, before the appends"},
                     "fold_json": {"type": "string", "description": "List keys to identity field(s) or {by, sum}: duplicates merge in the first"},
                     "increment_json": {"type": "string", "description": "Dot paths (under path) to numbers added under the row lock, e.g. {\"counters.a\": 5}; a missing one starts at 0"},
