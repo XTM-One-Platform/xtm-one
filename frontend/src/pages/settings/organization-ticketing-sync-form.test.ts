@@ -63,6 +63,18 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(SOURCE).toMatch(/<InfoTip content=\{[\s\S]*?info\("resolution_map"\)/);
   });
 
+  it("pairs the half-width read tiles first and draws the full-width ones last, no empty cell (#5036)", () => {
+    const read = SOURCE.slice(SOURCE.indexOf("if (!editing) {"), SOURCE.indexOf("const setStatusRow"));
+    const grid = read.slice(read.indexOf("<SettingsReadGrid"));
+    const labels = [...grid.matchAll(/label=\{t_i18n\("([^"]+)"\)\}/g)].map((m) => m[1]);
+    // The full-width tiles are defined apart and placed after every half tile.
+    expect(labels).toEqual(["Ticket for a case", "Record type", "Labels", "Priority by severity", "Done asks for the re-test", "Case reopened", "Due date from the SLA"]);
+    expect(read.indexOf('t_i18n("Status mapping")')).toBeLessThan(read.indexOf("<SettingsReadGrid"));
+    // Seven half tiles without the Jira assignee: the last one spans the row.
+    expect(grid).toMatch(/label=\{t_i18n\("Due date from the SLA"\)\}[\s\S]*?wide=\{!jiraTarget\}/);
+    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<\/SettingsReadGrid>/);
+  });
+
   it("offers on_reopen off, reopening nothing (#4935)", () => {
     expect(SOURCE).toMatch(/\n {2}off: "Reopen nothing, note it on the case",/);
   });

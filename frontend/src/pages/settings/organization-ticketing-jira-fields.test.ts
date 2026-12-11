@@ -176,6 +176,16 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
     expect(SOURCE).toMatch(/disabled=\{reading\}\s*clearable\s*placeholder=\{t_i18n\("Unassigned"\)\}/);
   });
 
+  it("pairs the default assignee with the card's last half tile and draws the wide tiles after it (#5036)", () => {
+    const read = SOURCE.slice(SOURCE.indexOf("if (!editing) {"), SOURCE.indexOf("const cause ="));
+    const assignee = read.indexOf('t_i18n("Default assignee")');
+    expect(assignee).toBeGreaterThan(-1);
+    expect(read.indexOf("{wideTiles}")).toBeGreaterThan(assignee);
+    expect(read.indexOf('t_i18n("Project fields by severity")')).toBeGreaterThan(read.indexOf("{wideTiles}"));
+    // Edit view: the assignee is alone in its grid, so it spans the row.
+    expect(SOURCE).toMatch(/<SettingsField\s+wide\s+id=\{`\$\{idPrefix\}-assignee`\}/);
+  });
+
   it("shows the Jira controls for a Jira target only", () => {
     expect(CARD).toMatch(/const jiraTarget = provider === "jira" && Boolean\(target\?\.integration && target\.project\);/);
   });
