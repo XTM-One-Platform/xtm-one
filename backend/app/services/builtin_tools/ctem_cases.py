@@ -1957,14 +1957,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return {"recreate": True} if recreate else {}
 
     async def _sync_ticket(
-        case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False, steps: Any = None
+        case_id: str,
+        create: bool = False,
+        relink_key: str = "",
+        recreate: bool = False,
+        steps: Any = None,
+        detach: bool = False,
     ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
         *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
         carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
+        #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
+        if detach and (create or recreate or str(relink_key or "").strip()):
+            return "Refused: detach goes alone, without create, relink_key or recreate."
         from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1990,6 +1998,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                if detach:
+                    answer = await ctem_ticketing.sync_one(
+                        db,
+                        shown[0],
+                        events=pending,
+                        detach=True,
+                        actor=agent_id,
+                    )
+                    await db.commit()
+                    await case_loop.publish_pending(pending)
+                    return _dump(answer)
                 # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
                 # the case's Mobilize decision.
                 opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
@@ -3226,7 +3245,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
+            description=("Create (Mobilize gate), sync, relink/recreate or detach a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -3234,6 +3253,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
+                    "detach": {"type": "boolean"},
                     "steps": {
                         "type": "array",
                         "items": {"type": "string"},

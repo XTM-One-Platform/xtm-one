@@ -55,6 +55,8 @@ _MAX_SCHEMA_DEPTH = 64
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 # An instance without the query, or one that refuses the token, answers these: nothing to warn about.
 _EXPECTED_STATUSES = {401, 403, 404, 405}
+#: The procedure types XTM One calls; an entry of any other type (a tRPC ``subscription``) is skipped.
+CALLED_TYPES = ("query", "mutation")
 
 #: The keywords of an input schema the input check gives a meaning to or ignores on purpose
 #: (``enum`` and ``propertyNames`` constrain a value, not the keys).
@@ -149,6 +151,9 @@ def parse_manifest(document: object) -> Manifest | None:
 
     Format 1: ``formatVersion``, then ``procedures``, a list of ``{path, type, input}``. One entry that
     does not read rejects the document: a procedure dropped from it would hide tools the instance serves.
+    An entry of a type XTM One never calls (a ``subscription``, or a type a later OpenCRQ adds) reads and
+    is skipped, its path logged once: it serves no tool, so it must not cost the instance its manifest.
+    A document with no query or mutation left is no manifest.
     Each input is reduced (:func:`reduce_schema`); the keywords the input check does not read are logged once.
     """
     if not isinstance(document, dict):
@@ -160,18 +165,28 @@ def parse_manifest(document: object) -> Manifest | None:
     if not isinstance(entries, list) or not entries or len(entries) > _MAX_PROCEDURES:
         return None
     procedures: dict[str, Mapping[str, Any]] = {}
+    skipped: dict[str, str] = {}
     unread: set[str] = set()
     try:
         for entry in entries:
             if not isinstance(entry, dict):
                 return None
             path, kind, schema = entry.get("path"), entry.get("type"), entry.get("input")
-            if not isinstance(path, str) or not path or path in procedures or kind not in ("query", "mutation"):
+            if not isinstance(path, str) or not path or path in procedures or path in skipped:
+                return None
+            if not isinstance(kind, str) or not kind:
                 return None
             if schema is not None and not isinstance(schema, dict):
                 return None
+            if kind not in CALLED_TYPES:
+                skipped[path] = kind
+                continue
             procedures[path] = MappingProxyType({"type": kind, "input": reduce_schema(schema, unread)})
     except ValueError:
+        return None
+    if skipped:
+        _log_skipped(skipped)
+    if not procedures:
         return None
     if unread:
         logger.info("OpenCRQ manifest: keywords the input check does not read: %s", ", ".join(sorted(unread)))
@@ -179,6 +194,13 @@ def parse_manifest(document: object) -> Manifest | None:
     return Manifest(
         valid_fingerprint(fingerprint),
         MappingProxyType(procedures),
+    )
+
+
+def _log_skipped(skipped: Mapping[str, str]) -> None:
+    logger.info(
+        "OpenCRQ manifest: procedures of a type XTM One does not call, skipped: %s",
+        ", ".join(f"{path} ({kind})" for path, kind in sorted(skipped.items())),
     )
 
 
@@ -211,15 +233,27 @@ def parse_registered_manifest(document: object, fingerprint: str) -> Manifest | 
 def stored_manifest(fingerprint: str, procedures: object) -> Manifest | None:
     """The :class:`Manifest` a registration stored: *procedures* as :func:`parse_registered_manifest` kept them.
 
-    ``None`` when what was stored does not read as ``path -> {type, input}``.
+    ``None`` when what was stored does not read as ``path -> {type, input}``. An entry of a type XTM One
+    never calls is skipped as :func:`parse_manifest` skips it; nothing left to call is no manifest.
     """
     if not isinstance(procedures, dict) or not procedures:
         return None
     kept: dict[str, Mapping[str, Any]] = {}
+    skipped: dict[str, str] = {}
     for path, entry in procedures.items():
-        if not isinstance(entry, dict) or entry.get("type") not in ("query", "mutation"):
+        if not isinstance(entry, dict):
             return None
-        kept[path] = MappingProxyType({"type": entry["type"], "input": entry.get("input")})
+        kind = entry.get("type")
+        if not isinstance(kind, str) or not kind:
+            return None
+        if kind not in CALLED_TYPES:
+            skipped[str(path)] = kind
+            continue
+        kept[path] = MappingProxyType({"type": kind, "input": entry.get("input")})
+    if skipped:
+        _log_skipped(skipped)
+    if not kept:
+        return None
     return Manifest(fingerprint, MappingProxyType(kept))
 
 

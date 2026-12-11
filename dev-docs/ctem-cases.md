@@ -742,6 +742,12 @@ agent or the API records whose premise fails is refused with the reason
 (`ctem_signals.record_signal`, `SignalError`), and the EDR coverage pass
 records no `sensor_silent` signal on such a device (counted
 `silent_everywhere`). An unreadable inventory refuses and closes nothing.
+In executor mode, a gap that names its device by host only (no OpenAEV
+asset id in its evidence) finds the OpenAEV record by host name key, as
+agent mode does, and reads the device's canonical asset; when the inventory
+holds no EDR record of the device (the executor is read live, not synced),
+the sensor date is the OpenAEV record's last report, else the gap's own
+sighting, compared with every other source but OpenAEV (#4803 reopen).
 
 **`kept_open_by_reason` codes.** What each code means and what closes it:
 
