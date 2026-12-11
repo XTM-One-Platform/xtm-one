@@ -200,6 +200,8 @@ def _proposal_widgets(view: DecisionView, language: str) -> list[dict[str, Any]]
 
 def _answer_widgets(view: DecisionView, ask: dict[str, Any], language: str) -> list[dict[str, Any]]:
     """One button per option (the recommendation filled), then a text input and its "Send" button (I.1)."""
+    from app.services.decision_cards import text_field_hint
+
     kind = view.decision.kind
     recommendation = str(ask.get("recommendation") or "")
     buttons: list[dict[str, Any]] = []
@@ -222,7 +224,8 @@ def _answer_widgets(view: DecisionView, ask: dict[str, Any], language: str) -> l
                 "textInput": {
                     "name": TEXT_INPUT,
                     "label": notice("card_answer_with_text", language),
-                    "hintText": notice("card_answer_text", language),
+                    # Required with an option answered by a typed value, worded from it (#4794).
+                    "hintText": text_field_hint(ask, kind, language, "card_answer_text"),
                     "type": "MULTIPLE_LINE",
                 }
             }
@@ -402,6 +405,11 @@ async def answer(
         return None, notice("card_choose_approval", language)
     if option is None and text is None:
         return None, notice("card_answer_empty", language)
+    from app.services.decision_cards import missing_typed_value
+
+    if missing_typed_value(row.ask if isinstance(row.ask, dict) else {}, option, text):
+        # The option's answer is the typed value (#4794): nothing is sent.
+        return None, notice("card_needs_text", language)
     public = row.public_id
     try:
         await answer_decision(db, public, user, option=option, text=text, surface=SURFACE)

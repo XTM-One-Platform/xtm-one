@@ -16,6 +16,7 @@ import { CTEM_OPEN_CASE_STATES, isRestrictedIssue, type CtemCaseIssue, type Ctem
 import { useFormatter } from "@/i18n";
 import { formatCount } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
+import { isExposureProof } from "./case-validation";
 import { CasePriorityChip } from "./cases-shared";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
@@ -96,12 +97,15 @@ export function caseLoopMarks(c: Pick<CtemCaseSummary, "state" | "validations" |
 } {
   const open = OPEN_STATES.has(c.state);
   const last = c.validations?.length ? c.validations[c.validations.length - 1] : undefined;
+  // A failed initial exposure proof confirms the weakness, it is not a failed re-test (#4802, UX round 1 on #4857, B1).
+  const checks = (c.validations ?? []).filter((v) => !isExposureProof(v));
+  const lastCheck = checks.length ? checks[checks.length - 1] : undefined;
   const passing = c.state === "resolved" && (last?.result === "passed" || last?.result === "not_exposed");
   const closedOnRetest = passing && last?.kind === "retest";
   const closedAtSource = passing && last?.kind === "rescan";
   const closed = closedOnRetest || closedAtSource;
   return {
-    reopened: open && last?.result === "failed",
+    reopened: open && lastCheck?.result === "failed",
     // An unproven case's SLA is indicative (#4312): never escalated.
     escalated: open && !c.sla_provisional && Boolean(c.sla_breached_at),
     closedOnRetest,

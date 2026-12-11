@@ -1190,6 +1190,8 @@ async def get_ctem_case(
             _scopes_of(case, rendered),
         )
     body = {**rendered, **trail, **inventory, **settings_of}
+    # #4827: the inventory's running versions clear "no running version reported" on the same read.
+    version_match.reconcile_unverified(body, body.get("running_versions"))
     # The scopes a validation offers, with their counts, as get_ctem_case answers them (#3052).
     body["validation_scopes"] = scopes
     # Its place in the catch-up backlog, or its spent asks (#2811): what the loop waits on.

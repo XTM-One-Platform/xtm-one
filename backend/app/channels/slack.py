@@ -964,7 +964,8 @@ async def _open_text_modal(bot_token: str, *, value: dict[str, str], trigger_id:
         view = await cards.view_for(db, value, None, notice_language())
     if view is None or not trigger_id:
         return
-    modal = cards.text_modal(view, notice_language(), channel=channel, ts=ts)
+    # A button of an option answered by a typed value pins that option in the modal (#4794).
+    modal = cards.text_modal(view, notice_language(), channel=channel, ts=ts, option=value.get("option"))
     await _slack_api(bot_token, "views.open", {"trigger_id": trigger_id, "view": modal})
 
 
@@ -993,7 +994,7 @@ async def slack_interactions(request: Request) -> dict[str, Any]:
             return {"ok": True}
         channel = str((payload.get("channel") or {}).get("id") or "")
         ts = str((payload.get("container") or {}).get("message_ts") or (payload.get("message") or {}).get("ts") or "")
-        if action_id == cards.ACTION_TEXT:
+        if action_id == cards.ACTION_TEXT or action_id.startswith(cards.ACTION_TEXT + ":"):
             spawn_channel_task(
                 _open_text_modal(
                     bot_token, value=value, trigger_id=str(payload.get("trigger_id") or ""), channel=channel, ts=ts
@@ -1029,6 +1030,7 @@ async def slack_interactions(request: Request) -> dict[str, Any]:
                 slack_user_id=slack_user_id,
                 channel=meta.get("channel", ""),
                 ts=meta.get("ts", ""),
+                option=meta.get("option"),
                 text=text,
             ),
             name="slack-decision-text",
