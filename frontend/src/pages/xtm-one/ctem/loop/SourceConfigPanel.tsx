@@ -28,6 +28,7 @@ import {
   evidenceHealthRuns,
   evidenceHealthSavedIntegration,
 } from "@/lib/organization-profile";
+import { GENERIC_NOTICE_PREFIX, useNoticeDismissals } from "../notice-dismissal";
 import { useConfirmPathsOff } from "./ConfirmPathsOffDialog";
 import { SourceWebhookSetup, needsWebhookSetup } from "./SourceWebhookSetup";
 import { GitHubWebhookTargets } from "./GitHubWebhookTargets";
@@ -345,7 +346,11 @@ export function SourceConfig({
   const passIds = passSourceIntegrationIds(source, profile, integrations);
   const cadence = passField === "attack_surface" ? attackSurface.cadence_hours : passField === "evidence_health" ? evidenceHealth.cadence_hours : null;
   const runsOn = passSourceRunsOn(source, profile, integrations);
-  const noScope = passField === "attack_surface" && !(profile?.owned_domains?.length || profile?.address_ranges?.length);
+  // The outside lens "no scope" line: an administrator may close it (#5043), stored with the other closed notices.
+  const { dismissed, dismiss } = useNoticeDismissals();
+  const noScopeKey = `${GENERIC_NOTICE_PREFIX}ctem-path-source-no-scope`;
+  const noScope =
+    passField === "attack_surface" && !(profile?.owned_domains?.length || profile?.address_ranges?.length) && !(isAdmin && dismissed?.includes(noScopeKey));
   // A pass switch needs the integration it runs on: chosen on its card, or the single connected one; without one it points there.
   const switchable = (passField === "evidence_health" || passField === "attack_surface") && passIds.length > 0;
 
@@ -471,6 +476,13 @@ export function SourceConfig({
               <span className="flex items-center gap-1.5 text-default-secondary" data-testid="ctem-path-source-missing">
                 <Icon name="info" size={16} aria-hidden />
                 {!switchable ? t_i18n("Choose the integration it runs on in its settings card.") : t_i18n("No owned domain or address range is set: the pass has nothing to look up.")}
+                {switchable && isAdmin && (
+                  <Tip content={t_i18n("Dismiss")}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={t_i18n("Dismiss")} onClick={() => dismiss([noScopeKey])} data-testid="ctem-path-source-no-scope-dismiss">
+                      <Icon name="x" size={16} className="h-3.5 w-3.5" aria-hidden />
+                    </Button>
+                  </Tip>
+                )}
               </span>
             )}
             {isAdmin && (

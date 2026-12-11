@@ -33,6 +33,7 @@ from app.api.deps import get_current_user, get_db, require_admin, require_agenti
 from app.models.organization_context import OrganizationContextVersion
 from app.models.user import User
 from app.services import organization_context as org_context
+from app.services.organizations import get_primary as get_primary_organization
 
 router = APIRouter()
 
@@ -231,6 +232,11 @@ async def get_organization_context(
     """
     row, profile = await org_context.current_profile(db)
     counts = await org_context.asset_list_counts(db, row.organization_id if row is not None else None)
+    # #5043: the name field shows the primary organization's name (created at startup) until one is saved.
+    if not profile.name.strip():
+        primary = await get_primary_organization(db)
+        if primary is not None and primary.name.strip():
+            profile = profile.model_copy(update={"name": primary.name})
     return _response(row, profile=profile, row_counts=counts)
 
 

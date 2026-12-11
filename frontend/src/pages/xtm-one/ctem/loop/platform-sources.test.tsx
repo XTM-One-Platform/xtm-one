@@ -20,7 +20,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: state.admin }) }));
 vi.mock("@/hooks/api/useIntegrationApi", () => ({ useIntegrations: () => ({ data: [] }) }));
-vi.mock("@/hooks/api/useAuthApi", () => ({
+vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
   useUsers: () => ({ data: [{ id: "u-1", email: "soc@acme.example", full_name: "SOC lead", is_active: true }] }),
   useModuleRunAsCandidates: () => ({
     data: [
