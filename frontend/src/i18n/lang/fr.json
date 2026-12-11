@@ -20933,6 +20933,7 @@
   "Search engine": "Moteur de recherche",
   "Vulnerability intelligence": "Renseignement sur les vulnérabilités",
   "Asset inventory": "Inventaire des actifs",
+  "Device management": "Gestion des appareils",
   "External attack surface": "Surface d'attaque externe",
   "Agentic checks": "Contrôles agentiques",
   "No check round yet": "Aucune série de contrôles pour l’instant",
@@ -23986,7 +23987,8 @@
   "Other output": "Autre sortie",
   "{value}, not a weakness": "{value}, pas une faiblesse",
   "Chat about this case": "Discuter de ce cas",
-  "Chat about this case with {agent}": "Discuter de ce cas avec {agent}",
+  "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.": "Explique simplement où en est le cas « {title} » : ce qui est fait, ce qu’il attend et ce que je peux faire maintenant. Lis d’abord le cas.",
+  "Opens a chat with {agent} and asks: {prompt}": "Ouvre une discussion avec {agent} et demande : {prompt}",
   "The chat about this case could not be opened": "La discussion sur ce cas n'a pas pu être ouverte",
   "No fleet runs this case": "Aucune flotte ne gère ce cas",
   "The fleet running this case has no orchestrator to chat with": "La flotte qui gère ce cas n'a pas d'orchestrateur avec qui discuter",
@@ -24150,6 +24152,5 @@
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, one {# destination en échec} other {# destinations en échec}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {Aucun signal enregistré} one {# signal enregistré} other {# signaux enregistrés}}",
   "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# source ajoutée} other {# sources ajoutées}}",
-  "No source matches": "Aucune source ne correspond",
-  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)"
+  "No source matches": "Aucune source ne correspond"
 }
