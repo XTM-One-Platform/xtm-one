@@ -24225,5 +24225,7 @@
   "Hunts": "ハント",
   "Hunt": "ハント",
   "Context read: {fields}": "読み取ったコンテキスト: {fields}",
-  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, other {履歴内の以前の判定 # 件}}"
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, other {履歴内の以前の判定 # 件}}",
+  "Show how the gate decided": "ゲートの判断理由を表示",
+  "Hide how the gate decided": "ゲートの判断理由を隠す"
 }
