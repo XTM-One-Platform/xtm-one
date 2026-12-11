@@ -6,7 +6,8 @@ Each distributor (OpenCRQ evidence #4646, OpenCTI vulnerabilities #4648, OpenAEV
 organization sync. This module reads, for any of them, what one run did with the findings and turns it into:
 
 - the ``distribution`` block of the sync's ``last_result`` (pushed, withdrawn, rejected, error, the time of the
-  last good push), the one record the health check and the admin view read;
+  last good push, and since #5062 the findings in scope and the skips per reason), the one record the health
+  check, the admin view and the destination card read;
 - the Prometheus series per destination (findings pushed, withdrawn, rejected, the run duration);
 - the support state: a module that lacks the push answers :data:`NOT_SUPPORTED`, never an error.
 
@@ -17,7 +18,7 @@ without one has no distributor, and its syncs are not destinations. Pure but for
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -66,6 +67,11 @@ class RunStats:
     matched: int | None = None
     #: The read stopped at its cap, so the run withdrew nothing (#4944).
     partial: bool = False
+    #: The findings the card's filters selected before the destination's own rules (#5062). None: not counted.
+    in_scope: int | None = None
+    #: Why a finding in scope stayed home, per reason (#5062): ``asset_not_pushed``, ``no_cve``... A run
+    #: that pushed 0 says why from these.
+    skipped: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def outcome(self) -> str:
@@ -84,12 +90,16 @@ def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     if crq.NEEDS_OPENCRQ_EVIDENCE in error:
         return RunStats("opencrq", supported=False)
     planned = int(evidence.get("push") or 0)
+    in_scope = evidence.get("in_scope")
     return RunStats(
         "opencrq",
         pushed=0 if error else planned,
         withdrawn=0 if error else int(evidence.get("withdraw") or 0),
         rejected=planned if error else 0,
         error=error[:500],
+        in_scope=int(in_scope) if isinstance(in_scope, int) else None,
+        skipped=skip_counts(evidence.get("skipped")),
+        partial=evidence.get("complete") is False,
     )
 
 
@@ -110,6 +120,8 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
         error=error[:500],
         matched=None if error else int(getattr(plan, "findings_matched", 0) or 0),
         partial=bool(getattr(plan, "findings_partial", False)),
+        in_scope=None if error else int(getattr(plan, "findings_in_scope", 0) or 0),
+        skipped=skip_counts(getattr(plan, "findings_skipped", None)),
     )
 
 
@@ -126,13 +138,29 @@ def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     planned = int(evidence.get("push") or 0)
     skipped = evidence.get("skipped") if isinstance(evidence.get("skipped"), Mapping) else {}
     refused = min(int(skipped.get("rejected") or 0), planned)
+    in_scope = evidence.get("in_scope")
     return RunStats(
         "openaev",
         pushed=0 if error else planned - refused,
         withdrawn=0 if error else int(evidence.get("withdraw") or 0),
         rejected=planned if error else refused,
         error=error[:500],
+        skipped={k: v for k, v in skip_counts(skipped).items() if k != "rejected"},
+        in_scope=int(in_scope) if isinstance(in_scope, int) else None,
+        partial=evidence.get("complete") is False,
     )
+
+
+def skip_counts(raw: Any) -> dict[str, int]:
+    """``{reason: count}`` of a plan's skips, the positive integer counts only, sorted by reason (pure)."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, int] = {}
+    for reason, count in raw.items():
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            continue
+        out[str(reason)[:60]] = count
+    return dict(sorted(out.items()))
 
 
 def _opencrq_on(filters: Mapping[str, Any]) -> bool:
@@ -234,6 +262,8 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "rejected": stats.rejected,
         "matched": stats.matched,
         "partial": stats.partial,
+        "in_scope": stats.in_scope,
+        "skipped": dict(stats.skipped),
         "error": stats.error,
         "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
     }
@@ -268,6 +298,8 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "rejected": int(block.get("rejected") or 0),
         "matched": int(block["matched"]) if isinstance(block.get("matched"), int) else None,
         "partial": bool(block.get("partial")),
+        "in_scope": int(block["in_scope"]) if isinstance(block.get("in_scope"), int) else None,
+        "skipped": skip_counts(block.get("skipped")),
         "error": str(block.get("error") or ""),
         "last_run_at": last_run.isoformat() if last_run else None,
         "last_success_at": block.get("last_success_at"),

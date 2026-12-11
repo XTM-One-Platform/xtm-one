@@ -164,10 +164,13 @@ async def test_a_complete_read_upserts_and_closes_the_gone_ones_of_its_asset() -
         integration_id="I-1",
         rows=_rows(),
     )
-    assert done.written == 1 and len(db.statements) == 2  # one upsert, one close of the asset's gone findings
-    upsert, close = (str(s) for s in db.statements)
+    # one upsert, one close of the asset's gone findings, one drop of the rows an older build wrote with no
+    # integration id on the same assets (#5062)
+    assert done.written == 1 and len(db.statements) == 3
+    upsert, close, legacy = (str(s) for s in db.statements)
     assert "ON CONFLICT ON CONSTRAINT uq_exposure_findings_source_asset_finding" in upsert
     assert close.startswith("UPDATE exposure_findings") and "finding_key NOT IN" in close
+    assert legacy.startswith("DELETE FROM exposure_findings") and "asset_key IN" in legacy
 
 
 async def test_a_delivery_closes_nothing() -> None:

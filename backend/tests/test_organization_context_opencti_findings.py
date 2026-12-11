@@ -218,7 +218,8 @@ def test_the_read_filter_takes_the_destination_filters_4944() -> None:
     flt = cti.finding_filter(
         {"finding_severities": ["critical"], "finding_kev": True, "finding_min_cvss": 9, "finding_kinds": ["code_flaw"]}
     )
-    assert flt.kinds == ("vulnerability",) and flt.states == ("open",)
+    # #5062: the card's kinds are read as chosen; what OpenCTI cannot receive is a counted skip.
+    assert flt.kinds == ("code_flaw",) and flt.states == ("open",)
     assert flt.severities == ("critical",) and flt.kev is True and flt.min_cvss == 9.0
     assert flt.stable_assets_only is False
     assert cti.finding_filter({}).kev is None and cti.finding_filter({}).min_cvss is None
