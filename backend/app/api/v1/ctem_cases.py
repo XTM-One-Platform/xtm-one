@@ -139,6 +139,12 @@ class CaseTicketRelink(BaseModel):
     key: str | None = Field(default=None, max_length=120)
 
 
+class CaseTicketDetach(BaseModel):
+    """Detach a case's managed ticket (#4935): out of the sync, kept in history, no new ticket."""
+
+    reason: str | None = Field(default=None, max_length=500)
+
+
 class CaseBulkUpdate(CaseUpdate):
     """One change applied to several cases; each case is checked and changed on its own."""
 
@@ -1650,6 +1656,48 @@ async def relink_ctem_case_ticket(
         message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
         raise HTTPException(status_code=422, detail={"code": "not_connected", "message": message})
     if answer.get("action") not in ticketing.RELINK_DONE:
+        message = "; ".join(answer.get("notes") or []) or "nothing changed"
+        raise HTTPException(status_code=422, detail={"code": str(answer.get("code") or ""), "message": message})
+    await db.commit()
+    await case_loop.publish_pending(pending)
+    refreshed = await visible_case(db, case_id, str(user.id), vertical)
+    if refreshed is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return refreshed[1]
+
+
+@router.post("/{case_id}/ticket/detach")
+async def detach_ctem_case_ticket(
+    case_id: uuid.UUID,
+    body: CaseTicketDetach | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Detach the case's managed ticket (#4935): no relink and no new ticket; the ticket stays in the history.
+
+    The sync never pulls, pushes, re-tests or reopens it again, and the case gets an audit note.
+    422 with ``{code, message}`` when nothing changed, *code* one of ``ticketing.DETACH_REFUSALS``.
+    """
+    _require_xtm_one()
+    vertical = normalize_vertical(getattr(user, "ctem_vertical", None))
+    shown = await visible_case(db, case_id, str(user.id), vertical, for_update=True)
+    if shown is None or demo_hidden_from(shown[0][0], user):
+        raise HTTPException(status_code=404, detail="Case not found")
+    (case, rows, _), _ = shown
+    await require_acts_on(db, user, rows, vertical)
+    pending = case_loop.PendingEvents()
+    answer = await ticketing.sync_one(
+        db,
+        case,
+        events=pending,
+        detach=True,
+        actor=str(user.id),
+        detach_reason=(body.reason if body else None) or "",
+    )
+    if not answer.get("connected"):
+        message = str(answer.get("reason") or ticketing.NOT_CONNECTED)
+        raise HTTPException(status_code=422, detail={"code": "not_connected", "message": message})
+    if answer.get("action") != "detached":
         message = "; ".join(answer.get("notes") or []) or "nothing changed"
         raise HTTPException(status_code=422, detail={"code": str(answer.get("code") or ""), "message": message})
     await db.commit()

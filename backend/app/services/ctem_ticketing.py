@@ -281,11 +281,20 @@ async def cap_refusal(
     }
 
 
+#: The names of a ticket closed without the work done (#4935): a status or a resolution matching one maps to
+#: ``cancelled`` before the system's own category, so a Jira "Done" with resolution "Won't Do" is never ``done``.
+_CANCEL_NAMES: tuple[str, ...] = (
+    "cancel",
+    "won't do",
+    "won\u2019t do",
+    "wont do",
+    "reject",
+    "declin",
+    "duplicate",
+)
 #: Status categories each system reports, in order: the first name that matches wins.
 _CATEGORY_STATUS: tuple[tuple[str, str], ...] = (
-    ("cancel", "cancelled"),
-    ("won't do", "cancelled"),
-    ("reject", "cancelled"),
+    *((needle, "cancelled") for needle in _CANCEL_NAMES),
     ("done", "done"),
     ("resolved", "done"),
     ("closed", "done"),
@@ -329,15 +338,42 @@ _SERVICENOW_STATE_OF: dict[str, dict[str, str]] = {
 SERVICENOW_TABLES: tuple[str, ...] = tuple(_SERVICENOW_STATES)
 
 
-def map_status(name: str, *, status_map: dict[str, str] | None = None, category: str = "", table: str = "") -> str:
-    """The case ticket status of a system status *name* (customer map, then category, then the name).
+def is_cancel_name(name: str) -> bool:
+    """Whether a status or resolution *name* says the ticket was closed without the work done (#4935)."""
+    lowered = (name or "").strip().lower()
+    return bool(lowered) and any(needle in lowered for needle in _CANCEL_NAMES)
+
+
+def map_status(
+    name: str,
+    *,
+    status_map: dict[str, str] | None = None,
+    category: str = "",
+    table: str = "",
+    resolution: str = "",
+    resolution_map: dict[str, str] | None = None,
+) -> str:
+    """The case ticket status of a system status *name*: the customer maps, then the cancel names, then the
+    category, then the name.
 
     *table* is the ServiceNow table whose state numbers *name* is read with (``incident`` when empty).
+    *resolution* is the Jira resolution (#4935): ``resolution_map`` reads it after ``status_map``; a
+    resolution named like Won't Do, Cancelled, Declined or Duplicate maps to ``cancelled`` unless the
+    ticket is in a ``new`` or ``indeterminate`` category (a resolution left on an open issue). A status
+    named that way maps to ``cancelled`` whatever its category.
     """
     raw = (name or "").strip()
     for key, value in (status_map or {}).items():
         if key.strip().lower() == raw.lower() and value in case_loop.TICKET_STATUSES:
             return value
+    closed = category not in ("new", "indeterminate")
+    resolved = (resolution or "").strip()
+    if resolved and closed:
+        for key, value in (resolution_map or {}).items():
+            if key.strip().lower() == resolved.lower() and value in case_loop.TICKET_STATUSES:
+                return value
+    if is_cancel_name(raw) or (closed and is_cancel_name(resolved)):
+        return "cancelled"
     if category in _JIRA_CATEGORY:
         return _JIRA_CATEGORY[category]
     states = _SERVICENOW_STATES.get(table or "incident", {})
@@ -504,29 +540,69 @@ def _when(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _last_failed_retest(case: CtemCase) -> datetime | None:
+    """When the case's newest failed re-test was recorded, else ``None``."""
+    for validation in reversed(list(case.validations or [])):
+        if isinstance(validation, dict) and validation.get("result") == "failed":
+            return _when(validation.get("at"))
+    return None
+
+
+def closed_by_owner(ticket: dict[str, Any]) -> bool:
+    """Whether *ticket* was closed without the work done by its owner (#4935): ``cancelled``, not by the case."""
+    return ticket.get("status") == "cancelled" and not (ticket.get("sync") or {}).get("closed_by_case")
+
+
 def needs_reopen(case: CtemCase, ticket: dict[str, Any]) -> bool:
     """Whether a closed ticket must reopen: the case is open again after the sync closed it,
     or a re-test failed after the ticket reached done.
 
     A ticket done while its case waits for the re-test is not reopened: that is
     the normal path (ticket done, re-test asked, the case closes on its result).
+    A ticket its owner closed without the work done (#4935) is never reopened, and
+    with ``on_reopen: off`` a reopen declined once waits for a newer failed re-test.
     """
     if case.state not in OPEN_STATES or ticket.get("status") not in ("done", "cancelled"):
         return False
-    if (ticket.get("sync") or {}).get("closed_by_case"):
+    if closed_by_owner(ticket):
+        return False
+    sync = ticket.get("sync") or {}
+    failed_at = _last_failed_retest(case)
+    declined = _when(sync.get("reopen_declined_at"))
+    if declined is not None and (failed_at is None or failed_at <= declined):
+        return False
+    if sync.get("closed_by_case"):
         return True
     closed_at = _when(ticket.get("at"))
-    for validation in reversed(list(case.validations or [])):
-        if not isinstance(validation, dict) or validation.get("result") != "failed":
-            continue
-        failed_at = _when(validation.get("at"))
-        return failed_at is not None and (closed_at is None or failed_at > closed_at)
-    return False
+    return failed_at is not None and (closed_at is None or failed_at > closed_at)
+
+
+def reopen_reason(case: CtemCase) -> str:
+    """Why the sync reopens a case's ticket, in the words its comment carries (#4935)."""
+    failed_at = _last_failed_retest(case)
+    if failed_at is not None:
+        return f"the re-test failed on {failed_at.date().isoformat()}"
+    return "the case was reopened"
+
+
+def reopen_comment(case: CtemCase, *, base_url: str = "") -> str:
+    """The comment every automatic reopen writes on the ticket (#4935): the case and the reason."""
+    link = f" ({base_url.rstrip('/')}/xtm-one/ctem/cases/{case.id})" if base_url else ""
+    return (
+        f'Reopened by XTM One: CTEM case {case.id}{link} "{case.title}" is open again because '
+        f"{reopen_reason(case)}. Close this ticket as Won't Do (or Cancelled) if no action is expected from you: "
+        "XTM One then detaches it from the case and never reopens it."
+    )
 
 
 def is_retired(ticket: object) -> bool:
-    """Whether a ticket entry was taken out of the sync by a relink or a recreate (#3174): history only."""
+    """Whether a ticket entry was taken out of the sync by a relink, a recreate (#3174) or a detach (#4935)."""
     return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("retired_at"))
+
+
+def is_detached(ticket: object) -> bool:
+    """Whether a ticket entry was detached from its case (#4935): closed by its owner, or by a person."""
+    return isinstance(ticket, dict) and bool((ticket.get("sync") or {}).get("detached_at"))
 
 
 def managed_ticket(case: CtemCase) -> dict[str, Any] | None:
@@ -557,6 +633,56 @@ def retire_ticket(case: CtemCase, ticket: dict[str, Any], now: datetime, *, reas
     case.tickets = [retired if t is ticket else (dict(t) if isinstance(t, dict) else t) for t in (case.tickets or [])][
         -20:
     ]
+
+
+#: #4935: the reason of the case note a detach writes.
+DETACH_NOTE_REASON = "ticket detached #4935"
+#: #4935: the reason of the case note an ``on_reopen: off`` reopen writes instead of reopening.
+REOPEN_OFF_REASON = "ticket not reopened, on_reopen off #4935"
+
+
+def detach_ticket(
+    db: AsyncSession,
+    case: CtemCase,
+    ticket: dict[str, Any],
+    now: datetime,
+    *,
+    reason: str,
+    actor: str = "system",
+) -> None:
+    """Take *ticket* out of the sync without linking or opening another (#4935). The caller commits.
+
+    The ticket is retired (:func:`retire_ticket`, kept in the case history) with
+    ``detached_at`` and ``detached_reason`` on its sync record, and the case gets one
+    ``note`` event naming it: the sync never reads, pushes, re-tests or reopens it again.
+    """
+    key = str(ticket.get("key") or "")
+    marked = {
+        **ticket,
+        "sync": {**(ticket.get("sync") or {}), "detached_at": now.isoformat(), "detached_reason": reason[:200]},
+    }
+    case.tickets = [marked if t is ticket else t for t in (case.tickets or [])]
+    retire_ticket(case, marked, now, reason=f"detached: {reason}")
+    db.add(
+        CtemCaseEvent(
+            case_id=case.id,
+            actor=actor,
+            kind="note",
+            at=now,
+            to_value=f"ticket {ticket.get('integration')}:{key} detached from the case: {reason}"[
+                : case_loop.COLUMN_MAX
+            ],
+            reason=DETACH_NOTE_REASON,
+            evidence=f"{ticket.get('integration')}:{key}",
+        )
+    )
+
+
+def owner_closure_reason(ticket: dict[str, Any]) -> str:
+    """The detach reason of a ticket its owner closed without the work done (#4935)."""
+    name = str((ticket.get("sync") or {}).get("external_status") or "").strip()
+    said = f" ({name})" if name else ""
+    return f"closed by its owner without the work done{said}: no re-test asked, never reopened"
 
 
 def of_integration(value: object, integration: str, provider: str) -> bool:
@@ -761,6 +887,8 @@ def _sync_record(state: str, now: datetime, adapter: Any, correlation: str, **ex
 RELINK_REFUSALS = ("key_unreadable", "already_linked", "no_ticket_to_replace", "case_not_open", "not_connected")
 #: The relink actions that changed the case (``pending``: the new ticket's creation failed and is retried).
 RELINK_DONE = ("relinked", "created", "pending")
+#: Why a detach changed nothing (#4935).
+DETACH_REFUSALS = ("no_ticket_to_detach", "not_connected")
 
 
 @dataclass
@@ -821,6 +949,11 @@ async def ensure_ticket(
     )
     try:
         remote = await adapter.find(draft.correlation)
+        # #4935: a ticket detached from the case (closed by its owner, or by a person) is never taken back.
+        if remote is not None and any(
+            is_detached(t) and str(t.get("key") or "") == remote.key for t in case.tickets or []
+        ):
+            remote = None
         if remote is None:
             remote = await adapter.create(draft)
             outcome.created = True
@@ -941,14 +1074,51 @@ async def push_case_state(
     ticket = managed_ticket(case)
     if ticket is None:
         return outcome
+    if closed_by_owner(ticket):
+        # #4935: a ticket its owner closed without the work done is never written again: detached.
+        detach_ticket(db, case, ticket, now, reason=owner_closure_reason(ticket))
+        outcome.updated = True
+        outcome.notes.append("the ticket was closed without the work done: detached from the case")
+        return outcome
     wanted = target_status(case)
     reopen = needs_reopen(case, ticket)
     correlation = (ticket.get("sync") or {}).get("correlation") or correlation_of(case)
     draft = draft_of(case, sync, base_url=base_url, provider=adapter.provider)
+    on_reopen = getattr(sync, "on_reopen", "reopen")
+    if reopen and on_reopen == "off":
+        # #4935: the settings never reopen a ticket: one case note, and the ticket waits for a newer failed re-test.
+        db.add(
+            CtemCaseEvent(
+                case_id=case.id,
+                actor="system",
+                kind="note",
+                at=now,
+                to_value=(
+                    f"ticket {ticket.get('integration')}:{ticket.get('key')} not reopened (on_reopen off): "
+                    f"{reopen_reason(case)}"
+                )[: case_loop.COLUMN_MAX],
+                reason=REOPEN_OFF_REASON,
+                evidence=f"{ticket.get('integration')}:{ticket.get('key')}",
+            )
+        )
+        case_loop.record_ticket(
+            db,
+            case,
+            integration=str(ticket.get("integration")),
+            key=str(ticket["key"]),
+            url=ticket.get("url"),
+            status=str(ticket.get("status") or "done"),
+            now=now,
+            sync={**(ticket.get("sync") or {}), "reopen_declined_at": now.isoformat()},
+        )
+        outcome.notes.append("on_reopen off: the ticket was not reopened, a case note says why")
+        return outcome
     try:
-        if reopen and getattr(sync, "on_reopen", "reopen") == "linked":
+        if reopen and on_reopen == "linked":
             linked = await adapter.create(draft)
-            await adapter.comment(linked.key, f"Reopened from {ticket.get('key')}: the re-test failed.")
+            await adapter.comment(
+                linked.key, f"Reopened from {ticket.get('key')}. {reopen_comment(case, base_url=base_url)}"
+            )
             case_loop.record_ticket(
                 db,
                 case,
@@ -970,6 +1140,12 @@ async def push_case_state(
             outcome.created = True
             return outcome
         remote = await adapter.update(str(ticket["key"]), draft, status="open" if reopen else wanted)
+        if reopen:
+            # #4935: every automatic reopen says on the ticket which case and why.
+            try:
+                await adapter.comment(str(ticket["key"]), reopen_comment(case, base_url=base_url))
+            except TicketingError as exc:
+                logger.warning("CTEM ticket %s reopened without its comment: %s", ticket.get("key"), exc)
     except TicketingError as exc:
         _mark(db, case, ticket, adapter, "error", now, error=str(exc), fix=exc.fix, fix_code=exc.fix_code)
         outcome.error = str(exc)
@@ -1017,6 +1193,11 @@ async def pull_ticket_status(
     ticket = managed_ticket(case)
     if ticket is None:
         return outcome
+    if closed_by_owner(ticket):
+        # #4935: a ticket set ``cancelled`` (by hand, or by a pull that could not detach it) is detached, never
+        # overwritten by the next pull.
+        detach_ticket(db, case, ticket, now, reason=owner_closure_reason(ticket))
+        return SyncOutcome(updated=True, notes=["the ticket was closed without the work done: detached from the case"])
     correlation = (ticket.get("sync") or {}).get("correlation") or correlation_of(case)
     try:
         remote = remote or await adapter.read_status(str(ticket["key"]))
@@ -1053,9 +1234,18 @@ async def pull_ticket_status(
             priority=remote.priority or str((ticket.get("sync") or {}).get("priority") or ""),
             closed_by_case=bool((ticket.get("sync") or {}).get("closed_by_case"))
             and remote.status in ("done", "cancelled"),
+            # #4935: a reopen ``on_reopen: off`` declined stays declined until a newer failed re-test.
+            reopen_declined_at=(ticket.get("sync") or {}).get("reopen_declined_at"),
         ),
     )
     outcome.updated = before != remote.status
+    refreshed = managed_ticket(case)
+    if refreshed is not None and closed_by_owner(refreshed):
+        # #4935: closed by its owner without the work done: no re-test, detached, never reopened.
+        detach_ticket(db, case, refreshed, now, reason=owner_closure_reason(refreshed))
+        outcome.updated = True
+        outcome.notes.append("the ticket was closed by its owner without the work done: detached from the case")
+        return outcome
     if (
         outcome.updated
         and remote.status == "done"
@@ -1160,9 +1350,12 @@ class JiraAdapter:
         *,
         status_map: dict[str, str] | None = None,
         site_url: str = "",
+        resolution_map: dict[str, str] | None = None,
     ):
         #: The REST base: the OAuth API gateway ``https://api.atlassian.com/ex/jira/<cloud_id>``.
         self.base = base
+        #: The Jira resolution name to a case ticket status (``TicketingSync.resolution_map``, #4935).
+        self.resolution_map = resolution_map or {}
         #: The site a person opens (``https://<site>.atlassian.net``, #3924); ``""`` when unknown.
         self.site_url = site_url
         self.headers = headers
@@ -1376,17 +1569,25 @@ class JiraAdapter:
         status = fields.get("status") or {}
         name = str(status.get("name") or "")
         category = str((status.get("statusCategory") or {}).get("key") or "")
+        # #4935: the resolution tells a ticket closed "Won't Do" from one done.
+        resolution = str((fields.get("resolution") or {}).get("name") or "")
         key = str(issue.get("key") or "")
         return RemoteTicket(
             key=key,
             url=self._browse(key),
-            status=map_status(name, status_map=self.status_map, category=category),
-            external_status=name,
+            status=map_status(
+                name,
+                status_map=self.status_map,
+                category=category,
+                resolution=resolution,
+                resolution_map=self.resolution_map,
+            ),
+            external_status=f"{name} ({resolution})" if resolution and category == "done" else name,
             priority=str((fields.get("priority") or {}).get("name") or ""),
         )
 
     async def find(self, correlation: str) -> RemoteTicket | None:
-        body = {"jql": f'labels = "{correlation}"', "fields": ["status", "priority"], "maxResults": 1}
+        body = {"jql": f'labels = "{correlation}"', "fields": ["status", "priority", "resolution"], "maxResults": 1}
         data = await self._call("post", "search/jql", "find the CTEM ticket", json=body)
         issues = data.get("issues") or []
         return self._remote(issues[0]) if issues else None
@@ -1511,7 +1712,9 @@ class JiraAdapter:
         )
 
     async def read_status(self, key: str) -> RemoteTicket:
-        data = await self._issue_call(key, "get", f"issue/{key}", f"read {key}", params={"fields": "status,priority"})
+        data = await self._issue_call(
+            key, "get", f"issue/{key}", f"read {key}", params={"fields": "status,priority,resolution"}
+        )
         return self._remote(data)
 
 
@@ -1966,6 +2169,26 @@ async def relink_ticket(
     return outcome
 
 
+def detach_managed_ticket(
+    db: AsyncSession, case: CtemCase, *, now: datetime | None = None, actor: str = "system", reason: str = ""
+) -> SyncOutcome:
+    """Detach the case's managed ticket by hand (#4935): no relink, no new ticket. The caller commits.
+
+    The ticket stays in the case history (:func:`detach_ticket`, an audit note on the
+    case); the next sync pass neither pulls nor pushes it, and a re-test never reopens it.
+    """
+    now = now or datetime.now(UTC)
+    current = managed_ticket(case)
+    if current is None:
+        return SyncOutcome(notes=["the case has no synced ticket to detach"], code="no_ticket_to_detach")
+    said = (reason or "").strip()[:160]
+    detach_ticket(db, case, current, now, reason=f"detached by {actor}" + (f": {said}" if said else ""), actor=actor)
+    _drop_pending_creation(case)
+    return SyncOutcome(
+        updated=True, action="detached", notes=[f"the ticket {current.get('key')} is detached from the case"]
+    )
+
+
 def _frame_if_moved(
     events: case_loop.PendingEvents | None, case: CtemCase, outcome: SyncOutcome, now: datetime
 ) -> None:
@@ -1987,6 +2210,9 @@ async def sync_one(
     relink_key: str = "",
     recreate: bool = False,
     steps: Sequence[str] = (),
+    detach: bool = False,
+    actor: str = "system",
+    detach_reason: str = "",
 ) -> dict[str, Any]:
     """Sync one case now with the declared ticketing target, for the Mobilization role's tool. The caller commits.
 
@@ -2008,7 +2234,11 @@ async def sync_one(
     adapter = await adapter_for(db, profile)
     if isinstance(adapter, str):
         return {"connected": False, "reason": adapter, "settings": SETTINGS_PATH}
-    if relink_key.strip() or recreate:
+    if detach:
+        # #4935: one ticket out of the sync, without linking or opening another.
+        outcome = detach_managed_ticket(db, case, now=now, actor=actor, reason=detach_reason)
+        _frame_if_moved(events, case, outcome, now or datetime.now(UTC))
+    elif relink_key.strip() or recreate:
         outcome = await relink_ticket(
             db,
             case,
@@ -2208,6 +2438,7 @@ async def apply_inbound_status(
     provider: str = "jira",
     events: case_loop.PendingEvents | None = None,
     now: datetime | None = None,
+    resolution: str = "",
 ) -> SyncOutcome | None:
     """Apply a ticket status an inbound event carried to the case that manages that ticket.
 
@@ -2273,8 +2504,10 @@ async def apply_inbound_status(
                 status_map=dict(getattr(sync, "status_map", {}) or {}),
                 category=category,
                 table=(getattr(sync, "record_type", "") or "incident") if provider == "servicenow" else "",
+                resolution=resolution,
+                resolution_map=dict(getattr(sync, "resolution_map", {}) or {}),
             ),
-            external_status=status_name,
+            external_status=f"{status_name} ({resolution})" if resolution and category == "done" else status_name,
         )
         # The status is given (``remote``): pull_ticket_status reads only the adapter's provider name.
         outcome = await pull_ticket_status(db, case, source, sync, remote=remote, now=now)
@@ -2303,6 +2536,8 @@ async def apply_jira_delivery(integration_id: str, payload: Any) -> SyncOutcome 
     if not name:
         return None
     category = str((status.get("statusCategory") or {}).get("key") or "")
+    raw_resolution = fields.get("resolution")
+    resolution = str(raw_resolution.get("name") or "") if isinstance(raw_resolution, dict) else ""
     pending = case_loop.PendingEvents()
     try:
         async with async_session() as db:
@@ -2313,6 +2548,7 @@ async def apply_jira_delivery(integration_id: str, payload: Any) -> SyncOutcome 
                 status_name=name,
                 category=category,
                 events=pending,
+                resolution=resolution,
             )
             if outcome is None:
                 return None
@@ -2492,7 +2728,14 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
         if not base or not access:
             return "the Jira integration has no site or token"
         site = await jira_site_url(integration, access_token=access)
-        return JiraAdapter(base, jira_headers(access), project, status_map=status_map, site_url=site)
+        return JiraAdapter(
+            base,
+            jira_headers(access),
+            project,
+            status_map=status_map,
+            site_url=site,
+            resolution_map=dict(getattr(sync, "resolution_map", {}) or {}),
+        )
     from app.integrations.providers.servicenow._common import build_servicenow_headers, parse_servicenow_token
 
     base, user, password = parse_servicenow_token(token)
