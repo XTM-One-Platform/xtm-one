@@ -217,8 +217,7 @@ class _Rows:
 
 
 class _SyncDb:
-    """The user's memberships and the asserted groups, by the table queried;
-    no agent is shared with a group the user leaves."""
+    """The user's memberships and the asserted groups, by the table queried."""
 
     def __init__(self, memberships, groups):
         self.memberships = memberships
@@ -229,7 +228,7 @@ class _SyncDb:
     async def execute(self, stmt):
         rendered = str(stmt)
         if "FROM agents" in rendered or "FROM work_items" in rendered:
-            # No agent shared with the group, no open decision waiting on it (#4799).
+            # The handovers judged again after the sync, and no open decision waiting on the group (#4799).
             return _Rows([])
         if "FROM group_members" in rendered:
             return _Rows(self.memberships)
@@ -333,7 +332,10 @@ class _ScriptedDb:
         self.added: list = []
         self.deleted: list = []
 
-    async def execute(self, _stmt):
+    async def execute(self, stmt):
+        if "FROM agents" in str(stmt):
+            # The handovers judged again after the merge: no agent here.
+            return _Rows([])
         return _Rows(self._answers.pop(0))
 
     def add(self, obj):
@@ -408,6 +410,10 @@ class _Result:
     def all(self):
         # No group has auto join on in this fake (#1901).
         return []
+
+    def scalars(self):
+        # The handovers judged again at sign-in: no agent here.
+        return self
 
 
 class _AcsDb:

@@ -2264,6 +2264,10 @@ export interface Agent {
   /** The integrations it binds that its owner can no longer see: its runs
    *  refuse their tools. Sent by GET /agents/{id} to a viewer who may edit it. */
   orphaned_integrations?: { id: string; name: string; provider: string }[] | null;
+  /** Its handover targets that grant nothing (deprecated, or refused by the
+   *  fleet exposure rule), named only when the viewer may open them. Sent by
+   *  GET /agents/{id} to a viewer who may edit it. */
+  deprecated_handovers?: { id: string; name: string | null; reason?: "deprecated" | "not_exposed" }[] | null;
   integration_template_bindings: string[] | null;
   mcp_server_ids: string[] | null;
   custom_tool_ids: string[] | null;
@@ -2317,6 +2321,8 @@ export interface Agent {
    */
   knowledge_base_permissions: Record<string, "read" | "write"> | null;
   handover_agent_ids: string[] | null;
+  /** Handover targets it keeps but no longer reaches: deprecated, inactive until shared back. */
+  deprecated_handover_agent_ids?: string[] | null;
   handover_types: Record<string, string> | null;
   work_item_owner_agent_ids?: string[] | null;
   trace_supervision_target_agent_ids?: string[] | null;

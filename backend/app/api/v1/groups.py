@@ -934,6 +934,9 @@ async def add_members(
         after_commit.add(
             invalidate_membership_quota_cache, [member.user_id for member in added]
         )
+        from app.services.fleets import refresh_handovers_of_members
+
+        await refresh_handovers_of_members(db, [uuid.UUID(m.user_id) for m in added])
         names = ", ".join(m.full_name for m in added)
         await log_audit(
             db,
@@ -999,9 +1002,9 @@ async def remove_member(
     )
 
     await db.delete(member)
-    from app.services.agent_bindings import unlink_agents_shared_with_group
+    from app.services.fleets import refresh_handovers_of_members
 
-    await unlink_agents_shared_with_group(db, gid)
+    await refresh_handovers_of_members(db, [uid])
     await reroute_if_emptied(db, [gid], actor=admin, request=request, why="its group lost its last active member")
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()

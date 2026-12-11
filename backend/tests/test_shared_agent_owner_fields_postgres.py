@@ -9,9 +9,15 @@ Against PostgreSQL and the agents REST route, as the grantees themselves:
 - when an agent stops reaching someone (a grant removed, company-managed made
   private, through the REST route or the agent-builder tool; or the person
   leaves a group it is shared with, through the groups route, SCIM or the SSO
-  login sync; or that group is deleted), that person's agents stop naming it as
-  a handover target or a work-item owner, while agents of people who still
-  reach it keep it.
+  login sync; or that group is deleted), nothing their agents store is
+  rewritten: their handover targets and work-item rosters still name it, and
+  the next run or turn acting for them skips it, logged with its reason - the
+  handover the agent's owner no longer holds grants nothing, the roster drops
+  a peer the acting person no longer reaches, a work item for it is refused.
+  Sharing it back makes it reachable again, with no repair;
+- a shared agent run by someone it is shared with reaches its owner's
+  handover peers, files work items for them and offers the roster the acting
+  person may open, as before.
 
 ``integration``-marked and skips when PostgreSQL is unreachable, like its
 neighbours; the temporary database is the shared ``tests/scratch_database.py``.
@@ -19,6 +25,7 @@ neighbours; the temporary database is the shared ``tests/scratch_database.py``.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -26,6 +33,7 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every table on Base.metadata
@@ -33,14 +41,21 @@ from app.api import auth_sso, deps
 from app.api.v1 import agents as agents_api
 from app.api.v1 import groups as groups_api
 from app.api.v1 import scim as scim_api
+from app.api.v1 import users as users_api
+from app.api.v1.helpers import get_user_group_ids
 from app.core.database import get_db
 from app.models.agent import Agent
 from app.models.group import Group, GroupMember
 from app.models.integration import Integration
 from app.models.user import User
-from app.services.builtin_tools import build_agent_builder_tool
+from app.services import work_item as wi_service
+from app.services.builtin_tools import build_agent_builder_tool, load_work_item_peers
+from app.services.company_managed_writes import agent_writer
+from app.services.fleet_runs import active_handover_target_clause
+from app.services.fleets import configured_handover_reach, handover_peer_clause, refresh_deprecated_handovers
 from app.tools.base import ToolCall
 from tests.scratch_database import ALL_TABLES, scratch_database
+from tests.test_work_item_workspace_scope_postgres import _pointed_at_db
 
 pytestmark = pytest.mark.integration
 
@@ -59,6 +74,7 @@ async def _client(session_factory: async_sessionmaker, user: User) -> AsyncItera
     app = FastAPI()
     app.include_router(agents_api.router, prefix="/api/v1/agents")
     app.include_router(groups_api.router, prefix="/api/v1/groups")
+    app.include_router(users_api.router, prefix="/api/v1/users")
 
     async def _get_db():
         async with session_factory() as db:
@@ -67,6 +83,9 @@ async def _client(session_factory: async_sessionmaker, user: User) -> AsyncItera
 
     app.dependency_overrides[deps.get_current_user] = lambda: user
     app.dependency_overrides[get_db] = _get_db
+    # The licence gate is not under test here.
+    app.dependency_overrides[deps.require_agentic_ai] = lambda: None
+    app.dependency_overrides[deps.require_ai_enabled] = lambda: None
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
@@ -147,7 +166,54 @@ ALL_KEPT = {
     "handover_conditions": True,
     "work_item_owner_agent_ids": True,
 }
-ALL_GONE = dict.fromkeys(ALL_KEPT, False)
+
+
+async def _run_peers(sessions, holder_id: uuid.UUID, person: User) -> set[uuid.UUID]:
+    """The handover peers a run or chat turn of *holder_id* acting for *person*
+    loads: the composition of the assignment engine's and the chat's peer load."""
+    async with sessions() as session:
+        holder = await session.get(Agent, holder_id)
+        configured = [uuid.UUID(h) for h in holder.handover_agent_ids or []]
+        group_ids = await get_user_group_ids(session, person.id)
+        granted = await configured_handover_reach(session, holder.id, configured)
+        rows = await session.execute(
+            select(Agent.id).where(
+                Agent.id.in_(configured),
+                Agent.enabled.is_(True),
+                handover_peer_clause(person.id, group_ids, granted),
+                active_handover_target_clause(),
+            )
+        )
+        return set(rows.scalars().all())
+
+
+async def _roster(sessions, holder_id: uuid.UUID, person: User) -> list[str]:
+    """The work-item peers a run of *holder_id* acting for *person* offers."""
+    async with sessions() as session:
+        roster = list((await session.get(Agent, holder_id)).work_item_owner_agent_ids or [])
+    async with _pointed_at_db(sessions):
+        return [peer["id"] for peer in await load_work_item_peers(owner_agent_ids=roster, user_id=str(person.id))]
+
+
+async def _hand_off(sessions, holder_id: uuid.UUID, person: User, owner_agent_id: uuid.UUID) -> dict:
+    """*holder_id*'s run acting for *person* files a work item for *owner_agent_id*."""
+    async with _pointed_at_db(sessions):
+        return await wi_service.create_work_item(
+            title="hand-off",
+            user_id=str(person.id),
+            owner_agent_id=str(owner_agent_id),
+            created_by_agent_id=str(holder_id),
+            workspace_id=None,
+            writer=agent_writer(is_company_managed=False, agent_id=holder_id),
+        )
+
+
+def _skip_reasons(caplog: pytest.LogCaptureFixture, target_id: uuid.UUID) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if str(target_id) in r.getMessage() and ("not granted" in r.getMessage() or "skipped" in r.getMessage())
+    ]
 
 
 async def test_only_a_manager_reads_the_web_token_of_a_shared_agent() -> None:
@@ -226,7 +292,12 @@ async def test_an_agent_shared_with_people_only_names_the_owners_personal_integr
             ]
 
 
-async def test_removing_a_grant_unlinks_the_agents_of_whoever_lost_it() -> None:
+
+
+async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
     async with _database() as sessions:
         async with sessions() as db:
             sam = await _user(db, "Sam")
@@ -244,47 +315,168 @@ async def test_removing_a_grant_unlinks_the_agents_of_whoever_lost_it() -> None:
             )
             db.add(target)
             await db.flush()
-            other = _agent(sam, "Other")
+            other = _agent(
+                sam, "Other", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"}
+            )
             db.add(other)
             await db.flush()
             alices = _pointing_at(alice, "Alice desk", target)
             # Alice's agent also names another agent she keeps.
             alices.handover_agent_ids = [str(target.id), str(other.id)]
             alices.handover_types = {str(target.id): "transfer", str(other.id): "delegate"}
-            other.shared_user_ids = [str(alice.id)]
-            other.shared_user_permissions = {str(alice.id): "read_only"}
             maries = _pointing_at(marie, "Marie desk", target)
             sams = _pointing_at(sam, "Sam desk", target)
             admins = _pointing_at(admin, "Admin desk", target)
             db.add_all([alices, maries, sams, admins])
             await db.commit()
-            target_id = target.id
+            target_id, other_id = target.id, other.id
             ids = {"alice": alices.id, "marie": maries.id, "sam": sams.id, "admin": admins.id}
-            other_id = str(other.id)
 
-        # Sam takes Alice's grant away: only Alice's agent is unlinked.
+        assert await _run_peers(sessions, ids["alice"], alice) == {target_id, other_id}
+        assert await _roster(sessions, ids["alice"], alice) == [str(target_id)]
+
+        # Sam takes Alice's grant away: no agent row changes.
         async with _client(sessions, sam) as client:
             removed = await client.put(f"/api/v1/agents/{target_id}", json={"shared_user_ids": None})
             assert removed.status_code == 200, removed.text
-        assert await _references(sessions, ids["alice"], target_id) == ALL_GONE
+        for holder in ids.values():
+            assert await _references(sessions, holder, target_id) == ALL_KEPT
         async with sessions() as session:
             row = await session.get(Agent, ids["alice"])
-            assert row.handover_agent_ids == [other_id]
-            assert row.handover_types == {other_id: "delegate"}
-        for kept in ("marie", "sam", "admin"):
-            assert await _references(sessions, ids[kept], target_id) == ALL_KEPT, kept
+            assert row.handover_agent_ids == [str(target_id), str(other_id)]
+            assert row.handover_types == {str(target_id): "transfer", str(other_id): "delegate"}
 
-        # Then the group's: Marie's agent follows; the owner's and an
-        # administrator's (who reaches every agent) keep it.
+        # Alice's next run skips it, with its reason; she keeps the other one.
+        caplog.clear()
+        assert await _run_peers(sessions, ids["alice"], alice) == {other_id}
+        assert await _roster(sessions, ids["alice"], alice) == []
+        with pytest.raises(wi_service.OwnerAgentUnreachableError, match="Onboarding"):
+            await _hand_off(sessions, ids["alice"], alice, target_id)
+        reasons = _skip_reasons(caplog, target_id)
+        assert any("deprecated" in r for r in reasons), reasons
+        assert any("Work-item peer" in r and "does not reach it" in r for r in reasons), reasons
+        assert await _run_peers(sessions, ids["marie"], marie) == {target_id}
+
+        # Alice still edits her agent: re-sending the whole list (as the flow
+        # map and the agent page do) keeps the lapsed target, which her agent
+        # page flags; a target she never could open is still refused.
+        async with _client(sessions, alice) as client:
+            resent = await client.put(
+                f"/api/v1/agents/{ids['alice']}",
+                json={"name": "Alice desk 2", "handover_agent_ids": [str(target_id), str(other_id)]},
+            )
+            assert resent.status_code == 200, resent.text
+            assert resent.json()["handover_agent_ids"] == [str(target_id), str(other_id)]
+            read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
+            # Deprecated, unnamed: Alice may no longer open it.
+            assert read["deprecated_handover_agent_ids"] == [str(target_id)]
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated"}]
+            hidden = await client.put(
+                f"/api/v1/agents/{ids['alice']}",
+                json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},
+            )
+            assert hidden.status_code == 400, hidden.text
+        added = await _tool(
+            alice, "update_agent", agent_id=str(ids["alice"]), handover_agent_ids=str(other_id), binding_mode="add"
+        )
+        assert "updated" in added, added
+        assert (await _references(sessions, ids["alice"], target_id))["handover_agent_ids"]
+
+        # Then the group's: Marie's runs follow; the owner and an administrator
+        # (who reaches every agent) still reach it.
         async with _client(sessions, sam) as client:
             removed = await client.put(f"/api/v1/agents/{target_id}", json={"shared_group_ids": None})
             assert removed.status_code == 200, removed.text
-        assert await _references(sessions, ids["marie"], target_id) == ALL_GONE
-        for kept in ("sam", "admin"):
-            assert await _references(sessions, ids[kept], target_id) == ALL_KEPT, kept
+        assert await _references(sessions, ids["marie"], target_id) == ALL_KEPT
+        assert await _run_peers(sessions, ids["marie"], marie) == set()
+        assert await _run_peers(sessions, ids["sam"], sam) == {target_id}
+        assert await _run_peers(sessions, ids["admin"], admin) == {target_id}
+
+        # Sharing it back is enough: nothing to repair.
+        async with _client(sessions, sam) as client:
+            shared = await client.put(
+                f"/api/v1/agents/{target_id}",
+                json={"shared_user_ids": [str(alice.id)], "shared_user_permissions": {str(alice.id): "read_only"}},
+            )
+            assert shared.status_code == 200, shared.text
+        assert await _run_peers(sessions, ids["alice"], alice) == {target_id, other_id}
+        assert await _roster(sessions, ids["alice"], alice) == [str(target_id)]
+        assert (await _hand_off(sessions, ids["alice"], alice, target_id))["title"] == "hand-off"
+        async with _client(sessions, alice) as client:
+            read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
+            assert read["deprecated_handover_agent_ids"] is None
+            assert read["deprecated_handovers"] == []
 
 
-async def test_the_agent_builder_removing_a_person_unlinks_their_agents() -> None:
+async def test_an_agent_shared_with_a_non_owner_skips_what_its_owner_lost() -> None:
+    """Carol runs Alice's agent, shared with her: it lends Alice's handover to
+    an agent Carol cannot open while Alice holds it, and nothing once Alice
+    loses it."""
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            target = _agent(
+                sam, "Onboarding", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"}
+            )
+            db.add(target)
+            await db.flush()
+            alices = _pointing_at(
+                alice,
+                "Alice desk",
+                target,
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "read_only"},
+            )
+            db.add(alices)
+            await db.commit()
+            target_id, alices_id = target.id, alices.id
+
+        assert await _run_peers(sessions, alices_id, carol) == {target_id}
+        assert (await _hand_off(sessions, alices_id, carol, target_id))["title"] == "hand-off"
+
+        async with _client(sessions, sam) as client:
+            removed = await client.put(f"/api/v1/agents/{target_id}", json={"shared_user_ids": None})
+            assert removed.status_code == 200, removed.text
+        assert await _references(sessions, alices_id, target_id) == ALL_KEPT
+        assert await _run_peers(sessions, alices_id, carol) == set()
+        with pytest.raises(wi_service.OwnerAgentUnreachableError, match="Onboarding"):
+            await _hand_off(sessions, alices_id, carol, target_id)
+
+
+async def test_a_shared_agents_run_by_a_non_owner_reaches_its_peers_as_before() -> None:
+    """Regression: Sam's agent, shared with Carol, hands over and files work
+    to Sam's private agent; Carol's run reaches it through the configured
+    handover, and offers the roster Carol may open."""
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            carol = await _user(db, "Carol")
+            peer = _agent(sam, "Peer")
+            db.add(peer)
+            await db.flush()
+            desk = _pointing_at(
+                sam,
+                "Desk",
+                peer,
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "read_only"},
+            )
+            db.add(desk)
+            await db.commit()
+            peer_id, desk_id = peer.id, desk.id
+
+        for person in (carol, sam):
+            assert await _run_peers(sessions, desk_id, person) == {peer_id}, person.full_name
+            assert (await _hand_off(sessions, desk_id, person, peer_id))["title"] == "hand-off"
+        # The roster offers what the acting person may open.
+        assert await _roster(sessions, desk_id, sam) == [str(peer_id)]
+        assert await _roster(sessions, desk_id, carol) == []
+        assert await _references(sessions, desk_id, peer_id) == ALL_KEPT
+
+
+async def test_the_agent_builder_removing_a_person_keeps_their_agents_lists() -> None:
     async with _database() as sessions:
         async with sessions() as db:
             sam = await _user(db, "Sam")
@@ -306,10 +498,12 @@ async def test_the_agent_builder_removing_a_person_unlinks_their_agents() -> Non
             sam, "update_agent", agent_id=str(target_id), users=[str(alice.id)], binding_mode="remove"
         )
         assert "updated: users" in answer, answer
-        assert await _references(sessions, alices_id, target_id) == ALL_GONE
+        assert await _references(sessions, alices_id, target_id) == ALL_KEPT
+        assert await _run_peers(sessions, alices_id, alice) == set()
+        assert await _roster(sessions, alices_id, alice) == []
 
 
-async def test_making_a_company_managed_agent_private_unlinks_everyone_else() -> None:
+async def test_making_a_company_managed_agent_private_keeps_every_list() -> None:
     async with _database() as sessions:
         async with sessions() as db:
             admin = await _user(db, "Admin", admin=True)
@@ -326,18 +520,34 @@ async def test_making_a_company_managed_agent_private_unlinks_everyone_else() ->
             target_id = target.id
             maries_id, company_id, admins_id = maries.id, company.id, admins.id
 
+        assert await _run_peers(sessions, company_id, marie) == {target_id}
+
         async with _client(sessions, admin) as client:
             made_private = await client.put(f"/api/v1/agents/{target_id}", json={"is_company_managed": False})
             assert made_private.status_code == 200, made_private.text
-        assert await _references(sessions, maries_id, target_id) == ALL_GONE
-        assert await _references(sessions, company_id, target_id) == {
-            "handover_agent_ids": False,
-            "handover_types": False,
-            "handover_conditions": False,
-            # Only an admin edits a company-managed agent's roster.
-            "work_item_owner_agent_ids": True,
-        }
-        assert await _references(sessions, admins_id, target_id) == ALL_KEPT
+        for holder in (maries_id, company_id, admins_id):
+            assert await _references(sessions, holder, target_id) == ALL_KEPT
+        assert await _run_peers(sessions, maries_id, marie) == set()
+        # The company-managed agent's handover lapses with the target's tier.
+        assert await _run_peers(sessions, company_id, marie) == set()
+        assert await _run_peers(sessions, admins_id, admin) == {target_id}
+
+        # The company-managed agent is still edited, the full list re-sent,
+        # through the route and the agent builder, and flags the lapsed target.
+        async with _client(sessions, admin) as client:
+            renamed = await client.put(
+                f"/api/v1/agents/{company_id}",
+                json={"name": "Company desk 2", "handover_agent_ids": [str(target_id)]},
+            )
+            assert renamed.status_code == 200, renamed.text
+            read = (await client.get(f"/api/v1/agents/{company_id}")).json()
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding", "reason": "deprecated"}]
+            assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["deprecated_handovers"] == []
+        rebound = await _tool(
+            admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
+        )
+        assert "updated: handover_agent_ids" in rebound, rebound
+        assert (await _references(sessions, company_id, target_id))["handover_agent_ids"]
 
 
 async def test_a_company_managed_agent_keeps_a_company_managed_target_its_creator_does_not_reach() -> None:
@@ -348,7 +558,6 @@ async def test_a_company_managed_agent_keeps_a_company_managed_target_its_creato
             admin = await _user(db, "Admin", admin=True)
             marie = await _user(db, "Marie")
             soc = await _group(db, "SOC")
-            cti = await _group(db, "CTI")
             target = _agent(
                 admin,
                 "Onboarding",
@@ -359,27 +568,20 @@ async def test_a_company_managed_agent_keeps_a_company_managed_target_its_creato
             )
             db.add(target)
             await db.flush()
-            # Created by Marie, who is in neither group.
+            # Created by Marie, who is not in the group.
             company = _pointing_at(marie, "Company desk", target, is_company_managed=True)
             maries = _pointing_at(marie, "Marie desk", target)
             db.add_all([company, maries])
+            await refresh_deprecated_handovers(db, holder_ids=[company.id, maries.id])
             await db.commit()
             target_id, company_id, maries_id = target.id, company.id, maries.id
 
-        async with _client(sessions, admin) as client:
-            widened = await client.put(
-                f"/api/v1/agents/{target_id}",
-                json={
-                    "shared_group_ids": [str(soc.id), str(cti.id)],
-                    "shared_group_permissions": {str(soc.id): "read_only", str(cti.id): "read_only"},
-                },
-            )
-            assert widened.status_code == 200, widened.text
-        assert await _references(sessions, company_id, target_id) == ALL_KEPT
-        assert await _references(sessions, maries_id, target_id) == ALL_GONE
+        assert await _run_peers(sessions, company_id, marie) == {target_id}
+        assert await _run_peers(sessions, maries_id, marie) == set()
+        assert await _references(sessions, maries_id, target_id) == ALL_KEPT
 
 
-async def test_leaving_a_group_unlinks_the_agents_of_its_former_member() -> None:
+async def test_leaving_a_group_keeps_the_former_members_lists_and_their_runs_skip_the_agent() -> None:
     """Each path a membership ends by: the groups route, SCIM, the SSO sync."""
     async with _database() as sessions:
         async with sessions() as db:
@@ -399,33 +601,72 @@ async def test_leaving_a_group_unlinks_the_agents_of_its_former_member() -> None
             )
             db.add(target)
             await db.flush()
-            desks = {person.full_name: _pointing_at(person, f"{person.full_name} desk", target) for person in (marie, nina, omar)}
+            people = {person.full_name: person for person in (marie, nina, omar)}
+            desks = {name: _pointing_at(person, f"{name} desk", target) for name, person in people.items()}
             db.add_all(desks.values())
             await db.commit()
             target_id, soc_id = target.id, soc.id
             ids = {name: desk.id for name, desk in desks.items()}
-            nina_id, omar_id, marie_id = nina.id, omar.id, marie.id
+
+        async def _reaches(name: str) -> bool:
+            return await _run_peers(sessions, ids[name], people[name]) == {target_id}
 
         async with _client(sessions, admin) as client:
-            removed = await client.delete(f"/api/v1/groups/{soc_id}/members/{marie_id}")
+            removed = await client.delete(f"/api/v1/groups/{soc_id}/members/{marie.id}")
             assert removed.status_code == 204, removed.text
-        assert await _references(sessions, ids["Marie"], target_id) == ALL_GONE
-        assert await _references(sessions, ids["Nina"], target_id) == ALL_KEPT
+        assert not await _reaches("Marie")
+        assert await _reaches("Nina")
 
         async with sessions() as db:
             group = await db.get(Group, soc_id)
-            await scim_api._change_members(db, group, add=[], remove=[str(nina_id)], replace=None)
+            await scim_api._change_members(db, group, add=[], remove=[str(nina.id)], replace=None)
             await db.commit()
-        assert await _references(sessions, ids["Nina"], target_id) == ALL_GONE
-        assert await _references(sessions, ids["Omar"], target_id) == ALL_KEPT
+        assert not await _reaches("Nina")
+        assert await _reaches("Omar")
 
         async with sessions() as db:
-            assert await auth_sso._sync_user_groups(db, await db.get(User, omar_id), [], False)
+            assert await auth_sso._sync_user_groups(db, await db.get(User, omar.id), [], False)
             await db.commit()
-        assert await _references(sessions, ids["Omar"], target_id) == ALL_GONE
+        assert not await _reaches("Omar")
+        for desk in ids.values():
+            assert await _references(sessions, desk, target_id) == ALL_KEPT
 
 
-async def test_deleting_a_group_unlinks_the_agents_of_its_members() -> None:
+async def test_a_role_change_deprecates_and_restores_an_administrators_handovers() -> None:
+    """An administrator reaches every agent: demoted, their agent's handover
+    to an agent they were never given is deprecated; promoted back, active."""
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            admin = await _user(db, "Admin", admin=True)
+            lea = await _user(db, "Lea", admin=True)
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            leas = _pointing_at(lea, "Lea desk", target)
+            db.add(leas)
+            await db.commit()
+            target_id, leas_id = target.id, leas.id
+
+        async def _deprecated() -> list | None:
+            async with sessions() as session:
+                return (await session.get(Agent, leas_id)).deprecated_handover_agent_ids
+
+        async with _client(sessions, admin) as client:
+            demoted = await client.put(f"/api/v1/users/{lea.id}/role", json={"role": "user"})
+            assert demoted.status_code == 200, demoted.text
+        assert await _deprecated() == [str(target_id)]
+        assert await _run_peers(sessions, leas_id, lea) == set()
+        assert await _references(sessions, leas_id, target_id) == ALL_KEPT
+
+        async with _client(sessions, admin) as client:
+            promoted = await client.put(f"/api/v1/users/{lea.id}/role", json={"role": "admin"})
+            assert promoted.status_code == 200, promoted.text
+        assert await _deprecated() is None
+        assert await _run_peers(sessions, leas_id, lea) == {target_id}
+
+
+async def test_deleting_a_group_keeps_its_members_lists() -> None:
     async with _database() as sessions:
         async with sessions() as db:
             sam = await _user(db, "Sam")
@@ -454,8 +695,10 @@ async def test_deleting_a_group_unlinks_the_agents_of_its_members() -> None:
         async with _client(sessions, admin) as client:
             deleted = await client.delete(f"/api/v1/groups/{soc_id}")
             assert deleted.status_code == 204, deleted.text
-        assert await _references(sessions, maries_id, target_id) == ALL_GONE
+        assert await _references(sessions, maries_id, target_id) == ALL_KEPT
         assert await _references(sessions, alices_id, target_id) == ALL_KEPT
+        assert await _run_peers(sessions, maries_id, marie) == set()
+        assert await _run_peers(sessions, alices_id, alice) == {target_id}
 
 
 async def test_merging_a_uuid_named_group_into_its_named_twin_drops_its_grants() -> None:
@@ -489,5 +732,133 @@ async def test_merging_a_uuid_named_group_into_its_named_twin_drops_its_grants()
 
         async with sessions() as session:
             assert (await session.get(Agent, via_id_id)).shared_group_ids is None
-        assert await _references(sessions, to_id_id, via_id_id) == ALL_GONE
-        assert await _references(sessions, to_name_id, via_name_id) == ALL_KEPT
+        assert await _references(sessions, to_id_id, via_id_id) == ALL_KEPT
+        assert await _run_peers(sessions, to_id_id, marie) == set()
+        assert await _run_peers(sessions, to_name_id, marie) == {via_name_id}
+
+
+async def test_deactivating_and_reactivating_an_owner_judges_their_shared_agents_handovers_again() -> None:
+    from app.services import user_deactivation
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            admin = await _user(db, "Admin", admin=True)
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            # Shared, so a deactivation hands it to the administrator.
+            desk = _pointing_at(
+                alice, "Alice desk", target, shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+            )
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            target_id, desk_id, alice_id, admin_id = target.id, desk.id, alice.id, admin.id
+
+        async def stored() -> tuple[uuid.UUID | None, list | None]:
+            async with sessions() as db:
+                row = (await db.execute(select(Agent.user_id, Agent.deprecated_handover_agent_ids).where(Agent.id == desk_id))).one()
+                return row.user_id, row.deprecated_handover_agent_ids
+
+        assert await stored() == (alice_id, [str(target_id)])
+
+        async with sessions() as db:
+            departing = await db.get(User, alice_id)
+            actor = await db.get(User, admin_id)
+            await user_deactivation.deactivate_user(db, departing, source="admin", actor=actor, actor_label="Admin")
+            await db.commit()
+        # The administrator reaches every agent: the handover is active again.
+        assert await stored() == (admin_id, None)
+
+        async with sessions() as db:
+            returning = await db.get(User, alice_id)
+            actor = await db.get(User, admin_id)
+            await user_deactivation.reactivate_user(db, returning, source="admin", actor=actor, actor_label="Admin")
+            await db.commit()
+        assert await stored() == (alice_id, [str(target_id)])
+
+
+async def test_a_duplicate_keeps_a_deprecated_handover_deprecated_and_a_deleted_target_leaves_the_mark() -> None:
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(alice, "Alice desk", target)
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            target_id, desk_id, alice_id, sam_id = target.id, desk.id, alice.id, sam.id
+
+        async with _client(sessions, alice) as client:
+            copied = await client.post(f"/api/v1/agents/{desk_id}/duplicate")
+            assert copied.status_code in (200, 201), copied.text
+        async with sessions() as db:
+            copies = (
+                await db.execute(select(Agent).where(Agent.user_id == alice_id, Agent.id != desk_id))
+            ).scalars().all()
+            assert len(copies) == 1
+            # The copy hands over to the target too, deprecated for its owner.
+            assert copies[0].handover_agent_ids == [str(target_id)]
+            assert copies[0].deprecated_handover_agent_ids == [str(target_id)]
+
+        async with sessions() as db:
+            sam_user = await db.get(User, sam_id)
+        async with _client(sessions, sam_user) as client:
+            deleted = await client.delete(f"/api/v1/agents/{target_id}")
+            assert deleted.status_code == 204, deleted.text
+        async with sessions() as db:
+            desk = await db.get(Agent, desk_id)
+            assert not desk.handover_agent_ids
+            assert desk.deprecated_handover_agent_ids is None
+
+
+async def test_the_user_admin_tools_judge_a_members_handovers_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.core import database
+    from app.services.builtin_tools import build_user_admin_tools
+
+    monkeypatch.setattr("app.services.quota.invalidate_membership_quota_cache", AsyncMock())
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            bob = await _user(db, "Bob")
+            admin = await _user(db, "Admin", admin=True)
+            soc = await _group(db, "SOC")
+            target = _agent(
+                sam, "Onboarding", shared_group_ids=[str(soc.id)], shared_group_permissions={str(soc.id): "read_only"}
+            )
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(bob, "Bob desk", target)
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            ids = {"target": target.id, "desk": desk.id, "soc": soc.id, "bob": bob.email, "admin": admin.id}
+
+        @asynccontextmanager
+        async def _session():
+            async with sessions() as session:
+                yield session
+
+        monkeypatch.setattr(database, "async_session", _session)
+        _, executor = build_user_admin_tools(user_id=str(ids["admin"]), caller_is_admin=True, agent_name="Assistant")
+
+        async def mark() -> list | None:
+            async with sessions() as db:
+                return (await db.get(Agent, ids["desk"])).deprecated_handover_agent_ids
+
+        assert await mark() == [str(ids["target"])]
+        await executor.handler("add_group_members")(group_id=str(ids["soc"]), users=[ids["bob"]])
+        assert await mark() is None
+        await executor.handler("remove_group_members")(group_id=str(ids["soc"]), users=[ids["bob"]])
+        assert await mark() == [str(ids["target"])]

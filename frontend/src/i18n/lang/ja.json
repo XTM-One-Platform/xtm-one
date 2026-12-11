@@ -24332,5 +24332,10 @@
   "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step.": "エージェントのチケットには、Mobilize で承認された、またはエージェントが指定した修復手順が 1 つ以上必要です。例: 承認された手順がない場合、チケットは空で作成されず担当者に残されます。オフ: 手順のないチケットも作成できます。",
   "Team, {count, plural, =0 {no member} one {# member} other {# members}}": "チーム、{count, plural, =0 {メンバーなし} other {メンバー # 人}}",
   "No team or account has this name": "この名前のチームまたはアカウントはありません",
-  "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {人が割り当てた未解決のケースはありません。} other {未解決のケース # 件は人が割り当てました。}}{other, plural, =0 {その他の未解決のケースにはすべて割り当てられた所有者がいます。} other {未解決のケース # 件には割り当てられた所有者がいません。}}"
+  "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}": "{person, plural, =0 {人が割り当てた未解決のケースはありません。} other {未解決のケース # 件は人が割り当てました。}}{other, plural, =0 {その他の未解決のケースにはすべて割り当てられた所有者がいます。} other {未解決のケース # 件には割り当てられた所有者がいません。}}",
+  "Deprecated handover: this agent no longer reaches its target, so it is inactive until the target is shared back": "非推奨のハンドオーバー: このエージェントは対象に到達できなくなったため、対象が再び共有されるまで無効です",
+  "Inactive while this agent no longer reaches it; active again once it is shared back.": "このエージェントがアクセスできない間は無効です。再び共有されると有効になります。",
+  "Deprecated handover target: the agent handing over to it no longer reaches it, so the handover is inactive until it is shared back.": "非推奨のハンドオーバー先: 引き継ぐエージェントはもうこの対象に到達できないため、再共有されるまでハンドオーバーは無効です。",
+  "Inactive: the target belongs to another fleet that does not expose it.": "無効: 対象は、それを公開していない別のフリートに属しています。",
+  "Remove handover": "ハンドオーバーを削除"
 }

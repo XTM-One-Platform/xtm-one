@@ -56,6 +56,7 @@ from app.api.v1.agent_import import (
     create_agent_from_bundle,
 )
 from app.api.v1.binding_access import (
+    added_entries,
     assert_channel_bot_additions_allowed,
     assert_trace_supervision_additions_allowed,
     assert_work_item_owner_additions_allowed,
@@ -163,7 +164,6 @@ from app.models.user import User
 from app.services import builtin_customer_layer
 from app.services.agent_bindings import (
     BINDING_MODELS,
-    agent_audience,
     derive_available_channel_types,
     filter_integration_bindings,
     retain_agent_bindings,
@@ -172,7 +172,6 @@ from app.services.agent_bindings import (
     revert_company_managed_to_private,
     sanitize_handover_config,
     strip_personal_bindings,
-    unlink_agent_from_lost_holders,
     validate_channel_config,
     validate_company_managed_bindings,
     validate_handover_conditions,
@@ -227,7 +226,12 @@ from app.services.element_scope import normalize_scope_enforcement
 from app.services.fleets import (
     FleetActionRefusedError,
     HomeFleet,
+    deprecated_handover_targets,
+    handover_audience,
     home_fleets_of,
+    refresh_after_agent_write,
+    refresh_deprecated_handovers,
+    refresh_handovers_of_agents,
     refused_cross_fleet_handovers,
 )
 from app.services.health.read_only import HEALTH_READ_ONLY_REFUSAL, is_health_agent
@@ -1383,6 +1387,7 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
+        response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
     return response
 
 
@@ -1869,7 +1874,7 @@ async def update_agent(
         )
 
     old_name = agent.name
-    audience_before = agent_audience(agent)
+    audience_before = handover_audience(agent)
     # Share grants and tiers are the owner's and an admin's alone (#4681).
     share_grants_before = share_grants_snapshot(agent)
     versioned_before = versioned_agent_values(agent)
@@ -2471,9 +2476,8 @@ async def update_agent(
     if owner_transferred:
         await mirror_owner_onto_assignments(db, agent)
 
-    # Whoever no longer reaches the agent stops naming it from their agents.
-    if agent_audience(agent) != audience_before:
-        await unlink_agent_from_lost_holders(db, agent)
+    # Its handovers, and those naming it, are judged again when access changed.
+    await refresh_after_agent_write(db, agent, audience_before)
 
     # Public catalog toggle (admin-only for company-managed entities)
     if body.is_public_catalog is not None:
@@ -2500,7 +2504,9 @@ async def update_agent(
             mcp_server_ids=agent.mcp_server_ids,
             knowledge_base_ids=agent.knowledge_base_ids,
             integration_bindings=agent.integration_bindings,
-            handover_agent_ids=agent.handover_agent_ids,
+            # A target already stored that has since gone private grants
+            # nothing at run time and must not block an unrelated edit.
+            handover_agent_ids=added_entries(agent.handover_agent_ids, stored_handover_agent_ids),
         )
     else:
         # Only validate binding fields that were explicitly set in this request.
@@ -2522,7 +2528,13 @@ async def update_agent(
                 if "integration_bindings" in body.model_fields_set
                 else None
             ),
-            handover_agent_ids=body.handover_agent_ids if "handover_agent_ids" in body.model_fields_set else None,
+            # Likewise a stored handover target: one its owner no longer
+            # reaches is kept, and grants again once shared back.
+            handover_agent_ids=(
+                added_entries(body.handover_agent_ids, stored_handover_agent_ids)
+                if "handover_agent_ids" in body.model_fields_set
+                else None
+            ),
             custom_tool_ids=body.custom_tool_ids if "custom_tool_ids" in body.model_fields_set else None,
             skill_ids=body.skill_ids if "skill_ids" in body.model_fields_set else None,
             prompt_ids=body.prompt_ids if "prompt_ids" in body.model_fields_set else None,
@@ -3531,25 +3543,25 @@ async def transfer_agent_owner(
     new_owner_id: str,
     keep_access: bool,
     request: Request | None = None,
-    deferred_unlink: list[Agent] | None = None,
+    deferred_refresh: list[Agent] | None = None,
 ) -> bool:
     """Give *agent* to *new_owner_id*: the one agent transfer, shared with the fleet transfer.
 
     The owner rule is :func:`apply_owner_transfer` with the owner allowed; the
     assignments follow the agent; a grant naming the new owner is dropped and,
-    with *keep_access*, the former owner keeps a ``config`` grant; whoever no
-    longer reaches the agent stops naming it from their agents. The caller
+    with *keep_access*, the former owner keeps a ``config`` grant. Its
+    handovers, and those naming it, are judged again
+    (``fleets.refresh_handovers_of_agents``), never rewritten. The caller
     commits. ``False`` when the agent already belongs to *new_owner_id*.
 
-    A batch that moves several agents passes *deferred_unlink*: an agent whose
-    audience changed is appended there instead of being unlinked at once, and
-    the caller unlinks them once every agent of the batch has moved, so a
-    reference between two agents that move together is not lost.
+    A batch that moves several agents passes *deferred_refresh*: the agent is
+    appended there instead, and the caller refreshes them once every agent of
+    the batch has moved, so a handover between two agents that move together
+    is judged with both moved.
     """
     if is_health_agent(agent):
         raise HTTPException(status_code=403, detail=HEALTH_READ_ONLY_REFUSAL)
     refuse_builtin_transfer(agent, "agent")
-    audience_before = agent_audience(agent)
     former_owner_id = agent.user_id
     moved = await apply_owner_transfer(
         db,
@@ -3565,11 +3577,10 @@ async def transfer_agent_owner(
         return False
     await mirror_owner_onto_assignments(db, agent)
     await keep_former_owner_access(db, agent, former_owner_id, keep=keep_access)
-    if agent_audience(agent) != audience_before:
-        if deferred_unlink is not None:
-            deferred_unlink.append(agent)
-        else:
-            await unlink_agent_from_lost_holders(db, agent)
+    if deferred_refresh is not None:
+        deferred_refresh.append(agent)
+    else:
+        await refresh_handovers_of_agents(db, [agent.id])
     return True
 
 
@@ -3987,6 +3998,9 @@ async def copy_agent_for_user(
             )
         )
 
+    # The copy's handovers are judged for its own owner: none inherits the
+    # source's mark, and one the copier does not reach is deprecated.
+    await refresh_deprecated_handovers(db, holder_ids=[new_agent.id])
     return new_agent, wf_count, dropped
 
 
@@ -4795,6 +4809,7 @@ def _to_response(
         knowledge_base_permissions=a.knowledge_base_permissions or None,
         handover_agent_ids=[str(i) for i in (a.handover_agent_ids or [])],
         handover_types=a.handover_types or {},
+        deprecated_handover_agent_ids=[str(i) for i in a.deprecated_handover_agent_ids or []] or None,
         work_item_owner_agent_ids=[
             str(i) for i in (a.work_item_owner_agent_ids or [])
         ],

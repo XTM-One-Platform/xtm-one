@@ -43,6 +43,9 @@ class _IterableResult:
     def scalar_one_or_none(self):
         return None
 
+    def all(self):
+        return list(self._rows)
+
 
 class _FakeDB:
     def __init__(self):
@@ -56,6 +59,9 @@ class _FakeDB:
         self.commits += 1
 
     async def refresh(self, _obj):
+        pass
+
+    async def flush(self):
         pass
 
     async def execute(self, stmt):
@@ -143,6 +149,7 @@ class _DummyAgent:
         self.work_item_owner_agent_ids = None
         self.trace_supervision_target_agent_ids = None
         self.handover_conditions = None
+        self.deprecated_handover_agent_ids = None
         self.allow_self_fanout = True
         self.accept_caller_output_format = False
         self.config = None

@@ -57,6 +57,7 @@ from app.models.integration import Integration
 from app.models.user import User
 from app.services.audit import log_audit
 from app.services.departments import record_directory_department
+from app.services.fleets import refresh_handovers_of_members
 from app.services.group_auto_join import AUTO_JOIN_SOURCE, join_auto_join_groups
 from app.services.vault import reveal_field, reveal_json_field
 from app.services.web_fetch import guarded_client_options
@@ -139,7 +140,7 @@ async def _determine_role(db: AsyncSession) -> str:
     return "user"
 
 
-def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> None:
+def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> bool:
     """Promote an SSO user to admin when auto-admin is enabled.
 
     Applied uniformly across every branch of ``_get_or_create_sso_user`` —
@@ -152,7 +153,7 @@ def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> None:
 
     This is **promote-only** — it never demotes — so manually-assigned admins
     and the platform admin are preserved, and disabling the toggle later does
-    not strip existing admins of their role.
+    not strip existing admins of their role. Returns whether it promoted.
     """
     if auto_admin and user.role != "admin":
         user.role = "admin"
@@ -161,6 +162,8 @@ def _apply_auto_admin(user: User, auto_admin: bool, sso_provider: str) -> None:
             user.email,
             sso_provider,
         )
+        return True
+    return False
 
 
 class HubStatus(StrEnum):
@@ -425,7 +428,9 @@ async def _get_or_create_sso_user(
             user.full_name = full_name
         if title and title != user.title:
             user.title = title
-        _apply_auto_admin(user, auto_admin, sso_provider)
+        if _apply_auto_admin(user, auto_admin, sso_provider):
+            # An administrator reaches every agent: their handovers are judged again.
+            await refresh_handovers_of_members(db, [user.id])
         await db.flush()
         return user
 
@@ -441,7 +446,9 @@ async def _get_or_create_sso_user(
             user.full_name = full_name
         if title and title != user.title:
             user.title = title
-        _apply_auto_admin(user, auto_admin, sso_provider)
+        if _apply_auto_admin(user, auto_admin, sso_provider):
+            # An administrator reaches every agent: their handovers are judged again.
+            await refresh_handovers_of_members(db, [user.id])
         await db.flush()
         return user
 
@@ -713,16 +720,12 @@ async def _sync_user_groups(
         )
         kept_auto_join = set(result.scalars().all())
 
-    from app.services.agent_bindings import unlink_agents_shared_with_group
-
     if not group_names:
         # No groups in assertion — remove all SAML-sourced memberships
         # except those of auto-join groups.
         removed = [m for gid, m in saml_memberships.items() if gid not in kept_auto_join]
         for membership in removed:
             await db.delete(membership)
-        for membership in removed:
-            await unlink_agents_shared_with_group(db, membership.group_id)
         if removed:
             await _reroute_emptied([m.group_id for m in removed])
             logger.info(
@@ -730,6 +733,7 @@ async def _sync_user_groups(
                 user.email,
                 len(removed),
             )
+            await refresh_handovers_of_members(db, [user.id])
         return bool(removed)
 
     # Resolve group IDs — find existing groups by name (or old UUID name)
@@ -781,8 +785,6 @@ async def _sync_user_groups(
     to_remove = current_saml_group_ids - target_group_ids - kept_auto_join
     for gid in to_remove:
         await db.delete(saml_memberships[gid])
-    for gid in to_remove:
-        await unlink_agents_shared_with_group(db, gid)
     if to_remove:
         await _reroute_emptied(to_remove)
 
@@ -794,6 +796,8 @@ async def _sync_user_groups(
             len(to_retag),
             len(to_remove),
         )
+    if to_add or to_remove:
+        await refresh_handovers_of_members(db, [user.id])
     return bool(to_add or to_remove)
 
 
@@ -811,7 +815,8 @@ async def _rename_uuid_groups(
 
     A group merged into an existing one moves its members; their ids are added
     to *moved_members*, for the caller to drop their cached quota resolutions
-    once the change has committed.
+    once the change has committed, and their agents' handovers are judged
+    again (``fleets.refresh_handovers_of_members``).
     """
     if not resolved:
         return 0
@@ -829,6 +834,7 @@ async def _rename_uuid_groups(
     existing_target_names = {g.name for g in result.scalars().all()}
 
     renamed = 0
+    moved: set[uuid.UUID] = set()
     for uuid_name, group in uuid_groups.items():
         display_name = resolved.get(uuid_name, "")
         if not display_name:
@@ -862,8 +868,7 @@ async def _rename_uuid_groups(
                                 source=member.source,
                             )
                         )
-                    if moved_members is not None:
-                        moved_members.add(member.user_id)
+                    moved.add(member.user_id)
                     await db.delete(member)
                 # Its members now belong to the target group: so do the LLM
                 # provider exclusions that kept them off a vendor.
@@ -890,6 +895,11 @@ async def _rename_uuid_groups(
 
     if renamed:
         await db.flush()
+    if moved:
+        if moved_members is not None:
+            moved_members.update(moved)
+        # The moved members now hold what the named group is granted.
+        await refresh_handovers_of_members(db, moved)
     return renamed
 
 
@@ -1440,6 +1450,7 @@ async def oidc_callback(
     await record_directory_department(db, user, userinfo)
     # Every group with auto join on, at every single sign-on (#1901).
     auto_joined = await join_auto_join_groups(db, user, provider="OIDC")
+    previous_role = None
     if entitlement.status is HubStatus.ENTITLED:
         # Applied AFTER account resolution so the Hub is the last word:
         # ``_get_or_create_sso_user`` may have promoted via the promote-only
@@ -1461,6 +1472,8 @@ async def oidc_callback(
                     f"'{user.role}' (asserted by XTM Hub)"
                 ),
             )
+    if auto_joined or previous_role is not None:
+        await refresh_handovers_of_members(db, [user.id])
     await _audit_sso_sign_in(db, user, method="oidc", provider_label="OIDC", request=request)
     await db.commit()
     if auto_joined:
@@ -1678,8 +1691,11 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
     # the mapping: it then reads these memberships and leaves them alone (it
     # manages only its own), and the mapping's pending rows are never flushed
     # outside the race handling below.
-    if await join_auto_join_groups(db, user, provider="SAML"):
+    auto_joined = await join_auto_join_groups(db, user, provider="SAML")
+    if auto_joined:
         membership_changed.add(user.id)
+    # The group sync judges the handovers again when it changes a membership.
+    synced = False
     if cfg.saml_groups_mapping_enabled:
         saml_groups = _extract_saml_groups(attrs)
         if saml_groups:
@@ -1704,8 +1720,11 @@ async def saml_acs(request: Request, db: AsyncSession = Depends(get_db)):
             db, user, saml_groups, auto_create=cfg.saml_groups_auto_create
         ):
             membership_changed.add(user.id)
+            synced = True
 
     try:
+        if auto_joined and not synced:
+            await refresh_handovers_of_members(db, [user.id])
         await _audit_sso_sign_in(db, user, method="saml", provider_label="SAML", request=request)
         await db.commit()
     except IntegrityError:

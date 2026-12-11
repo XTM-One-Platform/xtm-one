@@ -603,6 +603,15 @@ class Agent(Base):
         JSON, nullable=True, default=dict
     )
 
+    # The ``handover_agent_ids`` this agent no longer reaches (its owner lost
+    # access, or a company-managed agent's target is no longer company-managed):
+    # kept in the configuration, deprecated - they grant nothing at run time.
+    # Recomputed when access changes (``fleets.refresh_deprecated_handovers``),
+    # never by a run, so a target shared back is active again. NULL = none.
+    deprecated_handover_agent_ids: Mapped[list | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+
     # User-editable prompt that instructs the LLM when/how to delegate to peer agents.
     handover_prompt: Mapped[str] = mapped_column(
         Text, nullable=False, default=DEFAULT_AGENT_HANDOVER_PROMPT

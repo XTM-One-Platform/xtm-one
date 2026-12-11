@@ -37,15 +37,18 @@ phase 4, the agent_builder tools refuse the same things with the same words.
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.util import identity_key
 
 from app.models.agent import Agent
 from app.models.fleet import (
@@ -58,6 +61,8 @@ from app.models.fleet import (
 )
 from app.models.workspace import Workspace
 from app.services.workspaces import SLUG_MAX_LENGTH, slugify
+
+logger = logging.getLogger(__name__)
 
 _MAX_SLUG_ATTEMPTS = 50
 
@@ -1803,7 +1808,9 @@ async def configured_handover_reach(
     24 Nov 2026): the peer is reached in a person's chat or run whatever that
     person may open. *configured* is the source's ``handover_agent_ids``; a
     target that is a non-exposed home member of another fleet is left out, as
-    the exposure rule refuses it (:func:`refused_cross_fleet_handovers`). The
+    the exposure rule refuses it (:func:`refused_cross_fleet_handovers`), and
+    so is a deprecated one (:func:`deprecated_handover_ids`): access is judged
+    when it changes (:func:`refresh_deprecated_handovers`), never here. The
     person gains nothing on the peer itself: this only widens which peers the
     source's handover tools load.
     """
@@ -1811,7 +1818,298 @@ async def configured_handover_reach(
     if not targets or source_agent_id is None:
         return set()
     hidden = await _crossing_unexposed(db, source_agent_id, targets)
-    return {t for t in targets if t not in hidden}
+    deprecated = await deprecated_handover_ids(db, source_agent_id)
+    for target in (t for t in targets if t in deprecated):
+        logger.debug(
+            "Handover from agent %s to agent %s not granted: deprecated, the holding agent no "
+            "longer reaches its target; the configuration is kept and the target is reached "
+            "only by a person who may open it",
+            source_agent_id,
+            target,
+        )
+    return {t for t in targets if t not in hidden and t not in deprecated}
+
+
+async def deprecated_handover_ids(db: AsyncSession, agent_id: uuid.UUID) -> set[uuid.UUID]:
+    """The deprecated handover targets of the agent *agent_id*, as stored.
+
+    A Platform Health sandbox copy holds what the agent it was copied from
+    holds, so it reads that agent's list; a copy whose source is gone holds
+    nothing, every target deprecated.
+    """
+    from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
+
+    row = (
+        await db.execute(
+            select(Agent.deprecated_handover_agent_ids, Agent.is_sandbox, Agent.handover_agent_ids).where(
+                Agent.id == agent_id
+            )
+        )
+    ).first()
+    if row is None:
+        return set()
+    stored, is_sandbox, configured = row.deprecated_handover_agent_ids, row.is_sandbox, row.handover_agent_ids
+    if is_sandbox:
+        origin = (
+            await db.execute(
+                select(Agent.deprecated_handover_agent_ids)
+                .join(SandboxCopy, SandboxCopy.source_id == Agent.id)
+                .where(SandboxCopy.copy_agent_id == agent_id, SandboxCopy.source_type == SOURCE_AGENT)
+            )
+        ).first()
+        stored = origin[0] if origin is not None else configured
+    return set(_as_uuids(stored))
+
+
+def handover_deprecated_clause(source: Any, target_id: uuid.UUID) -> Any:
+    """SQL: *target_id* is a deprecated handover target of the agent row *source*.
+
+    :func:`deprecated_handover_ids` for a query: a sandbox copy reads the
+    list of the agent it was copied from, every target deprecated once that
+    agent is gone.
+    """
+    from sqlalchemy import and_, cast, exists, not_, or_
+    from sqlalchemy.dialects.postgresql import JSONB
+    from sqlalchemy.orm import aliased
+
+    from app.core.json_sql import when_json_parseable
+    from app.models.sandbox_copy import SOURCE_AGENT, SandboxCopy
+
+    def names(row: Any) -> Any:
+        # False, never NULL, on an agent with no list: the clause is negated.
+        return and_(
+            row.deprecated_handover_agent_ids.isnot(None),
+            when_json_parseable(
+                row.deprecated_handover_agent_ids,
+                cast(row.deprecated_handover_agent_ids, JSONB).contains([str(target_id)]),
+            ),
+        )
+
+    origin = aliased(Agent)
+    origin_keeps = exists(
+        select(origin.id)
+        .join(
+            SandboxCopy,
+            and_(
+                SandboxCopy.copy_agent_id == source.id,
+                SandboxCopy.source_type == SOURCE_AGENT,
+                SandboxCopy.source_id == origin.id,
+            ),
+        )
+        .where(not_(names(origin)))
+        .correlate_except(origin, SandboxCopy)
+    )
+    return or_(
+        and_(source.is_sandbox.isnot(True), names(source)),
+        and_(source.is_sandbox.is_(True), not_(origin_keeps)),
+    )
+
+
+def handover_audience(agent: Any) -> tuple:
+    """What decides whether *agent* reaches, or is reached by, its handover
+    peers: compare it before and after a write to know whether
+    :func:`refresh_deprecated_handovers` has work to do."""
+    def read(name: str) -> Any:
+        return getattr(agent, name, None)
+
+    return (
+        str(read("user_id")) if read("user_id") else None,
+        bool(read("is_company_managed")),
+        bool(read("access_restricted")),
+        frozenset(str(g) for g in read("shared_group_ids") or []),
+        frozenset(str(u) for u in read("shared_user_ids") or []),
+        tuple(str(h) for h in read("handover_agent_ids") or []),
+    )
+
+
+async def refresh_after_agent_write(db: AsyncSession, agent: Any, before: tuple) -> int:
+    """:func:`refresh_deprecated_handovers` after *agent* was written, *before*
+    being its :func:`handover_audience` ahead of the write: its own handovers,
+    and those naming it."""
+    if handover_audience(agent) == before:
+        return 0
+    return await refresh_handovers_of_agents(db, [agent.id])
+
+
+async def refresh_deprecated_handovers(
+    db: AsyncSession,
+    *,
+    holder_ids: Iterable[uuid.UUID] = (),
+    target_ids: Iterable[uuid.UUID] = (),
+    owner_ids: Iterable[uuid.UUID] = (),
+) -> int:
+    """Recompute ``deprecated_handover_agent_ids`` after access changed; returns the agents changed.
+
+    The holders recomputed are *holder_ids*, the agents naming one of
+    *target_ids* as a handover target (whose audience changed), and the agents
+    owned by one of *owner_ids* (whose groups or role changed). A target the
+    holder no longer reaches (:func:`handover_holder_reach_clause`) is
+    deprecated, one it reaches again is active again; the configured lists
+    are never rewritten. A sandbox copy is not recomputed: it reads the list
+    of the agent it was copied from.
+    """
+    from sqlalchemy import Text as SAText
+    from sqlalchemy import cast, or_
+
+    holders_list = [h for h in holder_ids if h]
+    targets_list = [str(t) for t in target_ids if t]
+    owners_list = [o for o in owner_ids if o]
+    # One condition per chunk of ids, each its own statement: far under asyncpg's bind limit.
+    conditions: list[Any] = []
+    for start in range(0, len(holders_list), _REFRESH_CHUNK):
+        conditions.append(Agent.id.in_(holders_list[start : start + _REFRESH_CHUNK]))
+    for start in range(0, len(owners_list), _REFRESH_CHUNK):
+        conditions.append(Agent.user_id.in_(owners_list[start : start + _REFRESH_CHUNK]))
+    for start in range(0, len(targets_list), _REFRESH_CHUNK):
+        conditions.append(
+            or_(*(cast(Agent.handover_agent_ids, SAText).contains(t) for t in targets_list[start : start + _REFRESH_CHUNK]))
+        )
+    if not conditions:
+        return 0
+    # The reach query below reads the access this request just wrote.
+    await db.flush()
+    by_id: dict[uuid.UUID, Any] = {}
+    for condition in conditions:
+        rows = await db.execute(
+            select(Agent.id, Agent.handover_agent_ids, Agent.deprecated_handover_agent_ids).where(
+                Agent.is_sandbox.isnot(True), condition
+            )
+        )
+        by_id.update((row.id, row) for row in rows.all())
+    holders = list(by_id.values())
+    configured = {row.id: [t for t in _as_uuids(row.handover_agent_ids) if t != row.id] for row in holders}
+    every_target = {t for targets in configured.values() for t in targets}
+    # A target that no longer exists is never marked: its agent's deletion
+    # already took it out of the configuration.
+    existing: set[uuid.UUID] = set()
+    targets_seq = list(every_target)
+    for start in range(0, len(targets_seq), _REFRESH_CHUNK):
+        chunk = targets_seq[start : start + _REFRESH_CHUNK]
+        existing.update((await db.execute(select(Agent.id).where(Agent.id.in_(chunk)))).scalars().all())
+    reached = await _handover_pairs_reached(
+        db, [(holder, t) for holder, targets in configured.items() for t in targets if t in existing]
+    )
+    changed = 0
+    for row in holders:
+        deprecated = [str(t) for t in configured[row.id] if t in existing and (row.id, t) not in reached] or None
+        if (row.deprecated_handover_agent_ids or None) != deprecated:
+            await db.execute(
+                update(Agent)
+                .where(Agent.id == row.id)
+                .values(deprecated_handover_agent_ids=deprecated)
+                .execution_options(synchronize_session=False)
+            )
+            # An agent the session already holds (the one this request edits)
+            # reads the new list, without a change of its own to flush.
+            held = db.identity_map.get(identity_key(Agent, row.id))
+            if held is not None:
+                set_committed_value(held, "deprecated_handover_agent_ids", deprecated)
+            changed += 1
+    return changed
+
+
+async def refresh_handovers_of_agents(db: AsyncSession, agent_ids: Iterable[uuid.UUID]) -> int:
+    """Agents whose owner or audience changed: their own handovers and those
+    naming them are judged again."""
+    ids = [i for i in agent_ids if i]
+    return await refresh_deprecated_handovers(db, holder_ids=ids, target_ids=ids) if ids else 0
+
+
+async def refresh_handovers_of_members(db: AsyncSession, user_ids: Iterable[uuid.UUID]) -> int:
+    """People whose groups or role changed: the handovers of the agents they own are judged again."""
+    ids = [i for i in user_ids if i]
+    return await refresh_deprecated_handovers(db, owner_ids=ids) if ids else 0
+
+
+#: Ids per statement of the handover refresh, far under asyncpg's bind limit.
+_REFRESH_CHUNK = 1000
+
+
+async def _handover_pairs_reached(
+    db: AsyncSession, pairs: Sequence[tuple[uuid.UUID, uuid.UUID]]
+) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    """The ``(holder, target)`` *pairs* where the holder reaches the target
+    (:func:`handover_holder_reach_clause`): each holder joined with its own
+    targets only (a ``VALUES`` list), a chunk per statement."""
+    from sqlalchemy import Uuid, column, values
+    from sqlalchemy.orm import aliased
+
+    reached: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    for start in range(0, len(pairs), _REFRESH_CHUNK):
+        chunk = list(pairs[start : start + _REFRESH_CHUNK])
+        listed = values(column("holder", Uuid), column("target", Uuid), name="handover_pairs").data(chunk)
+        source, target = aliased(Agent), aliased(Agent)
+        rows = await db.execute(
+            select(listed.c.holder, listed.c.target)
+            .select_from(listed)
+            .join(source, source.id == listed.c.holder)
+            .join(target, target.id == listed.c.target)
+            .where(handover_holder_reach_clause(source, target))
+        )
+        reached.update((holder, t) for holder, t in rows.all())
+    return reached
+
+
+async def deprecated_handover_targets(
+    db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
+) -> list[dict[str, str | None]]:
+    """The stored handover targets of *agent* its handovers do not grant
+    (:func:`configured_handover_reach`), ``{id, name, reason}`` each:
+    ``reason`` is ``deprecated`` (the stored mark: inactive until shared back)
+    or ``not_exposed`` (the exposure rule refuses it: a non-exposed home member
+    of another fleet). The name is given only for a target *viewer_id* may
+    open (``None`` otherwise), named ones first in name order."""
+    from sqlalchemy import literal
+
+    from app.api.v1.helpers import visible_to_user_column_clause
+
+    targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
+    if not targets:
+        return []
+    rows = (
+        await db.execute(
+            select(Agent.id, Agent.name, visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen")).where(
+                Agent.id.in_(targets)
+            )
+        )
+    ).all()
+    held = await configured_handover_reach(db, agent.id, [row.id for row in rows])
+    deprecated = await deprecated_handover_ids(db, agent.id)
+    lapsed = [
+        {
+            "id": str(row.id),
+            "name": row.name if row.seen else None,
+            "reason": "deprecated" if row.id in deprecated else "not_exposed",
+        }
+        for row in rows
+        if row.id not in held
+    ]
+    return sorted(lapsed, key=lambda item: (item["name"] is None, (item["name"] or "").lower(), item["id"]))
+
+
+def handover_holder_reach_clause(source: Any, target: Any) -> Any:
+    """SQL: the agent *source* reaches the agent *target* it hands over to.
+
+    What :func:`refresh_deprecated_handovers` judges a configured handover
+    by. A personal source reaches it while its owner may open the target
+    (``visible_to_user_column_clause``: an administrator reaches every
+    agent): the owner lends what they hold. A company-managed source is
+    edited by administrators only, so its owner's reach takes nothing from
+    it: it reaches a target that is company-managed too, the rule
+    ``validate_company_managed_bindings`` applies when the handover is
+    written.
+    """
+    from sqlalchemy import and_, or_
+
+    from app.api.v1.helpers import visible_to_user_column_clause
+
+    return or_(
+        and_(source.is_company_managed.is_(True), target.is_company_managed.is_(True)),
+        and_(
+            source.is_company_managed.isnot(True),
+            visible_to_user_column_clause(target, source.user_id),
+        ),
+    )
 
 
 def handover_peer_clause(

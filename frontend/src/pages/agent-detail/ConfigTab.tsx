@@ -747,9 +747,13 @@ export function ConfigTab({
   };
   const handleSaveHandover = () => {
     // Until the agents are known a stale id cannot be told from a bound one.
+    // A target already stored is kept even when it is no longer selectable:
+    // it grants nothing while its owner does not reach it, and again once
+    // shared back.
+    const storedHandoverIds = new Set(agent.handover_agent_ids ?? []);
     const effectiveHandoverIds = allAgents === undefined
       ? handoverIds
-      : handoverIds.filter((id) => selectableHandoverIds.has(id));
+      : handoverIds.filter((id) => selectableHandoverIds.has(id) || storedHandoverIds.has(id));
     if (effectiveHandoverIds.length !== handoverIds.length) {
       setHandoverIds(effectiveHandoverIds);
     }
@@ -1113,10 +1117,9 @@ export function ConfigTab({
     );
   };
   const startEditingHandover = () => {
-    const existingHandoverIds = agent.handover_agent_ids || [];
-    const draftIds = allAgents === undefined
-      ? existingHandoverIds
-      : existingHandoverIds.filter((id) => selectableHandoverIds.has(id));
+    // Every stored target starts in the draft, a deprecated one included: it is
+    // kept unless removed, and grants again once shared back.
+    const draftIds = agent.handover_agent_ids || [];
     const draftTypes = Object.fromEntries(
       Object.entries(agent.handover_types || {}).filter(([id]) => draftIds.includes(id)),
     );

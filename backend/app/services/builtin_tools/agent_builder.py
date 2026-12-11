@@ -4104,6 +4104,10 @@ def build_agent_builder_tool(
 
             _db.add(clone)
             await _db.flush()
+            from app.services.fleets import refresh_deprecated_handovers
+
+            # Judged for the clone's own owner: no mark is inherited.
+            await refresh_deprecated_handovers(_db, holder_ids=[clone.id])
             await seed_initial_agent_versions(_db, agent=clone, author_id=uid)
             memory_copied = (
                 await copy_agent_memories(_db, source=source, target_agent_id=clone.id, user=caller)
@@ -5911,10 +5915,6 @@ def build_agent_builder_tool(
                     "permission to edit it."
                 )
 
-            from app.services.agent_bindings import (
-                agent_audience,
-                unlink_agent_from_lost_holders,
-            )
             from app.services.agent_config_versioning import (
                 INITIAL_COMMIT_MESSAGE,
                 record_agent_version_changes,
@@ -5924,7 +5924,10 @@ def build_agent_builder_tool(
 
             # What the REST update versions, versioned here too.
             versioned_before = versioned_agent_values(agent)
-            audience_before = agent_audience(agent)
+            stored_handover_agent_ids = list(getattr(agent, "handover_agent_ids", None) or [])
+            from app.services.fleets import handover_audience, refresh_after_agent_write
+
+            audience_before = handover_audience(agent)
             # Share grants and tiers are the owner's and an admin's alone,
             # as on the REST update (#4681).
             from app.api.v1.helpers import share_grants_snapshot
@@ -7459,6 +7462,7 @@ def build_agent_builder_tool(
             ) and agent.is_company_managed:
                 from fastapi import HTTPException
 
+                from app.api.v1.binding_access import added_entries
                 from app.services.agent_bindings import validate_company_managed_bindings
 
                 try:
@@ -7467,7 +7471,11 @@ def build_agent_builder_tool(
                         mcp_server_ids=agent.mcp_server_ids,
                         knowledge_base_ids=agent.knowledge_base_ids,
                         integration_bindings=agent.integration_bindings,
-                        handover_agent_ids=agent.handover_agent_ids,
+                        # Only a target this call adds: a stored one that has
+                        # since gone private grants nothing and blocks nothing.
+                        handover_agent_ids=added_entries(
+                            agent.handover_agent_ids, stored_handover_agent_ids
+                        ),
                     )
                 except HTTPException as exc:
                     await _db.rollback()
@@ -7502,6 +7510,7 @@ def build_agent_builder_tool(
             ):
                 from fastapi import HTTPException
 
+                from app.api.v1.binding_access import added_entries
                 from app.api.v1.helpers import get_user_group_ids
                 from app.services.agent_bindings import validate_personal_agent_bindings
 
@@ -7533,7 +7542,9 @@ def build_agent_builder_tool(
                             else None
                         ),
                         handover_agent_ids=(
-                            agent.handover_agent_ids
+                            added_entries(
+                                agent.handover_agent_ids, stored_handover_agent_ids
+                            )
                             if "handover_agent_ids" in updated
                             else None
                         ),
@@ -7700,10 +7711,8 @@ def build_agent_builder_tool(
                         summary=f"Changed who can use agent '{agent.name}' through an agent",
                         details={"slug": agent.slug, **_share_audit},
                     )
-            # Whoever no longer reaches the agent stops naming it from their
-            # agents, as on the REST update.
-            if agent_audience(agent) != audience_before:
-                await unlink_agent_from_lost_holders(_db, agent)
+            # Its handovers, and those naming it, are judged again when access changed.
+            await refresh_after_agent_write(_db, agent, audience_before)
             _audience = await _agent_audience_lines(_db, agent) if _share_lines else []
 
             try:

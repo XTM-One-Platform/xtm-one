@@ -2880,8 +2880,7 @@ async def test_get_prompt_returns_full_content(monkeypatch):
 
 
 def _builder_agent(**fields) -> SimpleNamespace:
-    """An agent row as update_agent reads it: ``user_id`` and the share lists
-    are what ``agent_audience()`` compares before and after the edit."""
+    """An agent row as update_agent reads it, its owner and share lists included."""
     return SimpleNamespace(**{"user_id": None, "shared_group_ids": None, "shared_user_ids": None, **fields})
 
 

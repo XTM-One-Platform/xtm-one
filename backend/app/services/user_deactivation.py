@@ -82,6 +82,7 @@ from app.services.assignment_pause import (
     mark_schedule_resumed,
     pause_assignment,
 )
+from app.services.fleets import refresh_handovers_of_agents
 
 logger = logging.getLogger(__name__)
 
@@ -344,6 +345,8 @@ async def deactivate_user(
                 outcome.add("private_agents_disabled")
             continue
         await _transfer_agent(db, agent, user, successor, outcome, snapshot, now)
+    if successor is not None:
+        await refresh_handovers_of_agents(db, [agent.id for agent in agents if agent.user_id == successor.id])
 
     # Fleets and workspaces: private ones stay with the account (they hold
     # nothing that runs); shared and company-managed ones go to the successor.
@@ -836,6 +839,7 @@ async def reactivate_user(
             "workspaces": Workspace,
             "integrations": Integration,
         }
+        restored_agents: list[uuid.UUID] = []
         for entry in snap.get("transfers", []):
             model = models.get(entry.get("table"))
             if model is None:
@@ -871,6 +875,9 @@ async def reactivate_user(
                     .values(user_id=user.id)
                 )
             outcome.counts["transfers_restored"] = outcome.counts.get("transfers_restored", 0) + 1
+            if model is Agent:
+                restored_agents.append(row.id)
+        await refresh_handovers_of_agents(db, restored_agents)
         for assignment_id in snap.get("assignments", []):
             assignment = await db.get(Assignment, uuid.UUID(assignment_id))
             if assignment is None or assignment.paused_reason != OWNER_DEACTIVATED_REASON:

@@ -555,6 +555,10 @@ _FLAG_TIER_ALLOWED: dict[tuple[str, str], str] = {
         "finds the platform-seeded fleet-health-advisory skill by its slug tag to bind it "
         "to a fleet orchestrator during the fleet seed; answers no row to a caller, never a caller tier (#11700)"
     ),
+    ("services/fleets.py", "handover_holder_reach_clause"): (
+        "whether a company-managed agent's configured handover still holds: its target "
+        "must be company-managed too, the binding rule; the agent's tier, never a caller's"
+    ),
     ("services/builtin_learned_skill.py", "find_learned_skill"): (
         "finds a built-in agent's own learned skill, a company-managed skill by construction, by its "
         "learned-for-agent tag for the record_learned_lesson tool; lists nothing to a caller (#914)"
@@ -670,10 +674,6 @@ _SHARE_COLUMNS = frozenset({"shared_group_ids", "shared_user_ids"})
 # author thought of: variable resolution matched ``shared_group_ids`` and never
 # ``shared_user_ids``.
 _SHARE_COLUMN_READS_ALLOWED: dict[tuple[str, str], str] = {
-    ("services/agent_bindings.py", "unlink_agents_shared_with_group"): (
-        "the agents granted to a group some members just left, to sweep the "
-        "references those members' agents hold; decides no visibility"
-    ),
     ("services/intent_binding_writes.py", "agent_shared_scope_filter"): (
         "whether an agent is shared at all, never with whom"
     ),

@@ -183,6 +183,9 @@ AGENT_COPY_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "health_enrolled": "Consent is given by the managers of each agent, never inherited.",
         "health_content_opt_in": "Consent is given by the managers of each agent, never inherited.",
         "health_role": "Only the seeded fleet acts as the Platform Health identity; a copy never does.",
+        "deprecated_handover_agent_ids": (
+            "Recomputed for the copy's own owner (fleets.refresh_deprecated_handovers), never inherited."
+        ),
         # --- Identity: the copy is a new row ---
         "id": "Primary key of a new row.",
         "created_at": "Timestamps belong to the copy's own lifecycle.",
@@ -432,6 +435,7 @@ AGENT_BUNDLE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         "health_enrolled": "Consent is given by the managers of each agent, never inherited.",
         "health_content_opt_in": "Consent is given by the managers of each agent, never inherited.",
         "health_role": "Only the seeded fleet acts as the Platform Health identity; a copy never does.",
+        "deprecated_handover_agent_ids": "Keyed by handover_agent_ids, which is dropped.",
         # --- Identity / ownership / platform state, re-established on import ---
         "id": "Primary key of a new row.",
         "created_at": "Timestamps belong to the imported row's own lifecycle.",
@@ -908,6 +912,7 @@ AGENT_CATALOG_CLONE_SKIP_FIELDS: Mapping[str, str] = MappingProxyType(
         ),
         "handover_types": "Keyed by handover_agent_ids, which is dropped.",
         "handover_conditions": "Keyed by handover_agent_ids, which is dropped.",
+        "deprecated_handover_agent_ids": "Keyed by handover_agent_ids, which is dropped.",
         "work_item_owner_agent_ids": "The publisher's agents; the roster is cleared.",
         "trace_supervision_target_agent_ids": (
             "Would let the clone inspect the traces of the publisher's agents; "

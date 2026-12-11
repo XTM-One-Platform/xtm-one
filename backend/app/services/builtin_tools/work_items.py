@@ -3024,9 +3024,11 @@ async def load_work_item_peers(
 
     Only agents that are BOTH in ``owner_agent_ids`` AND visible to the acting
     user (own + group-shared + company-managed) are returned - a stale or
-    now-invisible peer simply drops out of the roster (and out of validation),
-    so an agent that flipped private or was deleted can never strand the owner
-    field. Configured order is preserved. Returns ``[]`` for an empty roster.
+    now-invisible peer drops out of the roster (and out of validation), logged
+    with its reason, so an agent that flipped private or was deleted can never
+    strand the owner field. The stored roster is never rewritten: a peer
+    shared back is offered again. Configured order is preserved. Returns
+    ``[]`` for an empty roster.
     """
     ids = [str(a) for a in (owner_agent_ids or []) if a]
     if not ids:
@@ -3061,6 +3063,12 @@ async def load_work_item_peers(
     by_id = {
         str(r[0]): {"id": str(r[0]), "name": r[1], "slug": r[2]} for r in rows
     }
+    for skipped in (i for i in ids if i not in by_id):
+        logger.debug(
+            "Work-item peer %s skipped: the acting person does not reach it (deleted, or "
+            "not shared with them); the roster is kept and the peer is offered once shared",
+            skipped,
+        )
     return [by_id[i] for i in ids if i in by_id]
 
 

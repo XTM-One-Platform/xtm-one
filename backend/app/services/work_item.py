@@ -1171,7 +1171,8 @@ def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
     3. the creating agent holds a configured handover (any type) to the owner
        agent, outside the exposure rule's refusal (a non-exposed home member
        of another fleet stays out): the handover an owner or an administrator
-       configured is the grant, whatever the person may open.
+       configured is the grant, whatever the person may open, unless it is
+       deprecated (its configurer lost access to the owner agent).
 
     Nothing else widens: the same check refuses the hand-off at creation
     (:func:`_refuse_unreachable_owner`), so an item no tier gives its owner
@@ -1250,16 +1251,19 @@ def _fleets_connected(creator_agent: Any, owner_agent: Any) -> Any:
 def _creator_hands_over_to(creator_agent: Any, owner_agent: uuid.UUID) -> Any:
     """Grant 3 of :func:`_handed_to_clause`: *creator_agent* holds a handover to *owner_agent*.
 
-    Any handover type in the creating agent's ``handover_agent_ids``, unless
-    the owner agent is a non-exposed home member of a fleet other than the
-    creating agent's home fleet (the exposure rule of ``services/fleets.py``,
-    the orchestrator always exposed). *owner_agent* is a value, never a
-    column: both callers name the one owner agent.
+    Any handover type in the creating agent's ``handover_agent_ids`` that is
+    not deprecated (``fleets.handover_deprecated_clause``: a handover whose
+    configurer lost access grants nothing, the stored list untouched), unless the owner
+    agent is a non-exposed home member of a fleet other than the creating
+    agent's home fleet (the exposure rule of ``services/fleets.py``, the
+    orchestrator always exposed). *owner_agent* is a value, never a column:
+    both callers name the one owner agent.
     """
     from sqlalchemy.orm import aliased
 
     from app.models.agent import Agent
     from app.models.fleet import FLEET_ROLE_MEMBER, Fleet, FleetMember
+    from app.services.fleets import handover_deprecated_clause
 
     source = aliased(Agent)
     configured = (
@@ -1270,6 +1274,7 @@ def _creator_hands_over_to(creator_agent: Any, owner_agent: uuid.UUID) -> Any:
                 source.handover_agent_ids,
                 cast(source.handover_agent_ids, JSONB).contains([str(owner_agent)]),
             ),
+            not_(handover_deprecated_clause(source, owner_agent)),
         )
         .exists()
     )
