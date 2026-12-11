@@ -56,6 +56,11 @@ export interface DecisionOption {
   asksReason?: boolean;
   /** The confirm panel reads as a warning (an irreversible action, a standing grant). */
   warning?: boolean;
+  /**
+   * The option is answered by a value the person types (#4794): the label of the required text field its panel
+   * opens; the option is never sent without the value.
+   */
+  needsText?: string;
 }
 
 /** A decision as a person reads it, whatever asks it. */
@@ -296,9 +301,10 @@ export function DecisionCard({
   const links = view.links ?? [];
 
   const pick = (option: DecisionOption) => {
-    if (option.confirm || option.asksReason) {
+    if (option.confirm || option.asksReason || option.needsText) {
       setChosen((current) => (current === option.key ? null : option.key));
-      setReason("");
+      // Words already typed under "Answer differently" are the value of an option that needs one (#4794).
+      setReason(option.needsText ? text.trim() : "");
       return;
     }
     // Words typed under "Answer differently" go with the option.
@@ -360,7 +366,24 @@ export function DecisionCard({
               {confirming.confirm}
             </p>
           )}
-          {confirming.asksReason && (
+          {confirming.needsText && (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${textId}-value`} className="text-default-secondary">
+                {confirming.needsText}
+              </Label>
+              <Textarea
+                id={`${textId}-value`}
+                aria-label={confirming.needsText}
+                aria-required
+                required
+                data-testid={`${testId}-needs-text`}
+                value={reason}
+                rows={2}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </div>
+          )}
+          {confirming.asksReason && !confirming.needsText && (
             <div className="space-y-1.5">
               <Label htmlFor={`${textId}-reason`} className="text-default-secondary">
                 {t_i18n("Why not? (optional: the agent sees this and can adapt)")}
@@ -378,7 +401,7 @@ export function DecisionCard({
             <Button
               size="sm"
               className="h-9"
-              disabled={disabled}
+              disabled={disabled || (!!confirming.needsText && !reason.trim())}
               data-testid={`${testId}-confirm-send`}
               onClick={() => onAnswer({ option: confirming.key, text: reason.trim() || undefined })}
             >
