@@ -1551,11 +1551,20 @@ disabled button, and "AI is turned off" when agentic AI is off.
 that agent, bound to the case by `conversations.ctem_case_id` (the twin of
 the studios' bindings, no foreign key, no index): 404 on a case the caller
 does not see, 409 with the reason, the chat gate's own refusal. The page then
-opens `/chat?c=<id>` with the composer ready; nothing is sent for the caller.
+primes the conversation's first message with auto-send
+(`primeChatDraft(prompt, { conversationId, autoSend: true })`, #4773) and opens
+`/chat?c=<id>`: the chat page sends it as the caller once the panel is ready
+(`usePrimedConversationDraft`), so the caller lands on the answer streaming,
+as Explain on a work item. The message ("Explain in plain words where case ...
+stands: what is done, what it waits for and what I can do now. Read the case
+first.") is on the button's tooltip; with chat sending off it goes to the
+composer instead.
 Every turn of a bound conversation carries a `[CTEM case]` block
 (`services/ctem_case_chat.py`): the case as the caller sees it then (title,
 state, priority, due, open issues, assets, last change) and the pointer to
-`get_ctem_case`; a case gone or no longer visible to the caller drops the
+`get_ctem_case`, and tells the agent to answer in the chat turn, never through
+a background task, a sub-agent task or a work item (#4773); a case gone or no
+longer visible to the caller drops the
 block and the conversation goes on as an ordinary chat. No tool is added.
 
 ## 8. Agent tools (new, no existing contract changed)
