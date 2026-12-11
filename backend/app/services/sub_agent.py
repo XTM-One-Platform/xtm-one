@@ -137,6 +137,9 @@ _MAX_DELEGATION_DEPTH = 5
 #: for itself with no parent run (``own_run_trigger``, e.g. ``run_once``); a
 #: task without it runs under ``delegation``.
 RUN_TRIGGER_TYPE_KEY = "run_trigger_type"
+#: ``trigger_payload`` key of a delegated child run naming its background task, so
+#: the run's ending reads the task by primary key (#4860).
+SUB_AGENT_TASK_ID_KEY = "sub_agent_task_id"
 #: The ``trigger_type`` of the run ``run_agent_once`` creates for its task.
 RUN_ONCE_TRIGGER_TYPE = "run_once"
 #: Task metadata flag of a ``run_agent_once(dry_run=true)`` task (#1911): its
@@ -954,6 +957,8 @@ async def create_sub_agent_task(
                         "parent_agent_id": parent_agent_id,
                         "parent_run_id": parent_run_id,
                         "task": task_description[:TRUNCATE_ERROR],
+                        # Its ending reads the task by primary key (#4860).
+                        SUB_AGENT_TASK_ID_KEY: str(task.id),
                     },
                     status="pending",
                     # The task as given, in at creation rather than when the
@@ -6095,7 +6100,7 @@ async def update_assignment_run(
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
                 _publish_delegated_run_ended_after_commit(
-                    db, wr, status, error, task_prior_work=await _delegated_task_prior_work(db, wr.id)
+                    db, wr, status, error, task_prior_work=await _delegated_task_prior_work(db, wr)
                 )
             if (
                 wr.assignment_id is None
@@ -6227,31 +6232,33 @@ def task_prior_work_of(metadata: Any) -> tuple[int, int] | None:
     return prior_work(metadata) if isinstance(metadata, dict) else None
 
 
-async def _delegated_task_prior_work(db: AsyncSession, run_id: Any) -> tuple[int, int] | None:
-    """The :func:`task_prior_work_of` of the background task of delegated run *run_id* (#4860).
+async def _delegated_task_prior_work(db: AsyncSession, run: Any) -> tuple[int, int] | None:
+    """The :func:`task_prior_work_of` of the background task of delegated *run* (#4860).
 
-    Read in a savepoint of *db* before its commit; ``None`` when no task names the run or the
-    read fails (the event then says the run's own counts). Never raises.
+    The task is read by primary key, the id its creation wrote on the run's
+    ``trigger_payload`` (:data:`SUB_AGENT_TASK_ID_KEY`): never a scan of ``sub_agent_tasks``
+    on ``metadata_json``, whose only run-id index covers live tasks alone. In a savepoint of
+    *db* before its commit; ``None`` with no task id (a consult or transfer run, a run created
+    before the key) or when the read fails (the event then says the run's own counts). Never
+    raises.
     """
+    payload = getattr(run, "trigger_payload", None)
+    raw_id = payload.get(SUB_AGENT_TASK_ID_KEY) if isinstance(payload, dict) else None
+    if not raw_id:
+        return None
     try:
+        task_id = uuid.UUID(str(raw_id))
         async with db.begin_nested():
-            metas = (
-                (
-                    await db.execute(
-                        select(SubAgentTask.metadata_json).where(
-                            SubAgentTask.metadata_json["assignment_run_id"].astext == str(run_id)
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        counts = [found for found in (task_prior_work_of(meta) for meta in metas) if found is not None]
-        if not counts:
-            return None
-        return max(r for r, _ in counts), max(c for _, c in counts)
+            meta = (
+                await db.execute(select(SubAgentTask.metadata_json).where(SubAgentTask.id == task_id))
+            ).scalar_one_or_none()
+        return task_prior_work_of(meta)
     except Exception as exc:
-        logger.warning("Resumes of the task of delegated run %s unreadable: %s", run_id, format_exception_message(exc))
+        logger.warning(
+            "Resumes of the task of delegated run %s unreadable: %s",
+            getattr(run, "id", None),
+            format_exception_message(exc),
+        )
         return None
 
 

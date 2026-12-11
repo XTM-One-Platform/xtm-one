@@ -149,14 +149,11 @@ def _delegated_run(task_prior_work: tuple[int, int] | None) -> SimpleNamespace:
 
 
 class _FakeResult:
-    def __init__(self, metas: list) -> None:
-        self._metas = metas
+    def __init__(self, meta: dict | None) -> None:
+        self._meta = meta
 
-    def scalars(self) -> _FakeResult:
-        return self
-
-    def all(self) -> list:
-        return self._metas
+    def scalar_one_or_none(self) -> dict | None:
+        return self._meta
 
 
 class _Nested:
@@ -168,21 +165,30 @@ class _Nested:
 
 
 class _FakeSession:
-    """The ending session of a delegated run: its background task read, then the run row."""
+    """The ending session of a delegated run: the run row, then its background task by id."""
 
-    def __init__(self, metas: list, run: object | None = None) -> None:
-        self._metas = metas
+    def __init__(self, meta: dict | None, run: object | None = None) -> None:
+        self._meta = meta
         self._run = run
+        self.statements: list = []
         self.sync_session = object()
 
     def begin_nested(self) -> _Nested:
         return _Nested()
 
-    async def execute(self, _statement) -> object:
+    async def execute(self, statement) -> object:
+        self.statements.append(statement)
         if self._run is not None:
             run, self._run = self._run, None
             return SimpleNamespace(scalar_one_or_none=lambda: run)
-        return _FakeResult(self._metas)
+        return _FakeResult(self._meta)
+
+
+def _run_of_task(task_id: uuid.UUID | None) -> SimpleNamespace:
+    payload = {"trigger_type": "delegation"}
+    if task_id is not None:
+        payload["sub_agent_task_id"] = str(task_id)
+    return SimpleNamespace(id=uuid.uuid4(), trigger_payload=payload)
 
 
 @pytest.mark.asyncio
@@ -220,12 +226,30 @@ async def test_an_unresumed_delegated_run_still_says_no_resume(monkeypatch):
 async def test_the_task_of_a_delegated_run_is_read_for_its_resumes():
     from app.services import sub_agent
 
+    task_id = uuid.uuid4()
     meta = {"assignment_run_id": "x", **_resumed_once(32)}
-    assert await sub_agent._delegated_task_prior_work(_FakeSession([meta]), uuid.uuid4()) == (1, 32)
+    assert await sub_agent._delegated_task_prior_work(_FakeSession(meta), _run_of_task(task_id)) == (1, 32)
     handed_back = {"assignment_run_id": "x", HANDED_BACK_KEY: {"attempt": 1}}
-    assert await sub_agent._delegated_task_prior_work(_FakeSession([handed_back]), uuid.uuid4()) == (1, 0)
-    assert await sub_agent._delegated_task_prior_work(_FakeSession([]), uuid.uuid4()) is None
+    assert await sub_agent._delegated_task_prior_work(_FakeSession(handed_back), _run_of_task(task_id)) == (1, 0)
+    assert await sub_agent._delegated_task_prior_work(_FakeSession(None), _run_of_task(task_id)) is None
     assert sub_agent.task_prior_work_of(None) is None
+
+
+@pytest.mark.asyncio
+async def test_the_task_is_read_by_primary_key_never_by_metadata():
+    """The ending reads the task by its id: no scan of sub_agent_tasks on metadata_json (#4860 review)."""
+    from app.services import sub_agent
+
+    task_id = uuid.uuid4()
+    session = _FakeSession({**_resumed_once(3)})
+    await sub_agent._delegated_task_prior_work(session, _run_of_task(task_id))
+    ((statement,),) = [session.statements]
+    sql = str(statement.compile(compile_kwargs={"literal_binds": False}))
+    assert "sub_agent_tasks.id =" in sql and "metadata_json" not in sql.split("WHERE", 1)[1]
+    # No task id on the run (a consult or transfer run, a run created before the key): no read.
+    bare = _FakeSession({**_resumed_once(3)})
+    assert await sub_agent._delegated_task_prior_work(bare, _run_of_task(None)) is None
+    assert bare.statements == []
 
 
 @pytest.mark.asyncio
@@ -264,9 +288,10 @@ async def test_a_delegated_run_ending_publishes_its_task_resumes(monkeypatch, st
         stop_reason=None,
         status="running",
         messages=[],
+        trigger_payload={"trigger_type": "delegation", "sub_agent_task_id": str(uuid.uuid4())},
     )
     meta = {"assignment_run_id": str(run.id), **_resumed_once(32)}
-    await sub_agent.update_assignment_run(_FakeSession([meta], run=run), str(run.id), status)
+    await sub_agent.update_assignment_run(_FakeSession(meta, run=run), str(run.id), status)
     (hook,) = hooks
     hook(None)
     await asyncio.gather(*list(sub_agent._DELEGATED_RUN_EVENT_TASKS))
