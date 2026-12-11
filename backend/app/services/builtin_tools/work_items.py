@@ -1189,6 +1189,46 @@ def build_work_item_tools(
         except Exception as exc:
             logger.error("create_work_item tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to create the work item. Please try again."
+        try:
+            return await _created_answer(
+                item,
+                terminal=terminal,
+                held=held,
+                status=status,
+                result=result,
+                needs_human=needs_human,
+                attached=attached,
+            )
+        except Exception as exc:
+            # The write ran: the answer says so with its cause, never a bare key name (#4931).
+            logger.error("create_work_item answer failed: %s", format_exception_message(exc), exc_info=True)
+            return (
+                f"Error: the work item call ran (answer id: `{item.get('id')}`), but its answer could not be "
+                f"written ({type(exc).__name__}: {format_exception_message(exc)}). Read it with get_work_item "
+                "before creating it again."
+            )
+
+    async def _created_answer(
+        item: dict,
+        *,
+        terminal: bool,
+        held: bool,
+        status: str,
+        result: str,
+        needs_human: bool,
+        attached: list,
+    ) -> str:
+        """The tool answer of a create_work_item call whose service call returned *item*."""
+        if item.get("folded_into"):
+            # One person, one open decision per case (#4388): nothing was created, the card is a
+            # note on the decision, whose title the caller may not be able to read (#4931).
+            named = f" **{item['title']}**" if item.get("title") else ""
+            state = f", status: {item['status']}" if item.get("status") else ""
+            return (
+                "Not created (#4388): this card was folded as a note into the open decision"
+                f"{named} (id: `{item['folded_into']}`{state}) of its case, which already waits "
+                "for the same person. Update that decision instead of filing another card."
+            )
         if item.get("deduplicated"):
             # Sweep idempotence: the same remainder is never split twice.
             matched = {
@@ -1197,8 +1237,8 @@ def build_work_item_tools(
                 "similar": "this correlation_key and title, or a near-duplicate key or title of the same owner",
             }.get(item.get("dedupe_by") or "", "this correlation_key and title")
             return (
-                f"Not created: work item **{item['title']}** (id: `{item['id']}`, status: "
-                f"{item['status']}) already exists with {matched}. "
+                f"Not created: work item **{item.get('title') or 'untitled'}** (id: `{item['id']}`, status: "
+                f"{item.get('status') or 'unknown'}) already exists with {matched}. "
                 "Use that item: update it instead of creating a second one."
             )
         if terminal:

@@ -2604,9 +2604,10 @@ async def create_work_item(
                     else "a card with this key was already noted on it."
                 )
                 # The note is written: the answer never depends on the caller reading the decision.
+                # Its id, title and status come from the fold row when the caller cannot read it (#4931).
                 found = await get_work_item(str(fold.decision_id), user_id=user_id)
                 return {
-                    **(found or {"id": str(fold.decision_id)}),
+                    **(found or {"id": str(fold.decision_id), "title": fold.title, "status": fold.status}),
                     "folded_into": str(fold.decision_id),
                     "warnings": [warning],
                 }
