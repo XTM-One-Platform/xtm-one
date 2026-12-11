@@ -24168,5 +24168,22 @@
   "Top trigger paths, 30 days": "Principaux chemins de déclenchement, 30 jours",
   "No source recorded a signal in 30 days": "Aucune source n'a enregistré de signal en 30 jours",
   "No trigger path recorded a signal in 30 days": "Aucun chemin de déclenchement n'a enregistré de signal en 30 jours",
-  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)"
+  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)",
+  "A field of your Jira project set on every ticket from the case severity. Example: the project's Severity field set to 0 - Urgent impact for P1 cases. Used by the CTEM case sync on create and update. Empty: no project field is set.": "Un champ de votre projet Jira renseigné sur chaque ticket à partir de la sévérité du cas. Exemple : le champ Severity du projet à 0 - Urgent impact pour les cas P1. Utilisé par la synchronisation des cas CTEM à la création et à la mise à jour. Vide : aucun champ du projet n'est renseigné.",
+  "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.": "L'utilisateur Jira à qui chaque nouveau ticket est attribué. Exemple : l'ingénieur d'astreinte de l'équipe sécurité. Utilisé par la synchronisation des cas CTEM à l'ouverture d'un ticket, jamais à une mise à jour. Vide : les nouveaux tickets ne sont pas attribués.",
+  "Project fields by severity": "Champs du projet par sévérité",
+  "Default assignee": "Responsable par défaut",
+  "No project field is set": "Aucun champ du projet n'est renseigné",
+  "A field of the Jira project's create screen, set on every ticket from the case severity.": "Un champ de l'écran de création du projet Jira, renseigné sur chaque ticket à partir de la sévérité du cas.",
+  "The project's fields could not be read. Check the integration and the project, then try again.": "Les champs du projet n'ont pas pu être lus. Vérifiez l'intégration et le projet, puis réessayez.",
+  "Jira field": "Champ Jira",
+  "Value for {severity} cases": "Valeur pour les cas {severity}",
+  "Empty: the field is not set.": "Vide : le champ n'est pas renseigné.",
+  "Map a field": "Associer un champ",
+  "New tickets are assigned to this Jira user. Empty: unassigned.": "Les nouveaux tickets sont attribués à cet utilisateur Jira. Vide : non attribués.",
+  "No assignable user matches": "Aucun utilisateur attribuable ne correspond",
+  "The project's users could not be read. Check the integration and the project, then try again.": "Les utilisateurs du projet n'ont pas pu être lus. Vérifiez l'intégration et le projet, puis réessayez.",
+  "This account cannot be assigned issues of the project. Pick a user from the list.": "Ce compte ne peut pas recevoir de tickets du projet. Choisissez un utilisateur dans la liste.",
+  "The Jira field does not offer this value. Pick one of the values listed.": "Le champ Jira ne propose pas cette valeur. Choisissez une des valeurs listées.",
+  "The project's create screen has no such field. Pick one of the fields listed.": "L'écran de création du projet n'a pas ce champ. Choisissez un des champs listés."
 }
