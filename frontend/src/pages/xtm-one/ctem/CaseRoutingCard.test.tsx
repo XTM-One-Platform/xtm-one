@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   stored: "" as string,
   routing: undefined as CtemCaseRouting | undefined,
   saved: [] as unknown[],
+  directoryPending: false,
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
@@ -19,7 +20,10 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
 vi.mock("@/hooks/api/useGroupApi", () => ({ useGroups: () => ({ data: [{ id: "g1", name: "SOC team", member_count: 2 }] }) }));
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
-  useUserDirectory: (q: string) => ({ data: q ? [{ id: "u1", email: "lab-analytics-01@filigran.io", full_name: "Lab analytics user 01" }] : [] }),
+  useUserDirectory: (q: string) =>
+    q && state.directoryPending
+      ? { data: undefined, isLoading: true }
+      : { data: q ? [{ id: "u1", email: "lab-analytics-01@filigran.io", full_name: "Lab analytics user 01" }] : [], isLoading: false },
 }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
@@ -66,6 +70,26 @@ describe("case owner routing card (#4963)", () => {
     renderWithProviders(<CaseRoutingCard />);
     expect(screen.getByTestId("ctem-case-routing.default-owner-name").textContent).toBe("Lab analytics user 01");
     expect(screen.getByTestId("ctem-case-routing.default-owner-value").textContent).toContain("lab-analytics-01@filigran.io");
+  });
+
+  it("keeps the saved person's name in the picker field when editing (UX r2 B5)", () => {
+    state.routing = routing();
+    state.stored = "lab-analytics-01@filigran.io";
+    state.directoryPending = false;
+    renderWithProviders(<CaseRoutingCard />);
+    fireEvent.click(screen.getByTestId("ctem-case-routing.edit"));
+    expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("Lab analytics user 01");
+  });
+
+  it("never reads a pending directory lookup as no match (UX r2 B6)", () => {
+    state.routing = routing();
+    state.stored = "lab-analytics-01@filigran.io";
+    state.directoryPending = true;
+    renderWithProviders(<CaseRoutingCard />);
+    const value = screen.getByTestId("ctem-case-routing.default-owner-value");
+    expect(value.textContent).not.toContain("No team or account has this name");
+    expect(screen.getByTestId("ctem-case-routing.default-owner-pending")).toBeTruthy();
+    state.directoryPending = false;
   });
 
   it("resolves a team, a person and a value naming neither", () => {

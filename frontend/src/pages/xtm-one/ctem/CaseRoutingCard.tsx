@@ -90,12 +90,16 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   const save = usePatchOrganizationContext();
   const [draft, setDraft] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const { data: groups } = useGroups();
+  const groupsRead = useGroups();
+  const groups = groupsRead.data;
   const { data: people } = useUserDirectory(query);
   const stored = context?.profile.case_default_owner?.trim() ?? routing?.default_owner ?? "";
   // The read view names the saved person (UX r1 B1): the directory is asked for the stored email itself.
   const shown = stored || routing?.seed || "";
-  const { data: shownPeople } = useUserDirectory(shown.includes("@") ? shown : "");
+  const shownRead = useUserDirectory(shown.includes("@") ? shown : "");
+  const shownPeople = shownRead.data;
+  // A read still pending is never shown as "no match" (UX r2 B6): the placeholder of a previous email counts as pending.
+  const ownerPending = groupsRead.isLoading || shownRead.isLoading || (shownRead.isPlaceholderData && shownRead.isFetching);
 
   if (!isAdmin) return null;
 
@@ -106,7 +110,18 @@ export function CaseRoutingCard({ id }: { id?: string }) {
     .map((g) => ({ value: g.name, label: g.name, group: t_i18n("Teams"), description: t_i18n("{count, plural, =0 {no member} one {# member} other {# members}}", { count: g.member_count }) }));
   const peopleOptions: SelectOption[] = (people ?? []).map((p) => ({ value: p.email, label: p.full_name || p.email, description: p.email, group: t_i18n("People") }));
   const current = draft ?? stored;
-  const kept = current && ![...groupOptions, ...peopleOptions].some((o) => o.value.toLowerCase() === current.toLowerCase()) ? [{ value: current, label: current }] : [];
+  // The saved value keeps its name in the picker field (UX r2 B5): resolved like the read view, raw only when unresolved.
+  const keptOwner = current ? resolveOwner(current, groups ?? [], [...(shownPeople ?? []), ...(people ?? [])]) : null;
+  const kept: SelectOption[] =
+    current && keptOwner && ![...groupOptions, ...peopleOptions].some((o) => o.value.toLowerCase() === current.toLowerCase())
+      ? [
+          keptOwner.kind === "team"
+            ? { value: current, label: keptOwner.name, description: t_i18n("Team, {count, plural, =0 {no member} one {# member} other {# members}}", { count: keptOwner.members }) }
+            : keptOwner.kind === "person"
+              ? { value: current, label: keptOwner.name, description: keptOwner.email }
+              : { value: current, label: current },
+        ]
+      : [];
 
   const onSave = () => {
     if (!context || draft === null) return;
@@ -124,6 +139,18 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   };
 
   const ownerLines = (value: string) => {
+    if (ownerPending) {
+      return (
+        <>
+          <span className="block font-medium" data-testid="ctem-case-routing.default-owner-name">
+            {value.trim()}
+          </span>
+          <span className="block" data-testid="ctem-case-routing.default-owner-pending">
+            <Spinner size="sm" label={t_i18n("Loading")} />
+          </span>
+        </>
+      );
+    }
     const owner = resolveOwner(value, groups ?? [], shownPeople ?? []);
     const [name, secondary] =
       owner.kind === "team"
