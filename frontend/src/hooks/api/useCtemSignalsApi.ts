@@ -690,7 +690,7 @@ export function useExposureIntake(enabled = true) {
 }
 
 /** A destination module's card state, read live (#4787): its connection, the module's support of the push, the switch and the pause. */
-export type DestinationModuleState = "not_connected" | "not_supported" | "off" | "on" | "paused";
+export type DestinationModuleState = "not_connected" | "unreachable" | "not_supported" | "off" | "on" | "paused";
 
 /** The `finding_*` filters of a module's push (#4787). */
 export interface DestinationFindingFilters {
@@ -719,6 +719,8 @@ export interface DestinationRun {
 export interface DestinationModuleView {
   module: "opencrq" | "opencti" | "openaev";
   state: DestinationModuleState;
+  /** Why the module did not answer its capability read (state `unreachable`), "" otherwise. */
+  unreachable_cause?: string;
   /** The finding kinds this module accepts. */
   kinds: string[];
   /** False for OpenCTI: it pushes the open CVE vulnerabilities of the inventory, no finding filter. */

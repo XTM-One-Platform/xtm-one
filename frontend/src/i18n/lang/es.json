@@ -24040,9 +24040,9 @@
   "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Abra el destino en la configuración de señales CTEM, lea su último error, corrija la conexión con el módulo o los permisos del usuario de ejecución y vuelva a ejecutar la sincronización.",
   "Destination": "Destino",
   "Last good push": "Último envío correcto",
-  "Findings pushed": "Hallazgos enviados",
-  "Findings rejected": "Hallazgos rechazados",
-  "Findings withdrawn": "Hallazgos retirados",
+  "Findings pushed": "Enviados",
+  "Findings rejected": "Rechazados",
+  "Findings withdrawn": "Retirados",
   "Never pushed": "Nunca enviado",
   "No good push in time": "Ningún envío correcto a tiempo",
   "Module does not support this push yet": "El módulo aún no admite este envío",
@@ -24174,5 +24174,8 @@
   "Connect {module} in Integrations to push findings to it.": "Conecte {module} en Integraciones para enviarle hallazgos.",
   "The destinations could not be read.": "No se pudieron leer los destinos.",
   "Nothing is pushed until a destination is turned on.": "No se envía nada hasta que se active un destino.",
-  "Push the findings of {source} to {module}": "Enviar los hallazgos de {source} a {module}"
+  "Push the findings of {source} to {module}": "Enviar los hallazgos de {source} a {module}",
+  "{module} did not answer: check its Base URL and token in Integrations.": "{module} no respondió: compruebe su URL base y su token en Integraciones.",
+  "The last run to {module} failed: check its Base URL and token in Integrations.": "El último envío a {module} falló: compruebe su URL base y su token en Integraciones.",
+  "Choose a source": "Elegir una fuente"
 }

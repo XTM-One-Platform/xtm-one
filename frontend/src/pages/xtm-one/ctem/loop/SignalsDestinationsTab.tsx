@@ -11,6 +11,7 @@
  * source of it. A reader sees the cards without the controls.
  */
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Checkbox } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,14 +19,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Input } from "@/components/ui/input";
 import { SettingsField, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { ModuleRunAsField } from "@/components/module-run-as/ModuleRunAsField";
 import {
   useDestinationModules,
   useEnableDestination,
+  useEveryCtemAddedSource,
   usePreviewDestination,
   usePurgeDestinationSource,
   useSwitchDestination,
@@ -39,9 +43,11 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
+import { providerDisplayName } from "./signals-sources-model";
 
-const STATE_VARIANT: Record<DestinationModuleState, "outline" | "secondary" | "success" | "warning"> = {
+const STATE_VARIANT: Record<DestinationModuleState, "outline" | "secondary" | "success" | "warning" | "destructive"> = {
   not_connected: "outline",
+  unreachable: "destructive",
   not_supported: "outline",
   off: "secondary",
   on: "success",
@@ -64,6 +70,35 @@ function moduleName(module: string): string {
 
 function toggle(list: string[], value: string, on: boolean): string[] {
   return on ? [...new Set([...list, value])] : list.filter((v) => v !== value);
+}
+
+/**
+ * A module that did not answer, said in the person's language with the fix (UX r1 B1/B2 on #4816): the named state in
+ * the error token, a link to Integrations, and the module's own cause kept visible as a secondary line, never masked.
+ */
+function ModuleNoAnswer({ module, cause, lastRun, onRetry }: { module: string; cause: string; lastRun?: boolean; onRetry?: () => void }) {
+  const { t_i18n } = useFormatter();
+  const name = moduleName(module);
+  return (
+    <div className="space-y-1" data-testid="ctem-destination-no-answer" role="alert">
+      <p className="content-base text-feedback-error-primary">
+        {lastRun
+          ? t_i18n("The last run to {module} failed: check its Base URL and token in Integrations.", { module: name })
+          : t_i18n("{module} did not answer: check its Base URL and token in Integrations.", { module: name })}
+      </p>
+      {cause && <p className="content-compact break-words text-default-secondary">{cause}</p>}
+      <div className="flex flex-wrap items-center gap-3 content-compact">
+        <Link to="/integrations" className="text-accent hover:underline">
+          {t_i18n("Open Integrations")}
+        </Link>
+        {onRetry && (
+          <Button size="sm" variant="secondary" onClick={onRetry}>
+            {t_i18n("Retry")}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose: () => void }) {
@@ -192,16 +227,20 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
             </p>
           )}
           {preview && (
-            <p className="content-base" data-testid="ctem-destination-preview" data-state={preview.state}>
-              {preview.state === "ok"
-                ? t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and withdraws {withdraw, plural, one {# finding} other {# findings}}.", {
+            <div className="content-base" data-testid="ctem-destination-preview" data-state={preview.state}>
+              {preview.state === "ok" ? (
+                <p>
+                  {t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and withdraws {withdraw, plural, one {# finding} other {# findings}}.", {
                     push: preview.push,
                     withdraw: preview.withdraw,
-                  })
-                : preview.state === "not_supported"
-                  ? t_i18n("Module does not support this push yet")
-                  : preview.error}
-            </p>
+                  })}
+                </p>
+              ) : preview.state === "not_supported" ? (
+                <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>
+              ) : (
+                <ModuleNoAnswer module={view.module} cause={preview.error} onRetry={runPreview} />
+              )}
+            </div>
           )}
         </DialogBody>
         <DialogFooter className="flex flex-wrap justify-end gap-2">
@@ -224,9 +263,15 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const purge = usePurgeDestinationSource();
+  const sources = useEveryCtemAddedSource();
   const [provider, setProvider] = useState("");
   const run = view.destination;
   if (!run) return null;
+  // The sources this module receives, by display name (UX r1 B3 on #4816): the providers of the added sources, less those
+  // already purged; never a free-text provider key.
+  const purged = new Set(run.purged_providers.map((p) => p.toLowerCase()));
+  const choices = [...new Set((sources.data ?? []).map((s) => s.provider.toLowerCase()))]
+    .filter((p) => !purged.has(p));
   const write = (p: string, restore: boolean) =>
     purge.mutate(
       { syncId: run.sync_id, provider: p, restore },
@@ -244,7 +289,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
         <ul className="space-y-1">
           {run.purged_providers.map((p) => (
             <li key={p} className="flex items-center justify-between gap-2 content-base">
-              <span className="truncate">{t_i18n("{source} purged", { source: moduleName(p) })}</span>
+              <span className="truncate">{t_i18n("{source} purged", { source: providerDisplayName(p) })}</span>
               <Button size="sm" variant="secondary" onClick={() => write(p, true)} disabled={purge.isPending}>
                 {t_i18n("Restore")}
               </Button>
@@ -252,22 +297,30 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
           ))}
         </ul>
       )}
-      <div className="flex items-end gap-2">
+      {choices.length > 0 && (
         <SettingsField id={`ctem-destination-purge-${view.module}`} label={t_i18n("Purge a source")} helper={t_i18n("Its findings are withdrawn at the next run.")}>
-          <Input
-            id={`ctem-destination-purge-${view.module}`}
-            aria-labelledby={settingsFieldLabelId(`ctem-destination-purge-${view.module}`)}
-            value={provider} placeholder="tenable" onChange={(e) => setProvider(e.target.value)} />
+          <div className="flex items-center gap-2">
+            <SearchableSelect
+              id={`ctem-destination-purge-${view.module}`}
+              aria-labelledby={settingsFieldLabelId(`ctem-destination-purge-${view.module}`)}
+              className="min-w-0 flex-1"
+              searchable="auto"
+              value={provider}
+              onValueChange={setProvider}
+              placeholder={t_i18n("Choose a source")}
+              options={choices.map((p) => ({ value: p, label: providerDisplayName(p) }))}
+            />
+            <Button size="sm" variant="secondary" disabled={!provider || purge.isPending} onClick={() => write(provider, false)}>
+              {t_i18n("Purge")}
+            </Button>
+          </div>
         </SettingsField>
-        <Button size="sm" variant="secondary" disabled={!provider.trim() || purge.isPending} onClick={() => write(provider.trim(), false)}>
-          {t_i18n("Purge")}
-        </Button>
-      </div>
+      )}
     </div>
   );
 }
 
-function DestinationCard({ module, view, admin }: { module: DestinationModule; view?: DestinationModuleView; admin: boolean }) {
+function DestinationCard({ module, view, admin, onRetry }: { module: DestinationModule; view?: DestinationModuleView; admin: boolean; onRetry: () => void }) {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
   const n = useNumberFormat();
@@ -311,26 +364,31 @@ function DestinationCard({ module, view, admin }: { module: DestinationModule; v
       <CardContent className="flex flex-1 flex-col gap-3 content-base">
         <p className="text-default-secondary">{t_i18n(DESTINATION_PURPOSE[module])}</p>
         {state === "not_connected" && <p className="text-default-secondary">{t_i18n("Connect {module} in Integrations to push findings to it.", { module: name })}</p>}
+        {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} />}
         {state === "not_supported" && <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
         {run && (state === "on" || state === "paused") && (
           <dl className="grid grid-cols-3 gap-2" data-testid="ctem-destination-counts">
             <div>
-              <dt className="content-compact text-default-secondary">{t_i18n("Pushed")}</dt>
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
               <dd>{n.count(run.pushed)}</dd>
             </div>
             <div>
-              <dt className="content-compact text-default-secondary">{t_i18n("Withdrawn")}</dt>
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings withdrawn")}</dt>
               <dd>{n.count(run.withdrawn)}</dd>
             </div>
             <div>
-              <dt className="content-compact text-default-secondary">{t_i18n("Rejected")}</dt>
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings rejected")}</dt>
               <dd>{n.count(run.rejected)}</dd>
             </div>
             <div className="col-span-3">
               <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
               <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
             </div>
-            {run.error && <p className="col-span-3 text-feedback-error-primary">{run.error}</p>}
+            {run.error && (
+              <div className="col-span-3">
+                <ModuleNoAnswer module={module} cause={run.error} lastRun />
+              </div>
+            )}
           </dl>
         )}
         {admin && view && (state === "on" || state === "paused") && <PurgedSources view={view} />}
@@ -342,16 +400,22 @@ function DestinationCard({ module, view, admin }: { module: DestinationModule; v
               </Button>
             )}
             {(state === "on" || state === "paused") && (
+              // One row at 1080 and 1728 (UX r1 B4 on #4816): Edit filters as the button, Pause or Resume and Disable in
+              // the shared OverflowMenu, as on the Sources rows.
               <>
                 <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
                   {t_i18n("Edit filters")}
                 </Button>
-                <Button size="sm" variant="secondary" disabled={switching.isPending} onClick={() => act(state === "on" ? "pause" : "resume")}>
-                  {state === "on" ? t_i18n("Pause") : t_i18n("Resume")}
-                </Button>
-                <Button size="sm" variant="secondary" disabled={switching.isPending} onClick={() => act("disable")} data-testid="ctem-destination-disable">
-                  {t_i18n("Disable")}
-                </Button>
+                <OverflowMenu
+                  label={t_i18n("Actions for {name}", { name })}
+                  busy={switching.isPending}
+                  items={[
+                    state === "on"
+                      ? { id: "pause", label: t_i18n("Pause"), glyph: "circle-stop", onSelect: () => void act("pause") }
+                      : { id: "resume", label: t_i18n("Resume"), glyph: "circle-play", onSelect: () => void act("resume") },
+                    { id: "disable", label: t_i18n("Disable"), glyph: "ban", destructive: true, separatorBefore: true, onSelect: () => void act("disable") },
+                  ]}
+                />
               </>
             )}
           </div>
@@ -365,7 +429,7 @@ function DestinationCard({ module, view, admin }: { module: DestinationModule; v
 export function SignalsDestinationsTab() {
   const { t_i18n } = useFormatter();
   const { isAdmin: admin } = useAuth();
-  const { data, isError } = useDestinationModules(admin);
+  const { data, isError, refetch } = useDestinationModules(admin);
   const byModule = new Map((data?.modules ?? []).map((m) => [m.module, m]));
   return (
     // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).
@@ -376,7 +440,7 @@ export function SignalsDestinationsTab() {
       {isError && <p className="content-base text-feedback-error-primary">{t_i18n("The destinations could not be read.")}</p>}
       <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
         {DESTINATION_MODULES.map((m) => (
-          <DestinationCard key={m} module={m} view={byModule.get(m)} admin={admin} />
+          <DestinationCard key={m} module={m} view={byModule.get(m)} admin={admin} onRetry={() => void refetch()} />
         ))}
       </div>
     </div>

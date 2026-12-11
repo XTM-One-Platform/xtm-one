@@ -221,7 +221,7 @@ async def list_destination_modules(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ) -> dict[str, Any]:
-    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, not supported, off, on or paused, read live."""
+    """One card per module (OpenCRQ, OpenCTI, OpenAEV): not connected, unreachable, not supported, off, on or paused."""
     _require_xtm_one()
     from app.services import exposure_destinations as dest
     from app.services import exposure_distribution as distribution
@@ -267,9 +267,11 @@ async def enable_destination_module(
     async def go() -> Any:
         dest.check_module(module)
         run_as = await _run_as(db, user, module, body.run_as_user_id)
-        connected, supported = await dest.readiness(db, module, run_as)
+        connected, supported, unreachable = await dest.readiness(db, module, run_as)
         if not connected:
             raise dest.DestinationRefusedError(400, f"{module} is not connected for the run-as user")
+        if unreachable:
+            raise dest.DestinationRefusedError(502, f"{module} did not answer: {unreachable}")
         if not supported:
             raise dest.DestinationRefusedError(409, "Module does not support this push yet")
         return await dest.enable(db, module, run_as=run_as, finding=dest.clean_filters(module, body.filters))

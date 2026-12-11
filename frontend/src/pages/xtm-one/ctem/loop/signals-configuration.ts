@@ -72,6 +72,7 @@ export type DestinationModule = (typeof DESTINATION_MODULES)[number];
 /** The badge of each destination state, read live (#4787). @i18n-keys */
 export const DESTINATION_STATE_LABEL = {
   not_connected: "Not connected",
+  unreachable: "Unreachable",
   not_supported: "Not supported",
   off: "Off",
   on: "On",

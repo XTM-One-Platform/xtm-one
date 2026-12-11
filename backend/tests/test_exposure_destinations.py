@@ -44,6 +44,30 @@ def test_card_state(connected: bool, supported: bool, sync: object, state: str) 
     assert dest.card_state(connected=connected, supported=supported, sync=sync, module="opencrq") == state
 
 
+def test_a_module_that_did_not_answer_is_unreachable_never_not_supported() -> None:
+    """UX r1 B2 on #4816: a failed capability read is its own state, whatever the switch says."""
+    on = _sync("opencrq", {"findings": True})
+    for sync in (None, on):
+        got = dest.card_state(connected=True, supported=False, sync=sync, module="opencrq", unreachable="timed out")
+        assert got == "unreachable"
+    assert (
+        dest.card_state(connected=False, supported=False, sync=None, module="opencrq", unreachable="timed out")
+        == "not_connected"
+    )
+    assert "unreachable" in dest.STATES
+
+
+@pytest.mark.asyncio
+async def test_openaev_capability_read_keeps_the_cause_of_no_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import exposure_distribution_openaev as aev
+
+    async def refused(_call: object) -> tuple[bool, str]:
+        return False, "OpenAEV settings: connection refused"
+
+    monkeypatch.setattr(aev, "read_capability", refused)
+    assert await dest._openaev_serves("http://aev", {}) == (False, "OpenAEV settings: connection refused")
+
+
 def test_opencti_reads_its_own_switch_key() -> None:
     on = _sync("opencti", {"push_findings": True})
     assert dest.card_state(connected=True, supported=True, sync=on, module="opencti") == "on"

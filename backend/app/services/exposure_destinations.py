@@ -10,6 +10,8 @@ card shows and the writes its controls make:
 - ``not_supported``: the module answers it has no push for findings (OpenCRQ without the evidence
   procedures of opencrq#713, OpenAEV without the external-finding ingest of openaev#10472); OpenCTI has
   no module-side check: connected is supported (its push goes through the connector queue);
+- ``unreachable``: the module did not answer the capability read (down, a wrong Base URL, a refused
+  token); never read as not supported, which needs a definite answer from the module;
 - ``off``: no outbound assets sync, or one whose findings switch is off;
 - ``on``: the switch is on and the sync runs;
 - ``paused``: the switch is on and the sync is paused (nothing pushed, nothing withdrawn).
@@ -50,7 +52,7 @@ FILTER_KEYS: tuple[str, ...] = (
     "finding_min_epss",
 )
 SECTION = "assets"
-STATES: tuple[str, ...] = ("not_connected", "not_supported", "off", "on", "paused")
+STATES: tuple[str, ...] = ("not_connected", "unreachable", "not_supported", "off", "on", "paused")
 
 
 class DestinationRefusedError(ValueError):
@@ -108,10 +110,12 @@ def switched(
     return out
 
 
-def card_state(*, connected: bool, supported: bool, sync: Any | None, module: str) -> str:
-    """The state of one module's card (pure)."""
+def card_state(*, connected: bool, supported: bool, sync: Any | None, module: str, unreachable: str = "") -> str:
+    """The state of one module's card (pure); *unreachable* is why the capability read got no answer."""
     if not connected:
         return "not_connected"
+    if unreachable:
+        return "unreachable"
     if not supported:
         return "not_supported"
     if sync is None or not (getattr(sync, "filters", None) or {}).get(SWITCH[module]):
@@ -138,30 +142,43 @@ async def module_sync(db: AsyncSession, module: str) -> Any | None:
     )
 
 
-async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[bool, bool]:
-    """``(connected, supported)`` of *module* for *user_id*; a failed capability read is not supported."""
+async def readiness(db: AsyncSession, module: str, user_id: uuid.UUID) -> tuple[bool, bool, str]:
+    """``(connected, supported, unreachable)`` of *module* for *user_id*.
+
+    *unreachable* is the cause when the capability read got no answer (never read as not supported);
+    *supported* is meaningful only when it is empty.
+    """
     if module == "opencti":
         from app.services.organization_opencti import opencti_gql
 
-        return not isinstance(await opencti_gql(db, str(user_id)), str), True
+        return not isinstance(await opencti_gql(db, str(user_id)), str), True, ""
     if module == "opencrq":
+        from app.integrations.providers.opencrq.procedure_manifest import read_manifest_or_error
+        from app.services.exposure_distribution_opencrq import EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE
         from app.services.organization_context_opencrq import _opencrq_connection
-        from app.services.organization_context_opencrq_outbound import _served
+        from app.services.organization_context_opencrq_outbound import PUSH_PROCEDURE, WITHDRAW_PROCEDURE
 
         connection = await _opencrq_connection(db, str(user_id))
         if isinstance(connection, str):
-            return False, False
-        _, evidence = await _served(*connection)
-        return True, evidence
+            return False, False, ""
+        manifest, error = await read_manifest_or_error(*connection)
+        if error:
+            return True, False, error
+        served = manifest is not None and all(
+            manifest.serves(p)
+            for p in (PUSH_PROCEDURE, WITHDRAW_PROCEDURE, EVIDENCE_PROCEDURE, EVIDENCE_WITHDRAW_PROCEDURE)
+        )
+        return True, served, ""
     from app.services.ctem_metrics_collector import _user_creds
 
     creds = await _user_creds(db, str(user_id), "openaev")
     if creds is None:
-        return False, False
-    return True, await _openaev_serves(*creds)
+        return False, False, ""
+    served, error = await _openaev_serves(*creds)
+    return True, served, error
 
 
-async def _openaev_serves(base_url: str, headers: dict[str, str]) -> bool:
+async def _openaev_serves(base_url: str, headers: dict[str, str]) -> tuple[bool, str]:
     from app.integrations.providers.openaev._common import _api
     from app.services import exposure_distribution_openaev as aev
 
@@ -174,18 +191,20 @@ async def _openaev_serves(base_url: str, headers: dict[str, str]) -> bool:
         except ValueError:
             return resp.status_code, None, None
 
-    served, _ = await aev.read_capability(call)
-    return served
+    return await aev.read_capability(call)
 
 
 async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict[str, Any]:
     """One card: its state, the sync it rides, its filters, run-as and the counts of its last run."""
     sync = await module_sync(db, module)
-    connected, supported = await readiness(db, module, user_id)
+    connected, supported, unreachable = await readiness(db, module, user_id)
     filters = dict(getattr(sync, "filters", None) or {}) if sync is not None else {}
     view: dict[str, Any] = {
         "module": module,
-        "state": card_state(connected=connected, supported=supported, sync=sync, module=module),
+        "state": card_state(
+            connected=connected, supported=supported, sync=sync, module=module, unreachable=unreachable
+        ),
+        "unreachable_cause": unreachable,
         "kinds": list(KINDS[module]),
         "filterable": module != "opencti",
         "sync_id": str(sync.id) if sync is not None else None,

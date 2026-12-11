@@ -24040,9 +24040,9 @@
   "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.",
   "Destination": "Destination",
   "Last good push": "Last good push",
-  "Findings pushed": "Findings pushed",
-  "Findings rejected": "Findings rejected",
-  "Findings withdrawn": "Findings withdrawn",
+  "Findings pushed": "Pushed",
+  "Findings rejected": "Rejected",
+  "Findings withdrawn": "Withdrawn",
   "Never pushed": "Never pushed",
   "No good push in time": "No good push in time",
   "Module does not support this push yet": "Module does not support this push yet",
@@ -24174,5 +24174,8 @@
   "Connect {module} in Integrations to push findings to it.": "Connect {module} in Integrations to push findings to it.",
   "The destinations could not be read.": "The destinations could not be read.",
   "Nothing is pushed until a destination is turned on.": "Nothing is pushed until a destination is turned on.",
-  "Push the findings of {source} to {module}": "Push the findings of {source} to {module}"
+  "Push the findings of {source} to {module}": "Push the findings of {source} to {module}",
+  "{module} did not answer: check its Base URL and token in Integrations.": "{module} did not answer: check its Base URL and token in Integrations.",
+  "The last run to {module} failed: check its Base URL and token in Integrations.": "The last run to {module} failed: check its Base URL and token in Integrations.",
+  "Choose a source": "Choose a source"
 }
