@@ -1432,6 +1432,23 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
+                partial = None
+                # The case history before the write, read once (#4817): the scenario's untested part and
+                # the events this call writes are both taken from it, so the post-commit read stays the
+                # only other history read and its failure never fails the answer (#2473).
+                history_before: list[Any] | None = None
+                if (provider or "").strip().lower() == "openaev":
+                    from app.services import ctem_cases_store as scenario_store
+                    from app.services import ctem_validation_scenario as scenario_mod
+
+                    # #4817: a run of a scenario playable in part names what it did not test and never
+                    # reads as a validation of the whole threat.
+                    history_before = (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
+                    partial = scenario_mod.partial_validation(history_before)
+                if partial is not None:
+                    note = f"{partial['note']} {note or ''}".strip()
+                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
+                        conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
@@ -1454,7 +1471,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         conclusive = False
                         note = f"{mismatch}. {note or ''}".strip()
                 state_before = case.state
-                known = {e.id for e in (await store.events_of(db, [case.id])).get(case.id, [])}
+                if history_before is None:
+                    history_before = (await store.events_of(db, [case.id])).get(case.id, [])
+                known_ids: set[Any] = {e.id for e in history_before}
                 await case_loop.record_validation(
                     db,
                     shown[0],
@@ -1484,12 +1503,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 recorded = _recorded_validation(case, provider, ref)
                 answer: dict[str, Any] = {
                     "updated": await _compact_write(
-                        db, case, state_before=state_before, known=known, validation=recorded
+                        db, case, state_before=state_before, known=known_ids, validation=recorded
                     )
                 }
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
+                if partial is not None:
+                    answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
@@ -3034,7 +3055,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": (
                             "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
-                            "playable_tests."
+                            "playable_tests, incompatible_techniques and incompatible_reason "
+                            "(no scoped platform runs them), missing_techniques (emulable, no payload), completion_ran."
                         ),
                     },
                     "applied_change": {
