@@ -24213,6 +24213,8 @@
   "No markings available": "No hay marcados disponibles",
   "No matching markings.": "Ningún marcado coincide.",
   "The markings could not be read from {module}.": "No se pudieron leer los marcados de {module}.",
+  "Reading the markings from {module}...": "Leyendo los marcados de {module}...",
+  "Marking not read": "Marcado no leído",
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Se aplican a cada objeto enviado a {module}: sistemas, software, vulnerabilidades y sus relaciones. Ninguno: sin marcado.",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nada nuevo: {count, plural, one {# hallazgo coincidente ya está} other {# hallazgos coincidentes ya están}} en {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Nada encontrado: ningún hallazgo abierto coincide con los filtros en los activos enviados.",

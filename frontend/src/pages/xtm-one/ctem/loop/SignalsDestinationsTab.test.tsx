@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 
 import { renderWithProviders } from "@/testing/providers";
 
@@ -36,11 +37,9 @@ function opencti(destination: Record<string, unknown>, filters: Record<string, u
   };
 }
 
-function serve(view: Record<string, unknown>) {
+function serve(view: Record<string, unknown>, markings: () => Promise<unknown> = async () => ({ markings: [{ id: AMBER, label: "TLP:AMBER", type: "TLP" }] })) {
   api.get.mockImplementation(async (path: string) => {
-    if (path.startsWith("/exposure-findings/destination-modules/opencti/markings")) {
-      return { markings: [{ id: AMBER, label: "TLP:AMBER", type: "TLP" }] };
-    }
+    if (path.startsWith("/exposure-findings/destination-modules/opencti/markings")) return markings();
     if (path === "/exposure-findings/destination-modules") return { modules: [view], not_supported_text: "" };
     return [];
   });
@@ -79,6 +78,38 @@ describe("the OpenCTI destination", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const calls = api.post.mock.calls as [string, { filters: Record<string, unknown> }][];
     const [, body] = calls[calls.length - 1];
-    expect(body.filters).toMatchObject({ finding_kinds: ["vulnerability"], finding_kev: true, markings: [AMBER] });
+    expect(body.filters).toMatchObject({ finding_kinds: ["vulnerability"], finding_kev: true, markings: [AMBER], marking_labels: { [AMBER]: "TLP:AMBER" } });
+  });
+
+  it("names a saved marking by its saved label while the markings are read, never its raw id", async () => {
+    serve({ ...opencti({ matched: 1 }, { markings: [AMBER] }), saved_markings: [{ id: AMBER, label: "TLP:AMBER" }] }, () => new Promise(() => {}));
+    renderWithProviders(<SignalsDestinationsTab />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit filters" }));
+    const dialog = await screen.findByTestId("ctem-destination-enable-dialog");
+    expect(await within(dialog).findByTestId("ctem-destination-markings-pending")).toHaveTextContent("Reading the markings from OpenCTI...");
+    expect(within(dialog).getByText("TLP:AMBER")).toBeInTheDocument();
+    expect(within(dialog).queryByText(AMBER)).not.toBeInTheDocument();
+  });
+
+  it("says why the markings were not read, with Retry, and names an unlabelled saved marking as not read", async () => {
+    const markings = vi.fn().mockRejectedValueOnce(new Error("502 Bad Gateway")).mockResolvedValue({ markings: [{ id: AMBER, label: "TLP:AMBER", type: "TLP" }] });
+    serve(opencti({ matched: 1 }, { markings: [AMBER] }), markings);
+    renderWithProviders(
+      <MemoryRouter>
+        <SignalsDestinationsTab />
+      </MemoryRouter>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit filters" }));
+    const dialog = await screen.findByTestId("ctem-destination-enable-dialog");
+    const failed = await within(dialog).findByTestId("ctem-destination-markings-failed");
+    expect(failed).toHaveTextContent("502 Bad Gateway");
+    expect(within(failed).getByRole("link", { name: "Open Integrations" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Marking not read")).toBeInTheDocument();
+    expect(within(dialog).queryByText(AMBER)).not.toBeInTheDocument();
+    await user.click(within(failed).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(dialog).queryByTestId("ctem-destination-markings-failed")).not.toBeInTheDocument());
+    expect(await within(dialog).findByText("TLP:AMBER")).toBeInTheDocument();
   });
 });

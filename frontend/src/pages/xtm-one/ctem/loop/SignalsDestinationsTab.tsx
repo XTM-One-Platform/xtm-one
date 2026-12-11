@@ -114,6 +114,11 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const [minCvss, setMinCvss] = useState(view.filters.finding_min_cvss?.toString() ?? "");
   const [markings, setMarkings] = useState<string[]>(view.filters.markings ?? []);
   const markingChoices = useOpenCtiDestinationMarkings(runAs, view.markings_choosable === true);
+  // A marking is named by the label OpenCTI gives it, else the one saved with it, else a translated "not read": never
+  // its raw STIX id (UX r1 B1 on #4961).
+  const readMarkings = markingChoices.data?.markings ?? [];
+  const savedLabels = Object.fromEntries((view.saved_markings ?? []).filter((m) => m.label).map((m) => [m.id, m.label]));
+  const markingLabel = (id: string) => readMarkings.find((m) => m.id === id)?.label ?? savedLabels[id] ?? t_i18n("Marking not read");
   const [preview, setPreview] = useState<DestinationPreview | null>(null);
   const previewing = usePreviewDestination();
   const enabling = useEnableDestination();
@@ -126,7 +131,9 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
-        ...(view.markings_choosable && markings.length ? { markings } : {}),
+        ...(view.markings_choosable && markings.length
+          ? { markings, marking_labels: Object.fromEntries(markings.map((id) => [id, readMarkings.find((m) => m.id === id)?.label ?? savedLabels[id] ?? ""]).filter(([, label]) => label)) }
+          : {}),
       }
     : {};
   const changed = () => setPreview(null);
@@ -234,11 +241,10 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                   <MultiSelect
                     id="ctem-destination-markings"
                     options={[
-                      ...(markingChoices.data?.markings ?? []).map((m) => ({ value: m.id, label: m.label })),
-                      // A marking saved earlier that the run-as user no longer reaches stays visible, so it can be removed.
-                      ...markings
-                        .filter((id) => !(markingChoices.data?.markings ?? []).some((m) => m.id === id))
-                        .map((id) => ({ value: id, label: id })),
+                      ...readMarkings.map((m) => ({ value: m.id, label: m.label })),
+                      // A marking saved earlier that is not read (pending, failed, or no longer reached) stays visible by its name,
+                      // so it can be removed.
+                      ...markings.filter((id) => !readMarkings.some((m) => m.id === id)).map((id) => ({ value: id, label: markingLabel(id) })),
                     ]}
                     selected={markings}
                     onChange={(next) => {
@@ -248,9 +254,25 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
                     disabled={runAs === ""}
                     placeholder={t_i18n("Choose markings")}
                     searchPlaceholder={t_i18n("Search markings...")}
-                    emptyOptionsLabel={markingChoices.isError ? t_i18n("The markings could not be read from {module}.", { module: name }) : t_i18n("No markings available")}
+                    emptyOptionsLabel={
+                      markingChoices.isError
+                        ? t_i18n("The markings could not be read from {module}.", { module: name })
+                        : markingChoices.isFetching
+                          ? t_i18n("Reading the markings from {module}...", { module: name })
+                          : t_i18n("No markings available")
+                    }
                     noMatchLabel={t_i18n("No matching markings.")}
                   />
+                  {markingChoices.isFetching && !markingChoices.isError && (
+                    <p className="content-compact text-default-secondary" data-testid="ctem-destination-markings-pending" role="status">
+                      {t_i18n("Reading the markings from {module}...", { module: name })}
+                    </p>
+                  )}
+                  {markingChoices.isError && (
+                    <div data-testid="ctem-destination-markings-failed">
+                      <ModuleNoAnswer module={view.module} cause={markingChoices.error?.message ?? ""} onRetry={() => void markingChoices.refetch()} />
+                    </div>
+                  )}
                 </SettingsField>
               )}
             </>

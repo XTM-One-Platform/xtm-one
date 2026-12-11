@@ -702,6 +702,8 @@ export interface DestinationFindingFilters {
   finding_min_epss?: number;
   /** OpenCTI only (#4944): the marking definitions (STIX ids) set on every object of the push. */
   markings?: string[];
+  /** OpenCTI only (UX r1 B1 on #4961): the label of each saved marking, by STIX id, as the dialog read it. */
+  marking_labels?: Record<string, string>;
 }
 
 /** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
@@ -736,6 +738,8 @@ export interface DestinationModuleView {
   sync_id: string | null;
   run_as_user_id: string | null;
   filters: DestinationFindingFilters;
+  /** OpenCTI (UX r1 B1 on #4961): the saved markings with their saved label ("" when none was saved). */
+  saved_markings?: { id: string; label: string }[];
   destination: DestinationRun | null;
 }
 

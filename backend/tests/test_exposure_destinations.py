@@ -135,6 +135,22 @@ def test_saving_opencti_filters_replaces_its_markings_too_4944() -> None:
     assert dest.switched("openaev", {"markings": [TLP_AMBER]}, on=True, finding={})["markings"] == [TLP_AMBER]
 
 
+def test_a_saved_marking_keeps_its_label_never_a_raw_id_4961() -> None:
+    got = dest.clean_filters(
+        "opencti",
+        {"markings": [TLP_AMBER], "marking_labels": {TLP_AMBER: " TLP:AMBER ", "marking-definition--other": "X"}},
+    )
+    # Only the labels of the saved markings are kept.
+    assert got == {"markings": [TLP_AMBER], "marking_labels": {TLP_AMBER: "TLP:AMBER"}}
+    assert dest.saved_markings(got) == [{"id": TLP_AMBER, "label": "TLP:AMBER"}]
+    # A marking saved without a label reads with an empty one: the dialog says it was not read.
+    assert dest.saved_markings({"markings": [TLP_AMBER]}) == [{"id": TLP_AMBER, "label": ""}]
+    assert "marking_labels" not in dest.clean_filters("opencti", {"marking_labels": {TLP_AMBER: "TLP:AMBER"}})
+    # Saving replaces the labels with the markings.
+    out = dest.switched("opencti", {"markings": [TLP_AMBER], "marking_labels": {TLP_AMBER: "A"}}, on=True, finding={})
+    assert "marking_labels" not in out
+
+
 def test_switch_replaces_the_finding_filters_and_keeps_the_rest() -> None:
     stored = {"finding_kev": True, "finding_excluded_providers": ["wiz"], "tenant_id": "t1"}
     out = dest.switched("opencrq", stored, on=True, finding={"finding_min_cvss": 9.0})

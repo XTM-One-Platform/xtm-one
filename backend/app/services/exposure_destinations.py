@@ -53,13 +53,26 @@ FILTER_KEYS: tuple[str, ...] = (
 )
 #: OpenCTI (#4944): the marking definitions (STIX ids) set on every object of the push, chosen in the dialog.
 MARKINGS_KEY = "markings"
+#: OpenCTI (#4944, UX r1 B1 on #4961): the label of each saved marking as the dialog read it, so the card and the
+#: dialog name a saved marking even when OpenCTI is not read (never its raw STIX id).
+MARKING_LABELS_KEY = "marking_labels"
 #: Markings one push may carry at most.
 MAX_MARKINGS = 20
+#: Longest marking label kept.
+MAX_MARKING_LABEL = 120
 
 
 def filter_keys(module: str) -> tuple[str, ...]:
     """The sync filter keys the Enable dialog of *module* writes (and replaces as a whole)."""
-    return (*FILTER_KEYS, MARKINGS_KEY) if module == "opencti" else FILTER_KEYS
+    return (*FILTER_KEYS, MARKINGS_KEY, MARKING_LABELS_KEY) if module == "opencti" else FILTER_KEYS
+
+
+def saved_markings(filters: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The saved markings of an OpenCTI push as ``{id, label}`` (pure); ``label`` is empty when none was saved."""
+    labels = filters.get(MARKING_LABELS_KEY) or {}
+    if not isinstance(labels, Mapping):
+        labels = {}
+    return [{"id": str(m), "label": str(labels.get(m) or "")} for m in filters.get(MARKINGS_KEY) or []]
 
 
 SECTION = "assets"
@@ -94,6 +107,14 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
             raise DestinationRefusedError(422, f"{MARKINGS_KEY} takes at most {MAX_MARKINGS} markings")
         if wanted:
             out[MARKINGS_KEY] = wanted
+            raw_labels = raw.get(MARKING_LABELS_KEY) or {}
+            labels = {
+                m: str(raw_labels[m]).strip()[:MAX_MARKING_LABEL]
+                for m in wanted
+                if isinstance(raw_labels, Mapping) and str(raw_labels.get(m) or "").strip()
+            }
+            if labels:
+                out[MARKING_LABELS_KEY] = labels
     kinds = [str(k) for k in raw.get("finding_kinds") or [] if str(k) in KINDS[module]]
     if kinds:
         out["finding_kinds"] = sorted(set(kinds))
@@ -238,6 +259,7 @@ async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict
         "sync_id": str(sync.id) if sync is not None else None,
         "run_as_user_id": str(sync.owner_user_id) if sync is not None and sync.owner_user_id else None,
         "filters": {k: filters[k] for k in filter_keys(module) if k in filters},
+        "saved_markings": saved_markings(filters) if module == "opencti" else [],
         "destination": distribution.destination_view(sync)
         if sync is not None and distribution.is_destination(sync)
         else None,

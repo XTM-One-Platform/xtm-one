@@ -24213,6 +24213,8 @@
   "No markings available": "No markings available",
   "No matching markings.": "No matching markings.",
   "The markings could not be read from {module}.": "The markings could not be read from {module}.",
+  "Reading the markings from {module}...": "Reading the markings from {module}...",
+  "Marking not read": "Marking not read",
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Nothing found: no open finding matches the filters on the pushed assets.",
