@@ -57,10 +57,18 @@ class _Resp:
 
 
 class _Api:
-    def __init__(self, new_id: str, usages: dict[str, Any] | None = None, refuse: set[str] | None = None) -> None:
+    def __init__(
+        self,
+        new_id: str,
+        usages: dict[str, Any] | None = None,
+        refuse: set[str] | None = None,
+        unreadable_after_put: set[str] | None = None,
+    ) -> None:
         self.new_id = new_id
         self.usages = usages or USAGES
         self.refuse = refuse or set()
+        self.unreadable_after_put = unreadable_after_put or set()
+        self.put_done: set[str] = set()
         self.injects = {"i1": _inject("i1", "c1"), "i2": _inject("i2", "c1")}
         self.calls: list[tuple[str, str]] = []
 
@@ -80,6 +88,9 @@ class _Api:
                 self.injects[iid]["inject_injector_contract"] = {
                     "injector_contract_id": kw["json"]["inject_injector_contract"]
                 }
+                self.put_done.add(iid)
+            elif iid in self.unreadable_after_put and iid in self.put_done:
+                return None, "HTTP 503: unavailable"
             return _Resp(self.injects[iid]), None
         if method == "put":
             return _Resp({"injector_contract_id": self.new_id, "action_payload": {"payload_id": "p2"}}), None
@@ -136,6 +147,18 @@ async def test_repoint_reports_a_refused_inject_and_never_moves_an_atomic_testin
     assert "i2 'Sweep B', scenario Scn (s1): refused (HTTP 400" in content
     assert "atomic testing a1 'Lone test': refused (only a scenario inject is moved" in content
     assert "1 more the credential cannot read (not moved)" in content
+
+
+async def test_repoint_reports_a_failed_read_back_as_unverified_not_refused(monkeypatch: Any) -> None:
+    api = _Api("c2", unreadable_after_put={"i2"})
+    content = await _update(monkeypatch, api, repoint_injects=True)
+    assert content.startswith(
+        "Updated as a NEW action c2; 1 of 2 usages moved off the old action c1, "
+        "1 unverified (move accepted, read back failed), 0 still run it"
+    )
+    assert "i1 'Sweep A', scenario Scn (s1): moved" in content
+    assert "i2 'Sweep B', scenario Scn (s1): unverified (the move was accepted; read back failed: HTTP 503" in content
+    assert "i2 'Sweep B', scenario Scn (s1): refused" not in content
 
 
 async def test_an_update_that_keeps_the_action_id_reads_no_inject(monkeypatch: Any) -> None:

@@ -14,7 +14,8 @@ and chained scenario steps; OpenAEV keeps a simulation on the version it was
 launched with, so a simulation inject is never listed) and, when asked,
 repoints each scenario inject to the new action (another version of the same
 payload, which OpenAEV accepts: ``PayloadVersionService.refuseUnlessOtherVersion``),
-reads it back and reports moved or refused per inject. An atomic testing and a
+reads it back and reports moved, refused or unverified (the PUT was accepted
+but the read-back failed) per inject. An atomic testing and a
 step are listed, never moved.
 """
 
@@ -25,6 +26,9 @@ from typing import Any
 
 #: ``_api(base_url, headers, method, path, action, **kw) -> (response, error)``.
 Api = Callable[..., Awaitable[tuple[Any, str | None]]]
+
+#: Outcome of a move whose PUT succeeded but whose read-back failed.
+UNVERIFIED = "unverified"
 
 _KINDS = {"inject": "scenario inject", "atomic_testing": "atomic testing", "step": "scenario step"}
 
@@ -65,7 +69,11 @@ async def _repoint(api: Api, base_url: str, headers: Any, usage: dict[str, Any],
     if err:
         return f"refused ({err})"
     resp, err = await api(base_url, headers, "get", path, "read repointed inject")
-    stored = _contract_id(resp.json().get("inject_injector_contract")) if not err and resp is not None else ""
+    if err or resp is None:
+        # The PUT was accepted: the inject is most likely on the new action, so it
+        # is neither counted moved nor refused (review of xtm-one #4976).
+        return f"{UNVERIFIED} (the move was accepted; read back failed: {err or 'no answer'})"
+    stored = _contract_id(resp.json().get("inject_injector_contract"))
     if stored != new_action:
         return f"refused (read back on {stored or 'an unreadable contract'}, not {new_action})"
     return "moved"
@@ -91,22 +99,26 @@ async def old_action_report(
     rows, hidden = _usages(resp.json())
     lines: list[str] = []
     moved = 0
+    unverified = 0
     for usage in rows:
         line = f"- {_label(usage)}"
         if repoint:
             outcome = await _repoint(api, base_url, headers, usage, new_action)
             moved += outcome == "moved"
+            unverified += outcome.startswith(UNVERIFIED)
             line += f": {outcome}"
         lines.append(line)
     if hidden:
         lines.append(f"- {hidden} more the credential cannot read (not moved)")
-    left = len(rows) - moved + hidden
+    left = len(rows) - moved - unverified + hidden
     if not rows and not hidden:
         lead = f"Updated as a NEW action {new_action}; no inject or step runs the old action {old_action}."
     elif repoint:
         lead = (
             f"Updated as a NEW action {new_action}; {moved} of {len(rows) + hidden} usages moved off the "
-            f"old action {old_action}, {left} still run it:"
+            f"old action {old_action}, "
+            + (f"{unverified} unverified (move accepted, read back failed), " if unverified else "")
+            + f"{left} still run it:"
         )
     else:
         lead = (
