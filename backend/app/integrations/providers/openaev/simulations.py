@@ -261,6 +261,8 @@ async def executor_concurrency_lines(
     asset's agents are read from its endpoint only when it is crowded. Never raises: an asset whose
     agents cannot be read is named in a line, never a reason to fail the caller.
     """
+    if len(rows) <= EXECUTOR_CONCURRENCY_THRESHOLD:
+        return []  # the implants are a subset of the rows: no contract read can change the answer
     implants = await executor_rows(get_json, rows, cache)
     if len(implants) <= EXECUTOR_CONCURRENCY_THRESHOLD:
         return []
@@ -778,9 +780,16 @@ def register(
         return copy_id, "\n".join(lines)
 
     async def _complete_in_place(
-        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str
-    ) -> tuple[bool, str, list[str]]:
-        """#4584: complete a case's own scenario in place before it is launched; ``(ok, note, restore)``.
+        scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str, stagger_seconds: int = 0
+    ) -> tuple[bool, str, list[str], dict[str, int]]:
+        """#4584: complete a case's own scenario in place before it is launched.
+
+        Returns ``(ok, note, restore, delays)``. #5008: the executor concurrency check of the sample
+        copy runs on the planned in-place injects too; a ``WARN executor_concurrency`` refuses the
+        launch before any write unless *stagger_seconds* is set, and then the run implant injects
+        (chained ones excepted) start at least that many seconds apart. *delays* maps each inject
+        whose delay was changed to its original delay: the caller writes them back once the
+        simulation is created, as it re-enables *restore*.
 
         *restore* (#4934 review) lists the deciding injects a sample (asset_ids or
         inject_ids) disabled only because the sample does not run them: the caller
@@ -797,7 +806,7 @@ def register(
         """
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
         if refusal:
-            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", []
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", [], {}
         kept_ids = {str(k["row"]["inject_id"]) for k in kept}
         stored_of: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -813,6 +822,7 @@ def register(
                         "Nothing was changed or launched."
                     ),
                     [],
+                    {},
                 )
             stored_of[iid] = stored
         runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
@@ -824,10 +834,50 @@ def register(
                     "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
                 ),
                 [],
+                {},
             )
+        # #5008: the same executor concurrency check as the sample copy, on the sample as launched
+        # (a full-scope case launch is checked by healthcheck, as a default launch).
+        sampled = bool(asset_ids or inject_ids)
+        contracts: dict[str, bool | None] = {}
+        planned = (
+            []
+            if not sampled
+            else [
+                {
+                    **stored_of[i],
+                    **({"inject_assets": list(asset_ids), "inject_asset_groups": []} if asset_ids else {}),
+                }
+                for i in runs
+            ]
+        )
+        crowding = [
+            line for line in await executor_concurrency_lines(_get_json, planned, contracts) if line.startswith("WARN ")
+        ]
+        if crowding and stagger_seconds <= 0:
+            return (
+                False,
+                (
+                    "Case validation refused: "
+                    + " ".join(crowding)
+                    + f" Pass stagger_seconds (about {RECOMMENDED_STAGGER_SECONDS}) to space them for this launch "
+                    "(the case scenario's delays are restored once the simulation is created), or sample assets "
+                    "with a native OpenAEV agent or more assets. Nothing was changed or launched."
+                ),
+                [],
+                {},
+            )
+        staggered: dict[str, int] = {}
+        chained: list[str] = []
+        if stagger_seconds > 0 and sampled:
+            implants = await executor_rows(_get_json, [stored_of[i] for i in runs], contracts)
+            chained = [str(r["inject_id"]) for r in implants if r.get("inject_depends_on")]
+            staggered = staggered_delays([r for r in implants if not r.get("inject_depends_on")], stagger_seconds)
+        original_delay = {i: _inject_delay(stored_of[i]) for i in staggered}
+        moved = {i: d for i, d in staggered.items() if d != original_delay[i]}
+        delays: dict[str, int] = {}
         off: list[str] = []
         restore: list[str] = []
-        sampled = bool(asset_ids or inject_ids)
         for iid, stored in stored_of.items():
             if iid in runs:
                 continue
@@ -844,6 +894,7 @@ def register(
                     False,
                     f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
                     restore,
+                    delays,
                 )
             if not inject_decides(stored):
                 why = "no expectation, cannot decide the case"
@@ -853,16 +904,19 @@ def register(
             else:
                 why = "not run on the case assets"
             off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
-        for iid in runs if asset_ids else []:
-            body, bad = stored_inject_input(stored_of[iid], sample_targets_change(stored_of[iid], asset_ids))
+        for iid in [i for i in runs if asset_ids or i in moved]:
+            change = sample_targets_change(stored_of[iid], asset_ids) if asset_ids else {}
+            if iid in moved:
+                change["inject_depends_duration"] = moved[iid]
+            body, bad = stored_inject_input(stored_of[iid], change)
             if bad:
-                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched.", restore
+                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched.", restore, delays
             _, err = await _api(
                 base_url,
                 headers,
                 "put",
                 f"/api/scenarios/{scenario_id}/injects/{iid}",
-                "target case inject at the case assets",
+                "target case inject at the case assets" if asset_ids else "stagger case inject for this launch",
                 json=body,
             )
             if err:
@@ -870,7 +924,10 @@ def register(
                     False,
                     f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
                     restore,
+                    delays,
                 )
+            if iid in moved:
+                delays[iid] = original_delay[iid]
         target = (
             f"exactly {len(asset_ids)} case asset(s) [{', '.join(asset_ids)}], no asset group"
             if asset_ids
@@ -893,7 +950,45 @@ def register(
                 "the case's assets as asset_ids, which resets the targets to them, and runs every inject "
                 "(the injects this sample disabled are re-enabled once its simulation is created)."
             )
-        return True, "\n".join(lines), restore
+        if staggered:
+            values = sorted(staggered.values())
+            lines.append(
+                f"Staggered for this launch (stagger_seconds={stagger_seconds}): {len(staggered)} implant "
+                f"inject(s) start {values[0]} to {values[-1]} s after the launch, at least {stagger_seconds} s "
+                "apart; the case scenario's own delays are restored once the simulation is created."
+            )
+        if chained:
+            lines.append("Not staggered (their delay counts from a parent inject): " + ", ".join(chained) + ".")
+        if crowding and not staggered:
+            lines += crowding
+        return True, "\n".join(lines), restore, delays
+
+    async def _restore_delays(scenario_id: str, delays: dict[str, int]) -> str:
+        """#5008: write back the delays a staggered case launch changed; a note line, empty when none."""
+        failed: list[str] = []
+        for iid, delay in delays.items():
+            stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read staggered case inject")
+            body, bad = stored_inject_input(stored, {"inject_depends_duration": delay}) if not err else ({}, err)
+            if not bad:
+                _, put_err = await _api(
+                    base_url,
+                    headers,
+                    "put",
+                    f"/api/scenarios/{scenario_id}/injects/{iid}",
+                    "restore case inject delay after a staggered launch",
+                    json=body,
+                )
+                bad = put_err or ""
+            if bad:
+                failed.append(f"{iid} (back to {delay} s: {bad})")
+        if not delays:
+            return ""
+        if failed:
+            return (
+                f"Delay restore after the staggered launch FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
+                "Set those delays back on the case scenario before its next launch; write it on the case."
+            )
+        return f"Delays restored after the staggered launch: {len(delays)} inject(s) back to their own start delays."
 
     async def _reenable_injects(scenario_id: str, inject_ids: list[str]) -> str:
         """#4934 review: re-enable the injects a case sample disabled; a note line, empty when none."""
@@ -1211,12 +1306,20 @@ def register(
                         "launched as a case launch (case_id), in place, never a copy (#4934).\n"
                     )
             restore: list[str] = []
+            delays: dict[str, int] = {}
             if case_ref:
-                ok, case_note, restore = await _complete_in_place(
-                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref
+                ok, case_note, restore, delays = await _complete_in_place(
+                    scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref, stagger
                 )
                 if not ok:
-                    reset = await _reenable_injects(scenario_id, restore)
+                    reset = "\n".join(
+                        line
+                        for line in (
+                            await _reenable_injects(scenario_id, restore),
+                            await _restore_delays(scenario_id, delays),
+                        )
+                        if line
+                    )
                     return prefix + case_note + (f"\n{reset}" if reset else "")
                 prefix += case_note + "\n"
                 launched_id = scenario_id
@@ -1238,6 +1341,9 @@ def register(
             if restore:
                 # The simulation holds its own copy of the injects: the case scenario is whole again.
                 prefix += await _reenable_injects(launched_id, restore) + "\n"
+            if delays:
+                # #5008: the same for the delays a staggered case launch changed.
+                prefix += await _restore_delays(launched_id, delays) + "\n"
             if err:
                 return prefix + err
             scenario_id = launched_id
@@ -1615,8 +1721,8 @@ def register(
                     "stagger_seconds": {
                         "type": "integer",
                         "description": (
-                            "launch with asset_ids: space the copy's implant injects this many seconds apart "
-                            "(about 600 for an EDR-only asset); the original is unchanged."
+                            "sample launch: space the implant injects this many seconds apart (about 600 for an "
+                            "EDR-only asset); a copy keeps the original, a case launch restores its delays."
                         ),
                     },
                     "case_id": {
