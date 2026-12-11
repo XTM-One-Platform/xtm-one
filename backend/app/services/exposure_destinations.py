@@ -195,9 +195,15 @@ async def _openaev_serves(base_url: str, headers: dict[str, str]) -> tuple[bool,
 
 
 async def module_view(db: AsyncSession, module: str, user_id: uuid.UUID) -> dict[str, Any]:
-    """One card: its state, the sync it rides, its filters, run-as and the counts of its last run."""
+    """One card: its state, the sync it rides, its filters, run-as and the counts of its last run.
+
+    The state is read with the connection of the user the push runs as (the sync's run-as user), so a
+    destination an administrator enabled as another user keeps its state and its controls; *user_id* (the
+    viewer) is read only when no sync exists yet or it has no run-as user.
+    """
     sync = await module_sync(db, module)
-    connected, supported, unreachable = await readiness(db, module, user_id)
+    reader = getattr(sync, "owner_user_id", None) or user_id
+    connected, supported, unreachable = await readiness(db, module, reader)
     filters = dict(getattr(sync, "filters", None) or {}) if sync is not None else {}
     view: dict[str, Any] = {
         "module": module,
@@ -264,11 +270,15 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
         )
         db.add(sync)
         return sync
+    was_on = bool((sync.filters or {}).get(SWITCH[module]))
     sync.filters = switched(module, sync.filters, on=True, finding=finding)
     sync.owner_user_id = run_as
-    sync.enabled = True
-    sync.paused_reason = ""
-    sync.next_run_at = syncs.next_run(sync, _now())
+    if not was_on:
+        # Only an off destination is switched on; saving the filters of an on or paused one keeps its
+        # pause and schedule as they are (Resume is the control that resumes a paused push).
+        sync.enabled = True
+        sync.paused_reason = ""
+        sync.next_run_at = syncs.next_run(sync, _now())
     return sync
 
 

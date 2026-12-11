@@ -118,6 +118,64 @@ def test_pause_resume_and_disable() -> None:
     assert dest.card_state(connected=True, supported=True, sync=sync, module="openaev") == "off"
 
 
+@pytest.mark.asyncio
+async def test_saving_the_filters_of_a_paused_destination_keeps_it_paused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review on #4816: Edit filters on a paused card must not resume the push; an off one is switched on."""
+    import uuid
+
+    paused = _sync("openaev", {"findings": True, "finding_min_cvss": 5.0}, enabled=False, paused_reason="admin")
+    paused.owner_user_id = None
+
+    async def found(_db: object, _module: str) -> SimpleNamespace:
+        return paused
+
+    monkeypatch.setattr(dest, "module_sync", found)
+    run_as = uuid.uuid4()
+    row = await dest.enable(None, "openaev", run_as=run_as, finding={"finding_min_cvss": 9.0})  # type: ignore[arg-type]
+    assert row.filters["finding_min_cvss"] == 9.0 and row.owner_user_id == run_as
+    assert (row.enabled, row.paused_reason, row.next_run_at) == (False, "admin", None)
+    assert dest.card_state(connected=True, supported=True, sync=row, module="openaev") == "paused"
+
+    off = _sync("openaev", {"findings": False}, enabled=False)
+    off.owner_user_id = None
+
+    async def found_off(_db: object, _module: str) -> SimpleNamespace:
+        return off
+
+    monkeypatch.setattr(dest, "module_sync", found_off)
+    row = await dest.enable(None, "openaev", run_as=run_as, finding={})  # type: ignore[arg-type]
+    assert row.enabled is True and row.next_run_at is not None
+    assert dest.card_state(connected=True, supported=True, sync=row, module="openaev") == "on"
+
+
+@pytest.mark.asyncio
+async def test_the_card_state_is_read_as_the_run_as_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review on #4816: the viewer may have no connection; the push runs as the sync's run-as user."""
+    import uuid
+
+    viewer, run_as = uuid.uuid4(), uuid.uuid4()
+    on = _sync("opencrq", {"findings": True})
+    on.id, on.owner_user_id = uuid.uuid4(), run_as
+    read_as: list[uuid.UUID] = []
+
+    async def found(_db: object, _module: str) -> SimpleNamespace | None:
+        return sync_now
+
+    async def ready(_db: object, _module: str, user_id: uuid.UUID) -> tuple[bool, bool, str]:
+        read_as.append(user_id)
+        return user_id == run_as, True, ""
+
+    monkeypatch.setattr(dest, "module_sync", found)
+    monkeypatch.setattr(dest, "readiness", ready)
+    monkeypatch.setattr(dest.distribution, "is_destination", lambda _s: False)
+    sync_now: SimpleNamespace | None = on
+    view = await dest.module_view(None, "opencrq", viewer)  # type: ignore[arg-type]
+    assert (view["state"], read_as[-1]) == ("on", run_as)
+    sync_now = None
+    view = await dest.module_view(None, "opencrq", viewer)  # type: ignore[arg-type]
+    assert (view["state"], read_as[-1]) == ("not_connected", viewer)
+
+
 def test_unknown_module_is_refused() -> None:
     with pytest.raises(dest.DestinationRefusedError) as refused:
         dest.check_module("openvas")
