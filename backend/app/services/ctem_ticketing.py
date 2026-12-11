@@ -50,6 +50,16 @@ CORRELATION_PREFIX = "xtm-ctem-"
 NOT_CONNECTED = "No ticketing connected"
 #: The reason a demo copy (#3475) answers: no ticket is read, created or linked for it.
 DEMO_CASE = "A demo case has no ticket"
+#: Why :func:`adapter_for` built no adapter, each named by a code the Settings card acts on (#4899).
+INTEGRATION_GONE = "the declared ticketing integration no longer exists"
+NO_CREDENTIAL = "no credential could be resolved for the ticketing integration"
+NO_JIRA_SITE = "the Jira integration has no site or token"
+_OPTIONS_REASON_CODES = {
+    NOT_CONNECTED: "not_connected",
+    NO_CREDENTIAL: "not_authorized",
+    NO_JIRA_SITE: "no_site",
+    INTEGRATION_GONE: "integration_missing",
+}
 #: The settings page a case links to when no ticketing is declared or a sync failed.
 SETTINGS_PATH = "/settings/organization?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
@@ -1660,6 +1670,30 @@ class JiraAdapter:
             return None
         return any(str((row or {}).get("accountId") or "") == account_id for row in rows or [])
 
+    async def assignable_users(self, query: str = "", account_id: str = "") -> list[dict[str, str]] | None:
+        """The users the project can assign, matching *query* or *account_id* (#4899); ``None`` when not read.
+
+        ``[{account_id, name}]``, at most 20, for the Settings assignee picker.
+        """
+        params: dict[str, Any] = {"project": self.project, "maxResults": 20}
+        if account_id:
+            params["accountId"] = account_id
+        elif query.strip():
+            params["query"] = query.strip()
+        try:
+            rows = await self._call(
+                "get", "user/assignable/search", f"read the assignable users of {self.project}", params=params
+            )
+        except TicketingError as exc:
+            logger.warning("Jira assignable users of %s not read: %s", self.project, exc)
+            return None
+        users: list[dict[str, str]] = []
+        for row in rows or []:
+            found = str((row or {}).get("accountId") or "")
+            if found:
+                users.append({"account_id": found, "name": str(row.get("displayName") or found)})
+        return users
+
     async def _issue_call(self, key: str, method: str, path: str, action: str, **kwargs: Any) -> Any:
         """A call on the issue *key* (#3174): a 404 there is the issue gone when the project still reads.
 
@@ -2711,7 +2745,7 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     except ValueError:
         return f"the ticketing target {integration_id!r} is not an integration id"
     if integration is None:
-        return "the declared ticketing integration no longer exists"
+        return INTEGRATION_GONE
     if integration.provider not in ADAPTERS:
         return f"{integration.provider} has no ticketing sync yet"
     sync = getattr(target, "sync", None)
@@ -2720,13 +2754,13 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     owner = str(integration.user_id) if integration.user_id else None
     token = await _get_token(db, integration_id, integration.provider, user_id=owner, integ=integration)
     if not token:
-        return "no credential could be resolved for the ticketing integration"
+        return NO_CREDENTIAL
     if integration.provider == "jira":
         from app.integrations.providers.jira._common import jira_headers, parse_jira_token
 
         base, access = parse_jira_token(token)
         if not base or not access:
-            return "the Jira integration has no site or token"
+            return NO_JIRA_SITE
         site = await jira_site_url(integration, access_token=access)
         return JiraAdapter(
             base,
@@ -2846,6 +2880,35 @@ async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
         answer["assignee"] = getattr(sync, "assignee", "") or ""
     else:
         answer["defaults"] = dict(DEFAULT_SERVICENOW_URGENCY)
+    return answer
+
+
+async def sync_field_options(db: AsyncSession, profile: Any, user_query: str = "") -> dict[str, Any]:
+    """What the Settings card offers for ``field_map`` and ``assignee`` (#4899).
+
+    ``provider`` (``None``: no target or adapter, ``reason`` says why), and on Jira the
+    create-screen ``fields`` (``None``: not read), the assignable ``users`` matching
+    *user_query* (``None``: not read) and the stored assignee's display ``assignee_name``.
+    ``reason_code`` names the cause the card translates and acts on (UX r1 B2 of #4918):
+    ``not_connected``, ``not_authorized``, ``no_site``, ``integration_missing``,
+    ``unavailable`` (any other adapter refusal) or ``unread`` (Jira answered nothing).
+    """
+    adapter = await adapter_for(db, profile)
+    if isinstance(adapter, str):
+        return {"provider": None, "reason": adapter, "reason_code": _OPTIONS_REASON_CODES.get(adapter, "unavailable")}
+    answer: dict[str, Any] = {"provider": adapter.provider}
+    if not isinstance(adapter, JiraAdapter):
+        return answer
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
+    answer["fields"] = await adapter.field_options(getattr(sync, "record_type", "") or "Task")
+    answer["users"] = await adapter.assignable_users(user_query)
+    assignee = str(getattr(sync, "assignee", "") or "").strip()
+    answer["assignee_name"] = None
+    if assignee:
+        found = await adapter.assignable_users(account_id=assignee)
+        answer["assignee_name"] = next((row["name"] for row in found or [] if row["account_id"] == assignee), None)
+    if answer["fields"] is None or answer["users"] is None:
+        answer["reason_code"] = "unread"
     return answer
 
 
