@@ -144,6 +144,9 @@ class OrganizationAssetSoftware(Base):
     install_date: Mapped[str] = mapped_column(String(40), nullable=False, default="")
     #: The component that bundles this one, ``product version`` (an SBOM's nesting; empty: none).
     bundled_in: Mapped[str] = mapped_column(String(300), nullable=False, default="", server_default="")
+    #: The manifests or lockfiles that declare this version on a repository (#4827), one path per
+    #: line, as the code source reported them; empty when the source names none.
+    manifest_path: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
     first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: The sources that report this entry on the asset.

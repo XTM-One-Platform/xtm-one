@@ -586,10 +586,13 @@ def running_versions(
             platform = _platform(row.get("platform")) or platform_of.get(asset)
             entry = merged.setdefault(
                 (version, platform),
-                {"version": version, "platform": platform, "assets": set(), "sources": set()},
+                {"version": version, "platform": platform, "assets": set(), "sources": set(), "manifests": []},
             )
             entry["assets"].add(asset)
             entry["sources"].update(str(s) for s in row.get("sources") or () if s)
+            for path in row.get("manifests") or ():
+                if path and str(path) not in entry["manifests"]:
+                    entry["manifests"].append(str(path))
     if not merged:
         return None
     resolver = FixResolver(
@@ -638,7 +641,7 @@ def running_versions(
                 **({"status": status} if status else {}),
                 **({"status_reason": reason} if reason else {}),
                 **({"fixed_version": row_fix} if row_fix else {}),
-                **(_range_row_facts(resolver, entry["version"]) if resolver.ranges else {}),
+                **(_range_row_facts(resolver, entry["version"], entry["manifests"]) if resolver.ranges else {}),
             }
         )
     asset_status: dict[str, str] = {}
@@ -726,24 +729,46 @@ def running_versions(
     return answer
 
 
-def _range_row_facts(resolver: FixResolver, version: str) -> dict[str, list[Any]]:
-    """The manifests and advisories of one row of a package case (#4360, #4441).
+def _range_row_facts(resolver: FixResolver, version: str, own: Iterable[str] = ()) -> dict[str, Any]:
+    """The manifests and advisories of one row of a package case (#4360, #4441, #4827).
 
-    A version inside ranges names their manifests and advisories. A version outside every range
-    still names where the dependency is declared: the manifests of the ranges it was upgraded out
-    of, else every manifest of the case's advisories (the inventory row carries no manifest of its
-    own); it names no advisory.
+    *own*: the manifests the inventory row itself names (stored at sync, #4827). A row that names
+    them serves them as its ``manifests``, each with the scope of an advisory range of the same
+    manifest, and the advisories of the ranges it falls in on those manifests only: a version is
+    never attributed to a manifest whose constraint does not resolve to it.
+
+    A row synced before #4827 names none: the advisory-derived manifests are served marked
+    ``manifests_inferred`` true, never as the row's source. A version inside ranges names theirs and their
+    advisories; a version outside every range names the ranges it was upgraded out of, else every
+    manifest of the case's advisories, and no advisory.
     """
     matching = resolver.matching_ranges(version)
+    paths = [str(p) for p in own if p]
+    if paths:
+        scopes = {
+            str(r["manifest_path"]): str(r["scope"])
+            for r in resolver.ranges
+            if r.get("manifest_path") and r.get("scope")
+        }
+        manifests = [{"manifest_path": p, **({"scope": scopes[p]} if p in scopes else {})} for p in paths]
+        mine = [r for r in matching if not r.get("manifest_path") or str(r["manifest_path"]) in paths]
+        advisories = list(dict.fromkeys(str(r["advisory"]) for r in mine if r.get("advisory")))
+        return {"manifests": manifests, **({"advisories": advisories} if advisories else {})}
     if matching:
         advisories = list(dict.fromkeys(str(r["advisory"]) for r in matching if r.get("advisory")))
-        return {**_row_manifests(matching), **({"advisories": advisories} if advisories else {})}
+        return {**_advisory_manifests(matching), **({"advisories": advisories} if advisories else {})}
     passed = [
         r
         for r in resolver.ranges
         if fixed_versions.compare_versions(version, str(r.get("fixed_version") or "")) in (0, 1)
     ]
-    return _row_manifests(passed) or _row_manifests(resolver.ranges)
+    return _advisory_manifests(passed) or _advisory_manifests(resolver.ranges)
+
+
+def _advisory_manifests(ranges: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """The manifests the advisories name, ``manifests_inferred`` true: a row that names none of its own (#4827)."""
+    found = _row_manifests(ranges)
+    return {**found, "manifests_inferred": True} if found else {}
 
 
 def _row_manifests(ranges: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, str]]]:
@@ -1144,7 +1169,10 @@ async def read_running_versions(
         # A savepoint, so a failed read never leaves the caller's transaction aborted.
         async with db.begin_nested():
             by_ecosystem = {"ecosystems": ecosystems} if ecosystems else {}
-            counted, named = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
+            read = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
+            counted, named = read[0], read[1]
+            # #4827: the manifests each (vendor, product, version) row names, when its sync stored them.
+            manifests_of: dict[tuple[str, str, str], list[str]] = read[2] if len(read) > 2 else {}
             os_assets = await _read_os_assets(db, organization_id, family) if family else []
             platforms = await _read_platforms(db, organization_id, keys) if counted else {}
             in_scope = await _read_scope_ids(db, organization_id, scope_names) if counted and scope_names else None
@@ -1160,6 +1188,7 @@ async def read_running_versions(
             "version": version,
             "asset_ids": [str(a) for a in asset_ids or ()],
             "sources": sorted(named.get((vk, pk, version), ())),
+            **({"manifests": manifests_of[(vk, pk, version)]} if manifests_of.get((vk, pk, version)) else {}),
         }
         for vk, pk, version, vendor, product, asset_ids in counted
     ]
@@ -2625,8 +2654,8 @@ async def _read_rows(
     case_id: uuid.UUID | None = None,
     *,
     ecosystems: frozenset[str] = frozenset(),
-) -> tuple[list[Any], dict[tuple[str, str, str], set[str]]]:
-    """The (vendor, product, version) groups with their distinct asset ids, and the sources of each.
+) -> tuple[list[Any], dict[tuple[str, str, str], set[str]], dict[tuple[str, str, str], list[str]]]:
+    """The (vendor, product, version) groups with their distinct asset ids, the sources and the manifests of each.
 
     An operating system case (*family*) keeps only the rows :func:`os_case_rows` allows (#2036);
     a case (*case_id*) keeps a language package row only as :func:`package_case_rows` says (#2223),
@@ -2665,11 +2694,24 @@ async def _read_rows(
         ).all()
     )
     named: dict[tuple[str, str, str], set[str]] = {}
+    manifests: dict[tuple[str, str, str], list[str]] = {}
     if not counted:
-        return counted, named
+        return counted, named, manifests
     source = func.jsonb_array_elements_text(soft.sources).label("source")
     for vk, pk, version, name in (
         await db.execute(base(select(soft.vendor_key, soft.product_key, soft.version, source)).where(*where).distinct())
     ).all():
         named.setdefault((vk, pk, version), set()).add(str(name))
-    return counted, named
+    # #4827: the manifests each version's rows name (one path per line), stored at the code sync.
+    for vk, pk, version, text in (
+        await db.execute(
+            base(select(soft.vendor_key, soft.product_key, soft.version, soft.manifest_path))
+            .where(*where, soft.manifest_path != "")
+            .distinct()
+        )
+    ).all():
+        paths = manifests.setdefault((vk, pk, version), [])
+        for path in str(text or "").splitlines():
+            if path.strip() and path.strip() not in paths:
+                paths.append(path.strip())
+    return counted, named, manifests
