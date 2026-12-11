@@ -201,6 +201,58 @@ async def test_saving_the_filters_of_a_paused_destination_keeps_it_paused(monkey
 
 
 @pytest.mark.asyncio
+async def test_a_destination_switched_on_runs_at_the_next_tick_never_at_the_daily_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4990: Enable queues the first push now, for a new sync and for an off one switched on."""
+    import uuid
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 11, 10, 38, 31, tzinfo=UTC)  # past the 06:00 UTC daily slot
+    monkeypatch.setattr(dest, "_now", lambda: now)
+
+    class _Db:
+        def __init__(self) -> None:
+            self.added: list[object] = []
+
+        def add(self, row: object) -> None:
+            self.added.append(row)
+
+    async def absent(_db: object, _module: str) -> None:
+        return None
+
+    monkeypatch.setattr(dest, "module_sync", absent)
+    db = _Db()
+    created = await dest.enable(db, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert db.added == [created]
+    assert created.next_run_at == now and created.frequency == "daily"
+    assert created.filters["push_findings"] is True
+
+    off = _sync("opencti", {"push_findings": False}, enabled=False)
+    off.owner_user_id = None
+
+    async def found_off(_db: object, _module: str) -> SimpleNamespace:
+        return off
+
+    monkeypatch.setattr(dest, "module_sync", found_off)
+    row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert row.enabled is True and row.next_run_at == now
+
+    # Saving the filters of a destination already on keeps its schedule.
+    on = _sync("opencti", {"push_findings": True})
+    on.owner_user_id = None
+    tomorrow = datetime(2026, 12, 12, 6, 0, tzinfo=UTC)
+    on.next_run_at = tomorrow
+
+    async def found_on(_db: object, _module: str) -> SimpleNamespace:
+        return on
+
+    monkeypatch.setattr(dest, "module_sync", found_on)
+    row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert row.next_run_at == tomorrow
+
+
+@pytest.mark.asyncio
 async def test_the_card_state_is_read_as_the_run_as_user(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review on #4816: the viewer may have no connection; the push runs as the sync's run-as user."""
     import uuid
