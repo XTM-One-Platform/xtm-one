@@ -7234,6 +7234,9 @@ async def run_agent_chat(
 
         _narrow_orchestrator = is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
         _strip_openaev_writes = restrict_openaev_writes
+        from app.services.persistent_memory import in_autonomous_run_context as _autonomous_marker
+
+        _in_autonomous_cycle = _autonomous_marker()
 
         def _narrow_tool_surface(tools: list[ToolDefinition]) -> list[ToolDefinition]:
             """The offered surface from the composite's tools: the one narrowing a
@@ -7267,6 +7270,13 @@ async def run_agent_chat(
                         _before - len(narrowed),
                         agent.name,
                     )
+            # Run-scoped OpenAEV autonomous tools only where a run id exists: the
+            # attack-path cycle (and the specialists it consults, which inherit
+            # the marker). Anywhere else they can only answer 404 (#4823).
+            if not _in_autonomous_cycle:
+                from app.services.builtin_tools import strip_openaev_run_scoped_tools
+
+                narrowed = strip_openaev_run_scoped_tools(narrowed)
             # Attack Path Orchestrator: keep manage_openaev_threat_arsenal for
             # list/get, but drop create/update/duplicate/delete from the schema
             # so it cannot author junk payloads itself and must consult_agent
