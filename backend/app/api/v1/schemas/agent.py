@@ -463,7 +463,7 @@ class AgentResponse(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing", "decision", "flow"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -601,7 +601,7 @@ class CreateAgentRequest(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing", "decision", "flow"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.
@@ -732,11 +732,11 @@ def _refuse_routing_with_own_model[B: BaseModel](body: B) -> B:
         return body
     own = [name for name in _OWN_MODEL_FIELDS if getattr(body, name, None)]
     if own:
-        where = {
-            LLM_MODEL_SOURCE_ROUTING: "the platform routing model",
-            "decision": "a decision model (config.decision.model, or the platform's)",
-            "flow": "the flow config.flow names",
-        }.get(source, source)
+        where = (
+            "the platform routing model"
+            if source == LLM_MODEL_SOURCE_ROUTING
+            else "a decision model (config.decision.model, or the platform's)"
+        )
         raise ValueError(
             f"llm_model_source '{source}' runs the agent on {where}, which keeps "
             f"no model of its own: leave {', '.join(own)} empty, or leave "
@@ -847,7 +847,7 @@ class UpdateAgentRequest(BaseModel):
     llm_model: str | None = None
     # "routing" = run on the platform routing model, ignoring the three fields
     # above (``app.llm.agent_model``). NULL = the agent's own fields.
-    llm_model_source: Literal["routing", "decision", "flow"] | None = None
+    llm_model_source: Literal["routing", "decision"] | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     # Organization summary in the system prompt (#11533): inherit | always | off.

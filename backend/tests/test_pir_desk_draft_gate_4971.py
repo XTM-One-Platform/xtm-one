@@ -94,7 +94,8 @@ def test_the_seed_stores_both_rows_so_the_gates_page_lists_them(slug: str) -> No
     fleet: Any = SimpleNamespace(approval_gates=None, approval_pins={PIR_DRAFT_VALIDATION_GATE: "wait"})
     _seed_approval_gates(fleet, BUILTIN_FLEET_STRUCTURED[slug])
     keys = [g["key"] for g in fleet.approval_gates]
-    assert keys[-2:] == list(PIR_DRAFT_GATE_KEYS)
+    # #4968: the hunt hits triage row follows the two draft rows.
+    assert keys[-3:-1] == list(PIR_DRAFT_GATE_KEYS)
     # A pin survives the seed upgrade.
     _seed_approval_gates(fleet, BUILTIN_FLEET_STRUCTURED[slug])
     assert fleet.approval_pins == {PIR_DRAFT_VALIDATION_GATE: "wait"}

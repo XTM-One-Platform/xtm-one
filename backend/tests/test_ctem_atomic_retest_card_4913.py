@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""#4913: a validation gate marked as a re-test of one existing atomic test keeps the agent's card on a case whose
+scenario record is not playable; a launch gate on the same case still gets the not-playable card."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from app.agents import builtin_agents as ba
+from app.services import ctem_control_measurement as measurement
+from app.services import ctem_validation_scenario as scenario_mod
+
+_FOUND: dict[str, Any] = {
+    "url": "https://aev.example.com/admin/scenarios/3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    "name": "Desktop client exploitation",
+    "techniques_total": 1,
+    "techniques_playable": 0,
+    "techniques_missing": 1,
+    "playable": False,
+    "playable_tests": None,
+}
+
+_RETEST: dict[str, Any] = {
+    "question": "Re-run the installed build check on the reachable endpoint?",
+    "context": "The last build check read 1 of 1 endpoints; the owner reports the update is installed.",
+    "options": [
+        {"key": "A", "label": "Re-run the build check", "effect": "Does not close the case on its own."},
+        {"key": "B", "label": "Read the builds in the endpoint management sources", "effect": "Does not close."},
+        {"key": "C", "label": "Do not run", "effect": "Nothing runs."},
+    ],
+    "recommendation": "B",
+}
+
+_ATOMIC = {scenario_mod.ATOMIC_SCOPE_KEY: scenario_mod.ATOMIC_SCOPE}
+
+
+def _complete(ask: dict[str, Any], *, atomic: bool) -> dict[str, Any]:
+    return scenario_mod.complete_ask(ask, _FOUND, None, "Desktop exploit", patch_case=True, atomic=atomic)
+
+
+def test_an_atomic_retest_keeps_the_agent_card() -> None:
+    out = _complete(_RETEST, atomic=True)
+    assert out["question"] == _RETEST["question"]
+    assert out["context"] == _RETEST["context"]
+    assert not str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+    assert [o["key"] for o in out["options"]] == ["A", "B", "C"]
+    assert out["options"] == _RETEST["options"]
+    assert out["recommendation"] == "B"
+    # The scenario link is still added.
+    assert [link["url"] for link in out["links"]] == [_FOUND["url"]]
+    # Idempotent on a second pass.
+    assert _complete(out, atomic=True) == out
+
+
+def test_a_launch_gate_on_the_same_case_still_gets_the_not_playable_card() -> None:
+    out = _complete(_RETEST, atomic=False)
+    assert out["question"] == scenario_mod.NOT_PLAYABLE_QUESTION
+    assert str(out["context"]).startswith(scenario_mod.NOT_PLAYABLE_LEAD)
+
+
+def test_the_marker_is_read_from_the_payload_only() -> None:
+    assert scenario_mod.is_atomic_gate(_ATOMIC)
+    assert scenario_mod.is_atomic_gate({scenario_mod.ATOMIC_SCOPE_KEY: " Atomic "})
+    assert not scenario_mod.is_atomic_gate(None)
+    assert not scenario_mod.is_atomic_gate({})
+    assert not scenario_mod.is_atomic_gate({scenario_mod.ATOMIC_SCOPE_KEY: "scenario"})
+    assert not scenario_mod.is_atomic_gate("atomic")
+
+
+@pytest.mark.parametrize(("payload", "atomic"), [(_ATOMIC, True), (None, False), ({}, False)])
+async def test_the_gate_passes_the_payload_marker(
+    monkeypatch: pytest.MonkeyPatch, payload: object, atomic: bool
+) -> None:
+    from app.services import ctem_cases_store as store
+    from app.services import ctem_cases_view as view_of
+
+    seen: dict[str, Any] = {}
+    case = SimpleNamespace(id="c1", remediation_kind="patch", validations=[])
+
+    class _Db:
+        async def get(self, _model: object, _id: object) -> object:
+            return case
+
+    async def _events(_db: object, _ids: object) -> dict[str, list[object]]:
+        return {"c1": []}
+
+    def _record(ask: Any, found: Any, package: Any, threat: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return dict(ask)
+
+    monkeypatch.setattr(measurement, "case_id_of", lambda _key: "c1")
+    monkeypatch.setattr(store, "events_of", _events)
+    monkeypatch.setattr(scenario_mod, "scenario_of", lambda _events: _FOUND)
+    monkeypatch.setattr(view_of, "threat_package_of", lambda _events: None)
+    monkeypatch.setattr(scenario_mod, "complete_ask", _record)
+    await scenario_mod.complete_gate_ask(_Db(), "ctem:validation:c1", {"question": "Q?"}, payload=payload)  # type: ignore[arg-type]
+    assert seen["atomic"] is atomic
+
+
+def test_the_loop_is_told_how_a_retest_is_marked() -> None:
+    rule = ba.CTEM_ONE_OFF_ATOMIC_RULE
+    assert f"{scenario_mod.ATOMIC_SCOPE_KEY} {scenario_mod.ATOMIC_SCOPE}" in rule

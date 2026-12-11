@@ -140,17 +140,11 @@ EXEMPTIONS: dict[str, tuple[frozenset[str], str]] = {
 # pattern of an escape site -> why the session cannot hold a write past the
 # response there.
 REVIEWED_ESCAPES: dict[str, str] = {
-    # Flow agents (#4749) put create_flow_run under the chat path, past the analysis depth.
-    r"depth limit at (create_execution|refuse_flow_if_owner_deactivated) in "
-    r"app\.services\.flow_runner\.create_flow_run": (
-        "refuse_flow_if_owner_deactivated only reads and raises; create_execution adds and "
-        "flushes the run's execution in the caller's transaction, which run_flow_turn "
-        "commits right after create_flow_run, before the turn answers"
-    ),
-    r"depth limit at (agentic_verdict|group_verdict|flow_requires_ai) in "
-    r"app\.services\.flow_triggers\.hold_back_if_ai_required": (
-        "the license verdicts and flow_requires_ai only read; reached past the depth "
-        "since flow agents (#4749) deepened the shared summaries of the flow code"
+    r"depth limit at member_of_disabled_group in "
+    r"app\.services\.group_ai_access\.member_of_disabled_group_isolated": (
+        "member_of_disabled_group only reads (the AI-disabled groups and one membership "
+        "row); the isolated form runs it under no_autoflush in a savepoint. Past the "
+        "depth since the platform flow route (#4749) deepened the shared summaries"
     ),
     r"db\.run_sync\(\) in app\.a2a\.hooks\.converge_exposures": (
         "the A2A exposure converge (#11786) adds exposures and notices on the caller's "

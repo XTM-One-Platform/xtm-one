@@ -71,6 +71,7 @@ PLATFORM_INTERNAL = {
     "llm/seedance_provider.py": "model providers are configured platform-wide",
     "llm/tei_embedding_provider.py": "model providers are configured platform-wide",
     "services/autonomous_pentest.py": "registered OpenAEV platforms, reached at their registered API URL",
+    "services/flow_platform.py": "a flow run's end posted to the registered platform that started it, at its registered URL",
     "services/builtin_tools/image_assets.py": "fetch_image_asset reaches the public web (SSRF-checked)",
     "services/ctem_cases_source.py": "registered platforms, reached at their registered API URL (CTEM Cases, #11545)",
     "services/ctem_cve_software.py": "registered OpenCTI, reached at its registered API URL with the recorder's access (#2171)",
