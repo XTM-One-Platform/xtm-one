@@ -360,6 +360,23 @@ in `evidence.assets`. Nothing is evaluated while no record of an EDR source
 exists (`skipped: no_edr_source`): without a sensor fleet every host would
 read as a blind spot.
 
+Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
+`control_decay` are coverage gaps, never vulnerabilities. A CVE their evidence
+cites is kept as context (`decision.inputs.related_cves`): the gate never
+matches, scores or reads it as KEV (no `kev_always_in`, `cvss_min`, `epss_min`
+or version check, `exploited_in_wild` false), and the case view never enriches
+a coverage member (no `kev_count`, no `max_cvss`). A coverage gap is scored on
+the gap: an inferred primary asset link alone caps it at P3
+(`severity_capped_by` `coverage_inferred_link`). A recorder cites a related CVE
+or case as `related_signal` / `related_case` text, never as a CVE id the gate
+reads. A `blind_spot` whose subject is `inventory:source:<provider>` for a
+provider of `PATH_SOURCES` (a signal source) is refused at record: what a signal
+source sees and the inventory lacks is no coverage gap; the re-scope resolves an
+open case whose every member is such a signal `not_relevant`
+(`signal_source_not_inventory`) and cancels its open decisions. A remediation
+option that asks an administrator to change the organisation's settings or add
+a source is refused (`ctem_remediation_decision.requires_settings_change`).
+
 Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
 a day, started on the `scanner sync` tick, each connected Entra ID integration
 not taken off the source is read whole: `/identityProtection/riskyUsers`

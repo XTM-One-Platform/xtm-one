@@ -47,6 +47,7 @@ from app.models.user import User
 from app.services.platform_builds import (
     ROLLOUT_DRAINING,
     ROLLOUT_IN_PROGRESS,
+    ROLLOUT_MIXED,
     ROLLOUT_ROLLED_BACK,
     ROLLOUT_SUPERSEDED,
     ROLLOUT_UNRECORDED,
@@ -274,6 +275,7 @@ async def get_platform_overview(db: AsyncSession, scope: InsightScope, args: dic
     if deployment.state in (
         ROLLOUT_IN_PROGRESS,
         ROLLOUT_DRAINING,
+        ROLLOUT_MIXED,
         ROLLOUT_ROLLED_BACK,
         ROLLOUT_SUPERSEDED,
         ROLLOUT_UNRECORDED,
