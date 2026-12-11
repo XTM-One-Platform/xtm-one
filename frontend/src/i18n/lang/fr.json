@@ -5503,6 +5503,7 @@
   "Sync enabled": "Synchronisation activée",
   "Sync failed": "Échec de la synchronisation",
   "Sync now": "Synchroniser maintenant",
+  "Sync {name} now": "Synchroniser {name} maintenant",
   "Sync quarantined": "Synchronisation mise en quarantaine",
   "Sync source added": "Source de synchronisation ajoutée",
   "Sync source removed": "Source de synchronisation supprimée",
