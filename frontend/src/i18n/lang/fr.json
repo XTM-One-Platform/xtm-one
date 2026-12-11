@@ -24048,6 +24048,7 @@
   "Destination": "Destination",
   "Last good push": "Dernier envoi réussi",
   "Findings pushed": "Envoyés",
+  "Findings refreshed": "Actualisés",
   "Findings rejected": "Refusés",
   "Findings withdrawn": "Retirés",
   "Never pushed": "Jamais envoyé",
@@ -24212,5 +24213,8 @@
   "Agent read by {agent}: {what}": "Lecture par l'agent {agent} : {what}",
   "Agent read, next try {date}: {what}": "Lecture par un agent, prochain essai le {date} : {what}",
   "Agent read: {what}": "Lecture par un agent : {what}",
-  "Agent read (list cell)": "Lecture agent"
+  "Agent read (list cell)": "Lecture agent",
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "La prochaine exécution pousse {push, plural, one {# constat} other {# constats}} et actualise la dernière observation de {refresh, plural, one {# constat déjà envoyé} other {# constats déjà envoyés}}.",
+  "Its findings are no longer refreshed from the next run.": "Ses constats ne sont plus actualisés à partir de la prochaine exécution.",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One cesse d'actualiser les constats envoyés vers {module} : ils y vieillissent selon leur dernière observation."
 }
