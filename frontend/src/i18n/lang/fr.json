@@ -24150,5 +24150,13 @@
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, one {# destination en échec} other {# destinations en échec}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {Aucun signal enregistré} one {# signal enregistré} other {# signaux enregistrés}}",
   "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# source ajoutée} other {# sources ajoutées}}",
-  "No source matches": "Aucune source ne correspond"
+  "No source matches": "Aucune source ne correspond",
+  "{name} chose {option}": "{name} a choisi {option}",
+  "{name} answered in their own words": "{name} a répondu en texte libre",
+  "Answered by {name}": "Répondu par {name}",
+  "Asked of {who}": "Demandé à {who}",
+  "Waiting {wait}": "En attente depuis {wait}",
+  "Deadline {date}": "Échéance {date}",
+  "Hide details": "Masquer les détails",
+  "Production change": "Changement en production"
 }
