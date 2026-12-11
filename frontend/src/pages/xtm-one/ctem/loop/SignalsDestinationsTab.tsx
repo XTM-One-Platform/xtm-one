@@ -8,9 +8,7 @@
  * enables a module through a dialog (the run-as user, the kinds the module accepts and the `finding_*` filters, a
  * Preview of what the next run would push and withdraw, then Enable), edits its filters, pauses or resumes it,
  * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), and purges or restores a
- * source of it. A reader sees the cards without the controls. OpenAEV withdraws nothing (#4943): each run refreshes
- * the last seen of what it sends again, and what it stops sending ages there by its last seen, so its card counts
- * the refreshed findings and its copy says "stops refreshing", never "withdrawn".
+ * source of it. A reader sees the cards without the controls.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -70,11 +68,6 @@ const SEVERITY_LABEL = {
 
 function moduleName(module: string): string {
   return CTEM_PRODUCT_INFO[module]?.name ?? INTEGRATION_PROVIDER_NAMES[module] ?? module;
-}
-
-/** OpenAEV lets a finding no longer sent decay by its last seen instead of withdrawing it (#4943). */
-function decays(module: string): boolean {
-  return module === "openaev";
 }
 
 function toggle(list: string[], value: string, on: boolean): string[] {
@@ -292,15 +285,10 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
             <div className="content-base" data-testid="ctem-destination-preview" data-state={preview.state}>
               {preview.state === "ok" ? (
                 <p>
-                  {decays(view.module)
-                    ? t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.", {
-                        push: preview.push,
-                        refresh: preview.refresh ?? 0,
-                      })
-                    : t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and withdraws {withdraw, plural, one {# finding} other {# findings}}.", {
-                        push: preview.push,
-                        withdraw: preview.withdraw,
-                      })}
+                  {t_i18n("The next run pushes {push, plural, one {# finding} other {# findings}} and withdraws {withdraw, plural, one {# finding} other {# findings}}.", {
+                    push: preview.push,
+                    withdraw: preview.withdraw,
+                  })}
                 </p>
               ) : preview.state === "not_supported" ? (
                 <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>
@@ -367,11 +355,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
         </ul>
       )}
       {choices.length > 0 && (
-        <SettingsField
-          id={`ctem-destination-purge-${view.module}`}
-          label={t_i18n("Purge a source")}
-          helper={decays(view.module) ? t_i18n("Its findings are no longer refreshed from the next run.") : t_i18n("Its findings are withdrawn at the next run.")}
-        >
+        <SettingsField id={`ctem-destination-purge-${view.module}`} label={t_i18n("Purge a source")} helper={t_i18n("Its findings are withdrawn at the next run.")}>
           <div className="flex flex-col gap-2 @xs:flex-row @xs:items-center">
             <SearchableSelect
               id={`ctem-destination-purge-${view.module}`}
@@ -408,9 +392,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
     if (action === "disable") {
       const ok = await confirm({
         title: t_i18n("Disable the push to {module}?", { module: name }),
-        description: decays(module)
-          ? t_i18n("XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.", { module: name })
-          : t_i18n("The findings XTM One pushed to {module} are withdrawn at the next run.", { module: name }),
+        description: t_i18n("The findings XTM One pushed to {module} are withdrawn at the next run.", { module: name }),
         confirmLabel: t_i18n("Disable"),
         variant: "danger",
       });
@@ -447,17 +429,10 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
               <dd>{n.count(run.pushed)}</dd>
             </div>
-            {decays(module) ? (
-              <div>
-                <dt className="content-compact text-default-secondary">{t_i18n("Findings refreshed")}</dt>
-                <dd>{n.count(run.refreshed ?? 0)}</dd>
-              </div>
-            ) : (
-              <div>
-                <dt className="content-compact text-default-secondary">{t_i18n("Findings withdrawn")}</dt>
-                <dd>{n.count(run.withdrawn)}</dd>
-              </div>
-            )}
+            <div>
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings withdrawn")}</dt>
+              <dd>{n.count(run.withdrawn)}</dd>
+            </div>
             <div>
               <dt className="content-compact text-default-secondary">{t_i18n("Findings rejected")}</dt>
               <dd>{n.count(run.rejected)}</dd>

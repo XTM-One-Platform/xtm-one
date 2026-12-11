@@ -90,25 +90,19 @@ def test_an_opencrq_without_evidence_is_not_supported_and_counts_its_evidence_ot
 
 
 def test_openaev_run_counts_its_finding_plan_and_its_rejections() -> None:
-    """#4787: the OpenAEV destination reads the finding plan summary (the ``aevf:`` outbound ids).
-
-    #4943: OpenAEV withdraws nothing; the run counts the pushed and, of those, the refreshed.
-    """
+    """#4787: the OpenAEV destination reads the finding plan summary (the ``aevf:`` outbound ids)."""
     plan = OutboundPlan(
         platform="openaev",
-        evidence={"state": "ready", "push": 6, "refresh": 4, "stale": 2, "skipped": {"rejected": 1}, "error": ""},
+        evidence={"state": "ready", "push": 6, "withdraw": 2, "skipped": {"rejected": 1}, "error": ""},
     )
     stats = _stats(_sync("openaev", {"findings": True}), plan)
-    assert (stats.destination, stats.pushed, stats.refreshed, stats.withdrawn, stats.rejected, stats.outcome) == (
+    assert (stats.destination, stats.pushed, stats.withdrawn, stats.rejected, stats.outcome) == (
         "openaev",
         5,
-        4,
-        0,
+        2,
         1,
         "ok",
     )
-    block = dist.distribution_block(stats, None, NOW)
-    assert block["refreshed"] == 4 and block["withdrawn"] == 0
     assert dist.run_stats(_sync("openaev", {}), plan) is None
 
 
