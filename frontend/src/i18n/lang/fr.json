@@ -24196,5 +24196,13 @@
   "Push the findings of {source} to {module}": "Envoyer les constats de {source} vers {module}",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} n'a pas répondu : vérifiez son URL de base et son jeton dans Intégrations.",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "Le dernier envoi vers {module} a échoué : vérifiez son URL de base et son jeton dans Intégrations.",
-  "Choose a source": "Choisir une source"
+  "Choose a source": "Choisir une source",
+  "Asset names": "Noms des actifs",
+  "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Parmi les actifs du cas, l'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
+  "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Les signaux du cas ne nomment aucun actif : dans toute l'organisation, l'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
+  "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, one {# autre actif exécute {product} hors de ce cas et n'est pas compté} other {# autres actifs exécutent {product} hors de ce cas et ne sont pas comptés}}",
+  "Assets outside this case": "Actifs hors de ce cas",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} et {count, plural, one {# autre} other {# autres}}",
+  "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {Sur # actif, les sources divergent : la lecture la plus récente compte, l'ancienne n'est pas comptée} other {Sur # actifs, les sources divergent : la lecture la plus récente compte, les anciennes ne sont pas comptées}}",
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset} : {source} a lu {version} le {date} ; {olderSource} a lu {olderVersion} le {olderDate}"
 }
