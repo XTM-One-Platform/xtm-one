@@ -49,6 +49,10 @@ CASE_NOT_OPEN = "case_not_open"
 CASE_DEMO = "case_demo"
 #: The trigger context key listing the events :func:`events_start` dropped or followed (#3336).
 DROPPED_KEY = "ctem_cases_dropped"
+#: The case event whose run re-checks the stall at start (#4885).
+STALL_CHECKED_EVENTS: frozenset[str] = frozenset({"ctem_case.stalled"})
+#: The error of a stalled run skipped because the stall no longer holds (#4885).
+STALL_GONE = "stall_gone"
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,26 @@ async def case_start(db: AsyncSession, case_id: uuid.UUID) -> CaseStart:
         proceed=False,
         context={},
         summary=f"Skipped: case {case_id} no longer exists (deleted before the run started); no model call.",
+    )
+
+
+async def stall_start(db: AsyncSession, case_id: uuid.UUID, *, run_id: uuid.UUID | None = None) -> CaseStart:
+    """The start verdict of a ``ctem_case.stalled`` run (#4885): skipped when the stall no longer holds.
+
+    The sweep raised the event while the case waited on nobody; by the time the run starts, a gate,
+    a reminder, a re-test item, another loop run or a newer case event may answer it. Any other case
+    (and a case gone: the other start checks decide) goes ahead.
+    """
+    from app.services.ctem_case_stall import stale_stall
+
+    why = await stale_stall(db, case_id, exclude_run=run_id)
+    if why is None:
+        return CaseStart(proceed=True, context={})
+    return CaseStart(
+        proceed=False,
+        context={},
+        summary=f"Skipped: case {case_id} no longer waits on nobody ({why}) when the stalled run started; no model call.",
+        error=STALL_GONE,
     )
 
 
@@ -199,10 +223,13 @@ __all__ = [
     "CHECKED_EVENTS",
     "DROPPED_KEY",
     "MERGED_INTO_KEY",
+    "STALL_CHECKED_EVENTS",
+    "STALL_GONE",
     "CaseStart",
     "EventsStart",
     "case_of",
     "case_start",
     "event_case",
     "events_start",
+    "stall_start",
 ]

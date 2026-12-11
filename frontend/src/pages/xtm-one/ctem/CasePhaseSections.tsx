@@ -18,12 +18,12 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
-import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, SCOPING_GATE } from "./case-gates";
+import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseWaitingGates, isClosureDecision, isScopingDecision, waitingGateRecords } from "./CaseWaitingGates";
-import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 
 /** One evidence request of a case, its newest status (#2798). */
 export interface EvidenceRequest {
@@ -94,7 +94,7 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName 
           <GateDecisionRecord
             key={record.key}
             record={record}
-            title={t_i18n(GATE_LABEL[record.key] ?? "Gate")}
+            // One gate: the card names the phase, the record its outcome (#4805). Closure holds two: each is named.
             byLabel={gateAnswererName(record, history, personName)}
             testId="ctem-case-scoping-record"
           />
@@ -113,7 +113,7 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName 
                 {request.assets && <span className="text-default-secondary">{t_i18n("On {assets}", { assets: request.assets })}</span>}
                 {request.at && (
                   <span className="ml-auto whitespace-nowrap text-default-secondary">
-                    {intl.formatDate(request.at, { dateStyle: "medium", timeStyle: "short" })}
+                    {intl.formatDate(request.at, caseDateOptions(request.at))}
                   </span>
                 )}
               </li>
@@ -151,7 +151,8 @@ export function CaseClosure({ state, gates, otherDecisions, history, personName 
           <GateDecisionRecord
             key={record.key}
             record={record}
-            title={t_i18n(GATE_LABEL[record.key] ?? "Gate")}
+            // By its short name, as Mobilization titles its gates (UX round 1 on #4838, B1).
+            title={t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")}
             byLabel={gateAnswererName(record, history, personName)}
             testId="ctem-case-closure-record"
           />
