@@ -150,8 +150,11 @@ def test_expired_and_cancelled_decisions() -> None:
     assert expired["status"] == gates.EXPIRED
     assert expired["answered_by"] is None
     assert expired["wait_seconds"] is None
-    cancelled = _one(gates.resolve(history, [_decision("cancelled")], now=NOW))
+    assert expired["cancelled_at"] is None
+    cancelled = _one(gates.resolve(history, [_decision("cancelled", updated_at=_at("12:40"))], now=NOW))
     assert cancelled["status"] == gates.CANCELLED
+    # #4805: the page dates the withdrawal like every other phase line.
+    assert cancelled["cancelled_at"] == _at("12:40")
 
 
 def test_waiting_counts_the_wait_to_now() -> None:

@@ -26,11 +26,13 @@ import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
 import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGateDecisionItem } from "./CaseGateDecision";
 import { recordGateAnswer } from "./gate-applying";
 import { CASE_FACT_ICON, CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
-import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
-import { validationScopeLine } from "./validation-sample";
+import { namedRunGroups, splitValidationNote, validationScopeLine } from "./validation-sample";
+import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
+import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 import { CaseNextCheckLine } from "./case-next-check";
 import { isExposureProof } from "./case-validation";
@@ -79,6 +81,31 @@ function resultLabel(v: { result: string; reported_result?: string; evidence_typ
     return REPORTED_INCONCLUSIVE_LABEL[v.reported_result as keyof typeof REPORTED_INCONCLUSIVE_LABEL];
   }
   return v.result in RESULT_LABEL ? RESULT_LABEL[v.result as keyof typeof RESULT_LABEL] : null;
+}
+
+/**
+ * The note of a validation run (#4805, change 9): a structured note (bold outcome, fact bullets) as safe markdown,
+ * the outcome and three bullets shown, the rest behind Details; a plain note as it was typed, on one line.
+ */
+function ValidationNote({ note }: { note: string }) {
+  const parts = splitValidationNote(note);
+  if (!parts.structured) {
+    return (
+      <span className="min-w-0 text-default-secondary" data-testid="ctem-case-validation-note">
+        <TruncatedText text={note} />
+      </span>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-note" data-structured="">
+      <MarkdownText text={parts.head} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText />
+      {parts.rest && (
+        <CaseDetailsDisclosure toggleTestId="ctem-case-validation-note-toggle" panelTestId="ctem-case-validation-note-details">
+          <MarkdownText text={parts.rest} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText testId="ctem-case-validation-note-rest" />
+        </CaseDetailsDisclosure>
+      )}
+    </div>
+  );
 }
 
 /** The icon of each result, before its word (#1679, point 5). */
@@ -233,7 +260,7 @@ export function CaseValidation({
             {who && <span className="text-default-secondary">{t_i18n("by {name}", { name: who })}</span>}
             {gate.at && (
               <span className="ml-auto whitespace-nowrap text-default-secondary">
-                {intl.formatDate(gate.at, { dateStyle: "medium", timeStyle: "short" })}
+                {intl.formatDate(gate.at, caseDateOptions(gate.at))}
               </span>
             )}
           </div>
@@ -264,6 +291,8 @@ export function CaseValidation({
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
               const scopeLine = validationScopeLine(v, t_i18n);
+              // A group the run names only by its raw id reads nothing: never a UUID on the page (#4805).
+              const order = namedRunGroups(v.run_order);
               const exposure = isExposureProof(v);
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
@@ -292,7 +321,7 @@ export function CaseValidation({
                     )}
                     {v.at && (
                       <span className="ml-auto whitespace-nowrap text-default-secondary">
-                        {intl.formatDate(v.at, { dateStyle: "medium", timeStyle: "short" })}
+                        {intl.formatDate(v.at, caseDateOptions(v.at))}
                       </span>
                     )}
                   </span>
@@ -302,24 +331,20 @@ export function CaseValidation({
                       <TruncatedText text={scopeLine} />
                     </span>
                   )}
-                  {v.note && (
-                    <span className="min-w-0 text-default-secondary" data-testid="ctem-case-validation-note">
-                      <TruncatedText text={v.note} />
-                    </span>
-                  )}
+                  {v.note && <ValidationNote note={v.note} />}
                   {needsVersionRead && (
                     <span className="text-default-secondary" data-testid="ctem-case-validation-hint">
                       {t_i18n("To make it conclusive, run a check that reads the running version on the asset: an authenticated scan or an agent.")}
                     </span>
                   )}
-                  {v.run_order && v.run_order.length > 0 && (
+                  {order.length > 0 && (
                     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="inline-flex items-center gap-1.5 text-default-secondary">
                         <CaseIcon name={CASE_FACT_ICON.order} />
                         {t_i18n("Run order")}
                       </span>
                       <ol className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label={t_i18n("Run order")} data-testid="ctem-case-validation-order">
-                        {v.run_order.map((group, step) => (
+                        {order.map((group, step) => (
                           <li key={`${group}-${step}`} className="min-w-0">
                             {/* A cut group name is named whole by the shared tooltip, keyboard included (UX round 1 on #1708, B4). */}
                             <ToneBadge tone="neutral" className="max-w-full">

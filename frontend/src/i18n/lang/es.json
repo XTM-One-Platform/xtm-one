@@ -17981,6 +17981,7 @@
   "A ticket, a change or a validation run.": "Un ticket, un cambio o una validación.",
   "About cases": "Acerca de los casos",
   "Accept risk": "Aceptar el riesgo",
+  "Close without re-test": "Cerrar sin nueva prueba",
   "Added a note": "Añadió una nota",
   "Added an issue": "Añadió un problema",
   "All visible to you": "Todos visibles para usted",
@@ -24196,5 +24197,13 @@
   "Push the findings of {source} to {module}": "Enviar los hallazgos de {source} a {module}",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} no respondió: compruebe su URL base y su token en Integraciones.",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "El último envío a {module} falló: compruebe su URL base y su token en Integraciones.",
-  "Choose a source": "Elegir una fuente"
+  "Choose a source": "Elegir una fuente",
+  "{name} chose {option}": "{name} eligió {option}",
+  "{name} answered in their own words": "{name} respondió con sus propias palabras",
+  "Answered by {name}": "Respondido por {name}",
+  "Asked of {who}": "Solicitado a {who}",
+  "Waiting {wait}": "Esperando desde hace {wait}",
+  "Deadline {date}": "Fecha límite {date}",
+  "Hide details": "Ocultar detalles",
+  "Production change": "Cambio en producción"
 }

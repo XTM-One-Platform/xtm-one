@@ -100,9 +100,13 @@ async def grouping_placement(
     *draft_first* (#1573): an open draft holding the Grouping wins over the live
     graph, for a package whose review did not approve it: an entity that exists
     live and is edited in a draft is still a drafted package.
+
+    The caller's transaction stays open (#4864): ``update_ctem_case`` reads the
+    placement in the middle of its write, so releasing the connection here would
+    commit the writes staged before a refusal that answers "Nothing was changed".
     """
     try:
-        cred = await _user_creds(db, user_id, "opencti")
+        cred = await _user_creds(db, user_id, "opencti", release=False)
     except Exception as exc:
         logger.info("CTEM threat package: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None
@@ -234,7 +238,8 @@ async def _validated_from_approved_draft(
     if before is not None and before[1] and bound[1] and before[1] != bound[1]:
         return False
     try:
-        cred = await _user_creds(db, user_id, "opencti")
+        # Inside the caller's write (#4864): never commit it.
+        cred = await _user_creds(db, user_id, "opencti", release=False)
     except Exception as exc:
         logger.info("CTEM threat package: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None

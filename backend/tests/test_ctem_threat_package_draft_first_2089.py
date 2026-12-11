@@ -31,7 +31,7 @@ DRAFT_URL = f"https://cti.example.test/dashboard/data/import/draft/{OPEN_DRAFT}"
 def _fake_opencti(monkeypatch: pytest.MonkeyPatch, *, live: set[str], drafts: dict[str, set[str]]) -> list[str]:
     sent: list[str] = []
 
-    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
+    async def creds(db: Any, user_id: str, provider: str, **_: Any) -> tuple[str, dict[str, str]]:
         return "https://cti.example.test", {"Authorization": "Bearer user-jwt"}
 
     async def graphql(

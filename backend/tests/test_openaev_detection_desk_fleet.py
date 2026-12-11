@@ -341,3 +341,99 @@ def test_no_hard_dependency_on_the_new_findings_model():
     assert "never require" in analyst
     orchestrator = (_PERSONAS / f"{m2.ORCHESTRATOR}.md").read_text(encoding="utf-8")
     assert "never required" in orchestrator and "needs_human" in orchestrator
+
+
+# ── #4897: the open gaps list keyed by the gap key and reconciled ──
+
+_GAP_A = f"{m2.REMEDIATION_PREFIX}asset-1:T1059.001:no_rule"
+_GAP_B = f"{m2.REMEDIATION_PREFIX}asset-2:T1003:no_log"
+_ITEM_A = "11111111-1111-4111-8111-111111111111"
+_ITEM_B = "22222222-2222-4222-8222-222222222222"
+
+
+def test_every_prompt_that_writes_the_open_gaps_names_the_key_and_the_unique_by_rule() -> None:
+    writers = [a for a in _assignments() if m2.OPEN_GAPS in a["prompt"] and a["name"] != "Weekly coverage report"]
+    names = {a["name"] for a in writers}
+    assert {"Simulation finished", "Weekly validation plan", "Re-test due"} <= names
+    assert any("Gate answered" in n for n in names), names
+    for assignment in writers:
+        prompt = assignment["prompt"]
+        assert m2.OPEN_GAPS_RULE in prompt, assignment["name"]
+        assert f'unique_by_json {{"{m2.OPEN_GAPS}": "key"}}' in prompt, assignment["name"]
+        assert m2.GAP_KEY_SHAPE in prompt, assignment["name"]
+    orchestrator = (_PERSONAS / f"{m2.ORCHESTRATOR}.md").read_text(encoding="utf-8")
+    assert 'unique_by_json {"open_gaps": "key"}' in orchestrator
+
+
+def test_the_weekly_plan_reconciles_before_it_plans() -> None:
+    plan = next(a for a in _assignments() if a["name"] == "Weekly validation plan")
+    prompt = plan["prompt"]
+    assert prompt.index(m2.RECONCILE_STEP) < prompt.index("threat arsenal")
+    for word in ("cancelled or declined", m2.ABANDONED_GAPS, m2.RETEST_UNAVAILABLE, m2.LAUNCH_PREFIX, "not found"):
+        assert word in m2.RECONCILE_STEP, word
+
+
+def test_a_gap_whose_remediation_item_is_cancelled_leaves_the_open_gaps_for_the_abandoned_list() -> None:
+    from datetime import UTC, datetime
+
+    from app.services import detection_desk_gap_reconcile as rec
+
+    state = {
+        m2.OPEN_GAPS: [
+            {"key": _GAP_A, "item_id": _ITEM_A, "root_cause": "no_rule"},
+            {"key": _GAP_B, "item_id": _ITEM_B, "root_cause": "no_log"},
+        ],
+        "counters": {"closed": 0},
+    }
+    now = datetime(2026, 12, 11, tzinfo=UTC)
+    value, counts = rec.reconcile_open_gaps(state, {_ITEM_A: "cancelled", _GAP_B: "in_progress"}, now=now)
+    assert [e["key"] for e in value[m2.OPEN_GAPS]] == [_GAP_B]
+    [gone] = value[m2.ABANDONED_GAPS]
+    assert gone["key"] == _GAP_A and gone["abandoned_reason"] == "remediation item cancelled"
+    assert gone["abandoned_at"] == now.isoformat()
+    assert counts == {"folded": 0, "abandoned": 1}
+    assert value["counters"] == {"closed": 0}
+    again, counts = rec.reconcile_open_gaps(value, {_ITEM_A: "cancelled", _GAP_B: "in_progress"}, now=now)
+    assert again == value and counts == {"folded": 0, "abandoned": 0}
+    gate = next(a for a in _assignments() if "Gate answered" in a["name"])
+    assert f"declined moves its gap from {m2.OPEN_GAPS} to {m2.ABANDONED_GAPS}" in gate["prompt"]
+
+
+def test_a_gap_whose_retest_source_is_gone_gets_a_replan_or_a_retest_unavailable_mark() -> None:
+    retest = next(a for a in _assignments() if a["name"] == "Re-test due")
+    prompt = retest["prompt"]
+    assert "not found in OpenAEV" in prompt and "rebuilt" in prompt
+    assert m2.LAUNCH_PREFIX in prompt and m2.RETEST_UNAVAILABLE in prompt
+    assert "never leave it silently open" in prompt
+    assert "never leave it silently open" in m2.RECONCILE_STEP
+
+
+def test_two_entries_of_one_gap_in_different_shapes_reduce_to_one() -> None:
+    from app.services import detection_desk_gap_reconcile as rec
+
+    entries = [
+        {"item": _ITEM_A, "simulation_id": "sim-1", "inject_id": "inj-1"},
+        {"key": _GAP_A, "item_id": _ITEM_A, "root_cause": "no_rule"},
+        {"gap": "x", "sim": "sim-2", "t": "t1059.001 PowerShell", "rc": "no_rule", "asset": "asset-1", "fix": "rule"},
+        {"item": _ITEM_B, "sim": "sim-3", "inject": "inj-3", "tech": "T1003", "rc": "no_log"},
+        {"item": "not-a-uuid", "retest": "r-1", "scenario": "sc-1"},
+    ]
+    out, folded = rec.normalise_open_gaps(entries, {_ITEM_B: _GAP_B})
+    assert [e.get("key") for e in out] == [_GAP_A, _GAP_B, None]
+    kept = out[0]
+    assert kept["item_id"] == _ITEM_A and kept["root_cause"] == "no_rule" and kept["fix"] == "rule"
+    assert folded == 2
+    assert rec.normalise_open_gaps(out, {_ITEM_B: _GAP_B}) == (out, 0)
+
+
+def test_the_reconcile_runs_with_the_upgrade_repairs_after_the_gap_merge() -> None:
+    from app.services import ctem_upgrade_repairs
+
+    names = [name for name, _ in ctem_upgrade_repairs._repairs()]
+    assert names.index("ctem-detection-desk-gap-reconcile") == names.index("ctem-detection-gap-merge") + 1
+
+
+def test_the_reporter_leaves_no_platform_out_of_the_denominators() -> None:
+    reporter = (_PERSONAS / f"{m2.COVERAGE_REPORTER}.md").read_text(encoding="utf-8")
+    assert "`no_platform`" in reporter and "left out of every denominator" in reporter
+    assert "never `0%`" in reporter and "`abandoned_gaps`" in reporter

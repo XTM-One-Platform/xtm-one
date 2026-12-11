@@ -29,7 +29,7 @@ import { CaseGateApplyingNotice, GateDecisionAnchor, useCaseGateApplying, useGat
 import { recordGateAnswer } from "./gate-applying";
 import { REVIEW_GATE, REVIEW_STAGE_LABEL, reviewAnswerer, reviewDecisionKey, reviewStage } from "./case-review";
 import { CaseSectionReason, useHideEmptySection } from "./CaseSectionReason";
-import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
+import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
 
 export function CaseAnalystReview({
   caseId,
@@ -125,7 +125,7 @@ export function CaseAnalystReview({
               )}
               {pkg.at && (
                 <span className="ml-auto whitespace-nowrap text-default-secondary">
-                  {intl.formatDate(pkg.at, { dateStyle: "medium", timeStyle: "short" })}
+                  {intl.formatDate(pkg.at, caseDateOptions(pkg.at))}
                 </span>
               )}
             </span>
@@ -153,7 +153,7 @@ export function CaseAnalystReview({
             {who && <span className="text-default-secondary">{t_i18n("by {name}", { name: who })}</span>}
             {gate.at && (
               <span className="ml-auto whitespace-nowrap text-default-secondary">
-                {intl.formatDate(gate.at, { dateStyle: "medium", timeStyle: "short" })}
+                {intl.formatDate(gate.at, caseDateOptions(gate.at))}
               </span>
             )}
           </div>
