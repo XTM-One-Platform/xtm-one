@@ -45,6 +45,8 @@ def _row(decision: Decision) -> dict[str, Any]:
         "surface": decision.surface,
         "deadline": decision.deadline,
         "created_at": decision.created_at,
+        # The last write of the row: when a cancelled decision was withdrawn (#4805).
+        "updated_at": decision.updated_at,
     }
 
 

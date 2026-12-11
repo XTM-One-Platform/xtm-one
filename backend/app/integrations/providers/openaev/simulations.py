@@ -48,6 +48,7 @@ from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
     _aev_link,
     _api,
+    _relation_ids,
     _require_response,
     _scope_path,
     _search_body,
@@ -58,7 +59,9 @@ from ._common import (
     delete_with_read_back,
     destructive_without_cleanup,
     json_answer,
+    overlapping_cleanup_roots,
     read_contract_payload,
+    recursive_cleanup_roots,
     simulation_results_answer,
     tool_client,
 )
@@ -109,6 +112,51 @@ def _scenario_inject_rows(payload: Any) -> list[dict[str, Any]]:
     """The injects of a GET /api/scenarios/{id}/injects answer (list or page)."""
     rows = payload.get("content") if isinstance(payload, dict) else payload
     return [r for r in rows if isinstance(r, dict) and r.get("inject_id")] if isinstance(rows, list) else []
+
+
+#: Injects whose start delays differ by less than this may run side by side.
+_CONCURRENT_WINDOW_SECONDS = 300
+
+
+def _inject_targets(row: dict[str, Any]) -> set[str]:
+    """The assets and asset groups an inject row targets, as ``asset:ID`` / ``group:ID``."""
+    return {f"asset:{a}" for a in _relation_ids(row.get("inject_assets"), "asset_id")} | {
+        f"group:{g}" for g in _relation_ids(row.get("inject_asset_groups"), "asset_group_id")
+    }
+
+
+def _inject_delay(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("inject_depends_duration") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _overlapping_cleanup_errors(read: list[tuple[dict[str, Any], str, dict[str, Any]]]) -> list[str]:
+    """ERROR lines for an enabled inject whose cleanup recursively removes a folder
+    another enabled inject on the same targets uses at an overlapping delay
+    (xtm-one #4900): run side by side, the cleanup deletes the other inject's
+    files and its result is wrong with no error anywhere."""
+    lines: list[str] = []
+    for row, label, payload in read:
+        cleanup = str(payload.get("payload_cleanup_command") or "")
+        if not recursive_cleanup_roots(cleanup):
+            continue
+        targets = _inject_targets(row)
+        for other_row, other_label, other_payload in read:
+            if other_row is row or not (targets & _inject_targets(other_row)):
+                continue
+            if abs(_inject_delay(row) - _inject_delay(other_row)) >= _CONCURRENT_WINDOW_SECONDS:
+                continue
+            roots = overlapping_cleanup_roots(cleanup, str(other_payload.get("command_content") or ""))
+            if roots:
+                lines.append(
+                    f"ERROR overlapping_cleanup: inject {label} cleans up {', '.join(roots)} recursively while "
+                    f"inject {other_label} uses that folder on the same targets at an overlapping delay; "
+                    "the cleanup deletes its files mid-run. Scope the cleanup to this payload's own folder "
+                    "or stagger the delays before any launch."
+                )
+    return lines
 
 
 def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[str, Any]:
@@ -316,6 +364,7 @@ def register(
         errors: list[str] = []
         unread: list[str] = []
         payloads: dict[str, dict[str, Any] | None] = {}
+        read: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
         for row in _scenario_inject_rows(rows_json):
             if row.get("inject_enabled") is False:
                 continue
@@ -330,6 +379,7 @@ def register(
             if payload is None:
                 unread.append(label)
                 continue
+            read.append((row, label, payload))
             markers = destructive_without_cleanup(payload)
             if markers:
                 errors.append(
@@ -337,6 +387,7 @@ def register(
                     f"{', '.join(markers)} with no cleanup command; every run leaves that change on the targets. "
                     "Disable it or give its payload a cleanup command before any launch."
                 )
+        errors.extend(_overlapping_cleanup_errors(read))
         if unread:
             errors.append("Cleanup not checked (payload not read) for: " + ", ".join(unread) + ".")
         return errors

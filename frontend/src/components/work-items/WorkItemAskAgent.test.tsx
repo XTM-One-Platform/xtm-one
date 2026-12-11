@@ -25,10 +25,14 @@ describe("Ask the agent on every item (#9879)", () => {
     expect(offersAskTheAgent({ status: "cancelled" })).toBe(false);
   });
 
-  it("words Explain around the wait, naming the item", () => {
-    const prompt = explainPrompt(identity, blocked);
-    expect(prompt).toContain("item-1");
+  it("words Explain around the wait, naming the item by its title only (#4884)", () => {
+    const item = { ...blocked, id: "5bbc4c60-739d-400e-8356-9f735f3994f7" };
+    const prompt = explainPrompt(identity, item);
+    expect(prompt).toContain('"Waits on PR 12"');
     expect(prompt).toContain("what it waits for");
+    expect(prompt).not.toContain(item.id);
+    expect(prompt).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/);
+    expect(explainPrompt(identity, { ...item, needs_human: true })).not.toContain(item.id);
   });
 
   it("keeps the decision wording on an item waiting for the reader", () => {

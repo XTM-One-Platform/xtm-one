@@ -156,6 +156,7 @@ class WebChatSendRequest(BaseModel):
     desktop_runner_id: str | None = None
     mentioned_agent_ids: list[str] | None = None
     referenced_conversation_ids: list[str] | None = None
+    referenced_work_item_ids: list[str] | None = None
     supports_tool_approval: bool = False
     # Will this client offer the user's likely next message
     # (``reply_suggestion``, ``services/chat_reply_suggestions.py``)? A
