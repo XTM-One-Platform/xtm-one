@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -2417,6 +2417,7 @@ def record_gate(
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
     package: str | None = None,
+    history: Iterable[Any] | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -2428,15 +2429,22 @@ def record_gate(
     status (``ctem_case_status.after_gate``, #1503). *package* is the
     :func:`package_ref` a review gate is bound to (#4177), kept in ``issue``
     (a gate names no member): the package the decision was filed for, passed
-    or answered for. The caller commits.
+    or answered for. *history* (the case events before this write) makes a ``waited``
+    idempotent (#4839): when the newest event of the gate already waits, unanswered, the
+    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). The
+    caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+    from app.services.ctem_gate_answer import unpaired_waited
 
     key = (key or "").strip()
     if key not in CTEM_GATE_KEYS:
         raise rules.CaseRuleError(f"unknown gate {key!r}: one of {', '.join(CTEM_GATE_KEYS)}")
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
+    if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
+        # Already asked and not answered yet: one ask, one answer.
+        return case
     db.add(
         _event(
             case.id,
@@ -2472,20 +2480,14 @@ def record_evidence_request(
 ) -> CtemCase:
     """Write an evidence request on the case (#2798): a fact scoping could not read, asked instead of a close.
 
-    *request* is ``{what, assets, status, reader, agent, next_try_at}``: what to confirm, on which assets,
-    and ``open`` (asked, the default) or ``answered`` (the fact was read or confirmed; *what* names the
-    request it answers). ``reader`` (#4849) says who answers an open request: ``person`` (the default) or
-    ``agent``, a fleet member reading it through a bound integration, with that ``agent`` and the loop's
-    ``next_try_at``; an agent read never parks the case on a decision.
-    One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets, ``from``
-    the reader of an agent read (``ctem_gate_order.evidence_reader_value``). While a
+    *request* is ``{what, assets, status}``: what to confirm, on which assets, and ``open`` (asked,
+    the default) or ``answered`` (the fact was read or confirmed; *what* names the request it answers).
+    One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets. While a
     request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
     With *history* (the case events before this write), the request also moves the case status
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
-    from app.services.ctem_gate_order import EVIDENCE_READERS, evidence_reader_value
-
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
     what = str(request.get("what") or "").strip()[:2000]
@@ -2497,32 +2499,8 @@ def record_evidence_request(
         raise rules.CaseRuleError("evidence_request needs what to confirm")
     if status == "open" and not assets:
         raise rules.CaseRuleError("an open evidence_request names the assets the fact is confirmed on")
-    reader = str(request.get("reader") or "person").strip()
-    if reader not in EVIDENCE_READERS:
-        raise rules.CaseRuleError(f"evidence_request.reader must be one of {', '.join(EVIDENCE_READERS)}")
-    next_try = request.get("next_try_at")
-    if next_try and rules.as_utc(_parse_when(next_try)) is None:
-        raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
-    from_value = (
-        evidence_reader_value(
-            reader,
-            str(request.get("agent") or "").strip() or None,
-            _iso(_parse_when(next_try)) if next_try else None,
-        )
-        if status == "open"
-        else None
-    )
     at = now or datetime.now(UTC)
-    row = _event(
-        case.id,
-        actor,
-        "evidence_request",
-        at,
-        from_value=from_value,
-        to_value=status,
-        reason=what,
-        evidence=assets or None,
-    )
+    row = _event(case.id, actor, "evidence_request", at, to_value=status, reason=what, evidence=assets or None)
     db.add(row)
     if history is not None:
         moved = _evidence_move(case, [*history, row], at, actor=actor)
@@ -2531,37 +2509,16 @@ def record_evidence_request(
     return case
 
 
-def _parse_when(value: object) -> datetime | None:
-    """An ISO-8601 date and time (a ``Z`` suffix read as UTC), else ``None``."""
-    if isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
-def _iso(value: datetime | None) -> str | None:
-    at = rules.as_utc(value)
-    return at.isoformat() if at else None
-
-
 def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
-    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none.
+    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none."""
+    from app.services.ctem_gate_order import open_evidence_requests
 
-    Only the requests a person answers park a case (#4849); a case parked while its open requests are
-    all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
-    """
-    from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests
-
-    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or at)
     return case_status.after_evidence_request(
         case,
         at,
-        pending=person_evidence_requests(ordered),
+        pending=open_evidence_requests(sorted(events, key=lambda e: rules.as_utc(e.at) or at)),
         parked=case_status.parked_on_evidence(case, events),
         actor=actor,
-        agent_read=agent_evidence_wait(ordered),
     )
 
 
@@ -2572,12 +2529,17 @@ EVIDENCE_WAIT_BATCH = 200
 async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None) -> int:
     """Move the open cases their evidence requests disagree with; how many. The caller commits.
 
-    A case in scoping (``new``, ``analyzing``) with an open evidence request a person answers waits
-    on the person asked (``waiting_decision``); a case parked there by evidence requests that are all
-    answered, or all agent reads (#4849), goes back to ``analyzing``. It migrates the cases parked
-    before the move existed, repairs the cases an agent read parked before #4849 (idempotent: a case
-    back in ``analyzing`` is never parked again by a read) and catches an answer written by any other
-    path. No platform event: the board reads the status.
+    A case in scoping (``new``, ``analyzing``) with an open evidence request waits on the person
+    asked (``waiting_decision``); a case parked there by evidence requests that are all answered
+    goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
+    an answer written by any other path. No platform event: the board reads the status.
+
+    A question nobody holds any more is answered first (#4847): when the case has no open
+    ``ctem:evidence:<case>`` item but one ended (cancelled or done without an answer event),
+    every request asked at or before that item was filed gets ``answered`` with
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`, so the case is never parked on it again and a case
+    parked on it goes back to ``analyzing``. A request asked after it, or with no item ever
+    filed, is untouched.
     """
     now = now or datetime.now(UTC)
     asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
@@ -2597,14 +2559,87 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         .scalars()
         .all()
     )
+    withdrawn_by = await _withdrawn_evidence_bounds(db, cases)
     moved_count = 0
     for case in cases:
-        events = (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
-        moved = _evidence_move(case, list(events), now, actor=rules.SYSTEM_ACTOR)
+        events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
+        if case.id in withdrawn_by:
+            events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
+        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
         if moved is not None:
             db.add(moved)
             moved_count += 1
     return moved_count
+
+
+#: The answer written on an evidence request whose question item ended unanswered (#4847).
+WITHDRAWN_EVIDENCE_REQUEST = "obsolete: question withdrawn"
+
+#: The correlation key prefix of a case's evidence question item (#2876).
+EVIDENCE_ITEM_PREFIX = "ctem:evidence:"
+
+
+async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, datetime]:
+    """Per case of *cases* with no open evidence question item but an ended one: when the newest ended was filed.
+
+    A requeue stamped on the payload counts as the filing (``ctem_case_delete.filed_at``). A case
+    with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_delete import filed_at
+
+    keys = {f"{EVIDENCE_ITEM_PREFIX}{case.id}": case.id for case in cases}
+    if not keys:
+        return {}
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.status, WorkItem.payload, WorkItem.created_at).where(
+                WorkItem.correlation_key.in_(list(keys))
+            )
+        )
+    ).all()
+    open_cases: set[uuid.UUID] = set()
+    ended: dict[uuid.UUID, datetime] = {}
+    for key, status, payload, created in rows:
+        case_id = keys.get(key)
+        if case_id is None:
+            continue
+        if status not in WORK_ITEM_TERMINAL_STATUSES:
+            open_cases.add(case_id)
+            continue
+        filed = filed_at(created, payload)
+        if filed is not None and (case_id not in ended or filed > ended[case_id]):
+            ended[case_id] = filed
+    return {case_id: at for case_id, at in ended.items() if case_id not in open_cases}
+
+
+def answer_withdrawn_evidence_requests(
+    db: AsyncSession, case: CtemCase, events: list[Any], filed: datetime, *, now: datetime
+) -> list[CtemCaseEvent]:
+    """Answer the open requests of *case* asked at or before *filed*, as withdrawn (#4847); the rows added.
+
+    *events* is the case history; *filed* when its ended evidence question item was filed. One
+    ``evidence_request`` ``answered`` event per request, actor system, evidence
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`. The caller commits.
+    """
+    from app.services.ctem_gate_order import open_evidence_requests_asked_by
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or now)
+    rows = [
+        _event(
+            case.id,
+            rules.SYSTEM_ACTOR,
+            "evidence_request",
+            now,
+            to_value="answered",
+            reason=what,
+            evidence=WITHDRAWN_EVIDENCE_REQUEST,
+        )
+        for what in open_evidence_requests_asked_by(ordered, filed)
+    ]
+    for row in rows:
+        db.add(row)
+    return rows
 
 
 #: How an applied change was carried out (#2061): the ``kind`` of an ``applied_change`` event.

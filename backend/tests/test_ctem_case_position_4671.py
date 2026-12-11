@@ -72,7 +72,10 @@ def _row(rng: random.Random, case_id: uuid.UUID, base: datetime) -> SimpleNamesp
         reason = rng.choice([*PEOPLE, "ctem-deciders", "", None])
     elif kind == "state":
         from_value, to_value = rng.choice(STATES), rng.choice(STATES)
-        reason = rng.choice(["by hand", None])
+        # A gate's own park, an evidence park and a hand move (#4839): the differential covers each.
+        reason = rng.choice(
+            ["by hand", None, f"waits on a person at gate {rng.choice(GATES)}", "waits on evidence: the asset list"]
+        )
     elif kind == "note":
         reason = rng.choice(NOTES)
     elif kind in ("treatment_plan", "risk", "threat_package", "scenario", "ticket", "validation"):
@@ -109,8 +112,6 @@ def _reference(events: list[Any], view: view_of.ViewerView, owner: object) -> di
         "phase": audit.current_phase(served),
         "waiting_on": audit.open_wait(served, owner),
         "stalled_since": audit.stalled_since(served),
-        # #4849: no generated history holds an evidence request, so no agent read is waited on.
-        "evidence_read": None,
     }
 
 
@@ -122,7 +123,7 @@ def test_the_one_pass_position_equals_the_served_composition(seed: int) -> None:
         assert view_of.case_position(events, view, owner) == _reference(events, view, owner)
 
 
-def test_a_gate_asked_twice_before_its_answer_keeps_the_first_ask_open() -> None:
+def test_a_gate_asked_twice_before_its_answer_is_answered_once() -> None:
     case_id = uuid.uuid4()
 
     def gate(outcome: str, minutes: int) -> SimpleNamespace:
@@ -142,16 +143,12 @@ def test_a_gate_asked_twice_before_its_answer_keeps_the_first_ask_open() -> None
     view = VIEWS[0]
     got = view_of.case_position(events, view, None)
     assert got == _reference(events, view, None)
-    assert got["waiting_on"] == {"gate": "ctem.mobilize", "by": PEOPLE[0], "since": events[0].at.isoformat()}
+    # One answer pairs both asks (#4839): nothing is left waiting.
+    assert got["waiting_on"] is None
 
 
 def test_an_empty_history_has_no_position() -> None:
-    assert view_of.case_position([], VIEWS[0], PEOPLE[0]) == {
-        "phase": None,
-        "waiting_on": None,
-        "stalled_since": None,
-        "evidence_read": None,
-    }
+    assert view_of.case_position([], VIEWS[0], PEOPLE[0]) == {"phase": None, "waiting_on": None, "stalled_since": None}
 
 
 def test_a_note_cut_to_the_read_length_keeps_its_phase() -> None:

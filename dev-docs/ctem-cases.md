@@ -289,6 +289,25 @@ fix of its own and still carries the case's `manifests` (the ranges it left,
 else all of them), so the card states the target once and every row names its
 lockfile.
 
+Each repository package row names its own manifest (#4827): the GitHub and
+GitLab code syncs store the manifest or lockfile paths that pin a version on
+`organization_asset_software.manifest_path` (one per line; GitHub from the
+dependency graph manifests' pinned requirements, GitLab from
+`dependency_file_path`), and the row's `manifests` are those, with the scope of
+an advisory range of the same file. Its `advisories` are only the ranges it
+falls in on its own manifests, so a version that one manifest's constraint
+cannot resolve to is never attributed to it. A row synced before the column
+names none: it carries the advisory manifests above marked
+`manifests_inferred: true`, until the next sync fills the column (no
+backfill).
+
+The case's `version_unverified` reads the inventory too (#4827,
+`ctem_version_match.inventory_reports_version`): a parsed running version the
+inventory reads for the case's product on its in-scope assets (a row whose
+sources are not only `validation` or `signal`) clears "no running version
+reported" on the case page and `get_ctem_case`, the way a conclusive
+validation does; "not known" outcomes are unchanged.
+
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
 `product_label` with its single `fixed_version`, is read against its own fix
@@ -511,6 +530,17 @@ version to type in the tech stack. A row with `in_inventory` and an `asset_id`
 opens the asset overview (`/ctem/inventory/assets/:id`: its software with every
 version and source, SBOM included, its source records and its cases); a row
 outside the inventory is no link (CTEM-20-UI).
+
+**The ticket lists the case's own assets.** The affected-assets line of a patch case's
+ticket (`ctem_case_versions.ticket_scope`, called by `ctem_ticketing.ensure_ticket`) is
+built as the case page builds `affected_assets`: `assets_for_case` over the case's members (the
+assets its signals name when no rendered issue is at hand), then `set_apart_unaffected`. It
+lists every member not read on the fix, a member with no product reading included (doubt counts
+as exposure), never an inventory asset the version read joined (`joined_from` `inventory`):
+the organization-wide `running_versions` read never feeds the ticket. When the read joined a
+non-member or a member has no reading, one `note` event (reason `SCOPE_DISAGREEMENT_REASON`)
+names them. `sync_ctem_case_ticket(create: true)` answers the `description` it wrote, so the
+loop reads the line back against the case.
 
 **Detail reads gathered.** The case read runs its independent detail reads
 concurrently: the audit trail and the gate records on the request's session,
@@ -1836,8 +1866,6 @@ A reconcile burst opens hundreds of cases at once; one card per case for one per
 ### 9bis.2bis A case waiting on evidence waits for a decision
 
 An open evidence request (`update_ctem_case evidence_request`, the fact scoping could not read) is a question to a person, so the case leaves Analyzing: `ctem_case_status.after_evidence_request` moves a case in `new` or `analyzing` to `waiting_decision` with the reason `waits on evidence: <what>` (and the count of the other open requests). The case card then shows who it waits on and since when, the same as a gate wait, and the SLA keeps running. When the last open request is answered, the case parked this way goes back to `analyzing` and scoping resumes; a case waiting on a gate, or past scoping, is never moved by a request. The close gates stay refused while a request is open, `waiting_decision` included (`ctem_gate_order.EVIDENCE_HOLD_STATES`). The case sweep (`ctem_case_loop.sweep_evidence_waits`, 200 cases per pass) applies the same rule from each case's history and catches an answer written by another path. The cases parked before the rule existed move at the upgrade: the data migration `c3887evwait1` (`ctem_evidence_wait_backfill`) applies the rule to every open, non-demo case in keyset batches with no cap, dates the move to `waiting_decision` at the oldest open request (so the waiting clock, the overdue line and the escalation show the real wait) and the move back to `analyzing` at the last answer; a second run moves nothing, and its downgrade reverts only its own moves (state events whose evidence carries its stamp). The phase timeline and the board counts are computed from the events and states, so nothing else is recalculated. No platform event: the board reads the status.
-
-A request carries its reader (#4849): `reader` `person` (the default, every request written before #4849) or `agent`, a read a fleet member performs through a bound integration (a Defender hunt, a device record), with the `agent` and the loop's `next_try_at` (stored on the `evidence_request` event's `from` as `agent|<agent>|<next try>`, `ctem_gate_order.evidence_reader_value`). Only the requests a person answers park a case (`ctem_gate_order.person_evidence_requests`): a case whose open requests are all agent reads stays in `analyzing`, and a case an agent read parked before #4849 goes back there at the next sweep pass with the reason `waiting on evidence: agent read <what> by <agent>, next try <time>` (one move, a second pass writes nothing). The list rows and the case page serve it as `evidence_read` (`{what, agent, next_try_at, count}`, `ctem_gate_order.agent_evidence_wait`, `None` on a closed case or when a person owes an answer); the Cases list's Waits on column, the Kanban card and the case page say "Agent read" with the read, the agent and the next attempt, never Waiting for decision or A person. An agent read still holds the close gates at scoping until it is answered.
 
 ### 9bis.2ter A gate's answer pairs its wait and starts the work it approves (#4655)
 
