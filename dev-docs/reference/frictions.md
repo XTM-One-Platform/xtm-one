@@ -44,9 +44,17 @@ numbers and whitespace normalised, so "timeout after 31 s" and "timeout after
 assignment, work item) in a context variable:
 
 - the assignment engine binds it around `run_agent_loop` for every run;
-- the chat turn binds it around its loop, keeping a scope its run already
-  bound (an assignment run's turn) and otherwise using the turn's agent,
-  person and `parent_run_id`.
+- the chat turn binds it around its loop (`turn_friction_scope`), keeping a
+  scope its run already bound when the turn is that run's own (same agent,
+  `parent_run_id` absent or the bound run) and otherwise using the turn's
+  agent, person and `parent_run_id`;
+- a consulted or transferred turn runs inside the caller's tool call and
+  inherits its scope, so it binds one of its own (#4808): the target agent and
+  the child run the caller made for it (chat consults and transfers), the
+  bound run kept as `parent_run_id` on the scope. A consult from an
+  assignment run makes no child run: its frictions are recorded under the
+  target agent with no run, the evidence prefixed "via delegation from run
+  <id>:", never under the consulting run, whose log holds no such call.
 
 `agent_loop._log_tool_result` calls `note_tool_error` for every result that is
 an error (`is_error`, or content starting with `Error`). With a scope bound,
