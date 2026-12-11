@@ -34,7 +34,7 @@ Pure; no model call.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -140,6 +140,32 @@ def _check_labels(ask: Mapping[str, Any]) -> None:
             )
 
 
+def _platform_leads() -> tuple[str, ...]:
+    """How the lines the platform writes on a gate card begin (version match, proofs, assets, measurement)."""
+    from app.services import ctem_case_assets, ctem_control_measurement, ctem_validation_scenario
+    from app.services import ctem_version_match as vm
+
+    return (
+        vm.LINE_LEAD,
+        vm.BLIND_LEAD,
+        vm.BELOW_FIXED_LEAD,
+        vm.NONE_BELOW_FIXED_LEAD,
+        vm.EXPOSURE_LEAD,
+        ctem_case_assets.LINE_LEAD,
+        ctem_control_measurement.LINE_LEAD,
+        ctem_validation_scenario.NOT_PLAYABLE_LEAD,
+    )
+
+
+def _platform_line_of(text: str, name: str) -> str:
+    """The line of *text* holding *name* when that line is one the platform writes, else ``""`` (#4818)."""
+    leads = tuple(lead.casefold() for lead in _platform_leads())
+    for line in text.splitlines():
+        if name in line and line.strip().casefold().startswith(leads):
+            return line.strip()
+    return ""
+
+
 def _check_internal_names(ask: Mapping[str, Any]) -> None:
     # The question often carries the case's title as its source named it (a package
     # such as python_dateutil): a name the question holds is the matter, not plumbing.
@@ -151,12 +177,44 @@ def _check_internal_names(ask: Mapping[str, Any]) -> None:
         )
         if field == "question" and found is not None and not found.group(0).startswith("`"):
             found = None
-        if found:
+        if not found:
+            continue
+        platform_line = _platform_line_of(text, found.group(0))
+        if platform_line:
+            # #4818: a line the platform writes, copied into the ask (a card filed again from the stored one).
             _refuse(
                 field,
-                f"holds {found.group(0)!r}, an internal field, tool or key name",
-                "Say what it means in the reader's words; internal names go in blocked_reason",
+                f"holds {found.group(0)!r}, an internal name, in a line the platform writes on the card "
+                f"({platform_line[:80]!r})",
+                "Leave that line out of your ask: the platform writes it on the card itself, in the reader's words",
             )
+        _refuse(
+            field,
+            f"holds {found.group(0)!r}, an internal field, tool or key name",
+            "Say what it means in the reader's words; internal names go in blocked_reason",
+        )
+
+
+def internal_name_check(correlation_key: object, written: object) -> Callable[[str], list[str]] | None:
+    """What :func:`decision_ask.keep_composed_ask_readable` also cleans off a CTEM gate card's platform lines.
+
+    ``None`` off a gate. On a gate, a check naming the internal field, tool or key name a
+    platform text holds (``snake_case``, a code span), one reason, else ``[]``: the line is
+    left off with a warning, never refused, since the agent did not write it (#3262, #4818).
+    A name the agent's own ask holds (a package named in the question) is the matter. Pure.
+    """
+    from app.services.ctem_gate_order import gate_of
+
+    if gate_of(correlation_key) is None:
+        return None
+    allowed = " ".join(t for _, t in _texts(written)) if isinstance(written, Mapping) else ""
+
+    def check(text: str) -> list[str]:
+        plain = _without_addresses(text or "")
+        found = _CODE_SPAN.search(plain) or next((m for m in _SNAKE.finditer(plain) if m.group(0) not in allowed), None)
+        return [f"{found.group(0)!r}, an internal field, tool or key name"] if found else []
+
+    return check
 
 
 def _check_effects(ask: Mapping[str, Any]) -> None:
@@ -259,4 +317,11 @@ def refuse_low_quality(correlation_key: object, ask: object) -> None:
     _check_acronyms(ask)
 
 
-__all__ = ["KNOWN_ACRONYMS", "NEAR_DUPLICATE_RATIO", "REPEATED_CONTEXT_RATIO", "id_label_problem", "refuse_low_quality"]
+__all__ = [
+    "KNOWN_ACRONYMS",
+    "NEAR_DUPLICATE_RATIO",
+    "REPEATED_CONTEXT_RATIO",
+    "id_label_problem",
+    "internal_name_check",
+    "refuse_low_quality",
+]

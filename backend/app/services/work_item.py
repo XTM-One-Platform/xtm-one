@@ -2394,8 +2394,13 @@ async def create_work_item(
         from app.services.ctem_mobilize_premise import with_ticketing_premise
 
         payload = await with_ticketing_premise(db, key, payload)
-        # The card the platform completed is held to the same readability rule as the agent's text (#3262).
-        structured_ask, composed_warnings = keep_composed_ask_readable(structured_ask, written_ask)
+        # The card the platform completed is held to the same readability rule as the agent's text (#3262);
+        # an internal name in a platform line of a CTEM gate is cleaned with a warning, never refused (#4818).
+        from app.services.ctem_card_quality import internal_name_check
+
+        structured_ask, composed_warnings = keep_composed_ask_readable(
+            structured_ask, written_ask, internal_name_check(key, written_ask)
+        )
         ask_warnings += composed_warnings
         named_workspace = workspace_id
         if workspace_id is None:
@@ -3250,8 +3255,13 @@ async def update_work_item(
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
             completed = await _complete_case_ask(db, item.correlation_key, new_ask)
-            # The card the platform completed is held to the same readability rule as the agent's text (#3262).
-            completed, composed_warnings = keep_composed_ask_readable(completed, new_ask)
+            # The card the platform completed is held to the same readability rule as the agent's text (#3262),
+            # a CTEM gate's internal names in a platform line included (#4818).
+            from app.services.ctem_card_quality import internal_name_check
+
+            completed, composed_warnings = keep_composed_ask_readable(
+                completed, new_ask, internal_name_check(item.correlation_key, new_ask)
+            )
             ask_warnings += composed_warnings
             asked_before = getattr(item, "ask", None)
             item.ask = with_source_links(completed, item.description, item.payload)
