@@ -518,6 +518,38 @@ _SUSPECT_ZERO_PROMPT = (
 )
 
 
+# The outside lens answers the discovery stage's question (#4880): its analyst
+# reads the latest attack surface pass, an administrator read whose refusal is
+# a coverage fact, never an empty surface.
+_DISCOVERY_PASSES_RULE = (
+    "7. When list_ctem_attack_surface_passes is offered, call it once with "
+    "limit=1: the latest attack surface pass is the platform's own outside "
+    "lens. Use its coverage per domain or range, the scopes it could not "
+    "read and the providers that failed in the discovered-surface metrics. "
+    "An answer that starts with Not run (the person this run acts for is not "
+    "an administrator) or an Error goes to coverage.unread with that text "
+    "after attack surface passes, never as no data and never as an empty "
+    "surface; no pass yet is said with its why_empty.\n"
+)
+_DISCOVERY_PASSES_PROMPT = (
+    " Read the latest attack surface pass (list_ctem_attack_surface_passes, "
+    "limit=1) when offered: name its coverage per domain, unread scopes and "
+    "failed providers; a refusal or an error goes to coverage.unread with its "
+    "text, never as no data."
+)
+
+#: The ctem functions each stage analyst holds (#2936, #4880): every stage reads
+#: its previous assessment; discovery also reads the attack surface passes.
+_STAGE_CTEM_TOOLS: dict[str, tuple[str, ...]] = {
+    "discovery": ("get_ctem_stage_assessment", "list_ctem_attack_surface_passes"),
+}
+
+
+def _stage_ctem_tools(d: dict) -> list[str]:
+    """The ctem allowlist seeded on the analyst of stage *d*."""
+    return list(_STAGE_CTEM_TOOLS.get(d["key"], ("get_ctem_stage_assessment",)))
+
+
 def _stage_persona(d: dict) -> str:
     return (
         f"You are the CTEM {d['name'].split(' ', 1)[1]} for XTM One, Filigran's "
@@ -555,6 +587,7 @@ def _stage_persona(d: dict) -> str:
         "coverage.unread with the error text after the product name, never a bare false, "
         "and never a recommendation to connect it.\n"
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
+        + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -597,6 +630,7 @@ def _stage_prompt(d: dict) -> str:
         "could not read in coverage.unread with the error. Every count written in "
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
+        + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
         + " Output only the JSON object."
     )
 
@@ -621,9 +655,10 @@ _STAGE_AGENTS: list[dict] = [
         "hide_runs": True,
         "tags": ["builtin", "ctem", "stage", d["key"]],
         # The previous assessment of the stage, for the trend (#2936): the
-        # ctem group scoped to its one read, the acting person's own runs.
+        # ctem group scoped to its reads, the acting person's own runs; the
+        # discovery analyst also reads the attack surface passes (#4880).
         "builtin_tool_ids": ["ctem"],
-        "builtin_allowed_tools": {"ctem": ["get_ctem_stage_assessment"]},
+        "builtin_allowed_tools": {"ctem": _stage_ctem_tools(d)},
         "integration_template_bindings": ["opencti", "openaev"],
         "memory_short_term_enabled": False,
         "memory_medium_term_enabled": False,
