@@ -55,7 +55,7 @@ interface TableSortHeaderProps {
   resize?: { onResize: (width: number, final: boolean) => void; onReset: () => void };
   /** The column stays at the left edge while the table scrolls sideways: drawn as `data-pinned`, what tests read. */
   pinned?: boolean;
-  /** The label wraps on up to two lines in a column at most 10rem wide (a matrix of many columns, UX r1 B1 on #4756). */
+  /** The label wraps, never cut, in a column 9 to 10rem wide (a matrix of many columns, UX r1 B1 on #4756). */
   wrap?: boolean;
 }
 
@@ -89,7 +89,7 @@ export function TableSortHeader({
   // longer than the column, in any locale, ends with an ellipsis and is named whole by the
   // design-system tooltip on hover and focus, never a native title (UX r1 B4 on #10853).
   const fixed = !wrap && (truncate || style?.width !== undefined);
-  const labelNode = fixed ? <TruncatedText text={text} /> : wrap ? <span className="line-clamp-2 min-w-0 break-words text-left">{text}</span> : text;
+  const labelNode = fixed ? <TruncatedText text={text} /> : wrap ? <span className="min-w-0 break-words text-left">{text}</span> : text;
   const requiredMark = required && (
     <span className="ml-0.5 shrink-0 text-feedback-error-primary" aria-label={t_i18n("Required")}>
       *
@@ -129,7 +129,7 @@ export function TableSortHeader({
       aria-sort={isSorted ? (direction === "asc" ? "ascending" : "descending") : sortable ? "none" : undefined}
       className={cn(
         "font-medium px-4 py-2",
-        wrap ? "min-w-[5rem] max-w-[10rem] whitespace-normal align-bottom" : "whitespace-nowrap",
+        wrap ? "min-w-[9rem] max-w-[10rem] whitespace-normal align-bottom" : "whitespace-nowrap",
         resize && "relative",
         fixed && "overflow-hidden text-ellipsis",
         align === "right" ? "text-right" : "text-left",
