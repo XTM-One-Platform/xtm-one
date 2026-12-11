@@ -24150,5 +24150,6 @@
   "Secret rotated": "Secreto rotado",
   "Last delivery": "Última entrega",
   "XTM One provisions nothing on this integration.": "XTM One no aprovisiona nada en esta integración.",
-  "XTM One provisions nothing on this integration: it reads it with the integration's own credentials.": "XTM One no aprovisiona nada en esta integración: la lee con las credenciales propias de la integración."
+  "XTM One provisions nothing on this integration: it reads it with the integration's own credentials.": "XTM One no aprovisiona nada en esta integración: la lee con las credenciales propias de la integración.",
+  "Type the value for “{option}” (required)": "Escriba el valor para «{option}» (obligatorio)"
 }
