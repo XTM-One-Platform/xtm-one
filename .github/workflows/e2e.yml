@@ -602,7 +602,9 @@ jobs:
             exit 0
           fi
           if [ "$SHARDS" != success ]; then
-            echo "::error::An E2E shard ended $SHARDS - its job above has the report and the service logs."
+            if [ -z "${red:-}" ]; then
+              echo "::error::An E2E shard ended $SHARDS - its job above has the report and the service logs."
+            fi
             exit 1
           fi
           echo "All E2E shards passed."
