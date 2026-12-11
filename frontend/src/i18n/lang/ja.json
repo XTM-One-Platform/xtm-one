@@ -17981,6 +17981,7 @@
   "A ticket, a change or a validation run.": "チケット、変更、または検証の実行。",
   "About cases": "ケースについて",
   "Accept risk": "リスクを受容",
+  "Close without re-test": "再テストなしでクローズ",
   "Added a note": "メモを追加",
   "Added an issue": "課題を追加",
   "All visible to you": "すべて表示可能",
@@ -21236,7 +21237,6 @@
   "Only devices seen in this window. Empty: any time.": "この期間に確認されたデバイスのみ。空欄: 期間指定なし。",
   "The last time the source heard from the device: its last check-in or the last report of its sensor.": "ソースがデバイスを最後に確認した時点: 最後のチェックイン、またはセンサーの最後の報告。",
   "Off: the device's user is not copied.": "オフ: デバイスのユーザーは取り込みません。",
-  "Off: the machine's users are not copied.": "オフ: マシンのユーザーは取り込みません。",
   "On: the primary user Intune names becomes the asset owner. Personal data: keep it off unless your policy allows it.": "オン: Intune が示すプライマリ ユーザーが資産の担当者になります。個人データです。ポリシーで許可されていない限りオフのままにしてください。",
   "Only machines on these systems. Empty: every system.": "これらのシステムのマシンのみ。空欄: すべてのシステム。",
   "The OS platform Defender for Endpoint reports for the machine.": "マシンについて Defender for Endpoint が報告する OS プラットフォーム。",
@@ -24198,5 +24198,12 @@
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} から応答がありません。インテグレーションでベース URL とトークンを確認してください。",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "{module} への前回の送信に失敗しました。インテグレーションでベース URL とトークンを確認してください。",
   "Choose a source": "ソースを選択",
-  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "オン: Defender が最も頻繁にログオンを確認したアカウントが資産の担当者になります。同じデバイスでは Intune のプライマリ ユーザーが優先されます。個人データです。ポリシーで許可されていない限りオフのままにしてください。"
+  "{name} chose {option}": "{name} が {option} を選択",
+  "{name} answered in their own words": "{name} が自由記述で回答",
+  "Answered by {name}": "{name} が回答",
+  "Asked of {who}": "依頼先: {who}",
+  "Waiting {wait}": "待機中: {wait}",
+  "Deadline {date}": "期限: {date}",
+  "Hide details": "詳細を隠す",
+  "Production change": "本番環境の変更"
 }
