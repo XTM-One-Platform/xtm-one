@@ -2063,7 +2063,14 @@ async def _cancel_child_run(
         if checkpointed.entries:
             child_run.messages = list(checkpointed.entries)
     if child_run.assignment_id is None:
-        _publish_delegated_run_ended_after_commit(db, child_run, "cancelled", error, completed_calls=completed_calls)
+        _publish_delegated_run_ended_after_commit(
+            db,
+            child_run,
+            "cancelled",
+            error,
+            completed_calls=completed_calls,
+            task_prior_work=task_prior_work_of(task.metadata_json),
+        )
     return True
 
 
@@ -6087,7 +6094,9 @@ async def update_assignment_run(
             # engine: it raises run.completed / run.failed itself. An assignment
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
-                _publish_delegated_run_ended_after_commit(db, wr, status, error)
+                _publish_delegated_run_ended_after_commit(
+                    db, wr, status, error, task_prior_work=await _delegated_task_prior_work(db, wr.id)
+                )
             if (
                 wr.assignment_id is None
                 and status in ("completed", "failed", "cancelled")
@@ -6142,8 +6151,12 @@ def _publish_delegated_run_ended_after_commit(
     error: str | None,
     *,
     completed_calls: int | None = None,
+    task_prior_work: tuple[int, int] | None = None,
 ) -> None:
     """Raise ``run.completed`` / ``run.failed`` for a delegated child run once *db* commits.
+
+    *task_prior_work* is ``(resumes, completed calls)`` its background task recorded
+    (:func:`task_prior_work_of`, #4860); the event keeps the larger of run and task values.
 
     The event carries ``parent_run_id`` (and the delegating run's agent in
     scope), as an assignment run's does. A snapshot of the row is taken now:
@@ -6174,6 +6187,9 @@ def _publish_delegated_run_ended_after_commit(
             cancelled_completed_calls=completed_calls if status == "cancelled" else None,
             # The tool calls of its stored log (#4547): run.completed says how much it did.
             actions_count=_logged_actions(run),
+            # The resumes its background task recorded (#4860): a delegated run's resume
+            # history lives on the task, not on the run's trigger_context.
+            task_prior_work=task_prior_work,
         )
         name = "run.failed" if status == "cancelled" else f"run.{status}"
         reason = status
@@ -6198,6 +6214,45 @@ def _publish_delegated_run_ended_after_commit(
             getattr(run, "id", None),
             format_exception_message(exc),
         )
+
+
+def task_prior_work_of(metadata: Any) -> tuple[int, int] | None:
+    """``(resumes, completed calls)`` a background task's ``metadata_json`` recorded (#4860).
+
+    A delegated task's resumes and hand-back live on the task, read with the same rule as a
+    run's (:func:`assignment_run_resume.prior_work`). ``None`` for no metadata.
+    """
+    from app.services.assignment_run_resume import prior_work
+
+    return prior_work(metadata) if isinstance(metadata, dict) else None
+
+
+async def _delegated_task_prior_work(db: AsyncSession, run_id: Any) -> tuple[int, int] | None:
+    """The :func:`task_prior_work_of` of the background task of delegated run *run_id* (#4860).
+
+    Read in a savepoint of *db* before its commit; ``None`` when no task names the run or the
+    read fails (the event then says the run's own counts). Never raises.
+    """
+    try:
+        async with db.begin_nested():
+            metas = (
+                (
+                    await db.execute(
+                        select(SubAgentTask.metadata_json).where(
+                            SubAgentTask.metadata_json["assignment_run_id"].astext == str(run_id)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        counts = [found for found in (task_prior_work_of(meta) for meta in metas) if found is not None]
+        if not counts:
+            return None
+        return max(r for r, _ in counts), max(c for _, c in counts)
+    except Exception as exc:
+        logger.warning("Resumes of the task of delegated run %s unreadable: %s", run_id, format_exception_message(exc))
+        return None
 
 
 def _sweep_delegated_run_tasks_after_commit(db: AsyncSession, run_id: Any, status: str) -> None:

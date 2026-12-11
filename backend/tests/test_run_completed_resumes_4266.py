@@ -18,7 +18,8 @@
 * a run that never resumed says ``resumes: 0``, ``resumed: false``, ``completed_calls: 0``;
 * failed and cancelled runs keep their meaning (#4228, #3568);
 * the engine's publisher reads the resume history for every terminal reason;
-* a listener filters ``run.completed`` on ``resumed``.
+* a listener filters ``run.completed`` on ``resumed``;
+* a delegated child run, whose resumes live on its background task, says them too (#4860).
 """
 
 from __future__ import annotations
@@ -129,3 +130,145 @@ async def test_the_engine_publishes_the_resume_history_for_every_terminal_reason
     await ae.publish_run_event(run, f"run.{'failed' if reason != 'completed' else 'completed'}", reason=reason)
     ((_name, data),) = published
     assert data["resumes"] == 1 and data["resumed"] is True and data["completed_calls"] == 12
+
+
+def _delegated_run(task_prior_work: tuple[int, int] | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_id=uuid.uuid4(),
+        assignment_id=None,
+        parent_run_id=None,
+        user_id=None,
+        is_company_managed=True,
+        stop_reason=None,
+        cancelled_completed_calls=None,
+        trigger_context={},
+        actions_count=40,
+        task_prior_work=task_prior_work,
+    )
+
+
+class _FakeResult:
+    def __init__(self, metas: list) -> None:
+        self._metas = metas
+
+    def scalars(self) -> _FakeResult:
+        return self
+
+    def all(self) -> list:
+        return self._metas
+
+
+class _Nested:
+    async def __aenter__(self) -> _Nested:
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        return None
+
+
+class _FakeSession:
+    """The ending session of a delegated run: its background task read, then the run row."""
+
+    def __init__(self, metas: list, run: object | None = None) -> None:
+        self._metas = metas
+        self._run = run
+        self.sync_session = object()
+
+    def begin_nested(self) -> _Nested:
+        return _Nested()
+
+    async def execute(self, _statement) -> object:
+        if self._run is not None:
+            run, self._run = self._run, None
+            return SimpleNamespace(scalar_one_or_none=lambda: run)
+        return _FakeResult(self._metas)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["completed", "failed", "cancelled"])
+async def test_a_delegated_run_says_the_resumes_its_task_recorded(monkeypatch, reason):
+    from app.services import assignment_engine as ae
+
+    published: list[tuple[str, dict]] = []
+
+    async def publish(name, data):
+        published.append((name, data))
+
+    monkeypatch.setattr(pe, "publish", publish)
+    await ae.publish_run_event(_delegated_run((1, 32)), "run.completed", reason=reason)
+    ((_name, data),) = published
+    assert data["resumes"] == 1 and data["resumed"] is True and data["completed_calls"] == 32
+
+
+@pytest.mark.asyncio
+async def test_an_unresumed_delegated_run_still_says_no_resume(monkeypatch):
+    from app.services import assignment_engine as ae
+
+    published: list[tuple[str, dict]] = []
+
+    async def publish(name, data):
+        published.append((name, data))
+
+    monkeypatch.setattr(pe, "publish", publish)
+    for task_work in ((0, 0), None):
+        await ae.publish_run_event(_delegated_run(task_work), "run.completed", reason="completed")
+    assert all(d["resumes"] == 0 and d["resumed"] is False and d["completed_calls"] == 0 for _, d in published)
+
+
+@pytest.mark.asyncio
+async def test_the_task_of_a_delegated_run_is_read_for_its_resumes():
+    from app.services import sub_agent
+
+    meta = {"assignment_run_id": "x", **_resumed_once(32)}
+    assert await sub_agent._delegated_task_prior_work(_FakeSession([meta]), uuid.uuid4()) == (1, 32)
+    handed_back = {"assignment_run_id": "x", HANDED_BACK_KEY: {"attempt": 1}}
+    assert await sub_agent._delegated_task_prior_work(_FakeSession([handed_back]), uuid.uuid4()) == (1, 0)
+    assert await sub_agent._delegated_task_prior_work(_FakeSession([]), uuid.uuid4()) is None
+    assert sub_agent.task_prior_work_of(None) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["completed", "failed"])
+async def test_a_delegated_run_ending_publishes_its_task_resumes(monkeypatch, status):
+    """A delegated child run resumed in-turn after 32 calls ends: its run.* event says it (#4860)."""
+    import asyncio
+
+    import sqlalchemy.event
+
+    from app.services import sub_agent
+
+    hooks: list = []
+    monkeypatch.setattr(sqlalchemy.event, "listen", lambda _target, _name, fn, **_kw: hooks.append(fn))
+    monkeypatch.setattr("app.services.in_process_runs.untrack_in_process_run", lambda _rid: None)
+
+    async def no_roi(_db, _run):
+        return None
+
+    monkeypatch.setattr(sub_agent, "_record_delegated_run_roi", no_roi)
+    monkeypatch.setattr(sub_agent, "_sweep_delegated_run_tasks_after_commit", lambda *_a: None)
+    published: list[tuple[str, dict]] = []
+
+    async def publish(name, data):
+        published.append((name, data))
+
+    monkeypatch.setattr(pe, "publish", publish)
+    run = SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_id=uuid.uuid4(),
+        assignment_id=None,
+        parent_run_id=None,
+        trigger_context={},
+        user_id=None,
+        is_company_managed=True,
+        stop_reason=None,
+        status="running",
+        messages=[],
+    )
+    meta = {"assignment_run_id": str(run.id), **_resumed_once(32)}
+    await sub_agent.update_assignment_run(_FakeSession([meta], run=run), str(run.id), status)
+    (hook,) = hooks
+    hook(None)
+    await asyncio.gather(*list(sub_agent._DELEGATED_RUN_EVENT_TASKS))
+    ((_name, data),) = published
+    assert data["resumes"] == 1 and data["resumed"] is True and data["completed_calls"] >= 32

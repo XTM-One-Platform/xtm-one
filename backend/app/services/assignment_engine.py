@@ -811,7 +811,7 @@ async def run_event_data(run: Any, *, reason: str, error: str | None = None, nam
         # A run failed on a deadline lost to restarts after it worked (#3378).
         lost_to_restarts=(assignment_run_resume.lost_to_restarts_of(context) if reason == "failed" else None),
         # The resumes and calls of its earlier attempts, whatever ended it (#4228, #4266).
-        prior_work=assignment_run_resume.prior_work(context),
+        prior_work=_prior_work_of(run, context),
         # An event run expired before any worker started it, not replayed (#4347).
         expired_before_start=(reason == "failed" and stop_reason == EXPIRED_NOT_STARTED_STOP_REASON),
         # A delegated run cancelled after its task had worked (#3574).
@@ -826,6 +826,20 @@ async def run_event_data(run: Any, *, reason: str, error: str | None = None, nam
         workspace_ids=workspace_ids,
         personal_owner_ids=personal_owner_ids,
     )
+
+
+def _prior_work_of(run: Any, context: dict[str, Any]) -> tuple[int, int]:
+    """``(resumes, completed calls)`` of *run*'s earlier attempts for its ``run.*`` event (#4266, #4860).
+
+    Read off the run's ``trigger_context``; a snapshot of a delegated child run also carries
+    ``task_prior_work``, the counts its background task recorded (where a delegated resume
+    lives), and the larger of each count is kept.
+    """
+    resumes, calls = assignment_run_resume.prior_work(context)
+    task_work = getattr(run, "task_prior_work", None)
+    if isinstance(task_work, tuple) and len(task_work) == 2:
+        resumes, calls = max(resumes, int(task_work[0])), max(calls, int(task_work[1]))
+    return resumes, calls
 
 
 def _recorded_actions(run: Any) -> int:
