@@ -71,8 +71,6 @@ export interface ProfileLike {
   asset_identity?: AssetIdentitySettings;
   /** The OpenAEV asset group each platform's validation sample runs on (#3023), set in CTEM > Inventory, Sources; kept whole. */
   validation_sample_groups?: ValidationSampleGroup[];
-  /** The default case owner (#4963), set in CTEM > Cases routing; kept whole through the form. */
-  case_default_owner?: string;
 }
 
 /** The platforms a validation sample group is named for (#3023), as OpenAEV writes them. */
@@ -469,6 +467,14 @@ export interface TicketingSync {
   field_map: Record<string, Record<string, string>>;
   /** #4483 (Jira only): the accountId every new ticket is assigned to; "" leaves new tickets unassigned. */
   assignee: string;
+  /** #4904: a device last seen more than this many days ago is left off an agent's ticket; null: no limit. */
+  max_asset_age_days: number | null;
+  /** #4904: a device whose primary user the inventory reads disabled is left off an agent's ticket. */
+  require_enabled_owner: boolean;
+  /** #4904: a device the inventory reads unmanaged or personal is left off an agent's ticket. */
+  require_managed: boolean;
+  /** #4904: an agent's ticket needs at least one remediation step. */
+  require_steps: boolean;
 }
 
 /** The program defaults (doc 34 section 5), the backend's TicketingSync defaults. */
@@ -484,7 +490,22 @@ export const DEFAULT_TICKETING_SYNC: TicketingSync = {
   due_date_from_sla: true,
   field_map: {},
   assignee: "",
+  max_asset_age_days: null,
+  require_enabled_owner: false,
+  require_managed: false,
+  require_steps: false,
 };
+
+/** #4904: the bounds of max_asset_age_days (backend TicketingSync). */
+export const ASSET_AGE_DAYS_MIN = 1;
+export const ASSET_AGE_DAYS_MAX = 3650;
+
+/** #4904: a typed asset age as saved: a whole number within the bounds, else null (no limit). */
+export function assetAgeDaysOf(raw: string): number | null {
+  const value = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(value) || value < ASSET_AGE_DAYS_MIN) return null;
+  return Math.min(value, ASSET_AGE_DAYS_MAX);
+}
 
 /** The case severities a priority is mapped for. */
 export const CASE_SEVERITIES = ["P1", "P2", "P3"] as const;
@@ -530,6 +551,7 @@ export function ticketingSyncOf(sync: Partial<TicketingSync> | undefined): Ticke
     resolution_map: { ...(sync?.resolution_map ?? {}) },
     field_map: Object.fromEntries(Object.entries(sync?.field_map ?? {}).map(([field, values]) => [field, { ...values }])),
     assignee: sync?.assignee ?? "",
+    max_asset_age_days: sync?.max_asset_age_days ?? null,
   };
 }
 
@@ -897,7 +919,6 @@ export function toForm(profile: ProfileLike): ProfileForm {
     ...(profile.attack_surface ? { attack_surface: { ...profile.attack_surface } } : {}),
     ...(profile.case_attention ? { case_attention: { ...profile.case_attention } } : {}),
     ...(profile.validation_sample_groups ? { validation_sample_groups: profile.validation_sample_groups.map((g) => ({ ...g })) } : {}),
-    ...(profile.case_default_owner ? { case_default_owner: profile.case_default_owner } : {}),
     ...(profile.evidence_health ? { evidence_health: profile.evidence_health } : {}),
     ...(profile.cases_recompute ? { cases_recompute: profile.cases_recompute } : {}),
     ...(profile.signal_sources
@@ -1011,7 +1032,6 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         ...(form.attack_surface ? { attack_surface: form.attack_surface } : {}),
         ...(form.case_attention ? { case_attention: form.case_attention } : {}),
         ...(form.validation_sample_groups ? { validation_sample_groups: form.validation_sample_groups } : {}),
-        ...(form.case_default_owner ? { case_default_owner: form.case_default_owner } : {}),
         ...(form.evidence_health ? { evidence_health: form.evidence_health } : {}),
         ...(form.cases_recompute ? { cases_recompute: form.cases_recompute } : {}),
         ...(form.signal_sources ? { signal_sources: form.signal_sources } : {}),
