@@ -1245,6 +1245,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         option=str(gate.get("option") or ""),
                         actor=agent_id,
                         package=case_loop.gate_package_ref(before, gate, current_package),
+                        history=before,
                     )
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
@@ -1695,16 +1696,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
+                history: list[Any] | None = None
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
+                    history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a reopen).
                     held = await case_loop.held_decision(
                         db,
                         case,
                         f"ctem:remediation:{case.id}",
-                        (await store.events_of(db, [case.id])).get(case.id, []),
+                        history,
                     )
                     if held is not None:
                         return (
@@ -1731,6 +1734,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by=decision.case_reason[:300],
                     option=decision.chosen,
                     actor=agent_id,
+                    history=history,
                 )
                 db.add(
                     case_loop._event(

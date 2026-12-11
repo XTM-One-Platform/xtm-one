@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -2417,6 +2417,7 @@ def record_gate(
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
     package: str | None = None,
+    history: Iterable[Any] | None = None,
 ) -> CtemCase:
     """Write a loop gate on the case's history (CTEM-34, #916): passed automatically, waited or answered.
 
@@ -2428,15 +2429,22 @@ def record_gate(
     status (``ctem_case_status.after_gate``, #1503). *package* is the
     :func:`package_ref` a review gate is bound to (#4177), kept in ``issue``
     (a gate names no member): the package the decision was filed for, passed
-    or answered for. The caller commits.
+    or answered for. *history* (the case events before this write) makes a ``waited``
+    idempotent (#4839): when the newest event of the gate already waits, unanswered, the
+    gate is not asked a second time (the loop, then the SLA breach path, 44 s apart). The
+    caller commits.
     """
     from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+    from app.services.ctem_gate_answer import unpaired_waited
 
     key = (key or "").strip()
     if key not in CTEM_GATE_KEYS:
         raise rules.CaseRuleError(f"unknown gate {key!r}: one of {', '.join(CTEM_GATE_KEYS)}")
     if outcome not in GATE_OUTCOMES:
         raise rules.CaseRuleError(f"unknown gate outcome {outcome!r}: one of {', '.join(GATE_OUTCOMES)}")
+    if outcome == "waited" and history is not None and unpaired_waited(history, key) is not None:
+        # Already asked and not answered yet: one ask, one answer.
+        return case
     db.add(
         _event(
             case.id,

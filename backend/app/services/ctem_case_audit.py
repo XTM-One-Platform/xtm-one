@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.agents.builtin_fleet_docs import CTEM_GATE_KEYS
+from app.services.ctem_case_status import EVIDENCE_WAIT_LEAD
 from app.services.ctem_scoring import (
     STAGE_DISCOVERY,
     STAGE_KEYS,
@@ -491,6 +492,26 @@ def refs(event: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def pair_gates(gates: Iterable[tuple[int, str, str | None]]) -> tuple[dict[int, list[int]], list[int]]:
+    """Pair each gate answer with every ask of its gate it answers (#4839), read in history order.
+
+    *gates* are ``(index, key, outcome)`` of the gate events, in the order the history is read.
+    An ``answered`` (or ``passed_automatically``) event answers EVERY earlier unanswered
+    ``waited`` of its key, not only the latest: a gate asked twice before its answer (the loop,
+    then the SLA breach path) is answered once. Returns ``({answer index: its asks, oldest
+    first}, the asks left unanswered, in index order)``. The one derivation ``annotate`` and
+    ``position`` share, so the served history and the Cases list never disagree.
+    """
+    open_asks: dict[str, list[int]] = {}
+    answers: dict[int, list[int]] = {}
+    for index, key, outcome in gates:
+        if outcome == "waited":
+            open_asks.setdefault(key, []).append(index)
+        elif key in open_asks:
+            answers[index] = open_asks.pop(key)
+    return answers, sorted(index for asks in open_asks.values() for index in asks)
+
+
 def annotate(
     events: list[dict[str, Any]],
     *,
@@ -503,7 +524,8 @@ def annotate(
     due, note, SLA) takes the phase the case was in when it happened: the
     phase of the latest phased event before it, ``discovery`` before any. A
     waiting gate names its later answer (``answered_at``, ``answered_by``,
-    ``outcome``) and the answer names since when it waited (``waited_since``).
+    ``outcome``) and the answer names since when it waited (``waited_since``, its first
+    ask): one answer pairs every earlier ask of its gate (:func:`pair_gates`, #4839).
     """
     people = set(people)
     order = sorted(
@@ -511,7 +533,7 @@ def annotate(
     )
     out: list[dict[str, Any]] = [dict(e) for e in events]
     current = STAGE_DISCOVERY
-    waiting: dict[str, int] = {}
+    gates: list[tuple[int, str, str | None]] = []
     for i in order:
         event = out[i]
         phase = own_phase(event)
@@ -526,19 +548,21 @@ def annotate(
         event["headline"] = headline(event)
         event["refs"] = refs(event)
         if event.get("kind") == "gate":
-            key = event.get("from") or ""
+            gates.append((i, event.get("from") or "", event.get("to")))
             if event.get("to") == "waited":
-                waiting[key] = i
                 event["answer"] = None
-            elif key in waiting:
-                asked = out[waiting.pop(key)]
-                asked["answer"] = {
-                    "at": event.get("at"),
-                    "outcome": event.get("to"),
-                    "by": event.get("reason"),
-                    "option": event.get("evidence"),
-                }
-                event["waited_since"] = asked.get("at")
+    answers, _ = pair_gates(gates)
+    for i, asks in answers.items():
+        event = out[i]
+        answer = {
+            "at": event.get("at"),
+            "outcome": event.get("to"),
+            "by": event.get("reason"),
+            "option": event.get("evidence"),
+        }
+        for asked in asks:
+            out[asked]["answer"] = dict(answer)
+        event["waited_since"] = out[asks[0]].get("at")
     return out
 
 
@@ -637,7 +661,9 @@ def open_wait(events: list[dict[str, Any]], owner: object = None) -> dict[str, A
 
     With no open gate, the latest move into ``waiting_decision`` answers (a
     person set the status by hand, with its required reason; UX r1 B2 on #1515):
-    ``gate`` ``None``, ``by`` the actor who moved it, ``since`` that move.
+    ``gate`` ``None``, ``by`` the actor who moved it, ``since`` that move. An evidence
+    park (``waits on evidence: ...``) also answers when it is newer than the newest open
+    gate (#4839): the case was parked again since, and waits on that, not on the older ask.
 
     One derivation of who (#2452): ``by`` is a person's id whenever the case has
     one to name. A gate whose reason names a person keeps that person; any other
@@ -653,6 +679,16 @@ def open_wait(events: list[dict[str, Any]], owner: object = None) -> dict[str, A
     return {**wait, "by": _user_id(owner)}
 
 
+def _evidence_park(reason: object) -> bool:
+    """Whether a move to ``waiting_decision`` parks the case on an open evidence request (#4839).
+
+    Such a park newer than the newest open gate is what the case waits on instead: the case
+    was moved on and parked again since. Any other later move (a gate's own park, a hand
+    move) leaves the open gate named.
+    """
+    return str(reason or "").startswith(EVIDENCE_WAIT_LEAD)
+
+
 def _open_wait(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     annotated = annotate(events)
 
@@ -660,10 +696,13 @@ def _open_wait(events: list[dict[str, Any]]) -> dict[str, Any] | None:
         return _parse(e.get("at")) or datetime.min.replace(tzinfo=UTC)
 
     waiting = [e for e in annotated if e.get("kind") == "gate" and e.get("to") == "waited" and not e.get("answer")]
+    moves = [e for e in annotated if e.get("kind") == "state" and e.get("to") == "waiting_decision"]
     if waiting:
         newest = max(waiting, key=_at)
-        return {"gate": newest.get("from"), "by": newest.get("reason"), "since": newest.get("at")}
-    moves = [e for e in annotated if e.get("kind") == "state" and e.get("to") == "waiting_decision"]
+        later = [m for m in moves if _at(m) > _at(newest) and _evidence_park(m.get("reason"))]
+        if not later:
+            return {"gate": newest.get("from"), "by": newest.get("reason"), "since": newest.get("at")}
+        moves = later
     if not moves:
         return None
     moved = max(moves, key=_at)
@@ -718,8 +757,7 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
     current = STAGE_DISCOVERY
     phase: str | None = None
     newest: int | None = None
-    asked: dict[str, int] = {}
-    unanswered: set[int] = set()
+    gates: list[tuple[int, str, str | None]] = []
     moves: list[int] = []
     for index in order:
         row = rows[index]
@@ -736,13 +774,8 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
             if newest_at is None or at > newest_at:
                 newest = index
         if kind == "gate":
-            key = row.from_value or ""
-            if row.to_value == "waited":
-                # A gate asked again before its answer: the earlier ask stays unanswered, as ``annotate`` pairs them.
-                asked[key] = index
-                unanswered.add(index)
-            elif key in asked:
-                unanswered.discard(asked.pop(key))
+            # One answer pairs every earlier ask of its gate (#4839), the derivation ``annotate`` shares.
+            gates.append((index, row.from_value or "", row.to_value))
         elif kind == "state" and row.to_value == "waiting_decision":
             moves.append(index)
 
@@ -750,15 +783,23 @@ def position(events: Iterable[Any], owner: object = None) -> dict[str, Any]:
         at = rows[index].at
         return at.isoformat() if at else None
 
+    _, unanswered = pair_gates(gates)
+    asked_at = _first_newest(unanswered, dates) if unanswered else None
+    if asked_at is not None:
+        # Only an evidence park newer than the newest open gate outranks it (#4839).
+        newest_ask = dates[asked_at] or _NO_DATE
+        moves = [
+            index for index in moves if (dates[index] or _NO_DATE) > newest_ask and _evidence_park(rows[index].reason)
+        ]
+    moved = _first_newest(sorted(moves), dates) if moves else None
     wait: dict[str, Any] | None = None
-    if unanswered:
-        asked_at = _first_newest(sorted(unanswered), dates)
-        gate = rows[asked_at]
-        wait = {"gate": gate.from_value, "by": gate.reason, "since": since(asked_at)}
-    elif moves:
-        moved = _first_newest(sorted(moves), dates)
+    if moved is not None:
+        # Parked again after the newest open gate (an evidence request, #4839): the case waits on that.
         actor = rows[moved].actor
         wait = {"gate": None, "by": None if actor in (None, "", SYSTEM_ACTOR) else actor, "since": since(moved)}
+    elif asked_at is not None:
+        gate = rows[asked_at]
+        wait = {"gate": gate.from_value, "by": gate.reason, "since": since(asked_at)}
     if wait is not None and not _user_id(wait["by"]):
         # One derivation of who (#2452): a wait that names no person answers the case owner.
         wait = {**wait, "by": _user_id(owner)}
