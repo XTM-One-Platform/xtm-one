@@ -1925,7 +1925,17 @@ def build_work_item_tools(
         )
 
     async def _unreadable_item_text(work_item_id: str) -> str:
-        """Why get_work_item read nothing: an item outside the readable workspaces, or no such id (#4947)."""
+        """Why get_work_item read nothing: an item outside the readable workspaces, or no such id (#4947).
+
+        Only a company-managed run acting for an administrator is told that an
+        unreadable id exists: that run may read every live workspace, so the
+        answer discloses nothing it could not reach otherwise. Every other
+        reader keeps "not found or not accessible", so an id is never an
+        existence oracle across people and workspaces.
+        """
+        not_found = f"Work item `{work_item_id}` not found or not accessible."
+        if not (company_managed_agent and acting_admin):
+            return not_found
         from app.services.work_item import work_item_exists
 
         try:
@@ -1938,7 +1948,7 @@ def build_work_item_tools(
                 f"Work item `{work_item_id}` exists but is outside your readable workspaces: "
                 "it is filed in a workspace this agent's run may not read."
             )
-        return f"Work item `{work_item_id}` not found or not accessible."
+        return not_found
 
     async def _outside_scope(item: dict, *, allow_all: bool) -> str | None:
         """Why *item* is outside this agent's default scope, else None.

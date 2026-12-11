@@ -181,8 +181,11 @@ async def _call(executor, name: str, **arguments):
     return await executor.execute_tool(ToolCall(id=str(uuid.uuid4()), name=name, arguments=arguments))
 
 
-def _tools():
-    return build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
+def _tools(**kwargs):
+    return build_work_item_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()), **kwargs)
+
+
+_ADMIN_RUN_TOOLS = {"company_managed_agent": True, "acting_admin": True}
 
 
 @pytest.mark.asyncio
@@ -197,10 +200,40 @@ async def test_an_existing_item_outside_the_readable_workspaces_is_named_so(monk
 
     monkeypatch.setattr(wi_service, "get_work_item", _get)
     monkeypatch.setattr(wi_service, "work_item_exists", _exists)
-    _defs, executor = _tools()
+    _defs, executor = _tools(**_ADMIN_RUN_TOOLS)
     result = await _call(executor, "get_work_item", work_item_id=item_id)
     assert "outside your readable workspaces" in result.content
     assert "not found" not in result.content
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},  # a personal agent or a person's chat
+        {"company_managed_agent": True},  # a company-managed run acting for a non-admin
+        {"acting_admin": True},  # a personal agent acting for an admin
+    ],
+)
+@pytest.mark.asyncio
+async def test_no_other_reader_learns_that_an_unreadable_id_exists(monkeypatch, kwargs):
+    """No existence oracle: another person's item reads as not found (merge group of #4956)."""
+    item_id = str(uuid.uuid4())
+    probed: list[str] = []
+
+    async def _get(work_item_id, *, user_id, reader=None):
+        return None
+
+    async def _exists(work_item_id):
+        probed.append(work_item_id)
+        return True
+
+    monkeypatch.setattr(wi_service, "get_work_item", _get)
+    monkeypatch.setattr(wi_service, "work_item_exists", _exists)
+    _defs, executor = _tools(**kwargs)
+    result = await _call(executor, "get_work_item", work_item_id=item_id)
+    assert f"Work item `{item_id}` not found or not accessible." in result.content
+    assert "outside your readable workspaces" not in result.content
+    assert probed == []
 
 
 @pytest.mark.asyncio
@@ -213,7 +246,7 @@ async def test_a_missing_id_is_still_not_found(monkeypatch):
 
     monkeypatch.setattr(wi_service, "get_work_item", _get)
     monkeypatch.setattr(wi_service, "work_item_exists", _exists)
-    _defs, executor = _tools()
+    _defs, executor = _tools(**_ADMIN_RUN_TOOLS)
     missing = str(uuid.uuid4())
     result = await _call(executor, "get_work_item", work_item_id=missing)
     assert f"Work item `{missing}` not found or not accessible." in result.content
