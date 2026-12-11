@@ -173,7 +173,8 @@ SOURCE_FILTERS: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     # Microsoft endpoint sources (#1251): devices, OS and software with versions.
     ("assets", "intune"): ("operating_system", "compliance", "ownership", "last_seen_days", "include_owner"),
-    ("assets", "defender"): ("os_platform", "health_status", "exposure_level", "last_seen_days"),
+    # include_owner (#4911): the account the machine's logged-on users name, opt-in as for Intune.
+    ("assets", "defender"): ("os_platform", "health_status", "exposure_level", "last_seen_days", "include_owner"),
     # Endpoint and CMDB sources (#1556): devices with their identity keys, Tanium software with versions.
     ("assets", "tanium"): ("operating_system", "last_seen_days", "skip_software"),
     ("assets", "crowdstrike"): ("platform", "last_seen_days", "filter_query"),
@@ -2397,6 +2398,7 @@ MICROSOFT_FILTER_VALUES: dict[str, dict[str, tuple[str, ...]]] = {
         "health_status": ("Active", "Inactive", "ImpairedCommunication", "NoSensorData"),
         "exposure_level": ("High", "Medium", "Low", "None"),
         "last_seen_days": ("7", "30", "90"),
+        "include_owner": ("true",),
     },
 }
 
