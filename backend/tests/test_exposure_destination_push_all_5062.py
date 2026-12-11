@@ -60,14 +60,16 @@ def test_the_opencti_plan_counts_each_skip_with_its_reason() -> None:
             _finding("web-01", "CVE-2026-0003", state="fixed"),
         ]
     )
-    assert len(plan.findings) == 1
+    # Slice 3: TVM-123 is a Note on web-01; the code flaw's repository is not a pushed System.
+    assert [k for k, _, _ in plan.findings] == ["finding:web-01|CVE-2026-0001", "finding-note:web-01|tvm-123"]
     assert plan.findings_in_scope == 4
-    assert plan.findings_skipped == {"asset_not_pushed": 1, "kind_not_supported": 1, "no_cve": 1}
+    assert plan.findings_skipped == {"asset_not_pushed": 2}
     stats = distribution.run_stats(
         SimpleNamespace(direction="outbound", source="opencti", section="assets", filters=ON), plan
     )
-    assert stats is not None and stats.in_scope == 4 and stats.skipped["no_cve"] == 1
-    assert plan.summary()["findings_skipped"]["kind_not_supported"] == 1
+    assert stats is not None and stats.in_scope == 4 and stats.pushed == 2
+    assert stats.skipped["asset_not_pushed"] == 2
+    assert plan.summary()["findings_skipped"] == {"asset_not_pushed": 2}
 
 
 def test_a_device_finding_on_a_weak_key_reaches_the_opencrq_asset_match() -> None:
@@ -113,6 +115,29 @@ def test_an_older_run_without_the_new_fields_reads_as_not_counted() -> None:
     sync = SimpleNamespace(source="opencti", last_result={"distribution": {"pushed": 0}}, last_run_at=NOW, filters={})
     view = distribution.destination_view(sync)
     assert view["in_scope"] is None and view["skipped"] == {}
+
+
+def test_a_finding_without_a_cve_goes_as_a_note_on_its_system() -> None:
+    plan = _opencti([_finding("web-01", "TVM-123", kind="misconfiguration", severity="high")])
+    ids: dict[str, str] = {}
+    upserts, deletions, _ = cti.build_bundle_objects(plan, ids, {})
+    assert deletions == [] and not [o for o in upserts if o["type"] == "vulnerability"]
+    note = next(o for o in upserts if o["type"] == "note")
+    assert note["id"] == cti.note_stix_id("web-01", "TVM-123") == ids["finding-note:web-01|tvm-123"]
+    assert note["object_refs"] == [cti.system_stix_id("web-01")]
+    assert note["labels"] == ["misconfiguration", "defender"] and "Severity: high" in note["content"]
+    assert note["created_by_ref"] == cti.author_stix_id()
+    assert note["external_references"][0]["external_id"] == "TVM-123"
+
+
+def test_a_note_whose_finding_is_gone_is_withdrawn_even_with_its_system() -> None:
+    key = "finding-note:web-01|tvm-123"
+    note_id = cti.note_stix_id("web-01", "TVM-123")
+    profile = oc.parse_profile({"name": "Acme", "assets_exposure": [{"name": "web-01", "category": "host"}]})
+    current = {note_id: {"id": "internal-1", "standard_id": note_id}}
+    plan = cti.plan_opencti_outbound(profile, {}, current, {key: note_id}, ON)
+    plan = cti.plan_opencti_findings(plan, [], cti.selected_asset_names(profile, ON), current, {key: note_id}, ON)
+    assert plan.findings_delete == [(key, note_id)]
 
 
 def test_skip_counts_keep_positive_integers_only() -> None:
