@@ -73,6 +73,7 @@ from app.models.xtm_hub_registration import (
     STATUS_REGISTERED,
     XtmHubRegistration,
 )
+from app.services.xtm_hub_connect_origins import refresh_xtm_hub_connect_origins
 
 logger = logging.getLogger(__name__)
 
@@ -700,6 +701,9 @@ async def heartbeat() -> str | None:
         if new_status != snapshot.status:
             await _audit_transition(db, snapshot, new_status, answer.result)
         await db.commit()
+        if new_status is None:
+            # The Hub forgot the registration: its origin leaves the SPA document's connect-src.
+            await refresh_xtm_hub_connect_origins()
         return new_status
 
 

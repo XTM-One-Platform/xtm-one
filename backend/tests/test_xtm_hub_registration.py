@@ -935,3 +935,198 @@ async def test_the_token_is_verified_on_the_override_and_bound_to_the_public_url
 
     assert [call[0] for call in fake.calls] == [_OVERRIDE]
     assert stored == {"hub_url": _PUBLIC}
+
+
+# ---------------------------------------------------------------------------
+# The Hub origin the SPA document may connect to follows the registration:
+# refreshed only where the registered Hub's origin can change, after the commit.
+# ---------------------------------------------------------------------------
+
+
+class _Events:
+    """The order of the commits and of the refreshes the routes make."""
+
+    def __init__(self, monkeypatch):
+        self.log: list[str] = []
+        from app.api.v1 import xtm_hub_registration as routes
+
+        async def refresh():
+            self.log.append("refresh")
+            return ()
+
+        async def audit(*_args, **_kwargs):
+            self.log.append("audit")
+
+        monkeypatch.setattr(routes, "refresh_xtm_hub_connect_origins", refresh)
+        monkeypatch.setattr(routes, "log_audit", audit)
+
+    def db(self):
+        log = self.log
+
+        class Db(_FakeDb):
+            async def commit(self):
+                log.append("commit")
+
+        return Db()
+
+
+@pytest.mark.asyncio
+async def test_a_registration_refreshes_the_hub_origin_after_its_commit(monkeypatch):
+    events = _Events(monkeypatch)
+
+    async def store(_db, *, hub_url, token, connected_by=None):
+        return SimpleNamespace(hub_url=hub_url)
+
+    monkeypatch.setattr(registration, "register", store)
+    async with _routes_client(monkeypatch, admin=True, db=events.db()) as client:
+        response = await client.post(
+            "/api/v1/xtm-hub/registration", json={"hub_url": "https://hub.example.com", "token": _TOKEN}
+        )
+
+    assert response.status_code == 200
+    assert events.log.index("refresh") > events.log.index("commit")
+    assert events.log.count("refresh") == 1
+
+
+@pytest.mark.asyncio
+async def test_an_automatic_registration_refreshes_the_hub_origin_after_its_commit(monkeypatch):
+    events = _Events(monkeypatch)
+
+    async def auto(_db, *, token):
+        return SimpleNamespace(hub_url="https://hub.example.com")
+
+    monkeypatch.setattr(registration, "auto_register", auto)
+    async with _routes_client(monkeypatch, admin=True, db=events.db()) as client:
+        response = await client.put("/api/v1/xtm-hub/registration/auto", json={"token": _TOKEN})
+
+    assert response.status_code == 204
+    assert events.log.index("refresh") > events.log.index("commit")
+    assert events.log.count("refresh") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refused_registration_leaves_the_hub_origin_alone(monkeypatch):
+    events = _Events(monkeypatch)
+
+    async def refuse(_db, *, hub_url, token, connected_by=None):
+        raise registration.RegistrationRefusedError("The XTM Hub could not be reached. Retry shortly.")
+
+    monkeypatch.setattr(registration, "register", refuse)
+    async with _routes_client(monkeypatch, admin=True, db=events.db()) as client:
+        response = await client.post(
+            "/api/v1/xtm-hub/registration", json={"hub_url": "https://hub.example.com", "token": _TOKEN}
+        )
+
+    assert response.status_code == 400
+    assert "refresh" not in events.log
+
+
+@pytest.mark.parametrize("had_one", [True, False])
+@pytest.mark.asyncio
+async def test_forgetting_the_registration_refreshes_the_hub_origin_after_its_commit(monkeypatch, had_one):
+    events = _Events(monkeypatch)
+
+    async def forget(_db):
+        return had_one
+
+    monkeypatch.setattr(registration, "forget", forget)
+    async with _routes_client(monkeypatch, admin=True, db=events.db()) as client:
+        response = await client.delete("/api/v1/xtm-hub/registration")
+
+    assert response.status_code == 200
+    assert events.log.index("refresh") > events.log.index("commit")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "refreshed"),
+    [
+        ("registered", "registered", False),
+        ("registered", "lost_connectivity", False),
+        ("lost_connectivity", "registered", False),
+        ("registered", "needs_reregistration", False),
+        ("unregistered", "unregistered", False),
+        ("registered", "unregistered", True),
+        ("lost_connectivity", "unregistered", True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_check_refreshes_the_hub_origin_only_when_it_deleted_the_registration(
+    monkeypatch, before, after, refreshed
+):
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    events = _Events(monkeypatch)
+    stored = None if before == "unregistered" else _stored_registration(before)
+
+    async def check_now(_db):
+        return registration.view_of(None if after == "unregistered" else _stored_registration(after))
+
+    monkeypatch.setattr(registration, "check_now", check_now)
+    async with _routes_client(monkeypatch, stored=stored, admin=True, db=events.db()) as client:
+        response = await client.post("/api/v1/xtm-hub/registration/check")
+
+    assert response.status_code == 200
+    assert ("refresh" in events.log) is refreshed
+    if refreshed:
+        assert events.log.index("refresh") > events.log.index("commit")
+
+
+@pytest.mark.parametrize(
+    ("new_status", "refreshed"),
+    [("registered", False), ("lost_connectivity", False), ("needs_reregistration", False), (None, True)],
+)
+@pytest.mark.asyncio
+async def test_a_heartbeat_refreshes_the_hub_origin_only_when_it_deleted_the_registration(
+    monkeypatch, new_status, refreshed
+):
+    log: list[str] = []
+    row = SimpleNamespace(
+        generation=1, hub_url=_STORED_HUB, platform_id=_PLATFORM, token_enc="ciphertext", status="registered"
+    )
+
+    class Db:
+        async def rollback(self):
+            log.append("rollback")
+
+        async def commit(self):
+            log.append("commit")
+
+    @asynccontextmanager
+    async def session():
+        yield Db()
+
+    async def load(_db):
+        return row
+
+    async def platform_id(_db):
+        return _PLATFORM
+
+    async def contract(_db):
+        return "CE"
+
+    async def answer(*_args):
+        return registration.HubAnswer("active")
+
+    async def applied(*_args):
+        return True, new_status
+
+    async def audit(*_args):
+        log.append("audit")
+
+    async def refresh():
+        log.append("refresh")
+        return ()
+
+    monkeypatch.setattr(registration, "async_session", session)
+    monkeypatch.setattr(registration, "load_registration", load)
+    monkeypatch.setattr(registration, "current_platform_id", platform_id)
+    monkeypatch.setattr(registration, "registration_contract", contract)
+    monkeypatch.setattr(registration, "_check_snapshot", answer)
+    monkeypatch.setattr(registration, "_apply", applied)
+    monkeypatch.setattr(registration, "_audit_transition", audit)
+    monkeypatch.setattr(registration, "refresh_xtm_hub_connect_origins", refresh)
+
+    assert await registration.heartbeat() == new_status
+
+    assert ("refresh" in log) is refreshed
+    if refreshed:
+        assert log.index("refresh") > log.index("commit")

@@ -1092,3 +1092,98 @@ async def test_a_failed_refresh_after_an_automatic_registration_never_fails_the_
         assert stored is not None
         assert "the organization refresh failed" in caplog.text
         assert (stored.status, stored.last_check_result) == (STATUS_REGISTERED, "active")
+
+
+# ---------------------------------------------------------------------------
+# The Hub origin of the SPA document's connect-src follows the stored registration
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def connect_origins(monkeypatch):
+    """The Filigran Experience flag on, and the service's module-level snapshot reset around the test."""
+    from app.services import xtm_hub_connect_origins as service
+
+    monkeypatch.setattr(settings, "enabled_features", "FILIGRAN_EXPERIENCE")
+    monkeypatch.setattr(settings, "xtm_hub_default_url", "https://hub.default.example.com")
+    monkeypatch.setattr(service, "_registered_origin", None)
+    monkeypatch.setattr(service, "_refreshed_at", 10**12)  # fresh: only the calls under test read
+    monkeypatch.setattr(service, "_refresh_task", None)
+    monkeypatch.setattr(service, "_started_generation", 0)
+    monkeypatch.setattr(service, "_applied_generation", 0)
+    return service
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_reads_the_stored_hub_origin_and_drops_it_once_forgotten(monkeypatch, connect_origins):
+    async with _database() as sessions:
+        assert await connect_origins.refresh_xtm_hub_connect_origins() == ("https://hub.default.example.com",)
+
+        await _register(sessions, monkeypatch)
+        assert await connect_origins.refresh_xtm_hub_connect_origins() == ("https://hub.default.example.com", _HUB)
+
+        async with sessions() as db:
+            await registration.forget(db)
+            await db.commit()
+        assert await connect_origins.refresh_xtm_hub_connect_origins() == ("https://hub.default.example.com",)
+
+
+@pytest.mark.asyncio
+async def test_registering_forgetting_and_a_hub_that_forgot_us_move_the_hub_origin_by_themselves(
+    monkeypatch, connect_origins
+):
+    async with _database() as sessions:
+        admin = await _admin(sessions)
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
+        async with _client(admin) as client:
+            await _connect(client, None)
+            assert _HUB in connect_origins.xtm_hub_connect_origins()
+
+            assert (await client.delete("/api/v1/xtm-hub/registration")).status_code == 200
+            assert _HUB not in connect_origins.xtm_hub_connect_origins()
+
+            await _connect(client, None)
+            assert _HUB in connect_origins.xtm_hub_connect_origins()
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("not_found"))
+            assert (await client.post("/api/v1/xtm-hub/registration/check")).json()["status"] == "unregistered"
+            assert _HUB not in connect_origins.xtm_hub_connect_origins()
+
+            await _connect(client, None)
+            assert _HUB in connect_origins.xtm_hub_connect_origins()
+        monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("not_found"))
+        assert await registration.heartbeat() is None
+        assert _HUB not in connect_origins.xtm_hub_connect_origins()
+
+
+@pytest.mark.asyncio
+async def test_the_header_of_the_spa_document_carries_the_hub_origin_only_and_the_same_for_everyone(
+    monkeypatch, connect_origins, tmp_path
+):
+    from starlette.testclient import TestClient
+
+    import app.main as main_module
+    from app.core.csp import ContentSecurityPolicyMiddleware
+
+    frontend_dir = tmp_path / "frontend_dist"
+    frontend_dir.mkdir()
+    monkeypatch.setattr(settings, "content_security_policy_mode", "enforce")
+    async with _database() as sessions:
+        await _register(sessions, monkeypatch)
+        await connect_origins.refresh_xtm_hub_connect_origins()
+
+        application = FastAPI()
+        main_module._install_spa_catchall(application, frontend_dir)
+        application.add_middleware(ContentSecurityPolicyMiddleware, spa_script_hashes=lambda: ())
+        client = TestClient(application)
+        anonymous = client.get("/").headers["content-security-policy"]
+        signed_in = client.get("/", headers={"Authorization": "Bearer not-checked-here"}).headers[
+            "content-security-policy"
+        ]
+
+    # Whoever asks gets the same policy: it is no authorization surface.
+    assert anonymous == signed_in
+    connect_src = next(part for part in anonymous.split(";") if part.split()[:1] == ["connect-src"]).split()
+    assert _HUB in connect_src and "https://hub.default.example.com" in connect_src
+    # An origin and nothing else of the registration: no path, no token, no platform id.
+    assert not [source for source in connect_src if "/" in source.removeprefix("https://").removeprefix("http://")]
+    assert _TOKEN not in anonymous

@@ -155,6 +155,7 @@ class _Recorder:
         monkeypatch.setattr(main_module, "_a2a_owed_cancel_loop", _noop)
         monkeypatch.setattr(main_module, "_branding_refresh_loop", _noop)
         monkeypatch.setattr(main_module, "refresh_registered_platform_origins", _noop)
+        monkeypatch.setattr(main_module, "refresh_xtm_hub_connect_origins", _noop)
         monkeypatch.setattr(
             "app.services.security_options.refresh_security_options_cache", _noop
         )

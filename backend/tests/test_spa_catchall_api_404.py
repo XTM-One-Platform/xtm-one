@@ -202,3 +202,116 @@ def test_path_traversal_falls_back_to_index_html(client: TestClient):
     assert resp.status_code == 200
     assert "top-secret" not in resp.text
     assert resp.headers["content-type"].startswith("text/html")
+
+
+# ---------------------------------------------------------------------------
+# The SPA document's connect-src names the XTM Hub the Filigran Experience card
+# probes from the browser; no other response does.
+# ---------------------------------------------------------------------------
+
+_HUB_ORIGINS = ("https://hub.example.com", "https://registered-hub.example.com")
+
+
+def _connect_src(resp) -> list[str]:
+    policy = resp.headers.get("content-security-policy") or resp.headers["content-security-policy-report-only"]
+    for part in policy.split(";"):
+        tokens = part.split()
+        if tokens and tokens[0] == "connect-src":
+            return tokens[1:]
+    raise AssertionError("no connect-src")
+
+
+@pytest.fixture()
+def csp_client(tmp_path: Path, monkeypatch):
+    from app.core.config import settings
+    from app.core.csp import ContentSecurityPolicyMiddleware
+
+    frontend_dir = tmp_path / "frontend_dist"
+    (frontend_dir / "assets").mkdir(parents=True)
+    (frontend_dir / "assets" / "app.js").write_text("console.log('app');")
+    (frontend_dir / "brand-standard.svg").write_text("<svg/>")
+    (frontend_dir / "static-page.html").write_text("<html><body>a file of the build</body></html>")
+    monkeypatch.setattr(main_module, "xtm_hub_connect_origins", lambda: _HUB_ORIGINS)
+    application = FastAPI()
+    main_module._install_spa_catchall(application, frontend_dir)
+    application.add_middleware(ContentSecurityPolicyMiddleware, spa_script_hashes=lambda: ())
+
+    def build(mode: str) -> TestClient:
+        monkeypatch.setattr(settings, "content_security_policy_mode", mode)
+        return TestClient(application)
+
+    return build
+
+
+@pytest.mark.parametrize("mode", ["report-only", "enforce"])
+@pytest.mark.parametrize("path", ["/", "/index.html", "/filigran-experience", "/settings/platform"])
+def test_the_spa_document_allows_the_hub_origins_to_connect(csp_client, mode: str, path: str):
+    sources = _connect_src(csp_client(mode).get(path))
+    assert "'self'" in sources
+    for origin in _HUB_ORIGINS:
+        assert origin in sources
+
+
+@pytest.mark.parametrize("mode", ["report-only", "enforce"])
+def test_a_static_file_response_carries_no_hub_origin(csp_client, mode: str):
+    client = csp_client(mode)
+    for path in ("/assets/app.js", "/brand-standard.svg", "/assets/gone.js"):
+        resp = client.get(path)
+        assert not resp.headers["content-type"].startswith("text/html")
+        assert "content-security-policy" not in resp.headers
+        assert "content-security-policy-report-only" not in resp.headers
+
+
+@pytest.mark.parametrize("mode", ["report-only", "enforce"])
+def test_an_html_file_of_the_build_is_not_the_spa_document(csp_client, mode: str):
+    resp = csp_client(mode).get("/static-page.html")
+    assert "a file of the build" in resp.text
+    assert not [source for source in _connect_src(resp) if source.startswith("https://")]
+
+
+def test_the_spa_document_names_no_hub_origin_while_none_is_offered(csp_client, monkeypatch):
+    monkeypatch.setattr(main_module, "xtm_hub_connect_origins", lambda: ())
+    sources = _connect_src(csp_client("enforce").get("/"))
+    assert not [source for source in sources if source.startswith("https://")]
+
+
+def test_a_policy_that_is_off_sends_no_header_with_the_origins(csp_client):
+    resp = csp_client("off").get("/")
+    assert "content-security-policy" not in resp.headers
+    assert "content-security-policy-report-only" not in resp.headers
+
+
+@pytest.mark.parametrize("forged", ["https://evil.example.com/x y", "javascript:alert(1)", "https://a.example.com; script-src *", ""])
+def test_a_forged_origin_never_reaches_the_header(csp_client, monkeypatch, forged: str):
+    monkeypatch.setattr(main_module, "xtm_hub_connect_origins", lambda: (forged, "https://hub.example.com"))
+    sources = _connect_src(csp_client("enforce").get("/"))
+    assert "https://hub.example.com" in sources
+    assert not [source for source in sources if "evil" in source or "javascript" in source or "script-src" in source]
+
+
+def test_the_catch_all_reads_the_real_service_behind_the_flag(tmp_path: Path, monkeypatch):
+    """No stub: flag off, the document's policy is what it was; flag on, it names the default Hub."""
+    from app.core.config import settings
+    from app.core.csp import ContentSecurityPolicyMiddleware
+    from app.services import xtm_hub_connect_origins as service
+
+    frontend_dir = tmp_path / "frontend_dist"
+    frontend_dir.mkdir()
+    application = FastAPI()
+    main_module._install_spa_catchall(application, frontend_dir)
+    application.add_middleware(ContentSecurityPolicyMiddleware, spa_script_hashes=lambda: ())
+    monkeypatch.setattr(settings, "content_security_policy_mode", "enforce")
+    monkeypatch.setattr(settings, "platform_mode", "xtm_one")
+    monkeypatch.setattr(settings, "xtm_hub_default_url", "https://hub.default.example.com")
+    monkeypatch.setattr(service, "_refreshed_at", 10**12)  # fresh: no background read
+    monkeypatch.setattr(service, "_registered_origin", None)
+    client = TestClient(application)
+
+    monkeypatch.setattr(settings, "enabled_features", "")
+    before = _connect_src(client.get("/"))
+    assert "https://hub.default.example.com" not in before
+
+    monkeypatch.setattr(settings, "enabled_features", "FILIGRAN_EXPERIENCE")
+    after = _connect_src(client.get("/"))
+    assert "https://hub.default.example.com" in after
+    assert [source for source in after if source != "https://hub.default.example.com"] == before

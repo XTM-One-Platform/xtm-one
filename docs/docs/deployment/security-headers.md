@@ -90,7 +90,7 @@ The web application's policy:
 | `style-src` | `'self' 'unsafe-inline'` | Diagrams, the diff viewer and the branding colours use inline style elements. |
 | `img-src` | `'self' data: blob: https: http:` | The chat shows images an agent links to, integration pickers show provider avatars, previews and generated images use `data:` and `blob:`. |
 | `font-src` | `'self' data:` | The typefaces are bundled with the application. |
-| `connect-src` | `'self' ipc: http://ipc.localhost wss://<host> ws://<host>` | The API and its streams, the platform's own WebSocket origin (named explicitly for older Safari) and the XTM One Desktop bridge. |
+| `connect-src` | `'self' ipc: http://ipc.localhost wss://<host> ws://<host>` | The API and its streams, the platform's own WebSocket origin (named explicitly for older Safari) and the XTM One Desktop bridge. With [Filigran Experience](configuration.md#feature-flags) turned on, the application page also names the XTM Hub (see below). |
 | `media-src` | `'self' blob:` | Text-to-speech playback. |
 | `worker-src` | `'self' blob:` | The diff viewer's worker. |
 | `frame-src` | `'self'` | The application frames no other site. |
@@ -100,6 +100,14 @@ The web application's policy:
 | `frame-ancestors` | see below | |
 
 The other pages add what they need to it: the MCP OAuth consent page loads its typeface from Google Fonts, cannot be framed by another site, and allows its sign-in form to reach the platform's own `BASE_URL` and nothing else; once the user is signed in, the platform answers with a page that sends the browser on to the MCP client rather than with a redirect, because browsers check every redirect a form submission leads to against `form-action` and a client's callback often redirects again, to an address the platform cannot know. The API reference loads Scalar from `cdn.jsdelivr.net` (whose bundle needs `'unsafe-eval'`, allowed on that page alone), the Teams tab loads the Teams SDK from `res.cdn.office.net`, and the Office add-in loads Office.js from `appsforoffice.microsoft.com` / `ajax.aspnetcdn.com` (which reports telemetry to Microsoft) and its typefaces from Google Fonts.
+
+### The XTM Hub in `connect-src`
+
+With Filigran Experience turned on (`FILIGRAN_EXPERIENCE`), the XTM Hub card of `Administration` → `Filigran Experience` checks from the browser that the XTM Hub is reachable (a request to `/health` of the XTM Hub). Under an enforced policy that request is allowed only if the application page names the XTM Hub, so the page's `connect-src` also lists the origin (scheme, host and port, nothing more) of the default XTM Hub (`XTM_HUB_DEFAULT_URL`) and of the XTM Hub the platform is registered with. Nothing else changes: no other page, file or directive carries it, and with the flag off the policy is exactly the one above.
+
+- The origin is read anonymously: it is in the policy header of the application page, which anyone who can load the page can read, signed in or not. An XTM Hub on an internal address therefore shows that address to anyone who can reach the platform's page.
+- It also widens what a script injected into the page could contact: a Filigran host by default, the host an administrator chose for another XTM Hub.
+- The page that is already open does not know an XTM Hub registered after it loaded: reload it. Until then, under an enforced policy, the browser check is blocked and reads as unknown, which never disables the XTM Hub actions. Another replica's registration is picked up within five minutes.
 
 ## Who may frame the platform
 
