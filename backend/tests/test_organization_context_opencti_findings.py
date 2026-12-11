@@ -35,14 +35,19 @@ def _finding(asset: str, cve: str, **extra: Any) -> dict[str, Any]:
 
 
 def _plan(
-    findings: list[dict[str, Any]], ids: dict[str, str] | None = None, current: Any = None, filters: Any = ON
+    findings: list[dict[str, Any]],
+    ids: dict[str, str] | None = None,
+    current: Any = None,
+    filters: Any = ON,
+    *,
+    partial: bool = False,
 ) -> tuple[Any, dict[str, str]]:
     ids = dict(ids or {})
     current = current or {}
     profile = _profile(WEB, DB)
     plan = cti.plan_opencti_outbound(profile, {}, current, ids, filters)
     selected = cti.selected_asset_names(profile, filters)
-    return cti.plan_opencti_findings(plan, findings, selected, current, ids, filters), ids
+    return cti.plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial), ids
 
 
 def test_findings_are_off_unless_the_sync_turns_them_on() -> None:
@@ -160,6 +165,63 @@ def test_a_deleted_system_takes_its_has_with_it() -> None:
     _, deletions, forget = cti.build_bundle_objects(plan, ids, current)
     assert [d["id"] for d in deletions] == [system_id]
     assert sorted(forget[system_id]) == ["finding:old-01|CVE-2024-1234", "system:old-01"]
+
+
+def test_a_partial_read_at_the_cap_withdraws_nothing_4944() -> None:
+    """Past MAX_FINDINGS the run read only part of the open findings: a ``has`` it did not see stays."""
+    has_id = "relationship--55555555-5555-5555-8555-555555555555"
+    ids = {"finding:web-01|CVE-2024-1111": has_id}
+    current = {has_id: {"id": has_id}}
+    read = [_finding("web-01", f"CVE-2024-{n:05d}") for n in range(10000, 10000 + cti.MAX_FINDINGS)]
+    plan, _ = _plan(read, ids, current, partial=True)
+    assert plan.findings_partial is True
+    assert plan.findings_delete == []  # CVE-2024-1111 was not read, not fixed
+    assert len(plan.findings) == cti.MAX_FINDINGS  # what was read is still pushed
+    assert plan.summary()["findings_partial"] is True
+    # The same read complete withdraws the unseen one.
+    plan, _ = _plan(read, ids, current)
+    assert plan.findings_delete == [("finding:web-01|CVE-2024-1111", has_id)]
+
+
+def test_a_partial_read_keeps_the_pushed_systems_has_even_with_the_push_off_4944() -> None:
+    has_id = "relationship--66666666-6666-5666-8666-666666666666"
+    ids = {"finding:web-01|CVE-2024-1234": has_id}
+    plan, _ = _plan([], ids, {has_id: {"id": has_id}}, partial=True)
+    assert plan.findings_delete == []
+
+
+def test_matched_tells_nothing_new_from_nothing_found_4944() -> None:
+    has_id = "relationship--77777777-7777-5777-8777-777777777777"
+    ids = {"finding:web-01|CVE-2024-1234": has_id}
+    plan, _ = _plan([_finding("web-01", "CVE-2024-1234")], ids, {has_id: {"id": has_id}})
+    assert plan.findings == [] and plan.findings_matched == 1  # nothing new
+    plan, _ = _plan([])
+    assert plan.findings == [] and plan.findings_matched == 0  # nothing found
+
+
+def test_the_markings_are_on_every_pushed_object_4944() -> None:
+    profile = _profile(WEB)
+    installed = {"web-01": [{"vendor": "nginx", "product": "nginx", "version": "1.25.0"}]}
+    plan = cti.plan_opencti_outbound(profile, installed, {}, {}, ON)
+    plan = cti.plan_opencti_findings(plan, [_finding("web-01", "CVE-2024-1234")], {"web-01": "web-01"}, {}, {}, ON)
+    upserts, _, _ = cti.build_bundle_objects(plan, {}, {})
+    pushed = [o for o in upserts if o["id"] != cti.author_stix_id()]
+    assert {o["type"] for o in pushed} >= {"identity", "vulnerability", "relationship"}
+    assert all(o.get("object_marking_refs") == [TLP] for o in pushed)
+    # Without markings set, none is written.
+    plan = cti.plan_opencti_outbound(profile, installed, {}, {}, {cti.PUSH_FINDINGS_FILTER: True})
+    upserts, _, _ = cti.build_bundle_objects(plan, {}, {})
+    assert all("object_marking_refs" not in o for o in upserts)
+
+
+def test_the_read_filter_takes_the_destination_filters_4944() -> None:
+    flt = cti.finding_filter(
+        {"finding_severities": ["critical"], "finding_kev": True, "finding_min_cvss": 9, "finding_kinds": ["code_flaw"]}
+    )
+    assert flt.kinds == ("vulnerability",) and flt.states == ("open",)
+    assert flt.severities == ("critical",) and flt.kev is True and flt.min_cvss == 9.0
+    assert flt.stable_assets_only is False
+    assert cti.finding_filter({}).kev is None and cti.finding_filter({}).min_cvss is None
 
 
 def test_markings_keep_only_marking_definition_ids() -> None:
