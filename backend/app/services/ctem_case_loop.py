@@ -2480,14 +2480,20 @@ def record_evidence_request(
 ) -> CtemCase:
     """Write an evidence request on the case (#2798): a fact scoping could not read, asked instead of a close.
 
-    *request* is ``{what, assets, status}``: what to confirm, on which assets, and ``open`` (asked,
-    the default) or ``answered`` (the fact was read or confirmed; *what* names the request it answers).
-    One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets. While a
+    *request* is ``{what, assets, status, reader, agent, next_try_at}``: what to confirm, on which assets,
+    and ``open`` (asked, the default) or ``answered`` (the fact was read or confirmed; *what* names the
+    request it answers). ``reader`` (#4849) says who answers an open request: ``person`` (the default) or
+    ``agent``, a fleet member reading it through a bound integration, with that ``agent`` and the loop's
+    ``next_try_at``; an agent read never parks the case on a decision.
+    One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets, ``from``
+    the reader of an agent read (``ctem_gate_order.evidence_reader_value``). While a
     request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
     With *history* (the case events before this write), the request also moves the case status
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
+    from app.services.ctem_gate_order import EVIDENCE_READERS, evidence_reader_value
+
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
     what = str(request.get("what") or "").strip()[:2000]
@@ -2499,8 +2505,32 @@ def record_evidence_request(
         raise rules.CaseRuleError("evidence_request needs what to confirm")
     if status == "open" and not assets:
         raise rules.CaseRuleError("an open evidence_request names the assets the fact is confirmed on")
+    reader = str(request.get("reader") or "person").strip()
+    if reader not in EVIDENCE_READERS:
+        raise rules.CaseRuleError(f"evidence_request.reader must be one of {', '.join(EVIDENCE_READERS)}")
+    next_try = request.get("next_try_at")
+    if next_try and rules.as_utc(_parse_when(next_try)) is None:
+        raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
+    from_value = (
+        evidence_reader_value(
+            reader,
+            str(request.get("agent") or "").strip() or None,
+            _iso(_parse_when(next_try)) if next_try else None,
+        )
+        if status == "open"
+        else None
+    )
     at = now or datetime.now(UTC)
-    row = _event(case.id, actor, "evidence_request", at, to_value=status, reason=what, evidence=assets or None)
+    row = _event(
+        case.id,
+        actor,
+        "evidence_request",
+        at,
+        from_value=from_value,
+        to_value=status,
+        reason=what,
+        evidence=assets or None,
+    )
     db.add(row)
     if history is not None:
         moved = _evidence_move(case, [*history, row], at, actor=actor)
@@ -2509,16 +2539,37 @@ def record_evidence_request(
     return case
 
 
-def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
-    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none."""
-    from app.services.ctem_gate_order import open_evidence_requests
+def _parse_when(value: object) -> datetime | None:
+    """An ISO-8601 date and time (a ``Z`` suffix read as UTC), else ``None``."""
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
+
+def _iso(value: datetime | None) -> str | None:
+    at = rules.as_utc(value)
+    return at.isoformat() if at else None
+
+
+def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: str) -> CtemCaseEvent | None:
+    """The status move the case's evidence requests imply, from its whole history (*events*); ``None``: none.
+
+    Only the requests a person answers park a case (#4849); a case parked while its open requests are
+    all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
+    """
+    from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or at)
     return case_status.after_evidence_request(
         case,
         at,
-        pending=open_evidence_requests(sorted(events, key=lambda e: rules.as_utc(e.at) or at)),
+        pending=person_evidence_requests(ordered),
         parked=case_status.parked_on_evidence(case, events),
         actor=actor,
+        agent_read=agent_evidence_wait(ordered),
     )
 
 
@@ -2529,10 +2580,12 @@ EVIDENCE_WAIT_BATCH = 200
 async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None) -> int:
     """Move the open cases their evidence requests disagree with; how many. The caller commits.
 
-    A case in scoping (``new``, ``analyzing``) with an open evidence request waits on the person
-    asked (``waiting_decision``); a case parked there by evidence requests that are all answered
-    goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
-    an answer written by any other path. No platform event: the board reads the status.
+    A case in scoping (``new``, ``analyzing``) with an open evidence request a person answers waits
+    on the person asked (``waiting_decision``); a case parked there by evidence requests that are all
+    answered, or all agent reads (#4849), goes back to ``analyzing``. It migrates the cases parked
+    before the move existed, repairs the cases an agent read parked before #4849 (idempotent: a case
+    back in ``analyzing`` is never parked again by a read) and catches an answer written by any other
+    path. No platform event: the board reads the status.
 
     A question nobody holds any more is answered first (#4847): when the case has no open
     ``ctem:evidence:<case>`` item but one ended (cancelled or done without an answer event),
