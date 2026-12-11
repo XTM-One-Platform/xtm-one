@@ -3486,6 +3486,18 @@ CTEM_DELEGATE_THEN_ARM_RULE = (
     "once with a narrower scope, else write why on the case and go on."
 )
 
+#: #4855: the coverage of a side finding is read where the closing summary is written. The
+#: #3794 persona rule alone did not hold on a long, resumed run: its summary still called an
+#: exposure on other assets untracked with no list_ctem_cases read.
+CTEM_SIDE_FINDING_COVERAGE_RULE = (
+    "Before the result names any asset or exposure outside this case's own assets (a side "
+    "finding met during enrichment), read its coverage in this run: call list_ctem_cases with "
+    "asset set to that exact asset name, once per asset, and cite the case id and state of any "
+    "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
+    "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
+    "'no case' without that read."
+)
+
 
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
     """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
@@ -3551,8 +3563,7 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
             "false when what ran does not prove the exposure gone, as you read it; a check that "
             "confirms the observation but reports no weakness is not_exposed, evidence_type "
-            "validation, weakness false, never failed; its note is short markdown: one bold outcome line, "
-            "then at most 5 bullets of the facts that decide it, no raw ids, no code statuses) and "
+            "validation, weakness false, never failed) and "
             "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
@@ -3586,6 +3597,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "step written only as prose leaves the case waiting on nobody. Never keep an "
             "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
+            + " "
+            + CTEM_SIDE_FINDING_COVERAGE_RULE
             + " End with the case id, its state and the next step."
         ),
     }
@@ -4030,6 +4043,8 @@ CTEM_F1_ASSIGNMENTS.append(
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
+            + " "
+            + CTEM_SIDE_FINDING_COVERAGE_RULE
             + " End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
             "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
             "is closed or a newer run already moved it past the step, do nothing and end with one line "

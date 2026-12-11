@@ -667,6 +667,10 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # #4827: the inventory's running versions clear "no running version reported", as the case page reads it.
+    unverified = {k: rendered.get(k) for k in ("version_unverified", "version_unverified_reason") if k in rendered}
+    matching.reconcile_unverified(unverified, running)
+    extra.update({k: v for k, v in unverified.items() if rendered.get(k) != v})
     # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
     extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
@@ -1245,6 +1249,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         option=str(gate.get("option") or ""),
                         actor=agent_id,
                         package=case_loop.gate_package_ref(before, gate, current_package),
+                        history=before,
                     )
                 if applied_change is not None:
                     case_loop.record_applied_change(db, case, applied_change, actor=agent_id)
@@ -1695,16 +1700,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     threshold_rate=money.rate,
                 )
                 item_id = ""
+                history: list[Any] | None = None
                 if decision.waits:
                     from app.services import ctem_cases_store as store
 
+                    history = (await store.events_of(db, [case.id])).get(case.id, [])
                     # A person's cancel or answer holds (#4312): the decision is not filed again until
                     # the case's facts change (a new validation result, signal or member, a reopen).
                     held = await case_loop.held_decision(
                         db,
                         case,
                         f"ctem:remediation:{case.id}",
-                        (await store.events_of(db, [case.id])).get(case.id, []),
+                        history,
                     )
                     if held is not None:
                         return (
@@ -1731,6 +1738,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     by=decision.case_reason[:300],
                     option=decision.chosen,
                     actor=agent_id,
+                    history=history,
                 )
                 db.add(
                     case_loop._event(
@@ -3089,13 +3097,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
-                    "note": {
-                        "type": "string",
-                        "description": (
-                            "Markdown: one **bold** outcome line, then up to 5 bullets of deciding facts "
-                            "(target, ports, blocker, assets not tested). No raw ids, no code statuses."
-                        ),
-                    },
+                    "note": {"type": "string"},
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
