@@ -182,7 +182,10 @@ async def test_the_recheck_decides_the_signals_left_new_past_the_grace(fake_io):
     assert counts == {"confirmed": 1, "to_validate": 1}
     assert all(r.decision is not None and r.updated_at == NOW for r in rows)
     sql = db.statements[0]
-    assert "ctem_signals.state =" in sql and "ctem_signals.updated_at <" in sql and "LIMIT" in sql
+    # #4972: the recheck clock, never updated_at alone (a re-sighting moves it).
+    assert "ctem_signals.state =" in sql and "LIMIT" in sql
+    assert "coalesce(ctem_signals.gate_attempted_at, ctem_signals.updated_at) <" in sql
+    assert all(r.gate_attempted_at == NOW for r in rows)
 
 
 async def test_one_signal_the_recheck_cannot_decide_never_takes_the_batch_down(fake_io, monkeypatch):
