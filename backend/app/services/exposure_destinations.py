@@ -324,7 +324,10 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
     """Switch findings on for *module* with *finding* filters, the sync created (daily) when absent.
 
     A destination created or switched on is queued for the scheduler's next tick (#4990), so its first push
-    runs within minutes, never at the next daily slot; the daily schedule takes over after that run.
+    runs within minutes, never at the next daily slot; the daily schedule takes over after that run. Saving
+    the filters or markings of an on destination queues it too (#5042), so what the save changed (the open
+    findings it now selects, the ones it no longer does) reaches the module within minutes; a paused
+    destination keeps its pause and schedule (Resume is the control that resumes it).
     """
     from app.models.organization_context import OrganizationContextSync
     from app.services import organization_context_sync as syncs
@@ -344,13 +347,20 @@ async def enable(db: AsyncSession, module: str, *, run_as: uuid.UUID, finding: M
         db.add(sync)
         return sync
     was_on = bool((sync.filters or {}).get(SWITCH[module]))
+    before = dict(sync.filters or {})
     sync.filters = switched(module, sync.filters, on=True, finding=finding)
     sync.owner_user_id = run_as
     if not was_on:
-        # Only an off destination is switched on; saving the filters of an on or paused one keeps its
-        # pause and schedule as they are (Resume is the control that resumes a paused push).
+        # An off destination is switched on: its pause is cleared and its first push queued.
         sync.enabled = True
         sync.paused_reason = ""
+        syncs.queue_now(sync, _now())
+    elif (
+        sync.enabled
+        and not sync.paused_reason
+        and (before != sync.filters or getattr(sync, "last_run_at", None) is None)
+    ):
+        # #5042: a save that changes what is pushed, or an on destination that never ran, backfills now.
         syncs.queue_now(sync, _now())
     return sync
 

@@ -3772,6 +3772,271 @@ def apply_scoping_verdict(case: CtemCase, verdict: str | None) -> bool:
     return changed
 
 
+#: The scoping verdicts a ``scoping`` record takes (#4954).
+SCOPING_VERDICTS: tuple[str, ...] = (SCOPING_AFFECTED, SCOPING_NOT_AFFECTED, SCOPING_UNPROVEN)
+#: The event kind of the structured scoping record (#4954): the newest holds, earlier ones stay in history.
+SCOPING_KIND = "scoping"
+#: How many entries of each list a scoping record keeps (#4954).
+_SCOPING_LIST_MAX = 50
+
+
+def _scoping_text(value: Any, limit: int = 300) -> str | None:
+    text = str(value).strip() if value is not None else ""
+    return text[:limit] or None
+
+
+def _scoping_number(value: Any, name: str) -> float | int | None:
+    """The analyst's figure as given (#4954): never recomputed, only checked to be a number."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise rules.CaseRuleError(f"scoping.{name} must be a number, as the analyst gave it")
+    number: float | int = value
+    return number
+
+
+def _scoping_rows(value: Any, name: str, fields: Mapping[str, str]) -> list[dict[str, Any]]:
+    """*value* as a list of objects keeping *fields* (``text``, ``number`` or ``bool``), capped (#4954)."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise rules.CaseRuleError(f"scoping.{name} must be a list of objects ({', '.join(fields)})")
+    out: list[dict[str, Any]] = []
+    for entry in value[:_SCOPING_LIST_MAX]:
+        if not isinstance(entry, dict):
+            raise rules.CaseRuleError(f"scoping.{name} must be a list of objects ({', '.join(fields)})")
+        row: dict[str, Any] = {}
+        for key, kind in fields.items():
+            raw = entry.get(key)
+            if kind == "number":
+                row[key] = _scoping_number(raw, f"{name}.{key}")
+            elif kind == "bool":
+                row[key] = raw if isinstance(raw, bool) else None
+            else:
+                row[key] = _scoping_text(raw, 1000 if key in ("basis", "result") else 300)
+        out.append(row)
+    return out
+
+
+def scoping_record(scoping: Any) -> dict[str, Any]:
+    """The structured scoping record *scoping* states (#4954), checked and bounded, never recomputed.
+
+    ``{verdict, relevance {score, bar, relevant, override}, factors[{name, score, applicable, basis}],
+    assets[{name, primary, basis}], hunts[{source, query_summary, window, result}], context_fields[],
+    refs {run_id, task_id, stix_ids[]}, summary}``: the figures are the Threat Relevance Analyst's
+    values as given. Raises :class:`rules.CaseRuleError` on a wrong shape.
+    """
+    if not isinstance(scoping, dict):
+        raise rules.CaseRuleError("scoping must be an object with verdict, relevance, factors, assets, hunts and refs")
+    verdict = " ".join(str(scoping.get("verdict") or "").lower().split())
+    if verdict not in SCOPING_VERDICTS:
+        raise rules.CaseRuleError(f"scoping.verdict must be one of: {', '.join(SCOPING_VERDICTS)}")
+    raw_relevance = scoping.get("relevance")
+    if raw_relevance is not None and not isinstance(raw_relevance, dict):
+        raise rules.CaseRuleError("scoping.relevance must be an object: score, bar, relevant, override")
+    relevance = None
+    if isinstance(raw_relevance, dict):
+        relevant = raw_relevance.get("relevant")
+        relevance = {
+            "score": _scoping_number(raw_relevance.get("score"), "relevance.score"),
+            "bar": _scoping_number(raw_relevance.get("bar"), "relevance.bar"),
+            "relevant": relevant if isinstance(relevant, bool) else None,
+            "override": _scoping_text(raw_relevance.get("override"), 1000),
+        }
+    raw_context = scoping.get("context_fields")
+    if raw_context is not None and not isinstance(raw_context, list):
+        raise rules.CaseRuleError("scoping.context_fields must be a list")
+    context: list[Any] = []
+    for entry in (raw_context or [])[:_SCOPING_LIST_MAX]:
+        if isinstance(entry, dict):
+            context.append({"name": _scoping_text(entry.get("name")), "value": _scoping_text(entry.get("value"), 1000)})
+        elif _scoping_text(entry):
+            context.append(_scoping_text(entry))
+    raw_refs = scoping.get("refs")
+    if raw_refs is not None and not isinstance(raw_refs, dict):
+        raise rules.CaseRuleError("scoping.refs must be an object: run_id, task_id, stix_ids")
+    refs = raw_refs or {}
+    stix_ids = refs.get("stix_ids")
+    return {
+        "verdict": verdict,
+        "relevance": relevance,
+        "factors": _scoping_rows(
+            scoping.get("factors"),
+            "factors",
+            {"name": "text", "score": "number", "applicable": "bool", "basis": "text"},
+        ),
+        "assets": _scoping_rows(scoping.get("assets"), "assets", {"name": "text", "primary": "bool", "basis": "text"}),
+        "hunts": _scoping_rows(
+            scoping.get("hunts"),
+            "hunts",
+            {"source": "text", "query_summary": "text", "window": "text", "result": "text"},
+        ),
+        "context_fields": context,
+        "refs": {
+            "run_id": _scoping_text(refs.get("run_id"), 100),
+            "task_id": _scoping_text(refs.get("task_id"), 100),
+            "stix_ids": [s for s in (_scoping_text(x, 200) for x in stix_ids[:_SCOPING_LIST_MAX]) if s]
+            if isinstance(stix_ids, list)
+            else [],
+        },
+        "summary": _scoping_text(scoping.get("summary"), 2000),
+        "source": "record",
+    }
+
+
+def record_scoping(
+    db: AsyncSession,
+    case: CtemCase,
+    scoping: Any,
+    history: Iterable[CtemCaseEvent] = (),
+    *,
+    actor: str = rules.SYSTEM_ACTOR,
+    now: datetime | None = None,
+) -> bool:
+    """Write the end-of-scoping record on the case (#4954); False when it repeats the newest one.
+
+    One ``scoping`` event: ``to`` the verdict, ``reason`` the summary, ``evidence`` the record as
+    JSON (:func:`scoping_record`). A re-scope writes a newer one; the earlier ones stay in the
+    history. The case's SLA follows the verdict exactly as a ``Verdict scoping:`` note makes it
+    (:func:`apply_scoping_verdict`, #4312). The caller commits.
+    """
+    record = scoping_record(scoping)
+    stored = json.dumps(record, sort_keys=True)
+    newest = max(
+        (e for e in history if e.kind == SCOPING_KIND and e.at is not None),
+        key=lambda e: rules.as_utc(e.at) or datetime.min.replace(tzinfo=UTC),
+        default=None,
+    )
+    if newest is not None and (newest.evidence or "") == stored:
+        return False
+    db.add(
+        _event(
+            case.id,
+            actor,
+            SCOPING_KIND,
+            now or datetime.now(UTC),
+            to_value=record["verdict"],
+            reason=record["summary"],
+            evidence=stored,
+        )
+    )
+    apply_scoping_verdict(case, record["verdict"])
+    return True
+
+
+#: The six relevance factors as a scoping note names them (#4954), the analyst's words.
+_NOTE_FACTOR = re.compile(
+    r"^\s*(?:[-*\u2022]\s*)?(sector|region|software|primary assets?|pir|activity)\s*[:=]?\s*(\d+(?:\.\d+)?)\b\s*(.*)$",
+    re.I,
+)
+_NOTE_SCORE = re.compile(r"\bscore\s*[:=]?\s*(\d+(?:\.\d+)?)", re.I)
+_NOTE_BAR = re.compile(r"\bbar\s*(?:of\s*)?[:=]?\s*(\d+(?:\.\d+)?)", re.I)
+_NOTE_HUNT = re.compile(r"^\s*(?:[-*\u2022]\s*)?hunts?\s*[:=\-]\s*(.+)$", re.I)
+_NOTE_CONTEXT = re.compile(r"^\s*(?:[-*\u2022]\s*)?context fields used\s*:\s*(.+)$", re.I)
+_NOTE_WINDOW = re.compile(r"\b(\d+\s*(?:days?|d|hours?|h|weeks?))\b", re.I)
+_NOTE_RESULT = re.compile(r"\b(no hits?|\d+\s+hits?)\b", re.I)
+_NOTE_RUN = re.compile(
+    r"\b(?:analyst\s+)?run\s*(?:id)?\s*[:#]?\s*`?([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)\b",
+    re.I,
+)
+_NOTE_TASK = re.compile(
+    r"\btask\s*(?:id)?\s*[:#]?\s*`?([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)\b", re.I
+)
+_NOTE_STIX = re.compile(r"\b([a-z][a-z0-9-]*--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
+
+
+def _note_number(text: str) -> float | int:
+    number = float(text)
+    return int(number) if number.is_integer() else number
+
+
+def _note_hunt(text: str) -> dict[str, Any]:
+    """One hunt line as the note writes it: the source first, the window and the result as stated."""
+    window = _NOTE_WINDOW.search(text)
+    result = _NOTE_RESULT.search(text)
+    source, _, rest = text.partition(",")
+    query = rest
+    for found in (window, result):
+        if found is not None:
+            query = query.replace(found.group(1), "")
+    query = " ".join(query.replace(",", " ").split()).strip(" ;.-")
+    return {
+        "source": _scoping_text(source.strip(" `")),
+        "query_summary": _scoping_text(query),
+        "window": _scoping_text(window.group(1)) if window else None,
+        "result": _scoping_text(result.group(1)) if result else None,
+    }
+
+
+def scoping_from_note(note: str | None) -> dict[str, Any] | None:
+    """A scoping record read from a ``Verdict scoping:`` note (#4954), else None.
+
+    The backfill of the cases scoped before the record existed, ``source`` ``note``: the figures
+    the note states verbatim are read into the structured fields (``score N``, ``bar M``, one
+    ``<Factor> <score>`` line per factor with its basis, ``Hunt:`` lines, the ``Context fields
+    used:`` line, the run, task and STIX ids it names), never recomputed; a line that does not
+    parse stays in ``summary`` only. A read path: nothing is written.
+    """
+    verdict = scoping_verdict(note)
+    if verdict is None:
+        return None
+    text = note or ""
+    factors: list[dict[str, Any]] = []
+    hunts: list[dict[str, Any]] = []
+    context: list[Any] = []
+    kept: list[str] = []
+    for line in text.splitlines():
+        factor = _NOTE_FACTOR.match(line)
+        hunt = _NOTE_HUNT.match(line)
+        fields = _NOTE_CONTEXT.match(line)
+        if factor and len(factors) < _SCOPING_LIST_MAX:
+            basis = factor.group(3).strip().lstrip(":-,(\u2014 ").rstrip(") ").strip()
+            name = " ".join(factor.group(1).split())
+            factors.append(
+                {
+                    "name": name.upper() if name.lower() == "pir" else name[:1].upper() + name[1:].lower(),
+                    "score": _note_number(factor.group(2)),
+                    "applicable": None,
+                    "basis": _scoping_text(basis, 1000),
+                }
+            )
+        elif hunt and len(hunts) < _SCOPING_LIST_MAX:
+            hunts.append(_note_hunt(hunt.group(1).strip()))
+        elif fields:
+            parts = re.split(r"[,;]", fields.group(1).strip().rstrip("."))
+            context.extend(p for p in (_scoping_text(x.strip()) for x in parts) if p)
+        else:
+            kept.append(line)
+    score = _NOTE_SCORE.search(text)
+    bar = _NOTE_BAR.search(text)
+    relevance = None
+    if score or bar:
+        relevance = {
+            "score": _note_number(score.group(1)) if score else None,
+            "bar": _note_number(bar.group(1)) if bar else None,
+            "relevant": None,
+            "override": None,
+        }
+    run = _NOTE_RUN.search(text)
+    task = _NOTE_TASK.search(text)
+    stix_ids = list(dict.fromkeys(_NOTE_STIX.findall(text)))[:_SCOPING_LIST_MAX]
+    return {
+        "verdict": verdict,
+        "relevance": relevance,
+        "factors": factors,
+        "assets": [],
+        "hunts": hunts,
+        "context_fields": context[:_SCOPING_LIST_MAX],
+        "refs": {
+            "run_id": run.group(1) if run else None,
+            "task_id": task.group(1) if task else None,
+            "stix_ids": stix_ids,
+        },
+        "summary": _scoping_text("\n".join(kept).strip(), 2000),
+        "source": "note",
+    }
+
+
 #: The case events that change its facts (#4312): a validation result, a new signal or member, a
 #: member reopened, a fix target moved. A person's cancel or answer of a decision holds until one of
 #: them, or a reopen.

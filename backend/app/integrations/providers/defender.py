@@ -535,6 +535,37 @@ _INCIDENTS_FAILURE_HINT = (
 # A json answer longer than this is kept as a conversation file, not inlined.
 _INCIDENTS_JSON_INLINE_CHARS = 40_000
 
+# list_defender_indicators (#5022): MDE serves the custom indicators oldest
+# first, 100 a page here; the tool follows @odata.nextLink (or $skip past a
+# full page without one) up to the requested count.
+_INDICATORS_URL = f"{_MDE_BASE}/indicators"
+_INDICATORS_PAGE_SIZE = 100
+_INDICATORS_MAX_COUNT = 1000
+
+
+def _indicators_page_url(query: dict[str, Any], offset: int) -> str:
+    """A page token for the indicators past *offset* of *query* ($skip paging)."""
+    return f"{_INDICATORS_URL}?{urlencode({**query, '$skip': offset})}"
+
+
+def _indicators_next_link(link: Any) -> str | None:
+    """An @odata.nextLink the tool follows: on the MDE indicators endpoint only, so the token never leaves it."""
+    if isinstance(link, str) and link.startswith(_INDICATORS_URL + "?"):
+        return link
+    return None
+
+
+def _format_indicator(ind: dict[str, Any]) -> str:
+    """One indicator as list_defender_indicators writes it."""
+    return (
+        f"  [{ind.get('indicatorType', '?')}] {ind.get('indicatorValue', '?')} "
+        f"→ action: {ind.get('action', '?')} "
+        f"(severity: {ind.get('severity', '?')})\n"
+        f"    id: {ind.get('id', '?')} | Title: {ind.get('title', '—')} | "
+        f"Created by: {ind.get('createdBy', '?')} | "
+        f"Expires: {_dt(ind.get('expirationTime'))}"
+    )
+
 
 def _odata_datetime(value: str) -> str | None:
     """An ISO 8601 date or date-time as the OData DateTimeOffset literal Graph filters on (UTC, ``Z``).
@@ -1651,8 +1682,116 @@ def build_tools(
     # 4. THREAT INDICATORS / IOCs (Defender for Endpoint)
     # ══════════════════════════════════════════════════════════════════════
 
-    async def list_defender_indicators(count: int = 50) -> str:
-        """List custom threat indicators (IOCs) in Defender for Endpoint."""
+    async def list_defender_indicators(
+        count: int = 50,
+        odata_filter: str = "",
+        orderby: str = "",
+        page_token: str = "",
+    ) -> str:
+        """List custom threat indicators (IOCs) in Defender for Endpoint, following MDE's pages up to *count* (#5022)."""
+        try:
+            count = max(1, min(int(count), _INDICATORS_MAX_COUNT))
+        except (TypeError, ValueError):
+            return "Error: count must be an integer."
+        if page_token and not page_token.startswith(_INDICATORS_URL + "?"):
+            return "Error: page_token must be the page_token value a previous list_defender_indicators call returned."
+
+        access_token = await _mde_token()
+        if not access_token:
+            return _auth_error(_MDE_SCOPE)
+
+        # The query a $skip token repeats; None for an opaque $skiptoken link.
+        query: dict[str, Any] | None
+        offset: int | None
+        params: dict[str, Any] | None
+        url = page_token
+        if page_token:
+            query = dict(parse_qsl(urlsplit(page_token).query, keep_blank_values=True))
+            try:
+                offset = None if "$skiptoken" in query else max(0, int(query.pop("$skip", "0")))
+            except ValueError:
+                offset = None
+            if offset is None:
+                query = None
+            params = None
+        else:
+            url = _INDICATORS_URL
+            query = {"$top": min(count, _INDICATORS_PAGE_SIZE)}
+            if odata_filter:
+                query["$filter"] = odata_filter
+            if orderby:
+                query["$orderby"] = orderby
+            params, offset = dict(query), 0
+
+        indicators: list[dict[str, Any]] = []
+        next_page: str | None = None
+        cut = False
+        async with egress_client(timeout=30) as client:
+            while url:
+                extra: dict[str, Any] = {"params": params} if params is not None else {}
+                resp, err = await safe_request(
+                    client,
+                    "get",
+                    url,
+                    _PROVIDER,
+                    "list indicators",
+                    headers=_headers(access_token),
+                    **extra,
+                )
+                if err or resp is None:
+                    err = err or "Error: Microsoft Defender returned no response while listing indicators."
+                    if not indicators:
+                        return err
+                    return (
+                        format_entity_list(indicators, _format_indicator, noun="indicator")
+                        + f"\nPartial result: the read stopped on an error ({err})."
+                    )
+                data = resp.json()
+                page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
+                room = count - len(indicators)
+                indicators.extend(page[:room])
+                link = _indicators_next_link(data.get("@odata.nextLink"))
+                if len(page) > room:
+                    cut = True
+                    next_page = (
+                        _indicators_page_url(query, offset + room) if query is not None and offset is not None else None
+                    )
+                    break
+                if offset is not None:
+                    offset += len(page)
+                top = int((query or {}).get("$top") or _INDICATORS_PAGE_SIZE)
+                if link:
+                    next_page = link
+                elif page and len(page) >= top and query is not None and offset is not None:
+                    # A full page without a link (MDE may omit it): more may remain, ask past it with $skip;
+                    # when count is reached here the $skip token is answered so the caller resumes.
+                    next_page = _indicators_page_url(query, offset)
+                else:
+                    next_page = None
+                if len(indicators) >= count or not next_page:
+                    break
+                url, params = next_page, None
+                if not link:
+                    # The $skip URL carries the query: nothing to re-add.
+                    continue
+                # A nextLink is opaque: a later cut is resumed past it only by a larger count.
+                query, offset = None, None
+
+        text = format_entity_list(indicators, _format_indicator, noun="indicator")
+        if next_page:
+            text += (
+                f"\nMore indicators remain past count={count}: call again with page_token={next_page}"
+                f" (or a larger count, up to {_INDICATORS_MAX_COUNT})."
+            )
+        elif cut:
+            text += f"\nMore indicators remain past count={count}: call again with a larger count."
+        return text
+
+    async def get_defender_indicator(indicator_id: str) -> str:
+        """Get one custom threat indicator (IOC) of Defender for Endpoint by id (#5022)."""
+        ident = str(indicator_id or "").strip()
+        if not ident:
+            return "Error: indicator_id is required."
         access_token = await _mde_token()
         if not access_token:
             return _auth_error(_MDE_SCOPE)
@@ -1661,27 +1800,31 @@ def build_tools(
             resp, err = await safe_request(
                 client,
                 "get",
-                f"{_MDE_BASE}/indicators",
+                f"{_INDICATORS_URL}/{_url_encode(ident, safe='')}",
                 _PROVIDER,
-                "list indicators",
+                f"get indicator {ident}",
                 headers=_headers(access_token),
-                params={"$top": min(count, 100)},
+                expected_statuses={404},
             )
             if err:
+                if resp is not None and resp.status_code == 404:
+                    return f"No indicator with id {ident} in Defender for Endpoint (it was deleted, expired or never existed)."
                 return err
-            indicators = resp.json().get("value", [])
-
-            def _fmt(ind: dict) -> str:
-                return (
-                    f"  [{ind.get('indicatorType', '?')}] {ind.get('indicatorValue', '?')} "
-                    f"→ action: {ind.get('action', '?')} "
-                    f"(severity: {ind.get('severity', '?')})\n"
-                    f"    id: {ind.get('id', '?')} | Title: {ind.get('title', '—')} | "
-                    f"Created by: {ind.get('createdBy', '?')} | "
-                    f"Expires: {_dt(ind.get('expirationTime'))}"
-                )
-
-            return format_entity_list(indicators, _fmt, noun="indicator")
+            if resp is None:
+                return f"Error: Microsoft Defender returned no response for indicator {ident}."
+            ind = resp.json()
+            lines = [
+                f"Indicator {ind.get('id', ident)}: [{ind.get('indicatorType', '?')}] {ind.get('indicatorValue', '?')}",
+                f"Action: {ind.get('action', '?')} | Severity: {ind.get('severity', '?')} | "
+                f"Generate alert: {ind.get('generateAlert', '?')}",
+                f"Title: {ind.get('title', '—')}",
+                f"Created: {_dt(ind.get('creationTimeDateTimeUtc'))} by {ind.get('createdBy', '?')} | "
+                f"Expires: {_dt(ind.get('expirationTime'))}",
+                f"Last updated: {_dt(ind.get('lastUpdateTime'))}",
+            ]
+            if ind.get("description"):
+                lines.append(f"Description: {_trunc(str(ind['description']), 800)}")
+            return "\n".join(lines)
 
     async def create_defender_indicator(
         indicator_value: str,
@@ -3163,6 +3306,7 @@ def build_tools(
     executor.register("get_defender_ti_passive_dns", get_defender_ti_passive_dns)
     executor.register("get_defender_ti_vulnerability", get_defender_ti_vulnerability)
     executor.register("list_defender_indicators", list_defender_indicators)
+    executor.register("get_defender_indicator", get_defender_indicator)
     executor.register("create_defender_indicator", create_defender_indicator)
     executor.register("delete_defender_indicator", delete_defender_indicator)
     executor.register("list_defender_detection_rules", list_defender_detection_rules)
@@ -3628,11 +3772,39 @@ def build_tools(
         # ── 4. Threat Indicators / IOCs ───────────────────────────────────
         ToolDefinition(
             name="list_defender_indicators",
-            description="List custom threat indicators (IOCs) configured in Defender for Endpoint.",
+            description=(
+                "List custom threat indicators (IOCs) in Defender for Endpoint, following pages up to count; "
+                "MDE returns the oldest first unless orderby is set."
+            ),
             input_schema={
                 "type": "object",
-                "properties": {"count": {"type": "integer", "default": 50}},
+                "properties": {
+                    "count": {"type": "integer", "default": 50, "description": "Indicators to return, 1 to 1000"},
+                    "odata_filter": {
+                        "type": "string",
+                        "description": "OData $filter, e.g. indicatorValue eq 'example.com' or indicatorType eq 'IpAddress'",
+                    },
+                    "orderby": {
+                        "type": "string",
+                        "description": "OData $orderby, e.g. creationTimeDateTimeUtc desc for the newest first",
+                    },
+                    "page_token": {
+                        "type": "string",
+                        "description": "The page_token a previous call returned, to read on",
+                    },
+                },
                 "required": [],
+            },
+            source=src,
+            priority=1,
+        ),
+        ToolDefinition(
+            name="get_defender_indicator",
+            description="Get one custom threat indicator (IOC) of Defender for Endpoint by id: value, action, severity, expiry.",
+            input_schema={
+                "type": "object",
+                "properties": {"indicator_id": {"type": "string"}},
+                "required": ["indicator_id"],
             },
             source=src,
             priority=1,
