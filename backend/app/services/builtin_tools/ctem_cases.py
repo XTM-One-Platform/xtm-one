@@ -667,6 +667,10 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # #4827: the inventory's running versions clear "no running version reported", as the case page reads it.
+    unverified = {k: rendered.get(k) for k in ("version_unverified", "version_unverified_reason") if k in rendered}
+    matching.reconcile_unverified(unverified, running)
+    extra.update({k: v for k, v in unverified.items() if rendered.get(k) != v})
     # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
     extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
@@ -850,8 +854,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
-        # #4829: each inventory row's owner, read at answer time, so an owner notice never names from a note.
-        await case_assets.enrich_owners(db, rendered.get("assets"))
         if rendered.get("assets_not_in_inventory"):
             # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
             rendered["assets_not_in_inventory"] = await case_assets.drop_ambiguous_names(
