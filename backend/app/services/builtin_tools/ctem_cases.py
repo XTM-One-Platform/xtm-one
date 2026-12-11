@@ -2965,17 +2965,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; UTC without an offset."},
+                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset."},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "With resolved: not_relevant for an out-of-scope close.",
+                        "description": "resolved: not_relevant closes out of scope.",
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per asset, techniques in attack order. Replaces it.",
+                        "description": "Per asset, techniques in attack order; replaces.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2990,7 +2990,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "From get_opencrq_attack_path_reach; replaces it.",
+                        "description": "From get_opencrq_attack_path_reach; replaces.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -3061,7 +3061,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "A fact scoping could not read; answered once read.",
+                        "description": "A fact scoping could not read.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
