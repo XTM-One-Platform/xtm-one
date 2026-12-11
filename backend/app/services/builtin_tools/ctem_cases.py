@@ -85,7 +85,19 @@ CTEM_CASE_AGENT_SLUGS: frozenset[str] = frozenset(
     }
 )
 #: The root causes a detection gap carries (#2393), the gap analyst's causes but ``none``.
-_GAP_ROOT_CAUSES: tuple[str, ...] = ("no_rule", "no_log", "broken_collector", "matching_defect", "unknown")
+#: ``no_response`` (#5025): the detection exists, the prevention or response action is missing.
+_GAP_ROOT_CAUSES: tuple[str, ...] = (
+    "no_rule",
+    "no_log",
+    "broken_collector",
+    "matching_defect",
+    "no_response",
+    "unknown",
+)
+#: The causes that say the detection itself is missing (#5025): never on a gap whose detection fired.
+_DETECTION_ABSENT_CAUSES: tuple[str, ...] = ("no_rule", "no_log", "broken_collector")
+#: The option of a gap card that accepts its missing controls as residual risk (#5025).
+GAP_ACCEPT_UNMET = "accept_unmet"
 #: Every case state, read from the model so a new state reaches the counts and the enum (#857).
 _STATES: tuple[str, ...] = CASE_STATES
 #: The ``signal_type`` values of ``list_ctem_cases`` (#4208): the REST list's, a trigger path or
@@ -2425,6 +2437,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         gap_key = _gap_identity(asset, technique or f"inject-{inject}", root_cause) if root_cause else ""
         if action == "propose" and root_cause not in _GAP_ROOT_CAUSES:
             return f"root_cause must be one of {', '.join(_GAP_ROOT_CAUSES)}."
+        incoherent = _incoherent_cause(root_cause, controls) if action == "propose" else ""
+        if incoherent:
+            return incoherent
         if action == "propose" and not str(decision_key or "").strip():
             return "decision_key is the correlation key of the gap's decision item (your gap key)."
         if action == "answer" and not str(outcome or "").strip():
@@ -2622,6 +2637,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             logger.warning("CTEM case detection gap failed", exc_info=True)
             answer = await _write_failed(exc, wanted, "the detection gap could not be recorded")
             return answer + await _withdraw_desk_gap(filed)
+
+    def _incoherent_cause(root_cause: str, controls: list[str]) -> str:
+        """Why the root cause contradicts the missing controls (#5025), empty when it does not.
+
+        ``missing`` lists the controls whose expectation failed, so detection absent from it does
+        not prove the detection fired (an inject that carried only a prevention expectation and was
+        missed outright has the same ``missing``): a detection-absent cause is never refused on it.
+        Detection named in ``missing`` does prove the detection failed, so ``no_response``, which
+        says it fired, is refused there.
+        """
+        if root_cause == "no_response" and "detection" in controls:
+            return (
+                "root_cause no_response means the detection fired, but missing names detection: "
+                f"use one of {', '.join(_DETECTION_ABSENT_CAUSES)} or unknown. Nothing was written."
+            )
+        return ""
 
     def _gap_identity(asset: str, technique: str, root_cause: str) -> str:
         from app.services import ctem_cases_view as view_of
@@ -2932,15 +2963,28 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             "no_rule": "Deploy the drafted detection rule?",
             "no_log": "Repair the missing log source?",
             "broken_collector": "Repair the broken collector?",
+            "no_response": "Add a prevention or response action to the existing detection?",
         }.get(root_cause, "Fix this detection gap?")
+        options = [{"key": "done", "label": "Done", "effect": "The fix is made; the desk re-tests the gap."}]
+        controls = list(detail.get("missing") or [])
+        if controls:
+            # #5025: accepting the missing controls records them on the case (accepted_residual):
+            # no re-test, and a later simulation of the same gap files no card.
+            options.append(
+                {
+                    "key": GAP_ACCEPT_UNMET,
+                    "label": "Accept as residual risk",
+                    "effect": f"Accept the missing {' and '.join(controls)} as residual risk; recorded on the case, "
+                    "no re-test.",
+                }
+            )
+        options.append({"key": "declined", "label": "Declined", "effect": "The gap stays open on the case, recorded."})
+        keys = [o["key"] for o in options]
         ask = {
             "question": fix,
             "context": gap_ask_context(case.title, remediation),
-            "options": [
-                {"key": "done", "label": "Done", "effect": "The fix is made; the desk re-tests the gap."},
-                {"key": "declined", "label": "Declined", "effect": "The gap stays open on the case, recorded."},
-            ],
-            "recommendation": recommendation if recommendation in ("done", "declined") else "done",
+            "options": options,
+            "recommendation": recommendation if recommendation in keys else "done",
         }
         body = [f"CTEM case {case.id}.", f"Root cause: {root_cause}.", str(remediation or "").strip()]
         if detail.get("rule_draft"):
@@ -3453,7 +3497,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "evidence": {"type": "string"},
                     "rule_draft": {"type": "string"},
                     "rule_language": {"type": "string"},
-                    "recommendation": {"type": "string", "enum": ["done", "declined"]},
+                    "recommendation": {"type": "string", "enum": ["done", GAP_ACCEPT_UNMET, "declined"]},
                     "outcome": {"type": "string", "description": "done, declined or deferred."},
                     "by": {"type": "string"},
                     "missing": {"type": "array"},

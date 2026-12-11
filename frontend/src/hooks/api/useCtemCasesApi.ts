@@ -1440,6 +1440,29 @@ export function useCtemCaseOpening() {
   });
 }
 
+/** The routing steps of a case owner (#4963), in order, then a person's choice and the rest. */
+export const CTEM_CASE_ROUTING_BASES = ["asset_group", "primary_asset", "default", "decider", "person", "other"] as const;
+export type CtemCaseRoutingBasis = (typeof CTEM_CASE_ROUTING_BASES)[number];
+
+/** How open cases get their owner (#4963): the default owner setting, its seed, the decide groups, the counts. */
+export interface CtemCaseRouting {
+  default_owner: string;
+  seed: string;
+  decide_groups: string[];
+  open: number;
+  counts: Record<CtemCaseRoutingBasis, number>;
+}
+
+/** GET /ctem-cases/routing, administrators only (#4963). */
+export function useCtemCaseRouting(enabled = true) {
+  return useQuery<CtemCaseRouting>({
+    queryKey: ["ctem-cases", "routing"],
+    queryFn: () => api.get("/ctem-cases/routing"),
+    retry: ctemCasesRetry,
+    enabled,
+  });
+}
+
 /** PUT /ctem-cases/opening, administrators only: pause or resume case opening. */
 export function useSetCtemCaseOpening() {
   const qc = useQueryClient();

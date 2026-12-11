@@ -524,9 +524,11 @@ _INCIDENTS_TIMEOUT = 60
 # read with a page token, so a long export comes back in resumable chunks.
 _INCIDENTS_TIME_BUDGET = 150
 # Inside an agent loop the call's own timeout bounds the budget too (#4830):
-# this many seconds are kept for the answer, and a page that the slowest page
-# so far says cannot finish before the limit is not started.
+# a quarter of it, between these two values, is kept for the answer and a
+# to_workset ingest (#5054), and a page that the slowest page so far says
+# cannot finish before the limit is not started.
 _INCIDENTS_TIMEOUT_MARGIN = 10
+_INCIDENTS_TIMEOUT_MARGIN_MAX = 25
 # What to do after a failed page, a timeout or a 5xx alike (#4770).
 _INCIDENTS_FAILURE_HINT = (
     "Next step: do not repeat the same call; resume with the page_token above, or narrow "
@@ -628,15 +630,18 @@ def _incident_resolved_time(inc: dict[str, Any]) -> str | None:
 
 
 def _incidents_budget(call_timeout: float | None) -> float | None:
-    """The seconds one list_defender_incidents call may page for, when the loop's timeout bounds it.
+    """The seconds one list_defender_incidents call may page for, when the loop's timeout is known.
 
-    None outside an agent loop or when the call's timeout leaves the fixed
-    budget whole: the call then pages for _INCIDENTS_TIME_BUDGET as before.
+    None outside an agent loop: the call then pages for _INCIDENTS_TIME_BUDGET
+    with no deadline, as before. With a known timeout there is always a
+    deadline, capped at _INCIDENTS_TIME_BUDGET (#5054): at the 180 s tool limit
+    the per-request caps, the retry window and the slowest-page guard apply, so
+    a cut call answers its partial read before the loop cancels it.
     """
     if call_timeout is None or call_timeout <= 0:
         return None
-    budget = max(call_timeout - _INCIDENTS_TIMEOUT_MARGIN, call_timeout / 2)
-    return budget if budget < _INCIDENTS_TIME_BUDGET else None
+    margin = min(_INCIDENTS_TIMEOUT_MARGIN_MAX, max(_INCIDENTS_TIMEOUT_MARGIN, call_timeout / 4))
+    return min(float(_INCIDENTS_TIME_BUDGET), max(call_timeout - margin, call_timeout / 2))
 
 
 async def _get_incident_page(

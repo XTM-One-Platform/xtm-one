@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897, #4994) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994, #5055) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -39,7 +39,7 @@ WEB_GRACE_SECONDS = 90.0
 
 def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
-    from app.services import ctem_family_key_repair, ctem_finding_subject_repair
+    from app.services import ctem_coverage_watchdog, ctem_family_key_repair, ctem_finding_subject_repair
     from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import run_merged_work_cleanup
     from app.services.ctem_copy_simulation import run_upgrade_sweep
@@ -78,6 +78,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-executor-refile-repair", executor_refile),
         # #4686: the sources and routes in effect today, written once (the rows are the marker).
         ("ctem-signal-routes-upgrade", signal_routes),
+        # #5055: the cases a coverage watchdog withdrawal left with no loop run, asked again once.
+        ("ctem-coverage-watchdog-reask", ctem_coverage_watchdog.run_upgrade_repair),
         # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
         ("ctem-side-finding-backfill", side_finding_backfill),
         # The longest (16 minutes on ctem.one, 10 Dec 2026) last, so it never delays the others.
