@@ -24212,5 +24212,18 @@
   "Agent read by {agent}: {what}": "Lecture par l'agent {agent} : {what}",
   "Agent read, next try {date}: {what}": "Lecture par un agent, prochain essai le {date} : {what}",
   "Agent read: {what}": "Lecture par un agent : {what}",
-  "Agent read (list cell)": "Lecture agent"
+  "Agent read (list cell)": "Lecture agent",
+  "Proven affected": "Affecté (prouvé)",
+  "Proven not affected": "Non affecté (prouvé)",
+  "Unproven": "Non prouvé",
+  "Relevance {score} against a bar of {bar}": "Pertinence {score} pour un seuil de {bar}",
+  "Relevance {score}": "Pertinence {score}",
+  "Override: {reason}": "Dérogation : {reason}",
+  "Relevance factors": "Facteurs de pertinence",
+  "Factor": "Facteur",
+  "Assets in scope": "Actifs concernés",
+  "Hunts": "Recherches",
+  "Hunt": "Recherche",
+  "Context read: {fields}": "Contexte lu : {fields}",
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# verdict antérieur dans l'historique} other {# verdicts antérieurs dans l'historique}}"
 }

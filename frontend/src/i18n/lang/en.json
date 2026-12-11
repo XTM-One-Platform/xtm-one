@@ -24212,5 +24212,18 @@
   "Agent read by {agent}: {what}": "Agent read by {agent}: {what}",
   "Agent read, next try {date}: {what}": "Agent read, next try {date}: {what}",
   "Agent read: {what}": "Agent read: {what}",
-  "Agent read (list cell)": "Agent read"
+  "Agent read (list cell)": "Agent read",
+  "Proven affected": "Proven affected",
+  "Proven not affected": "Proven not affected",
+  "Unproven": "Unproven",
+  "Relevance {score} against a bar of {bar}": "Relevance {score} against a bar of {bar}",
+  "Relevance {score}": "Relevance {score}",
+  "Override: {reason}": "Override: {reason}",
+  "Relevance factors": "Relevance factors",
+  "Factor": "Factor",
+  "Assets in scope": "Assets in scope",
+  "Hunts": "Hunts",
+  "Hunt": "Hunt",
+  "Context read: {fields}": "Context read: {fields}",
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}"
 }
