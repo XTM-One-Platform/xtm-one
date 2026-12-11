@@ -1703,6 +1703,53 @@ TECHNICAL_EXPECTATION_TYPES = ["PREVENTION", "DETECTION", "VULNERABILITY"]
 #: challenge inject contracts, never to a payload.
 PAYLOAD_EXPECTATION_TYPES = ["PREVENTION", "DETECTION", "VULNERABILITY"]
 
+#: The ``expectation_type`` values an inject's ``inject_content.expectations``
+#: may carry: the stored types plus LOGGING, OpenAEV's newer payload type.
+INJECT_CONTENT_EXPECTATION_TYPES = [*EXPECTATION_TYPES, "LOGGING"]
+
+#: One well-formed item of ``inject_content.expectations``, quoted in refusals.
+_EXPECTATION_EXAMPLE = (
+    '{"expectation_type": "VULNERABILITY", "expectation_name": "Not vulnerable", '
+    '"expectation_description": "", "expectation_score": 100, '
+    '"expectation_expectation_group": false, '
+    '"expectation_expected_security_platform_types": []}'
+)
+
+
+def inject_content_expectations_refusal(content: Any) -> str | None:
+    """Refuse an ``inject_content`` whose ``expectations`` OpenAEV cannot read.
+
+    OpenAEV stores ``inject_content`` as free JSON at create and update, and
+    deserialises ``expectations`` into ``Expectation`` objects only when the
+    inject executes: a list of type names such as ``["VULNERABILITY"]`` is
+    accepted, then the execution fails (#4782). This check runs before any
+    call. Absent ``expectations`` (the contract's predefined ones apply) and a
+    content that is not a JSON object pass. Returns the refusal, or None.
+    """
+    if not isinstance(content, dict) or "expectations" not in content:
+        return None
+    expectations = content["expectations"]
+    head = (
+        "Nothing was sent to OpenAEV: content.expectations must be an array of "
+        "objects, each with expectation_type, expectation_name, expectation_score "
+        "(and optionally expectation_description, expectation_expectation_group, "
+        "expectation_expected_security_platform_types), never type names."
+    )
+    tail = (
+        f" Allowed expectation_type values: {', '.join(INJECT_CONTENT_EXPECTATION_TYPES)}."
+        f" Example item: {_EXPECTATION_EXAMPLE}. Leave expectations out to keep the"
+        " contract's predefined ones."
+    )
+    if not isinstance(expectations, list):
+        return f"{head} Got {type(expectations).__name__}.{tail}"
+    for index, item in enumerate(expectations):
+        if not isinstance(item, dict):
+            return f"{head} Item {index} is {json.dumps(item)}.{tail}"
+        expectation_type = item.get("expectation_type")
+        if expectation_type not in INJECT_CONTENT_EXPECTATION_TYPES:
+            return f"{head} Item {index} has expectation_type {json.dumps(expectation_type)}.{tail}"
+    return None
+
 #: ``SecurityPlatform.SECURITY_PLATFORM_TYPE`` - the product families an
 #: expectation can be scoped to. Empty scope for a given expectation means
 #: "any security platform" (the legacy default).
