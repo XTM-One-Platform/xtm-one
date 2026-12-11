@@ -24048,7 +24048,6 @@
   "Destination": "Destination",
   "Last good push": "Last good push",
   "Findings pushed": "Pushed",
-  "Findings refreshed": "Refreshed",
   "Findings rejected": "Rejected",
   "Findings withdrawn": "Withdrawn",
   "Never pushed": "Never pushed",
@@ -24233,7 +24232,13 @@
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Nothing found: no open finding matches the filters on the pushed assets.",
   "The last run read only part of the findings, so it withdrew nothing.": "The last run read only part of the findings, so it withdrew nothing.",
-  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.",
-  "Its findings are no longer refreshed from the next run.": "Its findings are no longer refreshed from the next run.",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen."
+  "Asset names": "Asset names",
+  "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.",
+  "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.",
+  "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}",
+  "Assets outside this case": "Assets outside this case",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} and {count, plural, one {# more} other {# more}}",
+  "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {and # more asset} other {and # more assets}}",
+  "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}",
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}"
 }

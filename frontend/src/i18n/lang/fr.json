@@ -24048,7 +24048,6 @@
   "Destination": "Destination",
   "Last good push": "Dernier envoi réussi",
   "Findings pushed": "Envoyés",
-  "Findings refreshed": "Actualisés",
   "Findings rejected": "Refusés",
   "Findings withdrawn": "Retirés",
   "Never pushed": "Jamais envoyé",
@@ -24233,7 +24232,13 @@
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Rien de nouveau : {count, plural, one {# constat correspondant est} other {# constats correspondants sont}} déjà dans {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Rien trouvé : aucun constat ouvert ne correspond aux filtres sur les actifs envoyés.",
   "The last run read only part of the findings, so it withdrew nothing.": "La dernière exécution n'a lu qu'une partie des constats, elle n'a donc rien retiré.",
-  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "La prochaine exécution pousse {push, plural, one {# constat} other {# constats}} et actualise la dernière observation de {refresh, plural, one {# constat déjà envoyé} other {# constats déjà envoyés}}.",
-  "Its findings are no longer refreshed from the next run.": "Ses constats ne sont plus actualisés à partir de la prochaine exécution.",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One cesse d'actualiser les constats envoyés vers {module} : ils y vieillissent selon leur dernière observation."
+  "Asset names": "Noms des actifs",
+  "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Parmi les actifs du cas, l'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
+  "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Les signaux du cas ne nomment aucun actif : dans toute l'organisation, l'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
+  "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, one {# autre actif exécute {product} hors de ce cas et n'est pas compté} other {# autres actifs exécutent {product} hors de ce cas et ne sont pas comptés}}",
+  "Assets outside this case": "Actifs hors de ce cas",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} et {count, plural, one {# autre} other {# autres}}",
+  "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {et # autre actif} other {et # autres actifs}}",
+  "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {Sur # actif, les sources divergent : la lecture la plus récente compte, l'ancienne n'est pas comptée} other {Sur # actifs, les sources divergent : la lecture la plus récente compte, les anciennes ne sont pas comptées}}",
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset} : {source} a lu {version} le {date} ; {olderSource} a lu {olderVersion} le {olderDate}"
 }
