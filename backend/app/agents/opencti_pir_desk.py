@@ -340,6 +340,30 @@ _MARKING_CHECK = (
     "correct, never hiding it."
 )
 
+#: #4946: a draft whose approval item a person answered (or a run took) is under decision: the
+#: Gate answered run applies exactly what the person saw, so a concurrent run that kept writing
+#: into it voided the answer and re-asked. The item is read before the first write and again
+#: before each one; a draft under decision is never extended, the run's additions (delegated
+#: hunt and detection tasks included) go into a new draft with its own approval item.
+_DRAFT_UNDER_DECISION = (
+    "\nA draft under decision is never extended. Before the first write into the stored draft of a "
+    "PIR (an entity or a report added to its standing case, a marking, a hunt package, a detection "
+    "set, a task you delegate to write into it), read its approval item: list_work_items with "
+    f"correlation key {DRAFT_APPROVAL_PREFIX} followed by the draft id, any status. When that item "
+    "no longer waits for a person (an answer stamped on it, needs_human false, claimed or in progress "
+    "by a run, done or cancelled), the draft is under decision: write nothing into it and never "
+    "select it with use_opencti_draft. Create a new draft with create_opencti_draft for this run's "
+    "additions, store its id as the pending_draft_id of that PIR next to the case id in shared state "
+    f"{STATE_KEY} (one pending draft per PIR, reused by the next run while its own item waits for a "
+    "person; the draft under decision keeps its draft id until the gate answer applies it), name the "
+    "new draft by its full id in every brief you delegate (a hunt or detection task writes into the "
+    "new draft, never into the one under decision), and file the new draft's own approval item as "
+    "below. Read the item again immediately before each later write into a draft: an answer can "
+    "land during the run, and an item that no longer waits for a person moves the rest of this "
+    "run's writes to a new draft. Only a draft whose item still waits for a person (or has none "
+    "yet) is extended."
+)
+
 #: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
 #: staged draft is asked about once, by its own approval item. #4764: a run that extends a
 #: draft whose item is still open re-runs the marking check and rewrites that item's ask card,
@@ -369,7 +393,8 @@ _DRAFT_APPROVAL = (
     "write is refused because the item changed since your read, another run refreshed the card: "
     "read the draft and the item again, rebuild the card from both and write once more. When its item is no longer "
     "open (answered or closed), file nothing for it here: the gate answer and the draft card "
-    "check apply. Count each item you created in approval_items and each item you refreshed in "
+    "check apply, and the draft is under decision: this run's later writes go into a new draft "
+    "with its own item, never into it. Count each item you created in approval_items and each item you refreshed in "
     "approval_items_refreshed. Store the draft id next to the case id of its PIR in shared state "
     f"{STATE_KEY}."
 )
@@ -460,6 +485,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
             "detections built."
+            + _DRAFT_UNDER_DECISION
             + _UNFINISHED
             + _HITS
             + _DRAFT_APPROVAL
@@ -497,6 +523,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
             "detections built."
+            + _DRAFT_UNDER_DECISION
             + _UNFINISHED
             + _HITS
             + _DRAFT_APPROVAL
@@ -529,6 +556,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"{HITS_PREFIX} is a person's decision on baseline hits, not an unfinished package: carry "
             "out the option the person chose (tune the rule: have the Detection Rule Converter tune it "
             "in its draft), then complete the item with the answer and what was done."
+            + _DRAFT_UNDER_DECISION
             + _HITS
             + _DRAFT_APPROVAL
             + _DELEGATE_THEN_HAND_OVER
@@ -587,10 +615,12 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "check_opencti_draft_markings on the draft first and correct any downgrade it lists "
             "(add_opencti_marking), then validate exactly that "
             "draft with apply_opencti_draft, read the case back in the live data, keep its case id and "
-            f"clear the draft id in shared state {STATE_KEY}; when the tool is not offered, say in "
+            f"clear the draft id in shared state {STATE_KEY}; a pending_draft_id of that PIR (additions "
+            "staged while this draft was under decision) then becomes its draft id; when the tool is not offered, say in "
             "missing_context that the draft must be validated in OpenCTI and leave the ids as they are. "
             "Discarded: leave the draft for a person to delete in OpenCTI and clear its case id and "
-            f"draft id from the state. A key under {LOST_CASE_PREFIX} (a lost standing case): rebuild, "
+            "draft id from the state (a pending_draft_id becomes the draft id, decided by its own item). "
+            f"A key under {LOST_CASE_PREFIX} (a lost standing case): rebuild, "
             "create the case again and file its approval item as for any staged draft; leave, record "
             "the decision. Any other key (an indicator revocation): approved, revoke exactly the "
             "indicator the item names in OpenCTI and record it on its PIR case; rejected or deferred, "

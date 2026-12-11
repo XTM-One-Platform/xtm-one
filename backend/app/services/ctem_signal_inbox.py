@@ -61,6 +61,11 @@ CLAIM_LEASE_SECONDS = 120.0
 #: first, up to FRESH_SHARE of each batch, so a new detection records within one pass while a backlog drains.
 FRESH_WINDOW_SECONDS = 600.0
 FRESH_SHARE = 0.25
+#: #4973: the other-kinds lane. Up to OTHER_SHARE of each batch (at least one row) goes to the oldest deliveries
+#: that are not the bulk kind (``models.ctem_signal_inbox.OTHER_KINDS_WHERE``: OpenAEV, OpenCTI updates and
+#: deletes), so an OpenAEV result never waits behind 300k OpenCTI creates; a share it leaves unused goes back
+#: to the backlog.
+OTHER_SHARE = 0.2
 #: #4280: the per-delivery recording time the claim is sized with until one is measured (seconds).
 INITIAL_RECORD_SECONDS = 0.1
 #: #4280: the running mean of the recording time, measured by the drain (exponential, weight of a new value).
@@ -719,10 +724,15 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
 
     A live row is not dead-lettered and not under another drain's lease. The fresh lane takes the
     deliveries accepted in the last :data:`FRESH_WINDOW_SECONDS`, newest first, up to
-    :data:`FRESH_SHARE` of *limit* (at least one); the backlog fills the rest by the fewest attempts,
-    then the oldest. Both reads ``FOR UPDATE SKIP LOCKED``; the lease is written in the same
-    transaction, the caller commits. ``attempts`` is never moved here.
+    :data:`FRESH_SHARE` of *limit* (at least one); the other-kinds lane (#4973) the oldest deliveries
+    that are not OpenCTI creates, up to :data:`OTHER_SHARE` of *limit* (at least one), on the partial
+    index ``ix_ctem_signal_inbox_claim_other``; the backlog fills the rest by the fewest attempts,
+    then the oldest, so a lane's unused share is never lost. Every read is ``FOR UPDATE SKIP LOCKED``;
+    the lease is written in the same transaction, the caller commits. ``attempts`` is never moved here.
     """
+    from sqlalchemy import text
+
+    from app.models.ctem_signal_inbox import OTHER_KINDS_WHERE
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
     at = now or datetime.now(UTC)
@@ -742,6 +752,20 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
         .all()
     )
     rows = list(fresh)
+    if len(rows) < limit:
+        # #4973: the other kinds' share, oldest first: the predicate is the partial index's, literal, so the
+        # planner reads that index whatever the bulk kind's depth.
+        taken = [row.id for row in rows]
+        statement = (
+            select(Row)
+            .where(*live, text(OTHER_KINDS_WHERE))
+            .order_by(Row.attempts, Row.created_at)
+            .limit(min(limit - len(rows), max(1, int(limit * OTHER_SHARE))))
+            .with_for_update(skip_locked=True)
+        )
+        if taken:
+            statement = statement.where(Row.id.not_in(taken))
+        rows.extend(row for row in (await db.execute(statement)).scalars().all() if row.id not in taken)
     if len(rows) < limit:
         taken = [row.id for row in rows]
         statement = (
