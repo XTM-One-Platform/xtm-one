@@ -602,6 +602,13 @@ def register(
         if excluded:
             lines.append("Left out, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
+        if asset_ids:
+            # #4934: in place, the case scenario now targets these assets; the case note says so.
+            lines.append(
+                f"Targets now on the case scenario: {', '.join(asset_ids)}. Write them in the case note "
+                "(update_ctem_case note); a later full-scope run of this case launches with case_id and "
+                "the case's assets as asset_ids, which resets the targets to them."
+            )
         return True, "\n".join(lines)
 
     async def manage_openaev_simulation(
@@ -822,6 +829,23 @@ def register(
             platform_url=aev_ui_url(base_url, "exercise", sim_id),
         )
 
+    async def _case_of_scenario(scenario_id: str) -> tuple[str, str]:
+        """#4934: ``(case id, refusal)`` of a sample launch without ``case_id`` on a case's scenario.
+
+        One case still validating *scenario_id*: its id (the launch runs in place). Several: a
+        refusal naming them, nothing written. None: ``("", "")``, the generic sample copy.
+        """
+        from app.services.ctem_copy_simulation import launching_cases
+
+        cases = await launching_cases(scenario_id)
+        if len(cases) > 1:
+            return "", (
+                f"Scenario {scenario_id} is the validation scenario of {len(cases)} CTEM cases "
+                f"({', '.join(cases)}): launch it with case_id set to the case this sample validates; "
+                "a case scenario is sampled in place, never copied (#4934). Nothing was launched."
+            )
+        return (cases[0] if cases else ""), ""
+
     async def manage_openaev_scenario(
         action: str = "",
         scenario_id: str = "",
@@ -856,13 +880,23 @@ def register(
             prefix = ""
             requested_id = scenario_id
             case_ref = (case_id or "").strip()
+            if not case_ref and (sample or chosen):
+                # #4934: a sample of a case's own validation scenario is a case launch, never a copy.
+                case_ref, guard_note = await _case_of_scenario(scenario_id)
+                if guard_note:
+                    return guard_note
+                if case_ref:
+                    prefix = (
+                        f"Scenario {scenario_id} is the validation scenario of CTEM case {case_ref}: "
+                        "launched as a case launch (case_id), in place, never a copy (#4934).\n"
+                    )
             if case_ref:
                 ok, case_note = await _complete_in_place(
                     scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref
                 )
                 if not ok:
-                    return case_note
-                prefix = case_note + "\n"
+                    return prefix + case_note
+                prefix += case_note + "\n"
                 launched_id = scenario_id
             elif sample or chosen:
                 copy_id, sample_note = await _sample_copy(
@@ -1214,7 +1248,9 @@ def register(
                 "executes against live assets; without asset_ids the scenario's own targets, "
                 "the default scope; with asset_ids or inject_ids a sample: a copy of only those "
                 "injects on exactly those assets, never across platforms, the original "
-                "unchanged), 'schedule_recurrence' (recurrence_cron "
+                "unchanged; a CTEM case's own scenario is never copied: pass case_id, sample "
+                "included, and a sample of it without case_id runs in place as that case's launch), "
+                "'schedule_recurrence' (recurrence_cron "
                 "+ optional recurrence_start/recurrence_end), 'duplicate', "
                 "'healthcheck' (pre-flight checks), 'add_teams'/'remove_teams' "
                 "(team_ids), 'enable_players'/'disable_players' (team_id + player_ids)." + NAMING_RULE
@@ -1240,7 +1276,10 @@ def register(
                     "asset_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "launch: sample scope, the assets a copy of the scenario targets.",
+                        "description": (
+                            "launch: sample scope, the assets targeted (in place with case_id, "
+                            "else on a copy of the scenario)."
+                        ),
                     },
                     "inject_ids": {
                         "type": "array",
