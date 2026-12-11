@@ -1262,25 +1262,52 @@ jobs:
   # runs even when the run is cancelled (`always()`): skipped, it would count
   # as passed and let a pull request merge with no suite run. A job its event
   # skips counts as passed.
+  # The red job of a merge group concludes `cancelled` like the others: its
+  # fail-fast step cancels the run while the job is still running (run
+  # 48749056289, 11 Dec 2026). Only its failed step keeps `failure`, so the
+  # verdict reads the steps of the run's jobs (`actions: read`) to name it.
   verdict:
     name: CI verdict
     if: always()
     needs: [backend-lint, roi-invariants, tool-schema-budget, frontend-lint, frontend-gates, office-addin-lint, secrets, select, backend, browser-tool, frontend, frontend-unit, bootstrap, migrations, shard-weights]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key)=\(.value.result)"')
-          if [ -n "$bad" ]; then
-            for job in $bad; do
-              echo "::error::Job ${job%%=*} ended ${job#*=} (cancelled: it hit its timeout-minutes, or the merge group stopped at its first red job) - its log above has the cause."
-            done
-            exit 1
+          if [ -z "$bad" ]; then
+            echo "Every job passed or was skipped."
+            exit 0
           fi
-          echo "Every job passed or was skipped."
+          if ! red=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
+                       --jq '.jobs[] | select(.status == "completed") | . as $job | .steps[]? | select(.conclusion == "failure") | "\($job.name)\t\(.name)\t\($job.html_url)"'); then
+            echo "::warning::Could not read the steps of the run's jobs: the failed job is among those below."
+            red=""
+          fi
+          while IFS=$'\t' read -r job step url; do
+            if [ -n "$job" ]; then echo "::error::$job failed at its step \"$step\" - its log has the cause: $url"; fi
+          done <<< "$red"
+          for job in $bad; do
+            result=${job#*=}
+            if [ "$result" = cancelled ] && [ -n "$red" ]; then
+              echo "Job ${job%%=*} ended cancelled: the run stopped at the red job above."
+            elif [ "$result" = cancelled ]; then
+              echo "::error::Job ${job%%=*} ended cancelled with no failed step: it hit its timeout-minutes, or the run was cancelled - its log has the cause."
+            else
+              echo "::error::Job ${job%%=*} ended failure - its log has the cause."
+            fi
+          done
+          exit 1
 
   # A red nightly run reaches nobody: the queue no longer runs every test, so
   # it is the full pass that catches what the selection missed. It opens an

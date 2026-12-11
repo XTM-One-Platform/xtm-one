@@ -563,6 +563,12 @@ jobs:
     needs: [select, shard, shard-weights]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    # The red shard of a merge group concludes `cancelled` like the others (its
+    # fail-fast step cancels the run while it runs): only its failed step keeps
+    # `failure`, so the check reads the steps of the run's jobs to name it.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Every shard passed
         env:
@@ -571,7 +577,21 @@ jobs:
           SHARDS: ${{ needs.shard.result }}
           # Nightly only: a run whose weights failed to publish is red, not silently stale.
           PUBLISH: ${{ needs.shard-weights.result }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          if [ "$SHARDS" = failure ] || [ "$SHARDS" = cancelled ]; then
+            if ! red=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
+                         --jq '.jobs[] | select(.status == "completed") | . as $job | .steps[]? | select(.conclusion == "failure") | "\($job.name)\t\(.name)\t\($job.html_url)"'); then
+              echo "::warning::Could not read the steps of the run's jobs."
+              red=""
+            fi
+            while IFS=$'\t' read -r job step url; do
+              if [ -n "$job" ]; then echo "::error::$job failed at its step \"$step\" - its log has the report and the service logs: $url"; fi
+            done <<< "$red"
+          fi
           if [ "$PUBLISH" = failure ] || [ "$PUBLISH" = cancelled ]; then
             echo "::error::Publishing the shard weights ended $PUBLISH - its job above has the cause."
             exit 1

@@ -87,6 +87,20 @@ def test_the_required_check_still_runs_on_a_cancelled_run(workflow: str) -> None
     assert _bare(_jobs(workflow)[REQUIRED[workflow]]["if"]).startswith("always()")
 
 
+@pytest.mark.parametrize("workflow", WORKFLOW_PARAMS)
+def test_the_required_check_names_the_job_whose_step_failed(workflow: str) -> None:
+    # The red job cancels the run while it still runs, so it concludes
+    # `cancelled` like the jobs it stopped: only its failed step says which it was.
+    job = _jobs(workflow)[REQUIRED[workflow]]
+    assert job.get("permissions") == {"contents": "read", "actions": "read"}
+    step = job["steps"][0]
+    assert _bare(step["env"].get("GH_TOKEN")) == "github.token"
+    assert _bare(step["env"].get("RUN_ATTEMPT")) == "github.run_attempt"
+    run = step["run"]
+    assert '"repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs"' in run
+    assert 'select(.conclusion == "failure")' in run
+
+
 def test_the_action_cancels_its_own_run_and_never_fails_the_job() -> None:
     action = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
     assert action["runs"]["using"] == "composite"
