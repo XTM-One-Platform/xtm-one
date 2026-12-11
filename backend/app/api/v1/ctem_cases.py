@@ -1123,6 +1123,24 @@ async def put_ctem_case_opening(
     return {**current, "changed": changed, "draining": draining}
 
 
+@router.get("/routing")
+async def get_ctem_case_routing(
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """How open cases get their owner (#4963), administrators only: the default case owner and its
+    seed, the decide groups and the count of open cases routed by each step.
+
+    Answers ``{default_owner, seed, decide_groups, open, counts}``; ``counts`` keys are
+    ``asset_group``, ``primary_asset``, ``default``, ``decider``, ``person`` and ``other``.
+    """
+    _require_xtm_one()
+    from app.services import ctem_case_owner as owner_of
+
+    primary = await get_primary(db)
+    return await owner_of.routing_overview(db, primary.id if primary is not None else None)
+
+
 @router.get("/pqc-compliance")
 async def ctem_pqc_compliance(
     db: AsyncSession = Depends(get_db),

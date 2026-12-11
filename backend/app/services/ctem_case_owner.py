@@ -618,6 +618,68 @@ def owner_details(events: Iterable[Any], *, system_actor: str = "system") -> dic
     return {"owner_reason": None, "owner_basis": None, "owner_contributors": []}
 
 
+#: The routing steps the CTEM settings list (#4963), in order, then a person's choice and the rest.
+ROUTING_BASES = ("asset_group", "primary_asset", "default", "decider", "person", "other")
+
+
+def count_bases(events: Iterable[Any], open_cases: int, *, system_actor: str = "system") -> dict[str, int]:
+    """How many open cases each routing basis owns (pure, #4963), from the newest ``owner`` event of each.
+
+    A case with no owner event, or one whose basis is ``kept`` or unknown, counts as ``other``, so the
+    counts always add up to *open_cases*.
+    """
+    counts = dict.fromkeys(ROUTING_BASES, 0)
+    seen = 0
+    for event in events:
+        basis = owner_details([event], system_actor=system_actor)["owner_basis"]
+        kind = basis.get("kind") if isinstance(basis, Mapping) else None
+        counts[kind if kind in counts else "other"] += 1
+        seen += 1
+    counts["other"] += max(open_cases - seen, 0)
+    return counts
+
+
+async def routing_overview(db: AsyncSession, organization_id: uuid.UUID | None) -> dict[str, Any]:
+    """The case routing the CTEM settings show (#4963): the default owner and the open cases per basis.
+
+    ``{default_owner, seed, decide_groups, open, counts}``: *default_owner* the stored setting (``""``
+    when never set), *seed* the ``CTEM_CASE_DEFAULT_OWNER`` value used in its place, *decide_groups*
+    the names of the groups granting ``decide`` with notify on, *counts* :func:`count_bases`.
+    """
+    from app.models.ctem_case import OPEN_STATES, CtemCase, CtemCaseEvent
+    from app.models.group import Group
+    from app.services.organization_context import current_version
+
+    event = CtemCaseEvent
+    scope = (CtemCase.organization_id == organization_id, CtemCase.state.in_(OPEN_STATES), CtemCase.demo.is_(False))
+    open_cases = int((await db.execute(select(func.count()).select_from(CtemCase).where(*scope))).scalar() or 0)
+    newest = (
+        select(event.case_id, event.kind, event.actor, event.reason, event.evidence)
+        .join(CtemCase, CtemCase.id == event.case_id)
+        .where(*scope, event.kind == "owner")
+        .order_by(event.case_id, event.at.desc())
+        .distinct(event.case_id)
+    )
+    events = (await db.execute(newest)).all()
+    groups = (
+        await db.execute(
+            select(Group.name)
+            .where(Group.ctem_access == "decide", Group.ctem_notify.is_(True))
+            .order_by(func.lower(Group.name))
+        )
+    ).scalars()
+    row = await current_version(db, organization_id)
+    profile = getattr(row, "profile", None) or {}
+    stored = str(profile.get("case_default_owner") or "").strip() if isinstance(profile, Mapping) else ""
+    return {
+        "default_owner": stored,
+        "seed": default_owner_email(),
+        "decide_groups": [str(name) for name in groups if name],
+        "open": open_cases,
+        "counts": count_bases(events, open_cases),
+    }
+
+
 def routed_mark(route: Route, fingerprint: str) -> str:
     """The routing mark a case keeps after *route* (pure): :data:`ROUTED`, or with the owner texts' *fingerprint*.
 

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * How a CTEM case gets its owner (#4963): the four routing steps in order, each with where it is set and
+ * the count of open cases it routed, and the default case owner (step 3) an administrator edits here: an
+ * account or a platform group (a team). Saved through PATCH with `case_default_owner` alone (#1752); the
+ * backend writes one audit entry and the next case sweep routes the open fallback cases again, never a case
+ * a person assigned. Read from GET /ctem-cases/routing (administrators only).
+ */
+import { useState } from "react";
+import { Icon, Spinner } from "@filigran/design-system";
+
+import { Button } from "@/components/ui/button";
+import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
+import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
+import { useToast } from "@/components/ui/toast";
+import { useUserDirectory } from "@/hooks/api/useAuthApi";
+import { CTEM_CASE_ROUTING_BASES, useCtemCaseRouting, type CtemCaseRouting, type CtemCaseRoutingBasis } from "@/hooks/api/useCtemCasesApi";
+import { useGroups } from "@/hooks/api/useGroupApi";
+import { useOrganizationContext, usePatchOrganizationContext } from "@/hooks/api/useOrganizationContextApi";
+import { useAuth } from "@/hooks/useAuth";
+import { useFormatter } from "@/i18n";
+
+/** The value of the "no default owner" choice: the decider takes the case. */
+const NO_DEFAULT = "";
+
+type Translate = ReturnType<typeof useFormatter>["t_i18n"];
+
+/** The four routing steps (#4963), in the order the routing tries them. */
+export const ROUTING_STEPS = CTEM_CASE_ROUTING_BASES.slice(0, 4) as readonly CtemCaseRoutingBasis[];
+
+/** The name of a routing step. */
+export function stepLabel(step: CtemCaseRoutingBasis, t: Translate): string {
+  switch (step) {
+    case "asset_group":
+      return t("Asset group owner");
+    case "primary_asset":
+      return t("Primary asset owner");
+    case "default":
+      return t("Default case owner");
+    default:
+      return t("CTEM decider");
+  }
+}
+
+/** Where a routing step is set, in one line. */
+export function stepSource(step: CtemCaseRoutingBasis, routing: CtemCaseRouting, t: Translate, list: (names: string[]) => string): string {
+  switch (step) {
+    case "asset_group":
+      return t("The owner of the asset group holding the most affected assets, set in CTEM > Inventory.");
+    case "primary_asset":
+      return t("The owner of the primary asset the case reaches, set in CTEM > Inventory.");
+    case "default":
+      return t("The account or team below, used when no asset group or primary asset has an owner.");
+    default:
+      return routing.decide_groups.length === 1
+        ? t("The group {name}, as a team: the only group that decides with notifications on, set in Settings > Groups.", { name: routing.decide_groups[0] })
+        : routing.decide_groups.length > 1
+          ? t("The first member of the groups that decide with notifications on ({names}), set in Settings > Groups.", { names: list(routing.decide_groups) })
+          : t("No group decides with notifications on: the first active administrator.");
+  }
+}
+
+export function CaseRoutingCard({ id }: { id?: string }) {
+  const { t_i18n, intl } = useFormatter();
+  const { toast } = useToast();
+  const { isAdmin } = useAuth();
+  const { data: routing, isError } = useCtemCaseRouting(isAdmin);
+  const { data: context } = useOrganizationContext();
+  const save = usePatchOrganizationContext();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const { data: groups } = useGroups();
+  const { data: people } = useUserDirectory(query);
+
+  if (!isAdmin) return null;
+
+  const stored = context?.profile.case_default_owner?.trim() ?? routing?.default_owner ?? "";
+  const dirty = draft !== null && draft.trim() !== stored;
+  const term = query.trim().toLowerCase();
+  const groupOptions: SelectOption[] = (groups ?? [])
+    .filter((g) => !term || g.name.toLowerCase().includes(term))
+    .map((g) => ({ value: g.name, label: g.name, group: t_i18n("Teams"), description: t_i18n("{count, plural, =0 {no member} one {# member} other {# members}}", { count: g.member_count }) }));
+  const peopleOptions: SelectOption[] = (people ?? []).map((p) => ({ value: p.email, label: p.full_name || p.email, description: p.email, group: t_i18n("People") }));
+  const current = draft ?? stored;
+  const kept = current && ![...groupOptions, ...peopleOptions].some((o) => o.value.toLowerCase() === current.toLowerCase()) ? [{ value: current, label: current }] : [];
+
+  const onSave = () => {
+    if (!context || draft === null) return;
+    save.mutate(
+      { fields: { case_default_owner: draft.trim() }, based_on_version: context.version ?? null },
+      {
+        onSuccess: () => {
+          setDraft(null);
+          setQuery("");
+          toast({ title: t_i18n("Default case owner saved. Open cases routed by a fallback move at the next case sweep."), variant: "success" });
+        },
+        onError: (err) => toast({ title: t_i18n("Default case owner was not saved"), description: err.message, variant: "error" }),
+      },
+    );
+  };
+
+  const defaultLine = () => {
+    if (stored) return <span className="font-medium">{stored}</span>;
+    if (routing?.seed) {
+      return (
+        <span>
+          <span className="font-medium">{routing.seed}</span> <span className="text-default-secondary">{t_i18n("(from the deployment variable CTEM_CASE_DEFAULT_OWNER)")}</span>
+        </span>
+      );
+    }
+    return <span className="text-default-secondary">{t_i18n("None: the CTEM decider takes the case")}</span>;
+  };
+
+  return (
+    <SettingsCard
+      id={id}
+      data-testid="ctem-case-routing"
+      title={t_i18n("Case owner routing")}
+      description={t_i18n("A new CTEM case takes the owner of the first step that finds one, in this order. A case a person assigned keeps its owner.")}
+      action={
+        draft === null ? (
+          <Button
+            variant="secondary"
+            className="gap-1.5"
+            disabled={!context}
+            aria-label={t_i18n("Edit {name}", { name: t_i18n("Default case owner") })}
+            onClick={() => setDraft(stored)}
+            data-testid="ctem-case-routing.edit"
+          >
+            <Icon name="pencil" size={16} aria-hidden /> {t_i18n("Edit")}
+          </Button>
+        ) : undefined
+      }
+    >
+      {!routing ? (
+        isError ? (
+          <p className="text-default-secondary">{t_i18n("The case routing could not be read.")}</p>
+        ) : (
+          <Spinner size="sm" label={t_i18n("Loading")} />
+        )
+      ) : (
+        <div className="space-y-4">
+          <ol className="divide-y divide-[var(--border-elevation-subtle)] rounded-sm border border-elevation-subtle" data-testid="ctem-case-routing.steps">
+            {ROUTING_STEPS.map((step, index) => {
+              const labelId = `ctem-case-routing-${step}`;
+              return (
+                <li key={step} className="grid items-start gap-2 px-3 py-2 sm:grid-cols-[2rem_14rem_1fr_auto]" data-testid={`ctem-case-routing.step-${step}`}>
+                  <span className="text-default-secondary" aria-hidden>
+                    {index + 1}.
+                  </span>
+                  <span id={labelId} className="font-medium">
+                    {stepLabel(step, t_i18n)}
+                  </span>
+                  <span className="min-w-0 space-y-2">
+                    <span className="block text-default-secondary">{stepSource(step, routing, t_i18n, (names) => intl.formatList(names, { type: "conjunction" }))}</span>
+                    {step === "default" &&
+                      (draft !== null ? (
+                        <SearchableSelect
+                          aria-labelledby={labelId}
+                          className="w-full"
+                          options={[...kept, ...groupOptions, ...peopleOptions]}
+                          pinned={[{ value: NO_DEFAULT, label: t_i18n("None: the CTEM decider takes the case") }]}
+                          onSearchChange={setQuery}
+                          placeholder={t_i18n("Search a team or a person")}
+                          value={draft}
+                          onValueChange={setDraft}
+                        />
+                      ) : (
+                        <span className="block" data-testid="ctem-case-routing.default-owner-value">
+                          {defaultLine()}
+                        </span>
+                      ))}
+                  </span>
+                  <span className="whitespace-nowrap tabular-nums" data-testid={`ctem-case-routing.count-${step}`}>
+                    {t_i18n("{count, plural, =0 {no open case} one {# open case} other {# open cases}}", { count: routing.counts[step] ?? 0 })}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+          <p className="text-default-secondary" data-testid="ctem-case-routing.rest">
+            {t_i18n("{count, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}}", { count: routing.counts.person ?? 0 })}{" "}
+            {t_i18n("{count, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}", { count: routing.counts.other ?? 0 })}
+          </p>
+          {draft !== null && <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty} onSave={onSave} onCancel={() => { setDraft(null); setQuery(""); }} />}
+        </div>
+      )}
+    </SettingsCard>
+  );
+}
