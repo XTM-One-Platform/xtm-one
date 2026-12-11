@@ -49,13 +49,15 @@ const GATE_LABELS = {
 
 export const GATE_LABEL: Readonly<Record<string, string>> = GATE_LABELS;
 
-export type GateOutcome = "passed_automatically" | "waited" | "answered";
+/** `cancelled`: the wait ended with no answer, its decision withdrawn or the case closed (#4777). */
+export type GateOutcome = "passed_automatically" | "waited" | "answered" | "cancelled";
 
 /** What happened at a gate, in words. @i18n-keys */
 export const GATE_OUTCOME_LABEL = {
   passed_automatically: "Passed automatically",
   waited: "Waited for a person",
   answered: "Answered by a person",
+  cancelled: "Cancelled",
 } as const satisfies Record<GateOutcome, string>;
 
 /**
@@ -67,10 +69,11 @@ export const GATE_CARD_STATUS_LABEL = {
   passed_automatically: "Passed automatically",
   waited: "Waiting for a person",
   answered: "Answered by a person",
+  cancelled: "Cancelled",
 } as const satisfies Record<GateOutcome, string>;
 
 export function isGateOutcome(value: string | null | undefined): value is GateOutcome {
-  return value === "passed_automatically" || value === "waited" || value === "answered";
+  return value === "passed_automatically" || value === "waited" || value === "answered" || value === "cancelled";
 }
 
 /** A user id as the case history stores it (a gate answered by a person names them by id). */

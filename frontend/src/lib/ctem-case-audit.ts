@@ -166,10 +166,11 @@ function answeredClass(e: CtemCaseEvent, served: AutonomyClass): AutonomyClass {
  * How a waiting gate was answered (review of #1520, P3): the backend pairs the request
  * with any later event of the same gate key, so an answer whose outcome is
  * `passed_automatically` was given by policy (its `by` is the policy reason, not a
- * person); every other outcome was answered by a person.
+ * person); a `cancelled` end was answered by nobody (#4777: its decision withdrawn or the
+ * case closed); every other outcome was answered by a person.
  */
 export function gateAnswerKind(answer: { outcome: string | null } | null | undefined): "policy" | "person" | null {
-  if (!answer) return null;
+  if (!answer || answer.outcome === "cancelled") return null;
   return answer.outcome === "passed_automatically" ? "policy" : "person";
 }
 
