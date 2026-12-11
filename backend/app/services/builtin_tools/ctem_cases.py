@@ -2445,7 +2445,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 case = shown[0]
                 if copy_of is None and str(case_id or "").strip() and str(simulation_id or "").strip():
                     copy_of = await _copied_scenario(db, case, str(simulation_id).strip())
-                mismatch = "" if copy_of else _simulation_mismatch(case, case_id, simulation_id)
+                mismatch = "" if copy_of else _simulation_mismatch(case, case_id, simulation_id, validation_provider)
                 if mismatch:
                     return mismatch
                 now = datetime.now(UTC)
@@ -2818,7 +2818,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         owners = await copy_sim.scenario_owners(db, scenario, organization_id=getattr(case, "organization_id", None))
         return scenario if any(c == case.id for c, _s in owners) else None
 
-    def _simulation_mismatch(case: Any, case_id: str, simulation_id: str) -> str:
+    def _simulation_mismatch(case: Any, case_id: str, simulation_id: str, provider: str | None = None) -> str:
         """Why *simulation_id* cannot record a gap on *case*, empty when it can (#3333).
 
         Checked only when the caller named both the case and the simulation: the
@@ -2826,18 +2826,26 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         attack-path hop). A copy of the case's scenario launched outside its
         validation gate is not recorded: it is recorded first with
         record_ctem_case_validation, so the case's history shows what was run.
+        #5026: a validation whose raw ``ref`` from *provider* is the simulation also counts,
+        the rule ``case_ids_for_validation_ref`` applies on the path without a case id.
+        A refusal lists the validation references the case holds, raw.
         """
         from app.services.ctem_case_delete import case_simulations
 
         simulation = str(simulation_id or "").strip()
         if not simulation or not str(case_id or "").strip():
             return ""
-        recorded = case_simulations(case)
-        if simulation in recorded:
+        if simulation in case_simulations(case):
             return ""
-        named = ", ".join(recorded[:5]) if recorded else "none"
+        wanted = str(provider or "").strip()
+        entries = [v for v in getattr(case, "validations", None) or [] if isinstance(v, dict)]
+        if wanted and any(v.get("provider") == wanted and v.get("ref") == simulation for v in entries):
+            return ""
+        refs = [f"{v.get('provider') or '?'}/{v.get('kind') or '?'}/{v.get('ref')}" for v in entries if v.get("ref")]
+        named = ", ".join(refs[:5]) if refs else "none"
         return (
-            f"Simulation {simulation} is not a validation of case {case.id} (the case records: {named}). "
+            f"Simulation {simulation} is not a validation of case {case.id} "
+            f"(the case records, provider/kind/ref: {named}). "
             "If it ran a copy of the case's validation scenario, record it on the case first with "
             "record_ctem_case_validation, then propose again; else pass the case this simulation validates. "
             "Nothing was written; the same arguments fail again."
