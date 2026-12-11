@@ -1457,7 +1457,9 @@ async def join_held_signal(
     """
     decision = signal.decision if isinstance(signal.decision, dict) else {}
     held = decision.get("reason_code")
-    if signal.case_id is not None or decision.get("outcome") != "watchlist" or held not in ADMISSION_HOLD_CODES:
+    # A gate row the caller built without a case link (a recheck or test stand-in) reads as not in a case.
+    in_case = getattr(signal, "case_id", None) is not None
+    if in_case or decision.get("outcome") != "watchlist" or held not in ADMISSION_HOLD_CODES:
         return None
     from app.services import ctem_case_opening as case_opening
 
