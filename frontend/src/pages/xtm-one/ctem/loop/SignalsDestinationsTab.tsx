@@ -7,8 +7,9 @@
  * module), Not supported (the module answers it has no push for findings yet), Off, On or Paused. An administrator
  * enables a module through a dialog (the run-as user, the kinds the module accepts and the `finding_*` filters, a
  * Preview of what the next run would push and withdraw, then Enable), edits its filters, pauses or resumes it,
- * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), and purges or restores a
- * source of it. A reader sees the cards without the controls.
+ * disables it (the findings XTM One pushed are withdrawn at the next run, confirmed first), purges or restores a
+ * source of it, and runs it now with Sync now (#5058: queued for the next scheduler tick, the card read again until the
+ * run lands and shows its counts). A reader sees the cards without the controls.
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -35,6 +36,7 @@ import {
   usePreviewDestination,
   usePurgeDestinationSource,
   useSwitchDestination,
+  useSyncDestinationNow,
   type DestinationFindingFilters,
   type DestinationModuleState,
   type DestinationModuleView,
@@ -408,9 +410,14 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
   const [confirmDialog, confirm] = useConfirm();
   const [editing, setEditing] = useState(false);
   const switching = useSwitchDestination();
+  const syncing = useSyncDestinationNow();
   const name = moduleName(module);
   const state = view?.state;
   const run = view?.destination;
+  const runStatus = view?.run_status ?? null;
+
+  const syncNow = () =>
+    syncing.mutate({ module }, { onError: (err) => toast({ title: t_i18n("The sync did not start"), description: err.message, variant: "error" }) });
 
   const act = async (action: "pause" | "resume" | "disable") => {
     if (action === "disable") {
@@ -448,7 +455,13 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         {state === "unreachable" && <ModuleNoAnswer module={module} cause={view?.unreachable_cause ?? ""} onRetry={onRetry} />}
         {state === "not_supported" && <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
         {run && (state === "on" || state === "paused") && (
-          <dl className="grid grid-cols-3 gap-2" data-testid="ctem-destination-counts">
+          <dl className="grid grid-cols-2 gap-2" data-testid="ctem-destination-counts">
+            {typeof run.matched === "number" && (
+              <div>
+                <dt className="content-compact text-default-secondary">{t_i18n("Findings matched")}</dt>
+                <dd>{n.count(run.matched)}</dd>
+              </div>
+            )}
             <div>
               <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
               <dd>{n.count(run.pushed)}</dd>
@@ -461,34 +474,43 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Findings rejected")}</dt>
               <dd>{n.count(run.rejected)}</dd>
             </div>
-            <div className="col-span-3">
+            <div className="col-span-2" data-testid="ctem-destination-last-run">
+              <dt className="content-compact text-default-secondary">{t_i18n("Last run")}</dt>
+              <dd>{run.last_run_at ? <DateTimeCell value={run.last_run_at} /> : t_i18n("Never")}</dd>
+            </div>
+            <div className="col-span-2">
               <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
               <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
             </div>
             {(view?.filters.finding_providers?.length ?? 0) > 0 && (
-              <div className="col-span-3" data-testid="ctem-destination-sources">
+              <div className="col-span-2" data-testid="ctem-destination-sources">
                 <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
                 <dd className="break-words">{formatList((view?.filters.finding_providers ?? []).map(providerDisplayName), locale)}</dd>
               </div>
             )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
-              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
+              <p className="col-span-2 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
                 {run.matched > 0
                   ? t_i18n("Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.", { count: run.matched, module: name })
                   : t_i18n("Nothing found: no open finding matches the filters on the pushed assets.")}
               </p>
             )}
             {run.partial && (
-              <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-partial">
+              <p className="col-span-2 content-compact text-default-secondary" data-testid="ctem-destination-partial">
                 {t_i18n("The last run read only part of the findings, so it withdrew nothing.")}
               </p>
             )}
             {run.error && (
-              <div className="col-span-3">
+              <div className="col-span-2">
                 <ModuleNoAnswer module={module} cause={run.error} lastRun />
               </div>
             )}
           </dl>
+        )}
+        {state === "on" && runStatus && (
+          <p className="content-compact text-default-secondary" role="status" data-testid="ctem-destination-run-status">
+            {runStatus === "running" ? t_i18n("Sync running...") : t_i18n("Sync queued: it starts within a minute.")}
+          </p>
         )}
         {admin && view && (state === "on" || state === "paused") && <PurgedSources view={view} />}
         {admin && view && (
@@ -502,6 +524,11 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               // One row at 1080 and 1728 (UX r1 B4 on #4816): Edit filters as the button, Pause or Resume and Disable in
               // the shared OverflowMenu, as on the Sources rows.
               <>
+                {state === "on" && (
+                  <Button size="sm" variant="secondary" onClick={syncNow} disabled={Boolean(runStatus) || syncing.isPending} data-testid="ctem-destination-sync-now">
+                    {t_i18n("Sync now")}
+                  </Button>
+                )}
                 <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
                   {t_i18n("Edit filters")}
                 </Button>

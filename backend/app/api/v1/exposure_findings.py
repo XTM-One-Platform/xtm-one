@@ -324,6 +324,31 @@ async def _audit_destination(db: AsyncSession, user: User, row: Any, summary: st
     )
 
 
+# Declared before the pause / resume / disable route: its {action} would match "sync-now" and refuse it (422).
+@router.post("/destination-modules/{module}/sync-now")
+async def sync_destination_module_now(
+    module: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Queue the destination's run for the scheduler's next tick (#5058): 409 when off or paused, nothing
+    queued twice while a run is queued or running. The card polls ``run_status`` until the run lands."""
+    _require_xtm_one()
+    from app.services import exposure_destinations as dest
+
+    row = await _module_sync_or_404(db, module)
+
+    async def go() -> bool:
+        return await dest.sync_now(row, module)
+
+    if await _module_call(go):
+        await _audit_destination(db, user, row, f"Queued a sync now of the findings push to {module}")
+        await db.commit()
+    else:
+        await db.rollback()  # a run is already queued or running: nothing written
+    return await dest.module_view(db, module, user.id)
+
+
 @router.post("/destination-modules/{module}/{action}")
 async def switch_destination_module(
     module: str,
