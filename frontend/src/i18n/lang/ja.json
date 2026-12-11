@@ -20250,7 +20250,6 @@
   "The ticket priority for a case of this severity, as the ticketing system names it. Example: Highest in Jira, 1 in ServiceNow. Used by the CTEM case sync on create and update. Empty: the default named under the field.": "この重大度のケースに対するチケットの優先度(チケットシステムでの名前)。例: Jira の Highest、ServiceNow の 1。CTEMケース同期が作成と更新で使用します。空の場合: フィールドの下に示す既定値。",
   "Your own ticket status names mapped to the case ticket status. Example: Jira Ready for QA to Done. Read by the CTEM case sync before the system's own status categories. Empty: the system's categories alone decide (To Do, In Progress, Done; New, In Progress, Resolved).": "独自のチケットステータス名をケースのチケットステータスに対応付けます。例: Jira の Ready for QA を完了に。CTEMケース同期がシステム自身のステータスカテゴリより先に読みます。空の場合: システムのカテゴリだけで決まります(To Do、In Progress、Done、New、In Progress、Resolved)。",
   "Whether a ticket moved to done asks for the case's re-test. Example: the owner closes the ticket, the re-test runs, the case resolves only if it passes. Used by the CTEM case sync. Off: a done ticket changes nothing on the case.": "完了にしたチケットがケースの再テストを求めるかどうか。例: 担当者がチケットを閉じると再テストが実行され、合格した場合のみケースが解決されます。CTEMケース同期が使用します。オフの場合: 完了したチケットはケースに何も変更しません。",
-  "What the CTEM case sync does with the ticket when a failed re-test reopens its case. Example: reopen the same ticket, or open a new one linked to it. Default: reopen the same ticket.": "再テストの失敗でケースが再オープンされたときに、CTEMケース同期がチケットをどう扱うか。例: 同じチケットを再オープンする、またはリンクした新しいチケットを作成する。既定: 同じチケットを再オープン。",
   "Whether the ticket's due date is the case's SLA due date. Example: a P1 case due in 24 hours gives a ticket due the same day. Used by the CTEM case sync on create and update. Off: tickets carry no due date.": "チケットの期限をケースのSLA期限にするかどうか。例: 24時間以内が期限のP1ケースは、同じ日が期限のチケットになります。CTEMケース同期が作成と更新で使用します。オフの場合: チケットに期限は付きません。",
   "Primary asset: {name}": "主要資産: {name}",
   "Scope criticality: {level}": "スコープの重要度: {level}",
@@ -24048,7 +24047,6 @@
   "Destination": "送信先",
   "Last good push": "最後に成功した送信",
   "Findings pushed": "送信済み",
-  "Findings refreshed": "更新済み",
   "Findings rejected": "却下",
   "Findings withdrawn": "取り下げ",
   "Never pushed": "未送信",
@@ -24214,7 +24212,13 @@
   "Agent read, next try {date}: {what}": "エージェントによる読み取り、次回試行 {date}: {what}",
   "Agent read: {what}": "エージェントによる読み取り: {what}",
   "Agent read (list cell)": "エージェント読み取り",
-  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "次回の実行で {push, plural, other {# 件の検出事項}}を送信し、送信済みの{refresh, plural, other {# 件の検出事項}}の最終確認日時を更新します。",
-  "Its findings are no longer refreshed from the next run.": "次回の実行から、その検出事項は更新されなくなります。",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One は {module} に送信した検出事項の更新を停止します。検出事項は最終確認日時に従って古くなります。"
+  "What the CTEM case sync does with the ticket when a failed re-test reopens its case. Example: reopen the same ticket with a comment naming the case and the reason, open a new one linked to it, or reopen nothing and note it on the case. A ticket its owner closed as Won't Do is never reopened. Default: reopen the same ticket.": "再テストの失敗でケースが再オープンされたときに、CTEMケース同期がチケットをどう扱うか。例: ケースと理由を記したコメント付きで同じチケットを再オープンする、リンクした新しいチケットを作成する、または何も再オープンせずケースに記録する。担当者がWon't Doで閉じたチケットは再オープンされません。既定: 同じチケットを再オープン。",
+  "Reopen nothing, note it on the case": "再オープンせず、ケースに記録",
+  "Jira only: the resolution of a closed ticket mapped to the case ticket status. Example: Out of scope to Cancelled. Read after the status mapping. A ticket read Cancelled is detached from its case: no re-test, never reopened. Empty: Won't Do, Cancelled, Declined and Duplicate are Cancelled, any other resolution follows the status.": "Jiraのみ: クローズしたチケットの解決状況をケースのチケットステータスに対応付けます。例: Out of scope をキャンセルに。ステータスの対応付けの後に参照されます。キャンセルと判定されたチケットはケースから切り離され、再テストも再オープンもされません。空欄: Won't Do、Cancelled、Declined、Duplicate はキャンセル、その他の解決状況はステータスに従います。",
+  "Resolution mapping": "解決状況の対応付け",
+  "Won't Do, Cancelled, Declined and Duplicate are Cancelled": "Won't Do、Cancelled、Declined、Duplicate はキャンセル",
+  "A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.": "クローズしたチケットの解決状況名をケースのチケットステータスに対応付けます。キャンセルと判定されたチケットはケースから切り離され、再オープンされません。",
+  "Ticket resolution name": "チケットの解決状況名",
+  "Out of scope": "対象外",
+  "Map a resolution": "解決状況を対応付け"
 }
