@@ -99,10 +99,29 @@ def _cpu_lane() -> asyncio.Semaphore:
     return lane
 
 
+#: #4671: the thread CPU clock, bound once: a test replacing this module's ``time`` keeps the lane timing.
+_thread_time = time.thread_time
+
+
+def _timed_cpu[T](work: Callable[[], T]) -> tuple[T, float]:
+    """#4671: *work*'s result and the CPU seconds its thread spent on it (run in the lane's thread)."""
+    started = _thread_time()
+    answer = work()
+    return answer, _thread_time() - started
+
+
 async def run_in_cpu_lane[T](work: Callable[[], T]) -> T:
-    """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free."""
+    """#4671: *work* (pure, CPU-bound) in a thread once a place of the loop's CPU lane is free.
+
+    The CPU seconds the thread spent go to the signal inbox pass under way, named after the work
+    (``resolve``, ``decide``): the pass log then splits the process CPU between the loop and the lane.
+    """
+    from app.services.ctem_signal_inbox import add_lane_cpu
+
     async with _cpu_lane():
-        return await asyncio.to_thread(work)
+        answer, seconds = await asyncio.to_thread(_timed_cpu, work)
+    add_lane_cpu(getattr(getattr(work, "func", work), "__name__", "work"), seconds)
+    return answer
 
 
 #: #4280: set by the signal inbox drain: the record-time gate takes no OpenCTI or OpenCRQ read.
