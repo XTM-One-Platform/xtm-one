@@ -167,6 +167,8 @@ _RUN_SCHEMA: dict[str, Any] = {
         "hunt_packages": {"type": "array", "items": {"type": "string"}},
         "detections": {"type": "array", "items": {"type": "string"}},
         "approval_items": {"type": "array", "items": {"type": "string"}},
+        # #4764: the open approval items whose ask card this run rewrote to the draft as it stands.
+        "approval_items_refreshed": {"type": "array", "items": {"type": "string"}},
         "hunt_hits": {
             "type": "array",
             "items": {"type": "string"},
@@ -291,7 +293,7 @@ _HITS = (
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
 #: validate it.
 _MARKING_CHECK = (
-    "Before you file a draft's approval item, run check_opencti_draft_markings on that draft. "
+    "Before you file or refresh a draft's approval item, run check_opencti_draft_markings on that draft. "
     "Each object it lists as marked lower than an object it references: raise it to the stricter "
     "marking with add_opencti_marking, or remove the citing text or link, then run the check "
     "again; file the item only once the check says no downgrade. A partial check (it says Partial "
@@ -303,7 +305,9 @@ _MARKING_CHECK = (
 )
 
 #: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
-#: staged draft is asked about once, by its own approval item.
+#: staged draft is asked about once, by its own approval item. #4764: a run that extends a
+#: draft whose item is still open re-runs the marking check and rewrites that item's ask card,
+#: so a validate answer never covers content the person was not shown.
 _DRAFT_APPROVAL = (
     "\n" + _MARKING_CHECK + " "
     "Every OpenCTI draft this run created or extended (the standing case, a hunt package, a "
@@ -311,9 +315,16 @@ _DRAFT_APPROVAL = (
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
     "data?), the draft link and what it holds, the options validate and discard with their effect, "
-    "your recommendation. Read list_work_items with that correlation key first, any status: a "
-    "draft that already has its item gets no second one. Count each item you created in "
-    "approval_items. Store the draft id next to the case id of its PIR in shared state "
+    "your recommendation. Read list_work_items with that correlation key first, any status, and "
+    "never create a second item for a draft. When the draft already has an open approval item, "
+    "refresh it instead: run the marking check again on the draft as it stands now, after this "
+    "run's additions, then rewrite that item's card with update_work_item and ask: the question "
+    "unchanged, a context naming what the draft holds now (counts by object type) and what this "
+    "run added, the marking check result, the options validate and discard with their effect, "
+    "and your recommendation; a note alone never changes the card. When its item is no longer "
+    "open (answered or closed), file nothing for it here: the gate answer and the draft card "
+    "check apply. Count each item you created in approval_items and each item you refreshed in "
+    "approval_items_refreshed. Store the draft id next to the case id of its PIR in shared state "
     f"{STATE_KEY}."
 )
 
