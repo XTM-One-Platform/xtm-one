@@ -46,6 +46,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { formatList } from "@/lib/format-list";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
 import { providerDisplayName } from "./signals-sources-model";
 
@@ -417,7 +418,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
 }
 
 function DestinationCard({ module, view, admin, onRetry }: { module: DestinationModule; view?: DestinationModuleView; admin: boolean; onRetry: () => void }) {
-  const { t_i18n } = useFormatter();
+  const { locale, t_i18n } = useFormatter();
   const { toast } = useToast();
   const n = useNumberFormat();
   const [confirmDialog, confirm] = useConfirm();
@@ -492,7 +493,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
             {(view?.filters.finding_providers?.length ?? 0) > 0 && (
               <div className="col-span-3" data-testid="ctem-destination-sources">
                 <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
-                <dd className="break-words">{(view?.filters.finding_providers ?? []).map(providerDisplayName).join(", ")}</dd>
+                <dd className="break-words">{formatList((view?.filters.finding_providers ?? []).map(providerDisplayName), locale)}</dd>
               </div>
             )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
