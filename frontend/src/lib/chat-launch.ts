@@ -39,7 +39,7 @@ export function chatDraftStorageKey(conversationId: string | null): string {
 }
 
 /** Where a launcher leaves the work item a new chat's draft is about (#4884): sent beside the text, never in it. */
-export const CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY = `${CHAT_DRAFT_STORAGE_KEY}:work-item`;
+const CHAT_LAUNCH_WORK_ITEM_STORAGE_KEY = `${CHAT_DRAFT_STORAGE_KEY}:work-item`;
 
 /** Where a launcher marks *conversationId*'s draft to be sent on arrival (#4773). */
 export function chatAutoSendStorageKey(conversationId: string): string {
