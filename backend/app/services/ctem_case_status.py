@@ -193,6 +193,7 @@ def after_evidence_request(
     parked: bool,
     actor: str,
     agent_read: dict[str, object] | None = None,
+    unreadable: dict[str, object] | None = None,
 ) -> CtemCaseEvent | None:
     """The status the case's open evidence requests imply (*pending*, oldest first); ``None``: no move.
 
@@ -200,17 +201,22 @@ def after_evidence_request(
     A case in scoping with one waits on the person asked: ``waiting_decision``.
     A case *parked* there by an evidence request goes back to ``analyzing`` once none is open; when
     the requests left are agent reads (*agent_read*: the oldest, ``ctem_gate_order.agent_evidence_wait``)
-    the reason names the read, its agent and next try instead of a decision.
+    the reason names the read, its agent and next try instead of a decision. When the requests left are
+    facts no connected source reads (*unreadable*, ``ctem_gate_order.unreadable_evidence``, #4877), the
+    reason says so with the sources checked and the remediation proposed: no person is asked to collect it.
     A case waiting on a gate, or past scoping, is never moved here.
     """
     if pending and case.state in EVIDENCE_PARK_FROM:
         return move(case, "waiting_decision", at, actor=actor, reason=evidence_wait_reason(pending))
     if not pending and parked and case.state == "waiting_decision":
-        reason = (
-            agent_read_reason(agent_read)
-            if agent_read
-            else "every evidence request answered: scoping resumes"
-        )
+        from app.services.ctem_gate_order import unreadable_reason
+
+        if agent_read:
+            reason = agent_read_reason(agent_read)
+        elif unreadable:
+            reason = unreadable_reason(unreadable)
+        else:
+            reason = "every evidence request answered: scoping resumes"
         return move(case, "analyzing", at, actor=actor, reason=reason)
     return None
 

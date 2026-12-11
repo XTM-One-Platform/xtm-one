@@ -2570,7 +2570,9 @@ def record_evidence_request(
     and ``open`` (asked, the default) or ``answered`` (the fact was read or confirmed; *what* names the
     request it answers). ``reader`` (#4849) says who answers an open request: ``person`` (the default) or
     ``agent``, a fleet member reading it through a bound integration, with that ``agent`` and the loop's
-    ``next_try_at``; an agent read never parks the case on a decision.
+    ``next_try_at``; an agent read never parks the case on a decision. ``none`` (#4877): no connected source
+    reads the fact; it names the ``sources`` checked and the ``remediation`` proposed (what to do and the
+    readable proof of it), never parks the case on a person and goes to the ``ctem.mobilize`` gate instead.
     One ``evidence_request`` event: ``to`` the status, ``reason`` what, ``evidence`` the assets, ``from``
     the reader of an agent read (``ctem_gate_order.evidence_reader_value``). While a
     request is open, the case goes to no close gate at scoping (``ctem_gate_order.close_at_scoping_refusal``).
@@ -2578,7 +2580,7 @@ def record_evidence_request(
     (``ctem_case_status.after_evidence_request``): an open request parks a case in scoping on the person
     asked (``waiting_decision``), the last answer sends it back to ``analyzing``. The caller commits.
     """
-    from app.services.ctem_gate_order import EVIDENCE_READERS, evidence_reader_value
+    from app.services.ctem_gate_order import EVIDENCE_READERS, NO_READER, evidence_reader_value
 
     if not isinstance(request, dict):
         raise rules.CaseRuleError("evidence_request must be an object with what, assets and status")
@@ -2597,11 +2599,19 @@ def record_evidence_request(
     next_try = request.get("next_try_at")
     if next_try and rules.as_utc(_parse_when(next_try)) is None:
         raise rules.CaseRuleError("evidence_request.next_try_at must be an ISO-8601 date and time")
+    remediation = str(request.get("remediation") or "").strip()
+    if status == "open" and reader == NO_READER and not remediation:
+        raise rules.CaseRuleError(
+            "an evidence_request no connected source reads (reader none) names the remediation proposed and the "
+            "readable proof of it; file it as the ctem.mobilize gate, never as a person's question"
+        )
     from_value = (
         evidence_reader_value(
             reader,
             str(request.get("agent") or "").strip() or None,
             _iso(_parse_when(next_try)) if next_try else None,
+            sources=str(request.get("sources") or "").strip() or None,
+            remediation=remediation or None,
         )
         if status == "open"
         else None
@@ -2618,6 +2628,13 @@ def record_evidence_request(
         evidence=assets or None,
     )
     db.add(row)
+    if status == "open" and reader == NO_READER:
+        # The case says it in plain words on its history (#4877): not readable, sources checked, remediation.
+        from app.services.ctem_gate_order import evidence_reader, unreadable_reason
+
+        db.add(
+            _event(case.id, actor, "note", at, reason=unreadable_reason({"what": what, **evidence_reader(from_value)}))
+        )
     if history is not None:
         moved = _evidence_move(case, [*history, row], at, actor=actor)
         if moved is not None:
@@ -2646,7 +2663,7 @@ def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: st
     Only the requests a person answers park a case (#4849); a case parked while its open requests are
     all agent reads goes back to ``analyzing``, its reason naming the read, the agent and the next try.
     """
-    from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests
+    from app.services.ctem_gate_order import agent_evidence_wait, person_evidence_requests, unreadable_evidence
 
     ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or at)
     return case_status.after_evidence_request(
@@ -2656,7 +2673,54 @@ def _evidence_move(case: CtemCase, events: list[Any], at: datetime, *, actor: st
         parked=case_status.parked_on_evidence(case, events),
         actor=actor,
         agent_read=agent_evidence_wait(ordered),
+        unreadable=unreadable_evidence(ordered),
     )
+
+
+#: The result an evidence question item is cancelled with once no person is asked anything (#4877).
+UNREADABLE_QUESTION_RESULT = (
+    "cancelled: no connected source reads the fact and no person is asked to collect it; "
+    "the case goes to the remediation proposed (ctem.mobilize)"
+)
+
+
+async def cancel_unreadable_evidence_question(
+    db: AsyncSession, case: CtemCase, events: list[Any], *, now: datetime | None = None
+) -> int:
+    """Cancel the open ``ctem:evidence:<case>`` item once no open request is a person's (#4877); how many.
+
+    A request no connected source reads is answered by a remediation, never by a person: the card that
+    asked the person is withdrawn, its decision rows cancelled. A case still holding a person's request
+    keeps its card. The caller commits.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_gate_order import person_evidence_requests, unreadable_evidence
+    from app.services.ctem_mobilize_premise import _cancel_decision_rows
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or datetime.now(UTC))
+    if person_evidence_requests(ordered) or unreadable_evidence(ordered) is None:
+        return 0
+    at = now or datetime.now(UTC)
+    items = (
+        (
+            await db.execute(
+                select(WorkItem).where(
+                    WorkItem.correlation_key == f"{EVIDENCE_ITEM_PREFIX}{case.id}",
+                    WorkItem.status.notin_(list(WORK_ITEM_TERMINAL_STATUSES)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for item in items:
+        item.status = "cancelled"
+        item.needs_human = False
+        item.completed_at = at
+        item.last_activity_at = at
+        item.result = UNREADABLE_QUESTION_RESULT
+        await _cancel_decision_rows(db, item.id, "no connected source reads the fact (#4877)")
+    return len(items)
 
 
 #: Most cases one sweep moves on their evidence requests.
@@ -2671,7 +2735,8 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
     answered, or all agent reads (#4849), goes back to ``analyzing``. It migrates the cases parked
     before the move existed, repairs the cases an agent read parked before #4849 (idempotent: a case
     back in ``analyzing`` is never parked again by a read) and catches an answer written by any other
-    path. No platform event: the board reads the status.
+    path. No platform event: the board reads the status. A case whose open requests are all facts no
+    connected source reads (#4877) has its open ``ctem:evidence:<case>`` card cancelled: no person collects.
 
     A question nobody holds any more is answered first (#4847): when the case has no open
     ``ctem:evidence:<case>`` item but one ended (cancelled or done without an answer event),
@@ -2704,6 +2769,8 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
         if case.id in withdrawn_by:
             events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
+        else:
+            await cancel_unreadable_evidence_question(db, case, events, now=now)
         moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
         if moved is not None:
             db.add(moved)

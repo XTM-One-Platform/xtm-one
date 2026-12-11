@@ -3087,14 +3087,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "Fact scoping lacks.",
+                        "description": "Fact scoping lacks; none: no source reads it.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
                             "status": {"type": "string", "enum": ["open", "answered"]},
-                            "reader": {"type": "string", "enum": ["person", "agent"]},
+                            "reader": {"type": "string", "enum": ["person", "agent", "none"]},
                             "agent": {"type": "string"},
                             "next_try_at": {"type": "string"},
+                            "sources": {"type": "string"},
+                            "remediation": {"type": "string"},
                         },
                         "required": ["what"],
                     },
@@ -3275,9 +3277,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="bulk_update_ctem_cases",
             description=(
-                "Apply one change (state with reason, owner, due date, note) to 1-200 CTEM cases as "
-                "update_ctem_case. Answers updated, failed {id, reason}, unchanged (already in that state), "
-                "pending (not reached in its 150 s budget: resend); close <=100 per call."
+                "Apply one change (state+reason, owner, due date, note) to 1-200 CTEM cases as "
+                "update_ctem_case. Answers updated, failed, unchanged, pending (resend); close <=100 per call."
             ),
             input_schema={
                 "type": "object",
