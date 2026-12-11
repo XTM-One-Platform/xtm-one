@@ -3577,7 +3577,7 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
     "'no case' without that read. Record every side finding in update_ctem_case side_findings "
     "(subject, subject_kind, trigger_path, source, evidence), never only in a note: each becomes a "
-    "signal, and a close is held until it is recorded."
+    "signal, and no close happens before it is recorded."
 )
 
 
