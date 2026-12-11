@@ -1598,6 +1598,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         answered_by: str = "",
         answered_option: str = "",
         currency: str = "",
+        summary: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1609,6 +1610,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return bad_id
         wanted = _uuid(case_id)
         try:
+            # The case facts lead the card a person decides on (#4793): required, before anything is read.
+            facts = decision_rules.case_summary(summary)
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
             decision_rules.figure_currency(currency, "")
@@ -1718,6 +1721,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         money.code,
                         await _gate_recipient(db),
                         money.line,
+                        facts,
                     )
                 case_loop.record_gate(
                     db,
@@ -1893,10 +1897,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         currency: str = "",
         recipient: str | None = None,
         rate_line: str = "",
+        summary: str = "",
     ) -> str:
         """One work item for a person with the unified decision ask; the existing one when it is still open.
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
+        *summary* is the case facts (#4793): they lead the card and the item description, the gate's
+        internals (its key, level and fleet) stay in one trailing references line.
         """
         from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
@@ -1906,16 +1913,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             parsed,
             recommendation,
             figures=decision.figures_shown,
-            reason=decision.reason,
+            reason=decision.ask_reason,
             currency=currency,
             severity=str(getattr(case, "severity", None) or ""),
             sla_due_at=getattr(case, "sla_due_at", None),
             rate_line=rate_line,
+            summary=summary,
+            case_url=case_page_url(case.id),
         )
         item = await create_work_item(
             user_id=str(scope),
             title=f"Remediation decision: {case.title}"[:200],
-            description=f"CTEM case {case.id}. Gate {decision_rules.GATE_KEY}. {decision.reason}.",
+            description=decision_rules.decision_description(summary, case_page_url(case.id), case.id, decision),
             owner_agent_id=agent_id,
             created_by_agent_id=agent_id,
             priority="high",
@@ -1937,11 +1946,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return {"relink_key": key}
         return {"recreate": True} if recreate else {}
 
-    async def _sync_ticket(case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False) -> str:
+    async def _sync_ticket(
+        case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False, steps: Any = None
+    ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
-        *recreate* opens a new one; the old ticket stays in the case history.
+        *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
+        carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
         """
         from app.core.config import settings as app_settings
         from app.core.database import async_session
@@ -1974,6 +1986,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
                 preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
+                # #4801: the steps the person approved at the Mobilize gate win; the argument is the fallback.
+                approved = await ctem_ticketing.approved_steps(db, shown[0].id) if opens else []
+                plan = approved or (ctem_ticketing.clean_steps(steps) if opens else [])
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
@@ -1982,6 +1997,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=by_person,
                     preconditions=preconditions,
+                    steps=plan,
                     **_relink_args(relink_key, recreate),
                 )
                 await db.commit()
@@ -2331,12 +2347,15 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         organization_id=org_id,
                         provider=str(validation_provider).strip(),
                         ref=str(simulation_id).strip(),
+                        # #4819: the loop often resolves the case before the desk reaches its gaps;
+                        # a closed case found here takes the closed-case branch below.
+                        include_closed=True,
                     )
                     wanted = found[0] if len(found) == 1 else None
                     if len(found) > 1:
                         return (
                             f"Simulation {simulation_id} validates several cases: "
-                            f"{', '.join(str(f) for f in found)}. Pass case_id."
+                            f"{', '.join(str(f) for f in found)}. Pass case_id; nothing was written."
                         )
                 copy_of: str | None = None
                 if wanted is None and str(simulation_id or "").strip():
@@ -3070,13 +3089,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "result": {"type": "string", "enum": ["passed", "not_exposed", "failed", "pending"]},
                     "kind": {"type": "string", "description": "validation or retest (default retest)."},
                     "mitigation_only": {"type": "boolean"},
-                    "note": {
-                        "type": "string",
-                        "description": (
-                            "Markdown: one **bold** outcome line, then up to 5 bullets of deciding facts "
-                            "(target, ports, blocker, assets not tested). No raw ids, no code statuses."
-                        ),
-                    },
+                    "note": {"type": "string"},
                     "not_tested": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -3138,7 +3151,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             description=(
                 "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
-                "threshold, tenant_wide, irreversible or preconditions."
+                "threshold, tenant_wide, irreversible or preconditions. summary (required) leads the card."
             ),
             input_schema={
                 "type": "object",
@@ -3169,7 +3182,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure name to its scenario, what-if or plan.",
+                                    "description": "Figure to its what-if or plan; expected_loss: the pair's one source.",
                                     "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
@@ -3185,11 +3198,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         },
                     },
                     "recommendation": {"type": "string", "description": "The key of the recommended option."},
+                    "summary": {
+                        "type": "string",
+                        "maxLength": _rd.SUMMARY_LIMIT,
+                        "description": (
+                            "The case facts in plain words, first on the card: what was observed (source, "
+                            "passive or active, when), what validation proved and how, why decide now."
+                        ),
+                    },
                     "currency": {"type": "string", "description": "ISO code the figures were read in."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
-                "required": ["case_id", "options", "recommendation"],
+                "required": ["case_id", "options", "recommendation", "summary"],
             },
             source=_SOURCE,
         ),
@@ -3203,6 +3224,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
+                    "steps": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Approved remediation steps, in order (create/recreate).",
+                    },
                 },
                 "required": ["case_id"],
             },

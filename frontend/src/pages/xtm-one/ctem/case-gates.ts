@@ -49,26 +49,15 @@ const GATE_LABELS = {
 
 export const GATE_LABEL: Readonly<Record<string, string>> = GATE_LABELS;
 
-/**
- * The short name of a gate where its card already says the phase and it shares the card with another gate
- * (Mobilization, Re-test and closure, #4805): a name, never a sentence. @i18n-keys
- */
-const GATE_SHORT_LABELS = {
-  "ctem.mobilize": "Mobilize",
-  "ctem.production_change": "Production change",
-  "ctem.accept_risk": "Accept risk",
-  "ctem.close_without_retest": "Close without re-test",
-} as const;
-
-export const GATE_SHORT_LABEL: Readonly<Record<string, string>> = GATE_SHORT_LABELS;
-
-export type GateOutcome = "passed_automatically" | "waited" | "answered";
+/** `cancelled`: the wait ended with no answer, its decision withdrawn or the case closed (#4777). */
+export type GateOutcome = "passed_automatically" | "waited" | "answered" | "cancelled";
 
 /** What happened at a gate, in words. @i18n-keys */
 export const GATE_OUTCOME_LABEL = {
   passed_automatically: "Passed automatically",
   waited: "Waited for a person",
   answered: "Answered by a person",
+  cancelled: "Cancelled",
 } as const satisfies Record<GateOutcome, string>;
 
 /**
@@ -80,10 +69,22 @@ export const GATE_CARD_STATUS_LABEL = {
   passed_automatically: "Passed automatically",
   waited: "Waiting for a person",
   answered: "Answered by a person",
+  cancelled: "Cancelled",
 } as const satisfies Record<GateOutcome, string>;
 
 export function isGateOutcome(value: string | null | undefined): value is GateOutcome {
-  return value === "passed_automatically" || value === "waited" || value === "answered";
+  return value === "passed_automatically" || value === "waited" || value === "answered" || value === "cancelled";
+}
+
+/**
+ * The detail of a gate row of the History (Table and Timeline): the gate in words alone. A gate
+ * that ended with no answer names its outcome in the Autonomy chip, "Cancelled" with the ban
+ * icon, where every sibling gate row shows its own (#4777, UX round 2 on #4813, B1): a suffix
+ * on this text was cut by the truncated Action cell. Empty for a gate with no key.
+ */
+export function gateRowDetail(e: Pick<CtemCaseEvent, "from">, t_i18n: (id: string) => string): string {
+  if (!e.from) return "";
+  return t_i18n(GATE_LABEL[e.from] ?? e.from);
 }
 
 /** A user id as the case history stores it (a gate answered by a person names them by id). */
