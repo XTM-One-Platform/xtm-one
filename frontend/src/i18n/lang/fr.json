@@ -24213,6 +24213,8 @@
   "No markings available": "Aucun marquage disponible",
   "No matching markings.": "Aucun marquage correspondant.",
   "The markings could not be read from {module}.": "Les marquages n'ont pas pu être lus depuis {module}.",
+  "Reading the markings from {module}...": "Lecture des marquages depuis {module}...",
+  "Marking not read": "Marquage non lu",
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Appliqués à chaque objet envoyé à {module} : systèmes, logiciels, vulnérabilités et leurs relations. Aucun : sans marquage.",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Rien de nouveau : {count, plural, one {# constat correspondant est} other {# constats correspondants sont}} déjà dans {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Rien trouvé : aucun constat ouvert ne correspond aux filtres sur les actifs envoyés.",
