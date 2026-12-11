@@ -21190,6 +21190,7 @@
   "Only devices seen in this window. Empty: any time.": "Solo los dispositivos vistos en este período. Vacío: en cualquier momento.",
   "The last time the source heard from the device: its last check-in or the last report of its sensor.": "El último contacto de la fuente con el dispositivo: su última sincronización o el último informe de su sensor.",
   "Off: the device's user is not copied.": "Desactivado: el usuario del dispositivo no se copia.",
+  "Off: the machine's users are not copied.": "Desactivado: los usuarios de la máquina no se copian.",
   "On: the primary user Intune names becomes the asset owner. Personal data: keep it off unless your policy allows it.": "Activado: el usuario principal que indica Intune pasa a ser el responsable del activo. Dato personal: déjelo desactivado salvo que su política lo permita.",
   "Only machines on these systems. Empty: every system.": "Solo las máquinas con estos sistemas. Vacío: todos los sistemas.",
   "The OS platform Defender for Endpoint reports for the machine.": "La plataforma del SO que Defender for Endpoint indica para la máquina.",
@@ -24196,5 +24197,6 @@
   "Push the findings of {source} to {module}": "Enviar los hallazgos de {source} a {module}",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} no respondió: compruebe su URL base y su token en Integraciones.",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "El último envío a {module} falló: compruebe su URL base y su token en Integraciones.",
-  "Choose a source": "Elegir una fuente"
+  "Choose a source": "Elegir una fuente",
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el propietario del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Datos personales: déjelo desactivado salvo que su política lo permita."
 }
