@@ -100,15 +100,15 @@ def test_executor_mode_silent_everywhere_under_the_threshold_no_longer_holds() -
     verdict = _decide(signal, _executor_ctx(18))
     assert not verdict.holds and verdict.reason == rescope.SILENT_EVERYWHERE
     assert verdict.reason in rescope.SOURCE_EVIDENCE
-    assert verdict.evidence.startswith("asset aev-1: sources ")
-    assert "intune: " in verdict.evidence and "18 days, under the 30-day threshold" in verdict.evidence
+    assert verdict.evidence.startswith("asset aev-1: sensor ")
+    assert "intune: " in verdict.evidence and "(18 days): the device is offline, not uncovered" in verdict.evidence
     assert f"signal {signal.id}" in verdict.evidence
 
 
 def test_executor_mode_past_the_threshold_hands_the_device_to_the_stale_path() -> None:
     verdict = _decide(_agent_gap(30), _executor_ctx(31))
     assert not verdict.holds and verdict.reason == rescope.HANDED_TO_STALE
-    assert "past the 30-day threshold" in verdict.evidence
+    assert "past the 30-day threshold since " in verdict.evidence
 
 
 def test_executor_mode_a_fresher_device_management_keeps_agent_not_in_use() -> None:
@@ -205,10 +205,10 @@ def test_a_host_only_gap_with_no_edr_record_is_silent_everywhere_under_the_thres
     signal = _host_only_gap(17)
     verdict = _decide(signal, _no_edr_ctx(18))
     assert not verdict.holds and verdict.reason == rescope.SILENT_EVERYWHERE
-    assert verdict.evidence.startswith("asset laptop-1: sources ")
+    assert verdict.evidence.startswith("asset laptop-1: sensor openaev record last seen ")
     assert "intune: " in verdict.evidence and "opencrq: " in verdict.evidence
-    assert "openaev: " not in verdict.evidence  # the OpenAEV record stands for the sensor
-    assert "under the 30-day threshold" in verdict.evidence and f"signal {signal.id}" in verdict.evidence
+    assert "openaev: " not in verdict.evidence  # the OpenAEV record stands for the sensor, named first
+    assert "offline, not uncovered" in verdict.evidence and f"signal {signal.id}" in verdict.evidence
 
 
 def test_a_host_only_gap_with_no_edr_record_past_the_threshold_is_handed_to_stale() -> None:
@@ -318,7 +318,7 @@ async def test_recording_a_gap_whose_device_is_silent_everywhere_is_refused(monk
         stale_days=THRESHOLD,
     )
     assert list(refused) == ["blind_spot:openaev-agent:laptop-1"]
-    assert refused["blind_spot:openaev-agent:laptop-1"].startswith("silent_everywhere: asset aev-1: sources ")
+    assert refused["blind_spot:openaev-agent:laptop-1"].startswith("silent_everywhere: asset aev-1: sensor ")
 
 
 async def test_recording_a_real_gap_or_with_an_unreadable_inventory_refuses_nothing(
