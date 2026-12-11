@@ -509,7 +509,41 @@ CTEM_VALIDATION_GATE = "ctem.validation.non_readonly"
 #: review validates the OpenCTI draft that holds the threat package, so a fleet
 #: with that gate is offered apply_opencti_draft with Live writes off
 #: (``fleet_autonomy.gate_tool_names``). Offered, never paused.
-GATE_OFFERED_TOOLS: dict[str, tuple[str, ...]] = {"ctem.analyst_review": ("apply_opencti_draft",)}
+#: #4971: the PIR desk's draft validation, decided by the fleet's level and pins
+#: like any catalog gate, never by a prompt rule that always asks. Two rows, so
+#: the level reads the draft's content: a filing into the standing case (low)
+#: runs alone from Medium; a draft holding a detection, a hunt rule or anything
+#: marked above TLP:GREEN (high) waits until Low. Not CTEM case gates: a draft
+#: is not a case phase (``CTEM_GATE_KEYS`` stays the case catalog).
+PIR_DRAFT_VALIDATION_GATE = "pir.draft_validation"
+PIR_DRAFT_VALIDATION_HIGH_GATE = "pir.draft_validation.high"
+PIR_DRAFT_GATE_KEYS: tuple[str, ...] = (PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE)
+GATE_OFFERED_TOOLS: dict[str, tuple[str, ...]] = {
+    "ctem.analyst_review": ("apply_opencti_draft",),
+    **{key: ("apply_opencti_draft",) for key in PIR_DRAFT_GATE_KEYS},
+}
+
+
+def _pir_draft_gates() -> list[dict[str, Any]]:
+    """The PIR desk draft validation rows (#4971), declared once for the desk and the loop."""
+
+    def gate(key: str, action: str, impact: str) -> dict[str, Any]:
+        return {"key": key, "action": action, "module": "opencti", "approver": "Fleet manager", "impact": impact}
+
+    return [
+        gate(
+            PIR_DRAFT_VALIDATION_GATE,
+            "Validate a PIR desk draft into the live data: a filing into the standing case, no marking "
+            "downgrade, no detection or hunt rule",
+            "low",
+        ),
+        gate(
+            PIR_DRAFT_VALIDATION_HIGH_GATE,
+            "Validate a PIR desk draft holding a detection, a hunt rule or content marked above TLP:GREEN",
+            "high",
+        ),
+    ]
+
 
 #: The CTEM loop gate catalog (#916, CTEM-34): one key per loop stage, declared
 #: once and seeded on every CTEM loop fleet. Out of the box every gate waits
@@ -957,6 +991,7 @@ OPENCTI_PIR_DESK_STRUCTURED: dict[str, Any] = {
             "approver": "Fleet manager",
             "impact": "destructive",
         },
+        *_pir_draft_gates(),
     ],
     "objects": [
         {
@@ -1193,13 +1228,17 @@ def _loop_gates() -> list[dict[str, Any]]:
     The detection desk's simulation launches are ``ctem.validation.non_readonly``
     decisions; the risk desk's register writes join ``ctem.remediation.decision``
     (impact high, logged, never waiting at the seeded level, as before). The PIR
-    desk's indicator revocation is folded into ``ctem.mobilize``'s action text.
+    desk's indicator revocation is folded into ``ctem.mobilize``'s action text;
+    its draft validation is its own two rows (#4971), after the case catalog.
     No gate names a tool (#1675).
     """
-    return _ctem_gates(
-        launch_tools=True,
-        mobilize_action=_MOBILIZE_ACTION + "; revoke a stale indicator",
-    )
+    return [
+        *_ctem_gates(
+            launch_tools=True,
+            mobilize_action=_MOBILIZE_ACTION + "; revoke a stale indicator",
+        ),
+        *_pir_draft_gates(),
+    ]
 
 
 #: 1. CTEM loop, the generic fleet (CTEM-31, #1048): the triggers of the former
