@@ -263,6 +263,37 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-summary")).toHaveTextContent("Verdict scoping: unproven. No read.");
     expect(screen.queryByTestId("ctem-case-scoping-relevance")).toBeNull();
     expect(screen.queryByTestId("ctem-case-scoping-earlier")).toBeNull();
+    // Retest (d): the verdict says in words it was read from a case note, next to its date.
+    expect(screen.getByTestId("ctem-case-scoping-from-note")).toHaveTextContent("Read from a case note");
+  });
+
+  it("opens the analyst run the record names, and no run link without one (#4954 retest b)", () => {
+    const { unmount } = renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/case-1"]}>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping()} />
+      </MemoryRouter>,
+    );
+    const section = screen.getByTestId("ctem-case-scoping");
+    const links = within(section).getAllByRole("link", { name: "Open the run" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/operations/executions/run-1");
+    // A structured record is never marked as read from a note.
+    expect(screen.queryByTestId("ctem-case-scoping-from-note")).toBeNull();
+    unmount();
+
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ refs: { run_id: null, task_id: null, stix_ids: [] } })} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Open the run" })).toBeNull();
+  });
+
+  it("translates the from-a-note marker in every catalog (#4954 retest d)", () => {
+    for (const catalog of [en, fr, es, ja] as Record<string, string>[]) {
+      expect(catalog["Read from a case note"]).toBeTruthy();
+    }
+    expect((fr as Record<string, string>)["Read from a case note"]).not.toBe("Read from a case note");
   });
 
   it("is left out while it holds nothing", () => {
