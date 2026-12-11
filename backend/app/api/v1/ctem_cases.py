@@ -1136,7 +1136,11 @@ async def ctem_pqc_compliance(
     _require_xtm_one()
     from app.services import ctem_pqc_compliance as compliance
 
-    organization_id = await _organization_id(db)
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): no readiness signal yet, every requirement unmeasured.
+        return compliance.public({**compliance.build([], {}, now=datetime.now(UTC)), "group_rows": []})
+    organization_id = primary.id
     reader = await ctem_access.signal_reader(db, user)
     return compliance.public(await compliance.read(db, organization_id, recorded_by=reader))
 

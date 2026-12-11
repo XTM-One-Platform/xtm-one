@@ -40,13 +40,6 @@ def _require_xtm_one() -> None:
         raise HTTPException(status_code=404, detail="Exposure findings are only available in XTM One mode")
 
 
-async def _organization_id(db: AsyncSession) -> uuid.UUID:
-    primary = await get_primary(db)
-    if primary is None:
-        raise HTTPException(status_code=404, detail="No organization set up yet")
-    return primary.id
-
-
 @router.get("")
 async def list_exposure_findings(
     provider: list[str] = Query(default=[], description="Source providers (tenable, defender...)"),
@@ -84,7 +77,11 @@ async def list_exposure_findings(
         seen_since=seen_since,
         query=q.strip(),
     )
-    return await findings.list_findings(db, await _organization_id(db), flt, limit=limit, cursor=after)
+    primary = await get_primary(db)
+    if primary is None:
+        # No organization context (optional, #5020): every finding belongs to one, so none exists yet.
+        return {"findings": [], "next_cursor": None, "total": 0}
+    return await findings.list_findings(db, primary.id, flt, limit=limit, cursor=after)
 
 
 class IntakeSwitch(BaseModel):

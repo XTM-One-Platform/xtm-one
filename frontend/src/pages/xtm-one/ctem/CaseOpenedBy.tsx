@@ -39,7 +39,7 @@ import type { CtemCaseEvent } from "@/hooks/api/useCtemCasesApi";
 import { NO_SIGNAL_ORIGIN_LABEL, noSignalOrigin } from "./case-loop-reason";
 import { LoopTraceButton } from "./LoopTraceButton";
 import { LoopTraceSheet, useLoopTraceParam } from "./loop/LoopTraceSheet";
-import { SIGNAL_STATE_LABEL, decisionSentence } from "./loop/DecisionReason";
+import { DecisionInputs, SIGNAL_STATE_LABEL, decisionInputs, decisionSentence } from "./loop/DecisionReason";
 import { signalSourcePhrase } from "./loop/SignalLoopTrace";
 import {
   OPENED_BY_COLLAPSE_ABOVE,
@@ -134,7 +134,43 @@ function SignalDetail({ signal }: { signal: CtemSignal }) {
         <LoopTraceButton signalId={signal.id} subject={signalSubject(signal)} className="ml-auto" />
       </span>
       <span className="text-default-secondary">{decisionSentence(signal.decision, t_i18n, (iso) => formatDayIntl(intl, iso))}</span>
+      <GateReasoning signal={signal} />
     </li>
+  );
+}
+
+/**
+ * The scope gate's reasoning behind the decision sentence (#4954 point 5): the inputs the
+ * gate read (scope sources, primary assets reached with their example chains and totals,
+ * criticality against the threshold, confidence), in words, folded by default. Display only:
+ * the decision record is drawn as stored, the gate is never re-run.
+ */
+function GateReasoning({ signal }: { signal: CtemSignal }) {
+  const { t_i18n } = useFormatter();
+  const [open, setOpen] = useState(false);
+  if (decisionInputs(signal.decision, t_i18n).length === 0) return null;
+  const id = `ctem-opened-by-reasoning-${signal.id}`;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-9 gap-1 self-start"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((v) => !v)}
+        data-testid="ctem-case-opened-by-reasoning-toggle"
+      >
+        <Icon name="chevron-down" size={16} className={open ? "rotate-180 transition-transform" : "transition-transform"} aria-hidden />
+        <span>{open ? t_i18n("Hide how the gate decided") : t_i18n("Show how the gate decided")}</span>
+      </Button>
+      {open && (
+        <div id={id} data-testid="ctem-case-opened-by-reasoning">
+          <DecisionInputs decision={signal.decision} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -161,6 +197,7 @@ function SignalGroup({ group }: { group: OpenedByGroup }) {
       <span className="text-default-secondary" data-testid="ctem-case-opened-by-group-decision">
         {decisionSentence(newest.decision, t_i18n, (iso) => formatDayIntl(intl, iso))}
       </span>
+      <GateReasoning signal={newest} />
       {(group.firstSeen || group.lastSeen) && (
         <span className="content-compact text-default-secondary">
           {t_i18n("First seen {first}, last seen {last}", { first: day(group.firstSeen), last: day(group.lastSeen) })}

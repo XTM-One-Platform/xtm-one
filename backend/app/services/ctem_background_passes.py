@@ -372,6 +372,17 @@ async def _atomic_test_watch(deadline: float) -> None:
         logger.info("CTEM atomic test watch: %s", counts)
 
 
+async def _coverage_watchdog(deadline: float) -> None:
+    """#4964: a coverage with no scenario is reported once; a launch card filed before the scenario is withdrawn."""
+    from app.services import ctem_coverage_watchdog
+
+    if await _paused():
+        return
+    counts = await ctem_coverage_watchdog.check(deadline)
+    if counts.get("reported") or counts.get("withdrawn"):
+        logger.info("CTEM coverage watchdog: %s", counts)
+
+
 #: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
 RECHECK_BUDGET_SHARE = 0.5
 
@@ -712,6 +723,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("case sweep", _case_sweep),
     ("dropped case catch-up", _drop_catch_up),
     ("atomic test watch", _atomic_test_watch),
+    ("coverage watchdog", _coverage_watchdog),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),

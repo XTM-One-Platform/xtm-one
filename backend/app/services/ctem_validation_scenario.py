@@ -1117,6 +1117,12 @@ async def complete_gate_ask(
     package = view_of.threat_package_of(events)
     if found is None and package is None:
         return ask
+    atomic = is_atomic_gate(payload)
+    if found is None and not atomic and package and package.get("coverage_id"):
+        # #4964: the coverage built no scenario yet: never a launch card on a test nobody can open.
+        from app.services import ctem_coverage_watchdog as watchdog
+
+        return complete_ask(watchdog.scenario_missing_ask(ask, package), None, package, package.get("name"))
     # The threat is what the scenario emulates: the threat package, else the scenario itself; never
     # the case title, which names the remediation (UX round 1 of #2485).
     threat = (package or {}).get("name") or (found or {}).get("name") or None
@@ -1129,5 +1135,5 @@ async def complete_gate_ask(
         patch_case=getattr(case, "remediation_kind", None) in PATCH_KINDS,
         checks_ran=checks_ran,
         version_check_failed=version_check_failed,
-        atomic=is_atomic_gate(payload),
+        atomic=atomic,
     )
