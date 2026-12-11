@@ -390,6 +390,8 @@ def _record(
         "comment": (answer.get("text") or None) if status == ANSWERED else None,
         "reason": reason_kind(policy.get("reason"), PASSED_AUTOMATICALLY) if policy is not None else None,
         "passed_at": _iso(policy.get("at")) if policy is not None else None,
+        # When a cancelled decision was withdrawn (#4805): the row's last write, so the page dates it like the others.
+        "cancelled_at": _iso(decision.get("updated_at")) if status == CANCELLED else None,
         "wait_seconds": wait_seconds,
         "decision_id": decision.get("public_id"),
         "work_item_id": (entry or {}).get("work_item_id"),

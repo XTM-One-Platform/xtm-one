@@ -32,7 +32,7 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
 import { namedRunGroups, splitValidationNote, validationScopeLine } from "./validation-sample";
 import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
-import { useState } from "react";
+import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
 /** The result word of a validation reference, translated where drawn. @i18n-keys */
@@ -75,8 +75,6 @@ function resultLabel(v: { result: string; reported_result?: string }): string | 
  * the outcome and three bullets shown, the rest behind Details; a plain note as it was typed, on one line.
  */
 function ValidationNote({ note }: { note: string }) {
-  const { t_i18n } = useFormatter();
-  const [open, setOpen] = useState(false);
   const parts = splitValidationNote(note);
   if (!parts.structured) {
     return (
@@ -89,21 +87,9 @@ function ValidationNote({ note }: { note: string }) {
     <div className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-note" data-structured="">
       <MarkdownText text={parts.head} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText />
       {parts.rest && (
-        <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 self-start px-1 text-default-secondary"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            data-testid="ctem-case-validation-note-toggle"
-          >
-            <CaseIcon name={open ? "chevron-up" : "chevron-down"} />
-            {open ? t_i18n("Hide details") : t_i18n("Details")}
-          </Button>
-          {open && <MarkdownText text={parts.rest} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText testId="ctem-case-validation-note-rest" />}
-        </>
+        <CaseDetailsDisclosure toggleTestId="ctem-case-validation-note-toggle" panelTestId="ctem-case-validation-note-details">
+          <MarkdownText text={parts.rest} className="[&_p]:my-0 [&_ul]:my-0" htmlAsText testId="ctem-case-validation-note-rest" />
+        </CaseDetailsDisclosure>
       )}
     </div>
   );

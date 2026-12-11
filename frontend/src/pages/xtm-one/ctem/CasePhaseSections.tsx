@@ -18,7 +18,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
-import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, SCOPING_GATE } from "./case-gates";
+import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
 import { useHideEmptySection } from "./CaseSectionReason";
@@ -151,7 +151,8 @@ export function CaseClosure({ state, gates, otherDecisions, history, personName 
           <GateDecisionRecord
             key={record.key}
             record={record}
-            title={t_i18n(GATE_LABEL[record.key] ?? "Gate")}
+            // By its short name, as Mobilization titles its gates (UX round 1 on #4838, B1).
+            title={t_i18n(GATE_SHORT_LABEL[record.key] ?? GATE_LABEL[record.key] ?? "Gate")}
             byLabel={gateAnswererName(record, history, personName)}
             testId="ctem-case-closure-record"
           />

@@ -12,10 +12,9 @@
  * and no figure. Left out of the page while the case met no remediation gate
  * and wrote no option (#2786); a waiting decision always shows.
  */
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
+import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
+import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 import { WorkItemDecisionCard } from "@/components/work-items/WorkItemDecisionCard";
 import { mayAnswerCaseGate } from "@/lib/ctem-access";
 import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
@@ -77,7 +76,6 @@ export function CaseRemediationDecision({
   // Who answered: their directory name, else "a person", never the raw id.
   const who = gate?.to === "answered" ? ((gate.reason && personName?.(gate.reason)) || t_i18n("a person")) : null;
   const why = gate ? gateReason(gate.reason, gate.to) : null;
-  const [optionsOpen, setOptionsOpen] = useState(false);
   if (useHideEmptySection(!record && !gate && options.length === 0)) return null;
 
   return (
@@ -156,21 +154,9 @@ export function CaseRemediationDecision({
           <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided={decided} />
         )}
         {options.length > 0 && decided && !record && (
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 self-start px-1 text-default-secondary"
-              aria-expanded={optionsOpen}
-              onClick={() => setOptionsOpen((value) => !value)}
-              data-testid="ctem-case-remediation-options-toggle"
-            >
-              <CaseIcon name={optionsOpen ? "chevron-up" : "chevron-down"} />
-              {optionsOpen ? t_i18n("Hide details") : t_i18n("Details")}
-            </Button>
-            {optionsOpen && <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />}
-          </div>
+          <CaseDetailsDisclosure toggleTestId="ctem-case-remediation-options-toggle" panelTestId="ctem-case-remediation-options">
+            <RemediationOptionCards options={options} chosenKey={chosenKey} chosenLabel={chosenLabel} decided />
+          </CaseDetailsDisclosure>
         )}
       </CardContent>
     </Card>

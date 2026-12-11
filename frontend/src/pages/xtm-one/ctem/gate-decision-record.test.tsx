@@ -296,12 +296,18 @@ describe("GateDecisionRecord", () => {
     expect(link?.querySelector("span[data-state]")).toBeTruthy();
   });
 
-  it("shows no line time on a cancelled gate", () => {
+  it("dates a cancelled gate by its withdrawal, never by its deadline (UX round 1 on #4838, B2)", () => {
+    const { unmount } = render(
+      <GateDecisionRecord record={rec({ status: "cancelled", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: null, next: null, asked_at: "2026-11-22T08:17:00Z", deadline: "2026-11-23T08:17:00Z", cancelled_at: "2026-11-22T15:40:00Z" })} />,
+    );
+    expect(screen.getByTestId("ctem-gate-record-at").textContent).toMatch(/Nov 22/);
+    expect(screen.queryByText(/Nov 23/)).toBeNull();
+    unmount();
+    // An older API serves no withdrawal time: no date rather than a wrong one.
     render(
       <GateDecisionRecord record={rec({ status: "cancelled", answered_at: null, answered_by: null, option: null, comment: null, surface: null, wait_seconds: null, next: null, asked_at: "2026-11-22T08:17:00Z", deadline: "2026-11-23T08:17:00Z" })} />,
     );
     expect(screen.queryByTestId("ctem-gate-record-at")).toBeNull();
-    expect(screen.queryByText(/Nov 23/)).toBeNull();
   });
 
   it("shows a policy pass with its reason on the line and no person", () => {

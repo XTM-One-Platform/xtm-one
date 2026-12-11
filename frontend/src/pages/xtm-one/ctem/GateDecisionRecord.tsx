@@ -14,9 +14,7 @@
  * not see is "a person", a CTEM option key reads by its label.
  */
 import type * as React from "react";
-import { useId, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
-import { Button } from "@/components/ui/button";
 import { Link, type IconName } from "@filigran/design-system";
 import { ToneBadge, type HotTone } from "@/components/ui/tone-badge";
 import type { GateApplyingPhase } from "./gate-applying";
@@ -36,6 +34,7 @@ import { PQC_DEADLINE_RISK_LABELS, pqcDeadlineRiskOf, pqcDeadlineRiskText } from
 import { GATE_LABEL, GATE_OUTCOME_LABEL, GATE_REASON_LABEL, freeTextAnswer, isGateOutcome, isUserId, latestGate } from "./case-gates";
 import { CASE_FACT_ICON, CaseFactChip, CaseIcon, actorIcon } from "./case-icons";
 import { CASE_STATE_LABEL, CaseStateChip } from "./cases-shared";
+import { CaseDetailsDisclosure } from "./CaseDetailsDisclosure";
 
 /**
  * What the chip says: the record's status, an answer read by the meaning of
@@ -299,8 +298,6 @@ export function GateDecisionRecord({
 }) {
   const { t_i18n, t_text, intl } = useFormatter();
   const openDecision = useOpenCaseDecision();
-  const [open, setOpen] = useState(false);
-  const detailsId = useId();
   const when = (at: string | null) => (at ? intl.formatDate(at, caseDateOptions(at)) : null);
   const status = record.status;
   const chip = gateChipOf(record);
@@ -333,7 +330,16 @@ export function GateDecisionRecord({
         : t_i18n("Option {option}", { option: record.option.key })
       : null;
   // The time of the status itself: answered, passed, or the deadline an expired gate ran out at.
-  const statusAt = answered ? record.answered_at : passed ? record.passed_at : status === "expired" ? record.deadline : null;
+  // A cancelled gate dates its withdrawal (UX round 1 on #4838, B2), as every other phase line dates its status.
+  const statusAt = answered
+    ? record.answered_at
+    : passed
+      ? record.passed_at
+      : status === "expired"
+        ? record.deadline
+        : status === "cancelled"
+          ? (record.cancelled_at ?? null)
+          : null;
   const next = record.next;
   const nextGate = next?.kind === "gate" && next.from ? next.from : null;
   // A compliance deadline at risk names its requirement, status and deadline, as the History does (UX round 4 on #3981, B1).
@@ -520,27 +526,10 @@ export function GateDecisionRecord({
         </p>
       )}
       {hasDetails && (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 self-start px-1 text-default-secondary"
-            aria-expanded={open}
-            aria-controls={detailsId}
-            onClick={() => setOpen((value) => !value)}
-            data-testid={`${testId}-details-toggle`}
-          >
-            <CaseIcon name={open ? "chevron-up" : "chevron-down"} />
-            {open ? t_i18n("Hide details") : t_i18n("Details")}
-          </Button>
-          {open && (
-            <div id={detailsId} className="flex min-w-0 flex-col gap-2 border-l-2 border-elevation-subtle pl-3" data-testid={`${testId}-details`}>
-              {facts.length > 0 && <dl className="flex min-w-0 flex-col gap-1">{facts}</dl>}
-              {extraDetails}
-            </div>
-          )}
-        </div>
+        <CaseDetailsDisclosure toggleTestId={`${testId}-details-toggle`} panelTestId={`${testId}-details`}>
+          {facts.length > 0 && <dl className="flex min-w-0 flex-col gap-1">{facts}</dl>}
+          {extraDetails}
+        </CaseDetailsDisclosure>
       )}
     </div>
   );
