@@ -1684,6 +1684,12 @@ async def evaluate(
     row.state = decision.state
     row.decision = decision.record
     row.updated_at = at
+    # #4840: a signal held only on an admission threshold joins the open upgrade case already covering its fix.
+    if row.state == "watchlist":
+        from app.services import ctem_case_loop
+
+        if await ctem_case_loop.join_held_signal(db, row, events=events, now=at) is not None:
+            return None
     after = signals.verdict_of(row.state)
     if events is not None and before is not None and after is not None and after != before:
         events.add(

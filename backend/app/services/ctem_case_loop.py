@@ -1406,6 +1406,84 @@ async def join_case(
     return True
 
 
+#: #4840: the watchlist reasons an open case that already covers the fix overrides: admission thresholds
+#: decide whether a fix deserves a case, not whether a CVE belongs to a case that is already open.
+ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_policy", "dev_dependency"})
+#: #4840: the ``reason_code`` of a held signal that joined the open case covering its fix.
+JOINED_OPEN_CASE_CODE = "joined_open_case"
+
+
+async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
+    """The open upgrade case that already covers *signal*'s fix, ``None`` when none does (#4840).
+
+    The case holds the fix's key, one of its aliases, or a key of its family (the same package in
+    the same repository, #3197), and its target ``fixed_version`` is at or above the version the
+    signal needs: upgrading to the case's target fixes the signal too. A version that cannot be
+    compared never matches (doubt opens nothing). Reads only; the caller joins.
+    """
+    fix = fix_of(signal)
+    if fix.kind != "upgrade" or not fix.fixed_version:
+        return None
+    from app.services.ctem_fixed_version import compare_versions
+
+    wanted = {fix.key, canonical_key(fix.key), *fix.aliases}
+    for case in await _open_cases(db, signal.organization_id, vertical):
+        if case.remediation_kind != "upgrade" or not case.fixed_version:
+            continue
+        keys = case.keys or []
+        same = any(k in wanted or canonical_key(k) in wanted for k in keys)
+        if not same and not (fix.family and any(k.startswith(fix.family) for k in keys)):
+            continue
+        if compare_versions(fix.fixed_version, case.fixed_version) in (-1, 0):
+            return case
+    return None
+
+
+async def join_held_signal(
+    db: AsyncSession,
+    signal: CtemSignal,
+    *,
+    vertical: str = "cyber",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> CtemCase | None:
+    """Join a signal the gate held on an admission threshold to the open case covering its fix (#4840).
+
+    A signal held only on ``score_missing``, ``score_below_policy`` or ``dev_dependency`` whose fix an
+    open upgrade case already covers (:func:`covering_case`) is the same remediation: it joins that
+    case (its CVE then shows among the case's CVEs through the signal row) instead of the watchlist,
+    and its decision says so. Any other hold, a signal already in a case, no covering case, or case
+    opening paused for *vertical* (#1951) leaves the signal as the gate decided it. The caller commits.
+    """
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    held = decision.get("reason_code")
+    # A gate row the caller built without a case link (a recheck or test stand-in) reads as not in a case.
+    in_case = getattr(signal, "case_id", None) is not None
+    if in_case or decision.get("outcome") != "watchlist" or held not in ADMISSION_HOLD_CODES:
+        return None
+    from app.services import ctem_case_opening as case_opening
+
+    if not await case_opening.is_on(db, vertical):
+        return None
+    case = await covering_case(db, signal, vertical=vertical)
+    if case is None:
+        return None
+    fix = fix_of(signal)
+    if fix.key not in (case.keys or []):
+        case.keys = [*(case.keys or []), fix.key]
+    held_key = (case.keys or [fix.key])[0]
+    signal.decision = {
+        **decision,
+        "outcome": "case",
+        "state": "confirmed",
+        "reason": f"joined open case {held_key}; admission thresholds not applied"[:COLUMN_MAX],
+        "reason_code": JOINED_OPEN_CASE_CODE,
+        "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
+    }
+    _link(db, signal, case, vertical=vertical, events=events, now=now or datetime.now(UTC), created=False)
+    return case
+
+
 def _link(
     db: AsyncSession,
     signal: CtemSignal,
