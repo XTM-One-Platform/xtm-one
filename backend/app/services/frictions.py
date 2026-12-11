@@ -74,6 +74,9 @@ class FrictionScope:
     run_id: uuid.UUID | None = None
     assignment_id: uuid.UUID | None = None
     work_item_id: uuid.UUID | None = None
+    #: The run that consulted or transferred to this turn (#4808), when the
+    #: turn runs nested inside another run's tool call.
+    parent_run_id: uuid.UUID | None = None
 
 
 _scope: ContextVar[FrictionScope | None] = ContextVar("friction_scope", default=None)
@@ -121,6 +124,35 @@ def binding_friction_scope(scope: FrictionScope | None) -> Iterator[None]:
 
 def current_friction_scope() -> FrictionScope | None:
     return _scope.get()
+
+
+def turn_friction_scope(agent_id: object, *, user_id: object = None, run_id: object = None) -> FrictionScope | None:
+    """The scope a chat turn of *agent_id* binds around its loop (#4808).
+
+    * No scope bound: the turn's own (agent, person, *run_id*).
+    * The bound run's own turn (same agent, and *run_id* absent or the bound
+      run): the scope its engine bound is kept, assignment and work item
+      included.
+    * A nested turn (a consult or a transfer running inside another agent's or
+      run's tool call, in the same task): a scope of its own for the target
+      agent and the child run the caller made for it, the bound run kept as
+      its parent. When the caller made no child run (*run_id* is the bound
+      run), the friction is recorded with no run rather than under a run whose
+      log holds no such call; the parent stays named in its evidence.
+    """
+    own = make_scope(agent_id, user_id=user_id, run_id=run_id)
+    bound = _scope.get()
+    if bound is None or own is None:
+        return bound if own is None else own
+    if own.agent_id == bound.agent_id and (own.run_id is None or own.run_id == bound.run_id):
+        return bound
+    child_run = own.run_id if own.run_id != bound.run_id else None
+    return FrictionScope(
+        agent_id=own.agent_id,
+        user_id=own.user_id or bound.user_id,
+        run_id=child_run,
+        parent_run_id=bound.run_id,
+    )
 
 
 _NORMALISE = (
@@ -190,6 +222,9 @@ async def record_friction(
     if kind not in FRICTION_KINDS:
         raise ValueError(f"unknown friction kind {kind!r}; one of {', '.join(FRICTION_KINDS)}")
     tool = (tool or "")[:200]
+    if scope.run_id is None and scope.parent_run_id is not None:
+        # A nested turn with no child run: the consulting run stays named.
+        evidence = f"via delegation from run {scope.parent_run_id}: {evidence}"
     text = bound_evidence(evidence)
     digest = evidence_hash(kind, tool, text)
     now = datetime.now(UTC)
@@ -860,10 +895,25 @@ async def settle_run_frictions(run: Any) -> int:
 
 
 async def _publish_undisposed(run: Any, friction_ids: list[str], kinds: list[str] | None = None) -> None:
-    """Raise ``run.completed_with_undisposed_frictions``; never raises."""
+    """Raise ``run.completed_with_undisposed_frictions``; never raises.
+
+    Its run keys (actions, resumes, partial, stop_reason, scope) are built by the same
+    helper as the run's ``run.completed`` / ``run.failed`` payload (#4797); a run whose
+    record cannot be read still raises the event, with the bare run keys.
+    """
     try:
         from app.services import platform_events
 
+        run_keys = None
+        try:
+            from app.services.assignment_engine import run_event_data
+
+            ended = "failed" if getattr(run, "status", None) == "failed" else "completed"
+            run_keys = await run_event_data(run, reason=ended, name="run.completed_with_undisposed_frictions")
+        except Exception as exc:
+            logger.warning(
+                "Run keys of run %s unread for its frictions event: %s", run.id, format_exception_message(exc)
+            )
         await platform_events.publish(
             "run.completed_with_undisposed_frictions",
             platform_events.undisposed_frictions_data(
@@ -872,6 +922,7 @@ async def _publish_undisposed(run: Any, friction_ids: list[str], kinds: list[str
                 assignment_id=getattr(run, "assignment_id", None),
                 friction_ids=friction_ids,
                 kinds=kinds or (),
+                run_keys=run_keys,
             ),
             event_id=f"undisposed-frictions:{run.id}",
         )

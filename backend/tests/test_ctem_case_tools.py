@@ -451,9 +451,11 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     seen: dict = {}
 
     async def _sync_one(
-        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=()
+        db, case, *, create=False, events=None, base_url="", now=None, by_person=False, preconditions=(), steps=()
     ):
         seen.update(case=case.id, create=create, by_person=by_person, preconditions=list(preconditions))
+        if steps:
+            seen["steps"] = list(steps)
         return {"connected": False, "reason": ctem_ticketing.NOT_CONNECTED, "settings": ctem_ticketing.SETTINGS_PATH}
 
     async def _preconditions(_db, _case_id) -> list[str]:
@@ -469,7 +471,13 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
 
     monkeypatch.setattr(ctem_ticketing, "sync_one", _sync_one)
     monkeypatch.setattr(ctem_ticketing, "mobilize_answered", _mobilize_answered)
+    approved: list[list[str]] = [[]]
+
+    async def _approved_steps(_db, _case_id) -> list[str]:
+        return approved[0]
+
     monkeypatch.setattr(ctem_ticketing, "remediation_preconditions", _preconditions)
+    monkeypatch.setattr(ctem_ticketing, "approved_steps", _approved_steps)
     monkeypatch.setattr(ctem_case_loop, "publish_pending", _publish)
     body = json.loads(await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True))
     assert body["connected"] is False and body["reason"] == ctem_ticketing.NOT_CONNECTED
@@ -484,6 +492,14 @@ async def test_the_ticket_sync_tool_goes_through_the_layer(env: SimpleNamespace,
     answered[0] = True
     await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True)
     assert seen["by_person"] is True
+    # #4801: the steps given travel to the ticket a create opens; the approved ones win; a sync passes none.
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["1. Upgrade", "Reboot"])
+    assert seen.pop("steps") == ["Upgrade", "Reboot"]
+    approved[0] = ["Apply the approved patch"]
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), create=True, steps=["other"])
+    assert seen.pop("steps") == ["Apply the approved patch"]
+    await env.call("sync_ctem_case_ticket", case_id=str(env.case.id), steps=["other"])
+    assert "steps" not in seen
     assert "No case" in await env.call("sync_ctem_case_ticket", case_id=str(uuid.uuid4()))
     _, other = env.tools_for(str(uuid.uuid4()))
     assert "No case" in await other("sync_ctem_case_ticket", case_id=str(env.case.id))
@@ -632,7 +648,13 @@ async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
     assert "updated" in body
 
 
-_FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "scenario run", "expected_loss_after": "what-if"}
+_FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "what-if", "expected_loss_after": "what-if"}
+#: The case facts every remediation call passes (#4793).
+SUMMARY = (
+    "A passive scan by the attack surface source on Monday found HTTP/2 enabled on the public gateway; "
+    "the validation scenario reproduced the rapid reset and the gateway stopped answering. Decide now: "
+    "the gateway carries the customer portal."
+)
 _REMEDIATION_OPTIONS = [
     {
         "key": "A",
@@ -710,7 +732,11 @@ async def test_the_remediation_decision_is_decided_by_policy_out_of_the_box(
     created = _remediation_env(monkeypatch, pin=None, threshold=None)
     body = json.loads(
         await env.call(
-            "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+            "decide_ctem_case_remediation",
+            case_id=str(env.case.id),
+            summary=SUMMARY,
+            options=_REMEDIATION_OPTIONS,
+            recommendation="A",
         )
     )
     assert body["decided"] is True and body["option"] == "A" and created == []
@@ -725,7 +751,11 @@ async def test_the_remediation_decision_waits_above_a_set_threshold_as_one_unifi
     created = _remediation_env(monkeypatch, pin=None, threshold=100)
     body = json.loads(
         await env.call(
-            "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+            "decide_ctem_case_remediation",
+            case_id=str(env.case.id),
+            summary=SUMMARY,
+            options=_REMEDIATION_OPTIONS,
+            recommendation="A",
         )
     )
     assert body["decided"] is False and body["decision_item_id"] == "item-1"
@@ -745,7 +775,11 @@ async def test_a_decider_without_opencrq_read_gets_no_figures_on_the_waiting_dec
     created = _remediation_env(monkeypatch, pin="wait", threshold=None, opencrq=False)
     body = json.loads(
         await env.call(
-            "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="B"
+            "decide_ctem_case_remediation",
+            case_id=str(env.case.id),
+            summary=SUMMARY,
+            options=_REMEDIATION_OPTIONS,
+            recommendation="B",
         )
     )
     assert body["figures_shown"] is False
@@ -758,6 +792,7 @@ async def test_a_person_answer_is_written_on_the_case(env: SimpleNamespace, monk
         await env.call(
             "decide_ctem_case_remediation",
             case_id=str(env.case.id),
+            summary=SUMMARY,
             options=_REMEDIATION_OPTIONS,
             recommendation="A",
             answered_by="user-1",
@@ -783,7 +818,11 @@ async def test_unsourced_figures_are_refused_before_any_gate_or_ticket(
         "sources": {"expected_loss_before": "scenario runs"},
     }
     answer = await env.call(
-        "decide_ctem_case_remediation", case_id=str(env.case.id), options=[option], recommendation="connect_scanner"
+        "decide_ctem_case_remediation",
+        case_id=str(env.case.id),
+        summary=SUMMARY,
+        options=[option],
+        recommendation="connect_scanner",
     )
     assert answer.startswith("Refused: option connect_scanner gives cost, expected_loss_after with no source")
     assert "not_priced_reason" in answer and answer.endswith("Nothing was changed.")
@@ -805,7 +844,11 @@ async def test_a_failed_remediation_decision_writes_a_note_on_the_case(
 
     monkeypatch.setattr(decision_rules, "decision_ask", _boom)
     answer = await env.call(
-        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+        "decide_ctem_case_remediation",
+        case_id=str(env.case.id),
+        summary=SUMMARY,
+        options=_REMEDIATION_OPTIONS,
+        recommendation="A",
     )
     assert answer.startswith("Error: the remediation decision could not be recorded")
     assert "a note on the case says the decision is still owed" in answer
@@ -830,7 +873,11 @@ async def test_an_unexpected_failure_is_noted_by_its_class_only(
 
     monkeypatch.setattr(decision_rules, "decision_ask", _boom)
     answer = await env.call(
-        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+        "decide_ctem_case_remediation",
+        case_id=str(env.case.id),
+        summary=SUMMARY,
+        options=_REMEDIATION_OPTIONS,
+        recommendation="A",
     )
     assert "(an unexpected error)" in answer
     (note,) = [r for r in env.db.added if isinstance(r, CtemCaseEvent)]
@@ -845,7 +892,11 @@ async def test_a_failure_before_the_case_is_read_writes_nothing(
 
     monkeypatch.setattr("app.services.organizations.get_primary", _broken)
     answer = await env.call(
-        "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+        "decide_ctem_case_remediation",
+        case_id=str(env.case.id),
+        summary=SUMMARY,
+        options=_REMEDIATION_OPTIONS,
+        recommendation="A",
     )
     assert answer.startswith("Error:") and answer.endswith("nothing was changed.")
     assert env.db.added == [] and env.db.commits == 0

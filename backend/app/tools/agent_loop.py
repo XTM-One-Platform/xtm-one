@@ -2519,18 +2519,6 @@ def _closing_window_refusal(name: str, wall_clock_deadline: float | None) -> str
     )
 
 
-def _tool_timeout_content(name: str, timeout: float, tier_timeout: float) -> str:
-    """The tool result of a call that timed out; a deadline cut says so (#4789)."""
-    content = f"Error: tool '{name}' timed out after {timeout}s. Try a simpler query or a different approach."
-    if timeout < tier_timeout:
-        content += (
-            " It was cut by the run's time budget, not by its own limit: the time "
-            "left is kept for closing. Record your state and follow-ups and "
-            "produce the final answer now."
-        )
-    return content
-
-
 def _tool_tier_timeout(name: str, effective: float, declared: int = 0) -> float:
     """The timeout of a tool's tier, before any wall-clock cap."""
     if declared > 0:
@@ -2573,6 +2561,32 @@ def _tool_timeout_for(
         return timeout
     remaining = wall_clock_deadline - time.monotonic() - _closing_reserve_secs()
     return min(timeout, max(1, int(remaining)))
+
+
+def _tool_timeout_text(name: str, timeout: float, ceiling: float) -> str:
+    """What a tool call that timed out after *timeout* seconds answers (#4784).
+
+    *ceiling* is the tool's own limit (``_tool_tier_timeout``): a lower
+    *timeout* was the run's remaining wall clock minus the closing reserve,
+    so the text names that bound instead of blaming the query and asks for
+    the closing turn (#4789); an agent tool is pointed at
+    ``spawn_background_task`` for long work.
+    """
+    if timeout < ceiling:
+        cause = (
+            f"Error: tool '{name}' timed out after {timeout}s, at the run's deadline: it was cut by "
+            f"the run's time budget, not by its own limit (its own limit is {int(ceiling)}s), and it "
+            "is not a sign the request was too hard. The time left is kept for closing: record "
+            "your state and follow-ups and produce the final answer now. "
+        )
+    else:
+        cause = f"Error: tool '{name}' timed out after {timeout}s, its own limit. "
+    if name in _AGENT_TOOL_NAMES:
+        return cause + (
+            "For long work by another agent, hand it over with spawn_background_task and "
+            "collect it later instead of waiting in this call."
+        )
+    return cause + "Try a smaller step or a different approach."
 
 
 class _ExecutorNameMap(Mapping[str, str]):
@@ -5350,9 +5364,27 @@ class TaskLabel:
         return " - ".join(parts)
 
 
+#: The sentence that replaces the pick-up promise when nothing collects a task (#4785).
+NO_COLLECTOR_SENTENCE = (
+    "Nothing will collect {what} after this run ends: file a work item or arm "
+    "a timer naming {which} to collect {pronoun}."
+)
+
+
+def _no_collector_sentence(count: int) -> str:
+    """The plain statement that *count* running tasks have no collector (#4785)."""
+    plural = count > 1
+    return NO_COLLECTOR_SENTENCE.format(
+        what="their results" if plural else "its result",
+        which="the tasks" if plural else "the task",
+        pronoun="them" if plural else "it",
+    )
+
+
 def waiting_on_tasks_message(
     task_ids: list[str] | None = None,
     labels: Mapping[str, TaskLabel] | None = None,
+    uncollected: list[str] | None = None,
 ) -> str:
     """User-facing text when a run dies waiting on still-running children.
 
@@ -5364,9 +5396,16 @@ def waiting_on_tasks_message(
     way, and a raw UUID in the sentence gave the user nothing to recognise.
     A task without a resolvable label is counted ("and 1 other background
     task"), and the follow-up agrees in number with what is listed.
+
+    *uncollected* names the tasks nothing collects once the run ends (a run
+    with no conversation, no adopting work item and no armed timer, #4785):
+    the message then says so plainly instead of promising a pick-up.
     """
     ids = [t for t in (task_ids or []) if t]
+    orphans = [t for t in (uncollected or []) if t]
     if not ids:
+        if orphans:
+            return f"Background work is still running. {_no_collector_sentence(len(orphans))}"
         return (
             "Background work is still in flight. I'll pick this up automatically "
             "as soon as it finishes and continue from there - no need to prompt me."
@@ -5392,6 +5431,8 @@ def waiting_on_tasks_message(
             f"{len(ids)} background {'tasks are' if plural else 'task is'} "
             "still running."
         )
+    if orphans:
+        return f"{lead} {_no_collector_sentence(len(orphans))}"
     finish = "they finish" if plural else "it finishes"
     return (
         f"{lead} I'll pick this up automatically as soon as {finish} and "
@@ -5588,13 +5629,35 @@ async def build_waiting_on_tasks_message(
     how a still-running task is named. *lookup_timeout* bounds the
     database half; in-loop sites pass :func:`_label_lookup_budget` so it also
     respects the run's wall-clock deadline.
+
+    A run with no conversation (its *wait_condition* carries ``uncollected``)
+    reads which tasks nothing collects after it ends (#4785), under the same
+    bound; a failed or slow read keeps the default text.
     """
+    labels = await resolve_task_labels(
+        messages, task_ids, wait_condition, lookup_timeout=lookup_timeout
+    )
     return waiting_on_tasks_message(
         task_ids,
-        await resolve_task_labels(
-            messages, task_ids, wait_condition, lookup_timeout=lookup_timeout
-        ),
+        labels,
+        await _read_uncollected(task_ids, wait_condition, lookup_timeout),
     )
+
+
+async def _read_uncollected(
+    task_ids: list[str], wait_condition: WaitCondition | None, lookup_timeout: float
+) -> list[str]:
+    """The ids nothing collects after the run (#4785), or ``[]``; never raises."""
+    lookup = getattr(wait_condition, "uncollected", None)
+    ids = [t for t in task_ids if t]
+    if lookup is None or not ids or lookup_timeout <= 0:
+        return []
+    try:
+        found = await asyncio.wait_for(lookup(ids), timeout=lookup_timeout)
+    except Exception:
+        logger.debug("Agent loop: could not read task collectors", exc_info=True)
+        return []
+    return [str(t) for t in (found or []) if t]
 
 
 def collect_pending_wait_task_ids(messages: list[ChatMessage]) -> list[str]:
@@ -18051,7 +18114,7 @@ async def run_agent_loop(
                         tc.id,
                         _agent_tool_target_ctx(tc),
                     )
-                    content = _tool_timeout_content(
+                    content = _tool_timeout_text(
                         tc.name,
                         _tc_timeout,
                         _tool_tier_timeout(tc.name, effective_tool_timeout, _declared_timeout(tc.name)),
@@ -18789,7 +18852,7 @@ async def run_agent_loop(
                             tc.id,
                             _agent_tool_target_ctx(tc),
                         )
-                        content = _tool_timeout_content(
+                        content = _tool_timeout_text(
                             tc.name,
                             _par_timeout,
                             _tool_tier_timeout(tc.name, effective_tool_timeout, _declared_timeout(tc.name)),

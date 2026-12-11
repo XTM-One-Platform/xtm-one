@@ -106,8 +106,7 @@ from app.services.evaluation.fingerprint import (
 )
 from app.services.event_bus import AGENT_CHAT_RESPONSE, event_bus
 from app.services.failure_causes import PipelineToolFailedError
-from app.services.frictions import binding_friction_scope, current_friction_scope
-from app.services.frictions import make_scope as make_friction_scope
+from app.services.frictions import binding_friction_scope, turn_friction_scope
 from app.services.health.identity import health_delegation_owner_id, is_health_agent
 from app.services.health.sandbox.turns import intercepted_agent_turn
 from app.services.health.turns import health_turn_scoped
@@ -6184,10 +6183,12 @@ async def run_agent_chat(
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
                 from app.services.consult_watchdog import (
+                    ConsultBudgetCutError,
                     ConsultCutError,
                     ConsultRetryLedger,
                     ConsultStalledError,
                     ConsultWatchdog,
+                    consult_budget_cut_reason,
                     consult_cancel_error,
                     durable_consult_after_cut,
                     finalize_consult_child,
@@ -6519,6 +6520,9 @@ async def run_agent_chat(
                                 # A rollout: stopped and answered at once, never
                                 # left to the drain's cancellation.
                                 cut_check=rollout_cut_reason,
+                                # Stopped before the caller's tool call times
+                                # out, and asked durably (#4784).
+                                budget_check=consult_budget_cut_reason,
                             )
                             _consult_retries.succeeded(str(target.id))
                             elapsed = int(
@@ -6737,8 +6741,9 @@ async def run_agent_chat(
                             if _asks_parent:
                                 log_parent_consult(_consult_parent, _target_id, question, "failed")
                             if isinstance(e, ConsultCutError) and not is_anonymous_user:
-                                # A rollout cut it: asked again as a durable
-                                # work item on the peer, never lost.
+                                # A rollout or the caller's budget cut it:
+                                # asked again as a durable work item on the
+                                # peer, never lost (#4784).
                                 _durable = await durable_consult_after_cut(
                                     user_id=user_id,
                                     caller_agent_id=str(agent.id),
@@ -6749,6 +6754,7 @@ async def run_agent_chat(
                                     question=question,
                                     cuts=1,
                                     parent_run_id=parent_run_id,
+                                    cause=e.cause if isinstance(e, ConsultBudgetCutError) else None,
                                 )
                                 if _durable:
                                     return _durable
@@ -7234,6 +7240,9 @@ async def run_agent_chat(
 
         _narrow_orchestrator = is_openaev_orchestrator_agent(agent.slug, is_builtin=agent.is_builtin)
         _strip_openaev_writes = restrict_openaev_writes
+        from app.services.persistent_memory import in_autonomous_run_context as _autonomous_marker
+
+        _in_autonomous_cycle = _autonomous_marker()
 
         def _narrow_tool_surface(tools: list[ToolDefinition]) -> list[ToolDefinition]:
             """The offered surface from the composite's tools: the one narrowing a
@@ -7267,6 +7276,13 @@ async def run_agent_chat(
                         _before - len(narrowed),
                         agent.name,
                     )
+            # Run-scoped OpenAEV autonomous tools only where a run id exists: the
+            # attack-path cycle (and the specialists it consults, which inherit
+            # the marker). Anywhere else they can only answer 404 (#4823).
+            if not _in_autonomous_cycle:
+                from app.services.builtin_tools import strip_openaev_run_scoped_tools
+
+                narrowed = strip_openaev_run_scoped_tools(narrowed)
             # Attack Path Orchestrator: keep manage_openaev_threat_arsenal for
             # list/get, but drop create/update/duplicate/delete from the schema
             # so it cannot author junk payloads itself and must consult_agent
@@ -8683,12 +8699,10 @@ async def run_agent_chat(
                 with (
                     watch_slow_turn() as _slow_turn_heartbeats,
                     # The turn's frictions (tool errors...) are recorded with
-                    # no model call; a run the turn belongs to keeps the scope
-                    # its engine bound (services/frictions.py).
-                    binding_friction_scope(
-                        current_friction_scope()
-                        or make_friction_scope(agent.id, user_id=user_id, run_id=parent_run_id)
-                    ),
+                    # no model call; a run's own turn keeps the scope its
+                    # engine bound, a consulted or transferred turn records
+                    # under its own agent and child run (#4808).
+                    binding_friction_scope(turn_friction_scope(agent.id, user_id=user_id, run_id=parent_run_id)),
                 ):
                     async with asyncio.timeout(chat_loop_timeout) as _loop_deadline:
 

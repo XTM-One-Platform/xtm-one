@@ -34,8 +34,12 @@ import html
 import json
 import logging
 import re
+from typing import Any
+
+import httpx
 
 from app.core.utils import strip_null_bytes
+from app.integrations.http import is_not_found_error
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import _api, mirror_content_targets
@@ -620,6 +624,30 @@ _SOURCE = "integration:openaev"
 
 _AUTONOMOUS_URI = "/api/autonomous-runs"
 
+# The calls that address the run itself: a 404 there means the id is not an
+# autonomous run (a step or a finding path can 404 on its own id, so they keep the
+# generic text).
+_RUN_PATH = re.compile(
+    r"^/api/autonomous-runs/([^/]+)/"
+    r"(?:events|status|directives/consume|attack-path/steps|attack-path/state|attack-path/evaluate|target-teams|scope)$"
+)
+
+
+async def _run_api(
+    base_url: str, headers: dict[str, str], method: str, path: str, action: str, **kwargs: Any
+) -> tuple[httpx.Response | None, str | None]:
+    """``_api`` for a run-scoped call: a 404 on the run names the missing run (#4823)."""
+    resp, err = await _api(base_url, headers, method, path, action, **kwargs)
+    match = _RUN_PATH.match(path)
+    if err and match and is_not_found_error(err):
+        outcome = "read" if method.lower() == "get" else "recorded"
+        return None, (
+            f"No OpenAEV autonomous run {match.group(1)}: this tool only works inside an "
+            f"autonomous attack-path run; nothing was {outcome}."
+        )
+    return resp, err
+
+
 #: Mirrors ``io.openaev.database.model.autonomous.AutonomousEventType``.
 _EVENT_TYPES = [
     "NARRATION",
@@ -729,7 +757,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             body["content"] = content
         if data:
             body["data"] = data
-        _, err = await _api(
+        _, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -772,7 +800,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             body["title"] = title
         if content:
             body["content"] = content
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -816,7 +844,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         run_id = (run_id or "").strip()
         if not run_id:
             return "run_id is required (the OpenAEV autonomous run id from the cycle context)."
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -859,7 +887,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 "T1110), output_types (credentials, cve, port, kerberoastable_account, "
                 "share...), or objective_template_key."
             )
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -920,7 +948,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         if trigger_clean:
             body["trigger"] = trigger_clean
 
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -1034,7 +1062,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             return trigger_err
         if trigger_clean:
             body["trigger"] = trigger_clean
-        _, err = await _api(
+        _, err = await _run_api(
             base_url,
             headers,
             "put",
@@ -1080,7 +1108,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 "run_id and step_template_id are required. Read the id of the step to remove "
                 "from read_openaev_attack_path_state first."
             )
-        _, err = await _api(
+        _, err = await _run_api(
             base_url,
             headers,
             "delete",
@@ -1104,7 +1132,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
 
     async def _read_attack_path_state(run_id: str):
         """Fetch the run's live step state. Returns ``(steps, error)`` - one is always None."""
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "get",
@@ -1192,7 +1220,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         run_id = (run_id or "").strip()
         if not run_id:
             return "run_id is required (the OpenAEV autonomous run id from the cycle context)."
-        _, err = await _api(
+        _, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -1253,7 +1281,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
             if (acting_agent_id or "").strip()
             else None
         )
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -1303,7 +1331,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         # allow-scope, EXPANSIVE may reach beyond it. Omitted -> the orchestrator's own configured mode.
         if (acting_agent_id or "").strip():
             body["acting_agent_id"] = acting_agent_id.strip()
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "post",
@@ -1376,7 +1404,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         run_id = (run_id or "").strip()
         if not run_id:
             return "run_id is required (the OpenAEV autonomous run id from the cycle context)."
-        resp, err = await _api(
+        resp, err = await _run_api(
             base_url,
             headers,
             "get",
@@ -1417,7 +1445,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         # below never succeeds, staying suspended is the fail-closed outcome
         # rather than continuing against a set we know is stale.
         _suspend_tradecraft()
-        _, err = await _api(
+        _, err = await _run_api(
             base_url,
             headers,
             "put",
@@ -1437,7 +1465,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         # like a rejection, so an error does NOT prove the replacement was not
         # committed, and resuming against the outgoing set would authorize a
         # lesson naming a host the run had just taken on.
-        view_resp, view_err = await _api(
+        view_resp, view_err = await _run_api(
             base_url,
             headers,
             "get",

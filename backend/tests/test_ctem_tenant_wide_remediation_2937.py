@@ -21,7 +21,7 @@ from app.services import ctem_cases as cc
 from app.services import ctem_remediation_decision as rd
 
 NOW = datetime(2026, 11, 29, 6, 0, tzinfo=UTC)
-SOURCES = {"expected_loss_before": "scenario run control decay", "expected_loss_after": "what-if control recorded"}
+SOURCES = {"expected_loss_before": "what-if control recorded", "expected_loss_after": "what-if control recorded"}
 
 
 def _options(**first: object) -> list[rd.RemediationOption]:

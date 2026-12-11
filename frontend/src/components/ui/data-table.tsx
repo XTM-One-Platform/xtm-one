@@ -785,12 +785,17 @@ function DataTableView<T>({
   /** The container-query class: kept on a fixed column, on a hideable one only until the table is measured. */
   const widthClass = (column: DataTableColumn<T>) =>
     column.hideBelow && (!isPickable(column) || columnShown(column) === null) ? HIDE_BELOW[column.hideBelow] : undefined;
-  /** A `fill` column takes the free width; beside it every other column stays on one line (#4188). */
+  /**
+   * A `fill` column takes the free width; beside it every other column stays on one line (#4188). Under the auto layout
+   * a cell's min-content width (a nowrap ellipsis label counts whole) sets its column, so a long label pushed the table
+   * past its box at 1080 in fr, es and ja (#4686 reopen). `max-w-0` with `w-full` takes that floor away: the fill column
+   * gets exactly the width the other columns leave, and its labels end with their ellipsis inside it.
+   */
   const hasFill = layout !== "fixed" && drawnColumns.some((column) => column.fill);
   const fillRole = (column: DataTableColumn<T>): "fill" | "fit" | undefined => (!hasFill ? undefined : column.fill ? "fill" : "fit");
   const fillClass = (column: DataTableColumn<T>) => {
     const role = fillRole(column);
-    return role === "fill" ? "w-full" : role === "fit" ? "whitespace-nowrap" : undefined;
+    return role === "fill" ? "w-full max-w-0" : role === "fit" ? "whitespace-nowrap" : undefined;
   };
   /**
    * The pinned first column: sticky on the left, a border on its right edge (#4756). Its cells are opaque on the same

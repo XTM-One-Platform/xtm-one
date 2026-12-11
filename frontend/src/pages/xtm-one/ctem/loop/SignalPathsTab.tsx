@@ -90,7 +90,7 @@ export function SignalPathsTab() {
           <span className="flex size-7 shrink-0 items-center justify-center rounded-sm bg-elevation-hover text-accent" aria-hidden>
             <Icon name={(PATH_ICON[path.id] ?? "activity") as IconName} size={16} />
           </span>
-          <span className="min-w-0">
+          <span className="block min-w-0 flex-1">
             <span className="block truncate font-medium" data-testid="ctem-signal-path-name">{t_i18n(path.label)}</span>
             {path.description && <span className="block truncate content-caption text-default-secondary">{t_i18n(path.description)}</span>}
           </span>
