@@ -2573,9 +2573,20 @@ Scope gate (slice 3): a signal with `dedupe_key` `pir-desk:hunt:<OpenCTI id>` (s
 opencti, subject threat) that resolves to no asset is decided `case` with reason code
 `pir_desk_hunt`, P3, `reconcile.reach` "unproven", and keys on the OpenCTI id (#4953)
 without a `stix_type`; any other unresolved threat stays `to_validate`. The repair
-(version `4968.3`) decides again a hunt signal parked before that rule and opens or joins
-its case (`open_parked_hunt_case`, through `open_from_signal`).
-Tests: `tests/test_pir_desk_case_fold_4968.py`.
+decides again a hunt signal parked before that rule and opens or joins its case
+(`open_parked_hunt_case`, through `open_from_signal`).
+Cards no desk signal names (filed before the desk recorded signals, or a threat case another
+source opened; version `5074.1`): the card is resolved through the OpenCTI entities it is
+about (`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, else the
+threats its draft stages (`draftWorkspaceEntities`) or its rule `indicates`, read with the
+card's person's own OpenCTI access. The oldest case keyed on one of those ids, any state, is
+its case; with none, a `pir-desk:hunt:<OpenCTI id>` signal is recorded for the first threat
+and opens the case through the gate and `open_from_signal`. A card whose draft is gone or
+stages no threat, or whose rule indicates none, is recorded `unresolvable` on the card
+(payload `_pir_desk_case_unresolvable`, a note), left for a person and never retried; it does
+not hold the marker. An unreadable OpenCTI keeps the card `unresolved` with its reason in
+`unresolved_reasons`.
+Tests: `tests/test_pir_desk_case_fold_4968.py`, `tests/test_pir_desk_case_fold_5074.py`.
 
 PIR criteria: today's PIRs carry sectors and regions; the personas use any
 other criteria type a PIR carries and never require one, so the fleet gets
