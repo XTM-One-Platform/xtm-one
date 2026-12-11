@@ -87,6 +87,9 @@ function Probe() {
   return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
 }
 
+/** The destination modules answer of the next renderPage (#4787); reset after each test. */
+const destinations: { answer: unknown } = { answer: { modules: [], not_supported_text: "" } };
+
 function renderPage(
   entry: string,
   list: { total: number; counts: Record<string, number>; signals: CtemSignal[] },
@@ -94,6 +97,7 @@ function renderPage(
   cases?: { state: string }[],
 ) {
   get.mockImplementation(async (url: string) => {
+    if (url.startsWith("/exposure-findings/destination-modules")) return destinations.answer;
     if (url.startsWith("/ctem-signals/paths")) return { paths };
     if (url.startsWith("/ctem-cases")) {
       if (!cases) throw new Error("no cases read in this test");
@@ -119,6 +123,7 @@ const location = () => screen.getByTestId("location").textContent ?? "";
 afterEach(() => {
   get.mockReset();
   auth.admin = false;
+  destinations.answer = { modules: [], not_supported_text: "" };
 });
 
 describe("signals routes", () => {
@@ -447,14 +452,34 @@ describe("Signals configuration page (#4640)", () => {
     await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths/code_flaw"));
   });
 
-  it("shows the three destinations off and coming", async () => {
+  it("shows each destination's live state, never Coming (#4787)", async () => {
+    auth.admin = true;
+    const view = (module: string, state: string) => ({
+      module,
+      state,
+      kinds: ["vulnerability"],
+      filterable: module !== "opencti",
+      sync_id: state === "on" ? "s-1" : null,
+      run_as_user_id: null,
+      filters: {},
+      destination:
+        state === "on"
+          ? { sync_id: "s-1", state: "ok", pushed: 12, withdrawn: 1, rejected: 0, error: "", last_run_at: null, last_success_at: null, purged_providers: [] }
+          : null,
+    });
+    destinations.answer = { modules: [view("opencrq", "on"), view("opencti", "off"), view("openaev", "not_supported")], not_supported_text: "" };
     renderPage("/ctem/signals/configuration/destinations", { total: 0, counts: {}, signals: [] });
-    const cards = await screen.findAllByTestId("ctem-signals-destination");
-    expect(cards.map((c) => c.getAttribute("data-module"))).toEqual(["opencrq", "opencti", "openaev"]);
-    for (const card of cards) {
-      expect(within(card).getByText("Coming")).toBeTruthy();
-      expect(within(card).getByRole("switch").getAttribute("aria-checked")).toBe("false");
-    }
+    await waitFor(() => expect(screen.getAllByTestId("ctem-signals-destination-state")).toHaveLength(3));
+    const cards = screen.getAllByTestId("ctem-signals-destination");
+    expect(cards.map((c) => [c.getAttribute("data-module"), c.getAttribute("data-state")])).toEqual([
+      ["opencrq", "on"],
+      ["opencti", "off"],
+      ["openaev", "not_supported"],
+    ]);
+    expect(screen.queryByText("Coming")).toBeNull();
+    expect(within(cards[0]).getByTestId("ctem-destination-counts").textContent).toContain("12");
+    expect(within(cards[1]).getByTestId("ctem-destination-enable")).toBeTruthy();
+    expect(within(cards[2]).queryByTestId("ctem-destination-enable")).toBeNull();
   });
 
   it("lists only the added sources, paths as a plain count, with no fixed column width (#4686)", async () => {

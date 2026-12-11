@@ -61,6 +61,11 @@ CLAIM_LEASE_SECONDS = 120.0
 #: first, up to FRESH_SHARE of each batch, so a new detection records within one pass while a backlog drains.
 FRESH_WINDOW_SECONDS = 600.0
 FRESH_SHARE = 0.25
+#: #4973: the other-kinds lane. Up to OTHER_SHARE of each batch (at least one row) goes to the oldest deliveries
+#: that are not the bulk kind (``models.ctem_signal_inbox.OTHER_KINDS_WHERE``: OpenAEV, OpenCTI updates and
+#: deletes), so an OpenAEV result never waits behind 300k OpenCTI creates; a share it leaves unused goes back
+#: to the backlog.
+OTHER_SHARE = 0.2
 #: #4280: the per-delivery recording time the claim is sized with until one is measured (seconds).
 INITIAL_RECORD_SECONDS = 0.1
 #: #4280: the running mean of the recording time, measured by the drain (exponential, weight of a new value).
@@ -170,8 +175,11 @@ async def accept(
     from app.models.ctem_signal_inbox import CtemSignalInbox
 
     event_key = (event_key or "")[:200]
-    # #4280: the object key, so the earlier updates of an object fold across the whole backlog.
-    object_key = _object_key(provider, str(integration_id), event_key, payload)
+    # #4888: a software ``has`` delivery is keyed on the signal it records (CVE and product family), so every
+    # version of one signal folds across the backlog; any other OpenCTI delivery on its object (#4280).
+    object_key = signal_key(provider, str(integration_id), event_key, payload) or _object_key(
+        provider, str(integration_id), event_key, payload
+    )
     async with async_session() as db:
         db.add(
             CtemSignalInbox(
@@ -277,6 +285,119 @@ def _object_key(provider: str, integration_id: str, event_key: str, payload: Any
     return f"{integration_id}:{event_key}:{object_id}" if object_id else None
 
 
+#: #4888: the prefix of a fold key naming a signal (:func:`signal_key`), never an object (:func:`_object_key`).
+SIGNAL_KEY_PREFIX = "sig:"
+
+
+def _software_fold(provider: str, event_key: str, payload: Any) -> tuple[str, str] | None:
+    """#4888: the signal dedupe key and own version of an OpenCTI software ``has`` delivery, ``None`` otherwise.
+
+    A delivery naming a tracked organization is never folded: its recording reads that name.
+    """
+    if provider != "opencti" or "delete" in (event_key or "").casefold() or not isinstance(payload, Mapping):
+        return None
+    named = payload.get(TRACKED_KEY)
+    if isinstance(named, list) and named:
+        return None
+    from app.services.ctem_signal_listeners import software_fold
+
+    try:
+        return software_fold(event_key, payload)
+    except Exception:
+        logger.debug("CTEM signal inbox: signal key not read", exc_info=True)
+        return None
+
+
+def signal_key(provider: str, integration_id: str, event_key: str, payload: Any) -> str | None:
+    """#4888: the key the deliveries of one software signal share (CVE and product family); ``None`` otherwise.
+
+    OpenCTI relates a CVE to one Software entity per affected version: an NVD import with software
+    delivers one ``has`` relationship per version (thousands for one CVE), each its own object, so
+    the object fold (:func:`_object_key`) never folds them, while the listener records them all on one
+    signal (``CVE|family``, the CVE alone for a placeholder Software, #4514). Keyed on that signal,
+    its integration and its event, they fold into one recording that carries every version.
+    Pure: no inventory is read, a delivery is never dropped because its product is not installed.
+    """
+    found = _software_fold(provider, event_key, payload)
+    if found is None:
+        return None
+    key = f"{SIGNAL_KEY_PREFIX}{integration_id}:{event_key}:{found[0]}"
+    return key if len(key) <= OBJECT_KEY_MAX else None
+
+
+def _folded_of(row: tuple[Any, ...]) -> tuple[list[str], int]:
+    """#4888: the versions a folded row brings and how many deliveries they stand for: its own, then its folded."""
+    from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY
+
+    found = _software_fold(row[1], row[3], row[4])
+    versions = [found[1]] if found and found[1] else []
+    total = len(versions)
+    carried = row[4].get(FOLDED_VERSIONS_KEY) if isinstance(row[4], Mapping) else None
+    if isinstance(carried, Mapping):
+        versions.extend(v for v in carried.get("versions") or [] if isinstance(v, str) and v)
+        more = carried.get("total")
+        total += more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
+    return versions, total
+
+
+def with_folded(payload: Any, folded: list[tuple[Any, ...]]) -> dict[str, Any]:
+    """#4888: *payload* carrying the versions of the *folded* rows (bounded, counted). Pure."""
+    from app.services.ctem_signal_listeners import FOLDED_VERSIONS_KEY
+    from app.services.ctem_signals import SOFTWARE_VERSIONS_KEPT
+
+    merged = dict(payload) if isinstance(payload, Mapping) else {}
+    carried = merged.get(FOLDED_VERSIONS_KEY)
+    versions: list[str] = []
+    total = 0
+    if isinstance(carried, Mapping):
+        versions = [v for v in carried.get("versions") or [] if isinstance(v, str) and v]
+        more = carried.get("total")
+        total = more if isinstance(more, int) and not isinstance(more, bool) and more > 0 else 0
+    for row in folded:
+        brought, count = _folded_of(row)
+        total += count
+        for value in brought:
+            if len(versions) >= SOFTWARE_VERSIONS_KEPT:
+                break
+            if value not in versions:
+                versions.append(value[:200])
+    if versions or total:
+        merged[FOLDED_VERSIONS_KEY] = {"versions": versions, "total": total}
+    return merged
+
+
+def fold_signals(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[Any]]:
+    """#4888: fold the software ``has`` deliveries of one signal into the latest one of the batch. Pure.
+
+    *batch* is oldest first. The latest delivery of each signal (:func:`signal_key`) keeps its place,
+    its payload carrying the versions of the others (:func:`with_folded`), so the signal records once
+    with the evidence it would have had from each; the others are returned apart (their row ids).
+    """
+    keys = [signal_key(row[1], str(row[2]), row[3], row[4]) for row in batch]
+    latest: dict[str, int] = {}
+    for index, key in enumerate(keys):
+        if key is not None:
+            latest[key] = index
+    groups: dict[str, list[tuple[Any, ...]]] = {}
+    for index, (row, key) in enumerate(zip(batch, keys, strict=True)):
+        if key is not None and latest[key] != index:
+            groups.setdefault(key, []).append(row)
+    if not groups:
+        return batch, []
+    kept: list[tuple[Any, ...]] = []
+    folded: list[Any] = []
+    for index, (row, key) in enumerate(zip(batch, keys, strict=True)):
+        if key is None:
+            kept.append(row)
+        elif latest[key] != index:
+            folded.append(row[0])
+        elif key in groups:
+            kept.append((*row[:4], with_folded(row[4], groups[key]), *row[5:]))
+        else:
+            kept.append(row)
+    return kept, folded
+
+
 def coalesce(batch: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], list[Any]]:
     """Fold repeated updates of one OpenCTI object into the latest one (#2584). Pure.
 
@@ -334,6 +455,20 @@ def record_step(step: str, started: float) -> float:
     9dc94cf): its steps say which part of a recording costs. Outside a pass it only reads the clock.
     """
     return _lap(_PASS_PHASES.get(), RECORD_STEP_PREFIX + step, started)
+
+
+def add_record_seconds(steps: Mapping[str, float]) -> None:
+    """#4671: add measured *steps* (name to seconds) to the record phase of the pass under way; no-op outside one.
+
+    For the parts of a step a callee timed itself (the scope gate's reads, resolve, decide, case
+    opening): they are named apart in the pass log and are already counted in their parent step.
+    """
+    phases = _PASS_PHASES.get()
+    if phases is None:
+        return
+    for step, seconds in steps.items():
+        key = RECORD_STEP_PREFIX + step
+        phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
 
 
 def phase_line(
@@ -430,9 +565,14 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     # #4671: the rows settled for deletion (recorded, folded, recorded_noop), deleted in one statement.
     settled: list[Any] = []
     try:
-        batch, folded = coalesce(batch)
+        # #4888: the versions of one software signal first (CVE and product family), into one recording.
+        batch, folded = fold_signals(batch)
+        batch, same_object = coalesce(batch)
+        folded.extend(same_object)
         # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
         superseded = await _superseded(batch)
+        # #4888: a signal's row whose signal has a later delivery waiting gives it its versions and is folded.
+        superseded |= await _fold_into_later(batch)
         if superseded:
             folded.extend(superseded)
             batch = [row for row in batch if row[0] not in superseded]
@@ -521,15 +661,78 @@ async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
     return folded
 
 
+async def _fold_into_later(batch: list[tuple[Any, ...]], *, now: datetime | None = None) -> set[Any]:
+    """#4888: the rows of *batch* whose software signal has a later live delivery waiting, folded into it.
+
+    One read on ``ix_ctem_signal_inbox_object_key`` names the latest live delivery of each signal the
+    batch records (:func:`signal_key`); each one no other drain holds (``SKIP LOCKED``, no live lease)
+    is given the versions of the batch's row (:func:`with_folded`) in the same transaction, and the
+    batch's row is folded: the signal records once, from that later delivery, with every version. A
+    later delivery another drain holds is left alone and the batch's row records as before. Never
+    raises: a failed read or write folds nothing.
+    """
+    keyed: dict[str, tuple[Any, ...]] = {}
+    for row in batch:
+        key = signal_key(row[1], str(row[2]), row[3], row[4])
+        if key is not None:
+            keyed[key] = row
+    if not keyed:
+        return set()
+    from app.core.database import async_session
+    from app.models.ctem_signal_inbox import CtemSignalInbox as Row
+
+    at = now or datetime.now(UTC)
+    folded: set[Any] = set()
+    try:
+        async with async_session() as db:
+            newest = (
+                select(Row.object_key, func.max(Row.created_at).label("newest"))
+                .where(Row.object_key.in_(list(keyed)), Row.dead_lettered_at.is_(None))
+                .group_by(Row.object_key)
+                .subquery()
+            )
+            later = (
+                (
+                    await db.execute(
+                        select(Row)
+                        .join(newest, (newest.c.object_key == Row.object_key) & (newest.c.newest == Row.created_at))
+                        .where(
+                            Row.dead_lettered_at.is_(None),
+                            or_(Row.claimed_until.is_(None), Row.claimed_until < at),
+                        )
+                        .with_for_update(of=Row, skip_locked=True)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for target in later:
+                mine = keyed.get(target.object_key or "")
+                if mine is None or target.id == mine[0] or mine[7] is None or not mine[7] < target.created_at:
+                    continue
+                target.payload = with_folded(target.payload, [mine])
+                folded.add(mine[0])
+            await db.commit()
+    except Exception:
+        logger.warning("CTEM signal inbox: later deliveries of the batch's signals not folded", exc_info=True)
+        return set()
+    return folded
+
+
 async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any]:
     """#4280: claim up to *limit* live rows for this drain, fresh lane first; the rows, their lease set.
 
     A live row is not dead-lettered and not under another drain's lease. The fresh lane takes the
     deliveries accepted in the last :data:`FRESH_WINDOW_SECONDS`, newest first, up to
-    :data:`FRESH_SHARE` of *limit* (at least one); the backlog fills the rest by the fewest attempts,
-    then the oldest. Both reads ``FOR UPDATE SKIP LOCKED``; the lease is written in the same
-    transaction, the caller commits. ``attempts`` is never moved here.
+    :data:`FRESH_SHARE` of *limit* (at least one); the other-kinds lane (#4973) the oldest deliveries
+    that are not OpenCTI creates, up to :data:`OTHER_SHARE` of *limit* (at least one), on the partial
+    index ``ix_ctem_signal_inbox_claim_other``; the backlog fills the rest by the fewest attempts,
+    then the oldest, so a lane's unused share is never lost. Every read is ``FOR UPDATE SKIP LOCKED``;
+    the lease is written in the same transaction, the caller commits. ``attempts`` is never moved here.
     """
+    from sqlalchemy import text
+
+    from app.models.ctem_signal_inbox import OTHER_KINDS_WHERE
     from app.models.ctem_signal_inbox import CtemSignalInbox as Row
 
     at = now or datetime.now(UTC)
@@ -549,6 +752,20 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
         .all()
     )
     rows = list(fresh)
+    if len(rows) < limit:
+        # #4973: the other kinds' share, oldest first: the predicate is the partial index's, literal, so the
+        # planner reads that index whatever the bulk kind's depth.
+        taken = [row.id for row in rows]
+        statement = (
+            select(Row)
+            .where(*live, text(OTHER_KINDS_WHERE))
+            .order_by(Row.attempts, Row.created_at)
+            .limit(min(limit - len(rows), max(1, int(limit * OTHER_SHARE))))
+            .with_for_update(skip_locked=True)
+        )
+        if taken:
+            statement = statement.where(Row.id.not_in(taken))
+        rows.extend(row for row in (await db.execute(statement)).scalars().all() if row.id not in taken)
     if len(rows) < limit:
         taken = [row.id for row in rows]
         statement = (

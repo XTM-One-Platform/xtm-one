@@ -169,6 +169,8 @@ EXPOSURE_FIELDS: tuple[str, ...] = (
     "validation_sample_groups",
     # Reachability controls (#4305): read by the CTEM orchestrators by category, never dumped into the always-on block.
     "validation_reachability_controls",
+    # Default case owner (#4963): read by the case routing, never dumped into the always-on block.
+    "case_default_owner",
 )
 #: Profile fields read by a CTEM page only (#11547 S2e), never dumped into the
 #: always-on block and not contract fields, like the parts above.
@@ -821,10 +823,15 @@ class TicketingSync(BaseModel):
     #: The ticket's own status name to a case ticket status (open, in_progress, done, cancelled),
     #: read before the system's default categories.
     status_map: dict[str, str] = Field(default_factory=dict)
+    #: Jira only (#4935): the ticket's resolution name to a case ticket status, read on a closed ticket after
+    #: ``status_map``; a resolution named like Won't Do, Cancelled, Declined or Duplicate is ``cancelled`` without it.
+    resolution_map: dict[str, str] = Field(default_factory=dict)
     #: A ticket moved to done asks the case's re-test.
     done_starts_retest: bool = True
-    #: A case reopened by a failed re-test reopens its ticket, or opens a linked one.
-    on_reopen: Literal["reopen", "linked"] = "reopen"
+    #: A case reopened by a failed re-test reopens its ticket (with a comment naming the case and the reason),
+    #: opens a linked one, or (``off``, #4935) reopens nothing and writes a case note. A ticket its owner closed
+    #: without the work done (``cancelled``) is detached from the case and never reopened.
+    on_reopen: Literal["reopen", "linked", "off"] = "reopen"
     #: Put the case's due date (its SLA) on the ticket.
     due_date_from_sla: bool = True
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
@@ -1222,6 +1229,9 @@ class OrganizationProfile(BaseModel):
     #: The known-reachable endpoints a port exposure check scans with its target (#4305); empty: none declared,
     #: an all-filtered result stays inconclusive. Set by API or an agent; a form save that leaves it out keeps it.
     validation_reachability_controls: list[ReachabilityControl] = Field(default_factory=list, max_length=5)
+    #: The default case owner (#4963): an account email or a platform group name, the third step of the
+    #: case routing (``services/ctem_case_owner.py``). Empty: the ``CTEM_CASE_DEFAULT_OWNER`` seed.
+    case_default_owner: str = Field(default="", max_length=320)
     #: The Exposure Posture score (0-100) the organization aims for, drawn as the
     #: target line of the CTEM Governance & Risk page (#11547 S2e). Empty: no target,
     #: the page asks for one. Not a contract field and never preloaded.

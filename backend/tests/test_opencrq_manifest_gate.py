@@ -141,6 +141,14 @@ def test_a_manifest_with_no_fingerprint_key_is_read_all_the_same():
         {"formatVersion": 1, "procedures": [{"type": "query"}]},
         {"formatVersion": 1, "procedures": [{"path": "", "type": "query"}]},
         {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "subscription"}]},
+        {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query"}, {"path": "a.c", "type": None}]},
+        {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query"}, {"path": "a.c", "type": 3}]},
+        {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query"}, {"path": "a.b", "type": "subscription"}]},
+        {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "subscription"}, {"path": "a.b", "type": "query"}]},
+        {
+            "formatVersion": 1,
+            "procedures": [{"path": "a.b", "type": "query"}, {"path": "a.c", "type": "subscription", "input": 1}],
+        },
         {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query", "input": "string"}]},
         {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query"}, {"path": "a.b", "type": "query"}]},
         {"formatVersion": 1, "procedures": [{"path": "a.b", "type": "query"}, {"path": "a.c"}]},
@@ -148,6 +156,33 @@ def test_a_manifest_with_no_fingerprint_key_is_read_all_the_same():
 )
 def test_a_document_that_does_not_read_is_no_manifest(document):
     assert parse_manifest(document) is None
+
+
+def test_an_entry_of_a_type_xtm_one_never_calls_is_skipped_and_logged_once(caplog):
+    """OpenCRQ lists its tRPC subscriptions (events.onDataChanged, #4942): they cost the manifest nothing."""
+    document = _document(
+        [
+            {"path": "things.make", "type": "mutation", "input": {"type": "object"}},
+            {"path": "events.onDataChanged", "type": "subscription", "input": None},
+            {"path": "things.list", "type": "query", "input": None},
+            {"path": "things.stream", "type": "stream", "input": {"type": "object"}},
+        ]
+    )
+    with caplog.at_level(logging.INFO, logger=pm.logger.name):
+        manifest = parse_manifest(document)
+    assert manifest is not None and manifest.fingerprint == FINGERPRINT
+    assert set(manifest.procedures) == {"things.make", "things.list"}
+    assert not manifest.serves("events.onDataChanged")
+    [record] = [r for r in caplog.records if "skipped" in r.getMessage()]
+    assert record.getMessage().endswith("events.onDataChanged (subscription), things.stream (stream)")
+
+
+def test_a_manifest_with_a_subscription_hides_no_tool_it_serves():
+    document = _document()
+    document["procedures"].append({"path": "events.onDataChanged", "type": "subscription", "input": None})
+    manifest = parse_manifest(document)
+    assert manifest is not None
+    assert availability(manifest, load_tool_procedures()) == {}
 
 
 def test_a_document_with_too_many_procedures_is_no_manifest(monkeypatch):
@@ -632,6 +667,17 @@ async def test_the_manifest_is_one_authenticated_get_of_the_query(monkeypatch):
     assert (request.method, str(request.url)) == ("GET", "https://demo.opencrq.io/trpc/procedureManifest")
     assert request.headers["Authorization"] == "Bearer k"
     refresh.assert_awaited_once()
+
+
+async def test_the_probe_reads_a_manifest_that_lists_a_subscription(monkeypatch):
+    document = _document()
+    document["procedures"].append({"path": "events.onDataChanged", "type": "subscription", "input": None})
+    _answering(monkeypatch, lambda _request: _envelope(document))
+    manifest, error = await pm.read_manifest_or_error("https://demo.opencrq.io")
+    assert error == ""
+    assert manifest is not None and manifest.fingerprint == FINGERPRINT
+    assert not manifest.serves("events.onDataChanged")
+    assert all(manifest.serves(p) for sent in load_tool_procedures().values() for p in sent)
 
 
 @pytest.mark.parametrize(

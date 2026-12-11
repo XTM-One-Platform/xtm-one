@@ -39,6 +39,16 @@ describe("clearChatLaunch", () => {
     expect(readChatLaunch(false)).toEqual({ pendingAgent: "agent-2", draft: "Second", autoSend: true });
   });
 
+  it("carries the work item a draft is about beside it, and clears it with the draft (#4884)", () => {
+    primeChatDraft("Explain the item", { agentId: "agent-1", autoSend: true, workItemId: "wi-1" });
+    const read = readChatLaunch(false);
+    expect(read).toEqual({ pendingAgent: "agent-1", draft: "Explain the item", autoSend: true, workItemId: "wi-1" });
+    clearChatLaunch(read, false);
+    expect(readChatLaunch(false)).toEqual({ pendingAgent: null, draft: "", autoSend: false });
+    primeChatDraft("No item", { autoSend: true });
+    expect(readChatLaunch(false).workItemId).toBeUndefined();
+  });
+
   it("leaves a new chat's draft for a new chat when a conversation was opened", () => {
     primeChatDraft("Later", { agentId: "agent-1" });
     clearChatLaunch(readChatLaunch(true), true);

@@ -83,6 +83,40 @@ GAP_KEY_SHAPE = (
 REPORTER_WORK_ITEM_READS: tuple[str, ...] = ("list_work_items", "get_work_item")
 #: Work-item key prefix of the launch approvals the fleet files for a person (#1388).
 LAUNCH_PREFIX = "openaev:detection-desk:launch:"
+#: The lists of STATE_KEY a gap lives in (#4897): open until a re-test proves it closed; abandoned when
+#: its remediation item was cancelled or declined; ``services/detection_desk_gap_reconcile.py`` reads them.
+OPEN_GAPS = "open_gaps"
+ABANDONED_GAPS = "abandoned_gaps"
+#: How many abandoned gaps the state keeps.
+ABANDONED_KEEP_LAST = 50
+#: The mark of a gap whose re-test cannot run: its source scenario or simulation is gone (#4897).
+RETEST_UNAVAILABLE = "retest_unavailable"
+#: The one shape and write rule of the open gaps list (#4897): every prompt that writes it says so.
+OPEN_GAPS_RULE = (
+    f"The {OPEN_GAPS} list of shared state {STATE_KEY} holds one entry per gap: each entry carries key, the "
+    f"gap key ({GAP_KEY_SHAPE}; a configuration gap: its configuration item key), item_id (its remediation "
+    "item), root_cause and, once due, retest_id; never another shape. Write it with set_shared_state "
+    f'append_json {{"{OPEN_GAPS}": [...]}} and unique_by_json {{"{OPEN_GAPS}": "key"}}, change one entry with '
+    f'update_json matched on its key, remove one with remove_json {{"{OPEN_GAPS}": [{{"key": ...}}]}}; never '
+    "rewrite the list whole."
+)
+#: The reconciliation of the open gaps (#4897), run before every weekly plan: a gap leaves the list
+#: when its remediation can no longer close it, never only on a passing re-test.
+RECONCILE_STEP = (
+    f"First reconcile the {OPEN_GAPS} list: read every remediation and re-test item of the desk "
+    f"(list_work_items correlation_key_prefix {REMEDIATION_PREFIX} and {RETEST_PREFIX}, every status). "
+    "A gap whose remediation item is cancelled or declined (by a person, or by a CTEM case delete) leaves "
+    f"{OPEN_GAPS} (remove_json on its key) for {ABANDONED_GAPS} (append_json with the reason and the date, "
+    f"keep_last {ABANDONED_KEEP_LAST}); when a simulation observed it again after that cancel, re-file it once "
+    "instead (create_work_item dedupe true, dedupe_by key, the new evidence). A gap whose remediation is done "
+    "without a passing re-test whose re-test source (the scenario or simulation it re-runs) is not found in "
+    "OpenAEV: re-plan the re-test against a rebuilt or equivalent scenario of the same technique and asset, "
+    f"proposed as an approval keyed {LAUNCH_PREFIX} followed by that scenario id, a colon and the asset id "
+    "(dedupe_by key, the gap key in its payload as gap_keys); when no such scenario can be built, mark the "
+    f"entry {RETEST_UNAVAILABLE} with the reason (update_json on its key), never leave it silently open. An "
+    "entry with no key is rewritten under its gap key (the asset, technique and root cause it names, or the "
+    "key of the remediation item it names), and a second entry of the same gap is removed."
+)
 #: What every item of the desk carries in its payload, so a CTEM case delete cancels it (#2389).
 CASE_LINK_RULE = (
     "Every item you file names in its payload the simulation it comes from as simulation_id and, when a "
@@ -474,8 +508,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "simulation adds to it), owned by you, needs_human with an ask card (register a security "
             "platform of that type, or accept that the control is not measured). When the "
             f"simulation is itself a re-test (a {RETEST_PREFIX} item names it), close each gap it "
-            f"proves closed. An inject whose execution failed is a fault to fix, never a gap and never a "
-            "coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
+            f"proves closed (remove_json on its key from {OPEN_GAPS}). Every gap this simulation leaves open "
+            f"is recorded in {OPEN_GAPS}: {OPEN_GAPS_RULE} An inject whose execution failed is a fault to "
+            "fix, never a gap and never a coverage figure: for the injects the analyst lists in execution_failures (status ERROR or "
             "TIMEOUT), even when the simulation measured no expectation, raise at most one work item per "
             f"injector, keyed {EXECUTION_FAILURE_PREFIX} followed by the injector id (create_work_item "
             "dedupe true, dedupe_by key), owned by you, needs_human with an ask card whose options are "
@@ -510,9 +545,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
         "trigger_type": "schedule",
         "trigger_config": {"cron": "0 6 * * 1"},
         "prompt": (
-            "Weekly validation plan. Read the organization context, the open gaps in shared state "
-            f"{STATE_KEY} and the OpenAEV threat arsenal. Have the scenarios that cover the techniques "
-            "with no recent result built or reused against the primary assets, and propose each "
+            f"Weekly validation plan. {RECONCILE_STEP} {OPEN_GAPS_RULE} Then read the organization context, "
+            f"the reconciled {OPEN_GAPS} of shared state {STATE_KEY} and the OpenAEV threat arsenal. Have the "
+            "scenarios that cover the techniques with no recent result built or reused against the primary assets, and propose each "
             f"launch as an approval keyed {LAUNCH_PREFIX} followed by the scenario id: a launch waits "
             "for a person. Check every collector for results in "
             "the last 14 days and name the silent ones. Answer with the run JSON."
@@ -544,9 +579,13 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             f"{LAUNCH_PREFIX} followed by the scenario id, a colon and the asset id, with "
             "dedupe_by key and the re-test item id and gap key in its payload as retest_ids and "
             "gap_keys: a launch waits for a person, and one approval covers every gap of that "
-            "scenario and asset (a re-test filed while it waits joins it; the answer says so). Record the "
-            f"re-test in shared state {STATE_KEY}; the gap closes only when the "
-            "re-run result shows the control. Answer with the run JSON."
+            "scenario and asset (a re-test filed while it waits joins it; the answer says so). When the "
+            "scenario or simulation to re-run is not found in OpenAEV, propose instead the re-run of a rebuilt "
+            "or equivalent scenario of the same technique and asset under the same approval key shape, or, "
+            f"when none can be built, mark the gap's entry {RETEST_UNAVAILABLE} with the reason: never leave it "
+            f"silently open. Record the re-test on the gap's entry of {OPEN_GAPS} (retest_id; update_json on its "
+            f"key). {OPEN_GAPS_RULE} The gap closes only when the re-run result shows the control. Answer with "
+            "the run JSON."
         ),
     },
     gate_answered_assignment(
@@ -573,7 +612,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "it files no re-test, the next simulation shows whether the inject runs; the platform has already "
             "given the CTEM re-run gate it held (payload.ctem_validation_gate_id) its card back, narrowed on "
             f"{EXECUTION_FAILURE_ACCEPT}. "
-            f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}. "
+            f"Rejected, declined or deferred: record the decision and the reason in {STATE_KEY}; a remediation "
+            f"({REMEDIATION_PREFIX}) declined moves its gap from {OPEN_GAPS} to {ABANDONED_GAPS} with the reason "
+            f"and the date (remove_json on its key, append_json keep_last {ABANDONED_KEEP_LAST}). {OPEN_GAPS_RULE} "
             "Answer with the run JSON."
         ),
     ),

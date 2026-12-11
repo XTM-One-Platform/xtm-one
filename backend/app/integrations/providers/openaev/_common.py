@@ -857,6 +857,103 @@ def destructive_without_cleanup(payload: Any) -> list[str]:
     return destructive_command_markers(str(payload.get("command_content") or ""))
 
 
+#: Removal verbs a cleanup may run on a folder (xtm-one #4900).
+_REMOVE_VERBS = frozenset({"remove-item", "ri", "rm", "rmdir", "rd", "del", "erase"})
+_RECURSIVE_SHORT_FLAG = re.compile(r"^-[fvi]*r[fvi]*$")
+#: Machine-wide Windows folders a command may name through an environment
+#: variable (``%ProgramData%``, ``$env:ProgramData``): the default expansion, so
+#: both spellings of one folder compare equal. Per-user folders (TEMP, APPDATA)
+#: are left as written.
+_WINDOWS_FOLDER_VARIABLES = {
+    "programdata": "c:\\programdata",
+    "allusersprofile": "c:\\programdata",
+    "public": "c:\\users\\public",
+    "systemdrive": "c:",
+    "systemroot": "c:\\windows",
+    "windir": "c:\\windows",
+    "programfiles": "c:\\program files",
+}
+_FOLDER_VARIABLE = re.compile(r"^(?:%([a-z]+)%|\$\{?env:([a-z]+)\}?)")
+
+
+def _expand_folder_variable(path: str) -> str:
+    """*path* (lower case) with a leading machine-wide folder variable expanded."""
+    match = _FOLDER_VARIABLE.match(path)
+    if not match:
+        return path
+    folder = _WINDOWS_FOLDER_VARIABLES.get(match.group(1) or match.group(2))
+    return folder + path[match.end() :] if folder else path
+
+
+def _normal_path(raw: str) -> str:
+    """*raw* as a comparable path: unquoted, lower case, backslashes, a leading
+    machine-wide folder variable expanded (``%ProgramData%`` is ``c:\\programdata``),
+    no trailing separator or wildcard (``C:/X/*`` is ``c:\\x``)."""
+    path = _expand_folder_variable(raw.strip().strip("\"'").lower().replace("/", "\\"))
+    for suffix in ("\\*.*", "\\*"):
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+    return path.rstrip("\\")
+
+
+def _is_absolute(path: str) -> bool:
+    """Whether a normalised *path* is absolute and below a root (``c:\\`` alone is not)."""
+    return bool(path) and bool(_ABSOLUTE_PATH.match(path + "\\")) and "\\" in path.lstrip("\\")
+
+
+def recursive_cleanup_roots(cleanup: str) -> list[str]:
+    """The absolute folders *cleanup* removes recursively, normalised.
+
+    ``Remove-Item -Recurse X``, ``rm -rf X``, ``rmdir /s X`` and ``del /s X``
+    count; a removal of named files does not.
+    """
+    roots: list[str] = []
+    for tokens in _statements(cleanup or ""):
+        for index, token in enumerate(tokens):
+            verb = re.sub(r"\.exe$", "", token.lower().rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+            if verb not in _REMOVE_VERBS:
+                continue
+            args = tokens[index + 1 :]
+            lowered = [a.lower() for a in args]
+            recursive = verb in ("rmdir", "rd") and "/s" in lowered
+            recursive = recursive or any(
+                a == "/s" or a.startswith("-rec") or _RECURSIVE_SHORT_FLAG.match(a) for a in lowered
+            )
+            if recursive:
+                named = _flag_value(args, ("-path", "-literalpath"))
+                candidates = [named] if named else _positionals(args, windows=True)
+                for candidate in candidates:
+                    path = _normal_path(candidate)
+                    if _is_absolute(path) and path not in roots:
+                        roots.append(path)
+            break
+    return roots
+
+
+def command_paths(command: str) -> list[str]:
+    """The absolute paths *command* names (written, read or listed), normalised."""
+    found: list[str] = []
+    for tokens in _statements(command or ""):
+        for token in tokens:
+            raw = re.sub(r"^\d?>>?", "", token)
+            for candidate in (raw, raw.split("=", 1)[-1]):
+                path = _normal_path(candidate)
+                if _is_absolute(path) and path not in found:
+                    found.append(path)
+    return found
+
+
+def overlapping_cleanup_roots(cleanup: str, command: str) -> list[str]:
+    """The folders *cleanup* removes recursively that are, or contain, a path
+    *command* names: run side by side, the cleanup deletes the command's files."""
+    used = command_paths(command)
+    return [
+        root
+        for root in recursive_cleanup_roots(cleanup)
+        if any(path == root or path.startswith(root + "\\") for path in used)
+    ]
+
+
 async def read_contract_payload(
     get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
     contract_id: str,
@@ -3009,6 +3106,151 @@ def asset_agent_facts(agents: Any) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+#: ATT&CK techniques that only run in an interactive user session (#4933): a payload run as SYSTEM in
+#: session 0 (a service-mode executor such as an EDR one) has no desktop, clipboard, keyboard, microphone
+#: or camera to read, so it fails or returns nothing whatever the defense does. Extend it here.
+USER_SESSION_TECHNIQUES: frozenset[str] = frozenset({"T1010", "T1056.001", "T1113", "T1115", "T1123", "T1125"})
+
+#: The ``agent_deployment_mode`` of an agent that runs payloads in the logged-on user's session.
+SESSION_DEPLOYMENT_MODE = "session"
+
+
+def user_session_techniques(technique_ids: Any) -> list[str]:
+    """The ids of *technique_ids* that need an interactive user session (#4933, pure, order kept)."""
+    out: list[str] = []
+    for raw in technique_ids if isinstance(technique_ids, (list, tuple, set, frozenset)) else []:
+        tid = str(raw or "").strip().upper()
+        if tid in USER_SESSION_TECHNIQUES and tid not in out:
+            out.append(tid)
+    return out
+
+
+def has_session_agent(agents: Any) -> bool:
+    """Whether an OpenAEV asset's ``asset_agents`` hold an active session-mode agent (#4933, pure)."""
+    return any(
+        f["active"] and f["deployment_mode"].lower() == SESSION_DEPLOYMENT_MODE for f in asset_agent_facts(agents)
+    )
+
+
+def session_context_gap(technique_ids: Any, agents: Any) -> str:
+    """Why an inject of *technique_ids* proves nothing on an asset with *agents* (#4933, pure).
+
+    Empty when the inject runs no user-session technique, or when the asset has an active agent in
+    session mode. Otherwise the reason, naming the techniques and the asset's agent modes, so the plan,
+    the pre-launch check and the case all carry the same words: the result there is not conclusive.
+    """
+    techniques = user_session_techniques(technique_ids)
+    if not techniques or has_session_agent(agents):
+        return ""
+    facts = asset_agent_facts(agents)
+    modes = sorted({(f["deployment_mode"] or "mode not read") + ("" if f["active"] else " inactive") for f in facts})
+    seen = ", ".join(modes) if modes else "no agent"
+    return (
+        f"not conclusive: needs a session-mode agent ({', '.join(techniques)} only run in an interactive user "
+        f"session; agents on the asset: {seen})"
+    )
+
+
+def inject_technique_ids(inject: Any, contract: Any = None) -> list[str]:
+    """The ATT&CK ids an inject runs (#4933, pure): its ``inject_attack_patterns``, then its contract's."""
+    ids: list[str] = []
+    sources: list[Any] = []
+    if isinstance(inject, dict):
+        sources.append(inject.get("inject_attack_patterns"))
+        raw = inject.get("inject_injector_contract")
+        if isinstance(raw, dict) and contract is None:
+            contract = raw
+    if isinstance(contract, dict):
+        sources.append(contract.get("injector_contract_attack_patterns_external_id"))
+        sources.append(contract.get("injector_contract_attack_patterns"))
+    for source in sources:
+        for tid in _collect_attack_pattern_ids(source):
+            if tid not in ids:
+                ids.append(tid)
+    return ids
+
+
+#: Assets the session-context check reads per inject at most (#4933), so a wide group stays bounded.
+SESSION_CHECK_MAX_ASSETS = 50
+
+
+async def session_context_lines(
+    get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
+    rows: list[dict[str, Any]],
+    *,
+    when: str = "launch",
+) -> list[str]:
+    """One NOT CONCLUSIVE line per enabled inject of *rows* that runs a user-session technique on an
+    asset no active session-mode agent reaches (#4933).
+
+    *rows* are scenario or simulation injects (``inject_id``, ``inject_title``, ``inject_enabled``,
+    ``inject_attack_patterns``, ``inject_injector_contract``, ``inject_assets``, ``inject_asset_groups``).
+    The techniques come from the inject, else its injector contract; the targets are its assets plus the
+    static and dynamic members of its asset groups; each asset's agents are read from its endpoint.
+    *when* is ``launch`` (the plan and pre-launch check) or ``results`` (a result read). Never raises: a
+    read that fails is named in a line, never a reason to fail the caller.
+    """
+    lines: list[str] = []
+    contracts: dict[str, Any] = {}
+    groups: dict[str, list[str]] = {}
+    agents_of: dict[str, Any] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("inject_enabled") is False:
+            continue
+        raw = row.get("inject_injector_contract")
+        techniques = user_session_techniques(inject_technique_ids(row))
+        contract_id = str(raw.get("injector_contract_id") or "") if isinstance(raw, dict) else str(raw or "")
+        if not techniques and contract_id and not isinstance(raw, dict):
+            if contract_id not in contracts:
+                data, _ = await get_json(f"/api/injector_contracts/{contract_id}", "read injector contract")
+                contracts[contract_id] = data if isinstance(data, dict) else None
+            techniques = user_session_techniques(inject_technique_ids(row, contracts[contract_id]))
+        if not techniques:
+            continue
+        asset_ids = _relation_ids(row.get("inject_assets"), "asset_id")
+        for group_id in _relation_ids(row.get("inject_asset_groups"), "asset_group_id"):
+            if group_id not in groups:
+                data, _ = await get_json(f"/api/asset_groups/{group_id}", "read asset group")
+                members: list[str] = []
+                if isinstance(data, dict):
+                    for key in ("asset_group_assets", "asset_group_dynamic_assets"):
+                        members.extend(_relation_ids(data.get(key), "asset_id"))
+                groups[group_id] = members
+            asset_ids.extend(groups[group_id])
+        asset_ids = list(dict.fromkeys(asset_ids))[:SESSION_CHECK_MAX_ASSETS]
+        label = f"{row.get('inject_id', '?')} ({row.get('inject_title') or 'untitled'})"
+        flagged: list[str] = []
+        unread: list[str] = []
+        reason = ""
+        for asset_id in asset_ids:
+            if asset_id not in agents_of:
+                data, _ = await get_json(f"/api/endpoints/{asset_id}", "read target agents")
+                agents_of[asset_id] = data.get("asset_agents") if isinstance(data, dict) else None
+            agents = agents_of[asset_id]
+            if not isinstance(agents, list):
+                unread.append(asset_id)
+                continue
+            gap = session_context_gap(techniques, agents)
+            if gap:
+                flagged.append(asset_id)
+                reason = reason or gap
+        if flagged:
+            outcome = (
+                "its result there is not a failed execution"
+                if when == "results"
+                else "drop these targets for this inject or keep them flagged; state it in the plan and in the case"
+            )
+            lines.append(
+                f"NOT CONCLUSIVE session_context: inject {label} on asset(s) {', '.join(flagged)}: {reason}; {outcome}."
+            )
+        if unread:
+            lines.append(
+                f"Session context not checked for inject {label} on asset(s) {', '.join(unread)}: "
+                "their agents could not be read."
+            )
+    return lines
 
 
 def _iso_instant(value: Any) -> str:

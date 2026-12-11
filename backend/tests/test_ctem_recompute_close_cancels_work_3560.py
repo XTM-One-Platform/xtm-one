@@ -361,7 +361,8 @@ def test_a_payload_write_and_a_requeue_lock_the_row() -> None:
     from app.services import work_item
 
     update_src = inspect.getsource(work_item.update_work_item)
-    assert "or payload is not None:" in update_src
+    # #4928 also locks the row for an expected_at (stale-read) check; the payload lock stays.
+    assert "or payload is not None or expected_at:" in update_src
     assert "query = query.with_for_update()" in update_src
     assert ".with_for_update()" in inspect.getsource(work_item.requeue_work_item)
 

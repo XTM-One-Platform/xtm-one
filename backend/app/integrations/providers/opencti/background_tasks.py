@@ -12,6 +12,10 @@ in the background, so a change to 1,500 objects is one call instead of 1,500.
   (``markings.resolve_markings``) and labels by id, STIX id or value (the lookup
   ``add_opencti_label`` uses); an unknown one refuses the call before any task
   is created.
+* An ``ADD`` of an ordered marking (TLP, PAP) raises: the task also removes
+  the lower markings of that type, so an object never holds two levels
+  (#4958). That paired removal narrows who sees the data and needs no
+  approval.
 * A destructive action (``DELETE``, or ``REMOVE`` / ``REPLACE`` of markings)
   takes the approval path of ``merge_opencti_entities``: an interactive run
   previews the objects matched and runs on ``confirm``; an autonomous run needs
@@ -36,7 +40,7 @@ from app.tools.base import HITL_APPROVAL_KEYWORD, CallableToolExecutor, ToolDefi
 
 from ._common import _client, _graphql
 from .knowledge import _LABEL_BY_NAME_QUERY, _LABEL_BY_VALUE_QUERY, _LABEL_ID_RE, _label_identity, _match_label
-from .markings import resolve_markings
+from .markings import ORDERED_MARKING_TYPES, fetch_markings, ordered_raise, resolve_markings
 from .workflow import describe_resolution, resolve_status_names
 
 logger = logging.getLogger(__name__)
@@ -161,11 +165,15 @@ async def _resolve_labels(gql: Gql, refs: list[str]) -> tuple[list[str], str | N
     return ids, None
 
 
-async def build_actions(gql: Gql, raw_actions: Any) -> tuple[list[dict[str, Any]], str | None]:
+async def build_actions(
+    gql: Gql, raw_actions: Any, raises: set[int] | None = None
+) -> tuple[list[dict[str, Any]], str | None]:
     """The ``BackgroundTaskActionInput`` list for *raw_actions*, values resolved.
 
     Every marking and label is resolved before anything is written: an unknown
-    one refuses the whole call.
+    one refuses the whole call. An ``ADD`` of an ordered marking (TLP, PAP) is
+    followed by the ``REMOVE`` of the lower markings of its type (#4958); the
+    index of each such removal goes into *raises*.
     """
     if isinstance(raw_actions, dict):
         raw_actions = [raw_actions]
@@ -200,12 +208,41 @@ async def build_actions(gql: Gql, raw_actions: Any) -> tuple[list[dict[str, Any]
             if err:
                 return [], err.replace("Nothing was written.", "Nothing was created.")
             values = [n["id"] for n in nodes]
+            if kind == "ADD":
+                lower, err = await _lower_markings(gql, nodes)
+                if err:
+                    return [], err
+                actions.append({"type": kind, "context": {"field": field, "type": field_type, "values": values}})
+                if lower:
+                    if raises is not None:
+                        raises.add(len(actions))
+                    actions.append({"type": "REMOVE", "context": {"field": field, "type": field_type, "values": lower}})
+                continue
         elif field == "object-label":
             values, err = await _resolve_labels(gql, values)
             if err:
                 return [], err
         actions.append({"type": kind, "context": {"field": field, "type": field_type, "values": values}})
     return actions, None
+
+
+async def _lower_markings(gql: Gql, added: list[dict[str, Any]]) -> tuple[list[str], str | None]:
+    """The ids of the catalog markings below an added ordered marking of their type (#4958).
+
+    A marking the same action adds is never removed by it.
+    """
+    if not any(str(n.get("definition_type") or "").strip().upper() in ORDERED_MARKING_TYPES for n in added):
+        return [], None
+    catalog, err = await fetch_markings(gql)
+    if err:
+        return [], f"Error: could not read the marking definitions: {err} Nothing was created."
+    added_ids = {n.get("id") for n in added}
+    lower: list[str] = []
+    for node in added:
+        for below in ordered_raise(catalog, node)[0]:
+            if below.get("id") not in added_ids and below["id"] not in lower:
+                lower.append(below["id"])
+    return lower, None
 
 
 def _describe(action: dict[str, Any]) -> str:
@@ -279,12 +316,14 @@ def register(
         else:
             target = {"ids": id_list}
 
-        task_actions, err = await build_actions(_gql, actions)
+        raises: set[int] = set()
+        task_actions, err = await build_actions(_gql, actions, raises)
         if err:
             return err
         plan = "; ".join(_describe(a) for a in task_actions)
 
-        if any(is_destructive(a) for a in task_actions):
+        # The removal paired with a raise narrows who sees the data (#4958).
+        if any(is_destructive(a) for i, a in enumerate(task_actions) if i not in raises):
             if autonomous and hitl_approval_fn is None:
                 return (
                     "❌ Refused: this task deletes objects or removes markings on every object it targets, and an "

@@ -99,7 +99,7 @@ describe("a decision opened on the case page", () => {
   it("opens the decision record's link in the dialog over the case and closes back to it", async () => {
     renderOnCase(<GateDecisionRecord record={rec({})} />);
     // The field's label icon names the dialog, never a page away (UX round 1 on #3025, B1).
-    expect(screen.getByTestId("ctem-gate-record-decision").querySelector("dt")).toHaveAttribute("data-icon", "maximize-2");
+    expect(screen.getByTestId("ctem-gate-record-decision")).toHaveAttribute("data-icon", "maximize-2");
     fireEvent.click(screen.getByRole("button", { name: "Open the decision" }));
     await waitFor(() => expect(location()).toBe(`${CASE}?decision=wi-1`));
     expect(screen.getByTestId("work-item-dialog")).toHaveAttribute("data-item", "wi-1");
@@ -141,6 +141,6 @@ describe("a decision opened on the case page", () => {
     );
     const link = screen.getByRole("link", { name: "Open the decision" });
     expect(link.getAttribute("href")).toContain("wi-1");
-    expect(screen.getByTestId("ctem-gate-record-decision").querySelector("dt")).toHaveAttribute("data-icon", "external-link");
+    expect(screen.getByTestId("ctem-gate-record-decision")).toHaveAttribute("data-icon", "external-link");
   });
 });

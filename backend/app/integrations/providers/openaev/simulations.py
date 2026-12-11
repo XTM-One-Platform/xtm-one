@@ -48,6 +48,7 @@ from ._common import (
     FINDINGS_KEPT_AS_HISTORY,
     _aev_link,
     _api,
+    _relation_ids,
     _require_response,
     _scope_path,
     _search_body,
@@ -58,7 +59,10 @@ from ._common import (
     delete_with_read_back,
     destructive_without_cleanup,
     json_answer,
+    overlapping_cleanup_roots,
     read_contract_payload,
+    recursive_cleanup_roots,
+    session_context_lines,
     simulation_results_answer,
     tool_client,
 )
@@ -109,6 +113,51 @@ def _scenario_inject_rows(payload: Any) -> list[dict[str, Any]]:
     """The injects of a GET /api/scenarios/{id}/injects answer (list or page)."""
     rows = payload.get("content") if isinstance(payload, dict) else payload
     return [r for r in rows if isinstance(r, dict) and r.get("inject_id")] if isinstance(rows, list) else []
+
+
+#: Injects whose start delays differ by less than this may run side by side.
+_CONCURRENT_WINDOW_SECONDS = 300
+
+
+def _inject_targets(row: dict[str, Any]) -> set[str]:
+    """The assets and asset groups an inject row targets, as ``asset:ID`` / ``group:ID``."""
+    return {f"asset:{a}" for a in _relation_ids(row.get("inject_assets"), "asset_id")} | {
+        f"group:{g}" for g in _relation_ids(row.get("inject_asset_groups"), "asset_group_id")
+    }
+
+
+def _inject_delay(row: dict[str, Any]) -> int:
+    try:
+        return int(row.get("inject_depends_duration") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _overlapping_cleanup_errors(read: list[tuple[dict[str, Any], str, dict[str, Any]]]) -> list[str]:
+    """ERROR lines for an enabled inject whose cleanup recursively removes a folder
+    another enabled inject on the same targets uses at an overlapping delay
+    (xtm-one #4900): run side by side, the cleanup deletes the other inject's
+    files and its result is wrong with no error anywhere."""
+    lines: list[str] = []
+    for row, label, payload in read:
+        cleanup = str(payload.get("payload_cleanup_command") or "")
+        if not recursive_cleanup_roots(cleanup):
+            continue
+        targets = _inject_targets(row)
+        for other_row, other_label, other_payload in read:
+            if other_row is row or not (targets & _inject_targets(other_row)):
+                continue
+            if abs(_inject_delay(row) - _inject_delay(other_row)) >= _CONCURRENT_WINDOW_SECONDS:
+                continue
+            roots = overlapping_cleanup_roots(cleanup, str(other_payload.get("command_content") or ""))
+            if roots:
+                lines.append(
+                    f"ERROR overlapping_cleanup: inject {label} cleans up {', '.join(roots)} recursively while "
+                    f"inject {other_label} uses that folder on the same targets at an overlapping delay; "
+                    "the cleanup deletes its files mid-run. Scope the cleanup to this payload's own folder "
+                    "or stagger the delays before any launch."
+                )
+    return lines
 
 
 def sample_targets_change(stored: dict[str, Any], asset_ids: list[str]) -> dict[str, Any]:
@@ -313,9 +362,10 @@ def register(
         rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "list scenario injects")
         if err:
             return [f"Cleanup check not run: the scenario's injects could not be read ({err})."]
-        errors: list[str] = []
+        errors: list[str] = await session_context_lines(_get_json, _scenario_inject_rows(rows_json))
         unread: list[str] = []
         payloads: dict[str, dict[str, Any] | None] = {}
+        read: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
         for row in _scenario_inject_rows(rows_json):
             if row.get("inject_enabled") is False:
                 continue
@@ -330,6 +380,7 @@ def register(
             if payload is None:
                 unread.append(label)
                 continue
+            read.append((row, label, payload))
             markers = destructive_without_cleanup(payload)
             if markers:
                 errors.append(
@@ -337,6 +388,7 @@ def register(
                     f"{', '.join(markers)} with no cleanup command; every run leaves that change on the targets. "
                     "Disable it or give its payload a cleanup command before any launch."
                 )
+        errors.extend(_overlapping_cleanup_errors(read))
         if unread:
             errors.append("Cleanup not checked (payload not read) for: " + ", ".join(unread) + ".")
         return errors
@@ -518,8 +570,14 @@ def register(
 
     async def _complete_in_place(
         scenario_id: str, asset_ids: list[str], inject_ids: list[str], case_id: str
-    ) -> tuple[bool, str]:
-        """#4584: complete a case's own scenario in place before it is launched; ``(ok, note)``.
+    ) -> tuple[bool, str, list[str]]:
+        """#4584: complete a case's own scenario in place before it is launched; ``(ok, note, restore)``.
+
+        *restore* (#4934 review) lists the deciding injects a sample (asset_ids or
+        inject_ids) disabled only because the sample does not run them: the caller
+        re-enables them once the simulation is created, so a later default or
+        full-scope launch runs every inject again and never records a pass over
+        injects that never ran.
 
         The case owns its scenario: no copy. Every enabled inject that is not run
         (outside *inject_ids*, or off the case assets' platforms) or that cannot
@@ -530,7 +588,7 @@ def register(
         """
         rows, kept, excluded, refusal = await _sample_plan(scenario_id, asset_ids, inject_ids)
         if refusal:
-            return False, f"Case validation refused: {refusal} Nothing was changed or launched."
+            return False, f"Case validation refused: {refusal} Nothing was changed or launched.", []
         kept_ids = {str(k["row"]["inject_id"]) for k in kept}
         stored_of: dict[str, dict[str, Any]] = {}
         for row in rows:
@@ -539,18 +597,28 @@ def register(
                 continue
             stored, err = await _get_json(f"/api/scenarios/{scenario_id}/injects/{iid}", "read case inject")
             if err or not isinstance(stored, dict):
-                return False, (
-                    f"Case validation refused: inject {iid} could not be read ({err or 'no body'}). "
-                    "Nothing was changed or launched."
+                return (
+                    False,
+                    (
+                        f"Case validation refused: inject {iid} could not be read ({err or 'no body'}). "
+                        "Nothing was changed or launched."
+                    ),
+                    [],
                 )
             stored_of[iid] = stored
         runs = [i for i in stored_of if i in kept_ids and inject_decides(stored_of[i])]
         if not runs:
-            return False, (
-                "Case validation refused: no enabled inject of the case scenario can decide the case "
-                "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+            return (
+                False,
+                (
+                    "Case validation refused: no enabled inject of the case scenario can decide the case "
+                    "(each one lacks an expectation or does not run on the case assets). Nothing was changed or launched."
+                ),
+                [],
             )
         off: list[str] = []
+        restore: list[str] = []
+        sampled = bool(asset_ids or inject_ids)
         for iid, stored in stored_of.items():
             if iid in runs:
                 continue
@@ -566,15 +634,20 @@ def register(
                 return (
                     False,
                     f"Case validation stopped: inject {iid} could not be disabled ({err}). Nothing was launched.",
+                    restore,
                 )
-            why = (
-                "no expectation, cannot decide the case" if not inject_decides(stored) else "not run on the case assets"
-            )
+            if not inject_decides(stored):
+                why = "no expectation, cannot decide the case"
+            elif sampled:
+                why = "not run by this sample, re-enabled once the simulation is created"
+                restore.append(iid)
+            else:
+                why = "not run on the case assets"
             off.append(f"- {iid} ({stored.get('inject_title') or 'untitled'}): disabled, {why}")
         for iid in runs if asset_ids else []:
             body, bad = stored_inject_input(stored_of[iid], sample_targets_change(stored_of[iid], asset_ids))
             if bad:
-                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched."
+                return False, f"Case validation stopped: inject {iid}: {bad} Nothing was launched.", restore
             _, err = await _api(
                 base_url,
                 headers,
@@ -587,6 +660,7 @@ def register(
                 return (
                     False,
                     f"Case validation stopped: inject {iid} could not be retargeted ({err}). Nothing was launched.",
+                    restore,
                 )
         target = (
             f"exactly {len(asset_ids)} case asset(s) [{', '.join(asset_ids)}], no asset group"
@@ -602,7 +676,38 @@ def register(
         if excluded:
             lines.append("Left out, never retargeted across platforms:")
             lines += [f"- {line}" for line in excluded]
-        return True, "\n".join(lines)
+        if asset_ids:
+            # #4934: in place, the case scenario now targets these assets; the case note says so.
+            lines.append(
+                f"Targets now on the case scenario: {', '.join(asset_ids)}. Write them in the case note "
+                "(update_ctem_case note); a later full-scope run of this case launches with case_id and "
+                "the case's assets as asset_ids, which resets the targets to them, and runs every inject "
+                "(the injects this sample disabled are re-enabled once its simulation is created)."
+            )
+        return True, "\n".join(lines), restore
+
+    async def _reenable_injects(scenario_id: str, inject_ids: list[str]) -> str:
+        """#4934 review: re-enable the injects a case sample disabled; a note line, empty when none."""
+        failed: list[str] = []
+        for iid in inject_ids:
+            _, err = await _api(
+                base_url,
+                headers,
+                "put",
+                f"/api/scenarios/{scenario_id}/injects/{iid}/activation",
+                "re-enable case inject after a sample",
+                json={"inject_enabled": True},
+            )
+            if err:
+                failed.append(f"{iid} ({err})")
+        if not inject_ids:
+            return ""
+        if failed:
+            return (
+                f"Re-enable after the sample FAILED for {len(failed)} inject(s): {', '.join(failed)}. "
+                "Enable them before the next full-scope launch, else it would not run them; write it on the case."
+            )
+        return f"Re-enabled after the sample: {len(inject_ids)} inject(s) ({', '.join(inject_ids)}); the scenario runs them again."
 
     async def manage_openaev_simulation(
         action: str = "",
@@ -766,7 +871,13 @@ def register(
         if action == "results":
             if not exercise_id:
                 return "exercise_id is required for action 'results'."
-            return await simulation_results_answer(_api, base_url, headers, exercise_id)
+            answer = await simulation_results_answer(_api, base_url, headers, exercise_id)
+            # #4933: a user-session technique run only by service-mode agents proves nothing there.
+            rows_json, rows_err = await _get_json(f"/api/exercises/{exercise_id}/injects", "list simulation injects")
+            if rows_err:
+                return answer
+            context = await session_context_lines(_get_json, _scenario_inject_rows(rows_json), when="results")
+            return "\n".join([answer, *context])
 
         if action in ("add_teams", "remove_teams"):
             # `team_ids=[]` is meaningful for add_teams (maps to /teams/replace,
@@ -822,6 +933,23 @@ def register(
             platform_url=aev_ui_url(base_url, "exercise", sim_id),
         )
 
+    async def _case_of_scenario(scenario_id: str) -> tuple[str, str]:
+        """#4934: ``(case id, refusal)`` of a sample launch without ``case_id`` on a case's scenario.
+
+        One case still validating *scenario_id*: its id (the launch runs in place). Several: a
+        refusal naming them, nothing written. None: ``("", "")``, the generic sample copy.
+        """
+        from app.services.ctem_copy_simulation import launching_cases
+
+        cases = await launching_cases(scenario_id)
+        if len(cases) > 1:
+            return "", (
+                f"Scenario {scenario_id} is the validation scenario of {len(cases)} CTEM cases "
+                f"({', '.join(cases)}): launch it with case_id set to the case this sample validates; "
+                "a case scenario is sampled in place, never copied (#4934). Nothing was launched."
+            )
+        return (cases[0] if cases else ""), ""
+
     async def manage_openaev_scenario(
         action: str = "",
         scenario_id: str = "",
@@ -856,13 +984,25 @@ def register(
             prefix = ""
             requested_id = scenario_id
             case_ref = (case_id or "").strip()
+            if not case_ref and (sample or chosen):
+                # #4934: a sample of a case's own validation scenario is a case launch, never a copy.
+                case_ref, guard_note = await _case_of_scenario(scenario_id)
+                if guard_note:
+                    return guard_note
+                if case_ref:
+                    prefix = (
+                        f"Scenario {scenario_id} is the validation scenario of CTEM case {case_ref}: "
+                        "launched as a case launch (case_id), in place, never a copy (#4934).\n"
+                    )
+            restore: list[str] = []
             if case_ref:
-                ok, case_note = await _complete_in_place(
+                ok, case_note, restore = await _complete_in_place(
                     scenario_id, list(dict.fromkeys(sample)), list(dict.fromkeys(chosen)), case_ref
                 )
                 if not ok:
-                    return case_note
-                prefix = case_note + "\n"
+                    reset = await _reenable_injects(scenario_id, restore)
+                    return prefix + case_note + (f"\n{reset}" if reset else "")
+                prefix += case_note + "\n"
                 launched_id = scenario_id
             elif sample or chosen:
                 copy_id, sample_note = await _sample_copy(
@@ -879,6 +1019,9 @@ def register(
                 f"/api/scenarios/{launched_id}/exercise/running",
                 "launch scenario",
             )
+            if restore:
+                # The simulation holds its own copy of the injects: the case scenario is whole again.
+                prefix += await _reenable_injects(launched_id, restore) + "\n"
             if err:
                 return prefix + err
             scenario_id = launched_id
@@ -1214,7 +1357,9 @@ def register(
                 "executes against live assets; without asset_ids the scenario's own targets, "
                 "the default scope; with asset_ids or inject_ids a sample: a copy of only those "
                 "injects on exactly those assets, never across platforms, the original "
-                "unchanged), 'schedule_recurrence' (recurrence_cron "
+                "unchanged; a CTEM case's own scenario is never copied: pass case_id, sample "
+                "included, and a sample of it without case_id runs in place as that case's launch), "
+                "'schedule_recurrence' (recurrence_cron "
                 "+ optional recurrence_start/recurrence_end), 'duplicate', "
                 "'healthcheck' (pre-flight checks), 'add_teams'/'remove_teams' "
                 "(team_ids), 'enable_players'/'disable_players' (team_id + player_ids)." + NAMING_RULE
@@ -1240,7 +1385,10 @@ def register(
                     "asset_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "launch: sample scope, the assets a copy of the scenario targets.",
+                        "description": (
+                            "launch: sample scope, the assets targeted (in place with case_id, "
+                            "else on a copy of the scenario)."
+                        ),
                     },
                     "inject_ids": {
                         "type": "array",

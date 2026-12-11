@@ -337,6 +337,11 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     for key in ("x_opencti_epss_score", "x_opencti_cisa_kev", "source_ref"):
         if data.get(key) not in (None, ""):
             evidence[key.removeprefix("x_opencti_")] = data[key]
+    if row.subject_kind == "threat":
+        # #4953: the other names of the threat, so an open case keyed on one of them is still joined.
+        names = threat_aliases(data)
+        if names:
+            evidence[THREAT_ALIASES_EVIDENCE] = names
     # #4442: the effective CVSS of the vulnerability (v4, then v3, then v2; 0 is no score) and its version.
     cvss = opencti_cvss(data)
     if cvss.score is not None:
@@ -384,6 +389,8 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
                 evidence[SOFTWARE_VERSIONS_EVIDENCE] = [source[:200]]
             if family and subject:
                 dedupe = default_dedupe_key(row.trigger_path, "opencti", f"{subject}|{family}", "", "")
+                # #4888: the versions of the deliveries the signal inbox folded into this one.
+                _fold_versions(evidence, payload)
                 pirs = _pir_matches(data, payload)
                 if pirs:
                     evidence["pir"] = pirs
@@ -394,8 +401,60 @@ def _opencti_signal(row: Listener, payload: Mapping[str, Any]) -> dict[str, Any]
     meta = payload.get("_opencti_event")
     if isinstance(meta, dict) and _text(meta.get("message")):
         evidence["message"] = _text(meta.get("message"))[:500]
+    if _text(payload.get("type")).lower() == "update":
+        # #4953: what the update changed, read from the whole message (the stored one is cut at 500).
+        changes = opencti_changes(meta.get("message") if isinstance(meta, dict) else None)
+        if changes:
+            evidence[CHANGES_EVIDENCE] = changes
     _stix_ids(data, evidence)
     return {"external_id": external_id or None, "ref": ref, "label": label, "evidence": evidence}
+
+
+#: #4953: the evidence key of a threat's other names (``aliases``, ``x_opencti_aliases``), at most 20.
+THREAT_ALIASES_EVIDENCE = "threat_aliases"
+
+
+def threat_aliases(data: Mapping[str, Any]) -> list[str]:
+    """#4953: the alias names an OpenCTI threat object carries, deduplicated case-insensitively (pure)."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for key in ("aliases", "x_opencti_aliases", "x_mitre_aliases"):
+        values = data.get(key)
+        for value in values if isinstance(values, list) else ():
+            name = _text(value)[:200]
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+    return names[:20]
+
+
+#: #4953: the evidence key of what an OpenCTI ``update`` delivery changed: ``[{action, field, value}]``.
+CHANGES_EVIDENCE = "changes"
+#: #4953: at most this many changes are kept, each value cut to :data:`CHANGE_VALUE_MAX` characters.
+MAX_CHANGES = 10
+CHANGE_VALUE_MAX = 200
+#: #4953: one change clause of an OpenCTI update message (``adds `Windows` in `Targets```), the form
+#: OpenCTI's ``generateMessageFromChanges`` writes; several are joined by `` - ``.
+_CHANGE_CLAUSE = re.compile(r"\b(adds|removes|replaces)\s+`([^`]*)`\s+in\s+`([^`]+)`", re.IGNORECASE)
+
+
+def opencti_changes(message: object) -> list[dict[str, str]]:
+    """#4953: the changes an OpenCTI update message names, ``[]`` when it names none (pure).
+
+    OpenCTI's webhook carries the object after the update and a message; the message of an
+    update ends with the change clauses (``replaces `x` in `Description```, ``adds `y` in
+    `Uses```). A count-only message (``Update 1 elements``) names no field and yields ``[]``.
+    """
+    if not isinstance(message, str):
+        return []
+    changes: list[dict[str, str]] = []
+    for action, value, field in _CHANGE_CLAUSE.findall(message):
+        change = {"action": action.lower(), "field": field.strip()[:100], "value": value.strip()[:CHANGE_VALUE_MAX]}
+        if change not in changes:
+            changes.append(change)
+        if len(changes) >= MAX_CHANGES:
+            break
+    return changes
 
 
 def _relationship_fields(
@@ -419,6 +478,67 @@ def _relationship_fields(
         "evidence": evidence,
         "dedupe_key": dedupe_key,
     }
+
+
+#: #4888: the payload key under which the signal inbox writes what it folded into a software ``has`` delivery:
+#: ``{"versions": [...], "total": N}``, the versions of the folded deliveries (the first ones) and how many.
+FOLDED_VERSIONS_KEY = "_xtm_folded_versions"
+
+
+def _fold_versions(evidence: dict[str, Any], payload: Mapping[str, Any]) -> None:
+    """#4888: the software versions the inbox folded into this delivery, merged into *evidence*.
+
+    The delivery's own version first, then the folded ones, the first
+    :data:`~app.services.ctem_signals.SOFTWARE_VERSIONS_KEPT` kept; ``software_versions_total`` counts
+    the delivery's own version and every folded one, so the signal reads as if each had recorded.
+    """
+    folded = payload.get(FOLDED_VERSIONS_KEY)
+    if not isinstance(folded, Mapping):
+        return
+    from app.services.ctem_signals import (
+        SOFTWARE_VERSIONS_EVIDENCE,
+        SOFTWARE_VERSIONS_KEPT,
+        SOFTWARE_VERSIONS_TOTAL_EVIDENCE,
+    )
+
+    own = [v for v in evidence.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
+    kept = list(own)
+    for value in folded.get("versions") or []:
+        if isinstance(value, str) and value and value not in kept:
+            kept.append(value[:200])
+    total = folded.get("total")
+    total = total if isinstance(total, int) and not isinstance(total, bool) and total > 0 else 0
+    if kept:
+        evidence[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
+        evidence[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(len(own) + total, len(evidence[SOFTWARE_VERSIONS_EVIDENCE]))
+
+
+def software_fold(event_key: str, payload: Mapping[str, Any]) -> tuple[str, str] | None:
+    """#4888: the signal key and the own version of an OpenCTI software ``has`` delivery; ``None`` for any other.
+
+    The key is the dedupe key :func:`_opencti_signal` records the delivery under (``CVE|family``, the
+    CVE alone for a placeholder Software, #4514), so the signal inbox folds every delivery of one
+    signal before the scope gate instead of recording each. The version is ``""`` when the delivery
+    names none (a placeholder Software, a family named without a version). Pure: no inventory is
+    read, so a delivery is never dropped because the product is not installed today.
+    """
+    kind, _data = _opencti_object(payload)
+    if not kind.startswith("relationship:") or payload.get("xtm_source") == "pir_playbook":
+        return None
+    plain = {key: value for key, value in payload.items() if key != FOLDED_VERSIONS_KEY}
+    found = match("opencti", event_key, plain)
+    if found is None:
+        return None
+    fields = found[1]
+    dedupe = fields.get("dedupe_key")
+    if not isinstance(dedupe, str) or not dedupe:
+        return None
+    from app.services.ctem_signals import SOFTWARE_VERSIONS_EVIDENCE
+
+    evidence = fields.get("evidence")
+    versions = evidence.get(SOFTWARE_VERSIONS_EVIDENCE) if isinstance(evidence, Mapping) else None
+    own = versions[0] if isinstance(versions, list) and versions and isinstance(versions[0], str) else ""
+    return dedupe, own
 
 
 def _indicator_sighting_signal(

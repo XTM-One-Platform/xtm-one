@@ -195,8 +195,9 @@ Common rules:
   answer records when to ask again and arms `ctem-loop-reminder:<case id>`. A
   case opened from a signal starts with an owner (`services/ctem_case_owner.py`):
   the owner of an affected asset's records, else of one of their asset groups,
-  else `CTEM_CASE_DEFAULT_OWNER`, matched to an active account by email only;
-  else the CTEM decider (#2452): an active member of a group granting `decide`
+  else the default case owner (`case_default_owner` of the organization profile,
+  seeded by `CTEM_CASE_DEFAULT_OWNER`; an account email or a platform group, #4963);
+  else the CTEM decider (#2452; the decide group as a team when only one decides): an active member of a group granting `decide`
   with notify on, else an active administrator, the seed account only when it
   is the sole one, the first by account creation then id; an `owner` case event
   records how it was found. The owner is set at the opening by this code, never

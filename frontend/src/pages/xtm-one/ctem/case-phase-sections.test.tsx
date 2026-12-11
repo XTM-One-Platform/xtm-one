@@ -171,8 +171,26 @@ describe("Re-test and closure section (#2798)", () => {
     expect(within(section).getByTestId("unified-decision-card").getAttribute("data-item")).toBe("wi-close");
   });
 
+  it("titles a decided closure gate by its short name, as Mobilization does (UX round 1 on #4838, B1)", () => {
+    const gates = [
+      rec({ key: "ctem.accept_risk", phase: "remediation", status: "passed_automatically", passed_at: "2026-11-28T07:00:00Z", work_item_id: null }),
+      rec({ key: "ctem.close_without_retest", phase: "validation", status: "passed_automatically", passed_at: "2026-11-28T07:05:00Z", work_item_id: null }),
+    ];
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseClosure state="resolved" gates={gates} history={[]} />
+      </MemoryRouter>,
+    );
+    const lines = screen.getAllByTestId("ctem-case-closure-record-line").map((line) => line.textContent ?? "");
+    expect(lines.some((line) => line.startsWith("Accept risk"))).toBe(true);
+    expect(lines.some((line) => line.startsWith("Close without re-test"))).toBe(true);
+    expect(screen.queryByText("Accept a residual risk beyond the policy cap")).toBeNull();
+  });
+
   it("has every new word in the four catalogs", () => {
     const keys = [
+      "Accept risk",
+      "Close without re-test",
       "Close at scoping as not relevant",
       "When it runs alone, a case proven not relevant at scoping closes without a person.",
       "Asked for evidence",

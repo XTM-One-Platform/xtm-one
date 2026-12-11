@@ -54,7 +54,8 @@ MDE_SCOPE = "https://api.securitycenter.microsoft.com/.default"
 REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     INTUNE: ("DeviceManagementManagedDevices.Read.All",),
     # Vulnerability.Read.All: the vulnerability export of #3927; without it the devices and software still sync.
-    DEFENDER: ("Machine.Read.All", "Software.Read.All", "Vulnerability.Read.All"),
+    # User.Read.All: the logged-on users of #4911, read only when the Device owner switch is on.
+    DEFENDER: ("Machine.Read.All", "Software.Read.All", "Vulnerability.Read.All", "User.Read.All"),
 }
 #: The filters each source supports, in the order the Sources panel shows them.
 FILTERS: dict[str, tuple[str, ...]] = {
@@ -75,6 +76,15 @@ _THROTTLED = "throttled, retry later"
 #: Concurrency of the second pass over the devices whose apps read stayed throttled:
 #: lower than the first pass, so the tenant's rate limit has room.
 _APP_RETRY_CONCURRENCY = 2
+#: Machines whose logged-on users are read for the owner (#4911), at most; the rest keep no owner, counted.
+MAX_OWNER_READS = 5000
+#: Why a Defender machine's owner is empty when the Device owner switch is on (#4911), as a tag and a reason.
+OWNER_NONE_SEEN = "none_seen"
+OWNER_UNREAD = "unread"
+OWNER_REASONS: dict[str, str] = {
+    OWNER_NONE_SEEN: "no user seen by the source",
+    OWNER_UNREAD: "the source's logged-on users could not be read",
+}
 
 # ── Mapping (no I/O) ──────────────────────────────────────────────────
 
@@ -224,12 +234,33 @@ def intune_software(apps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(out.values())
 
 
-def defender_machine_row(machine: dict[str, Any]) -> dict[str, Any]:
+def defender_owner(logon_users: list[dict[str, Any]], machine_id: str = "") -> str:
+    """The account a machine's logged-on users name as its owner (#4911), ``""`` when none.
+
+    Defender's ``/machines/{id}/logonusers`` lists the accounts seen on the machine over its window,
+    with no count per machine: the most frequent one is the user whose most prevalent machine is this
+    one, else the one seen last. Network-only logons (a share, a service) never name an owner.
+    The account is written ``DOMAIN\\name`` when Defender gives the domain.
+    """
+    users = [
+        u for u in logon_users if isinstance(u, dict) and _text(u.get("accountName")) and not u.get("isOnlyNetworkUser")
+    ]
+    if not users:
+        return ""
+    here = [u for u in users if machine_id and _text(u.get("mostPrevalentMachineId")) == machine_id]
+    best = max(here or users, key=lambda u: (_seen(u.get("lastSeen")), _text(u.get("accountName"))))
+    name, domain = _text(best.get("accountName")), _text(best.get("accountDomain"))
+    return f"{domain}\\{name}"[:200] if domain else name
+
+
+def defender_machine_row(machine: dict[str, Any], *, owner: str | None = None) -> dict[str, Any]:
     """A Defender for Endpoint machine as an asset row (source ``defender``).
 
     Exposure, health, risk, onboarding status and Defender Antivirus status are tags
     (``exposure:``, ``health:``, ``risk:``, ``onboarding:``, ``av:``). The ``av:`` tag is the
     antivirus reporting and signature status (``defenderAvStatus``), not its active, passive or block mode.
+    *owner* is given only when the administrator opted in (``include_owner``, #4911): the account of
+    :func:`defender_owner`, or ``""`` with the tag ``owner:none_seen`` (no user seen by the source).
     """
     os_platform = _text(machine.get("osPlatform"), 80)
     category, subcategory = taxonomy(os_platform)
@@ -251,7 +282,7 @@ def defender_machine_row(machine: dict[str, Any]) -> dict[str, Any]:
     ips = [_text(machine.get("lastIpAddress"), 64), _text(machine.get("lastExternalIpAddress"), 64)]
     version = _text(machine.get("version"), 80)
     build = machine.get("osBuild")
-    return {
+    row: dict[str, Any] = {
         "name": name,
         "category": category,
         "subcategory": subcategory,
@@ -267,10 +298,19 @@ def defender_machine_row(machine: dict[str, Any]) -> dict[str, Any]:
         "os_build": str(build).strip()[:80] if build not in (None, "") else "",
         "last_seen": _seen(machine.get("lastSeen")),
     }
+    if owner:
+        row["owner"] = owner
+    elif owner is not None:
+        tags.append(f"owner:{OWNER_NONE_SEEN}")
+    return row
 
 
 def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """The ``SoftwareInventoryByMachine`` export grouped by machine id, as software entries."""
+    """The ``SoftwareInventoryByMachine`` export grouped by machine id, as software entries.
+
+    Each entry carries the files the version is installed at (``install_path``, the export's
+    ``diskPaths``, #4872), so a case keyed on one copy of a product reads that copy only.
+    """
     out: dict[str, dict[tuple[str, str, str], dict[str, Any]]] = {}
     for entry in entries:
         machine = _text(entry.get("deviceId") or entry.get("machineId"))
@@ -279,7 +319,7 @@ def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, lis
             continue
         vendor = _text(entry.get("softwareVendor"), 200)
         version = _text(entry.get("softwareVersion"), 100) or "unknown"
-        out.setdefault(machine, {}).setdefault(
+        item = out.setdefault(machine, {}).setdefault(
             (vendor.lower(), product.lower(), version.lower()),
             {
                 "vendor": vendor,
@@ -287,7 +327,19 @@ def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, lis
                 "version": version,
             },
         )
+        for path in _disk_paths(entry.get("diskPaths")):
+            paths = item.setdefault("install_path", [])
+            if path not in paths:
+                paths.append(path)
     return {machine: list(items.values()) for machine, items in out.items()}
+
+
+def _disk_paths(value: Any) -> list[str]:
+    """The ``diskPaths`` of an inventory entry (#4872): a list, or a JSON-like text of one, as paths."""
+    if isinstance(value, str):
+        value = [p.strip().strip("'\"") for p in value.strip().strip("[]").split(",")]
+    items = value if isinstance(value, (list, tuple)) else ()
+    return list(dict.fromkeys(p for p in (_text(i, 300) for i in items) if p))
 
 
 #: The Defender Vulnerability Management export of every device's vulnerable software (#3927), one tenant-wide read.
@@ -506,6 +558,12 @@ class EndpointRead:
     findings: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     #: Why the vulnerability export was not read (a missing ``Vulnerability.Read.All``), "" when it was.
     findings_error: str = ""
+    #: Machines whose logged-on users could not be read for the owner (#4911): no owner, tag ``owner:unread``.
+    owner_unread: set[str] = field(default_factory=set)
+    #: The first reason an owner read failed (a missing ``User.Read.All``), "" when none did.
+    owner_error: str = ""
+    #: Why an owner is empty, by machine id, when the switch is on (``OWNER_REASONS`` values).
+    owner_reasons: dict[str, str] = field(default_factory=dict)
 
 
 async def _get_json(client: Any, url: str, headers: dict[str, str], source: str) -> tuple[dict[str, Any] | None, str]:
@@ -645,8 +703,53 @@ async def _read_vulnerabilities(http: Any, headers: dict[str, str], result: Endp
     result.findings = defender_vulnerabilities_by_machine(entries, machines)
 
 
+async def _read_owners(
+    http: Any, headers: dict[str, str], machines: list[dict[str, Any]], result: EndpointRead
+) -> None:
+    """Each machine's row with its owner from its logged-on users (#4911): bounded, parallel, never failing.
+
+    One ``logonusers`` call per machine, :data:`MAX_OWNER_READS` machines at most, :data:`_APP_CONCURRENCY`
+    at a time. A failed read (a missing ``User.Read.All``, a throttle) leaves that owner empty, tags the
+    row ``owner:unread`` and is counted in ``owner_unread``; the sync goes on.
+    """
+    sem = asyncio.Semaphore(_APP_CONCURRENCY)
+    owners: dict[str, str] = {}
+
+    async def owner_of(machine_id: str) -> None:
+        async with sem:
+            data, err = await _get_json(http, f"{MDE_BASE}/machines/{machine_id}/logonusers", headers, DEFENDER)
+        if err or data is None:
+            result.owner_unread.add(machine_id)
+            result.owner_error = result.owner_error or err or f"{DEFENDER}: no answer"
+            return
+        owners[machine_id] = defender_owner([u for u in data.get("value") or [] if isinstance(u, dict)], machine_id)
+
+    ids = [_text(m.get("id")) for m in machines if _text(m.get("id"))]
+    result.owner_unread.update(ids[MAX_OWNER_READS:])
+    await asyncio.gather(*(owner_of(i) for i in ids[:MAX_OWNER_READS]))
+    if result.owner_unread:
+        logger.info("Defender owners of %d machines unread: %s", len(result.owner_unread), result.owner_error)
+        result.owner_error = result.owner_error or f"{DEFENDER}: owners read for {MAX_OWNER_READS} machines at most"
+    rows: list[dict[str, Any]] = []
+    for machine in machines:
+        machine_id = _text(machine.get("id"))
+        if machine_id in result.owner_unread or not machine_id:
+            row = defender_machine_row(machine)
+            row["tags"].append(f"owner:{OWNER_UNREAD}")
+            result.owner_reasons[machine_id] = OWNER_REASONS[OWNER_UNREAD]
+        else:
+            row = defender_machine_row(machine, owner=owners.get(machine_id, ""))
+            if not row.get("owner"):
+                result.owner_reasons[machine_id] = OWNER_REASONS[OWNER_NONE_SEEN]
+        rows.append(row)
+    result.rows = rows
+
+
 async def read_defender(token: str, filters: dict[str, Any], *, limit: int, client: Any = None) -> EndpointRead:
-    """Machines and the tenant's software inventory export, paged (``limit`` machines at most)."""
+    """Machines and the tenant's software inventory export, paged (``limit`` machines at most).
+
+    With ``include_owner`` (#4911, opt-in as for Intune) each machine's owner is read from its logged-on users.
+    """
     from urllib.parse import quote
 
     from app.core.egress import egress_client
@@ -666,7 +769,10 @@ async def read_defender(token: str, filters: dict[str, Any], *, limit: int, clie
         if err:
             result.error = err
             return result
-        result.rows = [defender_machine_row(m) for m in machines]
+        if bool(filters.get("include_owner")):
+            await _read_owners(http, headers, machines, result)
+        else:
+            result.rows = [defender_machine_row(m) for m in machines]
         result.total, result.truncated = len(machines), cut
         wanted = {r["external_id"] for r in result.rows}
         inventory, _cut, inv_err = await _paged(

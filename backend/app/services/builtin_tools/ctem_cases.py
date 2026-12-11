@@ -854,6 +854,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         await case_assets.enrich_source_ids(db, rendered.get("assets"))
         # The hosts the issues name, resolved to their inventory id and module ids in one lookup (#2492).
         await case_assets.resolve_named_rows(db, getattr(case, "organization_id", None), rendered.get("assets"))
+        # #4829: each inventory row's owner, read at answer time, so an owner notice never names from a note.
+        await case_assets.enrich_owners(db, rendered.get("assets"))
         if rendered.get("assets_not_in_inventory"):
             # #4417: a host several inventory assets carry is held, never listed as not in the inventory.
             rendered["assets_not_in_inventory"] = await case_assets.drop_ambiguous_names(
@@ -1955,14 +1957,22 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         return {"recreate": True} if recreate else {}
 
     async def _sync_ticket(
-        case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False, steps: Any = None
+        case_id: str,
+        create: bool = False,
+        relink_key: str = "",
+        recreate: bool = False,
+        steps: Any = None,
+        detach: bool = False,
     ) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
         *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
         carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
+        #4935: *detach* takes the managed ticket out of the sync without linking or opening another.
         """
+        if detach and (create or recreate or str(relink_key or "").strip()):
+            return "Refused: detach goes alone, without create, relink_key or recreate."
         from app.core.config import settings as app_settings
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1988,6 +1998,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 if refused:
                     return refused
                 pending = case_loop.PendingEvents()
+                if detach:
+                    answer = await ctem_ticketing.sync_one(
+                        db,
+                        shown[0],
+                        events=pending,
+                        detach=True,
+                        actor=agent_id,
+                    )
+                    await db.commit()
+                    await case_loop.publish_pending(pending)
+                    return _dump(answer)
                 # #2901: create_on binds an agent's create (a recreate too, #3174), unless a person answered
                 # the case's Mobilize decision.
                 opens = bool(create) or (bool(recreate) and not str(relink_key or "").strip())
@@ -2505,6 +2526,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 item_id = str(filed.get("id") or "")
                 deduplicated = bool(filed.get("deduplicated"))
+                folded_into = str(filed.get("folded_into") or "")
                 detail["item_id"] = item_id or None
                 event.evidence = json.dumps(detail, ensure_ascii=False)
                 await db.commit()
@@ -2521,6 +2543,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #4380: the gap was already open: this simulation is evidence on it, never a new card.
                     answer["deduplicated"] = True
                     answer["evidence_noted"] = noted
+                if folded_into:
+                    # #4950: the case already waits on this person's open decision: the gap is a note on it.
+                    answer["folded_into"] = folded_into
                 return _dump(answer)
         except Exception as exc:
             logger.warning("CTEM case detection gap failed", exc_info=True)
@@ -2797,7 +2822,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services.work_item import complete_work_item
 
         item_id = str((filed or {}).get("id") or "")
-        if not item_id or (filed or {}).get("deduplicated"):
+        # A card folded into the case's open decision (#4950) answers that decision: never withdrawn.
+        if not item_id or (filed or {}).get("deduplicated") or (filed or {}).get("folded_into"):
             return ""
         try:
             await complete_work_item(
@@ -2894,12 +2920,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
-                    "owner_user_id": {"type": "string", "description": "Only the cases this user owns."},
-                    "asset": {"type": "string", "description": "Only the cases with an issue on this asset name."},
+                    "owner_user_id": {"type": "string", "description": "Cases this user owns."},
+                    "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
-                        "description": "Signal trigger paths (OR); none: no signal.",
+                        "description": "Signal paths (OR); none: no signal.",
                     },
                     "limit": {"type": "integer", "description": "Cases a page (default 20, max 50)."},
                     "offset": {"type": "integer"},
@@ -2918,10 +2944,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             input_schema={
                 "type": "object",
                 "properties": {
-                    "case_id": {"type": "string", "description": "The id, or its first 8+ characters."},
+                    "case_id": {"type": "string", "description": "Id or its 8+ char prefix."},
                     "issues_offset": {
                         "type": "integer",
-                        "description": "First issue of the page (issues_next_offset).",
+                        "description": "First issue (issues_next_offset).",
                     },
                     "issues_limit": {"type": "integer", "description": "Issues a page, 1 to 100 (default 100)."},
                     "issue_fields": {
@@ -2965,17 +2991,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "case_id": {"type": "string"},
                     "state": state_enum,
                     "owner_user_id": {"type": "string"},
-                    "due_at": {"type": "string", "description": "ISO-8601; UTC without an offset."},
+                    "due_at": {"type": "string", "description": "ISO-8601; UTC if no offset."},
                     "reason": {"type": "string"},
                     "evidence": {"type": "string"},
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "With resolved: not_relevant for an out-of-scope close.",
+                        "description": "resolved: not_relevant closes out of scope.",
                     },
                     "exploitation": {
                         "type": "array",
-                        "description": "Per asset, techniques in attack order. Replaces it.",
+                        "description": "Per asset, techniques in attack order; replaces.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -2990,7 +3016,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "attack_path": {
                         "type": "object",
-                        "description": "From get_opencrq_attack_path_reach; replaces it.",
+                        "description": "From get_opencrq_attack_path_reach; replaces.",
                         "properties": {
                             "origin": {"type": "object"},
                             "hops": {"type": "array", "items": {"type": "object"}},
@@ -3061,11 +3087,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "evidence_request": {
                         "type": "object",
-                        "description": "A fact scoping could not read; answered once read.",
+                        "description": "Fact scoping lacks.",
                         "properties": {
                             "what": {"type": "string"},
                             "assets": {"type": "string"},
                             "status": {"type": "string", "enum": ["open", "answered"]},
+                            "reader": {"type": "string", "enum": ["person", "agent"]},
+                            "agent": {"type": "string"},
+                            "next_try_at": {"type": "string"},
                         },
                         "required": ["what"],
                     },
@@ -3190,7 +3219,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure to its what-if or plan; expected_loss: the pair's one source.",
+                                    "description": "Figure to its what-if or plan; expected_loss: one source.",
                                     "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
@@ -3214,7 +3243,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "passive or active, when), what validation proved and how, why decide now."
                         ),
                     },
-                    "currency": {"type": "string", "description": "ISO code the figures were read in."},
+                    "currency": {"type": "string", "description": "ISO code of the figures."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
@@ -3224,7 +3253,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ),
         ToolDefinition(
             name="sync_ctem_case_ticket",
-            description=("Create (Mobilize gate), sync or replace (relink_key|recreate) a CTEM ticket."),
+            description=("Create (Mobilize gate), sync, relink/recreate or detach a CTEM ticket."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -3232,10 +3261,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
+                    "detach": {"type": "boolean"},
                     "steps": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Approved remediation steps, in order (create/recreate).",
+                        "description": "Approved steps, in order (create/recreate).",
                     },
                 },
                 "required": ["case_id"],

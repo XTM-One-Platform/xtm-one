@@ -186,6 +186,80 @@ async def test_a_1m_backlog_drains_at_a_measured_rate_and_its_depth_only_falls(_
     assert rate > TARGET_RATE / 2
 
 
+async def _fill_creates(sessions: async_sessionmaker[AsyncSession], rows: int, *, hours_ago: float) -> None:
+    """*rows* OpenCTI relationship creates (the bulk kind of #4973), one millisecond apart back from *hours_ago*."""
+    async with sessions() as db:
+        await db.execute(
+            text(
+                """
+                INSERT INTO ctem_signal_inbox (id, provider, integration_id, event_key, payload, verified,
+                                               attempts, created_at)
+                SELECT gen_random_uuid(), 'opencti', 'perf', 'create',
+                       json_build_object('data', json_build_object('id', 'relationship--' || g)),
+                       true, 0, now() - (:hours || ' hours')::interval - (g || ' milliseconds')::interval
+                FROM generate_series(1, :rows) AS g
+                """
+            ),
+            {"rows": rows, "hours": str(hours_ago)},
+        )
+        await db.commit()
+        await db.execute(text("ANALYZE ctem_signal_inbox"))
+        await db.commit()
+
+
+async def test_openaev_deliveries_behind_a_bulk_of_opencti_creates_are_claimed_in_the_next_pass(
+    _stubbed: dict[str, Any],
+) -> None:
+    """#4973 acceptance: 300k creates older and newer than them; the OpenAEV results record in the first pass."""
+    bulk = min(BACKLOG, 300_000)
+    async with _database() as sessions:
+        await _fill_creates(sessions, bulk // 2, hours_ago=36)
+        # OpenAEV results accepted after the start of the wave, older than the fresh window.
+        async with sessions() as db:
+            for event in ("simulation_finished", "finding_created", "atomic_test_finished"):
+                db.add(
+                    CtemSignalInbox(
+                        provider="openaev",
+                        integration_id="perf",
+                        event_key=event,
+                        payload={"data": {"id": f"openaev--{event}"}},
+                        verified=True,
+                        created_at=datetime.now(UTC) - timedelta(hours=10),
+                    )
+                )
+            await db.commit()
+        await _fill_creates(sessions, bulk - bulk // 2, hours_ago=1)
+
+        # The claim at full depth still reads the indexes: p95 under the #4280 guard.
+        claims: list[float] = []
+        for _ in range(20):
+            async with sessions() as db:
+                at = time.perf_counter()
+                rows = await inbox.claim(db, inbox.DRAIN_BATCH)
+                claims.append(time.perf_counter() - at)
+                providers = [row.provider for row in rows]
+                await db.rollback()
+            assert len(providers) == inbox.DRAIN_BATCH
+            assert providers.count("openaev") == 3
+        claim_p95 = sorted(claims)[int(len(claims) * 0.95) - 1]
+
+        totals = await inbox.drain_within(budget_seconds=PASS_SECONDS)
+        print(  # noqa: T201 - the measured figures are pasted in the PR
+            f"\n#4973 other lane: {bulk:,} OpenCTI creates; claim p95 {claim_p95 * 1000:.1f} ms; first pass {totals}"
+        )
+        for event in ("simulation_finished", "finding_created", "atomic_test_finished"):
+            assert f"openaev--{event}" in _stubbed["recorded"]
+        assert totals["dead_lettered"] == 0
+        async with sessions() as db:
+            left = (
+                await db.execute(
+                    select(func.count()).select_from(CtemSignalInbox).where(CtemSignalInbox.provider == "openaev")
+                )
+            ).scalar_one()
+            assert left == 0
+    assert claim_p95 < 2 * TARGET_P95_SECONDS
+
+
 async def test_a_pod_killed_mid_batch_leaves_the_attempts_and_the_rows_claimable_after_the_lease() -> None:
     """#4280 acceptance: a claim spends no attempt; past the lease the rows are claimed again."""
     async with _database() as sessions:

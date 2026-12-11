@@ -468,6 +468,8 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
 
     The total counts the distinct versions the kept list saw plus every version past the cap a sighting
     brought (a version past the cap seen twice counts twice: the total is a floor of the deliveries).
+    #4888: a sighting the signal inbox folded from many deliveries carries its own total: the deliveries
+    past its kept versions count too, so 5,000 folded deliveries read 5,000, never the 50 versions kept.
     """
     kept: list[str] = []
     for value in (*(before.get(SOFTWARE_VERSIONS_EVIDENCE) or []), *(incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [])):
@@ -479,8 +481,12 @@ def _merge_versions(before: dict[str, Any], incoming: dict[str, Any], merged: di
     added = [
         v for v in incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v and v not in stored_kept
     ]
+    incoming_kept = [v for v in incoming.get(SOFTWARE_VERSIONS_EVIDENCE) or [] if isinstance(v, str) and v]
+    incoming_total = incoming.get(SOFTWARE_VERSIONS_TOTAL_EVIDENCE)
+    incoming_total = incoming_total if isinstance(incoming_total, int) and not isinstance(incoming_total, bool) else 0
+    beyond = max(0, incoming_total - len(incoming_kept))
     merged[SOFTWARE_VERSIONS_EVIDENCE] = kept[:SOFTWARE_VERSIONS_KEPT]
-    merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added)
+    merged[SOFTWARE_VERSIONS_TOTAL_EVIDENCE] = max(stored_total, len(stored_kept)) + len(added) + beyond
 
 
 #: #4282: the evidence keys the scope gate reads: a sighting that changes one of them is decided again.
@@ -651,6 +657,8 @@ async def record_signal(
         "recorded_by_run_id": _clean(recorded_by_run_id, 64) or None,
         "created_at": at,
         "updated_at": at,
+        # #4972: the recheck clock starts at the first sighting; the re-sighting below never moves it.
+        "gate_attempted_at": at,
     }
     insert = pg_insert(CtemSignal).values(**values)
     row = CtemSignal.__table__.c

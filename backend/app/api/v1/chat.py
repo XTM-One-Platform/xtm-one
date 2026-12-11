@@ -1656,6 +1656,9 @@ class SendMessageRequest(BaseModel):
     # from the @ menu (``GET /chat/conversation-references``). Those the sender
     # can open reach the agent as a brief and through ``read_conversation``.
     referenced_conversation_ids: list[str] | None = None
+    # The work items the message is about, named in its text by title only
+    # (#4884): the agent reads their ids in a brief, never the person.
+    referenced_work_item_ids: list[str] | None = None
 
     @model_validator(mode="after")
     def _content_or_decisions(self) -> SendMessageRequest:
@@ -5182,6 +5185,10 @@ async def send_message(
         db, user, body.referenced_conversation_ids, current_conversation_id=conv.id
     )
     reference_brief = await build_reference_brief(db, reference_resolution)
+    # Work items the message names by title (#4884): their ids in a brief.
+    from app.services.work_item_references import build_work_item_brief, join_briefs
+
+    reference_brief = join_briefs(reference_brief, await build_work_item_brief(user.id, body.referenced_work_item_ids))
     attachment_meta_json = with_conversation_refs(attachment_meta_json, reference_resolution)
     # Video Studio: the scene on screen stays with the request (get_video feedback reads it).
     if conv.video_project_id is not None:
@@ -8745,6 +8752,17 @@ async def run_chat_connection(
                 current_conversation_id=conv.id,
             )
             turn_reference_brief = await build_reference_brief(db, turn_reference_resolution)
+            # Work items the message names by title (#4884): the REST path's rule.
+            from app.services.work_item_references import (
+                REFERENCED_WORK_ITEMS_FIELD,
+                build_work_item_brief,
+                join_briefs,
+            )
+
+            turn_reference_brief = join_briefs(
+                turn_reference_brief,
+                await build_work_item_brief(user_id, data.get(REFERENCED_WORK_ITEMS_FIELD)),
+            )
             turn_attachment_meta_json = with_conversation_refs(
                 turn_attachment_meta_json, turn_reference_resolution
             )
