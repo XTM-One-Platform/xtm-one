@@ -46,6 +46,8 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from app.models.ctem_case import CLOSED_STATES
+
 logger = logging.getLogger(__name__)
 
 #: The kind of the case event that records a change of the running versions.
@@ -296,6 +298,11 @@ def inventory_asset_count(events: Iterable[Any]) -> dict[str, Any] | None:
 #: Why a case with no asset on its issues has no count.
 NO_COUNT_NOT_UPGRADE = "the visible issues name no asset and the fix names no product the inventory matches"
 NO_COUNT_NOT_READ = "the visible issues name no asset and the inventory was not read for this case yet"
+#: #4991: a closed case closed its issues with it, and the list counts the assets of open issues only.
+NO_COUNT_CLOSED = (
+    "the case is closed and its issues were closed with it: the list counts the assets of open issues only; "
+    "the case read lists the assets the case was about"
+)
 NO_COUNT_RESTRICTED = (
     "some open issues of the case are not readable with their details for this reader and the "
     "inventory holds no count for it: unknown, not zero"
@@ -346,6 +353,8 @@ def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, An
     row["asset_count_source"] = "unknown"
     if restricted:
         row["asset_count_reason"] = NO_COUNT_RESTRICTED
+    elif row.get("state") in CLOSED_STATES:
+        row["asset_count_reason"] = NO_COUNT_CLOSED
     else:
         row["asset_count_reason"] = (
             NO_COUNT_NOT_UPGRADE if row.get("remediation_kind") != "upgrade" else NO_COUNT_NOT_READ
