@@ -3277,8 +3277,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         ToolDefinition(
             name="bulk_update_ctem_cases",
             description=(
-                "Apply one change (state+reason, owner, due date, note) to 1-200 CTEM cases as "
-                "update_ctem_case. Answers updated, failed, unchanged, pending (resend); close <=100 per call."
+                "One change (state+reason, owner, due, note) to 1-200 CTEM cases as "
+                "update_ctem_case. Answers updated, failed, unchanged, pending (150 s budget: resend); close <=100 per call."
             ),
             input_schema={
                 "type": "object",
