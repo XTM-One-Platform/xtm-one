@@ -89,7 +89,8 @@ AUTHOR_CLASS = "organization"
 #: are the marking definitions (STIX ids) the administrator sets on every object of the push.
 PUSH_FINDINGS_FILTER = "push_findings"
 MARKINGS_FILTER = "markings"
-#: Open findings read per run at most (a bounded read: the rest waits for the next run).
+#: Open findings read per run at most (a bounded read: the rest waits for the next run). A read that
+#: reaches it is partial: the run pushes what it read and withdraws nothing (#4944).
 MAX_FINDINGS = 20000
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 
@@ -292,6 +293,20 @@ def pushes_findings(filters: Mapping[str, Any] | None) -> bool:
     return (filters or {}).get(PUSH_FINDINGS_FILTER) is True
 
 
+def finding_filter(filters: Mapping[str, Any] | None) -> Any:
+    """The read filter of the findings push (#4944): the ``finding_*`` keys every destination takes.
+
+    Open vulnerabilities only (a CVE is what OpenCTI receives); ``finding_providers``, ``finding_severities``,
+    ``finding_kev``, ``finding_min_cvss`` and ``finding_min_epss`` as the OpenCRQ and OpenAEV pushes read them.
+    The asset is matched on the pushed Systems by name or identity key, so no stable-asset rule applies.
+    """
+    from dataclasses import replace
+
+    from app.services import exposure_distribution_opencrq as shared
+
+    return replace(shared.finding_filter(filters), kinds=("vulnerability",), stable_assets_only=False)
+
+
 def plan_opencti_findings(
     plan: OutboundPlan,
     findings: Iterable[Mapping[str, Any]],
@@ -299,6 +314,8 @@ def plan_opencti_findings(
     current: Mapping[str, Mapping[str, Any]],
     outbound_ids: Mapping[str, str],
     filters: Mapping[str, Any] | None = None,
+    *,
+    partial: bool = False,
 ) -> OutboundPlan:
     """Add to *plan* the open vulnerabilities of the pushed Systems and the withdrawal of the fixed ones (no I/O).
 
@@ -307,11 +324,13 @@ def plan_opencti_findings(
     when the sync pushes findings, it is an open vulnerability named by a CVE and its asset is one
     of *selected* (folded name -> name) by its asset key or an identity key. A ``has`` this sync
     created whose finding is no longer pushed (fixed, gone, out of the filters, push turned off) is
-    withdrawn; the Vulnerability itself is shared and never deleted.
+    withdrawn; the Vulnerability itself is shared and never deleted. With *partial* (the read stopped at
+    :data:`MAX_FINDINGS`, #4944) nothing is withdrawn: a finding the run did not read is not a finding gone.
     """
     wanted: set[str] = set()
+    plan.markings = finding_markings(filters)
+    plan.findings_partial = partial
     if pushes_findings(filters):
-        plan.markings = finding_markings(filters)
         for finding in findings:
             cve = str(finding.get("finding_key") or "").strip().upper()
             if finding.get("state", "open") != "open" or finding.get("kind") != "vulnerability" or not _CVE.match(cve):
@@ -327,6 +346,9 @@ def plan_opencti_findings(
             f_id = outbound_ids.get(key, "")
             if not (f_id and f_id in current):
                 plan.findings.append((key, system_key(name), {**dict(finding), "cve": cve}))
+    plan.findings_matched = len(wanted)
+    if partial:
+        return plan
     # A System deleted takes its relationships with it: only the others are withdrawn one by one.
     deleted_systems = {key.removeprefix(SYSTEM_PREFIX) for key, _ in plan.delete}
     for key, object_id in outbound_ids.items():
@@ -337,14 +359,20 @@ def plan_opencti_findings(
     return plan
 
 
-async def _open_vulnerabilities(db: AsyncSession, organization_id: uuid.UUID | None) -> list[dict[str, Any]]:
-    """The open vulnerability findings of the organisation (bounded by :data:`MAX_FINDINGS`)."""
+async def _open_vulnerabilities(
+    db: AsyncSession, organization_id: uuid.UUID | None, filters: Mapping[str, Any] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """``(findings, partial)``: the open vulnerabilities the push's filters keep, at most :data:`MAX_FINDINGS`.
+
+    *partial* is true when more remain past the cap (one row past it is read to know), #4944.
+    """
     from sqlalchemy import select
 
     from app.models.exposure_finding import ExposureFinding
+    from app.services.exposure_findings import filter_clauses
 
     if organization_id is None:
-        return []
+        return [], False
     f = ExposureFinding
     rows = (
         await db.execute(
@@ -358,12 +386,12 @@ async def _open_vulnerabilities(db: AsyncSession, organization_id: uuid.UUID | N
                 f.source_provider,
                 f.source_link,
             )
-            .where(f.organization_id == organization_id, f.state == "open", f.kind == "vulnerability")
-            .order_by(f.last_seen_at.desc())
-            .limit(MAX_FINDINGS)
+            .where(*filter_clauses(organization_id, finding_filter(filters)))
+            .order_by(f.last_seen_at.desc(), f.id.desc())
+            .limit(MAX_FINDINGS + 1)
         )
     ).all()
-    return [dict(row._mapping) for row in rows]
+    return [dict(row._mapping) for row in rows[:MAX_FINDINGS]], len(rows) > MAX_FINDINGS
 
 
 # --------------------------------------------------------------------------- OpenCTI reads and writes
@@ -499,12 +527,13 @@ async def run_opencti_outbound(
     plan = plan_opencti_outbound(profile, installed, current, ids, filters, taxonomy=taxonomy)
     from app.services.exposure_distribution import keep_finding
 
-    findings = (
-        await _open_vulnerabilities(db, getattr(row, "organization_id", None)) if pushes_findings(filters) else []
-    )
+    findings: list[dict[str, Any]] = []
+    partial = False
+    if pushes_findings(filters):
+        findings, partial = await _open_vulnerabilities(db, getattr(row, "organization_id", None), filters)
     # #4645: a source purged from this destination leaves the run, so the Vulnerabilities it pushed are deleted.
     findings = [f for f in findings if keep_finding(f, filters)]
-    plan_opencti_findings(plan, findings, selected, current, ids, filters)
+    plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial)
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
     _to_stix_ids(ids, current)
@@ -569,7 +598,14 @@ async def _register(gql: Any, connector: str) -> tuple[str, str | None]:
     return connector, None
 
 
-def system_object(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+def _marked(obj: dict[str, Any], markings: list[str] | None) -> dict[str, Any]:
+    """*obj* with the administrator's markings (#4944): every object of the push carries them."""
+    if markings:
+        obj["object_marking_refs"] = list(markings)
+    return obj
+
+
+def system_object(name: str, body: Mapping[str, Any], markings: list[str] | None = None) -> dict[str, Any]:
     """The STIX 2.1 identity of a System (``identity_class`` system, the #19943 attributes as is)."""
     obj: dict[str, Any] = {
         "type": "identity",
@@ -578,24 +614,27 @@ def system_object(name: str, body: Mapping[str, Any]) -> dict[str, Any]:
         "identity_class": "system",
     }
     obj.update({k: v for k, v in body.items() if v not in (None, "")})
-    return obj
+    return _marked(obj, markings)
 
 
-def software_object(body: Mapping[str, Any]) -> dict[str, Any]:
+def software_object(body: Mapping[str, Any], markings: list[str] | None = None) -> dict[str, Any]:
     """The STIX 2.1 Software observable of one installation."""
-    return {"type": "software", "spec_version": "2.1", "id": software_stix_id(body), **dict(body)}
+    return _marked({"type": "software", "spec_version": "2.1", "id": software_stix_id(body), **dict(body)}, markings)
 
 
-def uses_object(system_ref: str, software_ref: str) -> dict[str, Any]:
+def uses_object(system_ref: str, software_ref: str, markings: list[str] | None = None) -> dict[str, Any]:
     """The ``uses`` relationship of one installation."""
-    return {
-        "type": "relationship",
-        "spec_version": "2.1",
-        "id": relationship_stix_id(INSTALLATION_RELATIONSHIP, system_ref, software_ref),
-        "relationship_type": INSTALLATION_RELATIONSHIP,
-        "source_ref": system_ref,
-        "target_ref": software_ref,
-    }
+    return _marked(
+        {
+            "type": "relationship",
+            "spec_version": "2.1",
+            "id": relationship_stix_id(INSTALLATION_RELATIONSHIP, system_ref, software_ref),
+            "relationship_type": INSTALLATION_RELATIONSHIP,
+            "source_ref": system_ref,
+            "target_ref": software_ref,
+        },
+        markings,
+    )
 
 
 def author_object() -> dict[str, Any]:
@@ -691,16 +730,16 @@ def build_bundle_objects(
             upserts.append(obj)
 
     for name, _ in plan.create:
-        add(system_object(name, plan.bodies[name]))
+        add(system_object(name, plan.bodies[name], plan.markings))
         ids[system_key(name)] = system_stix_id(name)
     for _system_id, name, _ in plan.update:
         node = current.get(_system_id) or {}
         body: dict[str, Any] = {"name": str(node.get("name") or name), "description": SYSTEM_DESCRIPTION}
         body.update({edit["key"]: edit["value"][0] for edit in plan.patches.get(name, [])})
-        add(system_object(name, body))
+        add(system_object(name, body, plan.markings))
     software_ids: dict[str, str] = {}
     for key, soft in plan.software:
-        obj = software_object(soft)
+        obj = software_object(soft, plan.markings)
         add(obj)
         software_ids[key] = obj["id"]
         ids[key] = obj["id"]
@@ -709,7 +748,7 @@ def build_bundle_objects(
         target_ref = software_ids.get(to_key) or ids.get(to_key) or ""
         if not (source_ref.startswith("identity--") and target_ref.startswith("software--")):
             continue  # an id an earlier run stored that OpenCTI no longer answers: created again next run
-        obj = uses_object(source_ref, target_ref)
+        obj = uses_object(source_ref, target_ref, plan.markings)
         add(obj)
         ids[key] = obj["id"]
     if plan.findings:

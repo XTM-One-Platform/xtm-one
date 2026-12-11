@@ -159,8 +159,12 @@ class OutboundPlan:
     findings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     #: OpenCTI findings: the ``has`` relationships this sync created whose finding is fixed or gone.
     findings_delete: list[tuple[str, str]] = field(default_factory=list)
-    #: OpenCTI findings: the marking definitions (STIX ids) the administrator set on what is pushed.
+    #: OpenCTI: the marking definitions (STIX ids) the administrator set on every object pushed (#4944).
     markings: list[str] = field(default_factory=list)
+    #: OpenCTI findings (#4944): the open vulnerabilities matching the filters on a pushed System, new or not.
+    findings_matched: int = 0
+    #: OpenCTI findings (#4944): the read stopped at its cap, so no ``has`` is withdrawn by this run.
+    findings_partial: bool = False
     #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
     evidence: dict[str, Any] | None = None
 
@@ -188,6 +192,8 @@ class OutboundPlan:
                     "software_released": list(self.released),
                     "findings_create": [k for k, _, _ in self.findings],
                     "findings_delete": [k for k, _ in self.findings_delete],
+                    "findings_matched": self.findings_matched,
+                    "findings_partial": self.findings_partial,
                 }
                 if self.platform == "opencti"
                 else {}
