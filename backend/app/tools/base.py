@@ -845,6 +845,10 @@ _GRAPHQL_ERROR_LEAD_RE = re.compile(r"^graphql (?:upload )?error in '[^'\n]*':\s
 # ("Data completeness: GraphQL error in '...': ...", #4134): the label is not
 # the statement, the GraphQL error after it is.
 _LABELLED_GRAPHQL_ERROR_RE = re.compile(r"^[\w .()/-]{1,40}:\s*(?=graphql (?:upload )?error in ')", re.IGNORECASE)
+# The same short label before an error-shaped ``Error: ...`` statement
+# ("OpenAEV expectations due: Error: OpenAEV access denied ...", #4765): read
+# only on a single-line result, where the label cannot be a field name of data.
+_LABELLED_ERROR_STATEMENT_RE = re.compile(r"^[\w .()/-]{1,40}:\s*(?=error:\s)", re.IGNORECASE)
 _HINT_SEPARATOR = " \u2014 "
 # A provider's own GraphQL lead-in ("Error: GitHub GraphQL error: ...",
 # "Error: Tanium GraphQL error: [...]") says only that the query failed; the
@@ -966,7 +970,8 @@ def is_auth_failure_result(content: str) -> bool:
     like a failure statement opening the line: its first paragraph must state
     the failure itself, or be one short line carrying the 401 status.  A
     provider's GraphQL error counts only when a server message it quotes
-    states the failure, also behind a short ``"<Section>: "`` label (#4134).
+    states the failure, also behind a short ``"<Section>: "`` label (#4134);
+    so does a single-line ``Error: ...`` statement behind such a label (#4765).
     A result that merely contains the words is data.
     Used for the ``is_error`` stamp (via :func:`is_error_shaped_result`) and
     by the agent loop to choose the auth cooldown for a failed call; any
@@ -995,6 +1000,10 @@ def is_auth_failure_result(content: str) -> bool:
     labelled = _LABELLED_GRAPHQL_ERROR_RE.match(stripped)
     if labelled:
         # Read the GraphQL error after the label as if it opened the result.
+        return _states_auth_failure(stripped[labelled.end() :])
+    labelled = _LABELLED_ERROR_STATEMENT_RE.match(stripped) if "\n" not in stripped else None
+    if labelled:
+        # Read the error statement after the label as if it opened the result.
         return _states_auth_failure(stripped[labelled.end() :])
     return False
 

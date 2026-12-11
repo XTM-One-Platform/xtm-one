@@ -53,7 +53,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
 from app.core.module_versions import supported_range_line
-from app.tools.base import CallableToolExecutor, ToolDefinition
+from app.tools.base import CallableToolExecutor, ToolDefinition, is_auth_failure_result, looks_like_tool_error
 
 from ._common import _api, _search_body
 from .read_scope import area_scope, count_text, with_scope
@@ -224,6 +224,20 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _labelled(label: str, err: str) -> str:
+    """The answer of a read that failed as a whole.
+
+    An error-shaped *err* (``Error: ...`` from ``format_http_error``) keeps its
+    lead first and takes the section as a suffix: a ``"<Section>: "`` label in
+    front hid an OpenAEV 403 from the run's auth guard, which counted OpenAEV
+    readable while nothing was read (#4765, the twin of OpenCTI's #4134). Any
+    other text keeps the label in front.
+    """
+    if looks_like_tool_error(err):
+        return f"{err} ({label})"
+    return f"{label}: {err}"
+
+
 def _window(field: str, start: datetime | None, end: datetime | None) -> list[dict[str, Any]]:
     clauses: list[dict[str, Any]] = []
     if start is not None:
@@ -251,6 +265,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
         lines: list[str] = []
         for path, field, label in _VOLUME:
             total, err = await _count(path, [], f"count {label.lower()}")
+            if err and not lines and is_auth_failure_result(err):
+                # The credential is refused on the first read: nothing is readable (#4765).
+                return _labelled("OpenAEV data health", err)
             if err:
                 lines.append(f"{label}: {err}")
                 continue
@@ -310,7 +327,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
                 "count atomic testings in error",
             )
             if err or count is None:
-                return f"OpenAEV error rate: {err}"
+                return _labelled("OpenAEV error rate", err or "no count in the answer")
             counts.append(count)
             days.append(f"{start.date().isoformat()} {count_text(count, scope)}")
         mean = sum(counts) / len(counts)
@@ -326,6 +343,9 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def get_openaev_platform_health() -> str:
         lines: list[str] = []
         resp, err = await _api(base_url, headers, "get", "/api/settings", "read platform settings")
+        if err and is_auth_failure_result(err):
+            # The credential is refused on the first read: nothing is readable (#4765).
+            return _labelled("OpenAEV platform health", err)
         if err:
             lines.append(f"Platform settings: {err}")
         else:
@@ -347,7 +367,7 @@ def register(base_url: str, headers: dict[str, str], executor: CallableToolExecu
     async def list_openaev_expectations_due() -> str:
         resp, err = await _api(base_url, headers, "get", "/api/injects/expectations", "read expectations due")
         if err:
-            return f"OpenAEV expectations due: {err}"
+            return _labelled("OpenAEV expectations due", err)
         body = resp.json() if resp is not None else []
         rows = [r for r in (body if isinstance(body, list) else []) if isinstance(r, dict)]
         return _expectations_answer(rows, datetime.now(UTC))
