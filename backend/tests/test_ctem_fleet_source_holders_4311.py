@@ -61,12 +61,14 @@ def test_the_member_holding_defender_is_found_for_edr_and_intune_for_device_mana
     assert [(h.capability, h.agent_id, h.providers) for h in holders] == [
         ("edr_xdr", "validation", ("defender",)),
         ("asset_inventory", "discovery", ("intune",)),
+        # Device management (#4771): the MDM's policies, read through the member holding it.
+        ("device_management", "discovery", ("intune",)),
         ("siem", "validation", ("defender",)),
     ]
 
 
 def test_every_capability_is_listed_edr_and_device_management_first() -> None:
-    assert fsh.FACT_SOURCE_CAPABILITIES[:2] == ("edr_xdr", "asset_inventory")
+    assert fsh.FACT_SOURCE_CAPABILITIES[:3] == ("edr_xdr", "asset_inventory", "device_management")
     assert set(fsh.FACT_SOURCE_CAPABILITIES) == set(fsh.CAPABILITIES)
     member = fsh.MemberSources(agent_id="m", name="Mobilization", bindings={"jira": ["j"], "defender": ["d"]})
     assert [h.capability for h in fsh.source_holders([member], _CATALOG)] == ["edr_xdr", "ticketing", "siem"]

@@ -50,7 +50,8 @@ logger = logging.getLogger(__name__)
 FACT_SOURCE_CAPABILITIES: tuple[str, ...] = (
     "edr_xdr",
     "asset_inventory",
-    *(c for c in CAPABILITIES if c not in ("edr_xdr", "asset_inventory")),
+    "device_management",
+    *(c for c in CAPABILITIES if c not in ("edr_xdr", "asset_inventory", "device_management")),
 )
 
 FLEET_SOURCES_HEADER = "── Fleet sources (who reads what) ──"
