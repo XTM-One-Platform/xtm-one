@@ -134,6 +134,81 @@ def test_a_newer_verdict_note_holds_over_an_older_record() -> None:
     assert served["earlier_count"] == 1
 
 
+#: The named acceptance case of the issue comment (anonymised): six factor lines, one hunt, the context, the run.
+_SIX_FACTOR_NOTE = """Verdict scoping: unproven. Relevant threat, no host-side proof yet (score 58, bar 50).
+Sector 70: finance is a named target
+Region 75: active in Western Europe
+Software 55: one product family in the inventory
+Primary assets 70: reaches the payment primary asset
+PIR 0: no PIR names it
+Activity 90: campaign seen this month
+Hunt: Defender, process tree of the dropper, 30 days, 0 hits
+Context fields used: sector, regions, software, primary_assets
+Analyst run 4769595d, task 1a2b3c4d, report--0d5a9c1e-2f3b-4c4d-8e5f-6a7b8c9d0e1f"""
+
+
+def test_the_six_factor_note_is_read_back_verbatim() -> None:
+    served = view_of.scoping_of([_row("note", _T0, reason=_SIX_FACTOR_NOTE)])
+    assert served is not None
+    assert served["source"] == "note"
+    assert served["verdict"] == loop.SCOPING_UNPROVEN
+    assert served["relevance"] == {"score": 58, "bar": 50, "relevant": None, "override": None}
+    assert [(f["name"], f["score"]) for f in served["factors"]] == [
+        ("Sector", 70),
+        ("Region", 75),
+        ("Software", 55),
+        ("Primary assets", 70),
+        ("PIR", 0),
+        ("Activity", 90),
+    ]
+    assert served["factors"][0]["basis"] == "finance is a named target"
+    (hunt,) = served["hunts"]
+    assert hunt["source"] == "Defender"
+    assert hunt["window"] == "30 days"
+    assert hunt["result"] == "0 hits"
+    assert hunt["query_summary"] == "process tree of the dropper"
+    assert served["context_fields"] == ["sector", "regions", "software", "primary_assets"]
+    assert served["refs"] == {
+        "run_id": "4769595d",
+        "task_id": "1a2b3c4d",
+        "stix_ids": ["report--0d5a9c1e-2f3b-4c4d-8e5f-6a7b8c9d0e1f"],
+    }
+    # The lines that parse leave the summary; the verdict line and the run line stay in it.
+    assert "Sector 70" not in served["summary"]
+    assert served["summary"].startswith("Verdict scoping: unproven.")
+
+
+def test_a_line_that_does_not_parse_stays_in_the_summary_only() -> None:
+    record = loop.scoping_from_note("Verdict scoping: proven not affected.\nThe host was decommissioned in May.")
+    assert record is not None
+    assert record["relevance"] is None
+    assert record["factors"] == [] and record["hunts"] == [] and record["context_fields"] == []
+    assert "decommissioned in May" in record["summary"]
+
+
+@pytest.mark.parametrize("state", ["open", "in_progress", "resolved", "closed"])
+def test_the_backfill_reads_whatever_the_case_status(state: str) -> None:
+    events = [
+        _row("state", _T0 - timedelta(hours=1), to_value=state),
+        _row("note", _T0, reason=_SIX_FACTOR_NOTE),
+    ]
+    served = view_of.scoping_of(events)
+    assert served is not None and served["relevance"]["score"] == 58
+
+
+def test_a_case_read_writes_no_event_and_no_decision() -> None:
+    events = [_row("note", _T0, reason=_SIX_FACTOR_NOTE)]
+    before = [dict(vars(row)) for row in events]
+    view_of.scoping_of(events)
+    view_of.scoping_of(events)
+    # A pure read of the history: no row added, none changed, no database handle taken.
+    assert [dict(vars(row)) for row in events] == before
+    import inspect
+
+    assert list(inspect.signature(view_of.scoping_of).parameters) == ["events"]
+    assert list(inspect.signature(loop.scoping_from_note).parameters) == ["note"]
+
+
 def test_a_case_with_no_verdict_has_no_scoping() -> None:
     assert view_of.scoping_of([_row("note", _T0, reason="Just a note.")]) is None
 

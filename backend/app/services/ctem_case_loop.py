@@ -3815,24 +3815,115 @@ def record_scoping(
     return True
 
 
+#: The six relevance factors as a scoping note names them (#4954), the analyst's words.
+_NOTE_FACTOR = re.compile(
+    r"^\s*(?:[-*\u2022]\s*)?(sector|region|software|primary assets?|pir|activity)\s*[:=]?\s*(\d+(?:\.\d+)?)\b\s*(.*)$",
+    re.I,
+)
+_NOTE_SCORE = re.compile(r"\bscore\s*[:=]?\s*(\d+(?:\.\d+)?)", re.I)
+_NOTE_BAR = re.compile(r"\bbar\s*(?:of\s*)?[:=]?\s*(\d+(?:\.\d+)?)", re.I)
+_NOTE_HUNT = re.compile(r"^\s*(?:[-*\u2022]\s*)?hunts?\s*[:=\-]\s*(.+)$", re.I)
+_NOTE_CONTEXT = re.compile(r"^\s*(?:[-*\u2022]\s*)?context fields used\s*:\s*(.+)$", re.I)
+_NOTE_WINDOW = re.compile(r"\b(\d+\s*(?:days?|d|hours?|h|weeks?))\b", re.I)
+_NOTE_RESULT = re.compile(r"\b(no hits?|\d+\s+hits?)\b", re.I)
+_NOTE_RUN = re.compile(
+    r"\b(?:analyst\s+)?run\s*(?:id)?\s*[:#]?\s*`?([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)\b",
+    re.I,
+)
+_NOTE_TASK = re.compile(
+    r"\btask\s*(?:id)?\s*[:#]?\s*`?([0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)\b", re.I
+)
+_NOTE_STIX = re.compile(r"\b([a-z][a-z0-9-]*--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
+
+
+def _note_number(text: str) -> float | int:
+    number = float(text)
+    return int(number) if number.is_integer() else number
+
+
+def _note_hunt(text: str) -> dict[str, Any]:
+    """One hunt line as the note writes it: the source first, the window and the result as stated."""
+    window = _NOTE_WINDOW.search(text)
+    result = _NOTE_RESULT.search(text)
+    source, _, rest = text.partition(",")
+    query = rest
+    for found in (window, result):
+        if found is not None:
+            query = query.replace(found.group(1), "")
+    query = " ".join(query.replace(",", " ").split()).strip(" ;.-")
+    return {
+        "source": _scoping_text(source.strip(" `")),
+        "query_summary": _scoping_text(query),
+        "window": _scoping_text(window.group(1)) if window else None,
+        "result": _scoping_text(result.group(1)) if result else None,
+    }
+
+
 def scoping_from_note(note: str | None) -> dict[str, Any] | None:
     """A scoping record read from a ``Verdict scoping:`` note (#4954), else None.
 
-    The backfill of the cases scoped before the record existed: the verdict and the note text as
-    ``summary``, ``source`` ``note``; no figure is read out of the text, none is recomputed.
+    The backfill of the cases scoped before the record existed, ``source`` ``note``: the figures
+    the note states verbatim are read into the structured fields (``score N``, ``bar M``, one
+    ``<Factor> <score>`` line per factor with its basis, ``Hunt:`` lines, the ``Context fields
+    used:`` line, the run, task and STIX ids it names), never recomputed; a line that does not
+    parse stays in ``summary`` only. A read path: nothing is written.
     """
     verdict = scoping_verdict(note)
     if verdict is None:
         return None
+    text = note or ""
+    factors: list[dict[str, Any]] = []
+    hunts: list[dict[str, Any]] = []
+    context: list[Any] = []
+    kept: list[str] = []
+    for line in text.splitlines():
+        factor = _NOTE_FACTOR.match(line)
+        hunt = _NOTE_HUNT.match(line)
+        fields = _NOTE_CONTEXT.match(line)
+        if factor and len(factors) < _SCOPING_LIST_MAX:
+            basis = factor.group(3).strip().lstrip(":-,(\u2014 ").rstrip(") ").strip()
+            name = " ".join(factor.group(1).split())
+            factors.append(
+                {
+                    "name": name.upper() if name.lower() == "pir" else name[:1].upper() + name[1:].lower(),
+                    "score": _note_number(factor.group(2)),
+                    "applicable": None,
+                    "basis": _scoping_text(basis, 1000),
+                }
+            )
+        elif hunt and len(hunts) < _SCOPING_LIST_MAX:
+            hunts.append(_note_hunt(hunt.group(1).strip()))
+        elif fields:
+            parts = re.split(r"[,;]", fields.group(1).strip().rstrip("."))
+            context.extend(p for p in (_scoping_text(x.strip()) for x in parts) if p)
+        else:
+            kept.append(line)
+    score = _NOTE_SCORE.search(text)
+    bar = _NOTE_BAR.search(text)
+    relevance = None
+    if score or bar:
+        relevance = {
+            "score": _note_number(score.group(1)) if score else None,
+            "bar": _note_number(bar.group(1)) if bar else None,
+            "relevant": None,
+            "override": None,
+        }
+    run = _NOTE_RUN.search(text)
+    task = _NOTE_TASK.search(text)
+    stix_ids = list(dict.fromkeys(_NOTE_STIX.findall(text)))[:_SCOPING_LIST_MAX]
     return {
         "verdict": verdict,
-        "relevance": None,
-        "factors": [],
+        "relevance": relevance,
+        "factors": factors,
         "assets": [],
-        "hunts": [],
-        "context_fields": [],
-        "refs": {"run_id": None, "task_id": None, "stix_ids": []},
-        "summary": _scoping_text(note, 2000),
+        "hunts": hunts,
+        "context_fields": context[:_SCOPING_LIST_MAX],
+        "refs": {
+            "run_id": run.group(1) if run else None,
+            "task_id": task.group(1) if task else None,
+            "stix_ids": stix_ids,
+        },
+        "summary": _scoping_text("\n".join(kept).strip(), 2000),
         "source": "note",
     }
 

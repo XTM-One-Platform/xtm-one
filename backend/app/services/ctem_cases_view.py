@@ -1813,8 +1813,9 @@ def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
 
     ``{verdict, relevance, factors, assets, hunts, context_fields, refs, summary, source, at,
     earlier_count, earlier[{verdict, at, source}]}``. A case scoped before the record existed reads
-    its newest ``Verdict scoping:`` note instead, ``source`` ``note`` (the backfill): the verdict and
-    the note text, no figure read out of it. ``None`` when the case has neither. Never recomputed.
+    its newest ``Verdict scoping:`` note instead, ``source`` ``note`` (the backfill, whatever the case
+    status): the figures the note states verbatim, parsed into the same fields, the rest of the text
+    as ``summary``. ``None`` when the case has neither. Never recomputed; a read writes nothing.
     """
     from app.services import ctem_case_loop as loop
 
