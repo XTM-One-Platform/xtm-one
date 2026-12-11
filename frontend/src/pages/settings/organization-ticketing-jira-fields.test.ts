@@ -177,6 +177,6 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
   });
 
   it("shows the Jira controls for a Jira target only", () => {
-    expect(CARD).toMatch(/const jira = provider === "jira" && Boolean\(target\?\.integration && target\.project\);/);
+    expect(CARD).toMatch(/const jiraTarget = provider === "jira" && Boolean\(target\?\.integration && target\.project\);/);
   });
 });
