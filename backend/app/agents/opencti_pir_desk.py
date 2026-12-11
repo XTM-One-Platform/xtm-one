@@ -292,6 +292,28 @@ _UNFINISHED = (
     "and no ask."
 )
 
+#: #4957: two desk runs (two assignments, never serialised with each other) delegated a hunt
+#: package for the same threat into one standing draft at the same time, and the two children
+#: wrote overlapping rules into one Grouping. The follow-up item keyed on the entity is the
+#: lock: created (held by this run) BEFORE the delegation, dedupe by key; an open one, or a
+#: Grouping already staged for the entity in the PIR's draft, means the package is taken.
+_ONE_PACKAGE = (
+    "\nOne hunt package per threat per draft. Before you delegate a hunt package for a top "
+    f"threat, take its lock: create the work item keyed {FOLLOWUP_PREFIX} followed by the "
+    "entity's OpenCTI id, owner_agent_id yourself, dedupe true, dedupe_by key, hold true, naming "
+    "the PIR's draft and this run's task. When create_work_item answers Not created (an "
+    "unfinished item with that key exists that this run did not create), the package is taken "
+    "by another run: add a note on that item naming this run's report or entity, delegate "
+    "nothing for that threat, and count it in followup_items. Before taking the lock, also "
+    "select the PIR's draft and look for a Grouping already staged for the entity "
+    "(list_opencti_entities with types Grouping and the "
+    "entity's name); when one exists, the package is taken too: delegate nothing, name that "
+    "Grouping in hunt_packages and, when its follow-up item is open, note on it. Name the "
+    "draft and the existing Grouping by their full ids in every hunt brief you delegate. When "
+    "the package comes back finished, complete the lock item with the Grouping id and what was "
+    "filed; when it comes back unfinished, the lock item is the follow-up item below."
+)
+
 #: #4834: a run never waits out a delegated child: the child inherits the run's budget, so the
 #: wait ends both at their deadline with the summary unwritten. State and cards are written
 #: first; a child still running is handed to the follow-up item (an open item naming the task
@@ -486,6 +508,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
             "detections built."
             + _DRAFT_UNDER_DECISION
+            + _ONE_PACKAGE
             + _UNFINISHED
             + _HITS
             + _DRAFT_APPROVAL
@@ -524,6 +547,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
             "detections built."
             + _DRAFT_UNDER_DECISION
+            + _ONE_PACKAGE
             + _UNFINISHED
             + _HITS
             + _DRAFT_APPROVAL
