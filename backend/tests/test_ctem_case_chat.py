@@ -107,6 +107,9 @@ def test_case_block_names_the_case_and_points_at_get_ctem_case() -> None:
     assert f"case_id: {case_id}" in block
     assert '"Measure 441 assets"' in block
     assert "get_ctem_case" in block
+    # The case chat answers in the turn the user watches, never through a background task (#4773).
+    assert "Answer in this chat turn yourself" in block
+    assert "Never start a background task" in block
     assert "- State: waiting_decision" in block
     assert "- Open issues the user sees: 441" in block
     # An absent field is left out, never written as None.

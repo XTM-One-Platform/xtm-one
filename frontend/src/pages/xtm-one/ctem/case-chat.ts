@@ -15,6 +15,19 @@ export const CASE_CHAT_REASON: Record<CtemCaseChatReason, string> = {
   chat_disabled: "The agent running this case is built for automations, not chat",
 };
 
+type Translate = (text: string, values?: Record<string, string>) => string;
+
+/**
+ * The first message the case chat sends for the reader on arrival (#4773),
+ * shown on the button's tooltip before the click, as Explain on a work item.
+ */
+export function caseChatPrompt(t_i18n: Translate, kase: { id: string; title: string }): string {
+  return t_i18n(
+    "Explain in plain words where case {id} (\"{title}\") stands: what is done, what it waits for and what I can do now. Read the case first.",
+    { id: kase.id, title: kase.title },
+  );
+}
+
 /** The reason a disabled Chat button shows when AI is off on the platform. */
 export const CASE_CHAT_AI_OFF = "AI is turned off on this platform";
 

@@ -472,7 +472,9 @@ export default function ChatPanelPage() {
     panelRef.current?.setDraft(launch.draft);
     panelRef.current?.focusComposer();
   }, [panelReady, launch, chatSendEnabled, aiOff, hostSend]);
-  usePrimedConversationDraft(panelReady, conversationId, panelRef);
+  // A draft primed with auto-send for this conversation (the case page's Chat, #4773) is sent as the person.
+  const sendPrimed = useCallback((text: string) => void hostSend.send(text), [hostSend]);
+  usePrimedConversationDraft(panelReady, conversationId, panelRef, chatSendEnabled && !aiOff ? sendPrimed : null);
 
   /* ---------- "Chat" resumes a conversation ---------- */
   // The bare `/chat` lands on the conversation the person last opened (else

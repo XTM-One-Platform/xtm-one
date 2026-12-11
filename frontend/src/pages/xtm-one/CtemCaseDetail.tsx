@@ -906,8 +906,8 @@ export default function CtemCaseDetail() {
         hintLabel={t_i18n("About cases")}
         actions={
           <>
-            {/* Chat about the case with the fleet that runs it, whatever its state (#4629). */}
-            <CaseChatButton caseId={kase.id} owner={kase.owner_fleet} />
+            {/* Chat about the case with the fleet that runs it, whatever its state (#4629), first message sent (#4773). */}
+            <CaseChatButton caseId={kase.id} caseTitle={kase.title} owner={kase.owner_fleet} />
             {header.buttons.includes("accept") && (
               <Button variant="outline" onClick={() => open("accept")}>
                 {t_i18n("Accept risk")}
