@@ -28,11 +28,6 @@ export function signalPathHref(pathId: string): string {
   return `${SIGNALS_CONFIGURATION_PATH}/paths/${encodeURIComponent(pathId)}`;
 }
 
-/** The page of one added source (#4686 slice 3b), keyed `provider:integration_id` as its Sources row. */
-export function signalSourceHref(sourceKey: string): string {
-  return `${SIGNALS_CONFIGURATION_PATH}/sources/${encodeURIComponent(sourceKey)}`;
-}
-
 /** The tab a URL segment names; anything else reads as Sources. */
 export function readConfigurationTab(segment: string | undefined): ConfigurationTab {
   return CONFIGURATION_TABS.find((t) => t === segment) ?? "sources";

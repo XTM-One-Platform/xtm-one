@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The page of one trigger path (#4686 slices 3a and 3b), `/ctem/signals/configuration/paths/<id>`: what the path
- * catches, its status, the case opening switch, and the integrations routed to it. By default a path shows only what
- * feeds it: "Add integrations" opens a picker of the added sources that can feed it (the suggested ones first), with
- * "Add a new source" for one not added yet; Remove stops one integration feeding the path, the others kept. Below, its
- * settings (`SignalPathSettings`): every source the path can be fed by, configured in place (the provisioned sources
- * with their run-as, the PIR selection, the attack surface pass with its stale-asset threshold, the custom webhooks).
+ * The page of one trigger path (#4686 slice 3a), `/ctem/signals/configuration/paths/<id>`: what the path catches, its
+ * status, and the integrations routed to it. By default a path shows only what feeds it: "Add integrations" opens a
+ * picker of the added sources that can feed it (the suggested ones first), with "Add a new source" for one not added
+ * yet; Remove stops one integration feeding the path, the others kept. "Path settings" keeps the former panel of the
+ * path (provisioned sources, webhooks, the pass settings) reachable until slice 3b moves them onto this page.
  */
 import { useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { Checkbox, Chip, Icon, type IconName } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,10 +36,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { AddSourceDialog } from "./AddSourceDialog";
-import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
-import { SignalPathSettings } from "./SignalPathSettings";
+import { SignalPathSourcesSheet } from "./SignalPathSourcesSheet";
 import { connectedProviders, PATH_ICON, PATH_STATUS_TONE, pathStatus, pathStatusLabel } from "./signal-sources";
-import { configurationHref, signalPathHref, signalSourceHref } from "./signals-configuration";
+import { configurationHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
 import {
   addedSourceKey,
@@ -183,9 +181,7 @@ export default function SignalPathPage() {
   const change = useChangeCtemRoutes();
   const [ConfirmEl, confirm] = useConfirm();
   const [adding, setAdding] = useState(false);
-  // A path chip of an opened source lands on that path's page with the same source opened (#2784).
-  const [searchParams] = useSearchParams();
-  const initialSource = searchParams.get("source");
+  const [settings, setSettings] = useState(false);
   // What really feeds the path, from the data its status reads, merged with the added sources routed to it (B2 of UX
   // round 1 on #4753): the list, its count and the status never disagree.
   const routed = useMemo(() => (path ? feedsOfPath(path, sources) : []), [path, sources]);
@@ -298,7 +294,11 @@ export default function SignalPathPage() {
                 {t_i18n("Open signals")} <span className="tabular-nums">{count(path.total ?? 0)}</span>
               </Button>
             )}
-            {isAdmin && <CaseOpeningSwitch testId="ctem-signal-path-case-opening" />}
+            {isAdmin && (
+              <Button variant="secondary" onClick={() => setSettings(true)} data-testid="ctem-signal-path-settings">
+                {t_i18n("Path settings")}
+              </Button>
+            )}
           </>
         }
       />
@@ -344,21 +344,18 @@ export default function SignalPathPage() {
               onRetry={() => void refetch()}
               emptyLabel={t_i18n("No source routes signals to this path yet.")}
               rowTestId="ctem-signal-path-source"
-              // A row opens the source's page (#4686 slice 3b).
-              onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
             />
           </CardContent>
         </Card>
       )}
       {isAdmin && <AddIntegrationsDialog path={path} open={adding} onOpenChange={setAdding} sources={sources} fed={fed} />}
       {isAdmin && (
-        <SignalPathSettings
-          key={path.id}
-          path={path}
+        <SignalPathSourcesSheet
+          path={settings ? path : null}
           paths={paths}
           connected={connectedProviders(paths)}
-          initialSource={initialSource}
-          onOpenPath={(id) => navigate(signalPathHref(id))}
+          onClose={() => setSettings(false)}
+          onOpenPath={(id) => navigate(configurationHref("paths", `path=${encodeURIComponent(id)}`))}
         />
       )}
     </div>
