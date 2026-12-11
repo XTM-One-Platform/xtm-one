@@ -16,14 +16,15 @@
  * Each is left out of the page while it holds nothing (#2786).
  */
 import type { ReactNode } from "react";
-import { Link as RouterLink, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
-import { CASE_SECTION_ICON, CaseCardTitleText, CaseIcon } from "./case-icons";
+import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
+import { CaseRunLink } from "./CaseRunLink";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseWaitingGates, isClosureDecision, isScopingDecision, waitingGateRecords } from "./CaseWaitingGates";
 import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
@@ -229,17 +230,7 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
           {t_i18n("{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}", { count: record.earlier_count })}
         </div>
       )}
-      {runId && (
-        <RouterLink
-          to={`/operations/executions/${runId}`}
-          state={{ backTo: pathname, backLabel: "Back to Case" }}
-          className="inline-flex items-center gap-1.5 self-start font-medium text-accent hover:underline"
-          data-testid="ctem-case-scoping-run-link"
-        >
-          <CaseIcon name="external-link" />
-          {t_i18n("Open the run")}
-        </RouterLink>
-      )}
+      <CaseRunLink runId={runId} backTo={pathname} testId="ctem-case-scoping-run-link" className="self-start" />
     </div>
   );
 }

@@ -173,9 +173,28 @@ def test_the_six_factor_note_is_read_back_verbatim() -> None:
         "task_id": "1a2b3c4d",
         "stix_ids": ["report--0d5a9c1e-2f3b-4c4d-8e5f-6a7b8c9d0e1f"],
     }
-    # The lines that parse leave the summary; the verdict line and the run line stay in it.
+    # The lines that parse leave the summary, and so does what the parser read from the others
+    # (UX r1 B2): the verdict phrase, the score and bar, the run and task line. The prose stays.
     assert "Sector 70" not in served["summary"]
-    assert served["summary"].startswith("Verdict scoping: unproven.")
+    assert served["summary"] == "Relevant threat, no host-side proof yet."
+
+
+def test_the_summary_keeps_no_figure_and_no_id_the_section_already_shows() -> None:
+    """#4954 UX r1 B2: no verdict line, no score and bar line, no run UUID in the summary."""
+    note = (
+        "Verdict scoping: proven affected\n"
+        "Score 68, bar 60\n"
+        "Analyst run b9cb1204-01ae-4b4e-bf7c-880b8b027b92\n"
+        "The payment host runs the vulnerable build."
+    )
+    record = loop.scoping_from_note(note)
+    assert record is not None
+    assert record["refs"]["run_id"] == "b9cb1204-01ae-4b4e-bf7c-880b8b027b92"
+    assert record["relevance"] == {"score": 68, "bar": 60, "relevant": None, "override": None}
+    assert record["summary"] == "The payment host runs the vulnerable build."
+    assert "b9cb1204" not in record["summary"]
+    assert "Verdict scoping" not in record["summary"]
+    assert "68" not in record["summary"]
 
 
 def test_a_line_that_does_not_parse_stays_in_the_summary_only() -> None:
