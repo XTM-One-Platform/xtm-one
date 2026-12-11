@@ -669,6 +669,42 @@ current threshold. One call reads at most 200 cases within 60 seconds and
 answers `matched`, `would_close` / `closed`, `kept_open`, `by_reason`,
 `kept_open_by_reason`, `by_path`, the case ids (200 each) and `next_cursor`.
 
+**A device silent in every source is a staleness question, not a coverage
+gap (#4803).** Before a `blind_spot` member holds `still_stale` (an EDR
+`sensor_silent` gap, or an OpenAEV agent gap in agent mode) or
+`agent_not_in_use` (executor mode with a dated EDR record of the host), the
+rule reads the latest `last_seen_at` of every other inventory source of the
+device (same canonical asset or host name key: device management, OpenCRQ,
+OpenAEV, any source; `CoverageContext.device_seen`). When none is fresher than
+the gap's sensor or agent by more than 24 hours, the device went offline
+everywhere: under `stale_after_days` the member no longer holds
+(`silent_everywhere`, evidence `asset <id>: sources <name: last seen>,
+freshest <t>, <n> days, under the <N>-day threshold; signal <id>`); past it,
+it no longer holds as a coverage gap (`handed_to_stale`) and the stale-asset
+path owns the device, one case per device. Both are source evidence (#4381):
+the case closes `not_relevant` through a gate held by a person too, and its
+open evidence requests (a location or retirement question included) are
+answered `obsolete`. A device another source saw more recently keeps its gap
+unchanged. The same comparison runs at recording: a `blind_spot` signal an
+agent or the API records whose premise fails is refused with the reason
+(`ctem_signals.record_signal`, `SignalError`), and the EDR coverage pass
+records no `sensor_silent` signal on such a device (counted
+`silent_everywhere`). An unreadable inventory refuses and closes nothing.
+
+**`kept_open_by_reason` codes.** What each code means and what closes it:
+
+| Code | Meaning | What closes it |
+|---|---|---|
+| `still_stale` | The record, host, sensor or agent is still past the threshold (or the agent has not reported since the gap's sighting), and another source of the device saw it more recently. | A sighting within the threshold, a raised threshold, or every other source going silent too (#4803). |
+| `still_uncovered` | A `no_sensor` gap: no EDR record of the device. | An EDR record of the device. |
+| `agent_not_in_use` | Executor mode (#4391): the EDR executor does not reach the host within the threshold. | The host's EDR record reporting within the threshold, or the device silent everywhere (#4803). |
+| `not_readable` | The record, host, sensor date or inventory cannot be read. | A readable source; never a close on missing evidence. |
+| `no_rescope_rule` | A member of a path, source or detail no rule decides (runZero, a port drift, an OpenCRQ evidence gap), or outside `record_sources`. | Its own path. |
+| `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. | Every member no longer holding. |
+| `validation_plan` | The case carries a validation plan (#857). | Its passing validation. |
+| `still_drifting` | A `surface_drift` host or asset still undeclared, in scope and not excluded. | Declared, excluded or out of scope. |
+| `declared_but_exposed` | Declared, but the latest evidence still records an open port, a service or a CVE (#4235, #4300). | Newer evidence without the exposure, or the exposure older than `drift_exposure_max_age_days`. |
+
 **Re-scoping the stale_asset signals that opened no case (#4283).** A
 `stale_asset` signal the gate left in `to_validate` or `watchlist` holds no
 case, so the case re-scope never reached it: a raised
