@@ -24295,5 +24295,19 @@
   "Context read: {fields}": "Context read: {fields}",
   "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}",
   "Show how the gate decided": "Show how the gate decided",
-  "Hide how the gate decided": "Hide how the gate decided"
+  "Hide how the gate decided": "Hide how the gate decided",
+  "Devices seen within": "Devices seen within",
+  "Owner account enabled": "Owner account enabled",
+  "Managed devices only": "Managed devices only",
+  "Remediation steps required": "Remediation steps required",
+  "Ticket eligibility": "Ticket eligibility",
+  "Applies to the tickets agents open. A device left off stays on the case; a ticket with nothing to act on is kept for a person.": "Applies to the tickets agents open. A device left off stays on the case; a ticket with nothing to act on is kept for a person.",
+  "In days. Empty: no limit.": "In days. Empty: no limit.",
+  "Leave off a device whose primary user account is disabled.": "Leave off a device whose primary user account is disabled.",
+  "Leave off a device the inventory reads unmanaged or personal.": "Leave off a device the inventory reads unmanaged or personal.",
+  "Keep for a person an agent's ticket with no remediation step.": "Keep for a person an agent's ticket with no remediation step.",
+  "Devices an agent's ticket lists must have been seen by an inventory source within this many days. Example: 7 leaves off a laptop last seen 15 days ago; it stays on the case. Used by the CTEM case sync when an agent opens a ticket. Empty: no limit.": "Devices an agent's ticket lists must have been seen by an inventory source within this many days. Example: 7 leaves off a laptop last seen 15 days ago; it stays on the case. Used by the CTEM case sync when an agent opens a ticket. Empty: no limit.",
+  "An agent's ticket leaves off a device whose primary user the identity inventory reads disabled. Example: a departed employee's laptop. A device whose owner status is not known stays on the ticket. Off: owners are not checked.": "An agent's ticket leaves off a device whose primary user the identity inventory reads disabled. Example: a departed employee's laptop. A device whose owner status is not known stays on the ticket. Off: owners are not checked.",
+  "An agent's ticket leaves off a device the inventory reads unmanaged or personal. Example: a personal phone enrolled for mail only. A device whose management is not known stays on the ticket. Off: every device is listed.": "An agent's ticket leaves off a device the inventory reads unmanaged or personal. Example: a personal phone enrolled for mail only. A device whose management is not known stays on the ticket. Off: every device is listed.",
+  "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step.": "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step."
 }
