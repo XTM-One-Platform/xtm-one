@@ -194,6 +194,19 @@ describe("useLicenseFlow, remove", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 
+  it("tells the administrator when the removal is refused, and does not report success", async () => {
+    put.mockRejectedValue(new Error("The platform refused the removal"));
+    const onSaved = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(<Harness onSaved={onSaved} />);
+    await user.click(screen.getByRole("button", { name: "Remove it" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Enterprise License" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove License" }));
+    expect(await screen.findByText("Failed to remove license")).toBeInTheDocument();
+    expect(screen.getByText("The platform refused the removal")).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it("removes nothing when the confirmation is declined", async () => {
     const onSaved = vi.fn();
     const user = userEvent.setup();

@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SettingsField, settingsFieldHintId } from "@/components/ui/settings-form";
+import { useToast } from "@/components/ui/toast";
 import { useUpdatePlatformSettings } from "@/hooks/api/useAiAdoptionApi";
 import { useFormatter } from "@/i18n";
 import { FIELD_FOCUS_RING } from "@/lib/field-focus-ring";
@@ -43,6 +44,7 @@ export function useLicenseFlow({
 }) {
   const { t_i18n } = useFormatter();
   const update = useUpdatePlatformSettings();
+  const { toast } = useToast();
   const [showInstall, setShowInstall] = useState(false);
   const [pem, setPem] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +107,10 @@ export function useLicenseFlow({
       {
         onSuccess: () => {
           onSaved?.();
+        },
+        // No form is open here to carry the message: a refused removal is a toast.
+        onError: (err: Error) => {
+          toast({ title: t_i18n("Failed to remove license"), description: err.message, variant: "error" });
         },
       },
     );

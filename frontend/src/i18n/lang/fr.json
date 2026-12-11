@@ -2935,6 +2935,7 @@
   "Failed to remove agent": "Échec du retrait de l'agent",
   "Failed to remove entry": "Échec du retrait de l'entrée",
   "Failed to remove file": "Échec de la suppression du fichier",
+  "Failed to remove license": "Échec du retrait de la licence",
   "Failed to reset two-factor authentication": "Échec de la réinitialisation de l'authentification à deux facteurs",
   "Failed to save": "Échec de l’enregistrement",
   "Failed to save entry": "Échec de l'enregistrement de l'entrée",

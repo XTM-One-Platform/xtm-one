@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { connectedPlatforms, enterpriseEditionState, type EnterpriseEditionInput } from "./enterprise-edition.ts";
+import { CONNECTED_PRODUCT_IDENTIFIERS, connectedPlatforms, enterpriseEditionState, type EnterpriseEditionInput } from "./enterprise-edition.ts";
 
 const license = (overrides: Partial<NonNullable<EnterpriseEditionInput["license"]>> = {}) => ({
   valid: true,
@@ -132,6 +132,7 @@ const registration = (overrides: Record<string, unknown> = {}) => ({
   platform_identifier: "opencti",
   platform_title: "OpenCTI",
   healthy: true,
+  status: "active",
   ...overrides,
 });
 
@@ -139,7 +140,7 @@ test("the connected platforms are the registered products, XTM Hub never among t
   const platforms = connectedPlatforms([
     registration(),
     registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV", healthy: false }),
-    registration({ id: "r3", platform_identifier: "opengrc", platform_title: "OpenCRQ (legacy)" }),
+    registration({ id: "r3", platform_identifier: "opencrq", platform_title: "OpenCRQ" }),
     registration({ id: "r4", platform_identifier: "xtm_hub", platform_title: "XTM Hub" }),
   ]);
   assert.deepEqual(
@@ -147,9 +148,30 @@ test("the connected platforms are the registered products, XTM Hub never among t
     [
       ["OpenCTI", true],
       ["OpenAEV", false],
-      ["OpenCRQ (legacy)", true],
+      ["OpenCRQ", true],
     ],
   );
+});
+
+test("an unregistered platform is not connected, whatever its heartbeat says", () => {
+  const platforms = connectedPlatforms([
+    registration({ id: "r1", status: "unregistered", healthy: false }),
+    registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV" }),
+  ]);
+  assert.deepEqual(
+    platforms.map((p) => p.title),
+    ["OpenAEV"],
+  );
+});
+
+test("the connected products are the backend's product platform identifiers", () => {
+  const backend = readFileSync(new URL("../../../backend/app/api/v1/platform.py", import.meta.url), "utf8");
+  const block = /PRODUCT_PLATFORM_IDENTIFIERS = frozenset\(\s*\{([^}]*)\}/.exec(backend);
+  assert.ok(block, "PRODUCT_PLATFORM_IDENTIFIERS must stay a frozenset literal in platform.py");
+  const backendIds = [...block[1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+  // `opengrc` is the pre-rename spelling of `opencrq`: registration rewrites it, so it is never served.
+  const served = backendIds.filter((id) => id !== "opengrc").sort();
+  assert.deepEqual([...CONNECTED_PRODUCT_IDENTIFIERS].sort(), served);
 });
 
 test("no registrations, no connected platforms", () => {

@@ -2935,6 +2935,7 @@
   "Failed to remove agent": "No se pudo eliminar el agente",
   "Failed to remove entry": "No se pudo eliminar la entrada",
   "Failed to remove file": "No se pudo eliminar el archivo",
+  "Failed to remove license": "No se pudo quitar la licencia",
   "Failed to reset two-factor authentication": "No se pudo restablecer la autenticación de dos factores",
   "Failed to save": "Error al guardar",
   "Failed to save entry": "No se pudo guardar la entrada",

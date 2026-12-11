@@ -2935,6 +2935,7 @@
   "Failed to remove agent": "エージェントを削除できませんでした",
   "Failed to remove entry": "エントリを削除できませんでした",
   "Failed to remove file": "ファイルを削除できませんでした",
+  "Failed to remove license": "ライセンスの削除に失敗しました",
   "Failed to reset two-factor authentication": "二要素認証のリセットに失敗しました",
   "Failed to save": "保存に失敗しました",
   "Failed to save entry": "エントリを保存できませんでした",

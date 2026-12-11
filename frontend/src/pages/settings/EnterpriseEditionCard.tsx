@@ -9,8 +9,8 @@
  *
  * It says only what the platform already serves (`lib/enterprise-edition.ts`):
  * Community Edition is the backend's `edition`, never the absence of an
- * uploaded license, and a license start date or the reason a stored license
- * was refused are not shown because XTM One does not expose them. The
+ * uploaded license, and the reason a stored license was refused is not shown
+ * because XTM One does not expose it. The
  * install, update and remove flow is the one of Settings > Platform
  * (`license-flow.tsx`), whose card is unchanged. Copilot mode has no edition:
  * the card renders nothing (the route is XTM One only).

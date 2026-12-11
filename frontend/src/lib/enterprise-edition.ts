@@ -32,17 +32,22 @@ interface LicenseFacts {
 }
 
 /**
- * The products that register with XTM One (the backend's `PRODUCT_PLATFORM_IDENTIFIERS`,
- * legacy spellings included). XTM Hub is not one of them: it is where XTM One registers,
- * so it never reads as a connected platform, whatever else the registrations list holds.
+ * The products that register with XTM One: the backend's `PRODUCT_PLATFORM_IDENTIFIERS`
+ * (`backend/app/api/v1/platform.py`) without `opengrc`, which registration rewrites to
+ * `opencrq` and a migration already did to the stored rows, so it is never served any
+ * more. `openbas` stays: it is tolerated, not renamed, at registration. XTM Hub is not
+ * one of them: it is where XTM One registers, so it never reads as a connected platform,
+ * whatever else the registrations list holds. A test compares this set with the backend's.
  */
-const CONNECTED_PRODUCT_IDENTIFIERS: ReadonlySet<string> = new Set(["opencti", "openaev", "openbas", "opencrq", "opengrc"]);
+export const CONNECTED_PRODUCT_IDENTIFIERS: ReadonlySet<string> = new Set(["opencti", "openaev", "openbas", "opencrq"]);
 
 interface RegistrationFacts {
   id: string;
   platform_identifier: string;
   platform_title: string;
   healthy: boolean;
+  /** `"active"` while registered; an `"unregistered"` row is kept but is no longer connected. */
+  status: string;
 }
 
 export interface ConnectedPlatform {
@@ -52,10 +57,10 @@ export interface ConnectedPlatform {
   healthy: boolean;
 }
 
-/** The platforms connected to XTM One, XTM Hub left out, in the order the registrations come. */
+/** The platforms connected to XTM One (active registrations of a product), XTM Hub left out, in the order the registrations come. */
 export function connectedPlatforms(registrations: readonly RegistrationFacts[] | undefined): ConnectedPlatform[] {
   return (registrations ?? [])
-    .filter((r) => CONNECTED_PRODUCT_IDENTIFIERS.has(r.platform_identifier))
+    .filter((r) => r.status === "active" && CONNECTED_PRODUCT_IDENTIFIERS.has(r.platform_identifier))
     .map((r) => ({ id: r.id, title: r.platform_title, healthy: r.healthy }));
 }
 

@@ -64,6 +64,7 @@ function registration(overrides: Record<string, unknown> = {}) {
     platform_version: "7.4.2",
     contract: "CE",
     healthy: true,
+    status: "active",
     ...overrides,
   };
 }
@@ -179,17 +180,19 @@ describe("EnterpriseEditionCard, Enterprise Edition", () => {
     expect(screen.queryByText("Global")).not.toBeInTheDocument();
   });
 
-  it("lists the connected platforms by name, without their version and without XTM Hub", async () => {
+  it("lists the connected platforms by name, without their version, without XTM Hub and without an unregistered one", async () => {
     setEnterprise();
     mockSettings({}, [
       registration(),
       registration({ id: "r2", platform_identifier: "openaev", platform_title: "OpenAEV Lab", platform_version: "2.9.0", healthy: false }),
       registration({ id: "r3", platform_identifier: "xtm_hub", platform_title: "XTM Hub" }),
+      registration({ id: "r4", platform_title: "OpenCTI Gone", status: "unregistered", healthy: false }),
     ]);
     await renderCard();
     expect(await screen.findByText("Connected platforms")).toBeInTheDocument();
     expect(screen.getByText("OpenCTI Prod")).toBeInTheDocument();
     expect(screen.getByText("OpenAEV Lab")).toBeInTheDocument();
+    expect(screen.queryByText("OpenCTI Gone")).not.toBeInTheDocument();
     expect(screen.queryByText("XTM Hub")).not.toBeInTheDocument();
     expect(screen.queryByText(/7\.4\.2|2\.9\.0/)).not.toBeInTheDocument();
     // No edition mark on a platform: the row says what is connected, nothing else.
