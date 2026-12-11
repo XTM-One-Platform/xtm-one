@@ -7,9 +7,11 @@
  * Read view: one tile per setting, the program default named when a value is
  * not set. Edit view: when a case gets its ticket, the record type, the labels,
  * the priority per severity, the status mapping (the system's status name to a
- * case ticket status, read before the system's own categories), and the three
- * loop switches (done asks the re-test, a reopened case reopens or links its
- * ticket, the due date from the SLA). Part of the whole-profile form: nothing
+ * case ticket status, read before the system's own categories), the Jira
+ * resolution mapping (#4935: a ticket closed Won't Do is cancelled, detached and
+ * never reopened), and the three loop switches (done asks the re-test, a
+ * reopened case reopens or links its ticket or reopens nothing, the due date
+ * from the SLA). Part of the whole-profile form: nothing
  * is written until the profile is saved, and the next sync reads it with no
  * restart.
  */
@@ -29,6 +31,7 @@ import {
   CASE_TICKET_STATUSES,
   type CaseTicketStatus,
   isSupportedRecordType,
+  mapsTicketResolutions,
   SERVICENOW_RECORD_TYPES,
   type ServiceNowRecordType,
   type TicketingSync,
@@ -47,6 +50,7 @@ const CREATE_ON_LABELS = {
 const ON_REOPEN_LABELS = {
   reopen: "Reopen the same ticket",
   linked: "Open a linked ticket",
+  off: "Reopen nothing, note it on the case",
 } as const satisfies Record<TicketingSync["on_reopen"], string>;
 
 /** @i18n-keys */
@@ -87,7 +91,9 @@ const FIELD_INFO = {
   done_retest:
     "Whether a ticket moved to done asks for the case's re-test. Example: the owner closes the ticket, the re-test runs, the case resolves only if it passes. Used by the CTEM case sync. Off: a done ticket changes nothing on the case.",
   on_reopen:
-    "What the CTEM case sync does with the ticket when a failed re-test reopens its case. Example: reopen the same ticket, or open a new one linked to it. Default: reopen the same ticket.",
+    "What the CTEM case sync does with the ticket when a failed re-test reopens its case. Example: reopen the same ticket with a comment naming the case and the reason, open a new one linked to it, or reopen nothing and note it on the case. A ticket its owner closed as Won't Do is never reopened. Default: reopen the same ticket.",
+  resolution_map:
+    "Jira only: the resolution of a closed ticket mapped to the case ticket status. Example: Out of scope to Cancelled. Read after the status mapping. A ticket read Cancelled is detached from its case: no re-test, never reopened. Empty: Won't Do, Cancelled, Declined and Duplicate are Cancelled, any other resolution follows the status.",
   due_sla:
     "Whether the ticket's due date is the case's SLA due date. Example: a P1 case due in 24 hours gives a ticket due the same day. Used by the CTEM case sync on create and update. Off: tickets carry no due date.",
 } as const;
@@ -113,6 +119,12 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   const statusLine = statusRows.length
     ? statusRows.map(([name, status]) => `${name} → ${t_i18n(TICKET_STATUS_LABELS[status as CaseTicketStatus] ?? status)}`).join(" · ")
     : t_i18n("The system's own status categories");
+  // #4935: the resolution of a closed Jira ticket; no other provider has a resolution the sync reads.
+  const jira = mapsTicketResolutions(provider);
+  const resolutionRows = Object.entries(sync.resolution_map);
+  const resolutionLine = resolutionRows.length
+    ? resolutionRows.map(([name, status]) => `${name} → ${t_i18n(TICKET_STATUS_LABELS[status as CaseTicketStatus] ?? status)}`).join(" · ")
+    : t_i18n("Won't Do, Cancelled, Declined and Duplicate are Cancelled");
 
   if (!editing) {
     return (
@@ -140,6 +152,7 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         />
         <SettingsReadField label={t_i18n("Priority by severity")} info={info("priority")} value={priorityLine} />
         <SettingsReadField label={t_i18n("Status mapping")} info={info("status_map")} value={statusLine} wide />
+        {jira && <SettingsReadField label={t_i18n("Resolution mapping")} info={info("resolution_map")} value={resolutionLine} wide />}
         <SettingsReadField label={t_i18n("Done asks for the re-test")} info={info("done_retest")} value={t_i18n(sync.done_starts_retest ? "On" : "Off")} />
         <SettingsReadField label={t_i18n("Case reopened")} info={info("on_reopen")} value={t_i18n(ON_REOPEN_LABELS[sync.on_reopen])} />
         <SettingsReadField label={t_i18n("Due date from the SLA")} info={info("due_sla")} value={t_i18n(sync.due_date_from_sla ? "On" : "Off")} />
@@ -154,6 +167,12 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   const removeStatusRow = (index: number) => set({ status_map: Object.fromEntries(statusRows.filter((_, i) => i !== index)) });
   // A new row starts with an empty name; the save drops a row whose name stays empty.
   const addStatusRow = () => set({ status_map: { ...sync.status_map, "": "done" } });
+  const setResolutionRow = (index: number, name: string, status: string) => {
+    const rows = resolutionRows.map((row, i) => (i === index ? [name, status] : row));
+    set({ resolution_map: Object.fromEntries(rows) });
+  };
+  const removeResolutionRow = (index: number) => set({ resolution_map: Object.fromEntries(resolutionRows.filter((_, i) => i !== index)) });
+  const addResolutionRow = () => set({ resolution_map: { ...sync.resolution_map, "": "cancelled" } });
   // ServiceNow: the record type is one of the three tables the sync writes to; a
   // table stored before that rule (or through the API) is shown invalid inline,
   // named in the trigger and in the error (#923 UX round 4 B1). No Clear control:
@@ -311,6 +330,46 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
           <Icon name="plus" size={16} aria-hidden /> {t_i18n("Map a status")}
         </Button>
       </div>
+
+      {jira && (
+        <div className="space-y-2" data-testid="settings.organization.ticketing-resolution-map">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <p className="content-base font-semibold text-default-primary">{t_i18n("Resolution mapping")}</p>
+              <InfoTip content={<div className="max-w-xs content-compact">{info("resolution_map")}</div>} label={t_i18n("About this field")} />
+            </div>
+            <p className="content-compact text-default-secondary">
+              {t_i18n("A closed ticket's resolution name to the case ticket status. A ticket read Cancelled is detached from its case and never reopened.")}
+            </p>
+          </div>
+          {resolutionRows.map(([name, status], index) => (
+            <div key={index} className="flex items-center gap-2" data-testid="settings.organization.ticketing-resolution-row">
+              <Input
+                className="flex-1"
+                aria-label={t_i18n("Ticket resolution name")}
+                placeholder={t_i18n("Out of scope")}
+                value={name}
+                onChange={(e) => setResolutionRow(index, e.target.value, status)}
+              />
+              <SearchableSelect
+                className="w-56 shrink-0"
+                aria-label={t_i18n("Case ticket status")}
+                searchable="auto"
+                sort={false}
+                options={CASE_TICKET_STATUSES.map((value) => ({ value, label: t_i18n(TICKET_STATUS_LABELS[value]) }))}
+                value={status}
+                onValueChange={(value) => setResolutionRow(index, name, value)}
+              />
+              <Button variant="ghost" size="icon" aria-label={t_i18n("Remove")} onClick={() => removeResolutionRow(index)}>
+                <Icon name="trash-2" size={16} aria-hidden />
+              </Button>
+            </div>
+          ))}
+          <Button variant="secondary" className="gap-1.5" onClick={addResolutionRow} disabled={"" in sync.resolution_map}>
+            <Icon name="plus" size={16} aria-hidden /> {t_i18n("Map a resolution")}
+          </Button>
+        </div>
+      )}
 
       <SettingsSwitchField
         id={`${idPrefix}-done-retest`}
