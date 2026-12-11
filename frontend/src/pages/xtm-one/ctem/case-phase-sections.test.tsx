@@ -181,7 +181,7 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-assets")).toHaveTextContent("Primary asset");
     expect(screen.getByTestId("ctem-case-scoping-hunts")).toHaveTextContent("no hit");
     expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("Score 0.8");
-    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Sector, Regions: FR");
+    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Sector and Regions: FR");
     expect(screen.getByTestId("ctem-case-scoping-earlier")).toHaveTextContent("1 earlier verdict in the history");
   });
 
@@ -217,10 +217,10 @@ describe("Scoping section (#2798)", () => {
     const factors = screen.getByTestId("ctem-case-scoping-factors");
     expect(factors).toHaveTextContent("Primary assets");
     expect(factors).toHaveTextContent("Supply chain");
-    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Primary assets, PIRs, custom_field");
+    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Primary assets, PIRs, and custom_field");
   });
 
-  it("writes the context line with the locale's colon and list separator (#4954 UX r2 B1)", () => {
+  it("writes the context line with the locale's colon and list separator (#4954 UX r2 B1, r3 B1)", () => {
     const contextText = (locale: string) => {
       const { unmount } = renderWithProviders(
         <MemoryRouter>
@@ -243,6 +243,9 @@ describe("Scoping section (#2798)", () => {
     const ja = contextText("ja");
     expect(ja).toContain("fw-paris-01");
     expect(ja).not.toContain(", ");
+    // r3 B1: conjunction, not unit: the ja fields are separated by 、, never run together with spaces.
+    expect(ja.match(/、/g)?.length).toBe(2);
+    expect(fr).toMatch(/Secteur, Régions et Actifs primaires/);
   });
 
   it("shows an older case's verdict note alone, no figure invented (#4954)", () => {

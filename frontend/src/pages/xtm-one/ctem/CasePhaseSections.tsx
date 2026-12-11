@@ -210,7 +210,7 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
       )}
       {context.length > 0 && (
         <div className="text-default-secondary" data-testid="ctem-case-scoping-context">
-          {t_i18n("Context read: {fields}", { fields: intl.formatList(context, { type: "unit" }) })}
+          {t_i18n("Context read: {fields}", { fields: intl.formatList(context, { type: "conjunction" }) })}
         </div>
       )}
       {record.earlier_count > 0 && (
