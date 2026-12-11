@@ -63,6 +63,15 @@ another 900 s later.
   peer has no inbox, ask again now or go on without the answer. No orphan
   item sits in a queue nobody drains, and the caller is never told to wait
   for an answer that cannot come.
+* The caller's budget (#4784): a consult runs inside the caller's tool call,
+  whose timeout is the agent-tool ceiling or less when the caller's run has
+  less wall clock left. Cancelled at that timeout, the consulted turn's work
+  was lost and the call answered "try a simpler query". Now
+  :func:`consult_budget_cut_reason` names the bound :data:`CONSULT_BUDGET_RESERVE_SECONDS`
+  before it is reached (at once when the call starts with less than that),
+  :func:`run_watched` stops the turn and raises :class:`ConsultBudgetCutError`,
+  and the caller turns the consult into the same durable ask as a rollout cut,
+  its texts naming the bound instead of a rollout.
 """
 
 from __future__ import annotations
@@ -93,6 +102,10 @@ CONSULT_RETRY_WARN_AFTER = 2
 #: peer. One: the caller is taken back at the same rollout, so a
 #: per-turn count would restart at zero on every resumed process.
 CONSULT_DURABLE_AFTER_CUTS = 1
+#: How long before its tool call's timeout a consult is stopped and turned
+#: into a durable ask: room for the poll (:data:`CONSULT_WATCH_POLL_SECONDS`)
+#: and the work-item writes, before the loop cancels the whole call.
+CONSULT_BUDGET_RESERVE_SECONDS = 30.0
 #: What a consult child run records when its caller is cancelled first (the
 #: agent-tool timeout, or the caller's own turn cut or stopped).
 CONSULT_CANCELLED_ERROR = (
@@ -132,6 +145,55 @@ class ConsultCutError(ConsultStalledError):
             f"the consulted turn ({run}) was cut by a rollout: {reason}; its run failed. "
             "Ask the same question again now: it runs on the next server process.",
         )
+
+
+class ConsultBudgetCutError(ConsultCutError):
+    """The consulted turn was stopped because its caller's tool call is about to time out."""
+
+    def __init__(self, child_run_id: str | None, cause: str) -> None:
+        self.child_run_id = child_run_id
+        self.reason = cause
+        self.cause = cause
+        run = f"child run {child_run_id}" if child_run_id else "no child run recorded"
+        Exception.__init__(
+            self,
+            f"the consulted turn ({run}) was {cause}; its run failed. The question was not too "
+            "hard: the call did not have the time the consulted agent needed.",
+        )
+
+
+def consult_budget_cut_reason(
+    *,
+    reserve_seconds: float = CONSULT_BUDGET_RESERVE_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
+) -> str | None:
+    """Why a consult must stop now to leave its caller time to answer, else ``None``.
+
+    Reads the running tool call's deadline (``current_tool_deadline``) and
+    timeout (``tool_call_timeout``): once fewer than *reserve_seconds* remain,
+    the cause names the bound that set the deadline, the caller's run deadline
+    when the timeout was capped below the agent-tool ceiling, else that
+    ceiling. ``None`` outside a bound tool call. Never raises.
+    """
+    try:
+        from app.tools.base import tool_call_timeout
+        from app.tools.tool_events import current_tool_deadline
+
+        deadline = current_tool_deadline()
+        if deadline is None or deadline - clock() > reserve_seconds:
+            return None
+        timeout = tool_call_timeout()
+        from app.tools.agent_loop import _AGENT_TOOL_TIMEOUT
+
+        if timeout is not None and timeout < _AGENT_TOOL_TIMEOUT:
+            return (
+                f"stopped at the caller's run deadline: the run had {int(timeout)}s left for "
+                "this call, not enough for the consulted turn"
+            )
+        return f"stopped at the consult ceiling of {_AGENT_TOOL_TIMEOUT}s"
+    except Exception as exc:
+        logger.debug("consult_budget_cut_reason unavailable: %s", format_exception_message(exc))
+        return None
 
 
 def rollout_cut_reason() -> str | None:
@@ -215,6 +277,7 @@ async def run_watched[T](
     child_run_id: str | None,
     poll_seconds: float = CONSULT_WATCH_POLL_SECONDS,
     cut_check: Callable[[], str | None] | None = None,
+    budget_check: Callable[[], str | None] | None = None,
 ) -> T:
     """Await *awaitable* while *watchdog* says it is alive.
 
@@ -222,8 +285,11 @@ async def run_watched[T](
     :class:`ConsultStalledError` once a bound is crossed, after cancelling it and
     awaiting the cancellation. With *cut_check* (:func:`rollout_cut_reason`),
     raises :class:`ConsultCutError` the same way once it gives a reason, read
-    before the first wait too, so no consult starts on a stopping process. An
-    outer cancellation cancels it too.
+    before the first wait too, so no consult starts on a stopping process.
+    With *budget_check* (:func:`consult_budget_cut_reason`), raises
+    :class:`ConsultBudgetCutError` the same way, also read before the first
+    wait, so no consult starts with no time left. An outer cancellation
+    cancels it too.
     """
     task = asyncio.ensure_future(awaitable)
     try:
@@ -232,6 +298,10 @@ async def run_watched[T](
             if cut is not None:
                 await _cancel_and_wait(task)
                 raise ConsultCutError(child_run_id, cut)
+            budget = budget_check() if budget_check is not None else None
+            if budget is not None:
+                await _cancel_and_wait(task)
+                raise ConsultBudgetCutError(child_run_id, budget)
             done, _pending = await asyncio.wait({task}, timeout=poll_seconds)
             if done:
                 return task.result()
@@ -361,8 +431,20 @@ async def _peer_has_inbox(*, target_id: str, correlation_key: str, is_company_ma
     )
 
 
-def no_inbox_cut_answer(target_name: str, target_id: str, cuts: int) -> str:
-    """What a cut consult answers when no inbox of the peer would take the ask."""
+def no_inbox_cut_answer(target_name: str, target_id: str, cuts: int, cause: str | None = None) -> str:
+    """What a cut consult answers when no inbox of the peer would take the ask.
+
+    *cause* names a budget cut (:class:`ConsultBudgetCutError`); without it the
+    cut was a rollout.
+    """
+    if cause:
+        return (
+            f"The consult with {target_name} (agent {target_id}) was {cause}, and {target_name} "
+            "has no work-item inbox that would take the question (no enabled work_item assignment "
+            "or flow trigger drains its queue), so no work item was created. The question was not "
+            "too hard: the call lacked time. Hand it to spawn_background_task, ask it from a run "
+            "with more time left, or go on without this answer."
+        )
     return (
         f"The consult with {target_name} (agent {target_id}) was cut by a rollout {cuts} time(s), "
         f"and {target_name} has no work-item inbox that would take the question (no enabled "
@@ -439,6 +521,7 @@ async def _create_ask(
     key: str,
     trail: str,
     writer: Any,
+    cause: str | None = None,
 ) -> dict[str, Any]:
     """Create (dedupe on *key*) the durable ask owned by the consulted agent."""
     return await create_work_item(
@@ -446,8 +529,8 @@ async def _create_ask(
         title=f"Consult from {caller_name}: {headline}",
         description=(
             f"{caller_name} (agent {caller_agent_id}) asked you this question with "
-            f"consult_agent; the consult was cut by a rollout {cuts} time(s), so it is "
-            "asked here instead, where a rollout cannot lose it.\n\n"
+            f"consult_agent; the consult was {_cut_phrase(cuts, cause)}, so it is "
+            "asked here instead, where it cannot be lost.\n\n"
             "Answer it and complete this item with the WHOLE answer as its result: "
             "the caller reads the result, nothing else."
             f"{trail}\n\n## Question\n\n{(question or '')[:20000]}"
@@ -474,8 +557,12 @@ async def durable_consult_after_cut(
     cuts: int,
     source_work_item_id: str | None = None,
     parent_run_id: str | None = None,
+    cause: str | None = None,
 ) -> str | None:
-    """Turn a consult cut by rollouts into a durable ask. Never raises.
+    """Turn a consult cut by rollouts, or by its caller's budget, into a durable ask. Never raises.
+
+    *cause* names a budget cut (:attr:`ConsultBudgetCutError.cause`); every
+    text then names it instead of a rollout.
 
     Creates (dedupe) a work item owned by the consulted agent holding the
     question; its inbox answers it and completes it with the answer as the
@@ -499,7 +586,7 @@ async def durable_consult_after_cut(
             cuts,
             target_id,
         )
-        return no_inbox_cut_answer(target_name, target_id, cuts)
+        return no_inbox_cut_answer(target_name, target_id, cuts, cause)
     try:
         from app.services.company_managed_writes import agent_writer
         from app.services.work_item import create_work_item
@@ -519,7 +606,7 @@ async def durable_consult_after_cut(
                 twin[0],
                 user_id=user_id,
                 note=(
-                    f"{caller_name} asked again after another cut (rollout {cuts} time(s)), "
+                    f"{caller_name} asked again after another cut ({_cut_phrase(cuts, cause)}), "
                     f"in these words; answer both in one result.{source}{run}\n\n"
                     f"{(question or '')[:20000]}"
                 ),
@@ -541,6 +628,7 @@ async def durable_consult_after_cut(
                 key=key,
                 trail=f"{source}{run}",
                 writer=writer,
+                cause=cause,
             )
         ask_id = str(ask["id"])
         follow_id: str | None = None
@@ -550,8 +638,8 @@ async def durable_consult_after_cut(
                 title=f"Consult answer from {target_name} for work item {source_work_item_id[:8]}",
                 description=(
                     f"Resume work item {source_work_item_id} with the answer of {target_name}: "
-                    f"get_work_item({ask_id}) and read its result. The consult was cut by a "
-                    f"rollout {cuts} time(s) and handed to {target_name} as that item; this one "
+                    f"get_work_item({ask_id}) and read its result. The consult was "
+                    f"{_cut_phrase(cuts, cause)} and handed to {target_name} as that item; this one "
                     "reopened by itself when it was done."
                     f"{run}\n\n## Question asked\n\n{(question or '')[:4000]}"
                 ),
@@ -581,10 +669,12 @@ async def durable_consult_after_cut(
         follow_id,
     )
     text = (
-        f"The consult with {target_name} was cut by a rollout {cuts} time(s). It is now the "
+        f"The consult with {target_name} was {_cut_phrase(cuts, cause)}. It is now the "
         f"durable work item {ask_id} owned by {target_name} (key {key}): its inbox answers it "
         "and completes it with the answer as its result, whatever rollouts happen. "
     )
+    if cause:
+        text += "The question was not too hard: the call lacked time. "
     if follow_id:
         text += (
             f"Work item {follow_id}, owned by you and blocked on it, reopens by itself with the "
@@ -594,6 +684,11 @@ async def durable_consult_after_cut(
     else:
         text += f"Do not ask again: read its result later with get_work_item({ask_id})."
     return text
+
+
+def _cut_phrase(cuts: int, cause: str | None) -> str:
+    """How a cut consult was cut: the budget *cause*, else the rollouts."""
+    return cause or f"cut by a rollout {cuts} time(s)"
 
 
 def report_consult_retry(

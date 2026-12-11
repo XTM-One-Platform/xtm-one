@@ -1263,10 +1263,22 @@ def undisposed_frictions_data(
     assignment_id: object = None,
     friction_ids: Iterable[object] = (),
     kinds: Iterable[object] = (),
+    run_keys: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The payload of ``run.completed_with_undisposed_frictions``; ``kinds`` lists the undisposed kinds."""
+    """The payload of ``run.completed_with_undisposed_frictions``; ``kinds`` lists the undisposed kinds.
+
+    *run_keys*: the run keys of the run's own ``run.completed`` / ``run.failed`` payload
+    (``assignment_engine.run_event_data``), so this event says the same ``actions``, ``resumes``,
+    ``partial``, ``stop_reason`` and scope as they do (#4797). Without them (the run could not be
+    read) the run keys are those of :func:`run_data` with no counter.
+    """
     ids = [str(i) for i in friction_ids]
-    data = run_data(run_id=run_id, agent_id=agent_id, assignment_id=assignment_id, reason="undisposed_frictions")
+    if run_keys is not None:
+        data = dict(run_keys)
+    else:
+        data = run_data(run_id=run_id, agent_id=agent_id, assignment_id=assignment_id)
+    data["reason"] = "undisposed_frictions"
+    data["error"] = None
     data["count"] = len(ids)
     data["friction_ids"] = ids
     data["kinds"] = sorted({str(k) for k in kinds})
