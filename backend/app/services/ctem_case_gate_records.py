@@ -62,7 +62,13 @@ GATE_ITEM_PREFIXES: dict[str, tuple[str, ...]] = {
 }
 
 _DECISION_STATUS = {"open": WAITING, "answered": ANSWERED, "expired": EXPIRED, "cancelled": CANCELLED}
-_EVENT_STATUS = {"waited": WAITING, "answered": ANSWERED, "passed_automatically": PASSED_AUTOMATICALLY}
+_EVENT_STATUS = {
+    "waited": WAITING,
+    "answered": ANSWERED,
+    "passed_automatically": PASSED_AUTOMATICALLY,
+    # A wait that ended with no answer (#4777): its decision withdrawn or the case closed.
+    "cancelled": CANCELLED,
+}
 _RUNBOOK = re.compile(r"pre-approved runbook (.+?)(?: \([^()]*\))?$", re.I)
 
 
@@ -104,6 +110,9 @@ def reason_kind(reason: str | None, outcome: str | None) -> dict[str, Any] | Non
     """The kind of reason a ``gate`` event carries, ``{kind, runbook?}``; ``person`` for an answer."""
     if outcome == "answered":
         return {"kind": "person"}
+    if outcome == CANCELLED:
+        # Nobody answered and no policy ran it (#4777): no reason to name.
+        return None
     text = (reason or "").strip()
     if not text and outcome != PASSED_AUTOMATICALLY:
         return None
