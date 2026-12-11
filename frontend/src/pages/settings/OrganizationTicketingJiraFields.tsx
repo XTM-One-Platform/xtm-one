@@ -22,6 +22,7 @@ import { SettingsReadField } from "@/components/ui/settings-read-view";
 import { Tip } from "@/components/ui/tooltip";
 import { useTicketingSyncOptions } from "@/hooks/api/useOrganizationContextApi";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CASE_SEVERITIES, type TicketingSync } from "@/lib/organization-profile";
 
@@ -38,7 +39,7 @@ const JIRA_FIELD_INFO = {
 /** The assignee search is sent once typing pauses this long, not on every keystroke. */
 const USER_SEARCH_DEBOUNCE_MS = 300;
 
-/** The fields and users of a new target are read once its project stops changing this long (UX r3 B1 of #4918). */
+/** The fields and users of a new target are read once its project and record type stop changing this long (UX r3 B1, r4 B2 of #4918). */
 const TARGET_DEBOUNCE_MS = 300;
 
 /** At most this many project fields are mapped (the backend refuses more). */
@@ -58,25 +59,35 @@ interface Props {
 
 export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear }: Props) {
   const { t_i18n } = useFormatter();
+  const { count } = useNumberFormat();
   const [userQuery, setUserQuery] = useState("");
   const searchedUsers = useDebounce(userQuery.trim(), USER_SEARCH_DEBOUNCE_MS);
   const settledProject = useDebounce(target.project, TARGET_DEBOUNCE_MS);
+  const settledRecordType = useDebounce(sync.record_type, TARGET_DEBOUNCE_MS);
   const options = useTicketingSyncOptions(
-    { integration: target.integration, project: settledProject, record_type: sync.record_type, assignee: sync.assignee },
+    { integration: target.integration, project: settledProject, record_type: settledRecordType, assignee: sync.assignee },
     searchedUsers,
     true,
   );
-  // While the target's read has not answered (a project still typed, or its first read pending), the card
-  // says it is reading and keeps the picker shapes: the not-read wording comes only from an answer or a
-  // failure (UX r3 B1 of #4918).
-  const reading = settledProject !== target.project || options.isPending;
+  // While the target's read has not answered (a project or record type still typed, or its first read
+  // pending), the card says it is reading and keeps the picker shapes: the not-read wording comes only
+  // from an answer or a failure (UX r3 B1, r4 B2 of #4918). A new assignee or user search of the same
+  // target keeps the previous answer on screen (placeholder data), so it never reads as Loading (r4 B1).
+  const reading = settledProject !== target.project || settledRecordType !== sync.record_type || options.isPending;
   const fields = reading ? null : (options.data?.fields ?? null);
   // Never a raw Jira id where a person reads (UX r1 B1 of #4918): a name not read is a named state.
   const fieldName = (fieldId: string) =>
     reading
       ? t_i18n("Loading…")
       : (fields?.[fieldId]?.name ?? (fields ? t_i18n("Field not on the project's create screen") : t_i18n("Jira field, name not read")));
-  const assigneeName = reading ? t_i18n("Loading…") : options.data?.assignee_name || t_i18n("Jira user, name not read");
+  const users = reading ? [] : (options.data?.users ?? []);
+  // The picked user's name comes from the user list first; the read's assignee_name only from an answer
+  // for this assignee, never from the placeholder of the previous one (UX r4 B1 of #4918).
+  const assigneeName = reading
+    ? t_i18n("Loading…")
+    : users.find((user) => user.account_id === sync.assignee)?.name ||
+      (!options.isPlaceholderData && options.data?.assignee_name) ||
+      t_i18n("Jira user, name not read");
   const mapped = Object.entries(sync.field_map);
   const clear = () => onRefusalClear?.();
 
@@ -114,6 +125,9 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
     clear();
     set({ field_map: Object.fromEntries(mapped.filter(([id]) => id !== fieldId)) });
   };
+  // While reading, every field name reads Loading: the remove button is named by its row (UX r4 B3 of #4918).
+  const removeLabel = (fieldId: string, rowIndex: number) =>
+    reading ? t_i18n("Remove mapped field {row}", { row: count(rowIndex + 1) }) : t_i18n("Remove {name}", { name: fieldName(fieldId) });
   const free = fieldOptions.find((option) => !(option.value in sync.field_map));
   const mapBlocked = reading
     ? t_i18n("Reading the project's fields…")
@@ -124,7 +138,6 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
         : !free
           ? t_i18n("Every field of the create screen is mapped.")
           : null;
-  const users = reading ? [] : (options.data?.users ?? []);
   const userOptions = [
     ...(sync.assignee && !users.some((user) => user.account_id === sync.assignee) ? [{ value: sync.assignee, label: assigneeName }] : []),
     ...users.map((user) => ({ value: user.account_id, label: user.name })),
@@ -154,7 +167,7 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
             </div>
           )}
         </div>
-        {mapped.map(([fieldId, values]) => {
+        {mapped.map(([fieldId, values], rowIndex) => {
           const field = fields?.[fieldId];
           const rowRefused = refusal?.setting === "field_map" && refusal.fieldId === fieldId;
           const fieldRefused = rowRefused && !refusal?.severity;
@@ -173,7 +186,7 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
                     onValueChange={(value) => renameField(fieldId, value)}
                   />
                 </SettingsField>
-                <Button variant="ghost" size="icon" className="mt-6" aria-label={t_i18n("Remove {name}", { name: fieldName(fieldId) })} onClick={() => removeField(fieldId)}>
+                <Button variant="ghost" size="icon" className="mt-6" aria-label={removeLabel(fieldId, rowIndex)} onClick={() => removeField(fieldId)}>
                   <Icon name="trash-2" size={16} aria-hidden />
                 </Button>
               </div>
@@ -260,6 +273,8 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
             aria-labelledby={settingsFieldLabelId(`${idPrefix}-assignee`)}
             aria-describedby={settingsFieldHintId(`${idPrefix}-assignee`)}
             aria-invalid={assigneeRefused || undefined}
+            // The users are read with the project's fields: the picker waits with the other pickers (UX r4 A2).
+            disabled={reading}
             clearable
             placeholder={t_i18n("Unassigned")}
             emptyMessage={t_i18n("No assignable user matches")}

@@ -8136,6 +8136,7 @@
   "Not company-managed: only the users who can see it reach it": "Not company-managed: only the users who can see it reach it",
   "Disabled: the General Assistant skips it": "Disabled: the General Assistant skips it",
   "Remove {name}": "Remove {name}",
+  "Remove mapped field {row}": "Remove mapped field {row}",
   "No company-managed agents yet": "No company-managed agents yet",
   "Make an agent company-managed from its configuration to let the General Assistant hand over to it.": "Make an agent company-managed from its configuration to let the General Assistant hand over to it.",
   "Search company-managed agents...": "Search company-managed agents...",

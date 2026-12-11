@@ -134,6 +134,18 @@ export interface TicketingSyncOptions {
 }
 
 /**
+ * Whether a previous sync-options read is of the same Jira target (integration, project, record type),
+ * so its fields and users stay on screen while a new read of that target runs: a new user search or a
+ * new default assignee never blanks the card (UX r4 B1 of #4918); another target never shows the
+ * previous target's options. Both keys are `[...prefix, integration, project, record_type, assignee, query]`.
+ */
+export function sameTicketingTarget(previousKey: readonly unknown[], targetKey: readonly unknown[]): boolean {
+  // The last two parts (assignee, user search) only name who is read, never which fields.
+  const shared = targetKey.length - 2;
+  return previousKey.length === targetKey.length && targetKey.slice(0, shared).every((part, index) => previousKey[index] === part);
+}
+
+/**
  * The Jira fields and assignable users of the target being edited (#4899): an optional side read of the
  * CTEM case sync card, so a failure is said inline by the card, never the page's error boundary.
  */
@@ -143,15 +155,14 @@ export function useTicketingSyncOptions(
   enabled: boolean,
 ) {
   const params = new URLSearchParams({ ...target, q: query });
-  const targetKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee];
+  const queryKey = [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query];
   return useQuery<TicketingSyncOptions>({
-    queryKey: [...targetKey, query],
+    queryKey,
     queryFn: () => api.get(`/organization-context/ticketing/sync-options?${params.toString()}`),
     enabled: enabled && Boolean(target.integration && target.project),
-    // A new user search keeps the fields and users of the same target on screen until it answers
-    // (review of #4918); another target never shows the previous target's options.
-    placeholderData: (previous, previousQuery) =>
-      previousQuery && targetKey.every((part, index) => previousQuery.queryKey[index] === part) ? previous : undefined,
+    // A new user search or a new assignee keeps the fields and users of the same target on screen until
+    // it answers (review and UX r4 B1 of #4918); another target never shows the previous target's options.
+    placeholderData: (previous, previousQuery) => (previousQuery && sameTicketingTarget(previousQuery.queryKey, queryKey) ? previous : undefined),
     staleTime: 60_000,
     retry: false,
     throwOnError: false,

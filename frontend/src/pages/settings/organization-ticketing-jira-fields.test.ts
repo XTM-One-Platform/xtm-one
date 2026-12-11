@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { sameTicketingTarget } from "@/hooks/api/useOrganizationContextApi";
 import { DEFAULT_TICKETING_SYNC, ticketingSyncOf } from "@/lib/organization-profile";
 
 import { ticketingRefusalOf, ticketingSyncRefusalOf, ticketingSyncRefusalText, ticketingSyncUnreadCause } from "./organization-ticketing-refusal";
@@ -59,6 +60,38 @@ describe("ticketing sync options read cause (UX r1 B2 of #4918)", () => {
     expect(ticketingSyncUnreadCause({ reason_code: null }, false, echo)).toBeNull();
     expect(ticketingSyncUnreadCause(undefined, true, echo)?.text).toContain("then retry");
     expect(ticketingSyncUnreadCause({ reason_code: "integration_missing" }, false, echo)?.integrations).toBe(false);
+  });
+});
+
+describe("ticketing sync options key inputs (UX r4 B1 of #4918)", () => {
+  // [...prefix, integration, project, record_type, assignee, user search]
+  const key = (over: Partial<Record<"integration" | "project" | "record_type" | "assignee" | "q", string>> = {}) => {
+    const k = { integration: "jira-1", project: "SEC", record_type: "Bug", assignee: "", q: "", ...over };
+    return ["organization-context", "ticketing-sync-options", k.integration, k.project, k.record_type, k.assignee, k.q];
+  };
+
+  it("keeps the previous answer when only the assignee changes", () => {
+    expect(sameTicketingTarget(key(), key({ assignee: "acc-2" }))).toBe(true);
+  });
+
+  it("keeps the previous answer when only the user search changes", () => {
+    expect(sameTicketingTarget(key(), key({ q: "ann" }))).toBe(true);
+  });
+
+  it("drops the previous answer when the project changes", () => {
+    expect(sameTicketingTarget(key(), key({ project: "OPS" }))).toBe(false);
+  });
+
+  it("drops the previous answer when the record type changes", () => {
+    expect(sameTicketingTarget(key(), key({ record_type: "Task" }))).toBe(false);
+  });
+
+  it("drops the previous answer when the integration changes", () => {
+    expect(sameTicketingTarget(key(), key({ integration: "jira-2" }))).toBe(false);
+  });
+
+  it("never matches a key of another shape", () => {
+    expect(sameTicketingTarget(key().slice(0, 5), key())).toBe(false);
   });
 });
 
@@ -122,12 +155,25 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
 
   it("shows a reading state, never the not-read state, while a target's read is pending (UX r3 B1 of #4918)", () => {
     expect(SOURCE).toMatch(/useDebounce\(target\.project, TARGET_DEBOUNCE_MS\)/);
-    expect(SOURCE).toMatch(/const reading = settledProject !== target\.project \|\| options\.isPending;/);
+    expect(SOURCE).toMatch(/const reading = settledProject !== target\.project \|\| settledRecordType !== sync\.record_type \|\| options\.isPending;/);
     expect(SOURCE).toMatch(/const fields = reading \? null :/);
     expect(SOURCE).toMatch(/const cause = reading \? null :/);
     expect(SOURCE).toMatch(/reading\s*\?\s*t_i18n\("Reading the project's fields…"\)/);
     // The value pickers keep their shape while reading: never the plain input of a free field.
     expect(SOURCE).toMatch(/\) : reading \? \(/);
+  });
+
+  it("debounces the record type like the project and names the remove button by row while reading (UX r4 B2, B3 of #4918)", () => {
+    expect(SOURCE).toMatch(/useDebounce\(sync\.record_type, TARGET_DEBOUNCE_MS\)/);
+    expect(SOURCE).toMatch(/record_type: settledRecordType,/);
+    expect(SOURCE).toMatch(/settledRecordType !== sync\.record_type/);
+    expect(SOURCE).toMatch(/reading \? t_i18n\("Remove mapped field \{row\}", \{ row: count\(rowIndex \+ 1\) \}\)/);
+  });
+
+  it("labels the assignee from the user list, never a placeholder's name, and waits with the other pickers (UX r4 B1, A2 of #4918)", () => {
+    expect(SOURCE).toMatch(/users\.find\(\(user\) => user\.account_id === sync\.assignee\)\?\.name/);
+    expect(SOURCE).toMatch(/!options\.isPlaceholderData && options\.data\?\.assignee_name/);
+    expect(SOURCE).toMatch(/disabled=\{reading\}\s*clearable\s*placeholder=\{t_i18n\("Unassigned"\)\}/);
   });
 
   it("shows the Jira controls for a Jira target only", () => {
