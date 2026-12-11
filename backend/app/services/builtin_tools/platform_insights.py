@@ -434,8 +434,7 @@ def build_platform_insights_tools(
             description=(
                 "The builds this platform has run (the About dialog's version and commit), each with when it "
                 "was first and last seen and until when it was deployed, and the 'rollout' of the newest "
-                "(in_progress with its sha and start, draining, mixed, complete or rolled_back; mixed: an older "
-                "build still answers past the settle limit, not a drain about to end): what answers 'is this "
+                "(in_progress with its sha and start, draining, mixed, complete or rolled_back): what answers 'is this "
                 "fix deployed'. A build is known from its first boot. The history is never backfilled "
                 "('history_starts_at'): say so when a question reaches further back. bucket release on "
                 "query_platform_objects or query_platform_analytics cuts a count or a cost per build. No "
@@ -523,9 +522,8 @@ def build_platform_insights_tools(
                 "integrations by provider, each connected module's registered version (the CTEM chips' string; "
                 "read builds from it), knowledge bases with "
                 "their document and chunk totals, MCP servers, machines by status, files and their storage "
-                "footprint, users active / total and groups, plus the deployed build and its rollout state "
-                "(draining: the previous build may still serve; mixed: it still answers past the settle limit, "
-                "mixed-version serving), the feature flags on, the "
+                "footprint, users active / total and groups, plus the deployed build and its rollout (mixed: an "
+                "older build still answers past the settle limit), the feature flags on, the "
                 "trace retention and whether the daily analytics aggregation is fresh. "
                 f"{_SCOPE_SENTENCE}"
             ),
