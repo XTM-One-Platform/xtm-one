@@ -24231,6 +24231,7 @@
   "The ticketing integration no longer exists: pick another integration above.": "チケット管理インテグレーションはもう存在しません。上で別のインテグレーションを選択してください。",
   "Jira did not return the project's fields or users. Check that the project exists and the integration can read it, then retry.": "Jira はプロジェクトのフィールドもユーザーも返しませんでした。プロジェクトが存在し、インテグレーションが読み取れることを確認してから、再試行してください。",
   "No field to map: the project's fields were not read.": "対応付けるフィールドがありません。プロジェクトのフィールドを読み取れませんでした。",
+  "Reading the project's fields…": "プロジェクトのフィールドを読み込み中…",
   "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}": "{count, plural, other {対応付けできるフィールドは最大 # 個です。}}",
   "Every field of the create screen is mapped.": "作成画面のすべてのフィールドが対応付けられています。"
 }
