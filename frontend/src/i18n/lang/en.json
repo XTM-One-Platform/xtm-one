@@ -3397,6 +3397,8 @@
   "Incorporating your message…": "Incorporating your message…",
   "Incomplete": "Incomplete",
   "Inconclusive": "Inconclusive",
+  "Exposure confirmed": "Exposure confirmed",
+  "Initial exposure proof": "Initial exposure proof",
   "Increase priority": "Increase priority",
   "Indexing stalled: no embedding provider configured": "Indexing stalled: no embedding provider configured",
   "Inferred from the error text rather than read from a status code or an exception type: indicative, not authoritative.": "Inferred from the error text rather than read from a status code or an exception type: indicative, not authoritative.",
@@ -17979,7 +17981,6 @@
   "A ticket, a change or a validation run.": "A ticket, a change or a validation run.",
   "About cases": "About cases",
   "Accept risk": "Accept risk",
-  "Close without re-test": "Close without re-test",
   "Added a note": "Added a note",
   "Added an issue": "Added an issue",
   "All visible to you": "All visible to you",
@@ -21617,6 +21618,7 @@
   "Next check {date} (list cell)": "Next check {date}",
   "Next check {date}": "Next check {date}",
   "Next check {date}: {action}": "Next check {date}: {action}",
+  "No check is scheduled and nothing waits on a person since {date}": "No check is scheduled and nothing waits on a person since {date}",
   "Waits on {who} since {date}": "Waits on {who} since {date}",
   "Waits on a decision since {date}": "Waits on a decision since {date}",
   "Waits on a decision": "Waits on a decision",
@@ -24166,12 +24168,5 @@
   "Top trigger paths, 30 days": "Top trigger paths, 30 days",
   "No source recorded a signal in 30 days": "No source recorded a signal in 30 days",
   "No trigger path recorded a signal in 30 days": "No trigger path recorded a signal in 30 days",
-  "{name} chose {option}": "{name} chose {option}",
-  "{name} answered in their own words": "{name} answered in their own words",
-  "Answered by {name}": "Answered by {name}",
-  "Asked of {who}": "Asked of {who}",
-  "Waiting {wait}": "Waiting {wait}",
-  "Deadline {date}": "Deadline {date}",
-  "Hide details": "Hide details",
-  "Production change": "Production change"
+  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)"
 }

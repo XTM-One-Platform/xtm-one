@@ -3393,6 +3393,8 @@
   "Incorporating your message…": "Prise en compte de votre message…",
   "Incomplete": "Incomplet",
   "Inconclusive": "Non concluant",
+  "Exposure confirmed": "Exposition confirmée",
+  "Initial exposure proof": "Preuve d'exposition initiale",
   "Increase priority": "Augmenter la priorité",
   "Indexing stalled: no embedding provider configured": "Indexation bloquée : aucun fournisseur d’embeddings configuré",
   "Inferred from the error text rather than read from a status code or an exception type: indicative, not authoritative.": "Déduit du texte de l'erreur plutôt que lu dans un code de statut ou un type d'exception : indicatif, non faisant foi.",
@@ -17979,7 +17981,6 @@
   "A ticket, a change or a validation run.": "Un ticket, un changement ou une validation.",
   "About cases": "À propos des cas",
   "Accept risk": "Accepter le risque",
-  "Close without re-test": "Clore sans nouveau test",
   "Added a note": "A ajouté une note",
   "Added an issue": "A ajouté un problème",
   "All visible to you": "Tous visibles pour vous",
@@ -21617,6 +21618,7 @@
   "Next check {date} (list cell)": "Vérif. le {date}",
   "Next check {date}": "Prochaine vérification le {date}",
   "Next check {date}: {action}": "Prochaine vérification le {date} : {action}",
+  "No check is scheduled and nothing waits on a person since {date}": "Aucune vérification prévue et rien n'attend une personne depuis le {date}",
   "Waits on {who} since {date}": "En attente de {who} depuis le {date}",
   "Waits on a decision since {date}": "En attente d'une décision depuis le {date}",
   "Waits on a decision": "En attente d'une décision",
@@ -24166,12 +24168,5 @@
   "Top trigger paths, 30 days": "Principaux chemins de déclenchement, 30 jours",
   "No source recorded a signal in 30 days": "Aucune source n'a enregistré de signal en 30 jours",
   "No trigger path recorded a signal in 30 days": "Aucun chemin de déclenchement n'a enregistré de signal en 30 jours",
-  "{name} chose {option}": "{name} a choisi {option}",
-  "{name} answered in their own words": "{name} a répondu en texte libre",
-  "Answered by {name}": "Répondu par {name}",
-  "Asked of {who}": "Demandé à {who}",
-  "Waiting {wait}": "En attente depuis {wait}",
-  "Deadline {date}": "Échéance {date}",
-  "Hide details": "Masquer les détails",
-  "Production change": "Changement en production"
+  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)"
 }
