@@ -23986,7 +23986,7 @@
   "Other output": "その他の出力",
   "{value}, not a weakness": "{value}、弱点ではありません",
   "Chat about this case": "このケースについてチャット",
-  "Explain in plain words where case {id} (\"{title}\") stands: what is done, what it waits for and what I can do now. Read the case first.": "ケース {id}（「{title}」）の現状を平易な言葉で説明してください: 完了していること、待っていること、今私にできること。まずケースを読んでください。",
+  "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.": "ケース「{title}」の現状を平易な言葉で説明してください: 完了していること、待っていること、今私にできること。まずケースを読んでください。",
   "Opens a chat with {agent} and asks: {prompt}": "{agent} とのチャットを開き、次のように尋ねます: {prompt}",
   "The chat about this case could not be opened": "このケースのチャットを開けませんでした",
   "No fleet runs this case": "このケースを担当するフリートはありません",
