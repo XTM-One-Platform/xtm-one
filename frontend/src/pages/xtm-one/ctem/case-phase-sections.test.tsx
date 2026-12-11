@@ -220,6 +220,31 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: Primary assets, PIRs, custom_field");
   });
 
+  it("writes the context line with the locale's colon and list separator (#4954 UX r2 B1)", () => {
+    const contextText = (locale: string) => {
+      const { unmount } = renderWithProviders(
+        <MemoryRouter>
+          <CaseScoping
+            state="analyzing"
+            gates={[]}
+            history={[]}
+            scoping={scoping({ context_fields: ["sector", "regions", { name: "primary_assets", value: "fw-paris-01" }] })}
+          />
+        </MemoryRouter>,
+        { locale },
+      );
+      const text = screen.getByTestId("ctem-case-scoping-context").textContent ?? "";
+      unmount();
+      return text;
+    };
+    const fr = contextText("fr");
+    expect(fr).toContain("Actifs primaires\u00a0: fw-paris-01");
+    expect(fr).not.toMatch(/[^\u00a0]: fw-paris-01/);
+    const ja = contextText("ja");
+    expect(ja).toContain("fw-paris-01");
+    expect(ja).not.toContain(", ");
+  });
+
   it("shows an older case's verdict note alone, no figure invented (#4954)", () => {
     renderWithProviders(
       <MemoryRouter>
@@ -308,6 +333,7 @@ describe("Re-test and closure section (#2798)", () => {
       "Hunts",
       "Hunt",
       "Context read: {fields}",
+      "{label}: {value}",
       "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}",
     ];
     for (const catalog of [en, fr, es, ja] as Record<string, string>[])

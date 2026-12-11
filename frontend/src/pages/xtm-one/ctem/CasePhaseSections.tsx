@@ -149,7 +149,10 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
   const context = record.context_fields
     .map((entry) => {
       if (typeof entry === "string") return words(entry, scopingContextLabel(entry));
-      return [words(entry.name, scopingContextLabel(entry.name)), entry.value].filter(Boolean).join(": ");
+      const field = words(entry.name, scopingContextLabel(entry.name));
+      // One catalog phrase per field and its value (#4954 UX r2 B1): the colon follows the locale (fr "Secteur : X").
+      if (field && entry.value) return t_i18n("{label}: {value}", { label: field, value: entry.value });
+      return field || (entry.value ?? "");
     })
     .filter(Boolean);
   return (
@@ -207,7 +210,7 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
       )}
       {context.length > 0 && (
         <div className="text-default-secondary" data-testid="ctem-case-scoping-context">
-          {t_i18n("Context read: {fields}", { fields: context.join(", ") })}
+          {t_i18n("Context read: {fields}", { fields: intl.formatList(context, { type: "unit" }) })}
         </div>
       )}
       {record.earlier_count > 0 && (
