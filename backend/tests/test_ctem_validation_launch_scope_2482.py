@@ -56,7 +56,10 @@ def test_a_broad_case_offers_default_first_then_the_sample_group_then_custom_wit
     assert default < sample < custom
     assert "`validation_sample_groups`" in text
     assert "else a few assets of the group (3 unless the person says otherwise" in text  # no setting: today's 3
-    assert "`launch` without `asset_ids`" in text and "launch with `asset_ids`" in text
+    assert "`launch` without `asset_ids`" in text
+    # #4934: the sample and custom scopes run the case scenario itself in place, never a copy.
+    assert "Sample and custom launch with `case_id` and their `asset_ids`" in text
+    assert "the case scenario itself in place on those assets, never a" in text
     assert "the result measures only those assets" in text
     assert "never more than the group holds" in text
     assert "the case's own asset always included when the case names one" in text
@@ -87,8 +90,10 @@ def test_gate_answered_launches_the_chosen_scope_and_a_plain_approve_is_the_defa
     assert "a plain approve or the default option launches the default scope" in prompt
     assert "manage_openaev_scenario launch without asset_ids" in prompt
     assert "or on a bounded case its own assets" in prompt
-    assert "launch with those asset_ids, a copy of the scenario, the original unchanged" in prompt
-    assert "Write the scope, the assets, the injects the copy runs and the scenario launched on the case" in prompt
+    # #4934: a sample launches the case scenario in place (case_id + the sampled asset_ids), never a copy.
+    assert "with case_id and those asset_ids: the case scenario itself on the sampled assets, never a copy" in prompt
+    assert "a copy of the scenario, the original unchanged" not in prompt
+    assert "Write the scope, the assets, the injects launched and the scenario launched on the case" in prompt
     # #3100: an approval of specific checks launches exactly those injects.
     assert "launches with inject_ids set to exactly those injects, never the whole scenario" in prompt
     assert "scope and asset_count on record_ctem_case_validation" in prompt
