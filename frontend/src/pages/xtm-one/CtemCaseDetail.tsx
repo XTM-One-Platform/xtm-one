@@ -62,6 +62,7 @@ import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
+import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
 import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
@@ -896,6 +897,7 @@ export default function CtemCaseDetail() {
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
+            <CaseEvidenceReadLine c={kase} />
             <CaseNextCheckLine c={kase} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
           </>
@@ -1013,7 +1015,7 @@ export default function CtemCaseDetail() {
         )}
 
         {/* Every decision inside its phase (#2798): scoping first, the end-of-loop closes last. */}
-        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} scoping={kase.scoping} />
+        <CaseScoping state={kase.state} gates={kase.gates} otherDecisions={kase.other_decisions} history={kase.history} personName={personName} />
 
         <CaseExploitation entries={kase.exploitation} />
 

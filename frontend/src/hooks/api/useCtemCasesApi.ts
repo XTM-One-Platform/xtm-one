@@ -151,6 +151,11 @@ export interface CtemCaseSummary {
   /** When the case sweep found the case waiting on nobody, while nothing moved it since (#1736); null otherwise. */
   stalled_since?: string | null;
   /**
+   * The agent read the case waits on when every open evidence request is one (#4849): what is read, the
+   * fleet member reading it, the next attempt and how many reads are open. No decision is owed for it.
+   */
+  evidence_read?: { what: string | null; agent: string | null; next_try_at: string | null; count: number } | null;
+  /**
    * The armed loop reminder of an open case (#4309): when the loop looks again and the step it
    * deferred (`action`, capped; null when the reminder names none). `after_sla`: due after the
    * SLA due date. Absent when no reminder is armed.
@@ -643,23 +648,6 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
-/** The end-of-scoping record of a case (#4954), the Threat Relevance Analyst's figures as given. */
-export interface CtemCaseScopingRecord {
-  verdict: "proven affected" | "proven not affected" | "unproven";
-  relevance: { score: number | null; bar: number | null; relevant: boolean | null; override: string | null } | null;
-  factors: { name: string | null; score: number | null; applicable: boolean | null; basis: string | null }[];
-  assets: { name: string | null; primary: boolean | null; basis: string | null }[];
-  hunts: { source: string | null; query_summary: string | null; window: string | null; result: string | null }[];
-  context_fields: (string | { name: string | null; value: string | null })[];
-  refs: { run_id: string | null; task_id: string | null; stix_ids: string[] };
-  summary: string | null;
-  /** `note`: read from a `Verdict scoping:` note of a case scoped before the record existed. */
-  source: "record" | "note";
-  at: string;
-  earlier_count: number;
-  earlier: { verdict: string | null; at: string; source: string | null; summary: string | null }[];
-}
-
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
@@ -687,8 +675,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
   scenario?: CtemCaseScenario | null;
-  /** Null before scoping wrote a verdict; absent on an API older than #4954. */
-  scoping?: CtemCaseScopingRecord | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;

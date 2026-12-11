@@ -1550,10 +1550,13 @@ def case_position(
     ``waiting_on``: the gate it waits on, who and since when (``None`` when none); who is a person's
     id: the one the gate names, else the case *owner* (#2452, ``ctem_case_audit.open_wait``);
     ``stalled_since``: when the sweep found it waiting on nobody, while that is still its newest
-    event (``None`` once anything happened to the case after it, #1736).
+    event (``None`` once anything happened to the case after it, #1736);
+    ``evidence_read``: the agent read the case waits on when every open evidence request is one
+    (#4849, ``ctem_gate_order.agent_evidence_wait``: what, agent, next try, count), else ``None``:
+    no decision is owed for it, the page says the read instead of a person.
 
-    A case in a closed *state* waits on nobody (#4677): ``waiting_on`` is ``None``, whatever its
-    history holds; its ``phase`` stays the last one it worked in.
+    A case in a closed *state* waits on nobody (#4677): ``waiting_on`` and ``evidence_read`` are
+    ``None``, whatever its history holds; its ``phase`` stays the last one it worked in.
 
     Read from the events' columns in one pass (``ctem_case_audit.position``, #4152): *events* are
     event rows or the columns ``ctem_cases_store.position_events_of`` reads. The fields *view* may
@@ -1561,10 +1564,15 @@ def case_position(
     scenario) never decide a position: those kinds take their phase from their kind alone, so the
     answer is the one the served events gave, for every viewer.
     """
+    from app.services.ctem_gate_order import agent_evidence_wait
+
     del view  # the position of a case is the same for every viewer who sees the case
-    position = audit.position((row for row in events if row.kind != VERSIONS_KIND), owner)
+    rows = [row for row in events if row.kind != VERSIONS_KIND]
+    position = audit.position(rows, owner)
+    position["evidence_read"] = agent_evidence_wait(rows)
     if state in CLOSED_STATES:
         position["waiting_on"] = None
+        position["evidence_read"] = None
     return position
 
 
@@ -1793,52 +1801,6 @@ def risk_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
         "loss_avoided": before - after if before is not None and after is not None else None,
         "repriced_at": repriced["at"] if repriced else None,
         "history": same,
-    }
-
-
-#: Earlier scoping verdicts a case read names, newest first (#4954).
-SCOPING_EARLIER_MAX = 10
-
-
-def scoping_of(events: list[CtemCaseEvent]) -> dict[str, Any] | None:
-    """The case's scoping record (#4954): its newest ``scoping`` event, as the loop wrote it.
-
-    ``{verdict, relevance, factors, assets, hunts, context_fields, refs, summary, source, at,
-    earlier_count, earlier[{verdict, at, source}]}``. A case scoped before the record existed reads
-    its newest ``Verdict scoping:`` note instead, ``source`` ``note`` (the backfill): the verdict and
-    the note text, no figure read out of it. ``None`` when the case has neither. Never recomputed.
-    """
-    from app.services import ctem_case_loop as loop
-
-    entries: list[dict[str, Any]] = []
-    for row in events:
-        if row.kind != loop.SCOPING_KIND or row.at is None or not row.evidence:
-            continue
-        try:
-            record = json.loads(row.evidence)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("verdict"):
-            entries.append({**record, "at": _aware(row.at).isoformat()})
-    notes = [row for row in events if row.kind == "note" and row.at is not None and loop.scoping_verdict(row.reason)]
-    newest_note = max(notes, key=lambda row: _aware(row.at), default=None)
-    newest_record_at = max((entry["at"] for entry in entries), default=None)
-    if newest_note is not None and (newest_record_at is None or _aware(newest_note.at).isoformat() > newest_record_at):
-        # No record yet, or a newer verdict written as a note alone: the note holds, as for the SLA (#4312).
-        from_note = loop.scoping_from_note(newest_note.reason)
-        if from_note is not None:
-            entries.append({**from_note, "at": _aware(newest_note.at).isoformat()})
-    if not entries:
-        return None
-    entries.sort(key=lambda entry: entry["at"], reverse=True)
-    newest, earlier = entries[0], entries[1:]
-    return {
-        **newest,
-        "earlier_count": len(earlier),
-        "earlier": [
-            {"verdict": e.get("verdict"), "at": e["at"], "source": e.get("source"), "summary": e.get("summary")}
-            for e in earlier[:SCOPING_EARLIER_MAX]
-        ],
     }
 
 
@@ -2100,8 +2062,6 @@ def hydrate(
         # The data behind the case's asset groups and the owner's confirmation (#3879).
         "data_context": _data_context_for(events),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
-        # The end-of-scoping record, newest first, read from a note on an older case (#4954).
-        "scoping": scoping_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
     }
 
