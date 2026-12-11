@@ -24048,6 +24048,7 @@
   "Destination": "Destination",
   "Last good push": "Last good push",
   "Findings pushed": "Pushed",
+  "Findings refreshed": "Refreshed",
   "Findings rejected": "Rejected",
   "Findings withdrawn": "Withdrawn",
   "Never pushed": "Never pushed",
@@ -24231,5 +24232,8 @@
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.",
   "Nothing found: no open finding matches the filters on the pushed assets.": "Nothing found: no open finding matches the filters on the pushed assets.",
-  "The last run read only part of the findings, so it withdrew nothing.": "The last run read only part of the findings, so it withdrew nothing."
+  "The last run read only part of the findings, so it withdrew nothing.": "The last run read only part of the findings, so it withdrew nothing.",
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.",
+  "Its findings are no longer refreshed from the next run.": "Its findings are no longer refreshed from the next run.",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen."
 }
