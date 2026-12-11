@@ -1596,6 +1596,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         answered_by: str = "",
         answered_option: str = "",
         currency: str = "",
+        summary: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1607,6 +1608,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return bad_id
         wanted = _uuid(case_id)
         try:
+            # The case facts lead the card a person decides on (#4793): required, before anything is read.
+            facts = decision_rules.case_summary(summary)
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
             decision_rules.figure_currency(currency, "")
@@ -1716,6 +1719,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         money.code,
                         await _gate_recipient(db),
                         money.line,
+                        facts,
                     )
                 case_loop.record_gate(
                     db,
@@ -1891,10 +1895,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         currency: str = "",
         recipient: str | None = None,
         rate_line: str = "",
+        summary: str = "",
     ) -> str:
         """One work item for a person with the unified decision ask; the existing one when it is still open.
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
+        *summary* is the case facts (#4793): they lead the card and the item description, the gate's
+        internals (its key, level and fleet) stay in one trailing references line.
         """
         from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
@@ -1904,16 +1911,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             parsed,
             recommendation,
             figures=decision.figures_shown,
-            reason=decision.reason,
+            reason=decision.ask_reason,
             currency=currency,
             severity=str(getattr(case, "severity", None) or ""),
             sla_due_at=getattr(case, "sla_due_at", None),
             rate_line=rate_line,
+            summary=summary,
+            case_url=case_page_url(case.id),
         )
         item = await create_work_item(
             user_id=str(scope),
             title=f"Remediation decision: {case.title}"[:200],
-            description=f"CTEM case {case.id}. Gate {decision_rules.GATE_KEY}. {decision.reason}.",
+            description=decision_rules.decision_description(summary, case_page_url(case.id), case.id, decision),
             owner_agent_id=agent_id,
             created_by_agent_id=agent_id,
             priority="high",
@@ -3128,7 +3137,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             description=(
                 "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
-                "threshold, tenant_wide, irreversible or preconditions."
+                "threshold, tenant_wide, irreversible or preconditions. summary (required) leads the card."
             ),
             input_schema={
                 "type": "object",
@@ -3175,11 +3184,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         },
                     },
                     "recommendation": {"type": "string", "description": "The key of the recommended option."},
+                    "summary": {
+                        "type": "string",
+                        "maxLength": _rd.SUMMARY_LIMIT,
+                        "description": (
+                            "The case facts in plain words, first on the card: what was observed (source, "
+                            "passive or active, when), what validation proved and how, why decide now."
+                        ),
+                    },
                     "currency": {"type": "string", "description": "ISO code the figures were read in."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
-                "required": ["case_id", "options", "recommendation"],
+                "required": ["case_id", "options", "recommendation", "summary"],
             },
             source=_SOURCE,
         ),

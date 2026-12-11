@@ -40,7 +40,7 @@ def test_a_waiting_outcome_note_is_a_headline_and_one_bullet_per_option_by_label
     assert lines[1] == "The expected loss is unknown."
     bullets = [line for line in lines if line.startswith("- ")]
     assert bullets == [
-        "- **Upgrade nginx to 1.27.4:** residual risk low",
+        "- **Upgrade nginx to 1.27.4:** residual risk: low",
         "- **Defer to the next window:** time to apply 14 days",
         "- **Accept the risk:** no figures given",
     ]

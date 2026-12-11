@@ -74,6 +74,11 @@ FIGURES: tuple[str, ...] = ("cost", "expected_loss_before", "expected_loss_after
 SOURCE_LIMIT = 200
 #: The widest currency an effect line names: an ISO 4217 code is three letters (#2179).
 _WIDEST_CURRENCY = "XXX"
+#: The room of the case summary that leads the card's context (#4793): what was observed, what
+#: validation proved and how, why the decision is needed now. Refused when longer, never cut.
+SUMMARY_LIMIT = 600
+#: The waiting reason a card states when the fleet's gate waits (#4793): never the level or fleet name.
+GATE_WAITS_PLAIN = "Your fleet's settings ask a person to choose."
 
 
 class DecisionInputError(ValueError):
@@ -120,11 +125,47 @@ class Decision:
     figures_shown: bool = True
     notes: list[str] = field(default_factory=list)
     trail_reason: str = ""
+    #: The waiting reason the decision card states, in plain words, when it differs from ``reason`` (#4793).
+    card_reason: str = ""
 
     @property
     def case_reason(self) -> str:
         """The reason written on the case trail, which every viewer of the case reads: never an OpenCRQ figure."""
         return self.trail_reason or self.reason
+
+    @property
+    def ask_reason(self) -> str:
+        """The reason the decision card states (#4793): the gate's internals stay in ``reason`` and the trail."""
+        return self.card_reason or self.reason
+
+
+def case_summary(value: Any) -> str:
+    """The case facts that lead the decision card (#4793), whitespace collapsed; refused when missing or unreadable.
+
+    Refused, never cut (#3609): the decider reads what the agent meant, and the
+    agent rewrites it shorter or in plain words.
+    """
+    from app.services.decision_ask import unreadable_reasons
+
+    text = " ".join(str(value or "").split())
+    if not text:
+        raise DecisionInputError(
+            "summary is required: the case facts the person decides on, in plain words (what was observed, "
+            "from which source, passive or active, and when; what validation proved and how; why the decision "
+            f"is needed now), at most {SUMMARY_LIMIT} characters"
+        )
+    if len(text) > SUMMARY_LIMIT:
+        raise DecisionInputError(
+            f"summary is {len(text)} characters, the card holds {SUMMARY_LIMIT}: write it shorter and put "
+            "the detail in the case notes"
+        )
+    reasons = unreadable_reasons(text)
+    if reasons:
+        raise DecisionInputError(
+            f"summary is read by a person on the decision card and holds {'; '.join(reasons)}. "
+            "Write it in plain words and put the id in the case notes"
+        )
+    return text
 
 
 def _number(value: Any, name: str) -> float | None:
@@ -528,7 +569,9 @@ def decide(
     """
     choice = recommended(options, recommendation)
     if gate_waits:
-        return Decision(True, f"the gate waits ({gate_by})", figures_shown=figures_visible)
+        return Decision(
+            True, f"the gate waits ({gate_by})", figures_shown=figures_visible, card_reason=GATE_WAITS_PLAIN
+        )
     if choice.tenant_wide:
         return Decision(
             True,
@@ -610,10 +653,10 @@ def option_effect(option: RemediationOption, *, figures: bool, currency: str = "
 def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> str:
     """The effect line of *option*, whole, before any room is applied."""
     parts: list[str] = []
-    if figures and not option.priced:
-        # Nothing to print as figures: say why, never "cost unknown" three times (#2174).
-        parts.append(f"not priced: {option.not_priced_reason or NOT_PRICED_DEFAULT}")
-    elif figures:
+    # Nothing to print as figures: what the option leaves and takes leads, and "not priced" with its
+    # reason follows them, never "cost unknown" three times (#2174, #4793).
+    unpriced = figures and not option.priced
+    if figures and not unpriced:
         # Per figure (#2935): a figure left out reads "not priced", never an invented reduction.
         parts.append(f"cost {_money(option.cost, currency)}")
         parts.append(
@@ -623,9 +666,12 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
         if option.not_priced_reason and None in (option.cost, option.expected_loss_before, option.expected_loss_after):
             parts.append(f"not priced: {option.not_priced_reason}")
     if option.residual_risk:
-        parts.append(f"residual risk {option.residual_risk}")
+        # A separator after the label: the caller's text reads as its own phrase (#4793).
+        parts.append(f"residual risk: {option.residual_risk}")
     if option.time_to_apply:
         parts.append(f"time to apply {option.time_to_apply}")
+    if unpriced:
+        parts.append(f"not priced: {option.not_priced_reason or NOT_PRICED_DEFAULT}")
     if option.preapproved:
         parts.append(f"pre-approved runbook {option.runbook}")
     if option.tenant_wide:
@@ -675,6 +721,7 @@ def decision_ask(
     severity: str = "",
     sla_due_at: Any = None,
     rate_line: str = "",
+    summary: str = "",
 ) -> dict[str, Any]:
     """The ask of the unified decision system for a waiting remediation decision, validated by ``normalize_ask``.
 
@@ -684,16 +731,31 @@ def decision_ask(
     *sla_due_at* is the ask's deadline, which the card shows in the reader's time
     zone (#2174). *case_title* is platform-derived: its ids are kept out of the
     question (#4484); the card's guard still refuses the caller's own text.
+
+    The context leads with the case facts the person decides on (#4793): the
+    severity and *summary* (:func:`case_summary`), then why it waits in plain
+    words (*reason*: a sentence of its own when it opens with a capital, e.g.
+    :data:`GATE_WAITS_PLAIN`), and the reference rate last, once, only when an
+    option carries a figure.
     """
     from app.services.decision_ask import normalize_ask
 
     choice = recommended(options, recommendation)
     lead = f"{severity.strip()} case. " if severity and severity.strip() else ""
+    facts = " ".join(str(summary or "").split())
+    if facts and facts[-1] not in ".!?":
+        facts += "."
+    why = (reason or "").strip()
+    if why[:1].isupper():
+        waits = why if why[-1:] in ".!?" else f"{why}."
+    else:
+        waits = f"The remediation decision waits because {why.rstrip('.')}."
+    priced = figures and any(o.priced for o in options)
     ask: dict[str, Any] = {
         "question": _text(readable_case_question(case_title), 500),
         "context": _text(
-            f"{lead}The remediation decision waits because {reason}."
-            + (f" {rate_line}" if figures and rate_line else ""),
+            " ".join(part for part in (f"{lead}{facts}".strip(), waits) if part)
+            + (f" {rate_line}" if priced and rate_line else ""),
             800,
         ),
         "options": [
@@ -714,6 +776,22 @@ def decision_ask(
     if normalized is None:  # pragma: no cover - the ask above is never empty
         raise DecisionInputError("the decision could not be built")
     return normalized
+
+
+def decision_description(summary: str, case_url: str, case_id: Any, decision: Decision) -> str:
+    """The work item description of a waiting remediation decision (#4793).
+
+    The case facts and the case link first, the plain waiting reason after them;
+    the gate's internals (its key, the level or pin and the fleet) only in one
+    trailing references line, for whoever audits the item.
+    """
+    facts = " ".join(str(summary or "").split())
+    lines = [facts] if facts else []
+    lines.append(f"The case: {case_url}" if case_url else f"The case: CTEM case {case_id}")
+    if decision.ask_reason != decision.reason:
+        lines.append(decision.ask_reason)
+    lines.append(f"References: CTEM case {case_id}; gate {GATE_KEY}; {decision.reason}.")
+    return "\n\n".join(lines)
 
 
 def outcome_note(decision: Decision, options: list[RemediationOption]) -> str:
