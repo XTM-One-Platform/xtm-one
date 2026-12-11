@@ -443,6 +443,7 @@ async def dashboard_stats(
     agents_result = await db.execute(_agent_sum_q)
     agents_list = agents_result.scalars().all()
     agent_ids_list = [a.id for a in agents_list]
+    _phases.lap("agent_list")
 
     # Batch: assignment counts per agent
     wf_counts_map: dict = {}
@@ -469,34 +470,31 @@ async def dashboard_stats(
             .group_by(AssignmentRun.agent_id)
         )
         runs_week_map = dict(runs_week_result.all())
+    _phases.lap("agent_counts")
 
-    # Batch: last run per agent (using a lateral subquery pattern)
-    from sqlalchemy import desc
-
+    # Batch: last run per agent. One DISTINCT ON read of the five columns shown, newest first along
+    # ``ix_assignment_runs_agent_created`` (#4671): a window over every run of every agent, whole rows
+    # included, was 0.3 to 2.4 s of ``agent_summaries`` on a production-sized instance.
     last_runs_map: dict = {}
     if agent_ids_list:
-        # Use a window function to get the last run per agent efficiently
-        _ranked_where = [AssignmentRun.agent_id.in_(agent_ids_list)]
+        _last_where = [AssignmentRun.agent_id.in_(agent_ids_list)]
         if not _platform:
-            _ranked_where.append(_run_vis)
-        ranked_runs = (
-            select(
-                AssignmentRun,
-                func.row_number()
-                .over(
-                    partition_by=AssignmentRun.agent_id,
-                    order_by=desc(AssignmentRun.created_at),
-                )
-                .label("rn"),
-            )
-            .where(*_ranked_where)
-            .subquery()
-        )
+            _last_where.append(_run_vis)
         last_runs_result = await db.execute(
-            select(ranked_runs).where(ranked_runs.c.rn == 1)
+            select(
+                AssignmentRun.agent_id,
+                AssignmentRun.status,
+                AssignmentRun.result_summary,
+                AssignmentRun.created_at,
+                AssignmentRun.error,
+            )
+            .where(*_last_where)
+            .distinct(AssignmentRun.agent_id)
+            .order_by(AssignmentRun.agent_id, AssignmentRun.created_at.desc(), AssignmentRun.id.desc())
         )
         for row in last_runs_result.all():
             last_runs_map[row.agent_id] = row
+    _phases.lap("agent_last_runs")
 
     # Batch: chat query counts per agent (total + this week)
     chat_total_map: dict = {}
@@ -521,6 +519,7 @@ async def dashboard_stats(
             .group_by(Conversation.agent_id)
         )
         chat_week_map = dict(chat_week_result.all())
+    _phases.lap("agent_chats")
 
     owner_names = await resolve_owner_names(db, agents_list)
 

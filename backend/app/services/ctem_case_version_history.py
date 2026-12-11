@@ -302,6 +302,16 @@ NO_COUNT_RESTRICTED = (
 )
 
 
+def reads_inventory(row: Mapping[str, Any]) -> bool:
+    """Whether :func:`with_asset_count` reads the case's ``versions`` record for *row* (pure, #4152).
+
+    True when the issues do not count the assets (they name none, or an open member is read
+    without its details) and the fix is an upgrade: the rows whose count is the inventory's.
+    """
+    counted = not row.get("aggregates_restricted") and int(row.get("asset_count") or 0) > 0
+    return not counted and row.get("remediation_kind") == "upgrade"
+
+
 def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, Any]:
     """*row* (a case list row) with ``asset_count_source`` and, when its issues name no asset, the inventory count.
 
@@ -318,7 +328,7 @@ def with_asset_count(row: dict[str, Any], events: Iterable[Any]) -> dict[str, An
     if not restricted and int(row.get("asset_count") or 0) > 0:
         row["asset_count_source"] = "issues"
         return row
-    found = inventory_asset_count(events) if row.get("remediation_kind") == "upgrade" else None
+    found = inventory_asset_count(events) if reads_inventory(row) else None
     if found is not None:
         row["asset_count"] = found["asset_count"]
         row["asset_count_source"] = "inventory"

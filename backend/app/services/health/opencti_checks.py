@@ -64,7 +64,7 @@ PLATFORM_IDENTIFIER = "opencti"
 SNAPSHOT_FRESH_FOR = timedelta(minutes=15)
 #: The thresholds when none is stored (Settings > Platform Health, #101 S10b).
 DEFAULTS = HealthOpenCTIThresholds()
-DOC_LINK = docs_url("administration/health", "opencti-checks")
+DOC_LINK = docs_url("xtm-one/administer/platform-health")
 
 Read = Callable[[Any, dict[str, Any] | None, datetime, HealthOpenCTIThresholds], list[CheckResult]]
 

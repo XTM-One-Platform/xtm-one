@@ -26,7 +26,10 @@ Nothing is known of a deploy before its first pod boots and records itself.
 A build's rollout complete raises the platform event ``platform.release.deployed``
 (:func:`_claim_release`): a conditional update picks one web process, so the
 pods of one rollout raise it once, and its event id is stable per build, so a
-race between two publishers still starts one run per subscriber.
+race between two publishers still starts one run per subscriber. A build
+released past :data:`RELEASE_SETTLE_LIMIT` beside older builds still seen
+(``rollout_complete: false``) raises one follow-up once none is seen any more
+(``rollout_completed_at``, ``follow_up: true``, #4701), under its own stable id.
 """
 
 from __future__ import annotations
@@ -254,8 +257,9 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
         .all()
     )
     own = [row for row in rows if _same_build(row.version, row.git_sha, version, git_sha)]
-    if not own or any(row.released_at is not None for row in own):
+    if not own or any(row.rollout_completed_at is not None for row in own):
         return None
+    released = next((row for row in own if row.released_at is not None), None)
     first_seen = min(_utc(row.first_seen_at) for row in own)
     others = [row for row in rows if not _same_build(row.version, row.git_sha, version, git_sha)]
     later = [row for row in others if _utc(row.first_seen_at) > first_seen]
@@ -264,17 +268,24 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
     if now - first_seen < DRAIN_GRACE:
         return None
     still_seen = [row for row in others if now - _utc(row.last_seen_at) < DRAIN_GRACE]
-    if still_seen and now - first_seen < RELEASE_SETTLE_LIMIT:
-        return None
-    target = next((row for row in own if row.git_sha), own[0])
-    claimed = (
-        await db.execute(
-            update(PlatformBuild)
-            .where(PlatformBuild.id == target.id, PlatformBuild.released_at.is_(None))
-            .values(released_at=now)
-            .returning(PlatformBuild.id)
+    if released is not None:
+        # #4701: released beside older builds still answering; the follow-up waits until none is seen.
+        if still_seen:
+            return None
+        target = released
+        claim = update(PlatformBuild).where(
+            PlatformBuild.id == target.id,
+            PlatformBuild.released_at.is_not(None),
+            PlatformBuild.rollout_completed_at.is_(None),
         )
-    ).one_or_none()
+        claim = claim.values(rollout_completed_at=now)
+    else:
+        if still_seen and now - first_seen < RELEASE_SETTLE_LIMIT:
+            return None
+        target = next((row for row in own if row.git_sha), own[0])
+        claim = update(PlatformBuild).where(PlatformBuild.id == target.id, PlatformBuild.released_at.is_(None))
+        claim = claim.values(released_at=now, rollout_completed_at=None if still_seen else now)
+    claimed = (await db.execute(claim.returning(PlatformBuild.id))).one_or_none()
     if claimed is None:
         return None
     previous = (
@@ -313,6 +324,7 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
         covered_builds=_merged_builds(skipped_rows)[:_COVERED_MAX],
         still_seen_builds=still_seen_builds,
         rollout_complete=not still_seen_builds,
+        follow_up=released is not None,
     )
 
 
@@ -345,6 +357,7 @@ def release_deployed_data(
     covered_builds: list[dict[str, object]] | None = None,
     still_seen_builds: list[dict[str, object]] | None = None,
     rollout_complete: bool = True,
+    follow_up: bool = False,
 ) -> dict:
     """The payload of ``platform.release.deployed``.
 
@@ -360,6 +373,10 @@ def release_deployed_data(
     ``rollout_complete``: ``False`` exactly when ``still_seen_builds`` is not
     empty (#4664): an older build still answers, so a subscriber that retests
     the release can filter on ``rollout_complete: true`` or wait.
+    ``follow_up``: ``True`` on the second event of a build released with
+    ``rollout_complete: false``, raised once no older build is seen any more
+    (#4701, ``rollout_complete`` then true): a ``rollout_complete: true``
+    filter matches exactly one event per build.
     """
     return {
         "version": version,
@@ -369,6 +386,7 @@ def release_deployed_data(
         "covered_builds": list(covered_builds or []),
         "still_seen_builds": list(still_seen_builds or []),
         "rollout_complete": bool(rollout_complete),
+        "follow_up": bool(follow_up),
         "first_seen_at": first_seen_at.isoformat(),
         "release": release_label(version, git_sha),
         "object_type": "platform_release",
@@ -384,6 +402,12 @@ def release_event_id(version: str, git_sha: str) -> str:
     """
     digest = hashlib.sha256(f"{version}\n{git_sha}".encode()).hexdigest()[:32]
     return f"release-{digest}"
+
+
+def release_complete_event_id(version: str, git_sha: str) -> str:
+    """The stable event id of the follow-up ``platform.release.deployed`` of a build released beside older builds
+    (#4701): 49 characters, distinct from :func:`release_event_id`, so each subscriber runs at most once more."""
+    return f"{release_event_id(version, git_sha)}-complete"
 
 
 async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
@@ -406,6 +430,14 @@ async def record_running_build(db: AsyncSession, *, claim: bool = True) -> None:
         return
     from app.services.platform_events import publish
 
+    if deployed.get("follow_up"):
+        # #4701: the release already ran its steps; the follow-up only tells subscribers the rollout completed.
+        await publish(
+            RELEASE_DEPLOYED_EVENT,
+            deployed,
+            event_id=release_complete_event_id(str(deployed["version"]), str(deployed["git_sha"] or "")),
+        )
+        return
     await publish(
         RELEASE_DEPLOYED_EVENT,
         deployed,

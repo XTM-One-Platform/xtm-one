@@ -346,6 +346,40 @@ async def parent_run_agent_id(db: AsyncSession, parent_run_id: object | None) ->
         return None
 
 
+async def member_slot_preload_groups(db: AsyncSession, agent: Any) -> list[str]:
+    """The tool groups the filled ``preload`` capability slots of *agent*'s home role reveal (#4699).
+
+    A member whose Search engine slot is filled gets that search group on the
+    wire from the first request of every run: assignment, chat and a run
+    another member delegated alike, so its persona sees the search tools in
+    its tool list. Read from the home ``member`` row's role label and the
+    agent's own bindings (``fleet_capability_slots.preloaded_slot_groups``).
+    An agent in no fleet, or an unreadable row, preloads nothing: never a
+    failed run.
+    """
+    agent_uuid = _as_uuid(getattr(agent, "id", None))
+    bindings = getattr(agent, "integration_bindings", None)
+    if agent_uuid is None or not bindings:
+        return []
+    try:
+        role_label = (
+            await db.execute(
+                select(FleetMember.role_label)
+                .where(FleetMember.agent_id == agent_uuid, FleetMember.role == FLEET_ROLE_MEMBER)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if not role_label:
+            return []
+        from app.api.v1.integration_catalog import PROVIDER_CATALOG
+        from app.services.fleet_capability_slots import preloaded_slot_groups
+
+        return preloaded_slot_groups(role_label, bindings, PROVIDER_CATALOG)
+    except Exception as exc:  # a preload is best effort
+        logger.warning("Slot preload of agent %s unreadable: %s", agent_uuid, format_exception_message(exc))
+        return []
+
+
 def chat_caller_agent_id(visited_agents: list[str] | None) -> str | None:
     """The agent that handed this chat turn over: the chain's last ancestor, if any."""
     chain = list(visited_agents or [])

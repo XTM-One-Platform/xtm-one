@@ -532,10 +532,78 @@ async def excluded_sources(db: AsyncSession, organization_id: Any) -> dict[str, 
     from app.services import organization_context as org_context
 
     try:
+        routed = await routed_maps(db, organization_id)
+        if routed is not None:
+            return routed[0]
         version = await org_context.current_version(db, organization_id)
         return parse_excluded(org_context.cached_profile(version) if version else org_context.parse_profile({}))
     except Exception:  # a profile that cannot be read never stops a signal; a default-off source stays off
         return parse_excluded(None)
+
+
+async def routed_maps(
+    db: AsyncSession, organization_id: Any
+) -> tuple[dict[str, set[tuple[str, ...]]], dict[str, set[str]]] | None:
+    """The exclusion maps answered by the organization's routes and added sources (#4686 slice 2b-ii).
+
+    ``None`` while the organization holds no route and no added source (the upgrade repair
+    ``ctem-signal-routes-upgrade`` has not written them yet): the profile's lists stay in force until
+    then. Once it holds rows, a source feeds a path only when routed there, and an integration feeds
+    only when added, not paused and named by a route (:func:`ctem_signal_routes.maps_from_routes`).
+    Until the old Paths panel is deleted (#4686 slice 3), what it switches off in the profile
+    (``signal_sources.excluded``, ``excluded_integrations``) stays off too: the maps are the union, so
+    no switch records more than before. *organization_id* ``None`` reads the primary organization.
+    Raises on a read failure: the caller keeps its own fallback.
+    """
+    from app.models.oauth_default import OAuthDefault
+    from app.services import ctem_added_sources as added
+    from app.services import ctem_signal_route_store as store
+    from app.services.ctem_signal_routes import maps_from_routes
+
+    if organization_id is None:
+        from app.services.organizations import get_primary
+
+        primary = await get_primary(db)
+        if primary is None:
+            return None
+        organization_id = primary.id
+    routes = await store.load_routes(db, organization_id)
+    sources = await added.load_sources(db, organization_id)
+    if not routes and not sources:
+        return None
+    providers = tuple(sorted({s.provider for row in PATH_SOURCES.values() for s in row}))
+    connected = {p: {str(i).lower() for i in v} for p, v in (await platform_connected_ids(db, providers)).items()}
+    for provider in (
+        await db.execute(select(OAuthDefault.provider).where(OAuthDefault.provider.in_(providers)))
+    ).scalars():
+        connected.setdefault(provider, set()).add(OAUTH_DEFAULT_INTEGRATION)
+    flags = {(ref.provider, ref.integration_id): paused for ref, paused in sources.items()}
+    excluded, taken_off = maps_from_routes(routes, flags, connected)
+    from app.services import organization_context as org_context
+
+    version = await org_context.current_version(db, organization_id)
+    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    settings = getattr(profile, "signal_sources", None)
+    for path, keys in (getattr(settings, "excluded", None) or {}).items():
+        tuples = {_key_tuple(k) for k in keys if ":" in k}
+        if tuples:
+            excluded.setdefault(path, set()).update(tuples)
+    for key, ids in parse_excluded_integrations(profile).items():
+        taken_off.setdefault(key, set()).update(str(i).lower() for i in ids)
+    return excluded, taken_off
+
+
+async def excluded_for(db: AsyncSession, organization_id: Any, profile: Any) -> dict[str, set[tuple[str, ...]]]:
+    """The path map of a pass handed its *profile*: the routes once written (:func:`routed_maps`), else the profile's.
+
+    A routes read failure falls back to the profile's lists, so a pass never stops on it.
+    """
+    try:
+        routed = await routed_maps(db, organization_id)
+    except Exception:
+        logger.warning("CTEM signal sources: routes not read, the profile's exclusions apply", exc_info=True)
+        routed = None
+    return routed[0] if routed is not None else parse_excluded(profile)
 
 
 #: Seconds a read exclusion map is trusted by the recorders (#2583 point 7): a source switched off
@@ -581,6 +649,9 @@ async def excluded_integrations(db: AsyncSession, organization_id: Any) -> dict[
     from app.services import organization_context as org_context
 
     try:
+        routed = await routed_maps(db, organization_id)
+        if routed is not None:
+            return routed[1]
         version = await org_context.current_version(db, organization_id)
         return parse_excluded_integrations(
             org_context.cached_profile(version) if version else org_context.parse_profile({})

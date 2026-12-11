@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { SearchInput } from "@/components/ui/search-input";
+import { TruncatedText } from "@/components/ui/truncated-text";
 import { useFormatter } from "@/i18n";
 import { MCP_PRESETS, type MCPPreset } from "./presets";
 
@@ -118,7 +119,8 @@ export function PresetPicker({ onSelectPreset, onSelectCustom }: { onSelectPrese
                 </div>
                 <p className="content-base font-semibold">{preset.name}</p>
               </div>
-              <p className="content-compact text-default-secondary line-clamp-2">{t_i18n(preset.description)}</p>
+              {/* Two lines at most; only a description the clamp cuts gets the tooltip and a tab stop. */}
+              <TruncatedText text={t_i18n(preset.description)} lines={2} className="content-compact text-default-secondary break-words" />
             </CardContent>
           </Card>
         ))}

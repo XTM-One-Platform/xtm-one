@@ -352,7 +352,7 @@ async def test_a_slow_recorder_is_left_for_a_retry_within_its_timeout(
     monkeypatch.setattr(inbox, "record", record)
     # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
-    monkeypatch.setattr(inbox, "_delete", delete)
+    monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_give_back", give_back)
     retried: list[int] = []
 

@@ -1031,6 +1031,26 @@ connection and its own retry policy applies; the drain middleware's bare 503
 (`GracefulShutdownDrainMiddleware`) covers a request cut before the route
 ran. Tests: `tests/test_platform_chat_nonstream_cut.py`.
 
+**A long non-streaming platform API turn can be polled instead of held (#4705).**
+A `stream: false` call holds one connection for the whole turn, and anything
+between the caller and the platform may drop a connection older than its own
+limit: an ingress controller reloading its configuration keeps its old workers,
+and their connections, for its worker shutdown timeout only (240 s by default).
+The turn runs on and stores its answer; the caller sees a dropped connection.
+With `wait: false` (the default stays `true`) the route answers 202 at once
+with `{turn_id, conversation_id, status: "running", poll}`, `Location` and
+`Retry-After: 5`, and runs the turn as a task of the process on a session of
+its own (`_start_detached_platform_turn`), through the same non-streaming
+answer as a waiting call. `GET /api/v1/platform/chat/turns/{turn_id}` answers
+the caller's own turn only (404 otherwise): 202 while it runs, then the status
+and body the waiting call would have returned. The record lives in Redis
+(`services/chat_detached_turns.py`, `chat:detached:{turn_id}`, one hour); the
+running process refreshes its `alive_until` every 20 s, and a running record
+past it is a process that stopped before it answered (a deployment, a node
+drain): the poll answers the retryable 503 `platform_restarting`. When the
+record cannot be written (Redis down) the turn is answered on the request, as
+a waiting call. Tests: `tests/test_platform_chat_detached_turn.py`.
+
 **An agent account turn resumes its tool work (#10651).** Until then the
 parked message ran again from scratch: every tool call the cut turn had
 completed ran a second time, and with builds rolling out every 4 to 8 minutes

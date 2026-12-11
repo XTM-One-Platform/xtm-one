@@ -6,7 +6,7 @@
   <a href="https://hub.docker.com/r/xtmone/platform"><img src="https://img.shields.io/docker/pulls/xtmone/platform?style=flat-square&labelColor=0A0C1C&logo=docker&logoColor=white&color=001BDA" alt="docker pulls"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-001BDA?style=flat-square&labelColor=0A0C1C" alt="license"></a>
   <a href="https://github.com/XTM-One-Platform/xtm-one/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/XTM-One-Platform/xtm-one/ci.yml?branch=main&label=CI&style=flat-square&labelColor=0A0C1C&logo=githubactions&logoColor=white&color=001BDA" alt="CI"></a>
-  <a href="https://docs.xtmone.io/latest/"><img src="https://img.shields.io/badge/docs-read-001BDA?style=flat-square&labelColor=0A0C1C" alt="docs"></a>
+  <a href="https://filigran.io/docs/xtm-one/"><img src="https://img.shields.io/badge/docs-read-001BDA?style=flat-square&labelColor=0A0C1C" alt="docs"></a>
   <a href="https://community.filigran.io"><img src="https://img.shields.io/badge/community-slack-001BDA?style=flat-square&labelColor=0A0C1C&logo=slack&logoColor=white" alt="community"></a>
 </p>
 
@@ -176,8 +176,8 @@ docker compose up -d
 Open http://localhost:4000, sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, add an AI provider in **Settings** (or run without AI), then register your OpenCTI, OpenAEV and OpenCRQ instances.
 
 - **Docker**: [`xtmone/platform`](https://hub.docker.com/r/xtmone/platform) and [`xtmone/worker`](https://hub.docker.com/r/xtmone/worker), one tag per [release](https://github.com/XTM-One-Platform/xtm-one/releases).
-- **Helm**: [Kubernetes and Helm](https://docs.xtmone.io/latest/deployment/installation/#kubernetes-and-helm).
-- **Docs**: [installation](https://docs.xtmone.io/latest/deployment/installation/), [configuration](https://docs.xtmone.io/latest/deployment/configuration/) and [upgrade](https://docs.xtmone.io/latest/deployment/upgrade/).
+- **Helm**: [Kubernetes and Helm](https://filigran.io/docs/deploy/install/docker-compose/).
+- **Docs**: [installation](https://filigran.io/docs/deploy/install/docker-compose/), [configuration](https://filigran.io/docs/deploy/configure/xtm-one/) and [upgrade](https://filigran.io/docs/deploy/upgrade/xtm-one/).
 
 ## Editions
 
@@ -190,13 +190,13 @@ Open http://localhost:4000, sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`, add
 | Exposure briefing and stage assessments | | Yes |
 | Single sign-on (OIDC, SAML), SCIM provisioning and login history | | Yes |
 
-The Community Edition runs with AI off. Enterprise Edition is active with a Filigran license, or once a connected OpenCTI, OpenAEV or OpenCRQ platform is in Enterprise Edition ([editions and licensing](https://docs.xtmone.io/latest/administration/editions-and-licensing/)).
+The Community Edition runs with AI off. Enterprise Edition is active with a Filigran license, or once a connected OpenCTI, OpenAEV or OpenCRQ platform is in Enterprise Edition ([editions and licensing](https://filigran.io/docs/xtm-one/administer/editions/)).
 
 ## Integrations and ecosystem
 
 - **XTM Platform:** OpenCTI, OpenAEV and OpenCRQ through their APIs and events; their native MCP servers are served by XTM One.
 - **[XTM Hub](https://hub.filigran.io):** integrations, dashboards and scenarios for the XTM Platform.
-- **Ecosystem:** threat intelligence, detection and response, exposure and validation tools through the [integration catalog](https://docs.xtmone.io/latest/).
+- **Ecosystem:** threat intelligence, detection and response, exposure and validation tools through the [integration catalog](https://filigran.io/docs/xtm-one/).
 - **MCP and A2A:** connect remote MCP servers as agent tools, expose XTM One to MCP clients and to other agents over A2A.
 
 ## Community

@@ -72,7 +72,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, rows: list[Any], record: Any) -> dic
     monkeypatch.setattr(inbox, "record", record)
     # #4280: these deliveries name no listener; the recorded_noop pre-filter is not what this test reads.
     monkeypatch.setattr(inbox, "settles_as_noop", lambda *_a, **_k: False)
-    monkeypatch.setattr(inbox, "_delete", delete)
+    monkeypatch.setattr(inbox, "_delete_many", lambda ids, _one=delete: asyncio.gather(*(_one(i) for i in ids)))
     monkeypatch.setattr(inbox, "_give_back", give_back)
     monkeypatch.setattr(inbox, "_retry", retry)
     monkeypatch.setattr(inbox, "_dead_letter", dead_letter)

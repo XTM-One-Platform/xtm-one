@@ -31,8 +31,46 @@ describe("agent General tab: sharing gated on canManage (#2203)", () => {
     const start = source.indexOf("<PrincipalSharingCard");
     expect(start).toBeGreaterThan(-1);
     const card = source.slice(start, source.indexOf("/>", start));
-    expect(card).toContain("disabled={isPending || !canManage}");
+    expect(card).toContain("disabled={isPending || !canManage || !canChangeSharing}");
     expect(card).toContain("restrictionCopy={canManage ? undefined : READ_ONLY_RESTRICTION_COPY}");
+  });
+
+  it("keeps the sharing card read-only for a config grantee: the owner or an admin only (#4681)", () => {
+    expect(source).toContain("const canChangeSharing = isAdmin || (Boolean(currentUserId) && agent.user_id === currentUserId);");
+    expect(source).toContain("canManage && !canChangeSharing");
+  });
+
+  it("tells a config grantee why the card is read-only and disables every grant control (#4681)", async () => {
+    const onChange = vi.fn();
+    const reason = "Only the owner or an admin can change who this agent is shared with and their access level.";
+    renderWithProviders(
+      <PrincipalSharingCard
+        sharedGroupIds={[]}
+        onChange={onChange}
+        entityType="agent"
+        userSharing={{
+          userIds: ["u-1"],
+          userPermissions: { "u-1": "config" },
+          onUserIdsChange: vi.fn(),
+          onUserPermissionsChange: vi.fn(),
+          accessRestricted: false,
+          onAccessRestrictedChange: vi.fn(),
+        }}
+        disabled
+        readOnlyReason={reason}
+      />,
+    );
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Share with people and groups" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove user" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Search people or groups…" })).toBeDisabled();
+  });
+
+  it("shows no read-only reason while the card is editable", async () => {
+    const reason = "Only the owner or an admin can change who this agent is shared with and their access level.";
+    renderWithProviders(<PrincipalSharingCard sharedGroupIds={null} onChange={vi.fn()} withPermissions={false} readOnlyReason={reason} />);
+    await screen.findByRole("switch", { name: "Share with people and groups" });
+    expect(screen.queryByText(reason)).not.toBeInTheDocument();
   });
 
   it("states the read-only reason instead of the toggle hint when the viewer cannot manage", async () => {

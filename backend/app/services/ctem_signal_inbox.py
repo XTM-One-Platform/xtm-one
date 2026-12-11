@@ -304,9 +304,11 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
 
     Rows are read with ``SKIP LOCKED`` and claimed with a lease (``claimed_until``): another pod
     skips them until it expires, and a pod killed mid-batch spends no attempt (#4280). An attempt
-    is counted only when a recording raises or times out. Each row is deleted in its own short
-    transaction once recorded: no connection is held while a recorder works. A row past an
-    attempt cap is dead-lettered, never deleted.
+    is counted only when a recording raises or times out. The rows recorded, folded or settled
+    ``recorded_noop`` are deleted together in one short transaction per batch (#4671: one delete a
+    row was one round trip and one commit a delivery, half of what a pass spent on ctem.one); no
+    connection is held while a recorder works. A row past an attempt cap is dead-lettered, never
+    deleted. A batch cut by a cancellation deletes what it recorded and gives the rest back.
 
     *deadline* (a ``time.monotonic()`` value, #2774) sizes the claim to the rows the time left can
     record (#4280) and is read before every row: past it the batch stops and the rows left get their
@@ -342,6 +344,8 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
     ]
     # #4172: the rows claimed and not yet settled; a cancellation gives every one its lease back.
     unsettled = [row[0] for row in batch]
+    # #4671: the rows settled for deletion (recorded, folded, recorded_noop), deleted in one statement.
+    settled: list[Any] = []
     try:
         batch, folded = coalesce(batch)
         # #4280: and across the backlog: a row whose object has a later update waiting is folded into it.
@@ -350,15 +354,15 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
             folded.extend(superseded)
             batch = [row for row in batch if row[0] not in superseded]
         for row_id in folded:
-            await _delete(row_id)
+            settled.append(row_id)
             unsettled.remove(row_id)
         counts["coalesced"] = len(folded)
         # #4280: a delivery no recorder can use is settled before the scope gate, with no recording.
         noop = await _settle_noops(batch)
         if noop:
             settled_noop = set(noop)
-            await _delete_many(noop)
             for row_id in noop:
+                settled.append(row_id)
                 unsettled.remove(row_id)
             batch = [row for row in batch if row[0] not in settled_noop]
             counts["recorded_noop"] = len(noop)
@@ -370,15 +374,24 @@ async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> d
                 await _give_back(list(unsettled))
                 unsettled.clear()
                 break
-            await _record_row(row, counts)
+            if await _record_row(row, counts):
+                settled.append(row[0])
             unsettled.remove(row[0])
     except asyncio.CancelledError:
         # #4172: a cancelled pass never counts as an attempt: the claimed rows it did not settle, the one
         # being recorded included, get their lease back (shielded, the cancellation is already under way).
-        if unsettled:
-            await asyncio.shield(_give_back(list(unsettled)))
+        # #4671: the rows it recorded before the cancellation are deleted in the same shielded step.
+        if settled or unsettled:
+            await asyncio.shield(_settle_cut_batch(list(settled), list(unsettled)))
         raise
+    await _delete_many(settled)
     return counts
+
+
+async def _settle_cut_batch(settled: list[Any], unsettled: list[Any]) -> None:
+    """#4671: a batch cut by a cancellation: the rows it settled deleted, the others given back."""
+    await _delete_many(settled)
+    await _give_back(unsettled)
 
 
 async def _superseded(batch: list[tuple[Any, ...]]) -> set[Any]:
@@ -472,8 +485,12 @@ async def claim(db: Any, limit: int, *, now: datetime | None = None) -> list[Any
     return rows
 
 
-async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> None:
-    """Record one claimed row within :data:`RECORD_TIMEOUT_SECONDS` and settle it: deleted, kept or dead-lettered."""
+async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> bool:
+    """Record one claimed row within :data:`RECORD_TIMEOUT_SECONDS`; ``True`` once recorded.
+
+    A recorded row is deleted by the caller with the rest of its batch (#4671); a row that raised or
+    timed out is kept for a retry or dead-lettered here, never deleted.
+    """
     row_id, provider, integration_id, event_key, payload, verified, attempts = row[:7]
     started = time.monotonic()
     try:
@@ -497,7 +514,7 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> None:
             )
             counts["dead_lettered"] += 1
             await _dead_letter(row_id, error)
-            return
+            return False
         logger.warning(
             "CTEM signal inbox: delivery %s (%s %s) took over %.0fs to record; left for a retry",
             row_id,
@@ -507,7 +524,7 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> None:
         )
         counts["retried"] += 1
         await _retry(row_id, error)
-        return
+        return False
     except Exception as exc:
         error = format_exception_message(exc)
         if attempts + 1 >= MAX_ATTEMPTS:
@@ -524,10 +541,10 @@ async def _record_row(row: tuple[Any, ...], counts: dict[str, int]) -> None:
         else:
             counts["retried"] += 1
             await _retry(row_id, error)
-        return
+        return False
     _note_record_time(time.monotonic() - started)
     counts["recorded"] += 1
-    await _delete(row_id)
+    return True
 
 
 def _note_record_time(seconds: float) -> None:
@@ -632,16 +649,20 @@ async def _gate_reads_ready(deadline: float) -> bool:
         return True
     if _prepare_task is None:
         _prepare_task = asyncio.ensure_future(_prepare(organization_id))
+    # The build this call waits on, held locally (#4671): a concurrent caller (a drain worker, the lookup
+    # retry) clears the module's handle once it sees the build done, while this one is still waiting.
+    task = _prepare_task
     if age is not None and age < gate_store.READ_CACHE_SECONDS:
         # A usable copy records while the refresh builds in the background: never wait on it.
         return True
     left = deadline - time.monotonic()
-    if left > 0 and not _prepare_task.done():
-        await asyncio.wait({_prepare_task}, timeout=left)
-    if not _prepare_task.done():
+    if left > 0 and not task.done():
+        await asyncio.wait({task}, timeout=left)
+    if not task.done():
         # No usable copy and still building: this pass claims nothing, the next one takes the result.
         return False
-    _prepare_task = None
+    if _prepare_task is task:
+        _prepare_task = None
     return True
 
 
@@ -903,7 +924,9 @@ async def _dead_letter(row_id: Any, error: str) -> None:
 
 
 async def _delete_many(row_ids: list[Any]) -> None:
-    """#4280: deliveries settled ``recorded_noop`` (no recorder can use them), deleted in one statement."""
+    """The deliveries of one batch recorded, folded into a later update of their object or settled
+    ``recorded_noop``, deleted in one statement and one transaction (#4280, #4671): the only path that
+    deletes a row."""
     if not row_ids:
         return
     from app.core.database import async_session
@@ -911,14 +934,4 @@ async def _delete_many(row_ids: list[Any]) -> None:
 
     async with async_session() as db:
         await db.execute(delete(CtemSignalInbox).where(CtemSignalInbox.id.in_(row_ids)))
-        await db.commit()
-
-
-async def _delete(row_id: Any) -> None:
-    """A delivery recorded (or folded into a later update of its object): the only path that deletes a row."""
-    from app.core.database import async_session
-    from app.models.ctem_signal_inbox import CtemSignalInbox
-
-    async with async_session() as db:
-        await db.execute(delete(CtemSignalInbox).where(CtemSignalInbox.id == row_id))
         await db.commit()

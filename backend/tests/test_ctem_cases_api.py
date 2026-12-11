@@ -112,6 +112,11 @@ def api(monkeypatch):
     monkeypatch.setattr(store, "list_cases", _list)
     monkeypatch.setattr(store, "get_case", _get)
     monkeypatch.setattr(store, "events_of", _events_of)
+    # The list page reads the position columns and the newest versions record (#4671).
+    monkeypatch.setattr(store, "position_events_of", _events_of)
+    monkeypatch.setattr(store, "latest_versions_of", _events_of)
+    # Each test starts with no ended list read to continue from (#4671).
+    monkeypatch.setattr(api_module, "_ended_list_reads", {})
     monkeypatch.setattr(view_of, "viewer_view", _viewer)
 
     async def _ticketing_target(_db):

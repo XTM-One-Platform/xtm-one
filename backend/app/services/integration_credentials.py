@@ -498,7 +498,12 @@ def apply_oauth_share_consent(
     An edit that does neither (a rename) acknowledges a shared row still holding
     a token nobody consented for, and never removes it. A row without a token
     keeps its state: it has nothing to share, and its owner may have opted out.
-    An integration that is not shared, or not OAuth, is personal again.
+    An integration that is not shared, or neither OAuth nor API key, is personal again.
+
+    An ``api_key`` integration (#4714) has no consent to record: it lends its
+    key by default, as before. Only an explicit choice changes it: ``False``
+    keeps the key its owner's and lets each person enter their own
+    (``per_user``), ``True`` lends it again.
 
     *may_consent* (:func:`may_consent_to_share`) is False for an editor who is
     not the account holder. Their write never turns the consent on: an
@@ -513,9 +518,19 @@ def apply_oauth_share_consent(
     an account not yet consented to ``False``, the opt-out. An implicit
     consent never ends an opt-out: only an explicit choice does.
     """
-    if getattr(integration, "auth_type", None) != "oauth" or not is_shared_integration(integration):
+    auth_type = getattr(integration, "auth_type", None)
+    if auth_type not in ("oauth", "api_key") or not is_shared_integration(integration):
         integration.oauth_share_acknowledged = False
         integration.credential_mode = SHARED_CREDENTIAL_MODE
+        return
+    if auth_type == "api_key":
+        integration.oauth_share_acknowledged = False
+        if share_credentials is False:
+            integration.credential_mode = PER_USER_CREDENTIAL_MODE
+        elif share_credentials is True:
+            if not may_consent and getattr(integration, "credential_mode", None) == PER_USER_CREDENTIAL_MODE:
+                raise ShareConsentRefusedError()
+            integration.credential_mode = SHARED_CREDENTIAL_MODE
         return
     if share_credentials is False:
         integration.oauth_share_acknowledged = False
@@ -572,6 +587,9 @@ def requested_share_choice(
     """
     if choice is not None:
         return bool(choice)
+    if getattr(integration, "auth_type", None) == "api_key":
+        # An API key is lent by default: only an explicit choice keeps it (#4714).
+        return None
     if sharing_changed and not getattr(integration, "oauth_share_acknowledged", False):
         return False
     return None

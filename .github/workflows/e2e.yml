@@ -82,6 +82,8 @@ env:
   LLM_PROVIDER_CUSTOM_OPENAI_API_KEY: none||http://scripted-llm:9099/v1
   # The image's default model id; must equal SERVED_MODEL in tests_e2e/scripted-llm/client.ts.
   LLM_PROVIDER_CUSTOM_OPENAI_MODELS: scripted-llm
+  # The MCP server specs create stdio servers, which the shipped default turns off.
+  DISABLE_STDIO_MCP_SERVERS: "false"
   # Both files, for every `docker compose` in this workflow. The e2e overlay is
   # separate so the shipped descriptor cannot pass these names through from
   # an operator's own `.env`; docker-compose.e2e.yml says what it adds.

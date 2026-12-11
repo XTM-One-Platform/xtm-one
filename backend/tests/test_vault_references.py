@@ -20,6 +20,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from app.core.config import settings as _stdio_settings
 from app.core.secret_refs import (
     SecretReference,
     SecretReferenceSyntaxError,
@@ -2049,6 +2050,8 @@ async def test_an_integration_edit_that_keeps_the_destination_is_not_a_repoint()
 
 async def test_a_non_admin_cannot_repoint_an_mcp_server_keeping_an_admins_only_reference(monkeypatch):
     """Rule 19: as a non-admin editor; the edit form sends its unchanged fields back, which stays allowed."""
+    # A stdio server is this test's vehicle: DISABLE_STDIO_MCP_SERVERS (on by default) is covered apart.
+    monkeypatch.setattr(_stdio_settings, "disable_stdio_mcp_servers", False)
     from fastapi import HTTPException
 
     from app.api.v1 import mcp_servers

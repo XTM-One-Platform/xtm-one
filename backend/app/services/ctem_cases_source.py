@@ -770,16 +770,16 @@ async def warm_matcher_stack() -> bool:
 
     try:
         async with _open_session() as db:
-            row = await org_context.current_version(db)
+            version = await org_context.current_version_key(db)
     except Exception:
         logger.info("CTEM cases: matcher stack warm-up skipped, no profile read", exc_info=True)
         return False
-    if row is None:
+    if version is None:
         return False
     client = await _stack_redis()
     if client is None:
         return False
-    key = _matcher_stack_key(row.organization_id, int(row.version))
+    key = _matcher_stack_key(*version)
     try:
         if await client.get(f"{key}:fresh") is not None:
             return False
@@ -787,6 +787,21 @@ async def warm_matcher_stack() -> bool:
         return False
     _refresh_stack_later(client, key)
     return True
+
+
+async def _refreshes_stack_here() -> bool:
+    """Whether a view build of this process recomputes a stale stack (#4671): not while a worker holds
+    the background work, whose ``matcher stack warm-up`` pass recomputes it within a minute.
+
+    On ctem.one a web pod recomputing it read 5 s of inventory on its loop every 5 to 10 minutes, the
+    stale stack answering meanwhile either way. A cold cache (no stack at all) is still computed here.
+    """
+    from app.services.background_role import web_runs_background_work
+
+    try:
+        return await web_runs_background_work()
+    except Exception:
+        return True
 
 
 async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
@@ -804,19 +819,21 @@ async def _matcher_stack(db: AsyncSession) -> list[dict[str, Any]]:
 
     started = time.perf_counter()
     try:
-        row = await org_context.current_version(db)
+        # The version number alone (#4671): the profile JSONB was loaded and decoded on the loop here,
+        # 62 to 414 ms of every view's stack step on ctem.one.
+        version = await org_context.current_version_key(db)
     except Exception:
-        row = None
+        version = None
     profile_ms = (time.perf_counter() - started) * 1000
-    client = await _stack_redis() if row is not None else None
-    if row is None or client is None:
+    client = await _stack_redis() if version is not None else None
+    if version is None or client is None:
         return await _compute_matcher_stack(db)
-    key = _matcher_stack_key(row.organization_id, int(row.version))
+    key = _matcher_stack_key(*version)
     lap = time.perf_counter()
     cached = await _cached_stack(client, key)
     cached_ms = (time.perf_counter() - lap) * 1000
     if cached is not None:
-        if not await _stack_is_fresh(client, key):
+        if not await _stack_is_fresh(client, key) and await _refreshes_stack_here():
             _refresh_stack_later(client, key)
         total_ms = (time.perf_counter() - started) * 1000
         if total_ms >= _STACK_SPLIT_LOG_MS:
@@ -2624,6 +2641,51 @@ async def _primary_asset_reach_apart(organization_id: uuid.UUID) -> tuple[Any, d
     reach = await _read_primary_asset_reach_apart(organization_id)
     _hold_reach(key, now, reach)
     return reach
+
+
+#: Seconds between two background reads of the held primary asset index by :func:`keep_primary_asset_reach_warm`
+#: (#4671): inside :data:`_REACH_MEMO_SECONDS` + :data:`_REACH_STALE_SECONDS`, so the index is never cold.
+REACH_KEEP_WARM_SECONDS = 600.0
+
+
+async def warm_primary_asset_reach() -> bool:
+    """Read the primary organization's asset index into this worker's memo (#4671). Never raises.
+
+    The first case view of each web pod read it cold, 2.7 to 4.0 s of its products step on ctem.one
+    (10 Dec 2026, one per pod boot, a pod living about 25 minutes that day). Answers whether it is held.
+    """
+    from app.services.organizations import get_primary
+
+    try:
+        async with _open_session() as db:
+            primary = await get_primary(db)
+        if primary is None:
+            return False
+        started = time.perf_counter()
+        await _primary_asset_reach_apart(primary.id)
+    except Exception as exc:  # a warm-up never fails the process
+        logger.info("CTEM cases: primary asset index not warmed: %s", format_exception_message(exc))
+        return False
+    held = str(primary.id) in _reach_memo
+    logger.info(
+        "CTEM cases: primary asset index %s in %.0f ms",
+        "warmed" if held else "not held",
+        (time.perf_counter() - started) * 1000,
+    )
+    return held
+
+
+async def keep_primary_asset_reach_warm() -> None:
+    """Warm the index at the start, then read each held one again every :data:`REACH_KEEP_WARM_SECONDS`
+    in the background (#4671), so a view never finds it cold after a quiet quarter of an hour."""
+    await warm_primary_asset_reach()
+    while True:
+        await asyncio.sleep(REACH_KEEP_WARM_SECONDS)
+        for key in list(_reach_memo):
+            try:
+                await _refresh_reach_later(uuid.UUID(key))
+            except Exception as exc:  # the next turn tries again
+                logger.info("CTEM cases: primary asset index not kept warm: %s", format_exception_message(exc))
 
 
 def _asset_lookup_cap() -> int:

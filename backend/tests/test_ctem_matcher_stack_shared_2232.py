@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from app.services import background_role
 from app.services import ctem_case_versions as cv
 from app.services import ctem_cases_source as source
 from app.services import organization_context as org_context
@@ -115,7 +116,15 @@ def org(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def current_version(_db: Any, organization_id: Any = None) -> Any:
         return row
 
+    async def current_version_key(_db: Any, organization_id: Any = None) -> Any:
+        return (row.organization_id, row.version)
+
+    async def web_runs() -> bool:
+        return True  # no worker holds the background work: this process refreshes a stale stack
+
     monkeypatch.setattr(org_context, "current_version", current_version)
+    monkeypatch.setattr(org_context, "current_version_key", current_version_key)
+    monkeypatch.setattr(background_role, "web_runs_background_work", web_runs)
     return row
 
 
@@ -233,6 +242,52 @@ async def test_a_fresh_stack_starts_no_refresh(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setattr(source, "_stack_redis", client)
     assert await source._matcher_stack(None) == [{"label": "Chrome"}]  # type: ignore[arg-type]
     assert key not in source._MATCHER_STACK_REFRESHES
+
+
+@pytest.mark.asyncio
+async def test_a_stale_stack_is_left_to_the_worker_that_holds_the_background_work(
+    monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace
+) -> None:
+    """#4671: a web pod never recomputes a stale stack while a worker holds the background work."""
+    redis = _FakeRedis()
+    key = source._matcher_stack_key(org.organization_id, 3)
+    redis.data[key] = '[{"label": "Old"}]'  # cached, its fresh marker expired
+
+    async def compute(_db: Any) -> list[dict[str, Any]]:
+        raise AssertionError("the worker's warm-up pass recomputes it")
+
+    async def client() -> Any:
+        return redis
+
+    async def worker_holds_it() -> bool:
+        return False
+
+    monkeypatch.setattr(source, "_compute_matcher_stack", compute)
+    monkeypatch.setattr(source, "_stack_redis", client)
+    monkeypatch.setattr(background_role, "web_runs_background_work", worker_holds_it)
+    assert await source._matcher_stack(None) == [{"label": "Old"}]  # type: ignore[arg-type]
+    assert key not in source._MATCHER_STACK_REFRESHES
+
+
+@pytest.mark.asyncio
+async def test_the_stack_key_reads_the_version_number_never_the_profile(
+    monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace
+) -> None:
+    """#4671: the profile JSONB is never loaded to key a cached stack (62 to 414 ms a view on ctem.one)."""
+    redis = _FakeRedis()
+    key = source._matcher_stack_key(org.organization_id, 3)
+    redis.data[key] = '[{"label": "Chrome"}]'
+    redis.data[f"{key}:fresh"] = "1"
+
+    async def whole_profile(_db: Any, organization_id: Any = None) -> Any:
+        raise AssertionError("the whole profile row is not read for the stack key")
+
+    async def client() -> Any:
+        return redis
+
+    monkeypatch.setattr(org_context, "current_version", whole_profile)
+    monkeypatch.setattr(source, "_stack_redis", client)
+    assert await source._matcher_stack(None) == [{"label": "Chrome"}]  # type: ignore[arg-type]
 
 
 @pytest.mark.asyncio

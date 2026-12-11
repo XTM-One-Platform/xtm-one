@@ -172,10 +172,10 @@ async def evaluate(
 ) -> dict[str, Any]:
     """Record the blind spots of the inventory's devices, committed page by page; the counts."""
     from app.services import ctem_case_loop, ctem_scope_gate_store, ctem_signals
-    from app.services.ctem_signal_sources import is_excluded, parse_excluded
+    from app.services.ctem_signal_sources import excluded_for, is_excluded
 
     at = now or datetime.now(UTC)
-    if is_excluded(parse_excluded(profile), PATH, PROVIDER, KIND):
+    if is_excluded(await excluded_for(db, organization_id, profile), PATH, PROVIDER, KIND):
         return {"recorded": 0, "skipped": "excluded"}
     if not await _edr_present(db, organization_id):
         return {"recorded": 0, "skipped": "no_edr_source"}
