@@ -340,23 +340,28 @@ function AgentModelLabel({ agent }: { agent: Agent }) {
   const routingModel = useRoutingModelLabel();
   const onRouting = !agent.skip_llm && agent.llm_model_source === "routing";
   const onDecision = !agent.skip_llm && agent.llm_model_source === "decision";
+  const onFlow = !agent.skip_llm && agent.llm_model_source === "flow";
   const modelLabel = agent.skip_llm
     ? t_i18n("No LLM")
     : onRouting
       ? t_i18n("Routing model")
       : onDecision
         ? t_i18n("Decision model")
-        : (agent.llm_model || t_i18n("Default"));
+        : onFlow
+          ? t_i18n("Flow")
+          : (agent.llm_model || t_i18n("Default"));
   const modelTip = agent.skip_llm
     ? t_i18n("This agent does not call an LLM")
     : onRouting
       ? routingModel.label
       : onDecision
         ? t_i18n("Each turn asks the decision model one choice question.")
-        : agent.llm_model
+        : onFlow
+          ? t_i18n("Each turn runs a flow.")
+          : agent.llm_model
           ? t_i18n("Model: {model}", { model: agent.llm_model })
           : t_i18n("Uses the platform default model");
-  const modelIsMuted = agent.skip_llm || (!agent.llm_model && !onRouting && !onDecision);
+  const modelIsMuted = agent.skip_llm || (!agent.llm_model && !onRouting && !onDecision && !onFlow);
 
   return (
     <Tip content={modelTip}>
@@ -622,7 +627,7 @@ function useAgentColumns({
       // and brings a hidden column back.
       hideBelow: "6xl",
       // Routing agents sort together, under the label their cell shows.
-      sortValue: (agent) => agent.skip_llm ? null : agent.llm_model_source === "routing" ? "Routing model" : agent.llm_model_source === "decision" ? "Decision model" : (agent.llm_model || ""),
+      sortValue: (agent) => agent.skip_llm ? null : agent.llm_model_source === "routing" ? "Routing model" : agent.llm_model_source === "decision" ? "Decision model" : agent.llm_model_source === "flow" ? "Flow" : (agent.llm_model || ""),
       cell: (agent) => <AgentModelLabel agent={agent} />,
     },
     {

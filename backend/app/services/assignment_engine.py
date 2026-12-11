@@ -5296,6 +5296,14 @@ async def execute_assignment_run(
             _record_failure_cause(run, FailureCause.AGENT_UNAVAILABLE, "decision_agent")
             await db.commit()
             return
+        from app.services.flow_agent import FLOW_AGENT_RUNS_NO_ASSIGNMENT, is_flow_agent
+
+        if is_flow_agent(agent):
+            run.status = "failed"
+            run.error = FLOW_AGENT_RUNS_NO_ASSIGNMENT
+            _record_failure_cause(run, FailureCause.AGENT_UNAVAILABLE, "flow_agent")
+            await db.commit()
+            return
 
         # ── Resume of an attempt lost to a rollout ───────────────
         # A run left running, or handed back by its stopping worker, is

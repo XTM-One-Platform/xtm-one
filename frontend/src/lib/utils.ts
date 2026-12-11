@@ -859,6 +859,9 @@ export const ROUTING_MODEL_CHOICE = "__routing__";
 /** The model picker's value for "answer one choice question with the decision model". */
 export const DECISION_MODEL_CHOICE = "__decision__";
 
+/** The model picker's value for "run a flow on each turn". */
+export const FLOW_MODEL_CHOICE = "__flow__";
+
 /** An agent's model picker value: the routing or decision model, or its own model choice. */
 export function agentModelChoice(agent: {
   llm_model_source?: string | null;
@@ -867,6 +870,7 @@ export function agentModelChoice(agent: {
 }): string {
   if (agent.llm_model_source === "routing") return ROUTING_MODEL_CHOICE;
   if (agent.llm_model_source === "decision") return DECISION_MODEL_CHOICE;
+  if (agent.llm_model_source === "flow") return FLOW_MODEL_CHOICE;
   return modelChoiceValue(agent.llm_model, agent.llm_provider_id);
 }
 
