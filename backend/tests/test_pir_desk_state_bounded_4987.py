@@ -13,7 +13,7 @@ import pathlib
 
 from app.agents.opencti_pir_desk import ORCHESTRATOR, STATE_KEY
 from app.core.config import settings
-from app.services.shared_state import apply_list_ops, size_warning, value_size
+from app.services.shared_state import _trim_to_hard_limit, apply_list_ops, size_warning, value_size
 
 _PERSONA = (
     pathlib.Path(__file__).resolve().parents[1]
@@ -41,7 +41,8 @@ def test_step_7_bounds_every_appended_list_with_keep_last_and_an_archive_key() -
     assert f"`archive_key` `{_ANSWERS_ARCHIVE}`" in step
     assert f'`keep_last_json` `{{"triage_runs": {_RUNS_KEEP}}}`' in step
     assert f"`archive_key` `{_RUNS_ARCHIVE}`" in step
-    assert "a new list you append later gets the same pair before its first append" in step
+    assert "each with `archive_evict` `true`" in step
+    assert "a new list you append later gets the same three before its first append" in step
     # The unbounded wording of #4780 is gone.
     assert "goes in its own list, appended." not in step
     assert "goes in its own list, appended with its bound" in step
@@ -50,7 +51,7 @@ def test_step_7_bounds_every_appended_list_with_keep_last_and_an_archive_key() -
 def test_step_7_acts_on_a_size_warning() -> None:
     step = _state_step()
     assert "When a write answers `size_warning`" in step
-    assert "bounds its longest list with `keep_last_json` and its `archive_key`" in step
+    assert "bounds its longest list with `keep_last_json`, its `archive_key` and `archive_evict` `true`" in step
 
 
 def _triage_run(n: int) -> dict:
@@ -88,3 +89,20 @@ def test_200_replayed_triage_writes_stay_under_the_soft_limit() -> None:
     assert value_size(value) < settings.shared_state_value_soft_limit_chars
     assert [r["run"] for r in value["triage_runs"]] == [_triage_run(n)["run"] for n in range(170, 200)]
     assert [r["run"] for r in archive] == [_triage_run(n)["run"] for n in range(170)]
+
+
+def test_the_runs_archive_stays_under_the_hard_limit_only_with_archive_evict() -> None:
+    # Review of #4992: the archive entry has no bound of its own. Replayed archive writes
+    # reach the hard limit; past it the service refuses the write unless archive_evict
+    # is passed, which the persona now prescribes, and the archive keeps the newest runs.
+    hard = settings.shared_state_value_hard_limit_chars
+    archive: dict = {"triage_runs": []}
+    evicted: list = []
+    for n in range(2000):
+        archive["triage_runs"].append(_triage_run(n))
+        _trim_to_hard_limit(archive, {"triage_runs": 1}, evicted)
+        assert value_size(archive) <= hard, f"archive write {n}: {value_size(archive)}"
+    # Without archive_evict these evictions are the refusal the review describes.
+    assert evicted, "2000 archived runs never reached the hard limit: the replay proves nothing"
+    assert archive["triage_runs"][-1]["run"] == _triage_run(1999)["run"]
+    assert [r["run"] for r in evicted] == [_triage_run(n)["run"] for n in range(len(evicted))]
