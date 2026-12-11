@@ -337,6 +337,19 @@ an older source still listing the version before the upgrade no longer keeps a
 patched asset below the fix. A read cut at `MAX_INVENTORY_JOIN_ROWS` is partial
 and falls back to the grouped read, so it never answers a case fixed.
 
+An upgrade case keyed on one file or bundle (#4872: its title or a signal's
+`component_path` / `file_path` names a path, such as a copy of `7z.exe` bundled
+in another tool's folder, `component_path_of`) reads that copy only. Each
+software row stores where it is installed (`install_path`, one path per line;
+Defender's `diskPaths`); only the rows installed at the component (the file, or
+a file inside the folder, `covers_component`) count, before the newest reading
+is picked (`component_rows`). An asset running the product with no reading of
+the component is `not_comparable` with `version of this component not read`
+(`component_unread`), never fixed from the main install; the product's other
+installs are context (`other_installs`). A failed or cut per-asset read answers
+`None`, never the grouped read that folds every install. Rows synced before the
+column existed carry no path, so the copy reads unread until the next sync.
+
 - `versions`: one row per version of the case's product (its label, or vendor
   and product), the number of distinct assets running it and its sources, the
   most assets first, at most 50 (`more_versions` counts the rest);

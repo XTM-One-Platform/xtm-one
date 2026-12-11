@@ -247,6 +247,8 @@ def canonical_insert_rows(
                     "bundled_in": _cut(soft.get("bundled_in"), 300),
                     # #4827: the manifests that declare this version, one per line (whole paths only).
                     "manifest_path": _manifest_text(soft.get("manifest_paths")),
+                    # #4872: where the version is installed on the asset, one per line (whole paths only).
+                    "install_path": _manifest_text(soft.get("install_paths"), 1000),
                     "first_seen_at": _seen(soft["first_seen"]),
                     "last_seen_at": _seen(soft["last_seen"]),
                     "sources": list(soft["sources"]),
@@ -545,11 +547,11 @@ async def _import_cbom(db: AsyncSession, organization_id: uuid.UUID, asset_id: u
     return counts["components"]
 
 
-def _manifest_text(value: Any) -> str:
-    """Manifest paths as stored (#4827): one per line, whole paths only, under the column's 500 characters."""
+def _manifest_text(value: Any, limit: int = 500) -> str:
+    """Paths as stored (#4827, #4872): one per line, whole paths only, under the column's *limit* characters."""
     kept: list[str] = []
     for path in identity.manifest_paths(value):
-        if len("\n".join([*kept, path])) > 500:
+        if len("\n".join([*kept, path])) > limit:
             break
         kept.append(path)
     return "\n".join(kept)
