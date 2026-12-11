@@ -190,7 +190,8 @@ _RUN_SCHEMA: dict[str, Any] = {
             "items": {"type": "string"},
             "description": (
                 "One entry per rule whose baseline or hunt query returned hits a person must triage: "
-                "the rule's OpenCTI id, the hit count and the id of its follow-up work item."
+                "the rule's OpenCTI id, the hit count and the id of its follow-up work item, or "
+                "joined: and the id of the open item on the same asset the hit was noted on (#5024)."
             ),
         },
         # #4851: the follow-up items this run created or noted for an unfinished package, so a
@@ -371,6 +372,36 @@ _HITS = (
     f"case as {CASE_LINK_FIELD} and its context names the gate key and the level (or pin) that made "
     "it wait. Count each rule in hunt_hits with its hit count and its item id. Never record hits "
     "only in missing_context or on a draft approval card."
+)
+
+#: #5024: the hits card is deduped per rule (#4762) and the case per threat (#4968), so two rules
+#: of two threats hitting one host raised two open gates on one device, for two approvers who
+#: could decide opposite things. Every desk gate names its assets on the first line of its
+#: description (the line list_work_items shows), and a gate on an asset that already has an
+#: open one joins it: one open decision per host, account or IOC across rules and threats.
+ASSETS_LINE = "Assets:"
+_ONE_GATE_PER_ASSET = (
+    "\nOne open decision per asset, across rules and threats: every hits or follow-up item you "
+    f"create with needs_human true starts its description with the line {ASSETS_LINE} followed by "
+    "each host, account and IOC (URL, IP, domain, hash) it is about, one key each, written "
+    "key:value with the key host:, account:, url:, ip:, domain: or hash: (for example "
+    "host:srv-web-01, account:jdoe, ip:203.0.113.7, domain:evil.example), lower case. Before "
+    "you create one, read list_work_items with correlation_key_prefix "
+    f"{FOLLOWUP_PREFIX}, open_only true, any rule or entity, and read the {ASSETS_LINE} line of "
+    "each item that still waits for a person (needs_human true, no answer stamped), and the open "
+    "decisions of the CTEM cases those items name as "
+    f"{CASE_LINK_FIELD} with get_ctem_case. When one of them names a host, account or IOC of the "
+    "new hit, never create a second gate on it: add a note on that open item with the new hit (its "
+    "rule's OpenCTI id and threat, the hit count, the time window, the assets it shares with the "
+    "item), and when the new hit names assets the open item does not, rewrite its card once with "
+    "update_work_item ask and expect_updated_at set to the updated_at you just read so the person "
+    "decides on every rule at once (refused because it changed: read it again and rewrite). The "
+    "rule's record_ctem_signal is still written on its own threat's case. A rule whose hits fall "
+    "partly on an asset with an open gate and partly on assets without one: join the open gate for "
+    "the shared assets and create the rule's own gate for the rest only, blocked_on the open item "
+    "when its decision decides the shared assets. A hit on assets no open gate names opens its own "
+    "gate as above. Count each joined item in hunt_hits as the rule, its hit count and joined: "
+    "followed by the open item's id."
 )
 
 #: #4968: a hunt package and its hits lived outside the CTEM loop, so one threat carried two
@@ -596,6 +627,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + _ONE_PACKAGE
             + _UNFINISHED
             + _HITS
+            + _ONE_GATE_PER_ASSET
             + _DRAFT_APPROVAL
             + _DELEGATE_THEN_HAND_OVER
             + " Answer with the run JSON."
@@ -636,6 +668,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + _ONE_PACKAGE
             + _UNFINISHED
             + _HITS
+            + _ONE_GATE_PER_ASSET
             + _DRAFT_APPROVAL
             + _DELEGATE_THEN_HAND_OVER
             + " Answer with the run JSON."
@@ -670,6 +703,7 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             + _DRAFT_UNDER_DECISION
             + _CASE_JOIN
             + _HITS
+            + _ONE_GATE_PER_ASSET
             + _DRAFT_APPROVAL
             + _DELEGATE_THEN_HAND_OVER
             + " Answer with the run JSON."
