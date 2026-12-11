@@ -1427,20 +1427,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
                     if result in rules.PASSING_RESULTS:
                         conclusive = False
-                partial = None
-                if (provider or "").strip().lower() == "openaev":
-                    from app.services import ctem_cases_store as scenario_store
-                    from app.services import ctem_validation_scenario as scenario_mod
-
-                    # #4817: a run of a scenario playable in part names what it did not test and never
-                    # reads as a validation of the whole threat.
-                    partial = scenario_mod.partial_validation(
-                        (await scenario_store.events_of(db, [shown[0].id])).get(shown[0].id, [])
-                    )
-                if partial is not None:
-                    note = f"{partial['note']} {note or ''}".strip()
-                    if partial["conclusive"] is False and result in rules.PASSING_RESULTS:
-                        conclusive = False
                 if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
@@ -1499,8 +1485,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 newest = recorded or {}
                 if untested:
                     answer["not_tested"] = untested
-                if partial is not None:
-                    answer["partial_scenario"] = {"not_tested": partial["ids"], "note": partial["note"]}
                 if mismatch:
                     answer["protocol_mismatch"] = mismatch
                 if newest.get("not_conclusive_reason"):
@@ -1614,6 +1598,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         answered_by: str = "",
         answered_option: str = "",
         currency: str = "",
+        summary: str = "",
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1625,6 +1610,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return bad_id
         wanted = _uuid(case_id)
         try:
+            # The case facts lead the card a person decides on (#4793): required, before anything is read.
+            facts = decision_rules.case_summary(summary)
             parsed = decision_rules.parse_options(options)
             decision_rules.recommended(parsed, recommendation)
             decision_rules.figure_currency(currency, "")
@@ -1734,6 +1721,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         money.code,
                         await _gate_recipient(db),
                         money.line,
+                        facts,
                     )
                 case_loop.record_gate(
                     db,
@@ -1909,10 +1897,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         currency: str = "",
         recipient: str | None = None,
         rate_line: str = "",
+        summary: str = "",
     ) -> str:
         """One work item for a person with the unified decision ask; the existing one when it is still open.
 
         *recipient* addresses it to the CTEM decide groups (#1748); ``None`` keeps today's routing.
+        *summary* is the case facts (#4793): they lead the card and the item description, the gate's
+        internals (its key, level and fleet) stay in one trailing references line.
         """
         from app.services import ctem_remediation_decision as decision_rules
         from app.services.company_managed_writes import agent_writer
@@ -1922,16 +1913,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             parsed,
             recommendation,
             figures=decision.figures_shown,
-            reason=decision.reason,
+            reason=decision.ask_reason,
             currency=currency,
             severity=str(getattr(case, "severity", None) or ""),
             sla_due_at=getattr(case, "sla_due_at", None),
             rate_line=rate_line,
+            summary=summary,
+            case_url=case_page_url(case.id),
         )
         item = await create_work_item(
             user_id=str(scope),
             title=f"Remediation decision: {case.title}"[:200],
-            description=f"CTEM case {case.id}. Gate {decision_rules.GATE_KEY}. {decision.reason}.",
+            description=decision_rules.decision_description(summary, case_page_url(case.id), case.id, decision),
             owner_agent_id=agent_id,
             created_by_agent_id=agent_id,
             priority="high",
@@ -3023,9 +3016,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "type": "object",
                         "description": (
                             "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
-                            "playable_tests; incompatible_techniques (ids no scoped platform can run), "
-                            "incompatible_reason, missing_techniques (emulable ids without a payload), "
-                            "completion_ran (true after a completion)."
+                            "playable_tests."
                         ),
                     },
                     "applied_change": {
@@ -3150,7 +3141,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="decide_ctem_case_remediation",
             description=(
                 "Remediation decision of a CTEM case (gate ctem.remediation.decision); waits per gate, "
-                "threshold, tenant_wide, irreversible or preconditions."
+                "threshold, tenant_wide, irreversible or preconditions. summary (required) leads the card."
             ),
             input_schema={
                 "type": "object",
@@ -3197,11 +3188,19 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         },
                     },
                     "recommendation": {"type": "string", "description": "The key of the recommended option."},
+                    "summary": {
+                        "type": "string",
+                        "maxLength": _rd.SUMMARY_LIMIT,
+                        "description": (
+                            "The case facts in plain words, first on the card: what was observed (source, "
+                            "passive or active, when), what validation proved and how, why decide now."
+                        ),
+                    },
                     "currency": {"type": "string", "description": "ISO code the figures were read in."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
-                "required": ["case_id", "options", "recommendation"],
+                "required": ["case_id", "options", "recommendation", "summary"],
             },
             source=_SOURCE,
         ),
