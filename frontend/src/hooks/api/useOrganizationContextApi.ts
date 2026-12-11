@@ -124,6 +124,8 @@ export interface TicketingSyncField {
 export interface TicketingSyncOptions {
   provider: string | null;
   reason?: string | null;
+  /** The cause the card names and acts on: not_connected, not_authorized, no_site, integration_missing, unavailable, unread. */
+  reason_code?: string | null;
   /** Jira: the create-screen custom fields by id; null when the project's metadata was not read. */
   fields?: Record<string, TicketingSyncField> | null;
   /** Jira: the assignable users matching the search; null when not read. */

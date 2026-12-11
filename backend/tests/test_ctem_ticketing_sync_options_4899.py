@@ -90,6 +90,7 @@ async def test_jira_options_carry_the_fields_the_users_and_the_assignee_name(mon
     assert answer["fields"][SEVERITY] == {"name": "Severity", "values": LEVELS}
     assert len(answer["users"]) == 2
     assert answer["assignee_name"] == "Ada Lovelace"
+    assert "reason_code" not in answer
 
 
 @pytest.mark.asyncio
@@ -113,7 +114,46 @@ async def test_no_target_answers_the_reason(monkeypatch):
     assert await tk.sync_field_options(None, OrganizationProfile(), "") == {
         "provider": None,
         "reason": tk.NOT_CONNECTED,
+        "reason_code": "not_connected",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reason", "code"),
+    [
+        (tk.NO_CREDENTIAL, "not_authorized"),
+        (tk.NO_JIRA_SITE, "no_site"),
+        (tk.INTEGRATION_GONE, "integration_missing"),
+        ("jira has no ticketing sync yet", "unavailable"),
+    ],
+)
+async def test_a_refused_adapter_names_the_cause_the_card_acts_on(monkeypatch, reason, code):
+    """UX r1 B2 of #4918: the card says the cause (an unauthorized integration) and its fix."""
+
+    async def _adapter_for(_db, _profile):
+        return reason
+
+    monkeypatch.setattr(tk, "adapter_for", _adapter_for)
+    answer = await tk.sync_field_options(None, _profile(), "")
+    assert answer == {"provider": None, "reason": reason, "reason_code": code}
+
+
+@pytest.mark.asyncio
+async def test_jira_metadata_not_read_answers_unread(monkeypatch):
+    adapter, _calls = _jira()
+
+    async def _none(*_args, **_kwargs):
+        return None
+
+    async def _adapter_for(_db, _profile):
+        return adapter
+
+    adapter.field_options = _none  # type: ignore[method-assign]
+    monkeypatch.setattr(tk, "adapter_for", _adapter_for)
+    answer = await tk.sync_field_options(None, _profile(), "")
+    assert answer["fields"] is None
+    assert answer["reason_code"] == "unread"
 
 
 @pytest.mark.asyncio

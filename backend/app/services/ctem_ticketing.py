@@ -50,6 +50,16 @@ CORRELATION_PREFIX = "xtm-ctem-"
 NOT_CONNECTED = "No ticketing connected"
 #: The reason a demo copy (#3475) answers: no ticket is read, created or linked for it.
 DEMO_CASE = "A demo case has no ticket"
+#: Why :func:`adapter_for` built no adapter, each named by a code the Settings card acts on (#4899).
+INTEGRATION_GONE = "the declared ticketing integration no longer exists"
+NO_CREDENTIAL = "no credential could be resolved for the ticketing integration"
+NO_JIRA_SITE = "the Jira integration has no site or token"
+_OPTIONS_REASON_CODES = {
+    NOT_CONNECTED: "not_connected",
+    NO_CREDENTIAL: "not_authorized",
+    NO_JIRA_SITE: "no_site",
+    INTEGRATION_GONE: "integration_missing",
+}
 #: The settings page a case links to when no ticketing is declared or a sync failed.
 SETTINGS_PATH = "/settings/organization?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
@@ -2499,7 +2509,7 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     except ValueError:
         return f"the ticketing target {integration_id!r} is not an integration id"
     if integration is None:
-        return "the declared ticketing integration no longer exists"
+        return INTEGRATION_GONE
     if integration.provider not in ADAPTERS:
         return f"{integration.provider} has no ticketing sync yet"
     sync = getattr(target, "sync", None)
@@ -2508,13 +2518,13 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     owner = str(integration.user_id) if integration.user_id else None
     token = await _get_token(db, integration_id, integration.provider, user_id=owner, integ=integration)
     if not token:
-        return "no credential could be resolved for the ticketing integration"
+        return NO_CREDENTIAL
     if integration.provider == "jira":
         from app.integrations.providers.jira._common import jira_headers, parse_jira_token
 
         base, access = parse_jira_token(token)
         if not base or not access:
-            return "the Jira integration has no site or token"
+            return NO_JIRA_SITE
         site = await jira_site_url(integration, access_token=access)
         return JiraAdapter(base, jira_headers(access), project, status_map=status_map, site_url=site)
     from app.integrations.providers.servicenow._common import build_servicenow_headers, parse_servicenow_token
@@ -2636,10 +2646,13 @@ async def sync_field_options(db: AsyncSession, profile: Any, user_query: str = "
     ``provider`` (``None``: no target or adapter, ``reason`` says why), and on Jira the
     create-screen ``fields`` (``None``: not read), the assignable ``users`` matching
     *user_query* (``None``: not read) and the stored assignee's display ``assignee_name``.
+    ``reason_code`` names the cause the card translates and acts on (UX r1 B2 of #4918):
+    ``not_connected``, ``not_authorized``, ``no_site``, ``integration_missing``,
+    ``unavailable`` (any other adapter refusal) or ``unread`` (Jira answered nothing).
     """
     adapter = await adapter_for(db, profile)
     if isinstance(adapter, str):
-        return {"provider": None, "reason": adapter}
+        return {"provider": None, "reason": adapter, "reason_code": _OPTIONS_REASON_CODES.get(adapter, "unavailable")}
     answer: dict[str, Any] = {"provider": adapter.provider}
     if not isinstance(adapter, JiraAdapter):
         return answer
@@ -2651,6 +2664,8 @@ async def sync_field_options(db: AsyncSession, profile: Any, user_query: str = "
     if assignee:
         found = await adapter.assignable_users(account_id=assignee)
         answer["assignee_name"] = next((row["name"] for row in found or [] if row["account_id"] == assignee), None)
+    if answer["fields"] is None or answer["users"] is None:
+        answer["reason_code"] = "unread"
     return answer
 
 

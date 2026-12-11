@@ -11,6 +11,7 @@
  */
 import { Icon } from "@filigran/design-system";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { InfoTip } from "@/components/ui/info-tip";
@@ -18,11 +19,12 @@ import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
 import { SettingsReadField } from "@/components/ui/settings-read-view";
+import { Tip } from "@/components/ui/tooltip";
 import { useTicketingSyncOptions } from "@/hooks/api/useOrganizationContextApi";
 import { useFormatter } from "@/i18n";
 import { CASE_SEVERITIES, type TicketingSync } from "@/lib/organization-profile";
 
-import { type TicketingSyncRefusal, ticketingSyncRefusalText } from "./organization-ticketing-refusal";
+import { type TicketingSyncRefusal, ticketingSyncRefusalText, ticketingSyncUnreadCause } from "./organization-ticketing-refusal";
 
 /** @i18n-keys */
 const JIRA_FIELD_INFO = {
@@ -31,6 +33,9 @@ const JIRA_FIELD_INFO = {
   assignee:
     "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.",
 } as const;
+
+/** At most this many project fields are mapped (the backend refuses more). */
+const MAX_MAPPED_FIELDS = 10;
 
 interface Props {
   sync: TicketingSync;
@@ -49,8 +54,10 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
   const [userQuery, setUserQuery] = useState("");
   const options = useTicketingSyncOptions({ ...target, record_type: sync.record_type, assignee: sync.assignee }, userQuery, true);
   const fields = options.data?.fields ?? null;
-  const fieldName = (fieldId: string) => fields?.[fieldId]?.name ?? fieldId;
-  const assigneeName = options.data?.assignee_name || sync.assignee;
+  // Never a raw Jira id where a person reads (UX r1 B1 of #4918): a name not read is a named state.
+  const fieldName = (fieldId: string) =>
+    fields?.[fieldId]?.name ?? (fields ? t_i18n("Field not on the project's create screen") : t_i18n("Jira field, name not read"));
+  const assigneeName = options.data?.assignee_name || t_i18n("Jira user, name not read");
   const mapped = Object.entries(sync.field_map);
   const clear = () => onRefusalClear?.();
 
@@ -68,8 +75,14 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
     );
   }
 
-  const unread = options.isError || (options.data !== undefined && options.data.fields === null);
-  const fieldOptions = Object.entries(fields ?? {}).map(([value, field]) => ({ value, label: field.name, description: value }));
+  const cause = ticketingSyncUnreadCause(options.data, options.isError, t_i18n);
+  // The field id is a second line only to tell apart two fields of one name.
+  const names = Object.values(fields ?? {}).map((field) => field.name);
+  const fieldOptions = Object.entries(fields ?? {}).map(([value, field]) => ({
+    value,
+    label: field.name,
+    description: names.filter((name) => name === field.name).length > 1 ? value : undefined,
+  }));
   const setField = (fieldId: string, values: Record<string, string>) => {
     clear();
     set({ field_map: { ...sync.field_map, [fieldId]: values } });
@@ -83,6 +96,13 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
     set({ field_map: Object.fromEntries(mapped.filter(([id]) => id !== fieldId)) });
   };
   const free = fieldOptions.find((option) => !(option.value in sync.field_map));
+  const mapBlocked = !fields
+    ? t_i18n("No field to map: the project's fields were not read.")
+    : mapped.length >= MAX_MAPPED_FIELDS
+      ? t_i18n("{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}", { count: MAX_MAPPED_FIELDS })
+      : !free
+        ? t_i18n("Every field of the create screen is mapped.")
+        : null;
   const users = options.data?.users ?? [];
   const userOptions = [
     ...(sync.assignee && !users.some((user) => user.account_id === sync.assignee) ? [{ value: sync.assignee, label: assigneeName }] : []),
@@ -99,7 +119,19 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
             <InfoTip content={<div className="max-w-xs content-compact">{t_i18n(JIRA_FIELD_INFO.field_map)}</div>} label={t_i18n("About this field")} />
           </div>
           <p className="content-compact text-default-secondary">{t_i18n("A field of the Jira project's create screen, set on every ticket from the case severity.")}</p>
-          {unread && <p className="content-compact text-feedback-error-primary">{t_i18n("The project's fields could not be read. Check the integration and the project, then try again.")}</p>}
+          {cause && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="settings.organization.ticketing-options-cause">
+              <p className="content-compact text-feedback-error-primary">{cause.text}</p>
+              {cause.integrations && (
+                <Link to="/integrations" className="content-compact underline text-accent">
+                  {t_i18n("Open Integrations")}
+                </Link>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => void options.refetch()}>
+                {t_i18n("Retry")}
+              </Button>
+            </div>
+          )}
         </div>
         {mapped.map(([fieldId, values]) => {
           const field = fields?.[fieldId];
@@ -114,12 +146,12 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
                     id={rowId}
                     aria-labelledby={settingsFieldLabelId(rowId)}
                     aria-invalid={fieldRefused || undefined}
-                    options={[...(field ? [] : [{ value: fieldId, label: fieldId, disabled: true }]), ...fieldOptions.filter((option) => option.value === fieldId || !(option.value in sync.field_map))]}
+                    options={[...(field ? [] : [{ value: fieldId, label: fieldName(fieldId), disabled: true }]), ...fieldOptions.filter((option) => option.value === fieldId || !(option.value in sync.field_map))]}
                     value={fieldId}
                     onValueChange={(value) => renameField(fieldId, value)}
                   />
                 </SettingsField>
-                <Button variant="ghost" size="icon" className="mt-6" aria-label={t_i18n("Remove")} onClick={() => removeField(fieldId)}>
+                <Button variant="ghost" size="icon" className="mt-6" aria-label={t_i18n("Remove {name}", { name: fieldName(fieldId) })} onClick={() => removeField(fieldId)}>
                   <Icon name="trash-2" size={16} aria-hidden />
                 </Button>
               </div>
@@ -143,7 +175,8 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
                           aria-labelledby={settingsFieldLabelId(id)}
                           aria-describedby={settingsFieldHintId(id)}
                           aria-invalid={valueRefused || undefined}
-                          searchable="auto"
+                          // Searchable: the combobox draws its clear button inside the trigger, as the
+                          // assignee picker does, so set and empty values align (UX r1 B3 of #4918).
                           sort={false}
                           clearable
                           placeholder={t_i18n("Not set")}
@@ -171,9 +204,11 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
             </div>
           );
         })}
-        <Button variant="secondary" className="gap-1.5" disabled={!free || mapped.length >= 10} onClick={() => free && setField(free.value, {})}>
-          <Icon name="plus" size={16} aria-hidden /> {t_i18n("Map a field")}
-        </Button>
+        <Tip content={mapBlocked} wrap="auto">
+          <Button variant="secondary" className="gap-1.5" disabled={!!mapBlocked} onClick={() => free && setField(free.value, {})}>
+            <Icon name="plus" size={16} aria-hidden /> {t_i18n("Map a field")}
+          </Button>
+        </Tip>
       </div>
 
       <SettingsFieldGrid>
@@ -182,13 +217,7 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
           label={t_i18n("Default assignee")}
           helper={t_i18n("New tickets are assigned to this Jira user. Empty: unassigned.")}
           info={t_i18n(JIRA_FIELD_INFO.assignee)}
-          error={
-            assigneeRefused && refusal
-              ? ticketingSyncRefusalText(refusal, t_i18n)
-              : options.data !== undefined && options.data.users === null
-                ? t_i18n("The project's users could not be read. Check the integration and the project, then try again.")
-                : undefined
-          }
+          error={assigneeRefused && refusal ? ticketingSyncRefusalText(refusal, t_i18n) : undefined}
         >
           <SearchableSelect
             id={`${idPrefix}-assignee`}

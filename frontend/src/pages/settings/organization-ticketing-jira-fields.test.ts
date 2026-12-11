@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_TICKETING_SYNC, ticketingSyncOf } from "@/lib/organization-profile";
 
-import { ticketingRefusalOf, ticketingSyncRefusalOf, ticketingSyncRefusalText } from "./organization-ticketing-refusal";
+import { ticketingRefusalOf, ticketingSyncRefusalOf, ticketingSyncRefusalText, ticketingSyncUnreadCause } from "./organization-ticketing-refusal";
 
 const SOURCE = readFileSync(resolve(__dirname, "OrganizationTicketingJiraFields.tsx"), "utf8");
 const CARD = readFileSync(resolve(__dirname, "OrganizationTicketingSync.tsx"), "utf8");
@@ -46,6 +46,21 @@ describe("ticketing sync refusals (#4899)", () => {
   });
 });
 
+describe("ticketing sync options read cause (UX r1 B2 of #4918)", () => {
+  it("names an unauthorized integration and links to Integrations", () => {
+    expect(ticketingSyncUnreadCause({ reason_code: "not_authorized" }, false, echo)).toEqual({
+      text: "The Jira integration is not authorized: authorize it in Integrations.",
+      integrations: true,
+    });
+  });
+
+  it("says nothing when everything was read, and the read failure otherwise", () => {
+    expect(ticketingSyncUnreadCause({ reason_code: null }, false, echo)).toBeNull();
+    expect(ticketingSyncUnreadCause(undefined, true, echo)?.text).toContain("then retry");
+    expect(ticketingSyncUnreadCause({ reason_code: "integration_missing" }, false, echo)?.integrations).toBe(false);
+  });
+});
+
 describe("ticketing sync form values (#4899)", () => {
   it("fills field_map and assignee on an older stored sync", () => {
     expect(ticketingSyncOf({ on_reopen: "linked" })).toEqual({ ...DEFAULT_TICKETING_SYNC, on_reopen: "linked", field_map: {}, assignee: "" });
@@ -74,6 +89,24 @@ describe("OrganizationTicketingJiraFields form standard (#4899)", () => {
     expect(SOURCE).toMatch(/aria-invalid=\{valueRefused \|\| undefined\}/);
     expect(SOURCE).toMatch(/aria-invalid=\{assigneeRefused \|\| undefined\}/);
     expect(SOURCE).not.toContain("toast(");
+  });
+
+  it("never shows a raw Jira field or account id where a person reads (UX r1 B1 of #4918)", () => {
+    expect(SOURCE).not.toMatch(/\?\? fieldId\b/);
+    expect(SOURCE).not.toMatch(/\|\| sync\.assignee\b/);
+    expect(SOURCE).not.toMatch(/label: fieldId\b/);
+    expect(SOURCE).not.toMatch(/description: value \}/);
+    expect(SOURCE).toContain('t_i18n("Jira user, name not read")');
+    expect(SOURCE).toContain('t_i18n("Remove {name}", { name: fieldName(fieldId) })');
+  });
+
+  it("draws the clear button of a field value inside its trigger, as the assignee picker (UX r1 B3 of #4918)", () => {
+    expect(SOURCE).not.toContain('searchable="auto"');
+  });
+
+  it("gives the disabled Map a field button its reason on a focusable wrapper (UX r1 B2 of #4918)", () => {
+    expect(SOURCE).toMatch(/<Tip content=\{mapBlocked\} wrap="auto">/);
+    expect(SOURCE).toMatch(/onClick=\{\(\) => void options\.refetch\(\)\}/);
   });
 
   it("searches the assignable users on the server", () => {

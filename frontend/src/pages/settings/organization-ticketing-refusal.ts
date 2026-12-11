@@ -62,6 +62,33 @@ export function ticketingSyncRefusalText(refusal: TicketingSyncRefusal, t_i18n: 
   return t_i18n("The project's create screen has no such field. Pick one of the fields listed.");
 }
 
+/**
+ * Why the CTEM case sync card could not read the project's fields or users, with its fix (#4899, UX r1 B2 of
+ * #4918): by the `reason_code` the sync-options route answers, never a generic "could not be read".
+ * `integrations`: the fix is in Integrations, so the card links there. `null`: everything was read.
+ */
+export function ticketingSyncUnreadCause(
+  data: { reason_code?: string | null } | undefined,
+  failed: boolean,
+  t_i18n: Translate,
+): { text: string; integrations: boolean } | null {
+  const code = failed ? "unread" : data?.reason_code;
+  if (!code) return null;
+  if (code === "not_authorized") {
+    return { text: t_i18n("The Jira integration is not authorized: authorize it in Integrations."), integrations: true };
+  }
+  if (code === "no_site") {
+    return { text: t_i18n("The Jira integration has no site or token: connect it again in Integrations."), integrations: true };
+  }
+  if (code === "integration_missing") {
+    return { text: t_i18n("The ticketing integration no longer exists: pick another integration above."), integrations: false };
+  }
+  return {
+    text: t_i18n("Jira did not return the project's fields or users. Check that the project exists and the integration can read it, then retry."),
+    integrations: false,
+  };
+}
+
 /** The sentence under the Ticketing project field: what is wrong and what to do, in the reader's language. */
 export function ticketingRefusalText(refusal: TicketingRefusal, t_i18n: Translate): string {
   if (refusal.code === "grant_jira_create_permission") {

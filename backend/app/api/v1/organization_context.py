@@ -325,6 +325,8 @@ class TicketingSyncOptions(BaseModel):
     #: The target's provider (jira, servicenow), ``None`` when no adapter (``reason`` says why).
     provider: str | None = None
     reason: str | None = None
+    #: The cause the card names and acts on: not_connected, not_authorized, no_site, integration_missing, unavailable, unread.
+    reason_code: str | None = None
     #: Jira: the create-screen custom fields ``{id: {name, values}}`` (values ``None``: free field); ``None``: not read.
     fields: dict[str, Any] | None = None
     #: Jira: the assignable users matching ``q``, ``[{account_id, name}]``; ``None``: not read.
