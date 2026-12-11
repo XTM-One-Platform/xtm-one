@@ -518,6 +518,12 @@ CTEM_VALIDATION_GATE = "ctem.validation.non_readonly"
 PIR_DRAFT_VALIDATION_GATE = "pir.draft_validation"
 PIR_DRAFT_VALIDATION_HIGH_GATE = "pir.draft_validation.high"
 PIR_DRAFT_GATE_KEYS: tuple[str, ...] = (PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE)
+#: #4968: a person's triage of the hits a hunt or baseline query returned, decided by the level
+#: and the pins like any catalog gate (impact high: waits until Low). The publication of a hunt
+#: package is the draft validation above (a draft holding a hunt rule is the high row), never a
+#: second key for the same step.
+PIR_HUNT_HITS_TRIAGE_GATE = "pir.hunt_hits_triage"
+PIR_GATE_KEYS: tuple[str, ...] = (*PIR_DRAFT_GATE_KEYS, PIR_HUNT_HITS_TRIAGE_GATE)
 GATE_OFFERED_TOOLS: dict[str, tuple[str, ...]] = {
     "ctem.analyst_review": ("apply_opencti_draft",),
     **{key: ("apply_opencti_draft",) for key in PIR_DRAFT_GATE_KEYS},
@@ -525,7 +531,7 @@ GATE_OFFERED_TOOLS: dict[str, tuple[str, ...]] = {
 
 
 def _pir_draft_gates() -> list[dict[str, Any]]:
-    """The PIR desk draft validation rows (#4971), declared once for the desk and the loop."""
+    """The PIR desk gate rows (#4971 draft validation, #4968 hunt hits), declared once for the desk and the loop."""
 
     def gate(key: str, action: str, impact: str) -> dict[str, Any]:
         return {"key": key, "action": action, "module": "opencti", "approver": "Fleet manager", "impact": impact}
@@ -540,6 +546,11 @@ def _pir_draft_gates() -> list[dict[str, Any]]:
         gate(
             PIR_DRAFT_VALIDATION_HIGH_GATE,
             "Validate a PIR desk draft holding a detection, a hunt rule or content marked above TLP:GREEN",
+            "high",
+        ),
+        gate(
+            PIR_HUNT_HITS_TRIAGE_GATE,
+            "Triage the hits a hunt or baseline query returned, recorded as evidence on the threat's CTEM case",
             "high",
         ),
     ]
@@ -1229,7 +1240,8 @@ def _loop_gates() -> list[dict[str, Any]]:
     decisions; the risk desk's register writes join ``ctem.remediation.decision``
     (impact high, logged, never waiting at the seeded level, as before). The PIR
     desk's indicator revocation is folded into ``ctem.mobilize``'s action text;
-    its draft validation is its own two rows (#4971), after the case catalog.
+    its draft validation is its own two rows (#4971) and its hunt hits triage one
+    row (#4968), after the case catalog.
     No gate names a tool (#1675).
     """
     return [

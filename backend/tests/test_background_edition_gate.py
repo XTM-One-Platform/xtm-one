@@ -2099,6 +2099,10 @@ _TOGGLE_ONLY_READERS: dict[str, str] = {
         "the manual run: the route's require_agentic_ai_licensed already answered the "
         "licence, this asks per flow whether the graph needs AI"
     ),
+    "api/v1/flow_platform.py": (
+        "a run a connected platform starts: the route's require_agentic_ai_licensed already "
+        "answered the licence, this asks per flow whether the graph needs AI, as the manual run does"
+    ),
     "api/v1/mcp_endpoint.py": "asks the switch first to state the reason, then is_chat_licensed",
     "api/v1/llm_proxy.py": "the same two-reason refusal as the MCP agent endpoint",
     "api/v1/a2a_server.py": "asks the switch first, then require_chat_enabled for the licence",

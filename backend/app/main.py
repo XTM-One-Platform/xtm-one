@@ -94,6 +94,7 @@ from app.api.v1 import (
     fleet_member_presets,
     fleets,
     flow_event_types,
+    flow_platform,
     flow_runs,
     flows,
     groups,
@@ -4468,6 +4469,9 @@ application.include_router(
 )
 application.include_router(
     platform_access_notices.router, prefix="/api/v1/platform", tags=["platform"]
+)
+application.include_router(
+    flow_platform.router, prefix="/api/v1/platform", tags=["platform"]
 )
 application.include_router(
     metrics.router

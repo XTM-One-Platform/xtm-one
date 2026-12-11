@@ -122,6 +122,9 @@ def test_the_ai_gate_is_read_at_entry_only_never_mid_execution():
         # interactive caller is refused outright rather than handed a skip
         # record — someone clicked Run and deserves the answer.
         "api/v1/flow_runs.py",
+        # The same per-flow check for a run a connected platform starts
+        # (an OpenCTI playbook step), asked before the run exists.
+        "api/v1/flow_platform.py",
         # The MCP surfaces, refused entirely with AI off (FR-029). All three ask
         # after authentication and before any work, so the endpoint states why
         # it refuses instead of disappearing.

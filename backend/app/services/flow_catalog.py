@@ -298,6 +298,8 @@ TRAINING_AND_EVALUATION_NODE_KINDS: tuple[str, ...] = (
 
 # The platform-event trigger: its kind and scopes.
 PLATFORM_EVENT_TRIGGER_KIND = "trigger.platform_event"
+#: The entry point a connected platform calls (`services/flow_platform.py`).
+PLATFORM_TRIGGER_KIND = "trigger.platform"
 PLATFORM_EVENT_SCOPE_OWN = SUBSCRIPTION_SCOPE_OWN
 PLATFORM_EVENT_SCOPE_ALL = SUBSCRIPTION_SCOPE_ALL
 
@@ -741,6 +743,53 @@ NODE_KINDS: tuple[NodeKind, ...] = (
             OutputVariable("headers", "Headers", "The incoming request headers.", type=OUTPUT_OBJECT),
         ),
         searchable_terms=("http", "callback", "hook"),
+    ),
+    NodeKind(
+        kind=PLATFORM_TRIGGER_KIND,
+        side_effect=SIDE_EFFECT_NONE,
+        category=CATEGORY_TRIGGERS,
+        label="Connected platform",
+        description=(
+            "Start the flow from a connected platform, such as an OpenCTI playbook "
+            "step, which sends its data and waits for the flow's answer."
+        ),
+        icon="Plug",
+        requires_ai=False,
+        outputs=(_OUT,),
+        config_fields=(
+            ConfigField(
+                "description",
+                "Description",
+                FIELD_TEXTAREA,
+                help=(
+                    "What the flow does with what it receives, shown in the "
+                    "platform's flow picker. The flow is offered there once it "
+                    "is active."
+                ),
+                placeholder="Re-checks the indicators about to expire and keeps the ones still malicious.",
+            ),
+        ),
+        output_variables=(
+            OutputVariable(
+                "document",
+                "Document",
+                "The JSON the platform sent, such as an OpenCTI playbook's STIX bundle.",
+                type=OUTPUT_OBJECT,
+            ),
+            OutputVariable(
+                "instructions",
+                "Instructions",
+                "The text the platform sent with it, if any.",
+                type=OUTPUT_TEXT,
+            ),
+            OutputVariable(
+                "platform",
+                "Platform",
+                "The platform that started the run, such as opencti.",
+                type=OUTPUT_TEXT,
+            ),
+        ),
+        searchable_terms=("opencti", "playbook", "platform", "integration", "api"),
     ),
     NodeKind(
         kind="trigger.integration_event",
