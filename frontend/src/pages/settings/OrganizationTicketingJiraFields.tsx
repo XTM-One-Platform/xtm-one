@@ -107,7 +107,7 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
           const fieldRefused = rowRefused && !refusal?.severity;
           const rowId = `${idPrefix}-field-${fieldId}`;
           return (
-            <div key={fieldId} className="space-y-2 rounded-md border border-default-primary p-3" data-testid="settings.organization.ticketing-field-row">
+            <div key={fieldId} className="space-y-2 rounded-md border border-elevation-subtle p-3" data-testid="settings.organization.ticketing-field-row">
               <div className="flex items-start gap-2">
                 <SettingsField id={rowId} label={t_i18n("Jira field")} info={t_i18n(JIRA_FIELD_INFO.field_map)} error={fieldRefused && refusal ? ticketingSyncRefusalText(refusal, t_i18n) : undefined} className="flex-1">
                   <SearchableSelect
