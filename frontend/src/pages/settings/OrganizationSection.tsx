@@ -101,6 +101,7 @@ import { OrganizationProposalsCard } from "./OrganizationProposalsCard";
 import { OrganizationEvidenceHealthCard } from "./OrganizationEvidenceHealthCard";
 import { OrganizationOutsideLensCard } from "./OrganizationOutsideLensCard";
 import { OrganizationFxRatesCard } from "./OrganizationFxRatesCard";
+import { CaseRoutingCard } from "../xtm-one/ctem/CaseRoutingCard";
 import {
   PROFILE_CARD_PARAM,
   PROFILE_CARD_TAB,
@@ -1777,6 +1778,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           </SettingsCard>
           {/* The reference rates (#1773): their own card, saved through PATCH alone. The PIR details open from each PIR of the Prioritization policy card (#1974). */}
           {!editing && <OrganizationFxRatesCard id={`${fieldId}-fx_rates`} />}
+          {/* How a case gets its owner and the default case owner (#4963): its own card, saved through PATCH alone. */}
+          {!editing && <CaseRoutingCard id={`${fieldId}-case_routing`} />}
           </div>
           )}
 
