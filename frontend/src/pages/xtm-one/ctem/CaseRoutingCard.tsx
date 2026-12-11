@@ -74,9 +74,9 @@ function stepSource(step: CtemCaseRoutingBasis, routing: CtemCaseRouting, t: Tra
       return t("The account or team below, used when no asset group or primary asset has an owner.");
     default:
       return routing.decide_groups.length === 1
-        ? t("The group {name}, as a team: the only group that decides with notifications on, set in Settings > Groups.", { name: routing.decide_groups[0] })
+        ? t("The group {name}, as a team: the only group that decides with notifications on, set in Administration > Users and groups > Groups.", { name: routing.decide_groups[0] })
         : routing.decide_groups.length > 1
-          ? t("The first member of the groups that decide with notifications on ({names}), set in Settings > Groups.", { names: list(routing.decide_groups) })
+          ? t("The first member of the groups that decide with notifications on ({names}), set in Administration > Users and groups > Groups.", { names: list(routing.decide_groups) })
           : t("No group decides with notifications on: the first active administrator.");
   }
 }
