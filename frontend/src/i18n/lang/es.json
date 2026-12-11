@@ -24240,5 +24240,10 @@
   "{names} and {count, plural, one {# more} other {# more}}": "{names} y {count, plural, one {# más} other {# más}}",
   "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {y # activo más} other {y # activos más}}",
   "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {En # activo las fuentes no coinciden: cuenta la lectura más reciente, la anterior no se cuenta} other {En # activos las fuentes no coinciden: cuenta la lectura más reciente, las anteriores no se cuentan}}",
-  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} leyó {version} el {date}; {olderSource} leyó {olderVersion} el {olderDate}"
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} leyó {version} el {date}; {olderSource} leyó {olderVersion} el {olderDate}",
+  "None chosen: every source.": "Ninguna elegida: todas las fuentes.",
+  "Every source": "Todas las fuentes",
+  "Reading the sources...": "Leyendo las fuentes...",
+  "No source added yet": "Aún no se ha añadido ninguna fuente",
+  "No matching sources.": "Ninguna fuente coincide."
 }

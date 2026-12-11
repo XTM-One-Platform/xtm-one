@@ -24240,5 +24240,10 @@
   "{names} and {count, plural, one {# more} other {# more}}": "{names} and {count, plural, one {# more} other {# more}}",
   "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {and # more asset} other {and # more assets}}",
   "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}",
-  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}"
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}",
+  "None chosen: every source.": "None chosen: every source.",
+  "Every source": "Every source",
+  "Reading the sources...": "Reading the sources...",
+  "No source added yet": "No source added yet",
+  "No matching sources.": "No matching sources."
 }
