@@ -17979,6 +17979,7 @@
   "A ticket, a change or a validation run.": "チケット、変更、または検証の実行。",
   "About cases": "ケースについて",
   "Accept risk": "リスクを受容",
+  "Close without re-test": "再テストなしでクローズ",
   "Added a note": "メモを追加",
   "Added an issue": "課題を追加",
   "All visible to you": "すべて表示可能",
@@ -24152,5 +24153,13 @@
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, other {# 件の送信先で失敗}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {記録されたシグナルはありません} other {# 件のシグナルを記録}}",
   "{count, plural, one {# source added} other {# sources added}}": "{count, plural, other {# 件のソースを追加済み}}",
-  "No source matches": "一致するソースはありません"
+  "No source matches": "一致するソースはありません",
+  "{name} chose {option}": "{name} が {option} を選択",
+  "{name} answered in their own words": "{name} が自由記述で回答",
+  "Answered by {name}": "{name} が回答",
+  "Asked of {who}": "依頼先: {who}",
+  "Waiting {wait}": "待機中: {wait}",
+  "Deadline {date}": "期限: {date}",
+  "Hide details": "詳細を隠す",
+  "Production change": "本番環境の変更"
 }
