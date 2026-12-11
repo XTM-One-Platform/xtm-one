@@ -860,6 +860,7 @@ async def release_pass_held(
             row.state = "new"
             row.decision = {"released": {"from": CAP_HELD_REASON_CODE, "at": at.isoformat()}}
             row.updated_at = at - UNDECIDED_GRACE - timedelta(seconds=1)
+            row.gate_attempted_at = row.updated_at  # #4972: the recheck clock, past the grace too
         await db.flush()
     return {
         "dry_run": dry_run,

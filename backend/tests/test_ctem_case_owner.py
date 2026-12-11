@@ -337,6 +337,11 @@ def _sweep(monkeypatch: pytest.MonkeyPatch, route: owner_of.Route, calls: list[A
     monkeypatch.setattr(owner_of, "case_asset_names", no_running)
     monkeypatch.setattr(owner_of, "primary_asset_owners", owners)
     monkeypatch.setattr(owner_of, "_fallback_marks", no_marks)
+
+    async def no_default(_db: Any, _org: Any) -> str:
+        return ""
+
+    monkeypatch.setattr(owner_of, "default_owner", no_default)
     _no_decider(monkeypatch, (SAM, "fallback: CTEM decider (administrator)"))
 
     from app.services import platform_events
