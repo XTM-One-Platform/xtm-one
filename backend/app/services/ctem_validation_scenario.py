@@ -15,9 +15,13 @@ test), and the platform states it on the ``ctem.validation.non_readonly`` card:
 - :func:`scenario_of` / :func:`scenario_for`: the newest scenario, and the case
   page's ``scenario`` (link and figures), name and link to an OpenAEV reader only;
 - :func:`complete_gate_ask`: the validation card keyed by the case carries the
-  scenario and the threat package in ``links``, and, when the scenario is not
-  playable, opens with "Scenario not playable" and offers the three options
-  below instead of a launch, whatever the agent wrote; on a patch (upgrade) case,
+  scenario and the threat package in ``links``. A scenario playable in part (#4817:
+  at least one playable technique, some untested) keeps a launch of the playable
+  part, says what it will not test, and offers the completion only while one can
+  still add a payload; techniques no scoped platform can run never count against
+  playability. A scenario with no playable technique opens with "Scenario not
+  playable" and offers the three options below instead of a launch, whatever the
+  agent wrote; the recommendation is never the cleanup by fallback; on a patch (upgrade) case,
   which validation evidence never closes, every agent option but a plain launch
   is kept in its order, each saying whether its pass closes the case (a version
   read or remediation evidence closes it, a cleanup or a validation does not),
@@ -81,18 +85,29 @@ _COMPLETE = re.compile(r"\b(?:complete|completes|completion|build|builds|payload
 #: A plain launch of the scenario: never offered on a not-playable card (#2468), whoever wrote it.
 _LAUNCH = re.compile(r"^\s*(?:launch|run|play|start)\b", re.I)
 #: The intent each stock not-playable option carries, by its key in :data:`NOT_PLAYABLE_OPTIONS`.
-_STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup"}
+_STOCK_INTENT = {"A": "complete", "B": "manual", "C": "cleanup", "L": "launch"}
 #: Which stock option a card short of room keeps first (#4587): the exit that stops and cleans up, then the
 #: manual validation, then the completion that builds payloads, the least needed on a not-playable card.
-_STOCK_NEED = {"V": 0, "C": 1, "B": 2, "A": 3}
+_STOCK_NEED = {"L": -1, "V": 0, "C": 1, "B": 2, "A": 3}
 #: A letter an agent put before its label (``(C) Do not run``, ``B. Validate``): keys are rewritten by position.
 _LETTER_PREFIX = re.compile(r"^\s*(?:\(?[A-H]\)|[A-H][.:)])\s+")
 #: A sentence a shortened text keeps first: a figure or a request to the person deciding (#2749).
 _KEEP_SENTENCE = re.compile(r"\d|\?|\b(?:please|give|tell|confirm|provide|state|explain|reply|answer|choose)\b", re.I)
 #: Characters of a raw list a person should not read in the not-playable line (#2683).
 _RAW_LIST = re.compile(r"[\[\]{}\"]")
-#: ``playable/total``, the ``from`` value of a scenario event.
-_FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:\|(.*))?$", re.S)
+#: ``playable/total[/incompatible][+c][|tests][|inc=...;miss=...;why=...]``, the ``from`` value of a scenario
+#: event (#4817: the incompatible count, ``+c`` once a completion ran, the untested technique ids).
+_FIGURES = re.compile(r"^(\d{1,4})/(\d{1,4})(?:/(\d{1,4}))?(\+c)?(?:\|([^|]*))?(?:\|(.*))?$", re.S)
+#: A MITRE ATT&CK technique id (#4817).
+_TECHNIQUE = re.compile(r"^T\d{4}(?:\.\d{3})?$")
+#: The ``from`` column of a case event holds at most this many characters.
+_MAX_FIGURES_CHARS = 300
+#: The first words of the card of a scenario that is playable in part (#4817).
+PARTIAL_LEAD = "Partial scenario:"
+#: The question of a card whose scenario is playable in part: the launch of the playable part is kept (#4817).
+PARTIAL_QUESTION = "The scenario tests part of the threat: how should the case be validated?"
+#: What a partial launch says it is (#4817): never a full validation of the threat.
+PARTIAL_RUN = "A run validates only the playable part, never the whole threat."
 #: An OpenAEV scenario page, with or without the tenant segment.
 _SCENARIO_URL = re.compile(
     r"^https?://[^\s/?#]+(?:/[A-Za-z0-9._-]+)*/scenarios/([0-9a-fA-F-]{36})(?:/[A-Za-z0-9._-]*)?$"
@@ -153,20 +168,71 @@ def _int(value: object) -> int | None:
     return number if number >= 0 else None
 
 
-def playability(total: int, playable: int) -> dict[str, Any]:
-    """``{techniques_total, techniques_playable, techniques_missing, playable}`` (pure).
+def playability(total: int, playable: int, incompatible: int = 0) -> dict[str, Any]:
+    """``{techniques_total, techniques_playable, techniques_missing, techniques_incompatible,
+    techniques_missing_emulable, playable}`` (pure).
 
-    Playable only when every technique of the package has an enabled inject carrying
-    a payload; a scenario with no technique is never playable.
+    Playable when every technique the scoped platforms can emulate has an enabled inject carrying a
+    payload (#4817): *incompatible* techniques (no scoped platform can run them, Linux-only techniques on
+    Windows targets) are never counted against it. A scenario with no playable technique never is.
     """
     total = max(int(total), 0)
     playable = min(max(int(playable), 0), total)
+    incompatible = min(max(int(incompatible), 0), total - playable)
+    emulable_missing = total - playable - incompatible
     return {
         "techniques_total": total,
         "techniques_playable": playable,
         "techniques_missing": total - playable,
-        "playable": total > 0 and playable == total,
+        "techniques_incompatible": incompatible,
+        "techniques_missing_emulable": emulable_missing,
+        "playable": total > 0 and playable > 0 and emulable_missing == 0,
     }
+
+
+def _technique_ids(raw: object, field: str) -> list[str]:
+    """The technique ids of *raw* (a list, or a comma-separated text), deduplicated in order (#4817)."""
+    from app.services import ctem_cases as rules
+
+    if raw is None or raw == "":
+        return []
+    items = raw.split(",") if isinstance(raw, str) else raw if isinstance(raw, list) else None
+    if items is None:
+        raise rules.CaseRuleError(f"scenario.{field} must be a list of ATT&CK technique ids (T1059.004)")
+    ids: list[str] = []
+    for item in items:
+        value = str(item or "").strip().upper()
+        if not value:
+            continue
+        if not _TECHNIQUE.match(value):
+            raise rules.CaseRuleError(f"scenario.{field}: {value[:40]!r} is no ATT&CK technique id (T1059.004)")
+        if value not in ids:
+            ids.append(value)
+    return ids
+
+
+def _gap_segment(incompatible: list[str], missing: list[str], reason: str) -> str:
+    parts = []
+    if incompatible:
+        parts.append("inc=" + ",".join(incompatible))
+    if missing:
+        parts.append("miss=" + ",".join(missing))
+    if reason:
+        parts.append("why=" + reason)
+    return ";".join(parts)
+
+
+def _parse_gap(raw: str | None) -> dict[str, Any]:
+    out: dict[str, Any] = {"incompatible_ids": [], "missing_ids": [], "incompatible_reason": None}
+    for part in str(raw or "").split(";"):
+        name, _, value = part.partition("=")
+        if name == "inc":
+            out["incompatible_ids"] = [v for v in value.split(",") if v]
+        elif name == "miss":
+            out["missing_ids"] = [v for v in value.split(",") if v]
+        elif name == "why":
+            out["incompatible_reason"] = value.strip() or None
+    return out
 
 
 def record_scenario(
@@ -211,17 +277,38 @@ def record_scenario(
             "scenario.techniques_total and scenario.techniques_playable are counts read from the scenario: the "
             "techniques of the package, and those with at least one enabled inject carrying a payload"
         )
+    # #4817: the techniques no scoped platform can emulate, and the emulable ones still without a payload.
+    incompatible_ids = _technique_ids(scenario.get("incompatible_techniques"), "incompatible_techniques")
+    missing_ids = _technique_ids(scenario.get("missing_techniques"), "missing_techniques")
+    incompatible = _int(scenario.get("techniques_incompatible"))
+    incompatible = len(incompatible_ids) if incompatible is None else incompatible
+    if incompatible < len(incompatible_ids) or playable + incompatible > total:
+        raise rules.CaseRuleError(
+            "scenario.techniques_incompatible counts the techniques no scoped platform can emulate: at least "
+            "the ids of incompatible_techniques, and with techniques_playable at most techniques_total"
+        )
+    if set(incompatible_ids) & set(missing_ids):
+        raise rules.CaseRuleError("a technique is either incompatible with the scoped platforms or missing, not both")
+    reason = " ".join(str(scenario.get("incompatible_reason") or "").replace("|", " ").replace(";", ",").split())
+    completed = scenario.get("completion_ran") is True
     items = _fit(playable_items(scenario.get("playable_tests")), _MAX_TESTS_CHARS)
     tests = "; ".join(items) or None
-    head = f"{playable}/{total}"
+    head = f"{playable}/{total}" + (f"/{incompatible}" if incompatible else "") + ("+c" if completed else "")
+    gap = _gap_segment(incompatible_ids, missing_ids, reason[:60])
+    room = _MAX_FIGURES_CHARS - len(head) - len(gap) - 2
+    if room < 0:
+        # The ids never cost the figures: a list too long for the event is cut to its counts.
+        gap = _gap_segment([], [], reason[:60])
+        room = _MAX_FIGURES_CHARS - len(head) - len(gap) - 2
     # The ``from`` value keeps the tests that fit whole; the ``reason`` keeps every one (#4842).
-    shown = "; ".join(_fit(items, _MAX_FIGURES_CHARS - len(head) - 1))
+    shown = "; ".join(_fit(items, max(room, 0)))
+    figures = head + (f"|{shown}" if shown or gap else "") + (f"|{gap}" if gap else "")
     name = " ".join(str(scenario.get("name") or "").split())[:300] or None
     stored = {
         "scenario_id": scenario_id,
         "name": name,
         "url": url or None,
-        "figures": head + (f"|{shown}" if shown else ""),
+        "figures": figures,
         "playable_tests": tests,
     }
     if previous and all(previous.get(k) == v for k, v in stored.items()):
@@ -262,8 +349,9 @@ def _figures(raw: object) -> tuple[dict[str, Any], str | None]:
     found = _FIGURES.match(str(raw or ""))
     if found is None:
         return {}, None
-    tests = (found.group(3) or "").strip() or None
-    return playability(int(found.group(2)), int(found.group(1))), tests
+    tests = (found.group(5) or "").strip() or None
+    figures = playability(int(found.group(2)), int(found.group(1)), int(found.group(3) or 0))
+    return {**figures, "completion_ran": bool(found.group(4)), **_parse_gap(found.group(6))}, tests
 
 
 def scenario_of(events: list[Any]) -> dict[str, Any] | None:
@@ -387,6 +475,115 @@ def not_playable_line(
     elif not found.get("techniques_playable"):
         line += "; no inject of the scenario can run"
     return line + "."
+
+
+def _ids_text(ids: list[str], count: int) -> str:
+    """*count* techniques named by their ids when known, at most six, the rest counted (pure, #4817)."""
+    shown = [i for i in ids if _TECHNIQUE.match(i)][:6]
+    if not shown:
+        return ""
+    more = count - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def is_partial(found: Mapping[str, Any] | None) -> bool:
+    """Whether *found* plays part of the threat: some techniques playable, some untested (pure, #4817)."""
+    if not found or found.get("techniques_total") is None:
+        return False
+    return bool(found.get("techniques_playable")) and bool(found.get("techniques_missing"))
+
+
+def untested(found: Mapping[str, Any]) -> dict[str, Any]:
+    """What a run of *found* does not test (pure, #4817): ``{count, ids, emulable, incompatible, text}``.
+
+    *emulable*: the untested techniques a scoped platform could run (no payload yet); *incompatible*: those
+    no scoped platform can run. *text* names them in plain words, ids and reason included when recorded.
+    """
+    incompatible = int(found.get("techniques_incompatible") or 0)
+    emulable = found.get("techniques_missing_emulable")
+    emulable = max(int(found.get("techniques_missing") or 0) - incompatible, 0) if emulable is None else int(emulable)
+    missing_ids = list(found.get("missing_ids") or [])
+    incompatible_ids = list(found.get("incompatible_ids") or [])
+    parts = []
+    if emulable:
+        named = _ids_text(missing_ids, emulable)
+        parts.append(f"{emulable} without a payload" + (f" ({named})" if named else ""))
+    if incompatible:
+        named = _ids_text(incompatible_ids, incompatible)
+        reason = _plain(found.get("incompatible_reason"))
+        detail = ", ".join(p for p in (named, reason) if p)
+        parts.append(f"{incompatible} not runnable on the scoped platforms" + (f" ({detail})" if detail else ""))
+    return {
+        "count": emulable + incompatible,
+        "ids": missing_ids + incompatible_ids,
+        "emulable": emulable,
+        "incompatible": incompatible,
+        "text": "; ".join(parts),
+    }
+
+
+def partial_line(found: Mapping[str, Any]) -> str:
+    """The first line of the card of a scenario playable in part, from its figures (pure, #4817)."""
+    playable = found.get("techniques_playable") or 0
+    total = found.get("techniques_total") or 0
+    gap = untested(found)
+    line = f"{PARTIAL_LEAD} {playable} of {total} techniques are playable"
+    if gap["count"]:
+        line += f"; {gap['count']} will not be tested: {gap['text']}"
+    return f"{line}. {PARTIAL_RUN}"
+
+
+def _coverage(found: Mapping[str, Any]) -> str:
+    """What a partial launch plays and leaves untested, for its label (pure, #4817)."""
+    gap = untested(found)
+    named = _ids_text(gap["ids"], gap["count"])
+    return f"{gap['count']} not tested" + (f": {named}" if named else "")
+
+
+def partial_launch_option(found: Mapping[str, Any]) -> dict[str, str]:
+    """The stock launch of the playable part of *found* (pure, #4817)."""
+    from app.services.decision_ask import MAX_LABEL_CHARS, fit
+
+    playable = found.get("techniques_playable") or 0
+    noun = "technique" if playable == 1 else "techniques"
+    label = f"Play the {playable} playable {noun} ({_coverage(found)})"
+    if len(label) > MAX_LABEL_CHARS:
+        label = f"Play the {playable} playable {noun} ({untested(found)['count']} not tested)"
+    return {
+        "key": "L",
+        "label": fit(label, MAX_LABEL_CHARS),
+        "effect": _launch_effect("Launch the scenario as it is.", found),
+    }
+
+
+def _launch_effect(effect: str, found: Mapping[str, Any]) -> str:
+    """*effect* of a launch option, then what it does not test, said once (pure, #4817)."""
+    from app.services.decision_ask import MAX_EFFECT_CHARS, fit
+
+    if PARTIAL_RUN in effect:
+        return effect
+    gap = untested(found)
+    suffix = f" Not tested: {gap['text']}. {PARTIAL_RUN}" if gap["text"] else f" {PARTIAL_RUN}"
+    return f"{fit(effect.strip(), max(MAX_EFFECT_CHARS - len(suffix), 40))}{suffix}".strip()
+
+
+def partial_validation(events: list[Any]) -> dict[str, Any] | None:
+    """What a validation run of the case's scenario leaves untested, when it plays part of the threat (pure, #4817).
+
+    ``{note, ids, conclusive}``: the note the validation entry carries (the count, the ids and the reason),
+    the untested ids, and ``False`` when an untested technique could run on the scoped platforms (no payload
+    yet): such a pass never reads as a validation of the threat. Untested techniques no scoped platform can
+    run are named but leave the result as it is. ``None`` when the scenario plays every technique.
+    """
+    found = scenario_of(events)
+    if found is None or not is_partial(found):
+        return None
+    gap = untested(found)
+    note = (
+        f"partial scenario: {found.get('techniques_playable')} of {found.get('techniques_total')} techniques played; "
+    )
+    note += f"not tested: {gap['text'] or gap['count']}."
+    return {"note": note, "ids": gap["ids"], "conclusive": None if not gap["emulable"] else False}
 
 
 def _is_version_check(entry: Mapping[str, Any]) -> bool:
@@ -548,6 +745,44 @@ def _agent_option(option: Mapping[str, Any], key: str) -> dict[str, Any]:
     return {**dict(option), "key": key, "label": _label(option), "effect": effect}
 
 
+def _is_stock_launch(option: Mapping[str, Any]) -> bool:
+    """Whether *option* is the partial launch the platform wrote on an earlier pass (pure, #4817)."""
+    return str(option.get("label") or "").startswith("Play the ") and PARTIAL_RUN in str(option.get("effect") or "")
+
+
+def can_complete(found: Mapping[str, Any] | None) -> bool:
+    """Whether a completion can still add a payload to *found* (pure, #4817).
+
+    Never once a completion ran (the scenario records it) or when every untested technique is one no
+    scoped platform can run: "Complete the scenario" is then never offered again, so the gate never loops.
+    """
+    if not found or found.get("completion_ran"):
+        return False
+    return bool(untested(found)["emulable"])
+
+
+def _partial_given(options: list[Mapping[str, Any]], found: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The agent options a partial card keeps (pure, #4817): launches stay, a completion only while one can add."""
+    completable = can_complete(found)
+    return [o for o in options if not _is_stock_launch(o) and (completable or _intent(o) != "complete")]
+
+
+def _fallback(options: list[dict[str, Any]], partial: Mapping[str, Any] | None) -> str | None:
+    """The recommendation when the agent's is not on the card: never the cleanup (pure, #4817).
+
+    The completion when the card offers it (it is offered only while it can add a payload), else on a
+    partial card the launch of the playable part, then the manual validation, then the first option that is
+    no cleanup.
+    """
+    order = ["complete"] + (["launch"] if partial is not None else []) + ["manual"]
+    for intent in order:
+        found = next((str(o["key"]) for o in options if _intent(o) == intent), None)
+        if found is not None:
+            return found
+    kept = next((str(o["key"]) for o in options if _intent(o) != "cleanup"), None)
+    return kept or (str(options[0]["key"]) if options else None)
+
+
 def _fit_stock(wanted: list[dict[str, str]], room: int) -> list[dict[str, str]]:
     """The stock options of *wanted* that fit in *room*, chosen by need and shown in *wanted*'s order (pure).
 
@@ -559,7 +794,7 @@ def _fit_stock(wanted: list[dict[str, str]], room: int) -> list[dict[str, str]]:
 
 
 def _patch_options(
-    ask: Mapping[str, Any], *, version_check_failed: bool = False
+    ask: Mapping[str, Any], *, version_check_failed: bool = False, partial: Mapping[str, Any] | None = None
 ) -> tuple[list[dict[str, Any]], str | None]:
     """The options of a not-playable card of a patch case and its recommendation.
 
@@ -593,16 +828,33 @@ def _patch_options(
     given = [
         o
         for o in (ask.get("options") or [])
-        if isinstance(o, Mapping) and (o.get("label"), o.get("effect")) not in standard and _intent(o) != "launch"
-    ][:MAX_OPTIONS]
+        if isinstance(o, Mapping)
+        and (o.get("label"), o.get("effect")) not in standard
+        and (partial is not None or _intent(o) != "launch")
+    ]
+    if partial is not None:
+        # #4817: a scenario playable in part keeps its launches; a completion only while one can add.
+        given = _partial_given(given, partial)
+    given = given[:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
     closing = any(_closes_patch_case(o) for o in given)
-    wanted = ([] if closing else [VERSION_CHECK_OPTION]) + [
-        o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered
-    ]
+    wanted = (
+        ([partial_launch_option(partial)] if partial is not None and "launch" not in covered else [])
+        + ([] if closing else [VERSION_CHECK_OPTION])
+        + [
+            o
+            for o in NOT_PLAYABLE_OPTIONS
+            if _STOCK_INTENT[o["key"]] not in covered
+            and (partial is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(partial))
+        ]
+    )
     stock = _fit_stock(wanted, MAX_OPTIONS - len(given))
     keys = iter("ABCDEFGH")
     options = [_agent_option(option, next(keys)) for option in given]
+    if partial is not None:
+        options = [
+            {**o, "effect": _launch_effect(o["effect"], partial)} if _intent(o) == "launch" else o for o in options
+        ]
     recommended = str(ask.get("recommendation") or "")
     recommendation: str | None = None
     for source, option in zip(given, options, strict=True):
@@ -626,13 +878,17 @@ def _patch_options(
                 effect = VERSION_CHECK_FAILED_EFFECT
             else:
                 recommendation = recommendation or key
+        elif _STOCK_INTENT[option["key"]] == "launch":
+            effect = f"{PATCH_AGENT_NOT_CLOSING.strip()} {effect}"
         elif _STOCK_INTENT[option["key"]] != "cleanup":
             effect = fit(effect.rstrip(".") + PATCH_NOT_CLOSING, MAX_EFFECT_CHARS)
         options.append({**option, "key": key, "effect": effect})
-    return options, recommendation or (options[0]["key"] if options else None)
+    return options, recommendation or _fallback(options, partial)
 
 
-def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
+def _threat_options(
+    ask: Mapping[str, Any], partial: Mapping[str, Any] | None = None
+) -> tuple[list[dict[str, Any]], str | None]:
     """The options of a not-playable card of a case that is no patch case and its recommendation (pure,
     #2970).
 
@@ -642,7 +898,12 @@ def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str |
     :data:`~app.services.decision_ask.MAX_OPTIONS`, the reject and clean-up exit kept first when room is short
     (:func:`_fit_stock`, #4587). The recommendation is the agent's when its option is
     kept, else the first agent option, else the first stock option: the stock set never overwrites the
-    agent's options and the completion is never forced over them.
+    agent's options and the completion is never forced over them. When the agent's recommendation was
+    dropped, the fallback is never the cleanup (:func:`_fallback`, #4817).
+
+    *partial* (#4817): the scenario plays part of the threat. The agent's launches are kept, each saying
+    what it does not test, and the stock launch of the playable part is added when the agent wrote none;
+    the completion is offered only while one can still add a payload (:func:`can_complete`).
     """
     from app.services.decision_ask import MAX_OPTIONS
 
@@ -653,20 +914,33 @@ def _threat_options(ask: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str |
         if isinstance(o, Mapping)
         and (o.get("label"), o.get("effect")) not in standard
         and str(o.get("effect") or "").strip()
-        and _intent(o) != "launch"
-    ][:MAX_OPTIONS]
+        and (partial is not None or _intent(o) != "launch")
+    ]
+    if partial is not None:
+        given = _partial_given(given, partial)
+    given = given[:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
-    wanted = [o for o in NOT_PLAYABLE_OPTIONS if _STOCK_INTENT[o["key"]] not in covered]
+    wanted = ([partial_launch_option(partial)] if partial is not None and "launch" not in covered else []) + [
+        o
+        for o in NOT_PLAYABLE_OPTIONS
+        if _STOCK_INTENT[o["key"]] not in covered
+        and (partial is None or _STOCK_INTENT[o["key"]] != "complete" or can_complete(partial))
+    ]
     stock = _fit_stock(wanted, MAX_OPTIONS - len(given))
     keys = iter("ABCDEFGH")
     options = [{**dict(o), "key": next(keys), "label": _label(o)} for o in given]
+    if partial is not None:
+        options = [
+            {**o, "effect": _launch_effect(str(o.get("effect") or ""), partial)} if _intent(o) == "launch" else o
+            for o in options
+        ]
     recommended = str(ask.get("recommendation") or "")
     recommendation = next(
         (option["key"] for source, option in zip(given, options, strict=True) if str(source.get("key")) == recommended),
         None,
     )
     options.extend({**dict(o), "key": next(keys)} for o in stock)
-    return options, recommendation or (options[0]["key"] if options else None)
+    return options, recommendation or _fallback(options, partial)
 
 
 def complete_ask(
@@ -705,7 +979,21 @@ def complete_ask(
             known.add(link["url"])
     if links:
         out["links"] = links[:5]
-    if found and found.get("techniques_total") is not None and not found.get("playable"):
+    if found is not None and is_partial(found):
+        # #4817: at least one inject plays: the launch of the playable part is always kept, the card says
+        # what will not be tested, and the completion is offered only while it can still add a payload.
+        head = partial_line(found)
+        rest = full_context(out)
+        out["question"] = PARTIAL_QUESTION
+        if patch_case:
+            out["options"], out["recommendation"] = _patch_options(
+                ask, version_check_failed=version_check_failed, partial=found
+            )
+        else:
+            out["options"], out["recommendation"] = _threat_options(ask, found)
+        if not rest.startswith(PARTIAL_LEAD):
+            out = lead_full_context(out, head, rest, _MAX_CONTEXT_CHARS, keep=_keeps_sentence)
+    elif found and found.get("techniques_total") is not None and not found.get("playable"):
         named_package = bool(package and package.get("name") and package.get("name") == threat)
         head = not_playable_line(found, threat, checks_ran=checks_ran, package=named_package)
         # The agent's whole context, its part the card cut included (#2800).
