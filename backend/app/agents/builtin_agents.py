@@ -3577,7 +3577,9 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "asset set to that exact asset name, once per asset, and cite the case id and state of any "
     "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
     "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
-    "'no case' without that read."
+    "'no case' without that read. Record every side finding in update_ctem_case side_findings "
+    "(subject, subject_kind, trigger_path, source, evidence), never only in a note: each becomes a "
+    "signal, and no close happens before it is recorded."
 )
 
 
@@ -3644,10 +3646,6 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "Each phase (scoping, validation, mobilization) ends on one case note written with "
             "update_ctem_case, `Verdict PHASE: proven affected | proven not affected | unproven`, "
             "then its evidence in one line; the newest verdict of a phase is the one that holds. "
-            "Scoping also writes update_ctem_case scoping {verdict, relevance {score, bar, relevant, "
-            "override}, factors [{name, score, applicable, basis}], assets [{name, primary, basis}], hunts "
-            "[{source, query_summary, window, result}], context_fields, refs {run_id, task_id, stix_ids}, "
-            "summary}: the analyst's figures as given, never recomputed. "
             "On ctem_case.validation_finished: an OpenAEV result the case waits on arrived "
             "(the openaev block names the simulation, atomic test or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "

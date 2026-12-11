@@ -1083,10 +1083,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
         expected_state: str = "",
-        scoping: dict[str, Any] | None = None,
+        side_findings: list[dict[str, Any]] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_case_side_findings as side
         from app.services import ctem_case_write_guard as write_guard
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
@@ -1108,6 +1109,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             due = _when(due_at)
         except ValueError:
             return "due_at must be an ISO-8601 date and time."
+        try:
+            # #4994: a side finding is checked against the signal rules before any write.
+            findings = side.parse(side_findings)
+        except side.SideFindingError as exc:
+            return f"Refused: {exc}. Nothing was changed."
         committed = False
         try:
             async with async_session() as db:
@@ -1217,6 +1223,31 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                 # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
                 owner_events = case_loop.PendingEvents()
+                side_written: list[dict[str, Any]] = []
+                if findings:
+                    # #4994: recorded as signals at once, before a close this call asks for reads them.
+                    outcomes: list[Any] = []
+                    for finding in findings:
+                        event, refused = await side.record(
+                            db,
+                            case,
+                            finding,
+                            actor=agent_id or rules.SYSTEM_ACTOR,
+                            now=datetime.now(UTC),
+                            recorded_via="tool",
+                            agent_id=agent_id,
+                            pending=outcomes,
+                        )
+                        side_written.append(
+                            {
+                                "subject": finding.subject,
+                                "signal": getattr(event, "issue", None),
+                                "recorded": refused is None,
+                                "why": refused,
+                            }
+                        )
+                    side.merge_pending(owner_events, outcomes)
+                    await db.flush()
                 await store.update_case(
                     db,
                     case,
@@ -1266,9 +1297,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 if risk is not None:
                     case_loop.record_risk(db, case, risk, actor=agent_id)
-                if scoping is not None and not case_loop.record_scoping(db, case, scoping, before, actor=agent_id):
-                    # The same end-of-scoping record again (a retry, #4954): written once.
-                    unchanged.append("scoping")
                 if request_loop:
                     # #4353: the supported way to run the loop again on one open case.
                     if case.state in CLOSED_STATES:
@@ -1339,13 +1367,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("scenario", scenario),
                                     ("evidence_request", evidence_request),
                                     ("risk", risk),
-                                    ("scoping", scoping),
                                     ("request_loop", request_loop or None),
+                                    ("side_findings", side_findings or None),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
                             "unchanged": unchanged,
                             "history_written": written,
+                            **({"side_findings": side_written} if side_written else {}),
                         }
                     }
                 )
@@ -3019,7 +3048,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="update_ctem_case",
             description=(
                 "Change a CTEM case; applied_change passes gate ctem.production_change. "
-                "resolved needs evidence, reopen a reason; accepted_risk/dismissed need a person. "
+                "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. "
                 "reason, evidence: 2000 chars. Busy: retry."
             ),
             input_schema={
@@ -3034,7 +3063,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "resolved: not_relevant = out of scope.",
+                        "description": "resolved: not_relevant closes out of scope.",
                     },
                     "exploitation": {
                         "type": "array",
@@ -3064,7 +3093,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "gate": {
                         "type": "object",
-                        "description": "Catalog gate outcome; by: level|pin if auto.",
+                        "description": ("A catalog gate outcome; by: level|pin when automatic."),
                         "properties": {
                             "key": {"type": "string"},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
@@ -3102,7 +3131,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": "Fix pushed by an integration.",
+                        "description": "A fix pushed via an integration.",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -3139,10 +3168,14 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Open case: rerun loop; needs reason.",
+                        "description": "Open case: rerun the loop; needs reason.",
                     },
-                    "scoping": {"type": "object"},
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
+                    "side_findings": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence",
+                    },
                 },
                 "required": ["case_id"],
             },
