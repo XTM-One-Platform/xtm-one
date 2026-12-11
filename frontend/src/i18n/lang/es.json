@@ -24070,6 +24070,7 @@
   "Open the destination in the CTEM signals configuration, read its last error, fix the module connection or the run-as user's rights, then run the sync again.": "Abra el destino en la configuración de señales CTEM, lea su último error, corrija la conexión con el módulo o los permisos del usuario de ejecución y vuelva a ejecutar la sincronización.",
   "Destination": "Destino",
   "Last good push": "Último envío correcto",
+  "Findings matched": "Coincidencias",
   "Findings pushed": "Enviados",
   "Findings rejected": "Rechazados",
   "Findings withdrawn": "Retirados",
@@ -24309,5 +24310,8 @@
   "Devices an agent's ticket lists must have been seen by an inventory source within this many days. Example: 7 leaves off a laptop last seen 15 days ago; it stays on the case. Used by the CTEM case sync when an agent opens a ticket. Empty: no limit.": "Los dispositivos que lista el ticket de un agente deben haber sido vistos por una fuente de inventario en este número de días. Ejemplo: 7 excluye un portátil visto hace 15 días; sigue en el caso. Lo usa la sincronización de casos CTEM cuando un agente abre un ticket. Vacío: sin límite.",
   "An agent's ticket leaves off a device whose primary user the identity inventory reads disabled. Example: a departed employee's laptop. A device whose owner status is not known stays on the ticket. Off: owners are not checked.": "El ticket de un agente excluye un dispositivo cuyo usuario principal el inventario de identidades lee como deshabilitado. Ejemplo: el portátil de un empleado que se fue. Un dispositivo cuyo estado de propietario se desconoce sigue en el ticket. Desactivado: no se comprueban los propietarios.",
   "An agent's ticket leaves off a device the inventory reads unmanaged or personal. Example: a personal phone enrolled for mail only. A device whose management is not known stays on the ticket. Off: every device is listed.": "El ticket de un agente excluye un dispositivo que el inventario lee como no gestionado o personal. Ejemplo: un teléfono personal inscrito solo para el correo. Un dispositivo cuya gestión se desconoce sigue en el ticket. Desactivado: se listan todos los dispositivos.",
-  "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step.": "El ticket de un agente necesita al menos un paso de remediación, aprobado en Mobilize o dado por el agente. Ejemplo: ningún paso aprobado, el ticket se reserva para una persona en lugar de abrirse vacío. Desactivado: un ticket puede no llevar pasos."
+  "An agent's ticket needs at least one remediation step, approved at Mobilize or given by the agent. Example: no step approved, the ticket is kept for a person instead of opened empty. Off: a ticket may carry no step.": "El ticket de un agente necesita al menos un paso de remediación, aprobado en Mobilize o dado por el agente. Ejemplo: ningún paso aprobado, el ticket se reserva para una persona en lugar de abrirse vacío. Desactivado: un ticket puede no llevar pasos.",
+  "Sync running...": "Sincronización en curso...",
+  "Sync queued: it starts within a minute.": "Sincronización en cola: empieza en menos de un minuto.",
+  "The sync did not start": "La sincronización no se inició"
 }
