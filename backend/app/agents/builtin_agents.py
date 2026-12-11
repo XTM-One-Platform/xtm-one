@@ -3530,7 +3530,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "On ctem_case.validation_finished: an OpenAEV result the case waits on arrived "
             "(the openaev block names the simulation, atomic test or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
-            "false when what ran does not prove the exposure gone, as you read it) and "
+            "false when what ran does not prove the exposure gone, as you read it; a check that "
+            "confirms the observation but reports no weakness is not_exposed, evidence_type "
+            "validation, weakness false, never failed) and "
             "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "

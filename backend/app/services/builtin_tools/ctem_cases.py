@@ -1350,6 +1350,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         control: dict[str, Any] | None = None,
         source_mode: str = "",
         observed_at: str = "",
+        weakness: bool | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
@@ -1438,6 +1439,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     **_validation_scope(scope),
                     source_mode=(source_mode or "").strip() or None,
                     observed_at=(observed_at or "").strip() or None,
+                    weakness=weakness if isinstance(weakness, bool) else None,
                     actor=agent_id,
                     actor_kind="agent",
                     events=pending,
@@ -3051,7 +3053,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "enum": ["remediation", "validation", "exposure"],
                         "description": (
                             "remediation: endpoints at/above the fixed build; validation: a test, "
-                            "never resolves a patch; exposure: below it (failed)."
+                            "never resolves a patch; exposure: a weakness confirmed (failed). "
+                            "Observation confirmed, no weakness: not_exposed + validation."
                         ),
                     },
                     "conclusive": {
@@ -3075,6 +3078,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "control": {"type": "object", "description": "Port check {target, answered, source}"},
                     "source_mode": {"type": "string", "enum": ["active", "passive"]},
                     "observed_at": {"type": "string"},
+                    "weakness": {"type": "boolean", "description": "false: check found no weakness; failed refused"},
                 },
                 "required": ["case_id", "provider", "ref", "result"],
             },
