@@ -316,6 +316,8 @@ def build_shared_state_tools(
         if state.get("resolved_at"):
             lines.append(f"  - resolved at: {state['resolved_at']}")
         lines.extend(_usage_lines(state))
+        if state.get("revision"):
+            lines.append(f"  - revision: {state['revision']} (expected_revision of a write that rewrites what it read)")
         value = state.get("value")
         if value:
             dumped = json.dumps(value, default=str)
@@ -970,6 +972,10 @@ def build_shared_state_tools(
                 "max_chars, so nothing can roll: fix the rule (a field value equal to it) or remove_json items"
             )
         lines.extend(_usage_lines(state))
+        for counter, new in (state.get("incremented") or {}).items():
+            lines.append(f"  - counter {json.dumps(counter)[:_WRITE_KEY_CHARS]} incremented, now {new}")
+        if state.get("revision"):
+            lines.append(f"  - revision: {state['revision']}")
         caps = state.get("size_caps")
         if caps:
             lines.append(
@@ -1298,8 +1304,10 @@ def build_shared_state_tools(
         terminal_condition: str | None = None,
         retention_json: str = "",
         fold_json: str = "",
+        increment_json: str = "",
+        expected_revision: str = "",
     ) -> str | ToolResult:
-        from app.services.shared_state import SharedStateHeldError, upsert_state
+        from app.services.shared_state import SharedStateHeldError, SharedStateStaleRevisionError, upsert_state
         from app.services.work_item import current_claim_holder
 
         if not (key or "").strip():
@@ -1338,6 +1346,7 @@ def build_shared_state_tools(
             ("unique_by_json", unique_by_json),
             ("update_json", update_json),
             ("fold_json", fold_json),
+            ("increment_json", increment_json),
         ):
             parsed[name] = None
             if raw is None:
@@ -1352,6 +1361,13 @@ def build_shared_state_tools(
                 return json_argument_error(name, raw, exc)
             if not isinstance(loaded, dict) and not (name == "value_json" and (path or "").strip()):
                 return f"Error: {name} must be a JSON object (any JSON value with path)."
+            if name == "increment_json" and not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in loaded.values()
+            ):
+                return (
+                    "Error: increment_json must map dot paths to numbers, e.g. "
+                    '{"counters.entities_filed": 5, "counters.detections": 13}. Nothing was written.'
+                )
             if name == "keep_last_json" and not all(
                 isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in loaded.values()
             ):
@@ -1387,12 +1403,20 @@ def build_shared_state_tools(
         path_list_ops = (path or "").strip() and any(
             parsed[name] for name in ("append_json", "remove_json", "keep_last_json", "update_json", "fold_json")
         )
-        if (path or "").strip() and parsed_value is None and not path_list_ops and not unset_keys:
+        if (
+            (path or "").strip()
+            and parsed_value is None
+            and not path_list_ops
+            and not unset_keys
+            and not parsed["increment_json"]
+        ):
             return (
                 "Error: path needs value_json, the object to write under it, or list changes "
-                "(append_json, remove_json, update_json, keep_last_json, fold_json) or unset_keys to "
-                "apply to the object under it. Nothing was written."
+                "(append_json, remove_json, update_json, keep_last_json, fold_json), increment_json or "
+                "unset_keys to apply to the object under it. Nothing was written."
             )
+        if expected_revision is not None and not isinstance(expected_revision, str):
+            return "Error: expected_revision must be the revision string a read answered. Nothing was written."
         if confirm_trim is not None and not isinstance(confirm_trim, bool):
             return "Error: confirm_trim must be true or false. Nothing was written."
         if archive_evict is not None and not isinstance(archive_evict, bool):
@@ -1527,17 +1551,41 @@ def build_shared_state_tools(
                 expires_at=expires_at,
                 terminal_condition=terminal_condition,
                 retention=retention,
+                increment=parsed["increment_json"],
+                expected_revision=(expected_revision or "").strip() or None,
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, key)
         except SharedStateHeldError as exc:
             return _held(exc, key)
+        except SharedStateStaleRevisionError as exc:
+            return _stale_revision(exc)
         except ValueError as exc:
             return f"Error: {exc}"
         except Exception as exc:
             logger.error("set_shared_state tool failed: %s", format_exception_message(exc), exc_info=True)
             return "Error: failed to save the shared state. Please try again."
         return "Saved shared state.\n" + archive_line + _format_write(_strip_ns(state))
+
+    def _stale_revision(exc: Exception) -> ToolResult:
+        """The refusal of a write whose expected_revision moved: the current value and revision (#4763)."""
+        from app.services.content_safety import wrap_untrusted
+
+        revision = getattr(exc, "revision", "")
+        value = getattr(exc, "value", None) or {}
+        dumped = json.dumps(value, default=str)
+        shown = dumped if len(dumped) <= _READ_VALUE_CHARS else dumped[:_READ_VALUE_CHARS] + " ..."
+        content = (
+            f"Error: {exc}\n  - current revision: {revision}\n  - current value "
+            f"({len(dumped)} chars{'' if len(dumped) <= _READ_VALUE_CHARS else ', cut: get_shared_state reads it whole'}):\n"
+            + wrap_untrusted(shown, source="shared state value")
+        )
+        return ToolResult(
+            tool_call_id="",
+            content=content,
+            is_error=True,
+            structured={"refused": "stale_revision", "revision": revision, "value": value},
+        )
 
     def _full_work_item_id(raw: str) -> str:
         """*raw* as a work item id: ``""`` clears the link, a full UUID links, else an Error line."""
@@ -2115,7 +2163,8 @@ def build_shared_state_tools(
                 "recursively (objects key by key, lists and scalars replace; replace=true "
                 "overwrites). path writes one sub-key alone under the entry's row lock. A list "
                 "under a top-level key changes with append_json / remove_json / update_json / "
-                "keep_last_json, applied on the server: never read and rewrite it. Name what ends "
+                "keep_last_json, applied on the server: never read and rewrite it. A counter "
+                "moves with increment_json, never by a value read earlier. Name what ends "
                 "the entry at creation. Values and lists are capped."
             ),
             input_schema={
@@ -2135,6 +2184,8 @@ def build_shared_state_tools(
                     "unique_by_json": {"type": "string", "description": "List keys to identity field(s), e.g. {\"prs\": \"number\"}: an append replaces the item with the same values"},
                     "update_json": {"type": "string", "description": "Patch matched list items in place: {\"gaps\": {\"match\": {\"slug\": \"x\"}, \"set\": {}, \"increment\": {\"count\": 1}, \"append\": {\"runs\": []}, \"unset\": [\"f\"]}}; match may be a list (any matches; one matching nothing refuses all). Applied after the removals, before the appends"},
                     "fold_json": {"type": "string", "description": "List keys to identity field(s) or {by, sum}: duplicates merge in the first"},
+                    "increment_json": {"type": "string", "description": "Dot paths (under path) to numbers added under the row lock, e.g. {\"counters.a\": 5}; a missing one starts at 0"},
+                    "expected_revision": {"type": "string", "description": "A read's revision: refused when the value moved since"},
                     "archive_key": {"type": "string", "description": "Key that first receives what remove_json / keep_last_json / an unset drop"},
                     "archive_evict": {"type": "boolean", "description": "Let the archive drop its oldest items to fit"},
                     "retention_json": {"type": "string", "description": "List policy per write: keep_last, max_chars, archive_key, archive_when, max_item_chars, overflow_key, keep_fields, roll_open; {} clears"},
