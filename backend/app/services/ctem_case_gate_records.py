@@ -259,7 +259,8 @@ def _open_entry(gate: str, item: Mapping[str, Any], by_item: Mapping[str, Mappin
             "status": "open",
             "ask": ask,
             "created_at": item.get("created_at"),
-            "deadline": item.get("due_at") or ask.get("deadline"),
+            # The card's deadline first, as pending_decisions reads it (#4975).
+            "deadline": ask.get("deadline") or item.get("due_at"),
         },
     }
 

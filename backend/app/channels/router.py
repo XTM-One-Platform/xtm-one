@@ -4148,7 +4148,7 @@ async def handle_message(
             # The tool work of a turn a shutdown cut goes right before this
             # message (appended after compaction, 5b), and this turn checkpoints
             # its own, so a cut resumes from its last completed tool call, as on the web.
-            from app.api.v1.chat import turn_offers_code_interpreter
+            from app.api.v1.chat import turn_offers_code_interpreter, turn_offers_file_reader
             from app.services import turn_checkpoint
 
             # The resume note names attachments/ only when this turn can call the code interpreter (#2677).
@@ -4158,6 +4158,7 @@ async def handle_message(
                 conv.id,
                 user_id=_ch_user_id,
                 code_interpreter=await turn_offers_code_interpreter(db, conv, _ch_user_id),
+                file_reader=await turn_offers_file_reader(db, conv, _ch_user_id),
             )
             turn.checkpoint = turn_checkpoint.TurnCheckpoint(
                 conv.id,
