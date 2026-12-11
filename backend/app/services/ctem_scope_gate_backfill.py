@@ -81,12 +81,14 @@ def case_verdict(outcomes: list[tuple[str, str]]) -> tuple[str, str] | None:
     """What the gate of today makes of a case from its signals' ``(outcome, reason_code)`` (pure).
 
     ``None`` when one signal still opens a case (the case stays). Otherwise the case would leave
-    the open states: ``watchlist`` when one signal lands there, else ``discarded``; the reason is
-    the most frequent reason of the signals that land in that outcome (the first one on a tie).
+    the open states: ``watchlist`` when one signal lands there, then ``to_validate`` (#4876: an
+    inferred version waits for a source to read it), else ``discarded``; the reason is the most
+    frequent reason of the signals that land in that outcome (the first one on a tie).
     """
     if not outcomes or any(outcome == "case" for outcome, _ in outcomes):
         return None
-    outcome = "watchlist" if any(o == "watchlist" for o, _ in outcomes) else "discarded"
+    landed = {o for o, _ in outcomes}
+    outcome = next((o for o in ("watchlist", "to_validate") if o in landed), "discarded")
     reasons = Counter(code or "unknown" for o, code in outcomes if o == outcome)
     return outcome, reasons.most_common(1)[0][0]
 
@@ -234,6 +236,17 @@ APPLY_LEAD = "vulnerability policy backfill (#4444)"
 #: every signal leaves on one of them, never on a scenario, scope or criticality read it cannot vouch
 #: for (a boot pass reads the risk scenarios of no user), nor on a score that was not read (``score_missing``).
 POLICY_CODES: frozenset[str] = frozenset({"score_below_policy", "below_severity_floor", "dev_dependency"})
+#: #4876: a decision that leaves on ``version_not_verified`` closes a case only when the recorder itself said the
+#: version was inferred (``reconcile.version_basis``): a fact of the signal, not an inventory read the boot could miss.
+INFERRED_VERSION_CODE = "version_not_verified"
+
+
+def _policy_leaves(record: dict[str, Any]) -> bool:
+    """Whether *record* leaves on a reason the apply may close a case on (pure)."""
+    code = str(record.get("reason_code") or "")
+    if code in POLICY_CODES:
+        return True
+    return code == INFERRED_VERSION_CODE and (record.get("reconcile") or {}).get("version_basis") == "inferred"
 
 
 async def _apply_cases(
@@ -284,10 +297,7 @@ def policy_closes(decisions: list[tuple[Any, Any]]) -> bool:
     """Whether every decision leaves on a reason of the vulnerability policy (:data:`POLICY_CODES`) on a settled
     score read (:func:`score_lookup_settled`), pure."""
     return bool(decisions) and all(
-        d.outcome != "case"
-        and str(d.record.get("reason_code") or "") in POLICY_CODES
-        and score_lookup_settled(d.record)
-        for _, d in decisions
+        d.outcome != "case" and _policy_leaves(d.record) and score_lookup_settled(d.record) for _, d in decisions
     )
 
 
@@ -510,7 +520,8 @@ async def apply(
 
 #: The repair version the boot run last ran for; a new rule bumps it so the next boot runs again.
 #: #4644: the cases proposed before it get the close option on their open decision at the next boot.
-UPGRADE_REPAIR_VERSION = "4644"
+#: #4876: the cases opened on a signal whose recorder inferred the version close at the next boot.
+UPGRADE_REPAIR_VERSION = "4876"
 #: The Redis key that records the boot run ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:vulnerability-policy-backfill:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-vulnerability-policy-backfill"
