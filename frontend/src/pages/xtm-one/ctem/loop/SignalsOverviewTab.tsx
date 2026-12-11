@@ -10,7 +10,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Icon, type IconName } from "@filigran/design-system";
+import { Alert, Icon, type IconName } from "@filigran/design-system";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CHART_TOOLTIP_PROPS } from "@/components/ui/charts/chart-tooltip";
@@ -64,7 +64,7 @@ const LENS_FILL = { inside: EVALUATION_CHART_COLORS[0], outside: EVALUATION_CHAR
 function ActionRow({ icon, tone, text, to, testId }: { icon: IconName; tone: string; text: string; to: string; testId: string }) {
   const { t_i18n } = useFormatter();
   return (
-    <li className="flex items-center justify-between gap-3 py-1" data-testid={testId}>
+    <span role="listitem" className="flex items-center justify-between gap-3 py-1" data-testid={testId}>
       <span className="flex min-w-0 items-center gap-2">
         <Icon name={icon} size={16} className={cn("shrink-0", tone)} aria-hidden />
         <span className="min-w-0">{text}</span>
@@ -72,7 +72,7 @@ function ActionRow({ icon, tone, text, to, testId }: { icon: IconName; tone: str
       <Link to={to} className="shrink-0 rounded-sm text-accent hover:underline">
         {t_i18n("Review")}
       </Link>
-    </li>
+    </span>
   );
 }
 
@@ -178,13 +178,14 @@ export function SignalsOverviewTab() {
   return (
     <div className="space-y-4" data-testid="ctem-signals-overview">
       {!nothingNeedsAction(actions) && (
-        <div
-          role="alert"
-          className="rounded-sm border border-feedback-warning-primary/40 bg-feedback-warning-primary/10 px-4 py-3 content-base text-feedback-warning-tertiary"
+        // The DS Alert (UX round 1 B1): one row per cause, each with its own Review link, so the trailing action slot
+        // is not used (same layout as NewBuiltinToolsNotice).
+        <Alert
+          severity="warning"
           data-testid="ctem-signals-overview-needs-action"
-        >
-          <p className="mb-1 font-semibold">{t_i18n("Needs action")}</p>
-          <ul>
+          title={t_i18n("Needs action")}
+          description={
+          <span role="list" className="block">
             {actions.sourcesInError > 0 && (
               <ActionRow
                 icon="circle-alert"
@@ -221,12 +222,13 @@ export function SignalsOverviewTab() {
                 testId="ctem-signals-overview-destinations-failing"
               />
             )}
-          </ul>
-        </div>
+          </span>
+          }
+        />
       )}
 
       <Card data-testid="ctem-signals-overview-tiles">
-        <CardContent className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+        <CardContent className="grid auto-rows-fr grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
           <Tile
             id="overview-sources"
             title={t_i18n("Sources")}
