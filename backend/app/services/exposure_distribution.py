@@ -10,8 +10,8 @@ organization sync. This module reads, for any of them, what one run did with the
 - the Prometheus series per destination (findings pushed, withdrawn, rejected, the run duration);
 - the support state: a module that lacks the push answers :data:`NOT_SUPPORTED`, never an error.
 
-A destination is wired by one entry of :data:`_READERS`: a module whose distributor is not merged yet has
-none, and its syncs are not destinations. Pure but for the metric writes.
+A destination is wired by one entry of :data:`_READERS` (OpenCRQ, OpenCTI and OpenAEV since #4787): a module
+without one has no distributor, and its syncs are not destinations. Pure but for the metric writes.
 """
 
 from __future__ import annotations
@@ -106,6 +106,28 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     )
 
 
+def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
+    """The OpenAEV run (#4647): its ``evidence`` is the finding plan's summary (``aevf:`` outbound ids)."""
+    from app.services import exposure_distribution_openaev as aev
+
+    if not aev.enabled(filters):
+        return None
+    evidence = plan.evidence if isinstance(getattr(plan, "evidence", None), Mapping) else {}
+    if str(evidence.get("state") or "") == aev.NOT_SUPPORTED:
+        return RunStats("openaev", supported=False)
+    error = str(evidence.get("error") or getattr(plan, "error", "") or "")
+    planned = int(evidence.get("push") or 0)
+    skipped = evidence.get("skipped") if isinstance(evidence.get("skipped"), Mapping) else {}
+    refused = min(int(skipped.get("rejected") or 0), planned)
+    return RunStats(
+        "openaev",
+        pushed=0 if error else planned - refused,
+        withdrawn=0 if error else int(evidence.get("withdraw") or 0),
+        rejected=planned if error else refused,
+        error=error[:500],
+    )
+
+
 def _opencrq_on(filters: Mapping[str, Any]) -> bool:
     from app.services import exposure_distribution_opencrq as crq
 
@@ -118,6 +140,12 @@ def _opencti_on(filters: Mapping[str, Any]) -> bool:
     return octi.pushes_findings(filters)
 
 
+def _openaev_on(filters: Mapping[str, Any]) -> bool:
+    from app.services import exposure_distribution_openaev as aev
+
+    return aev.enabled(filters)
+
+
 StatsReader = Callable[[Any, Mapping[str, Any]], RunStats | None]
 
 #: ``(sync source, sync section) -> (switched on?, reader of one run)``; a module without a merged
@@ -125,6 +153,7 @@ StatsReader = Callable[[Any, Mapping[str, Any]], RunStats | None]
 _READERS: dict[tuple[str, str], tuple[Callable[[Mapping[str, Any]], bool], StatsReader]] = {
     ("opencrq", "assets"): (_opencrq_on, _opencrq_stats),
     ("opencti", "assets"): (_opencti_on, _opencti_stats),
+    ("openaev", "assets"): (_openaev_on, _openaev_stats),
 }
 
 

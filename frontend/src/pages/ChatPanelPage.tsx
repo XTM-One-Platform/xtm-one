@@ -466,7 +466,9 @@ export default function ChatPanelPage() {
     if (!panelReady || launchedRef.current || !launch.draft.trim()) return;
     launchedRef.current = true;
     if (launch.autoSend && chatSendEnabled && !aiOff) {
-      void hostSend.send(launch.draft.trim());
+      // The work item the message names by title reaches the agent beside it (#4884).
+      const extras = launch.workItemId ? { referenced_work_item_ids: [launch.workItemId] } : undefined;
+      void hostSend.send(launch.draft.trim(), extras ? { extras } : undefined);
       return;
     }
     panelRef.current?.setDraft(launch.draft);
