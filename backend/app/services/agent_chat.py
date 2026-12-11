@@ -6184,10 +6184,12 @@ async def run_agent_chat(
                 # Consecutive failed consults per peer in this turn:
                 # a parent re-asking a failing peer is logged and traced.
                 from app.services.consult_watchdog import (
+                    ConsultBudgetCutError,
                     ConsultCutError,
                     ConsultRetryLedger,
                     ConsultStalledError,
                     ConsultWatchdog,
+                    consult_budget_cut_reason,
                     consult_cancel_error,
                     durable_consult_after_cut,
                     finalize_consult_child,
@@ -6519,6 +6521,9 @@ async def run_agent_chat(
                                 # A rollout: stopped and answered at once, never
                                 # left to the drain's cancellation.
                                 cut_check=rollout_cut_reason,
+                                # Stopped before the caller's tool call times
+                                # out, and asked durably (#4784).
+                                budget_check=consult_budget_cut_reason,
                             )
                             _consult_retries.succeeded(str(target.id))
                             elapsed = int(
@@ -6737,8 +6742,9 @@ async def run_agent_chat(
                             if _asks_parent:
                                 log_parent_consult(_consult_parent, _target_id, question, "failed")
                             if isinstance(e, ConsultCutError) and not is_anonymous_user:
-                                # A rollout cut it: asked again as a durable
-                                # work item on the peer, never lost.
+                                # A rollout or the caller's budget cut it:
+                                # asked again as a durable work item on the
+                                # peer, never lost (#4784).
                                 _durable = await durable_consult_after_cut(
                                     user_id=user_id,
                                     caller_agent_id=str(agent.id),
@@ -6749,6 +6755,7 @@ async def run_agent_chat(
                                     question=question,
                                     cuts=1,
                                     parent_run_id=parent_run_id,
+                                    cause=e.cause if isinstance(e, ConsultBudgetCutError) else None,
                                 )
                                 if _durable:
                                     return _durable

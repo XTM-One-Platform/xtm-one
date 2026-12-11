@@ -220,9 +220,9 @@ function SourcesTab() {
       fill: true,
       cell: (r) => (
         // The primary column takes the free width; a long name ends with an ellipsis (#4686 "Column widths").
-        <span className="flex min-w-[10rem] items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
-          <span className="min-w-0">
+          <span className="block min-w-0 flex-1">
             <TruncatedText text={nameOf(r)} className="block" />
             {r.integration_id && (
               <TruncatedText text={providerName(r.provider)} className="block content-compact text-default-secondary" />

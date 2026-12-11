@@ -1551,11 +1551,20 @@ disabled button, and "AI is turned off" when agentic AI is off.
 that agent, bound to the case by `conversations.ctem_case_id` (the twin of
 the studios' bindings, no foreign key, no index): 404 on a case the caller
 does not see, 409 with the reason, the chat gate's own refusal. The page then
-opens `/chat?c=<id>` with the composer ready; nothing is sent for the caller.
+primes the conversation's first message with auto-send
+(`primeChatDraft(prompt, { conversationId, autoSend: true })`, #4773) and opens
+`/chat?c=<id>`: the chat page sends it as the caller once the panel is ready
+(`usePrimedConversationDraft`), so the caller lands on the answer streaming,
+as Explain on a work item. The message ("Explain in plain words where case ...
+stands: what is done, what it waits for and what I can do now. Read the case
+first.") is on the button's tooltip; with chat sending off it goes to the
+composer instead.
 Every turn of a bound conversation carries a `[CTEM case]` block
 (`services/ctem_case_chat.py`): the case as the caller sees it then (title,
 state, priority, due, open issues, assets, last change) and the pointer to
-`get_ctem_case`; a case gone or no longer visible to the caller drops the
+`get_ctem_case`, and tells the agent to answer in the chat turn, never through
+a background task, a sub-agent task or a work item (#4773); a case gone or no
+longer visible to the caller drops the
 block and the conversation goes on as an ordinary chat. No tool is added.
 
 ## 8. Agent tools (new, no existing contract changed)
@@ -1591,6 +1600,7 @@ No decision structure is stored on the case: the decision is the gate `ctem.reme
 
 The card the decision opens (#2174): an option's label (120 characters), residual risk (160), time to apply (60), runbook (120) and `not_priced_reason` (120) are refused when longer, naming the field, its length and its room, never cut. An option whose effect line, once its figures (or `not priced: <reason>`), residual risk, time to apply and pre-approved runbook are joined, would pass the card's 400-character effect room (`decision_ask.MAX_EFFECT_CHARS`, measured with figures shown in a three-letter currency) is refused the same way at `parse_options`, naming the option and the composed length, so the effect is never cut (#2179). An option whose label or effect line holds what a person never reads on a card (a UUID, a hexadecimal id or SHA, a machine timestamp: `decision_ask.unreadable_reasons`) is refused at `parse_options` too, naming the option and the reason, before the case is locked and whether the decision waits or not; a card `normalize_ask` still refuses (a case title holding an id) is a `DecisionInputError`, so the tool answers `Refused: <reason>` and keeps "an unexpected error" for true failures (#2899). An option with no figure reads `not priced: <not_priced_reason>` (`no risk figures given` when the agent gave none) instead of `cost unknown`.
 
+The card leads with the case facts (#4793): `summary` is required (at most `ctem_remediation_decision.SUMMARY_LIMIT`, 600 characters, refused when missing, longer or holding an id, never cut): what was observed (source, passive or active, date), what validation proved and how, why the decision is needed now. The ask's context is the severity and the summary, then why it waits in plain words (a waiting gate reads "Your fleet's settings ask a person to choose.", `GATE_WAITS_PLAIN`; its level, pin and fleet stay in `Decision.reason`, the case trail and the tool answer), and the reference rate line last, once, only when an option carries a figure. The work item description is the summary and the case link, the gate key, level and fleet in one trailing `References:` line (`decision_description`). The effect line reads `residual risk: <text>`; an unpriced option reads its residual risk and time to apply first and `not priced: <reason>` after them. Tests: `tests/test_ctem_remediation_card_facts_4793.py`.
 Sourced figures only (#2935): each `cost`, `expected_loss_before` and `expected_loss_after` an option gives names in `sources` (an object keyed by figure name, each value at most 200 characters) the risk quantification scenario, what-if or treatment plan it was read from. A figure with no source, or a blank one, is refused at `parse_options` with the option and the figures named and a pointer to `not_priced_reason`, before the case is locked and before the gate or the approval threshold is read: an estimate never decides a case by policy, moves it to remediating or leads to a ticket. A partly priced option prints each figure left out as `not priced` (`cost not priced; expected loss 1,702 before, not priced after`), followed by `not priced: <not_priced_reason>` when the agent gave one. The seeded Loop Orchestrator and vulnerability prioritization orchestrator personas say so. Tests: `tests/test_ctem_remediation_unsourced_figures_2935.py`. The context opens with the case severity and the case's `sla_due_at` is the ask's `deadline`. The `work_item.needs_human` payload names `waits_for_user_id` and `waits_for_group_ids`, so a listener reads who the decision waits for.
 
 The version guard (`unverified_versions`): on an `upgrade` or `patch` case (`VERSIONED_KINDS`) an option whose label, residual risk or runbook cites a dotted version the case's fixed versions do not carry, without a `version_source`, is refused. Any other remediation kind (`restore_control`, `config`, ...) has no fixed version to compare with and skips the guard, and an IPv4 address, a CIDR, a host:port or a dd.mm.yyyy date is never read as a version (#2898). Tests: `tests/test_ctem_remediation_option_versions.py`.
