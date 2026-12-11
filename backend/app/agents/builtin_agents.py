@@ -3414,6 +3414,15 @@ CTEM_STALE_ASSET_PROOF_RULE = (
     "read at the source, or a ticket to the asset's owner team to confirm it."
 )
 
+#: #4840: a dependency CVE reaches the open upgrade case of its fix by the fix's key, whatever the gate held it on.
+CTEM_DEPENDENCY_CVE_JOIN_RULE = (
+    "A dependency CVE reaches the existing upgrade case through the same key (affected_package, "
+    "repository, fixed_version), whatever the path: a signal held on the watchlist only on an "
+    "admission threshold (score_missing, score_below_policy, dev_dependency) whose fixed version is at "
+    "or below the target of an open upgrade case of the same package and repository joins that case "
+    "by itself; never open a second case or file a decision for it, read it among the case's CVEs."
+)
+
 #: The scoping proof rule of an exposure case (paths surface_drift and new_exposure, every
 #: close_exposure case, #4306): a passive internet-scan sighting proves nothing about a port
 #: today, so two runs on the same facts write the same verdict and the same first decision,
@@ -3511,7 +3520,11 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "closed (resolved, accepted_risk, mitigated_watching), add one note to the work item and "
             "stop: a person may have closed it while you worked. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
-            "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
+            "else the oldest one, never deleted. "
+            + CTEM_DEPENDENCY_CVE_JOIN_RULE
+            + " "
+            + CTEM_CONTROL_DECAY_RECONCILE
+            + " "
             + CTEM_STALE_ASSET_PROOF_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
