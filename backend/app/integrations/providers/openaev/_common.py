@@ -3011,6 +3011,151 @@ def asset_agent_facts(agents: Any) -> list[dict[str, Any]]:
     return out
 
 
+#: ATT&CK techniques that only run in an interactive user session (#4933): a payload run as SYSTEM in
+#: session 0 (a service-mode executor such as an EDR one) has no desktop, clipboard, keyboard, microphone
+#: or camera to read, so it fails or returns nothing whatever the defense does. Extend it here.
+USER_SESSION_TECHNIQUES: frozenset[str] = frozenset({"T1010", "T1056.001", "T1113", "T1115", "T1123", "T1125"})
+
+#: The ``agent_deployment_mode`` of an agent that runs payloads in the logged-on user's session.
+SESSION_DEPLOYMENT_MODE = "session"
+
+
+def user_session_techniques(technique_ids: Any) -> list[str]:
+    """The ids of *technique_ids* that need an interactive user session (#4933, pure, order kept)."""
+    out: list[str] = []
+    for raw in technique_ids if isinstance(technique_ids, (list, tuple, set, frozenset)) else []:
+        tid = str(raw or "").strip().upper()
+        if tid in USER_SESSION_TECHNIQUES and tid not in out:
+            out.append(tid)
+    return out
+
+
+def has_session_agent(agents: Any) -> bool:
+    """Whether an OpenAEV asset's ``asset_agents`` hold an active session-mode agent (#4933, pure)."""
+    return any(
+        f["active"] and f["deployment_mode"].lower() == SESSION_DEPLOYMENT_MODE for f in asset_agent_facts(agents)
+    )
+
+
+def session_context_gap(technique_ids: Any, agents: Any) -> str:
+    """Why an inject of *technique_ids* proves nothing on an asset with *agents* (#4933, pure).
+
+    Empty when the inject runs no user-session technique, or when the asset has an active agent in
+    session mode. Otherwise the reason, naming the techniques and the asset's agent modes, so the plan,
+    the pre-launch check and the case all carry the same words: the result there is not conclusive.
+    """
+    techniques = user_session_techniques(technique_ids)
+    if not techniques or has_session_agent(agents):
+        return ""
+    facts = asset_agent_facts(agents)
+    modes = sorted({(f["deployment_mode"] or "mode not read") + ("" if f["active"] else " inactive") for f in facts})
+    seen = ", ".join(modes) if modes else "no agent"
+    return (
+        f"not conclusive: needs a session-mode agent ({', '.join(techniques)} only run in an interactive user "
+        f"session; agents on the asset: {seen})"
+    )
+
+
+def inject_technique_ids(inject: Any, contract: Any = None) -> list[str]:
+    """The ATT&CK ids an inject runs (#4933, pure): its ``inject_attack_patterns``, then its contract's."""
+    ids: list[str] = []
+    sources: list[Any] = []
+    if isinstance(inject, dict):
+        sources.append(inject.get("inject_attack_patterns"))
+        raw = inject.get("inject_injector_contract")
+        if isinstance(raw, dict) and contract is None:
+            contract = raw
+    if isinstance(contract, dict):
+        sources.append(contract.get("injector_contract_attack_patterns_external_id"))
+        sources.append(contract.get("injector_contract_attack_patterns"))
+    for source in sources:
+        for tid in _collect_attack_pattern_ids(source):
+            if tid not in ids:
+                ids.append(tid)
+    return ids
+
+
+#: Assets the session-context check reads per inject at most (#4933), so a wide group stays bounded.
+SESSION_CHECK_MAX_ASSETS = 50
+
+
+async def session_context_lines(
+    get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
+    rows: list[dict[str, Any]],
+    *,
+    when: str = "launch",
+) -> list[str]:
+    """One NOT CONCLUSIVE line per enabled inject of *rows* that runs a user-session technique on an
+    asset no active session-mode agent reaches (#4933).
+
+    *rows* are scenario or simulation injects (``inject_id``, ``inject_title``, ``inject_enabled``,
+    ``inject_attack_patterns``, ``inject_injector_contract``, ``inject_assets``, ``inject_asset_groups``).
+    The techniques come from the inject, else its injector contract; the targets are its assets plus the
+    static and dynamic members of its asset groups; each asset's agents are read from its endpoint.
+    *when* is ``launch`` (the plan and pre-launch check) or ``results`` (a result read). Never raises: a
+    read that fails is named in a line, never a reason to fail the caller.
+    """
+    lines: list[str] = []
+    contracts: dict[str, Any] = {}
+    groups: dict[str, list[str]] = {}
+    agents_of: dict[str, Any] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("inject_enabled") is False:
+            continue
+        raw = row.get("inject_injector_contract")
+        techniques = user_session_techniques(inject_technique_ids(row))
+        contract_id = str(raw.get("injector_contract_id") or "") if isinstance(raw, dict) else str(raw or "")
+        if not techniques and contract_id and not isinstance(raw, dict):
+            if contract_id not in contracts:
+                data, _ = await get_json(f"/api/injector_contracts/{contract_id}", "read injector contract")
+                contracts[contract_id] = data if isinstance(data, dict) else None
+            techniques = user_session_techniques(inject_technique_ids(row, contracts[contract_id]))
+        if not techniques:
+            continue
+        asset_ids = _relation_ids(row.get("inject_assets"), "asset_id")
+        for group_id in _relation_ids(row.get("inject_asset_groups"), "asset_group_id"):
+            if group_id not in groups:
+                data, _ = await get_json(f"/api/asset_groups/{group_id}", "read asset group")
+                members: list[str] = []
+                if isinstance(data, dict):
+                    for key in ("asset_group_assets", "asset_group_dynamic_assets"):
+                        members.extend(_relation_ids(data.get(key), "asset_id"))
+                groups[group_id] = members
+            asset_ids.extend(groups[group_id])
+        asset_ids = list(dict.fromkeys(asset_ids))[:SESSION_CHECK_MAX_ASSETS]
+        label = f"{row.get('inject_id', '?')} ({row.get('inject_title') or 'untitled'})"
+        flagged: list[str] = []
+        unread: list[str] = []
+        reason = ""
+        for asset_id in asset_ids:
+            if asset_id not in agents_of:
+                data, _ = await get_json(f"/api/endpoints/{asset_id}", "read target agents")
+                agents_of[asset_id] = data.get("asset_agents") if isinstance(data, dict) else None
+            agents = agents_of[asset_id]
+            if not isinstance(agents, list):
+                unread.append(asset_id)
+                continue
+            gap = session_context_gap(techniques, agents)
+            if gap:
+                flagged.append(asset_id)
+                reason = reason or gap
+        if flagged:
+            outcome = (
+                "its result there is not a failed execution"
+                if when == "results"
+                else "drop these targets for this inject or keep them flagged; state it in the plan and in the case"
+            )
+            lines.append(
+                f"NOT CONCLUSIVE session_context: inject {label} on asset(s) {', '.join(flagged)}: {reason}; {outcome}."
+            )
+        if unread:
+            lines.append(
+                f"Session context not checked for inject {label} on asset(s) {', '.join(unread)}: "
+                "their agents could not be read."
+            )
+    return lines
+
+
 def _iso_instant(value: Any) -> str:
     """An OpenAEV instant (ISO text or epoch seconds) as ISO 8601 UTC, "" when unreadable (pure)."""
     from datetime import UTC, datetime

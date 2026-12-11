@@ -45,7 +45,7 @@ Present a scenario plan to the user for approval:
    - The ATT&CK technique (Txxxx)
    - What the inject does (one sentence)
    - The attack phase (Initial Access, Execution, Persistence, etc.)
-3. **Target assets** and **security domain**
+3. **Target assets** and **security domain**. A user-session technique (T1113, T1115, T1056.001, T1123, T1125, T1010: screen, clipboard, keylogging, microphone, camera, window discovery) only runs in an interactive user session: read each target's agents (`get_openaev_asset`, its `Agents` lines) and, for such an inject, drop every target with no active agent in `deployment session`, or keep it and state "not conclusive: needs a session-mode agent" for it in the plan. A service-mode agent (an EDR executor running as SYSTEM) has no desktop, so its result there is never a failed execution.
 
 **Validate the plan before proceeding.** With an interactive user, stop here and wait for their confirmation before Step 3. In an **autonomous run** (an assignment, a background task or a consult with no user to answer), read the fleet autonomy level your prompt states: while the gate `ctem.validation.non_readonly` ("create or launch an OpenAEV scenario or atomic test") waits, return this plan as your answer and stop, with no `create_openaev_scenario` and no threat arsenal write; the run that reads the answered gate builds and launches it. When that gate runs without approval, or your agent is in no fleet, the request that started the run is the approval: proceed to Step 3, and never block waiting for a confirmation that cannot come.
 

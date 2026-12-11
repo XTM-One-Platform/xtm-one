@@ -59,6 +59,7 @@ from ._common import (
     destructive_without_cleanup,
     json_answer,
     read_contract_payload,
+    session_context_lines,
     simulation_results_answer,
     tool_client,
 )
@@ -313,7 +314,7 @@ def register(
         rows_json, err = await _get_json(f"/api/scenarios/{scenario_id}/injects", "list scenario injects")
         if err:
             return [f"Cleanup check not run: the scenario's injects could not be read ({err})."]
-        errors: list[str] = []
+        errors: list[str] = await session_context_lines(_get_json, _scenario_inject_rows(rows_json))
         unread: list[str] = []
         payloads: dict[str, dict[str, Any] | None] = {}
         for row in _scenario_inject_rows(rows_json):
@@ -766,7 +767,13 @@ def register(
         if action == "results":
             if not exercise_id:
                 return "exercise_id is required for action 'results'."
-            return await simulation_results_answer(_api, base_url, headers, exercise_id)
+            answer = await simulation_results_answer(_api, base_url, headers, exercise_id)
+            # #4933: a user-session technique run only by service-mode agents proves nothing there.
+            rows_json, rows_err = await _get_json(f"/api/exercises/{exercise_id}/injects", "list simulation injects")
+            if rows_err:
+                return answer
+            context = await session_context_lines(_get_json, _scenario_inject_rows(rows_json), when="results")
+            return "\n".join([answer, *context])
 
         if action in ("add_teams", "remove_teams"):
             # `team_ids=[]` is meaningful for add_teams (maps to /teams/replace,
