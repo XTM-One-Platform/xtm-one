@@ -24048,6 +24048,7 @@
   "Destination": "Destino",
   "Last good push": "Último envío correcto",
   "Findings pushed": "Enviados",
+  "Findings refreshed": "Actualizados",
   "Findings rejected": "Rechazados",
   "Findings withdrawn": "Retirados",
   "Never pushed": "Nunca enviado",
@@ -24207,5 +24208,8 @@
   "Deadline {date}": "Fecha límite {date}",
   "Hide details": "Ocultar detalles",
   "Production change": "Cambio en producción",
-  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el responsable del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Dato personal: déjelo desactivado salvo que su política lo permita."
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el responsable del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Dato personal: déjelo desactivado salvo que su política lo permita.",
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "La próxima ejecución envía {push, plural, one {# hallazgo} other {# hallazgos}} y actualiza la última detección de {refresh, plural, one {# hallazgo ya enviado} other {# hallazgos ya enviados}}.",
+  "Its findings are no longer refreshed from the next run.": "Sus hallazgos dejan de actualizarse a partir de la próxima ejecución.",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One deja de actualizar los hallazgos que envió a {module}: allí envejecen según su última detección."
 }
