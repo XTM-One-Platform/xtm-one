@@ -2972,7 +2972,7 @@ async def _signal_members(
         decision_unmatched_assets,
         decision_unmatched_assets_more,
     )
-    from app.services.ctem_scope_gate import case_cve_ids
+    from app.services.ctem_scope_gate import COVERAGE_PATHS, case_cve_ids
     from app.services.ctem_signals import finding_ref_id
 
     # #2396: each primary asset the gate decision reached, with its link basis (proven or inferred).
@@ -2982,10 +2982,13 @@ async def _signal_members(
     matched = {s.id: decision_assets(s.decision or {}) for s in rows}
     # The CVE ids each signal names, its advisory cve_id included (#4362): enriched from OpenCTI like
     # an OpenCTI issue (#2041).
+    # #4815: a coverage gap member's cited CVEs are context: never enriched with KEV, CVSS or EPSS, so
+    # its case carries no kev_count / max_cvss and its priority is not raised by the KEV / CVSS rule.
     cves = {
         f"signal:{s.id}": found
         for s in rows
-        if (found := case_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
+        if s.trigger_path not in COVERAGE_PATHS
+        and (found := case_cve_ids(s.subject_ref, s.subject_label, s.evidence or {}))
     }
     issues = [
         rules.SourceIssue(
@@ -3016,7 +3019,7 @@ async def _signal_members(
             installed_version=signal_running_version(s.evidence),
             # #4362: the signal's own scores, severity and dependency scope (a Dependabot alert's
             # advisory), read at each view build; OpenCTI's scores replace them when it holds the CVE.
-            **signal_own_facts(s.evidence),
+            **({} if s.trigger_path in COVERAGE_PATHS else signal_own_facts(s.evidence)),
         )
         for s in rows
     ]
