@@ -81,6 +81,8 @@ class FakeOpenAEV:
                 ],
                 None,
             )
+        if path == aev.CLOSE_PATH:
+            return 200, [{"external_id": e, "outcome": "closed"} for e in body["external_ids"]], None
         return 404, None, "Error: OpenAEV resource not found"
 
     def writes(self) -> list[tuple[str, str, Any]]:
@@ -143,23 +145,12 @@ def test_a_finding_without_cve_asset_or_identity_stays_home_and_is_counted() -> 
     assert plan.skipped == {"no_cve": 1, "asset_unresolved": 1, "asset_without_identity": 1}
 
 
-def test_a_finding_pushed_again_is_refreshed_and_one_no_longer_read_is_stale_never_after_a_cut_read() -> None:
-    """#4943: nothing is withdrawn; the plan names what it refreshes and what it lets decay."""
+def test_a_finding_this_sync_pushed_and_no_longer_read_is_withdrawn_but_never_after_a_cut_read() -> None:
     previous = {"aevf:tenable via XTM One:gone": "a-host", "aevf:tenable via XTM One:f1": "a-host"}
-    plan = aev.plan_findings([finding("f1"), finding("f2", key="CVE-2026-1002")], ASSETS, previous)
-    assert plan.refresh == ["aevf:tenable via XTM One:f1"]
-    assert plan.stale == ["aevf:tenable via XTM One:gone"]
-    assert plan.summary()["push"] == 2 and plan.summary()["refresh"] == 1 and "withdraw" not in plan.summary()
-    assert aev.plan_findings([finding("f1")], ASSETS, previous, complete=False).stale == []
+    plan = aev.plan_findings([finding("f1")], ASSETS, previous)
+    assert plan.withdraw == ["aevf:tenable via XTM One:gone"]
+    assert aev.plan_findings([finding("f1")], ASSETS, previous, complete=False).withdraw == []
     assert aev.parse_key("aevf:tenable via XTM One:gone") == ("tenable via XTM One", "gone")
-
-
-def test_the_push_path_has_no_close_route() -> None:
-    """#4943: the module names no close route, and its source never calls one."""
-    import inspect
-
-    assert not hasattr(aev, "CLOSE_PATH")
-    assert "/close" not in inspect.getsource(aev.run_findings)
 
 
 def test_the_finding_keys_live_apart_from_the_ai_target_ids() -> None:
@@ -182,7 +173,7 @@ async def test_supported_the_findings_are_pushed_in_batches_and_the_ids_kept(fin
 
 
 @pytest.mark.asyncio
-async def test_supported_a_rejected_finding_is_not_kept_and_a_gone_one_is_never_closed(
+async def test_supported_a_rejected_finding_is_not_kept_and_a_gone_one_is_closed(
     findings: list[dict[str, Any]],
 ) -> None:
     findings.append(finding("f1"))
@@ -200,49 +191,7 @@ async def test_supported_a_rejected_finding_is_not_kept_and_a_gone_one_is_never_
     )
     assert plan.skipped.get("rejected") == 1
     assert ids == {}
-    assert [p for _, p, _ in fake.writes()] == [aev.INGEST_PATH]  # no close call (#4943)
-
-
-@pytest.mark.asyncio
-async def test_a_finding_absent_on_the_next_run_is_left_to_decay_with_its_last_seen(
-    findings: list[dict[str, Any]],
-) -> None:
-    """#4943: run N pushes f1 and f2 with their last seen; run N+1 reads only f1: it re-sends f1 alone,
-    so OpenAEV keeps f2's last seen from run N, and no call closes f2."""
-    findings.extend([finding("f1"), finding("f2", key="CVE-2026-1002", last_seen_at="2026-12-09T08:00:00+00:00")])
-    fake = FakeOpenAEV()
-    _, ids = await aev.run_findings(
-        DB, organization_id=ORG, filters={"findings": True}, assets=ASSETS, previous={}, call=fake, apply=True
-    )
-    assert set(ids) == {"aevf:tenable via XTM One:f1", "aevf:tenable via XTM One:f2"}
-    findings[:] = [finding("f1", last_seen_at="2026-12-11T10:00:00+00:00")]
-    fake.calls.clear()
-    plan, ids = await aev.run_findings(
-        DB, organization_id=ORG, filters={"findings": True}, assets=ASSETS, previous=ids, call=fake, apply=True
-    )
-    writes = fake.writes()
-    assert [p for _, p, _ in writes] == [aev.INGEST_PATH]
-    [sent] = writes[0][2]["findings"]
-    assert sent["external_id"] == "f1" and sent["observed_at"] == "2026-12-11T10:00:00+00:00"
-    assert plan.refresh == ["aevf:tenable via XTM One:f1"] and plan.stale == ["aevf:tenable via XTM One:f2"]
-    assert ids == {"aevf:tenable via XTM One:f1": "a-host"}
-
-
-@pytest.mark.asyncio
-async def test_switched_off_the_run_sends_and_closes_nothing(findings: list[dict[str, Any]]) -> None:
-    """#4943: the push off (an empty selection) stops the refresh; nothing is closed in OpenAEV."""
-    fake = FakeOpenAEV()
-    previous = {"aevf:tenable via XTM One:f1": "a-host"}
-    plan, ids = await aev.run_findings(
-        DB,
-        organization_id=ORG,
-        filters={"finding_kinds": ["none"]},
-        assets=ASSETS,
-        previous=previous,
-        call=fake,
-        apply=True,
-    )
-    assert fake.writes() == [] and plan.stale == list(previous) and ids == {}
+    assert fake.writes()[-1] == ("post", aev.CLOSE_PATH, {"source": "tenable via XTM One", "external_ids": ["gone"]})
 
 
 @pytest.mark.asyncio
@@ -300,7 +249,7 @@ async def test_an_unreadable_settings_answer_is_an_error_and_writes_nothing(find
 
 
 @pytest.mark.asyncio
-async def test_a_failed_push_stops_the_run_and_keeps_the_ids(findings: list[dict[str, Any]]) -> None:
+async def test_a_failed_push_stops_the_run_and_withdraws_nothing(findings: list[dict[str, Any]]) -> None:
     findings.append(finding("f1"))
     fake = FakeOpenAEV(route_status=429)
     previous = {"aevf:tenable via XTM One:gone": "a-host"}

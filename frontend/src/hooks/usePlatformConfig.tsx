@@ -96,6 +96,10 @@ export interface XTMLicense {
   valid: boolean;
   customer: string | null;
   license_type: string | null;
+  /** First day the certificate is valid (ISO 8601). */
+  start: string | null;
+  /** The certificate covers every instance, not this one only. */
+  license_global: boolean;
   expiration: string | null;
   expired: boolean;
   expiration_prevention: boolean;
