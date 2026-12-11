@@ -36,7 +36,7 @@ A license period with no quota has no ceiling, whether the certificate carries n
 You have two ways to activate it, and both work without a redeploy:
 
 - **Connect an Enterprise Edition platform.** Register an OpenCTI, OpenAEV or OpenCRQ platform that holds its own Enterprise license. XTM One inherits Enterprise Edition as soon as the registration validates.
-- **Install a Filigran license.** Paste the license PEM in `Settings` > `Parameters`, or set the `ENTERPRISE_LICENSE` environment variable and restart. The instance ID shown on the same page is required to generate the certificate. Set the variable on the platform and on the worker; a worker without it still runs the background AI of the licensed deployment, and says so once in its log.
+- **Install a Filigran license.** Paste the license PEM in `Settings` > `Parameters` (or, with [Filigran Experience](../deployment/configuration.md#feature-flags) turned on, in the `Enterprise Edition` section of `Administration` > `Filigran Experience`, which also shows the edition, the license state and what to do when it expires), or set the `ENTERPRISE_LICENSE` environment variable and restart. The instance ID shown on the same page is required to generate the certificate. Set the variable on the platform and on the worker; a worker without it still runs the background AI of the licensed deployment, and says so once in its log.
 
 If you have neither, `Start free trial` and `Contact sales` are offered wherever an AI capability is locked - on the home page, in the navigation, on the creation buttons and in the AI settings.
 

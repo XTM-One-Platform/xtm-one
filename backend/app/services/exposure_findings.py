@@ -485,7 +485,9 @@ def filter_clauses(organization_id: uuid.UUID, flt: FindingFilter) -> list[Any]:
 
     clauses: list[Any] = [F.organization_id == organization_id]
     if flt.providers:
-        clauses.append(F.source_provider.in_(flt.providers))
+        # #5007: provider keys are written lower-case by every intake; the filter is folded the same way, and the
+        # column is compared as stored so its index still serves.
+        clauses.append(F.source_provider.in_([p.strip().lower() for p in flt.providers]))
     if flt.integration_ids:
         clauses.append(F.integration_id.in_([i.lower() for i in flt.integration_ids]))
     if flt.kinds:
