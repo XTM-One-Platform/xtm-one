@@ -197,6 +197,30 @@ def test_the_summary_keeps_no_figure_and_no_id_the_section_already_shows() -> No
     assert "68" not in record["summary"]
 
 
+@pytest.mark.parametrize(
+    ("line", "kept"),
+    [
+        # A figure stated in the sentence's own words: the sentence goes whole, never a fragment.
+        ("Score 68 against a bar of 60, so the asset is affected.", None),
+        ("Relevant: 72 against a bar of 60.", None),
+        ("Relevant: 72 against a bar of 60. The host runs the build.", "The host runs the build."),
+        # A parenthesis holding only figures goes, its sentence stays.
+        ("No host-side proof yet (score 58, bar 50).", "No host-side proof yet."),
+        ("The host was decommissioned in May.", "The host was decommissioned in May."),
+    ],
+)
+def test_stripping_figures_never_leaves_a_fragment(line: str, kept: str | None) -> None:
+    """Review of #5059: no `against a,` left where a figure was cut out of a sentence."""
+    record = loop.scoping_from_note(f"Verdict scoping: proven affected\n{line}")
+    assert record is not None
+    summary = record["summary"] or ""
+    assert "against a" not in summary
+    if kept is None:
+        assert summary.strip() == ""
+    else:
+        assert summary == kept
+
+
 def test_a_line_that_does_not_parse_stays_in_the_summary_only() -> None:
     record = loop.scoping_from_note("Verdict scoping: proven not affected.\nThe host was decommissioned in May.")
     assert record is not None
