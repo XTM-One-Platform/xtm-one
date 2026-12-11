@@ -24257,5 +24257,10 @@
   "No field to map: the project's fields were not read.": "Aucun champ à associer : les champs du projet n'ont pas été lus.",
   "Reading the project's fields…": "Lecture des champs du projet…",
   "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}": "{count, plural, one {# champ au plus peut être associé.} other {# champs au plus peuvent être associés.}}",
-  "Every field of the create screen is mapped.": "Tous les champs de l'écran de création sont associés."
+  "Every field of the create screen is mapped.": "Tous les champs de l'écran de création sont associés.",
+  "None chosen: every source.": "Aucune choisie : toutes les sources.",
+  "Every source": "Toutes les sources",
+  "Reading the sources...": "Lecture des sources...",
+  "No source added yet": "Aucune source ajoutée pour l'instant",
+  "No matching sources.": "Aucune source correspondante."
 }
