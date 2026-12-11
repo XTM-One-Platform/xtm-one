@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-import type { CtemCaseEvent, CtemCaseGateRecord } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord } from "@/hooks/api/useCtemCasesApi";
 import en from "@/i18n/lang/en.json";
 import es from "@/i18n/lang/es.json";
 import fr from "@/i18n/lang/fr.json";
@@ -57,6 +57,27 @@ function rec(over: Partial<CtemCaseGateRecord>): CtemCaseGateRecord {
 
 function ev(over: Partial<CtemCaseEvent>): CtemCaseEvent {
   return { at: "2026-11-28T07:00:00Z", kind: "evidence_request", to: "open", reason: "confirm polkit version", evidence: "39 Linux servers", ...over } as CtemCaseEvent;
+}
+
+function scoping(over: Partial<CtemCaseScopingRecord> = {}): CtemCaseScopingRecord {
+  return {
+    verdict: "proven affected",
+    relevance: { score: 72, bar: 60, relevant: true, override: null },
+    factors: [
+      { name: "Sector", score: 0.8, applicable: true, basis: "finance targeted" },
+      { name: "Region", score: null, applicable: false, basis: null },
+    ],
+    assets: [{ name: "srv-01", primary: true, basis: "runs the product" }],
+    hunts: [{ source: "Defender", query_summary: "process tree", window: "30d", result: "no hit" }],
+    context_fields: ["sector", { name: "region", value: "FR" }],
+    refs: { run_id: "run-1", task_id: null, stix_ids: [] },
+    summary: "Relevant: 72 against a bar of 60.",
+    source: "record",
+    at: "2026-12-11T09:00:00Z",
+    earlier_count: 0,
+    earlier: [],
+    ...over,
+  };
 }
 
 const OPEN = (id: string) => ({ id, status: "blocked", needs_human: true, ask: { question: "Close?", options: [] } });
@@ -145,6 +166,41 @@ describe("Scoping section (#2798)", () => {
     expect(screen.queryByTestId("ctem-case-waiting-gate")).toBeNull();
   });
 
+  it("shows the scoping record on a relevant case with no gate (#4954)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ earlier_count: 1 })} />
+      </MemoryRouter>,
+    );
+    const record = screen.getByTestId("ctem-case-scoping-verdict");
+    expect(record.getAttribute("data-verdict")).toBe("proven affected");
+    expect(record).toHaveTextContent("Proven affected");
+    expect(screen.getByTestId("ctem-case-scoping-relevance")).toHaveTextContent("Relevance 72 against a bar of 60");
+    expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("finance targeted");
+    expect(screen.getByTestId("ctem-case-scoping-factors")).toHaveTextContent("Not applicable");
+    expect(screen.getByTestId("ctem-case-scoping-assets")).toHaveTextContent("Primary asset");
+    expect(screen.getByTestId("ctem-case-scoping-hunts")).toHaveTextContent("no hit");
+    expect(screen.getByTestId("ctem-case-scoping-context")).toHaveTextContent("Context read: sector, region: FR");
+    expect(screen.getByTestId("ctem-case-scoping-earlier")).toHaveTextContent("1 earlier verdict in the history");
+  });
+
+  it("shows an older case's verdict note alone, no figure invented (#4954)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="resolved"
+          gates={[]}
+          history={[]}
+          scoping={scoping({ verdict: "unproven", relevance: null, factors: [], assets: [], hunts: [], context_fields: [], source: "note", summary: "Verdict scoping: unproven. No read." })}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("ctem-case-scoping-verdict").getAttribute("data-source")).toBe("note");
+    expect(screen.getByTestId("ctem-case-scoping-summary")).toHaveTextContent("Verdict scoping: unproven. No read.");
+    expect(screen.queryByTestId("ctem-case-scoping-relevance")).toBeNull();
+    expect(screen.queryByTestId("ctem-case-scoping-earlier")).toBeNull();
+  });
+
   it("is left out while it holds nothing", () => {
     const { container } = renderWithProviders(
       <MemoryRouter>
@@ -201,6 +257,22 @@ describe("Re-test and closure section (#2798)", () => {
       "On {assets}",
       "Re-test and closure",
       "Scoping",
+      "Proven affected",
+      "Proven not affected",
+      "Unproven",
+      "Relevance {score} against a bar of {bar}",
+      "Relevance {score}",
+      "Override: {reason}",
+      "Relevance factors",
+      "Factor",
+      "Not applicable",
+      "Assets in scope",
+      "Asset",
+      "Primary asset",
+      "Hunts",
+      "Hunt",
+      "Context read: {fields}",
+      "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}",
     ];
     for (const catalog of [en, fr, es, ja] as Record<string, string>[])
       for (const key of keys) expect(catalog[key], `${key} is in every catalog`).toBeTruthy();

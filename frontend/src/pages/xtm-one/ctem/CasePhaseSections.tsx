@@ -16,7 +16,7 @@
  * Each is left out of the page while it holds nothing (#2786).
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
@@ -60,12 +60,99 @@ export function evidenceRequests(history: readonly CtemCaseEvent[] | undefined):
   return [...byWhat.values()];
 }
 
+/** The verdict words of a scoping record (#4954), as the case notes write them. */
+const SCOPING_VERDICT_LABEL: Record<CtemCaseScopingRecord["verdict"], string> = {
+  "proven affected": "Proven affected",
+  "proven not affected": "Proven not affected",
+  unproven: "Unproven",
+};
+
+function contextLabel(entry: CtemCaseScopingRecord["context_fields"][number]): string {
+  if (typeof entry === "string") return entry;
+  return [entry.name, entry.value].filter(Boolean).join(": ");
+}
+
+/**
+ * The end-of-scoping record (#4954): the verdict, the relevance score against its bar, the factors,
+ * the assets, the hunts and the context the verdict rests on, as the loop wrote them. A case scoped
+ * before the record existed shows its verdict note alone.
+ */
+function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
+  const { t_i18n, intl } = useFormatter();
+  const relevance = record.relevance;
+  const context = record.context_fields.map(contextLabel).filter(Boolean);
+  return (
+    <div className="flex min-w-0 flex-col gap-3" data-testid="ctem-case-scoping-verdict" data-verdict={record.verdict} data-source={record.source}>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span className="font-medium">{t_i18n(SCOPING_VERDICT_LABEL[record.verdict] ?? "Unproven")}</span>
+        <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(record.at, caseDateOptions(record.at))}</span>
+      </div>
+      {relevance && relevance.score != null && (
+        <div className="text-default-secondary" data-testid="ctem-case-scoping-relevance">
+          {relevance.bar != null
+            ? t_i18n("Relevance {score} against a bar of {bar}", { score: intl.formatNumber(relevance.score), bar: intl.formatNumber(relevance.bar) })
+            : t_i18n("Relevance {score}", { score: intl.formatNumber(relevance.score) })}
+          {relevance.override && <span className="block">{t_i18n("Override: {reason}", { reason: relevance.override })}</span>}
+        </div>
+      )}
+      {record.summary && <p className="min-w-0 whitespace-pre-line break-words" data-testid="ctem-case-scoping-summary">{record.summary}</p>}
+      {record.factors.length > 0 && (
+        <ul className="space-y-1" aria-label={t_i18n("Relevance factors")} data-testid="ctem-case-scoping-factors">
+          {record.factors.map((factor, index) => (
+            <li key={`${factor.name ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2" data-applicable={factor.applicable ?? undefined}>
+              <span className="font-medium">{factor.name ?? t_i18n("Factor")}</span>
+              {factor.score != null && <span>{intl.formatNumber(factor.score)}</span>}
+              {factor.applicable === false && <span className="text-default-secondary">{t_i18n("Not applicable")}</span>}
+              {factor.basis && <span className="min-w-0 break-words text-default-secondary">{factor.basis}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {record.assets.length > 0 && (
+        <ul className="space-y-1" aria-label={t_i18n("Assets in scope")} data-testid="ctem-case-scoping-assets">
+          {record.assets.map((asset, index) => (
+            <li key={`${asset.name ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className="font-medium">{asset.name ?? t_i18n("Asset")}</span>
+              {asset.primary && <span className="text-default-secondary">{t_i18n("Primary asset")}</span>}
+              {asset.basis && <span className="min-w-0 break-words text-default-secondary">{asset.basis}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {record.hunts.length > 0 && (
+        <ul className="space-y-1" aria-label={t_i18n("Hunts")} data-testid="ctem-case-scoping-hunts">
+          {record.hunts.map((hunt, index) => (
+            <li key={`${hunt.source ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <span className="font-medium">{hunt.source ?? t_i18n("Hunt")}</span>
+              {hunt.query_summary && <span className="min-w-0 break-words">{hunt.query_summary}</span>}
+              {hunt.window && <span className="text-default-secondary">{hunt.window}</span>}
+              {hunt.result && <span className="min-w-0 break-words text-default-secondary">{hunt.result}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {context.length > 0 && (
+        <div className="text-default-secondary" data-testid="ctem-case-scoping-context">
+          {t_i18n("Context read: {fields}", { fields: context.join(", ") })}
+        </div>
+      )}
+      {record.earlier_count > 0 && (
+        <div className="text-default-secondary" data-testid="ctem-case-scoping-earlier">
+          {t_i18n("{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}", { count: record.earlier_count })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface PhaseSectionProps {
   state: CtemCaseState | null | undefined;
   gates?: readonly CtemCaseGateRecord[];
   otherDecisions?: readonly CtemCaseGateRecord[];
   history: readonly CtemCaseEvent[];
   personName?: (id: string) => string | null;
+  /** Scoping only: the case's end-of-scoping record (#4954). */
+  scoping?: CtemCaseScopingRecord | null;
 }
 
 /** The decided records of *keys*, in that order: a waiting record is drawn by the waiting block. */
@@ -75,12 +162,12 @@ function decidedRecords(gates: readonly CtemCaseGateRecord[] | undefined, keys: 
     .filter((record): record is CtemCaseGateRecord => !!record && record.status !== "waiting");
 }
 
-export function CaseScoping({ state, gates, otherDecisions, history, personName }: PhaseSectionProps) {
+export function CaseScoping({ state, gates, otherDecisions, history, personName, scoping }: PhaseSectionProps) {
   const { t_i18n, intl } = useFormatter();
   const decided = decidedRecords(gates, [SCOPING_GATE]);
   const requests = evidenceRequests(history);
   const waiting = waitingGateRecords(state, gates, otherDecisions).filter(isScopingDecision);
-  if (useHideEmptySection(decided.length === 0 && requests.length === 0 && waiting.length === 0)) return null;
+  if (useHideEmptySection(!scoping && decided.length === 0 && requests.length === 0 && waiting.length === 0)) return null;
 
   return (
     <Card data-testid="ctem-case-scoping">
@@ -90,6 +177,7 @@ export function CaseScoping({ state, gates, otherDecisions, history, personName 
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 content-base">
+        {scoping && <ScopingRecord record={scoping} />}
         {decided.map((record) => (
           <GateDecisionRecord
             key={record.key}

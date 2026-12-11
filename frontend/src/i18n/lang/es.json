@@ -24207,5 +24207,18 @@
   "Deadline {date}": "Fecha límite {date}",
   "Hide details": "Ocultar detalles",
   "Production change": "Cambio en producción",
-  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el responsable del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Dato personal: déjelo desactivado salvo que su política lo permita."
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el responsable del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Dato personal: déjelo desactivado salvo que su política lo permita.",
+  "Proven affected": "Afectado (probado)",
+  "Proven not affected": "No afectado (probado)",
+  "Unproven": "No probado",
+  "Relevance {score} against a bar of {bar}": "Relevancia {score} frente a un umbral de {bar}",
+  "Relevance {score}": "Relevancia {score}",
+  "Override: {reason}": "Excepción: {reason}",
+  "Relevance factors": "Factores de relevancia",
+  "Factor": "Factor",
+  "Assets in scope": "Activos afectados",
+  "Hunts": "Búsquedas",
+  "Hunt": "Búsqueda",
+  "Context read: {fields}": "Contexto leído: {fields}",
+  "{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}": "{count, plural, one {# veredicto anterior en el historial} other {# veredictos anteriores en el historial}}"
 }
