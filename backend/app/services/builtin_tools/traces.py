@@ -540,13 +540,36 @@ async def _own_run_root_traces(
             .where(
                 run_clause,
                 LLMTrace.agent_id == uuid.UUID(own_agent_id),
-                LLMTrace.parent_trace_id.is_(None),
+                _run_root_clause(),
             )
             .order_by(LLMTrace.started_at, LLMTrace.id)
             .limit(RUN_ROOT_TRACES_MAX + 1)
         )
     ).all()
     return [(row[0], row[1] or "") for row in rows]
+
+
+def _run_root_clause() -> Any:
+    """A root trace of its run: no parent, or a parent recorded by another run.
+
+    A delegated task's turn opens its trace under the spawning run's trace, so
+    it carries a parent although it is the first trace of its own run (#4781):
+    ``parent_trace_id IS NULL`` alone missed it. A trace nested in a trace of
+    the same run (a consult inside the run's turn) is still not a root.
+    """
+    from sqlalchemy import exists, or_
+    from sqlalchemy.orm import aliased
+
+    from app.models.llm_trace import LLMTrace
+
+    parent = aliased(LLMTrace)
+    return or_(
+        LLMTrace.parent_trace_id.is_(None),
+        ~exists().where(
+            parent.id == LLMTrace.parent_trace_id,
+            parent.assignment_run_id == LLMTrace.assignment_run_id,
+        ),
+    )
 
 
 def _run_id_clause(value: str) -> Any:
@@ -598,7 +621,7 @@ async def _supervised_run_root_traces(
     )
     query = (
         trace_visible_query(viewer, group_ids)
-        .where(run_clause, agent_clause, LLMTrace.parent_trace_id.is_(None))
+        .where(run_clause, agent_clause, _run_root_clause())
         .options(load_only(LLMTrace.id, LLMTrace.name))
         .order_by(LLMTrace.started_at, LLMTrace.id)
         .limit(RUN_ROOT_TRACES_MAX + 1)

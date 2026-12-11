@@ -140,6 +140,7 @@ export const CAPABILITY_ICONS: Record<string, IconName> = {
   easm: "compass",
   vulnerability_intelligence: "triangle-alert",
   asset_inventory: "server",
+  device_management: "monitor-smartphone",
   siem: "activity",
   search_engine: "earth",
 };

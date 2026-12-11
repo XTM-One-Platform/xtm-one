@@ -530,7 +530,20 @@ def make_task_condition(
                 items.append({"id": tid, "kind": None, "label": None, "status": "unknown", "started_at": None})
         return items
 
+    async def _uncollected(task_ids: list[str]) -> list[str]:
+        """The ids of *task_ids* nothing collects once this run ends (#4785).
+
+        Attached only to a run with no conversation (an assignment or delegated
+        run): a chat turn's tasks are collected by the parent wake. The park
+        message reads it before it promises a pick-up.
+        """
+        from app.services.sub_agent import uncollected_task_ids
+
+        return await uncollected_task_ids(task_ids, user_id)
+
     _condition.extracts = _extracts  # type: ignore[attr-defined]
     _condition.labels = _labels  # type: ignore[attr-defined]
+    if conversation_id is None:
+        _condition.uncollected = _uncollected  # type: ignore[attr-defined]
     _condition.details = _details  # type: ignore[attr-defined]
     return _condition

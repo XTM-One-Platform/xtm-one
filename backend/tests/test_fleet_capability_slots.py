@@ -121,7 +121,14 @@ def test_every_slot_names_a_known_capability() -> None:
 
 
 def test_the_ctem_roles_the_brief_names_have_their_slots() -> None:
-    assert slots.slots_for_role("Mobilization") == ("ticketing", "notification", "edr_xdr", "siem", "search_engine")
+    assert slots.slots_for_role("Mobilization") == (
+        "ticketing",
+        "notification",
+        "edr_xdr",
+        "siem",
+        "device_management",
+        "search_engine",
+    )
     assert {"edr_xdr", "scanner", "easm"} <= set(slots.slots_for_role("Validation"))
     assert {"vulnerability_intelligence", "asset_inventory"} <= set(slots.slots_for_role("Triage"))
     assert slots.slots_for_role("Orchestrator") == ()
@@ -146,16 +153,16 @@ def test_the_web_research_roles_hold_the_search_engine_slot() -> None:
         assert "search_engine" not in slots.slots_for_role(role), role
 
 
-def test_the_ctem_loop_shows_eleven_capability_types() -> None:
-    """#2728: CTEM loop > Members > Capabilities reads 11 types with Search engine among them.
+def test_the_ctem_loop_shows_twelve_capability_types() -> None:
+    """#2728, #4771: CTEM loop > Members > Capabilities reads 12 types, Search engine and Device management among them.
 
     Slots are read from the role label at request time, so a fleet instantiated
     before the upgrade gains the type with no migration and no binding change.
     """
     loop = next(f for f in BUILTIN_FLEETS if f["slug"] == "ctem-loop")
     caps = {c for m in loop["members"] for c in slots.slots_for_role(m.get("role_label"))}
-    assert len(caps) == 11
-    assert "search_engine" in caps
+    assert len(caps) == 12
+    assert {"search_engine", "device_management"} <= caps
 
 
 def test_an_empty_search_engine_slot_is_optional() -> None:
@@ -486,6 +493,55 @@ def test_a_bindable_integration_keeps_the_type_not_bound_beside_a_blocked_one() 
 
 def test_a_scalar_binding_value_is_read_as_one_id() -> None:
     assert slots.bound_ids({"ticketer": "t1", "chat": None}) == {"ticketer": {"t1"}, "chat": set()}
+
+
+def test_the_mobilization_role_holds_a_device_management_slot_intune_fills() -> None:
+    """#4771: the MDM (endpoint_management) is a slot of Mobilization, apart from the asset inventory."""
+    assert "device_management" in slots.slots_for_role("Mobilization")
+    assert slots.CAPABILITIES["device_management"]["label"] == "Device management"
+    assert "intune" in slots.providers_for("device_management", PROVIDER_CATALOG)
+    assert slots.builtin_for("device_management") is None
+    intune = _ref("i1", "intune")
+    states = {
+        s.capability: s
+        for s in slots.slot_states("Mobilization", {}, [intune], PROVIDER_CATALOG, company_managed_only=True)
+    }
+    assert states["device_management"].state == slots.SLOT_EMPTY
+    assert [c.integration_id for c in states["device_management"].candidates] == ["i1"]
+    bound = slots.bindings_with(
+        "Mobilization", "device_management", {}, intune, PROVIDER_CATALOG, company_managed_only=True
+    )
+    assert bound == {"intune": ["i1"]}
+
+
+def test_a_device_management_bind_is_read_only_and_an_unbind_drops_the_mark() -> None:
+    """#4771: a slot bind marks the MDM read-only, so its write tools are withheld; other capabilities do not."""
+    from types import SimpleNamespace
+
+    from app.services.integration_read_only import read_only_integration_ids
+
+    iid = "11111111-1111-4111-8111-111111111111"
+    intune = _ref(iid, "intune")
+    marked = slots.read_only_after_bind("device_management", None, [intune])
+    assert marked == {"intune": [iid]}
+    agent = SimpleNamespace(integration_bindings={"intune": [iid]}, integration_read_only=marked)
+    assert read_only_integration_ids(agent) == frozenset({iid})
+    assert slots.read_only_after_bind("ticketing", None, [_ref(iid, "ticketer")]) is None
+    kept = {"defender": ["d1"]}
+    assert slots.read_only_after_bind("edr_xdr", kept, [_ref("d2", "defender")]) == kept
+    assert slots.read_only_after_unbind("device_management", {"intune": [iid], **kept}, [iid]) == kept
+    assert slots.read_only_after_unbind("edr_xdr", kept, ["d1"]) == kept
+
+
+def test_the_mobilization_persona_reads_policies_through_device_management() -> None:
+    """#4771: step 4 names the policy read, the two-count reconciliation and the ask when no MDM is held."""
+    from app.agents.seed import SEED_DATA_DIR
+
+    text = (SEED_DATA_DIR / "agent_persona" / "ctem-remediation-coordinator.md").read_text(encoding="utf-8")
+    assert "Device management capability" in text
+    assert "configuration and compliance policies" in text
+    assert "state both counts with their source" in text
+    assert "Fleet sources block" in text
 
 
 def test_the_mobilization_role_notifies_in_app_when_no_external_channel_is_bound() -> None:
