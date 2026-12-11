@@ -219,6 +219,11 @@ def should_create(case: CtemCase, sync: Any) -> bool:
 REFUSED_MANUAL = "create_on_manual"
 REFUSED_SEVERITY = "create_on_severity"
 REFUSED_DAILY_CAP = "daily_cap_reached"
+#: #4904: the ticketing eligibility policy leaves no member to list, or no remediation step under ``require_steps``.
+REFUSED_POLICY_NO_ASSET = "policy_no_eligible_asset"
+REFUSED_POLICY_NO_STEPS = "policy_no_steps"
+#: #4904: the reason of the case note a person's create over the policy writes.
+POLICY_OVERRIDE_REASON = "ticketing policy #4904: a person opened the ticket the policy keeps"
 _KEPT = "The case keeps its Mobilize decision; nothing is lost."
 
 
@@ -245,6 +250,58 @@ def creation_refusal(case: CtemCase, sync: Any) -> dict[str, str] | None:
             f"{case.severity or 'unset'}: kept for a person, who opens it from the case. {_KEPT}"
         ),
     }
+
+
+async def policy_refusal(
+    db: AsyncSession, case: CtemCase, sync: Any, *, steps: Sequence[str] = (), now: datetime
+) -> dict[str, str] | None:
+    """Whether the eligibility policy of the ticketing settings keeps the ticket of *case* (#4904), else ``None``.
+
+    ``require_steps`` and no remediation step: ``policy_no_steps``. An asset rule
+    (``max_asset_age_days``, ``require_enabled_owner``, ``require_managed``) that sets apart every
+    member of a patch case: ``policy_no_eligible_asset``, the reasons counted. Every rule off
+    (the default): ``None`` and nothing is read.
+    """
+    if getattr(sync, "require_steps", False) and not [s for s in steps if str(s or "").strip()]:
+        return {
+            "code": REFUSED_POLICY_NO_STEPS,
+            "reason": (
+                "the organization's ticketing policy asks remediation steps on every ticket and the case has none "
+                f"approved: kept for a person, who adds the steps or opens it from the case. {_KEPT}"
+            ),
+        }
+    from app.services import ctem_case_versions
+
+    if not ctem_case_versions.policy_active(sync):
+        return None
+    scope = await ctem_case_versions.ticket_scope(db, case, policy=sync, now=now)
+    if not scope or scope["names"] or int(scope["more"] or 0) or not scope.get("apart"):
+        return None
+    counts: dict[str, int] = {}
+    for entry in scope["apart"]:
+        counts[entry["reason"]] = counts.get(entry["reason"], 0) + 1
+    why = ", ".join(f"{n} {reason}" for reason, n in sorted(counts.items()))
+    return {
+        "code": REFUSED_POLICY_NO_ASSET,
+        "reason": (
+            f"the organization's ticketing policy leaves no affected asset to list ({why}): "
+            f"kept for a person, who opens it from the case. {_KEPT}"
+        ),
+    }
+
+
+def _note_policy_override(db: AsyncSession, case: CtemCase, refused: Mapping[str, str], now: datetime) -> None:
+    """#4904: one case note when a person opens the ticket the policy would keep, its code and reason."""
+    db.add(
+        CtemCaseEvent(
+            case_id=case.id,
+            actor="system",
+            kind="note",
+            at=now,
+            to_value=f"{refused['code']}: {refused['reason']}"[: case_loop.COLUMN_MAX],
+            reason=POLICY_OVERRIDE_REASON,
+        )
+    )
 
 
 def day_window(now: datetime) -> tuple[datetime, datetime]:
@@ -932,12 +989,15 @@ async def ensure_ticket(
     now: datetime | None = None,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    policy: Any = None,
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
     A refused creation is kept on the case as a pending entry with its error and
     fix (#2888), which the scheduled pass retries; a success replaces it. The new
-    ticket carries *preconditions* (#2947) and the approved *steps* (#4801).
+    ticket carries *preconditions* (#2947) and the approved *steps* (#4801). With
+    *policy* (an agent's create, #4904) the members the eligibility policy sets apart
+    are left off the ticket's asset line.
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
@@ -947,7 +1007,11 @@ async def ensure_ticket(
     from app.services import ctem_case_versions
 
     # #4331, #4835: the ticket lists the case's own affected members, as the case page builds them.
-    scope = await ctem_case_versions.ticket_scope(db, case)
+    scope = (
+        await ctem_case_versions.ticket_scope(db, case, policy=policy, now=now)
+        if ctem_case_versions.policy_active(policy)
+        else await ctem_case_versions.ticket_scope(db, case)
+    )
     assets = (list(scope["names"]), int(scope["more"])) if scope and scope["names"] else None
     draft = draft_of(
         case,
@@ -2083,12 +2147,9 @@ async def sync_case(
             elif not notes:
                 notes.append("no ticket asked for this case")
             return SyncOutcome(notes=notes)
-        if not by_person:
-            refused = creation_refusal(case, sync) or await cap_refusal(
-                db, case, sync, integration=integration, now=now
-            )
-            if refused:
-                return SyncOutcome(notes=[refused["reason"]], refused=refused)
+        refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
+        if refused:
+            return SyncOutcome(notes=[refused["reason"]], refused=refused)
         outcome = await ensure_ticket(
             db,
             case,
@@ -2099,6 +2160,7 @@ async def sync_case(
             now=now,
             preconditions=preconditions,
             steps=steps,
+            policy=None if by_person else sync,
         )
         outcome.action = "created"
         _frame_if_moved(events, case, outcome, now)
@@ -2140,7 +2202,7 @@ async def relink_ticket(
     ``find(correlation)`` keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
     ticket; a linked ticket is taken on any case. A recreate opens a ticket as
-    :func:`sync_case` does: unless *by_person*, ``create_on`` and
+    :func:`sync_case` does: unless *by_person*, ``create_on``, the eligibility policy (#4904) and
     ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
     so a refusal keeps it; the new ticket carries *preconditions* (#2947) and the
     approved *steps* (#4801).
@@ -2189,10 +2251,9 @@ async def relink_ticket(
         return SyncOutcome(
             notes=["the case is not open: link an existing ticket instead of creating one"], code="case_not_open"
         )
-    if not by_person:
-        refused = creation_refusal(case, sync) or await cap_refusal(db, case, sync, integration=integration, now=now)
-        if refused:
-            return SyncOutcome(notes=[refused["reason"]], refused=refused)
+    refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
+    if refused:
+        return SyncOutcome(notes=[refused["reason"]], refused=refused)
     retire_ticket(case, current, now, reason="a new ticket was asked")
     outcome = await ensure_ticket(
         db,
@@ -2204,11 +2265,39 @@ async def relink_ticket(
         now=now,
         preconditions=preconditions,
         steps=steps,
+        policy=None if by_person else sync,
     )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
     outcome.action = "pending" if outcome.error else ("created" if outcome.created else "relinked")
     return outcome
+
+
+async def _gate_create(
+    db: AsyncSession,
+    case: CtemCase,
+    sync: Any,
+    *,
+    integration: str,
+    now: datetime,
+    by_person: bool,
+    steps: Sequence[str],
+) -> dict[str, str] | None:
+    """The refusal an agent's create meets before any adapter call (#2901, #4904), else ``None``.
+
+    ``create_on``, then the eligibility policy, then the daily cap. A person's create is never
+    refused: when the policy would keep the ticket, a case note records that the person opened it.
+    """
+    if by_person:
+        overridden = await policy_refusal(db, case, sync, steps=steps, now=now)
+        if overridden:
+            _note_policy_override(db, case, overridden, now)
+        return None
+    return (
+        creation_refusal(case, sync)
+        or await policy_refusal(db, case, sync, steps=steps, now=now)
+        or await cap_refusal(db, case, sync, integration=integration, now=now)
+    )
 
 
 def detach_managed_ticket(

@@ -467,6 +467,14 @@ export interface TicketingSync {
   field_map: Record<string, Record<string, string>>;
   /** #4483 (Jira only): the accountId every new ticket is assigned to; "" leaves new tickets unassigned. */
   assignee: string;
+  /** #4904: a device last seen more than this many days ago is left off an agent's ticket; null: no limit. */
+  max_asset_age_days: number | null;
+  /** #4904: a device whose primary user the inventory reads disabled is left off an agent's ticket. */
+  require_enabled_owner: boolean;
+  /** #4904: a device the inventory reads unmanaged or personal is left off an agent's ticket. */
+  require_managed: boolean;
+  /** #4904: an agent's ticket needs at least one remediation step. */
+  require_steps: boolean;
 }
 
 /** The program defaults (doc 34 section 5), the backend's TicketingSync defaults. */
@@ -482,7 +490,22 @@ export const DEFAULT_TICKETING_SYNC: TicketingSync = {
   due_date_from_sla: true,
   field_map: {},
   assignee: "",
+  max_asset_age_days: null,
+  require_enabled_owner: false,
+  require_managed: false,
+  require_steps: false,
 };
+
+/** #4904: the bounds of max_asset_age_days (backend TicketingSync). */
+export const ASSET_AGE_DAYS_MIN = 1;
+export const ASSET_AGE_DAYS_MAX = 3650;
+
+/** #4904: a typed asset age as saved: a whole number within the bounds, else null (no limit). */
+export function assetAgeDaysOf(raw: string): number | null {
+  const value = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(value) || value < ASSET_AGE_DAYS_MIN) return null;
+  return Math.min(value, ASSET_AGE_DAYS_MAX);
+}
 
 /** The case severities a priority is mapped for. */
 export const CASE_SEVERITIES = ["P1", "P2", "P3"] as const;
@@ -528,6 +551,7 @@ export function ticketingSyncOf(sync: Partial<TicketingSync> | undefined): Ticke
     resolution_map: { ...(sync?.resolution_map ?? {}) },
     field_map: Object.fromEntries(Object.entries(sync?.field_map ?? {}).map(([field, values]) => [field, { ...values }])),
     assignee: sync?.assignee ?? "",
+    max_asset_age_days: sync?.max_asset_age_days ?? null,
   };
 }
 

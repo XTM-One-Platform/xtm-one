@@ -11,6 +11,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const SOURCE = readFileSync(resolve(__dirname, "OrganizationTicketingSync.tsx"), "utf8");
+const POLICY = readFileSync(resolve(__dirname, "OrganizationTicketingPolicy.tsx"), "utf8");
 
 describe("OrganizationTicketingSync form standard", () => {
   it("edits the labels with the shared tag input, without platform tag suggestions", () => {
@@ -72,10 +73,33 @@ describe("OrganizationTicketingSync form standard", () => {
     expect(read.indexOf('t_i18n("Status mapping")')).toBeLessThan(read.indexOf("<SettingsReadGrid"));
     // Seven half tiles without the Jira assignee: the last one spans the row.
     expect(grid).toMatch(/label=\{t_i18n\("Due date from the SLA"\)\}[\s\S]*?wide=\{!jiraTarget\}/);
-    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<\/SettingsReadGrid>/);
+    // The eligibility policy group (#4904) is a full-row group of its own, drawn after them.
+    expect(grid).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy [^>]*\/>\s*<\/SettingsReadGrid>/);
   });
 
   it("offers on_reopen off, reopening nothing (#4935)", () => {
     expect(SOURCE).toMatch(/\n {2}off: "Reopen nothing, note it on the case",/);
+  });
+
+  it("shows the ticket eligibility policy in read and edit mode, every rule with its info bubble (#4904)", () => {
+    expect(SOURCE).toMatch(/<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}/);
+    expect(SOURCE).toMatch(/<OrganizationTicketingPolicy sync=\{sync\} editing set=/);
+    const fields = POLICY.match(/<Settings(?:Switch)?Field\b[\s\S]*?>/g) ?? [];
+    expect(fields.length).toBe(4);
+    for (const field of fields) expect(field).toMatch(/info=\{info\("/);
+    const tiles = POLICY.match(/<SettingsReadField\b[\s\S]*?\/>/g) ?? [];
+    expect(tiles.length).toBe(4);
+    for (const tile of tiles) expect(tile).toMatch(/info=\{info\("/);
+  });
+
+  it("keeps the eligibility group title and its position in read mode (#5034 UX round 1, B1)", () => {
+    // Read and edit mode share one heading, rendered before both branches return.
+    expect(POLICY).toMatch(/const heading = \([\s\S]*?t_i18n\("Ticket eligibility"\)/);
+    const readBranch = POLICY.slice(POLICY.indexOf("if (!editing)"), POLICY.indexOf("const ageId"));
+    expect(readBranch).toMatch(/\{heading\}/);
+    expect(readBranch).toMatch(/md:col-span-full/);
+    expect(readBranch).toMatch(/<SettingsReadGrid>/);
+    // Same position as edit mode: after the Jira fields and the full-width tiles, last.
+    expect(SOURCE).toMatch(/\{jiraTarget \? jiraFields\(false, wideTiles\) : wideTiles\}\s*<OrganizationTicketingPolicy sync=\{sync\} editing=\{false\}[^>]*\/>\s*<\/SettingsReadGrid>/);
   });
 });
