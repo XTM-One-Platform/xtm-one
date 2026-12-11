@@ -16,7 +16,15 @@ from typing import Any
 
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
-from ._common import _api, _relation_ids, _search_body, _validate_filter_group, json_answer
+from ._common import (
+    _api,
+    _page_line,
+    _parse_sort,
+    _relation_ids,
+    _search_body,
+    _validate_filter_group,
+    json_answer,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -381,26 +389,38 @@ def register(
         asset_ids: list[str] | None = None,
         search: str = "",
         limit: int = 20,
+        page: int | None = None,
+        sort: str = "",
     ) -> str:
         action = (action or "").strip().lower()
 
         if action == "list":
+            paging = page is not None or bool(sort)
+            page_index, size = max(0, page or 0), max(1, min(limit, 50))
+            sorts, sort_err = _parse_sort(sort, "asset_group_id") if paging else ([], "")
+            if sort_err:
+                return sort_err
             resp, err = await _api(
                 base_url, headers, "post", "/api/asset_groups/search",
                 "search asset groups",
-                json=_search_body(size=min(limit, 50), text_search=search or None),
+                json=_search_body(page=page_index, size=size, text_search=search, sorts=sorts),
             )
             if err:
                 return err
             data = resp.json()
             items = data.get("content", data) if isinstance(data, dict) else data
+            total = data.get("totalElements") if isinstance(data, dict) else None
             if not items:
+                if paging and isinstance(total, int) and total > 0:
+                    return _page_line(page_index, size, total, 0)
                 return "No asset groups found."
             lines = [f"Asset groups ({len(items)}):"]
             for g in items:
                 lines.append(
                     f"- {g.get('asset_group_name', '?')} (id: {g.get('asset_group_id')})"
                 )
+            if paging:
+                lines.append(_page_line(page_index, size, total, len(items)))
             return "\n".join(lines)
 
         if action == "get":
@@ -514,20 +534,30 @@ def register(
         logo_dark: str = "",
         search: str = "",
         limit: int = 20,
+        page: int | None = None,
+        sort: str = "",
     ) -> str:
         action = (action or "").strip().lower()
 
         if action == "list":
+            paging = page is not None or bool(sort)
+            page_index, size = max(0, page or 0), max(1, min(limit, 50))
+            sorts, sort_err = _parse_sort(sort, "asset_id") if paging else ([], "")
+            if sort_err:
+                return sort_err
             resp, err = await _api(
                 base_url, headers, "post", "/api/security_platforms/search",
                 "search security platforms",
-                json=_search_body(size=min(limit, 50), text_search=search or None),
+                json=_search_body(page=page_index, size=size, text_search=search, sorts=sorts),
             )
             if err:
                 return err
             data = resp.json()
             items = data.get("content", data) if isinstance(data, dict) else data
+            total = data.get("totalElements") if isinstance(data, dict) else None
             if not items:
+                if paging and isinstance(total, int) and total > 0:
+                    return _page_line(page_index, size, total, 0)
                 return "No security platforms found."
             lines = [f"Security platforms ({len(items)}):"]
             for s in items:
@@ -536,6 +566,8 @@ def register(
                     f"- {s.get('asset_name', '?')} [{s.get('security_platform_type', '?')}] "
                     f"(security_platform_id: {sid})"
                 )
+            if paging:
+                lines.append(_page_line(page_index, size, total, len(items)))
             return "\n".join(lines)
 
         if action == "get":
@@ -710,6 +742,8 @@ def register(
                     },
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
+                    "page": {"type": "integer", "description": "list: 0-based page (limit max 50)"},
+                    "sort": {"type": "string", "description": "list: key[:asc|:desc]"},
                 },
                 "required": ["action"],
             },
@@ -742,6 +776,8 @@ def register(
                     "logo_dark": {"type": "string", "description": "Document ID for the dark logo."},
                     "search": {"type": "string"},
                     "limit": {"type": "integer", "default": 20},
+                    "page": {"type": "integer", "description": "list: 0-based page (limit max 50)"},
+                    "sort": {"type": "string", "description": "list: key[:asc|:desc]"},
                 },
                 "required": ["action"],
             },

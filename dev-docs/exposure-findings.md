@@ -81,8 +81,11 @@ that run pushes, as OpenCRQ evidence (`upsertPushedEvidence`, opencrq
 evidence route), assets first, batches of 200, run as the sync's owner (its
 OpenCRQ token writes). Selection: open findings on a stable asset key with a
 CVE, kinds `vulnerability` and `code_flaw` unless `finding_kinds` says
-otherwise (never `secret`), plus `finding_providers`, `finding_severities`,
-`finding_kev`, `finding_min_cvss`, `finding_min_epss`. A finding resolves to
+otherwise (never `secret`), plus `finding_providers` (the Sources of the
+Enable dialog, #5007; lower-case provider keys, none = every source),
+`finding_severities`,
+`finding_kev`, `finding_min_cvss`, `finding_min_epss`; a finding whose source
+leaves `finding_providers` is withdrawn at the next whole read. A finding resolves to
 the one pushed asset whose identity value equals its `asset_key` or one of
 its `identity_keys`; none or two is skipped and counted. OpenCRQ keys the
 evidence on `(source, externalId)` = (provider, XTM One finding id) and
@@ -112,17 +115,9 @@ with none of those keys, stays home and is counted.
 Capability first: every run reads `GET /api/settings`; without
 `platform_external_findings_ingest: true`, or on a 404 or 405 from the
 route, the plan state is "Module does not support this push yet": nothing is
-pushed, no error is counted, the AI targets still sync and the next cycle
-checks again, so the push starts by itself on an OpenAEV release that ships
-the routes. The pushed keys live in `outbound_ids` as `aevf:<source>:<id>`.
-
-Decay, never closure: XTM One never calls `.../findings/external/close`.
-Each run re-sends the findings still selected, which refreshes their last
-seen in OpenAEV (`observed_at`); a finding fixed, purged, out of the filters
-or left behind by switching `findings` off is simply no longer sent and ages
-in OpenAEV by its last seen from the last run that sent it. After a whole
-read and a clean push the `aevf:` keys kept are the findings that run sent;
-a cut read or a failed push keeps the previous keys. The plan counts `push`,
-`refresh` (pushed again) and `stale` (no longer sent); the run's
-`distribution` block counts `pushed` and `refreshed`, `withdrawn` stays 0.
-The preview answers the plan under `evidence`.
+pushed or withdrawn, no error is counted, the AI targets still sync and the
+next cycle checks again, so the push starts by itself on an OpenAEV release
+that ships the routes. The pushed keys live in `outbound_ids` as
+`aevf:<source>:<id>`; withdrawal (`.../findings/external/close`) follows the
+OpenCRQ rules: after a whole read and a clean push only, and all of them when
+`findings` is switched off. The preview answers the plan under `evidence`.
