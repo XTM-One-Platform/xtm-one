@@ -512,7 +512,7 @@ async def refresh_after_registration(db: AsyncSession) -> None:
     only an ``active`` answer that names an organization is written. The caller
     has committed the registration and commits after.
     """
-    if not settings.is_xtm_one:
+    if settings.is_copilot_like:
         return
     registration = await load_registration(db)
     if registration is None:
