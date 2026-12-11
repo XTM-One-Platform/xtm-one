@@ -128,6 +128,11 @@ function sourcesOf(row: CtemCaseRunningVersion): string[] {
   return (row.sources ?? []).filter((s): s is string => typeof s === "string" && s.length > 0);
 }
 
+/** The assets a row names (#4871): the served names, else none (an older API or a grouped read names no asset). */
+function assetNamesOf(row: CtemCaseRunningVersion): string[] {
+  return (row.asset_names ?? []).filter((n): n is string => typeof n === "string" && n.length > 0);
+}
+
 export function CaseRunningVersions({
   productLabel,
   fixedVersion,
@@ -156,6 +161,14 @@ export function CaseRunningVersions({
   const allSources = [...new Set(rows.flatMap(sourcesOf))];
   // Every row read by a validation and none by the inventory: the summary says so (UX r1 B1 on #3318).
   const validationOnly = allSources.length > 0 && allSources.every((s) => s === "validation");
+  // #4871: each row names the assets that run it, when the API serves their names.
+  const withAssetNames = rows.some((r) => assetNamesOf(r).length > 0);
+  const scope = versions?.inventory_scope;
+  const elsewhere = versions?.same_product_elsewhere;
+  const disagreements = versions?.disagreements ?? [];
+  const disagreementCount = disagreements.length + (versions?.more_disagreements ?? 0);
+  const dateText = (iso: string) => intl.formatDate(iso, { dateStyle: "medium" });
+  const sourceList = (sources: string[]) => intl.formatList(sources.map((s) => t_i18n(versionSourceName(s))), { type: "conjunction" });
 
   const columns: DataTableColumn<CtemCaseRunningVersion>[] = [
     {
@@ -226,6 +239,41 @@ export function CaseRunningVersions({
       csv: (r) => r.asset_count,
       firstSort: "desc",
     },
+    ...(withAssetNames
+      ? [
+          {
+            key: "asset_names",
+            header: "Asset names",
+            // One line, the first name cut with an ellipsis, the others in its tooltip and "+N" (#4871), so a long
+            // hostname never pushes Status and Sources off a 1080 screen (skill 13.ak, as the Manifest column).
+            cell: (r: CtemCaseRunningVersion) => {
+              const names = assetNamesOf(r);
+              if (names.length === 0) return null;
+              const more = r.more_asset_ids ?? 0;
+              const rest = names.length - 1 + more;
+              // The tooltip names the rest and counts what the row does not serve, so "+N" is never larger than what it says (UX r1 A1 on #4919).
+              const others = names.slice(1);
+              const tip =
+                others.length > 0 && more > 0
+                  ? t_i18n("{names} and {count, plural, one {# more} other {# more}}", { names: intl.formatList(others, { type: "unit" }), count: more })
+                  : others.length > 0
+                    ? others.join(", ")
+                    : more > 0
+                      ? t_i18n("{count, plural, one {and # more asset} other {and # more assets}}", { count: more })
+                      : undefined;
+              return (
+                <span className="flex max-w-[10rem] items-center gap-1" data-testid="ctem-case-version-assets">
+                  <TruncatedText text={names[0]} tip={tip} />
+                  {rest > 0 && <span className="shrink-0 whitespace-nowrap text-xs text-default-secondary">{`+${formatCount(intl.locale, rest)}`}</span>}
+                </span>
+              );
+            },
+            sortValue: (r: CtemCaseRunningVersion) => assetNamesOf(r)[0] ?? "",
+            csv: (r: CtemCaseRunningVersion) => assetNamesOf(r).join("; "),
+            hideable: true,
+          } satisfies DataTableColumn<CtemCaseRunningVersion>,
+        ]
+      : []),
     ...(withStatus
       ? [
           {
@@ -309,11 +357,25 @@ export function CaseRunningVersions({
                   assets: versions.asset_count,
                   versions: versions.version_count,
                 })
-              : t_i18n("The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
-                  product,
-                  assets: versions.asset_count,
-                  versions: versions.version_count,
-                })}
+              : scope === "case"
+                ? // #4871: the totals count the case's own assets, never every asset running the product.
+                  t_i18n("Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                    product,
+                    assets: versions.asset_count,
+                    versions: versions.version_count,
+                  })
+                : scope === "product"
+                  ? // #4871: the case's signals name no asset, so the card reads every asset running the product, and says it.
+                    t_i18n("The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                      product,
+                      assets: versions.asset_count,
+                      versions: versions.version_count,
+                    })
+                  : t_i18n("The asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.", {
+                      product,
+                      assets: versions.asset_count,
+                      versions: versions.version_count,
+                    })}
           </p>
         ) : (
           <p className="text-default-secondary" data-testid="ctem-case-running-versions-none">
@@ -414,6 +476,63 @@ export function CaseRunningVersions({
           </p>
         ) : null}
 
+        {elsewhere && elsewhere.asset_count > 0 && (
+          // #4871: the other assets running the product are named apart, never counted in the case's totals.
+          <p className="flex items-center gap-1 text-default-secondary" data-testid="ctem-case-running-versions-elsewhere">
+            <span>
+              {t_i18n("{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}", {
+                count: elsewhere.asset_count,
+                product,
+              })}
+            </span>
+            {(elsewhere.asset_names?.length ?? 0) > 0 && (
+              <InfoTip
+                label={t_i18n("Assets outside this case")}
+                content={
+                  elsewhere.asset_count > (elsewhere.asset_names?.length ?? 0)
+                    ? t_i18n("{names} and {count, plural, one {# more} other {# more}}", {
+                        names: intl.formatList(elsewhere.asset_names ?? [], { type: "unit" }),
+                        count: elsewhere.asset_count - (elsewhere.asset_names?.length ?? 0),
+                      })
+                    : intl.formatList(elsewhere.asset_names ?? [], { type: "conjunction" })
+                }
+              />
+            )}
+          </p>
+        )}
+
+        {disagreementCount > 0 && (
+          // #4871: two sources disagree on an asset: the newest reading counts, the older one is named with its date, never counted.
+          <div className="space-y-0.5 text-default-secondary" data-testid="ctem-case-running-versions-disagreements">
+            <p>
+              {t_i18n("{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}", {
+                count: disagreementCount,
+              })}
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {disagreements.map((d) => (
+                <li key={d.asset_id} data-testid="ctem-case-running-versions-disagreement">
+                  {t_i18n("{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}", {
+                    asset: d.asset_name,
+                    source: sourceList(d.sources),
+                    version: d.versions.join(", "),
+                    date: dateText(d.synced_at),
+                    olderSource: sourceList(d.older.sources),
+                    olderVersion: d.older.versions.join(", "),
+                    olderDate: dateText(d.older.synced_at),
+                  })}
+                </li>
+              ))}
+              {(versions?.more_disagreements ?? 0) > 0 && (
+                // UX r1 B1 on #4919: the header counts every disagreement, so the assets past the served list are named by count.
+                <li data-testid="ctem-case-running-versions-disagreement-more">
+                  {t_i18n("{count, plural, one {and # more asset} other {and # more assets}}", { count: versions?.more_disagreements ?? 0 })}
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+
         {multiVersion > 0 && (
           <p className="text-default-secondary" data-testid="ctem-case-running-versions-multi">
             {t_i18n("{count, plural, one {# asset runs several versions and is counted in each of its rows} other {# assets run several versions and are counted in each of their rows}}", {
@@ -429,7 +548,7 @@ export function CaseRunningVersions({
             rows={rows}
             columns={columns}
             rowKey={(r) => `${r.version}|${r.platform ?? ""}`}
-            searchFields={(r) => [r.version, r.platform ?? "", ...sourcesOf(r).map((s) => t_i18n(versionSourceName(s)))]}
+            searchFields={(r) => [r.version, r.platform ?? "", ...assetNamesOf(r), ...sourcesOf(r).map((s) => t_i18n(versionSourceName(s)))]}
             filters={filters}
             defaultSort={{ key: "assets", direction: "desc" }}
             defaultPageSize={10}
