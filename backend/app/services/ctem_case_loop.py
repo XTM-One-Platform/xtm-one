@@ -328,6 +328,19 @@ def fix_of(signal: CtemSignal) -> CaseFix:
     # #4418: an OpenAEV finding that names no asset keys on the finding, never on the asset axis.
     axis = "finding" if finding else signal.subject_kind
     key = _bounded_key(f"{kind}:{axis}/{_norm(finding or signal.subject_ref)}")
+    threat = opencti_threat_key(signal, kind)
+    if threat:
+        # #4953: one OpenCTI threat is one case whatever name or alias it is delivered under, keyed on its
+        # internal id; an open case on the former name key (its name, its label or one of its aliases) is
+        # still joined, and gets the id key added there.
+        names = [signal.subject_ref, signal.subject_label, *(evidence.get("threat_aliases") or [])]
+        former = [_bounded_key(f"{kind}:{axis}/{_norm(n)}") for n in names if isinstance(n, str) and _norm(n)]
+        return CaseFix(
+            key=threat,
+            kind=kind,
+            title=_TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX],
+            aliases=tuple(dict.fromkeys(k for k in former if k != threat)),
+        )
     if kind == "manual" and signal.subject_kind == "vulnerability":
         exposure = _manual_exposure_key(signal)
         if exposure:
@@ -359,6 +372,29 @@ def fix_of(signal: CtemSignal) -> CaseFix:
         return CaseFix(key=key, kind=kind, title=decay.format(asset=asset)[:COLUMN_MAX])
     title = _TITLES.get(kind, "Remediate {subject}").format(subject=subject)[:COLUMN_MAX]
     return CaseFix(key=key, kind=kind, title=title)
+
+
+#: #4953: the OpenCTI types of a threat object (the relevant_threat listener's types), keyed on their internal id.
+OPENCTI_THREAT_TYPES = frozenset({"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"})
+
+
+def opencti_threat_key(signal: Any, kind: str) -> str:
+    """#4953: the case key of an OpenCTI threat object on its internal id, ``""`` for any other signal (pure).
+
+    The signal's ``source_external_id`` is the OpenCTI internal id (#2505), which a rename, a
+    merge or a delivery under another alias keeps; its name is not. An indicator sighting is
+    not a threat object (its external id is the sighting's own) and keeps its subject key.
+    """
+    if str(getattr(signal, "source_provider", "") or "").lower() != "opencti":
+        return ""
+    if getattr(signal, "subject_kind", None) != "threat":
+        return ""
+    evidence = getattr(signal, "evidence", None)
+    stix_type = str(evidence.get("stix_type") or "").lower() if isinstance(evidence, dict) else ""
+    internal = str(getattr(signal, "source_external_id", "") or "").strip()
+    if stix_type not in OPENCTI_THREAT_TYPES or not internal:
+        return ""
+    return _bounded_key(f"{kind}:threat/opencti:{internal.lower()}")
 
 
 def first_measurement_group(signal: Any) -> str:
