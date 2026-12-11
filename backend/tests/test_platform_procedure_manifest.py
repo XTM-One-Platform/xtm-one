@@ -496,7 +496,18 @@ async def test_no_row_is_no_manifest():
     assert await platform_identity.registered_procedure_manifest(_Reader(None), _PLATFORM) is None
 
 
-@pytest.mark.parametrize("procedures", [None, {}, [], {"a.b": "query"}, {"a.b": {"type": "subscription"}}])
+@pytest.mark.parametrize(
+    "procedures",
+    [
+        None,
+        {},
+        [],
+        {"a.b": "query"},
+        {"a.b": {"type": "subscription"}},
+        {"a.b": {"type": "query"}, "a.c": {"type": None}},
+        {"a.b": {"type": "query"}, "a.c": "subscription"},
+    ],
+)
 async def test_a_stored_document_that_does_not_read_is_no_manifest(procedures):
     row = SimpleNamespace(registration_id=uuid.uuid4(), fingerprint=FINGERPRINT, procedures=procedures)
     assert await platform_identity.registered_procedure_manifest(_Reader(row), _PLATFORM) is None
@@ -552,6 +563,32 @@ async def test_the_manifest_cache_is_bounded(monkeypatch):
     for _ in range(3):
         await platform_identity.registered_procedure_manifest(_Reader(_row(FINGERPRINT)), _PLATFORM)
     assert len(platform_identity._manifests) == 2
+
+
+async def test_a_stored_manifest_skips_a_subscription_it_holds():
+    row = SimpleNamespace(
+        registration_id=uuid.uuid4(),
+        fingerprint=FINGERPRINT,
+        procedures={
+            "groups.listGroups": {"type": "query", "input": None},
+            "events.onDataChanged": {"type": "subscription", "input": None},
+        },
+    )
+    manifest = await platform_identity.registered_procedure_manifest(_Reader(row), _PLATFORM)
+    assert manifest is not None
+    assert set(manifest.procedures) == {"groups.listGroups"}
+
+
+def test_a_registration_whose_manifest_lists_a_subscription_stores_the_rest(send):
+    """OpenCRQ lists its tRPC subscriptions (#4942): the registration keeps the queries and mutations."""
+    document = _manifest()
+    document["procedures"].append({"path": "events.onDataChanged", "type": "subscription", "input": None})
+    db = _DB(_registration())
+    response = send(db, procedure_manifest_fingerprint=FINGERPRINT, procedure_manifest=document)
+    assert response.status_code == 200
+    assert response.json()["procedure_manifest_wanted"] is False
+    assert db.stored is not None
+    assert set(db.stored.procedures) == {"groups.createGroup", "groups.listGroups"}
 
 
 def test_the_stored_manifest_is_the_one_a_follow_up_kept():

@@ -1297,6 +1297,51 @@ async def get_task_statuses(
     return statuses
 
 
+async def resolve_task_id_prefix(
+    value: str,
+    user_id: str,
+    *,
+    spawned_by: str | None = None,
+) -> tuple[str | None, str | None]:
+    """The full id of the one task an 8+ hex prefix *value* starts (#4949).
+
+    Looked up among *user_id*'s tasks spawned by the agent *spawned_by* (the
+    caller's own background tasks), never wider. Answers ``(full id, None)``
+    for one match and ``(None, refusal)`` for none or several, the refusal
+    naming the prefix (and the candidates). A value that is not an id prefix
+    answers ``(None, None)``: the caller keeps its own message for it.
+    """
+    from app.core.database import async_session
+    from app.services.builtin_tools.id_prefix import (
+        ambiguous_text,
+        id_prefix,
+        ids_by_prefix,
+        unknown_prefix_text,
+    )
+
+    prefix = id_prefix(value)
+    if prefix is None:
+        return None, None
+    user_uuid = safe_uuid(user_id)
+    if user_uuid is None:
+        return None, unknown_prefix_text(value, "background task")
+    clauses = [SubAgentTask.user_id == user_uuid]
+    parent = safe_uuid(spawned_by) if spawned_by else None
+    if spawned_by and parent is None:
+        return None, unknown_prefix_text(value, "background task")
+    if parent is not None:
+        clauses.append(SubAgentTask.parent_agent_id == parent)
+    async with async_session() as own_db:
+        candidates = await ids_by_prefix(
+            own_db, SubAgentTask, prefix, clauses, label=SubAgentTask.status
+        )
+    if len(candidates) == 1:
+        return str(candidates[0][0]), None
+    if not candidates:
+        return None, unknown_prefix_text(value, "background task")
+    return None, ambiguous_text(value, "background tasks", candidates)
+
+
 async def get_task_labels(
     task_ids: Iterable[str],
     user_id: str,
