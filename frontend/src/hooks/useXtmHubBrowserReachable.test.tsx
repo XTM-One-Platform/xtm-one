@@ -28,9 +28,10 @@ function hangingFetch(_url: string, init?: RequestInit) {
   });
 }
 
-function violation(blockedURI: string, directive = "connect-src") {
+function violation(blockedURI: string, directive = "connect-src", disposition?: "enforce" | "report") {
   const event = new Event("securitypolicyviolation");
   Object.assign(event, { blockedURI, violatedDirective: `${directive} 'self'`, effectiveDirective: directive });
+  if (disposition) Object.assign(event, { disposition });
   return event;
 }
 
@@ -95,6 +96,24 @@ describe("useXtmHubBrowserReachable", () => {
     });
     const other = renderHook(() => useXtmHubBrowserReachable(URL_A));
     await waitFor(() => expect(other.result.current).toBe("unreachable"));
+  });
+
+  it("reads an enforced violation as unknown, and a report-only one as the network failure it hides", async () => {
+    fetchMock.mockImplementationOnce(async () => {
+      document.dispatchEvent(violation(URL_A, "connect-src", "enforce"));
+      throw new TypeError("Failed to fetch");
+    });
+    const enforced = renderHook(() => useXtmHubBrowserReachable(URL_A));
+    await waitFor(() => expect(enforced.result.current).toBe("unknown"));
+    enforced.unmount();
+
+    // Report-only mode blocks nothing: the failed fetch is a real failure.
+    fetchMock.mockImplementationOnce(async () => {
+      document.dispatchEvent(violation(URL_A, "connect-src", "report"));
+      throw new TypeError("Failed to fetch");
+    });
+    const reportOnly = renderHook(() => useXtmHubBrowserReachable(URL_A));
+    await waitFor(() => expect(reportOnly.result.current).toBe("unreachable"));
   });
 
   it("never reports the previous address's result for a new one", async () => {

@@ -29,7 +29,9 @@ type Probe = { url: string; result: Exclude<XtmHubReachability, "pending"> };
 
 /** Whether a violation event is the page policy refusing a connection to the probed Hub. */
 function blocksProbe(event: Event, probeUrl: string): boolean {
-  const { blockedURI, violatedDirective, effectiveDirective } = event as Partial<SecurityPolicyViolationEvent>;
+  const { blockedURI, violatedDirective, effectiveDirective, disposition } = event as Partial<SecurityPolicyViolationEvent>;
+  // A report-only policy blocks nothing: the failure is the network's.
+  if (disposition === "report") return false;
   const directive = effectiveDirective || violatedDirective || "";
   if (!directive.startsWith("connect-src") || !blockedURI) return false;
   try {
