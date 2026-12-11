@@ -108,7 +108,7 @@ def parse_flow_agent_config(config: Any) -> FlowAgentConfig:
     """The ``config.flow`` of a flow agent; raises :class:`FlowAgentConfigError`."""
     section = (config or {}).get(FLOW_CONFIG_KEY) if isinstance(config, dict) else None
     if not isinstance(section, dict):
-        raise FlowAgentConfigError('A flow agent needs config.flow: {"flow_id": "<flow id>"}.')
+        raise FlowAgentConfigError("A flow agent needs config.flow, an object with the flow_id of the flow it runs.")
     try:
         flow_id = uuid.UUID(str(section.get("flow_id") or ""))
     except ValueError:
