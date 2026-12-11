@@ -284,7 +284,9 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
       },
     );
   return (
-    <div className="space-y-2" data-testid="ctem-destination-purged">
+    // @container: at 1080 the card is too narrow for the picker and Purge side by side in es (placeholder 109/102 px,
+    // #4816 round 2 self-check), so the picker takes the full width and Purge sits under it, right-aligned.
+    <div className="@container space-y-2" data-testid="ctem-destination-purged">
       {run.purged_providers.length > 0 && (
         <ul className="space-y-1">
           {run.purged_providers.map((p) => (
@@ -299,7 +301,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
       )}
       {choices.length > 0 && (
         <SettingsField id={`ctem-destination-purge-${view.module}`} label={t_i18n("Purge a source")} helper={t_i18n("Its findings are withdrawn at the next run.")}>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-2 @xs:flex-row @xs:items-center">
             <SearchableSelect
               id={`ctem-destination-purge-${view.module}`}
               aria-labelledby={settingsFieldLabelId(`ctem-destination-purge-${view.module}`)}
@@ -310,7 +312,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
               placeholder={t_i18n("Choose a source")}
               options={choices.map((p) => ({ value: p, label: providerDisplayName(p) }))}
             />
-            <Button size="sm" variant="secondary" disabled={!provider || purge.isPending} onClick={() => write(provider, false)}>
+            <Button size="sm" variant="secondary" className="self-end @xs:self-auto" disabled={!provider || purge.isPending} onClick={() => write(provider, false)}>
               {t_i18n("Purge")}
             </Button>
           </div>
@@ -393,7 +395,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         )}
         {admin && view && (state === "on" || state === "paused") && <PurgedSources view={view} />}
         {admin && view && (
-          <div className="mt-auto flex flex-wrap justify-end gap-2">
+          <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
             {state === "off" && (
               <Button size="sm" onClick={() => setEditing(true)} data-testid="ctem-destination-enable">
                 {t_i18n("Enable")}
