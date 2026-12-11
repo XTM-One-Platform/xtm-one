@@ -232,6 +232,36 @@ def keep_finding(finding: Mapping[str, Any], filters: Mapping[str, Any] | None) 
     return not excluded or str(finding.get("source_provider") or "").strip().lower() not in excluded
 
 
+# --------------------------------------------------------------------------- gate filter (#5062)
+
+#: The sync filter key of the gate filter (Sam, 11 Dec 2026): on, only the findings whose signal passed the
+#: scope gate and joined a case leave; off (the default), every finding the other filters select leaves.
+CASES_ONLY_FILTER = "finding_cases_only"
+#: The skip reason of a finding the gate filter keeps home.
+NOT_A_CASE = "not_a_case"
+
+
+def cases_only(filters: Mapping[str, Any] | None) -> bool:
+    return (filters or {}).get(CASES_ONLY_FILTER) is True
+
+
+async def gate_filter(
+    db: Any, organization_id: Any, findings: list[dict[str, Any]], filters: Mapping[str, Any] | None
+) -> tuple[list[dict[str, Any]], int]:
+    """``(kept, excluded)``: with the gate filter on, the findings backed by a case; else *findings* whole.
+
+    An excluded finding is counted under :data:`NOT_A_CASE` by the caller, never dropped silently; it leaves
+    the run, so what this sync pushed for it is withdrawn, as for any finding out of the filters.
+    """
+    if not cases_only(filters) or not findings or organization_id is None:
+        return findings, 0
+    from app.services.exposure_findings import case_backed
+
+    backed = await case_backed(db, organization_id, findings)
+    kept = [f for f in findings if str(f.get("id") or "") in backed]
+    return kept, len(findings) - len(kept)
+
+
 def with_purged(filters: Mapping[str, Any] | None, provider: str) -> dict[str, Any]:
     """*filters* with *provider* purged; the purge stays until the source is restored."""
     out = dict(filters or {})

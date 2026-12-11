@@ -48,6 +48,9 @@ FILTER_KEYS: tuple[str, ...] = (
     "finding_kev",
     "finding_min_cvss",
     "finding_min_epss",
+    # #5062 gate filter (Sam, 11 Dec 2026): on, only the findings whose signal passed the gates and joined a
+    # case leave; off (the default), every finding the other filters select leaves, whatever the gates.
+    "finding_cases_only",
 )
 #: OpenCTI (#4944): the marking definitions (STIX ids) set on every object of the push, chosen in the dialog.
 MARKINGS_KEY = "markings"
@@ -122,6 +125,8 @@ def clean_filters(module: str, raw: Mapping[str, Any] | None) -> dict[str, Any]:
             out[key] = values[:50]
     if raw.get("finding_kev") is True:
         out["finding_kev"] = True
+    if raw.get("finding_cases_only") is True:
+        out["finding_cases_only"] = True
     for key, top in (("finding_min_cvss", 10.0), ("finding_min_epss", 1.0)):
         value = raw.get(key)
         if value in (None, ""):
