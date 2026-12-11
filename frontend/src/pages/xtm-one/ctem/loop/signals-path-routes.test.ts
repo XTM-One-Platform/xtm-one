@@ -4,7 +4,19 @@
 import { describe, expect, it } from "vitest";
 import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { pathStatus } from "./signal-sources";
-import { feedsOfPath, integrationFeeds, pathFeedState, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
+import {
+  addedSourceState,
+  feedsOfPath,
+  integrationFeeds,
+  pathFeedState,
+  pickableForPath,
+  removeFromPathChanges,
+  routeCarries,
+  routeProvider,
+  sourcePathState,
+  sourcesOfPath,
+  usedPaths,
+} from "./signals-sources-model";
 
 const catalog: CtemCatalogProvider[] = [
   {
@@ -138,6 +150,62 @@ describe("what feeds a path", () => {
     const waitingPath = path("code_flaw", [{ provider: "aikido", kind: "listener", event: "e", bound: true, integrations: [integration("i1", "Prod")] }]);
     const paused = { ...added("aikido", "i1", "Prod", ["code_flaw"]), paused: true, state: "paused" as const };
     expect(feedsOfPath(waitingPath, [paused]).map(pathFeedState)).toEqual(["paused"]);
+  });
+
+  // B2 of UX round 1 on #4760: one state for the source badge, the Sources row, the routed table and the settings row.
+  it("reads Feeds no path for a source routed nowhere, never Reading signals", () => {
+    expect(addedSourceState({ paused: false, status: "connected", paths: [] })).toBe("unrouted");
+    expect(addedSourceState({ paused: false, status: "connected", paths: ["code_flaw"] })).toBe("reading");
+    expect(addedSourceState({ paused: true, status: "connected", paths: [] })).toBe("paused");
+  });
+
+  // B1 of UX round 2 on #4760: the source page, the Sources row and the path page read one state per route.
+  it("reads a source excluded on every routed path as Feeds no path, and each excluded path as Not used here", () => {
+    const wiz = { paused: false, status: "connected", paths: ["code_flaw", "new_vulnerability"], excluded_paths: ["code_flaw", "new_vulnerability"] };
+    expect(usedPaths(wiz)).toEqual([]);
+    expect(addedSourceState(wiz)).toBe("unrouted");
+    expect(sourcePathState(wiz, "code_flaw")).toBe("excluded");
+    const partly = { ...wiz, excluded_paths: ["code_flaw"] };
+    expect(usedPaths(partly)).toEqual(["new_vulnerability"]);
+    expect(addedSourceState(partly)).toBe("reading");
+    expect(sourcePathState(partly, "code_flaw")).toBe("excluded");
+    expect(sourcePathState(partly, "new_vulnerability")).toBe("reading");
+    expect(sourcePathState({ ...partly, paused: true }, "code_flaw")).toBe("paused");
+  });
+
+  it("reads Not used here on a routed row the path settings take off the path, as the settings row does", () => {
+    const excludedPath = path("code_flaw", [{ provider: "wiz", kind: "sync", event: "e", bound: false, excluded: true, integrations: [integration("w1", "Wiz")] }]);
+    const wiz = added("wiz", "w1", "Wiz", ["code_flaw"]);
+    expect(feedsOfPath(excludedPath, [wiz]).map((f) => [f.name, pathFeedState(f)])).toEqual([["Wiz", "excluded"]]);
+    const unusedIntegration = path("code_flaw", [{ provider: "wiz", kind: "sync", event: "e", bound: true, integrations: [integration("w1", "Wiz", false), integration("w2", "Wiz 2")] }]);
+    expect(feedsOfPath(unusedIntegration, [wiz]).filter((f) => f.integration_id === "w1").map(pathFeedState)).toEqual(["excluded"]);
+    const used = path("code_flaw", [{ provider: "wiz", kind: "sync", event: "e", bound: true, integrations: [integration("w1", "Wiz")] }]);
+    expect(feedsOfPath(used, [wiz]).map(pathFeedState)).toEqual(["reading"]);
+    // An API row of a source routed only here never reads Feeds no path on the path page.
+    expect(pathFeedState({ ...wiz, state: "unrouted", waiting: false })).toBe("reading");
+  });
+
+  // B1 of UX round 3 on #4760: Wiz taken off left a phantom "Wiz, Built in, Reading signals" row.
+  it("lists no built-in row for a source whose every integration is taken off, only for XTM One's own pass", () => {
+    const takenOff = path("new_exposure", [{ provider: "wiz", kind: "sync", event: "e", bound: true, integrations: [integration("w1", "Wiz", false)] }]);
+    expect(feedsOfPath(takenOff, [])).toEqual([]);
+    const none = path("new_exposure", [{ provider: "wiz", kind: "sync", event: "e", bound: true, integrations: [] }]);
+    expect(feedsOfPath(none, [])).toEqual([]);
+    const own = path("stale_asset", [{ provider: "xtm_one", kind: "pass", event: "e", bound: true }]);
+    expect(feedsOfPath(own, []).map((f) => [f.provider, f.builtIn, pathFeedState(f)])).toEqual([["xtm_one", true, "reading"]]);
+  });
+
+  // B2 of UX round 3 on #4760: Shodan's pass not set up read Reading signals on the routed row and the source page.
+  it("reads Pass not set up on every surface for a source fed by a pass that does not run on it", () => {
+    const shodan = { ...added("shodan", "s1", "Shodan", ["surface_drift", "new_exposure"]), state: "pass_not_set_up" as const };
+    const offPath = path("surface_drift", [{ provider: "shodan", kind: "pass", event: "e", bound: false, off: true, integrations: [integration("s1", "Shodan")] }]);
+    expect(addedSourceState(shodan)).toBe("pass_not_set_up");
+    expect(feedsOfPath(offPath, [shodan]).map((f) => [f.name, pathFeedState(f)])).toEqual([["Shodan", "pass_not_set_up"]]);
+    expect(sourcePathState(shodan, "surface_drift")).toBe("pass_not_set_up");
+    expect(sourcePathState(shodan, "new_exposure")).toBe("pass_not_set_up");
+    // A path setting that takes it off still reads Not used here there; a pause still wins.
+    expect(sourcePathState({ ...shodan, excluded_paths: ["surface_drift"] }, "surface_drift")).toBe("excluded");
+    expect(addedSourceState({ ...shodan, state: undefined, paused: true })).toBe("paused");
   });
 });
 

@@ -13,13 +13,14 @@
  * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default and shown as coming until its slice ships.
  */
 import { useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { BackButton } from "@/components/ui/back-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
+import { useRowIsTarget } from "@/components/ui/row-target-context";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { DetailTabs, type DetailTab } from "@/components/ui/detail-tabs";
 import { ListPageHeader } from "@/components/ui/list-page-header";
@@ -53,6 +54,7 @@ import {
   DESTINATION_MODULES,
   DESTINATION_PURPOSE,
   readConfigurationTab,
+  signalSourceHref,
   type ConfigurationTab,
   type DestinationModule,
 } from "./signals-configuration";
@@ -110,6 +112,17 @@ export default function SignalsConfiguration() {
   );
 }
 
+/** A row's path count with the path names on hover: one tab stop of its own only when the row is not the target (#12070). */
+function PathCount({ count }: { count: number }) {
+  const { t_i18n } = useFormatter();
+  const rowIsTarget = useRowIsTarget();
+  return (
+    <span tabIndex={rowIsTarget ? undefined : 0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
+      {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count })}
+    </span>
+  );
+}
+
 const SOURCES_URL_KEY = "src_";
 const SOURCES_STORAGE_KEY = "ctem-signals-sources";
 const SOURCES_PAGE_SIZE = 25;
@@ -129,6 +142,7 @@ function SourcesTab() {
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [ConfirmEl, confirm] = useConfirm();
+  const navigate = useNavigate();
   const change = useChangeCtemSources();
   const { count } = useNumberFormat();
   const defaults: DataTableDefaults = { sort: SOURCES_SORT, pageSize: storedPageSize(SOURCES_STORAGE_KEY, SOURCES_PAGE_SIZE) };
@@ -195,6 +209,7 @@ function SourcesTab() {
       // #4686 "Column widths"); the secondary columns step aside below 56rem (hideBelow), so 1080 never scrolls (B5 on #4736).
       fill: true,
       cell: (r) => (
+        // The primary column takes the free width; a long name ends with an ellipsis (#4686 "Column widths").
         <span className="flex min-w-[10rem] items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
           <span className="min-w-0">
@@ -251,9 +266,7 @@ function SourcesTab() {
           <span className="whitespace-nowrap text-default-secondary">{t_i18n("None")}</span>
         ) : (
           <Tip content={pathNames(r)}>
-            <span tabIndex={0} className="whitespace-nowrap tabular-nums rounded-sm" data-testid="ctem-signals-source-paths">
-              {t_i18n("{count, plural, =0 {No path} one {# path} other {# paths}}", { count: r.paths.length })}
-            </span>
+            <PathCount count={r.paths.length} />
           </Tip>
         ),
       csv: (r) => pathNames(r),
@@ -297,6 +310,9 @@ function SourcesTab() {
         columns={columns}
         rowKey={addedSourceKey}
         server={{ total: sources.data?.total ?? 0 }}
+        // Full width, the Source column takes the free width (#4686 "Column widths" as corrected 10 Dec 2026 22:14Z).
+        // A row opens the source's page (#4686 slice 3b).
+        onRowClick={(r) => navigate(signalSourceHref(addedSourceKey(r)))}
         searchPlaceholder={t_i18n("Search sources")}
         filters={[
           {
@@ -389,6 +405,8 @@ const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circ
   paused: { icon: "circle-stop", className: "text-default-secondary" },
   error: { icon: "circle-alert", className: "text-feedback-error-primary" },
   not_connected: { icon: "circle-plus", className: "text-default-secondary" },
+  pass_not_set_up: { icon: "circle-alert", className: "text-feedback-warning-primary" },
+  unrouted: { icon: "circle-alert", className: "text-feedback-warning-primary" },
 };
 
 
