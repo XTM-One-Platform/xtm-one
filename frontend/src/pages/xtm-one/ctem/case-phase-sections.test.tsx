@@ -3,6 +3,8 @@
 // closure", no standalone "Waits for a decision" block; each section left out
 // while it holds nothing (#2786).
 
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -28,6 +30,8 @@ vi.mock("@/components/work-items/WorkItemDecisionCard", () => ({
 
 const { CaseClosure, CaseScoping, evidenceRequests } = await import("./CasePhaseSections");
 const { isClosureDecision, isScopingDecision } = await import("./CaseWaitingGates");
+
+const RUN_ID = "b9cb1204-01ae-4b4e-bf7c-880b8b027b92";
 
 function rec(over: Partial<CtemCaseGateRecord>): CtemCaseGateRecord {
   return {
@@ -70,7 +74,7 @@ function scoping(over: Partial<CtemCaseScopingRecord> = {}): CtemCaseScopingReco
     assets: [{ name: "srv-01", primary: true, basis: "runs the product" }],
     hunts: [{ source: "Defender", query_summary: "process tree", window: "30d", result: "no hit" }],
     context_fields: ["sector", { name: "region", value: "FR" }],
-    refs: { run_id: "run-1", task_id: null, stix_ids: [] },
+    refs: { run_id: RUN_ID, task_id: null, stix_ids: [] },
     summary: "Relevant: 72 against a bar of 60.",
     source: "record",
     at: "2026-12-11T09:00:00Z",
@@ -263,6 +267,63 @@ describe("Scoping section (#2798)", () => {
     expect(screen.getByTestId("ctem-case-scoping-summary")).toHaveTextContent("Verdict scoping: unproven. No read.");
     expect(screen.queryByTestId("ctem-case-scoping-relevance")).toBeNull();
     expect(screen.queryByTestId("ctem-case-scoping-earlier")).toBeNull();
+    // Retest (d): the verdict says in words it was read from a case note, next to its date.
+    expect(screen.getByTestId("ctem-case-scoping-from-note")).toHaveTextContent("Read from a case note");
+  });
+
+  it("opens the analyst run the record names, and no run link without one (#4954 retest b)", () => {
+    const { unmount } = renderWithProviders(
+      <MemoryRouter initialEntries={["/ctem/cases/case-1"]}>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping()} />
+      </MemoryRouter>,
+    );
+    const section = screen.getByTestId("ctem-case-scoping");
+    const links = within(section).getAllByRole("link", { name: "Open the run" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", `/operations/executions/${RUN_ID}`);
+    // A structured record is never marked as read from a note.
+    expect(screen.queryByTestId("ctem-case-scoping-from-note")).toBeNull();
+    unmount();
+
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping state="analyzing" gates={[]} history={[]} scoping={scoping({ refs: { run_id: null, task_id: null, stix_ids: [] } })} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Open the run" })).toBeNull();
+  });
+
+  it("draws no run link for the short run id a note names (#4954 UX r1 B1)", () => {
+    renderWithProviders(
+      <MemoryRouter>
+        <CaseScoping
+          state="resolved"
+          gates={[]}
+          history={[]}
+          scoping={scoping({ source: "note", refs: { run_id: "1a2b3c4d", task_id: null, stix_ids: [] } })}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Open the run" })).toBeNull();
+    expect(screen.queryByTestId("ctem-case-scoping-run-link")).toBeNull();
+  });
+
+  it("writes the case run link in CaseRunLink alone (#4954 UX r1 B3)", () => {
+    const dir = join(process.cwd(), "src/pages/xtm-one/ctem");
+    const writers = readdirSync(dir)
+      .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name))
+      .filter((name) => {
+        const source = readFileSync(join(dir, name), "utf8");
+        return source.includes("/operations/executions/") && source.includes('backLabel: "Back to Case"');
+      });
+    expect(writers).toEqual(["CaseRunLink.tsx"]);
+  });
+
+  it("translates the from-a-note marker in every catalog (#4954 retest d)", () => {
+    for (const catalog of [en, fr, es, ja] as Record<string, string>[]) {
+      expect(catalog["Read from a case note"]).toBeTruthy();
+    }
+    expect((fr as Record<string, string>)["Read from a case note"]).not.toBe("Read from a case note");
   });
 
   it("is left out while it holds nothing", () => {

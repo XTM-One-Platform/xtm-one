@@ -3957,6 +3957,34 @@ def _note_number(text: str) -> float | int:
     return int(number) if number.is_integer() else number
 
 
+def _note_figures_only(text: str) -> bool:
+    """True when *text* holds nothing but ``score N`` / ``bar M`` figures and separators."""
+    return not re.search(r"\w", _NOTE_BAR.sub("", _NOTE_SCORE.sub("", text)))
+
+
+def _note_summary_line(line: str) -> str | None:
+    """*line* as the summary keeps it (#4954 UX r1 B2), else None.
+
+    What the parser already read leaves the summary, so the section never repeats it nor prints an
+    id where a person reads: the ``Verdict scoping:`` phrase, the ``score N`` and ``bar M`` figures,
+    and a line naming the run or the task (the run opens from its link). The analyst's prose stays.
+    A parenthesis holding only figures goes and its sentence stays; a sentence that states a figure
+    in its own words (``Score 68 against a bar of 60, so ...``) goes whole, never cut into a
+    fragment (review of #5059).
+    """
+    if _NOTE_RUN.search(line) or _NOTE_TASK.search(line):
+        return None
+    rest = _SCOPING_VERDICT.sub("", line)
+    rest = re.sub(r"\(([^()]*)\)", lambda m: "" if _note_figures_only(m.group(1)) else m.group(0), rest)
+    sentences = re.split(r"(?<=[.!?])\s+", rest)
+    rest = " ".join(s for s in sentences if not (_NOTE_SCORE.search(s) or _NOTE_BAR.search(s)))
+    rest = re.sub(r"\s+([.,;:])", r"\1", " ".join(rest.split()))
+    rest = rest.strip(" .,;:-`")
+    if not re.search(r"\w", rest):
+        return None
+    return rest if rest.endswith((".", "!", "?")) or not line.rstrip().endswith(".") else f"{rest}."
+
+
 def _note_hunt(text: str) -> dict[str, Any]:
     """One hunt line as the note writes it: the source first, the window and the result as stated."""
     window = _NOTE_WINDOW.search(text)
@@ -3982,7 +4010,8 @@ def scoping_from_note(note: str | None) -> dict[str, Any] | None:
     the note states verbatim are read into the structured fields (``score N``, ``bar M``, one
     ``<Factor> <score>`` line per factor with its basis, ``Hunt:`` lines, the ``Context fields
     used:`` line, the run, task and STIX ids it names), never recomputed; a line that does not
-    parse stays in ``summary`` only. A read path: nothing is written.
+    parse stays in ``summary`` only, without what was read from it (:func:`_note_summary_line`).
+    A read path: nothing is written.
     """
     verdict = scoping_verdict(note)
     if verdict is None:
@@ -4013,7 +4042,9 @@ def scoping_from_note(note: str | None) -> dict[str, Any] | None:
             parts = re.split(r"[,;]", fields.group(1).strip().rstrip("."))
             context.extend(p for p in (_scoping_text(x.strip()) for x in parts) if p)
         else:
-            kept.append(line)
+            summary_line = _note_summary_line(line)
+            if summary_line is not None:
+                kept.append(summary_line)
     score = _NOTE_SCORE.search(text)
     bar = _NOTE_BAR.search(text)
     relevance = None

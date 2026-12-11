@@ -16,6 +16,7 @@
  * Each is left out of the page while it holds nothing (#2786).
  */
 import type { ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
@@ -23,6 +24,7 @@ import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
 import { CASE_SECTION_ICON, CaseCardTitleText } from "./case-icons";
+import { CaseRunLink } from "./CaseRunLink";
 import { useHideEmptySection } from "./CaseSectionReason";
 import { CaseWaitingGates, isClosureDecision, isScopingDecision, waitingGateRecords } from "./CaseWaitingGates";
 import { GateDecisionRecord, caseDateOptions, gateAnswererName, gateRecordOf } from "./GateDecisionRecord";
@@ -139,12 +141,15 @@ function ScopingGroup({ label, testId, children }: { label: string; testId: stri
 /**
  * The end-of-scoping record (#4954): the verdict, the relevance score against its bar, the factors,
  * the assets, the hunts and the context the verdict rests on, as the loop wrote them. A case scoped
- * before the record existed shows its verdict note alone.
+ * before the record existed shows its verdict note alone, marked as read from a case note; the
+ * analyst run the record names opens from the section (#4954 retest b, d).
  */
 function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
   const { t_i18n, intl } = useFormatter();
   const { count } = useNumberFormat();
+  const { pathname } = useLocation();
   const relevance = record.relevance;
+  const runId = record.refs?.run_id ?? null;
   const words = (name: string | null | undefined, label: string | null) => (label ? t_i18n(label) : (name ?? ""));
   const context = record.context_fields
     .map((entry) => {
@@ -159,7 +164,14 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
     <div className="flex min-w-0 flex-col gap-3" data-testid="ctem-case-scoping-verdict" data-verdict={record.verdict} data-source={record.source}>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         <span className="font-medium">{t_i18n(SCOPING_VERDICT_LABEL[record.verdict] ?? "Unproven")}</span>
-        <span className="ml-auto whitespace-nowrap text-default-secondary">{intl.formatDate(record.at, caseDateOptions(record.at))}</span>
+        <span className="ml-auto flex flex-col items-end text-default-secondary">
+          <span className="whitespace-nowrap">{intl.formatDate(record.at, caseDateOptions(record.at))}</span>
+          {record.source === "note" && (
+            <span className="content-compact" data-testid="ctem-case-scoping-from-note">
+              {t_i18n("Read from a case note")}
+            </span>
+          )}
+        </span>
       </div>
       {relevance && relevance.score != null && (
         <div className="text-default-secondary" data-testid="ctem-case-scoping-relevance">
@@ -218,6 +230,7 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
           {t_i18n("{count, plural, one {# earlier verdict in the history} other {# earlier verdicts in the history}}", { count: record.earlier_count })}
         </div>
       )}
+      <CaseRunLink runId={runId} backTo={pathname} testId="ctem-case-scoping-run-link" className="self-start" />
     </div>
   );
 }
