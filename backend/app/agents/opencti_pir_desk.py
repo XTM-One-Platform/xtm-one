@@ -44,6 +44,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.agents.builtin_fleet_docs import PIR_DRAFT_VALIDATION_GATE, PIR_DRAFT_VALIDATION_HIGH_GATE
 from app.agents.fleet_opt_in import SEEDED_FLEET_OPT_IN
 from app.agents.gate_answered import INHERIT_SWITCH_FROM_KEY, gate_answered_assignment
 
@@ -80,6 +81,8 @@ HITS_OPTIONS: tuple[str, ...] = ("triage now", "assign to an owner with a due da
 #: draft was validated (its case is in the live data), cancelled when it was deleted.
 DRAFT_VALIDATED_RESULT = "validated in OpenCTI"
 DRAFT_GONE_RESULT = "draft no longer exists in OpenCTI"
+#: #4971: a card closed because its fleet gate now runs without approval and the run applied the draft.
+DRAFT_APPLIED_BY_GATE_RESULT = "applied: the fleet gate runs without approval at this level"
 #: The assignment that drains the follow-up items.
 FOLLOWUP_DUE = "Follow-up due"
 
@@ -169,6 +172,8 @@ _RUN_SCHEMA: dict[str, Any] = {
         "approval_items": {"type": "array", "items": {"type": "string"}},
         # #4764: the open approval items whose ask card this run rewrote to the draft as it stands.
         "approval_items_refreshed": {"type": "array", "items": {"type": "string"}},
+        # #4971: the drafts this run validated itself, their fleet gate running without approval.
+        "drafts_applied": {"type": "array", "items": {"type": "string"}},
         "hunt_hits": {
             "type": "array",
             "items": {"type": "string"},
@@ -386,14 +391,29 @@ _DRAFT_UNDER_DECISION = (
     "yet) is extended."
 )
 
-#: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
-#: staged draft is asked about once, by its own approval item. #4764: a run that extends a
-#: draft whose item is still open re-runs the marking check and rewrites that item's ask card,
-#: so a validate answer never covers content the person was not shown.
+#: #4971: the draft validation is a fleet gate, so the level and the pins decide it like any
+#: catalog gate (``builtin_fleet_docs.PIR_DRAFT_GATE_KEYS``): low for a filing into the standing
+#: case, high when the draft holds a detection, a hunt rule or a marking above TLP:GREEN.
+_DRAFT_GATE = (
+    f" The validation of a draft is the fleet gate {PIR_DRAFT_VALIDATION_GATE} (a filing into the "
+    f"standing case, no detection, no hunt rule, nothing marked above TLP:GREEN) or "
+    f"{PIR_DRAFT_VALIDATION_HIGH_GATE} (the draft holds a detection, a hunt rule or content marked "
+    "above TLP:GREEN), read in the Fleet autonomy level block of this run, never a rule of your "
+    "own. When that gate runs without approval, validate the draft yourself once the marking "
+    "check says no downgrade: apply_opencti_draft, record it on the case, count it in "
+    "drafts_applied, and file no approval item for it. When it waits, file or refresh the "
+    "approval item below; its context names the gate key and the fleet level that made it wait "
+    "(a pin when the level alone would let it run)."
+)
+
+#: #3256: the standing case lives in an OpenCTI draft until it is validated. Every staged
+#: draft whose gate waits is asked about once, by its own approval item. #4764: a run that
+#: extends a draft whose item is still open re-runs the marking check and rewrites that item's
+#: ask card, so a validate answer never covers content the person was not shown.
 _DRAFT_APPROVAL = (
-    "\n" + _MARKING_CHECK + " "
+    "\n" + _MARKING_CHECK + _DRAFT_GATE + " "
     "Every OpenCTI draft this run created or extended (the standing case, a hunt package, a "
-    "detection set) gets one approval work item keyed "
+    "detection set) whose gate waits gets one approval work item keyed "
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
     "data?), the draft link and what it holds, the options validate and discard with their effect, "
@@ -448,6 +468,30 @@ FULL_ID_RULE = (
     "it mentions, read from the state.\n"
 )
 
+#: #4971: one rolling draft per standing case. The integration provisions a new draft on the
+#: first write of an autonomous run, so a run that never selects the stored draft opened one
+#: draft and one card per report on the same case.
+_ROLLING_DRAFT = (
+    "One rolling draft per standing case: when the stored draft of a PIR is open and still "
+    "extendable (its approval item waits for a person, or it has none), select it with "
+    "use_opencti_draft before any write into that case, so no other draft is opened for it; "
+    "create a draft only when the PIR has no extendable one.\n"
+)
+
+#: #4971: the cards filed before the gate existed are re-evaluated once under it, never
+#: answered silently: a card whose gate now runs alone is applied and closed with its result;
+#: a card whose gate waits stays open with one note naming the gate and the level.
+_CARDS_UNDER_THE_GATE = (
+    f"Then re-evaluate each open, unanswered card under {DRAFT_APPROVAL_PREFIX} once under the "
+    f"fleet gate ({PIR_DRAFT_VALIDATION_GATE} or {PIR_DRAFT_VALIDATION_HIGH_GATE}, by what its "
+    "draft holds). The gate runs without approval: run the marking check, apply the draft with "
+    "apply_opencti_draft, record it on the case and close the card with complete_work_item, "
+    f"status done and the result '{DRAFT_APPLIED_BY_GATE_RESULT}'. The gate waits: leave the card "
+    "open with one note naming the gate key and the level, unless a note already names them; "
+    "when another open draft of the same standing case is the rolling draft, the note names it "
+    "by its full id. A card a person answered is the Gate answered run's, never yours.\n"
+)
+
 #: #3256: read at the start of every desk run, so a lost draft is named instead of silently
 #: rebuilt.
 _CASE_CHECK = (
@@ -462,6 +506,8 @@ _CASE_CHECK = (
     "(read list_work_items with that correlation key first, any status); do not rebuild it "
     "silently. When the draft was validated and the case is in the live data, keep the case id, "
     "clear the draft id and reuse the live case: no person card for it.\n"
+    + _ROLLING_DRAFT
+    + _CARDS_UNDER_THE_GATE
     + FULL_ID_RULE
 )
 
