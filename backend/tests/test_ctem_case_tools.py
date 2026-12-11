@@ -632,7 +632,7 @@ async def test_a_move_to_waiting_decision_needs_an_open_decision_of_the_case(
     assert "updated" in body
 
 
-_FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "scenario run", "expected_loss_after": "what-if"}
+_FIGURE_SOURCES = {"cost": "plan", "expected_loss_before": "what-if", "expected_loss_after": "what-if"}
 _REMEDIATION_OPTIONS = [
     {
         "key": "A",

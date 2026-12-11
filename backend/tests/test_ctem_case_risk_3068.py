@@ -170,7 +170,7 @@ def test_no_reference_rate_makes_the_threshold_comparison_unknown() -> None:
                 "label": "Upgrade the browsers",
                 "expected_loss_before": 10,
                 "expected_loss_after": 1,
-                "sources": {"expected_loss_before": "run", "expected_loss_after": "what-if"},
+                "sources": {"expected_loss_before": "what-if", "expected_loss_after": "what-if"},
             }
         ]
     )
@@ -188,7 +188,7 @@ def test_the_threshold_compares_the_converted_figure() -> None:
                 "label": "Upgrade the browsers",
                 "expected_loss_before": 1_000,
                 "expected_loss_after": 100,
-                "sources": {"expected_loss_before": "run", "expected_loss_after": "what-if"},
+                "sources": {"expected_loss_before": "what-if", "expected_loss_after": "what-if"},
             }
         ]
     )
@@ -214,7 +214,7 @@ def test_the_card_states_the_rate_and_the_figure_currency() -> None:
                 "label": "Upgrade the browsers",
                 "expected_loss_before": 1_000,
                 "expected_loss_after": 100,
-                "sources": {"expected_loss_before": "run", "expected_loss_after": "what-if"},
+                "sources": {"expected_loss_before": "what-if", "expected_loss_after": "what-if"},
             },
             {"key": "B", "label": "Open a ticket instead"},
         ]

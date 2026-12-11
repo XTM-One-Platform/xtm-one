@@ -107,7 +107,7 @@ def test_an_unpriced_option_says_why() -> None:
     effects = [o["effect"] for o in ask["options"]]
     assert effects[0] == "not priced: case not relevant (40/100)"
     assert effects[1] == f"not priced: {rd.NOT_PRICED_DEFAULT}"
-    assert "cost 100" in effects[2] and "expected loss not priced before, not priced after" in effects[2]
+    assert "cost 100" in effects[2] and "expected loss not priced" in effects[2] and "before" not in effects[2]
     assert all("cost unknown" not in e for e in effects[:2])
 
 

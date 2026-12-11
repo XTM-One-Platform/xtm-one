@@ -70,6 +70,10 @@ FULLY_AUTONOMOUS = "autonomous"
 NOT_PRICED_DEFAULT = "no risk figures given"
 #: The figures of an option; each one names its source in ``sources`` (#2935).
 FIGURES: tuple[str, ...] = ("cost", "expected_loss_before", "expected_loss_after")
+#: The expected loss of an option counts only as this pair, read from one what-if or treatment plan (#4791).
+LOSS_PAIR: tuple[str, str] = ("expected_loss_before", "expected_loss_after")
+#: The one ``sources`` key that names the what-if or treatment plan both figures of the pair come from (#4791).
+LOSS_PAIR_SOURCE = "expected_loss"
 #: The room of one figure source (a scenario, what-if or treatment plan reference).
 SOURCE_LIMIT = 200
 #: The widest currency an effect line names: an ISO 4217 code is three letters (#2179).
@@ -106,8 +110,13 @@ class RemediationOption:
 
     @property
     def priced(self) -> bool:
-        """Whether the option carries any risk figure (each one sourced, ``parse_options``)."""
-        return any(v is not None for v in (self.cost, self.expected_loss_before, self.expected_loss_after))
+        """Whether the option carries a cost or an expected loss pair (each sourced, ``parse_options``)."""
+        return self.cost is not None or self.loss_paired
+
+    @property
+    def loss_paired(self) -> bool:
+        """Whether both figures of the expected loss pair are given (#4791): a lone figure never prices the option."""
+        return self.expected_loss_before is not None and self.expected_loss_after is not None
 
 
 @dataclass(frozen=True)
@@ -158,23 +167,29 @@ def _field(item: dict[str, Any], name: str, key: str, problems: list[str]) -> st
     return text
 
 
-def _sources(item: dict[str, Any], key: str, problems: list[str]) -> set[str]:
+def _sources(item: dict[str, Any], key: str, problems: list[str]) -> dict[str, str]:
     """The figures of *item* that name a source (#2935): ``sources`` maps a figure name to its reference.
 
-    A reference over its room is added to *problems* (#3609).
+    ``sources.expected_loss`` names the one what-if or treatment plan both figures of the
+    expected loss pair were read from (#4791). A reference over its room is added to
+    *problems* (#3609).
     """
     raw = item.get("sources")
     if raw is None or raw == "":
-        return set()
+        return {}
     if not isinstance(raw, dict):
         raise DecisionInputError(f"option {key or '?'} sources must be an object keyed by figure name")
-    named: set[str] = set()
+    named: dict[str, str] = {}
     for name, value in raw.items():
         text = " ".join(str(value or "").split())
         if len(text) > SOURCE_LIMIT:
             problems.append(f"option {key or '?'} sources.{name} is {len(text)} characters, at most {SOURCE_LIMIT}")
         if text:
-            named.add(str(name))
+            named[str(name)] = text
+    shared = named.pop(LOSS_PAIR_SOURCE, "")
+    if shared:
+        for name in LOSS_PAIR:
+            named.setdefault(name, shared)
     return named
 
 
@@ -188,7 +203,7 @@ def _length_refusal(problems: list[str]) -> DecisionInputError:
     )
 
 
-def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
+def _check_sourced(option: RemediationOption, sourced: dict[str, str]) -> None:
     """Refuse a figure no source backs (#2935), before any gate or threshold is read.
 
     A cost or an expected loss is what a risk quantification tool returned for this
@@ -203,6 +218,35 @@ def _check_sourced(option: RemediationOption, sourced: set[str]) -> None:
             f"scenario, what-if or treatment plan each figure was read from in sources (sources.{missing[0]}), "
             "or leave the figure out and say why in not_priced_reason: the card then shows it as not priced. "
             "Never estimate a cost or an expected loss"
+        )
+    _check_loss_pair(option, sourced)
+
+
+def _check_loss_pair(option: RemediationOption, sourced: dict[str, str]) -> None:
+    """Refuse an expected loss that is not a before/after pair from one what-if or treatment plan (#4791).
+
+    A lone ``expected_loss_before`` is a figure the option does not change: most often a
+    scenario figure held as context. Shown as the option's price, it reads as a risk the
+    fix removes, and through :func:`case_expected_loss` it would decide the threshold.
+    """
+    given = [name for name in LOSS_PAIR if getattr(option, name) is not None]
+    if not given:
+        return
+    rule = (
+        "an expected loss counts only as a pair, expected_loss_before and expected_loss_after read from the "
+        "same what-if or treatment plan of this option (one source, sources.expected_loss)"
+    )
+    fix = (
+        "Leave both out and say why in not_priced_reason, or run the what-if for this option and give both. "
+        "A scenario figure held as context is never an option figure"
+    )
+    if len(given) == 1:
+        missing = next(name for name in LOSS_PAIR if name not in given)
+        raise DecisionInputError(f"option {option.key} gives {given[0]} without {missing}: {rule}. {fix}")
+    before, after = (sourced.get(name, "").casefold() for name in LOSS_PAIR)
+    if before != after:
+        raise DecisionInputError(
+            f"option {option.key} reads expected_loss_before and expected_loss_after from two sources: {rule}. {fix}"
         )
 
 
@@ -446,8 +490,12 @@ def recommended(options: list[RemediationOption], recommendation: str) -> Remedi
 
 
 def case_expected_loss(options: list[RemediationOption]) -> float | None:
-    """The case's expected loss before any treatment: the largest ``expected_loss_before`` given, else unknown."""
-    known = [o.expected_loss_before for o in options if o.expected_loss_before is not None]
+    """The case's expected loss before any treatment: the largest paired ``expected_loss_before``, else unknown.
+
+    Only an option carrying both figures of the pair counts (#4791): a lone figure is
+    never the case's expected loss, so it never decides the approval threshold.
+    """
+    known = [o.expected_loss_before for o in options if o.loss_paired and o.expected_loss_before is not None]
     return max(known) if known else None
 
 
@@ -616,11 +664,15 @@ def _effect_line(option: RemediationOption, *, figures: bool, currency: str) -> 
     elif figures:
         # Per figure (#2935): a figure left out reads "not priced", never an invented reduction.
         parts.append(f"cost {_money(option.cost, currency)}")
-        parts.append(
-            f"expected loss {_money(option.expected_loss_before, currency)} before, "
-            f"{_money(option.expected_loss_after, currency)} after"
-        )
-        if option.not_priced_reason and None in (option.cost, option.expected_loss_before, option.expected_loss_after):
+        if option.loss_paired:
+            parts.append(
+                f"expected loss {_money(option.expected_loss_before, currency)} before, "
+                f"{_money(option.expected_loss_after, currency)} after"
+            )
+        else:
+            # Never a lone "before" amount (#4791): it would read as the price of the fix.
+            parts.append("expected loss not priced")
+        if option.not_priced_reason and (option.cost is None or not option.loss_paired):
             parts.append(f"not priced: {option.not_priced_reason}")
     if option.residual_risk:
         parts.append(f"residual risk {option.residual_risk}")
