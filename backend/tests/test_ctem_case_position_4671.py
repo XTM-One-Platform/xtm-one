@@ -112,6 +112,8 @@ def _reference(events: list[Any], view: view_of.ViewerView, owner: object) -> di
         "phase": audit.current_phase(served),
         "waiting_on": audit.open_wait(served, owner),
         "stalled_since": audit.stalled_since(served),
+        # #4849: no generated history holds an evidence request, so no agent read is waited on.
+        "evidence_read": None,
     }
 
 
@@ -148,7 +150,12 @@ def test_a_gate_asked_twice_before_its_answer_is_answered_once() -> None:
 
 
 def test_an_empty_history_has_no_position() -> None:
-    assert view_of.case_position([], VIEWS[0], PEOPLE[0]) == {"phase": None, "waiting_on": None, "stalled_since": None}
+    assert view_of.case_position([], VIEWS[0], PEOPLE[0]) == {
+        "phase": None,
+        "waiting_on": None,
+        "stalled_since": None,
+        "evidence_read": None,
+    }
 
 
 def test_a_note_cut_to_the_read_length_keeps_its_phase() -> None:
