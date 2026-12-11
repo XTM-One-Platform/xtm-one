@@ -1991,13 +1991,53 @@ def _search_body(
     size: int = 20,
     filter_group: dict | None = None,
     text_search: str = "",
+    sorts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"page": page, "size": size}
     if filter_group:
         body["filterGroup"] = _normalize_filter_group(filter_group)
     if text_search:
         body["textSearch"] = text_search
+    if sorts:
+        body["sorts"] = sorts
     return body
+
+
+_SORT_PROPERTY = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def _parse_sort(sort: str, default_property: str) -> tuple[list[dict[str, str]], str]:
+    """Read a ``property[:asc|:desc]`` sort into OpenAEV ``sorts`` (``SortField``).
+
+    An empty ``sort`` sorts on ``default_property`` ascending, a stable key, so
+    successive pages of one search never overlap or skip; any other key is
+    followed by that key as the tie-break. Answers ``(sorts, error)``.
+    """
+    raw = (sort or default_property).strip()
+    prop, _, direction = raw.partition(":")
+    prop, direction = prop.strip().lower(), (direction.strip().lower() or "asc")
+    if not _SORT_PROPERTY.fullmatch(prop):
+        return [], f"sort '{sort}' is invalid: write a model key such as {default_property} or {default_property}:desc."
+    if direction not in ("asc", "desc"):
+        return [], f"sort '{sort}' is invalid: the direction is asc or desc."
+    sorts = [{"property": prop, "direction": direction.upper()}]
+    if prop != default_property:
+        sorts.append({"property": default_property, "direction": "ASC"})
+    return sorts, ""
+
+
+def _page_line(page: int, size: int, total: Any, shown: int) -> str:
+    """``Page N of M (page=K), showing X-Y of T.`` plus the next page or none left."""
+    if not isinstance(total, int):
+        more = shown >= size
+        head = f"Page {page + 1} (page={page}), showing {page * size + 1}-{page * size + shown}."
+        return f"{head} Next: page={page + 1}." if more else f"{head} No more pages."
+    pages = max(1, -(-total // size))
+    if shown == 0:
+        return f"Page {page + 1} (page={page}) is past the last one: {pages} page(s) of {size} hold {total}."
+    first = page * size + 1
+    head = f"Page {page + 1} of {pages} (page={page}), showing {first}-{first + shown - 1} of {total}."
+    return f"{head} Next: page={page + 1}." if page + 1 < pages else f"{head} No more pages."
 
 
 #: OpenAEV ``Filters.FilterOperator`` / ``Filters.FilterMode`` (openaev-model).
