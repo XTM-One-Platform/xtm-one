@@ -2100,7 +2100,6 @@ def hydrate(
         # The data behind the case's asset groups and the owner's confirmation (#3879).
         "data_context": _data_context_for(events),
         "threat_package": threat_package_for(events, view, sla_due_at=case.sla_due_at),
-        "scenario": case_scenario.scenario_for(events, view),
         # The end-of-scoping record, newest first, read from a note on an older case (#4954).
         "scoping": scoping_of(events),
         "scenario": case_scenario.scenario_for(events, view, case.validations),
