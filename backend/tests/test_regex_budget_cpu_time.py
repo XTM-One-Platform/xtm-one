@@ -26,6 +26,7 @@ import time
 import jsonschema
 import pytest
 
+from app.core import loop_watchdog
 from app.core.cpu_time import CpuStopwatch, process_cpu_clock
 from app.services import nova_matching, output_schema_validation, schema_guard
 from app.services.nova_matching import KeywordRule
@@ -43,6 +44,16 @@ class _Clock:
 
     def __call__(self) -> float:
         return self.now
+
+
+def _messages(caplog, logger_name: str) -> list[str]:
+    """What *logger_name* logged: ``caplog.records`` also holds every other logger's records.
+
+    The loop watchdog's collection timer (``gc.callbacks``, installed once per process by
+    whichever test starts a watchdog first on the worker) warns on every slow collection,
+    and the ``large_heap`` fixture makes collections slow on a loaded runner.
+    """
+    return [r.getMessage() for r in caplog.records if r.name == logger_name]
 
 
 def _busy(seconds: float) -> None:
@@ -198,7 +209,22 @@ def test_a_pause_inside_the_searches_spends_no_regex_budget(monkeypatch, caplog,
     with caplog.at_level(logging.WARNING, logger="app.services.output_schema_validation"):
         errors = output_schema_errors(output_schema_validator(schema, jsonschema.Draft7Validator), output)
     assert [(list(e.absolute_path), e.message) for e in errors] == [([29], "'ABC' does not match '^[a-z]+$'")]
-    assert [r.getMessage() for r in caplog.records] == []
+    assert _messages(caplog, output_schema_validation.logger.name) == []
+
+
+def test_a_slow_collection_the_watchdog_logs_is_not_the_validators_warning(monkeypatch, caplog):
+    # Nightly CI 48706390790: the watchdog's timer, installed by an earlier test on the
+    # worker, logged 30 slow generation-2 collections into this module's assertions.
+    monkeypatch.setattr(loop_watchdog, "SLOW_COLLECTION_SECONDS", 0.0)
+    loop_watchdog._register_collection_timer()
+    monkeypatch.setattr(output_schema_validation, "_WARNED", set())
+    _paused(monkeypatch, _collection_lands)
+    schema = {"type": "array", "items": {"type": "string", "pattern": "^[a-z]+$"}}
+    with caplog.at_level(logging.WARNING):
+        errors = output_schema_errors(output_schema_validator(schema, jsonschema.Draft7Validator), ["abc", "ABC"])
+    assert len(errors) == 1
+    assert any(r.name == loop_watchdog.logger.name for r in caplog.records), "no collection was logged"
+    assert _messages(caplog, output_schema_validation.logger.name) == []
 
 
 def _first_searches_descheduled(count: int = 10):
@@ -227,7 +253,7 @@ def test_a_backtracking_pattern_is_still_cut_at_the_same_cpu_cost(monkeypatch, c
         errors = output_schema_errors(validator, [_BACKTRACKS_ON] * 5000)
         spent = time.thread_time() - started
     assert errors == []
-    reasons = {r.getMessage().split(": ", 1)[1].split(" (", 1)[0] for r in caplog.records}
+    reasons = {m.split(": ", 1)[1].split(" (", 1)[0] for m in _messages(caplog, output_schema_validation.logger.name)}
     assert reasons == {schema_guard.TIMED_OUT, schema_guard.NO_TIME}
     # The whole budget went to the pattern, and no more than one search past it:
     # 5,000 searches cut in their last 0.1 ms, uncharged, would add half a second.
@@ -314,7 +340,7 @@ def test_a_backtracking_union_pattern_still_leaves_the_value_as_sent(monkeypatch
     remaining, ended = searches[0]
     assert 0 < remaining <= budget
     assert ended == schema_guard.TIMED_OUT
-    assert [r.getMessage() for r in caplog.records] == [
+    assert _messages(caplog, agent_loop.logger.name) == [
         f"Argument coercion left a union value as sent: {_BACKTRACKING!r} did not finish within {budget} s"
     ]
 
