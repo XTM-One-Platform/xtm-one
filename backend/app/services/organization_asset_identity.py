@@ -502,6 +502,9 @@ DEFAULT_PRECEDENCE: dict[str, tuple[str, ...]] = {
     "internet_facing": ("openaev", "opencrq", HAND_CLASS, "*"),
     "category": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
     "subcategory": (HAND_CLASS, "openaev", "opencrq", "opencti", "mdm", "edr", "*"),
+    #: An EDR's owner is the account seen logged on (#4911): any other source's owner wins over it,
+    #: an endpoint manager's primary user included; every other source keeps the fallback order.
+    "owner": (HAND_CLASS, "openaev", "opencrq", "opencti", "*", "edr"),
 }
 #: The class each endpoint source is registered under (#1251): what ``DEFAULT_PRECEDENCE`` ranks.
 BUILTIN_SOURCE_CLASSES: dict[str, str] = {
@@ -724,6 +727,7 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                     "install_date": None,
                     "bundled_in": "",
                     "manifest_paths": [],
+                    "install_paths": [],
                     "type": "",
                     "depends_on": [],
                     "first_seen": None,
@@ -743,6 +747,10 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
             for path in manifest_paths(raw.get("manifest_path")):
                 if path not in entry["manifest_paths"]:
                     entry["manifest_paths"].append(path)
+            # Where the version is installed on the asset (#4872): the union of the sources.
+            for path in manifest_paths(raw.get("install_path")):
+                if path not in entry["install_paths"]:
+                    entry["install_paths"].append(path)
             # A declared type (an SBOM's component type) other than the default wins over none.
             if raw.get("type") and entry["type"] in ("", "application"):
                 entry["type"] = str(raw["type"]).strip()

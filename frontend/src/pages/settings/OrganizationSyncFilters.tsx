@@ -194,6 +194,17 @@ const SNYK_FILTER_HELP = {
   },
 } as const;
 
+/**
+ * The Defender for Endpoint words of the owner switch (#4911): the account seen logged on, not a primary user.
+ * @i18n-keys
+ */
+const DEFENDER_FILTER_HELP = {
+  include_owner: {
+    helper: "Off: the machine's users are not copied.",
+    info: "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.",
+  },
+} as const;
+
 /** Assets from OpenCRQ (#4193): empty reads every level, unknown included, never High. @i18n-keys */
 const ASSETS_MIN_CRITICALITY_HELP = {
   helper: "This level and every level above it. Empty: every level, unknown included.",
@@ -214,6 +225,7 @@ const SOURCE_FILTER_HELP: Partial<Record<ImportSourceKey, Partial<Record<FilterK
   prisma_cloud: PRISMA_FILTER_HELP,
   runzero: RUNZERO_FILTER_HELP,
   snyk: SNYK_FILTER_HELP,
+  defender: DEFENDER_FILTER_HELP,
 };
 
 /** The filters read from the source as a list of values (a picker, never free text). */

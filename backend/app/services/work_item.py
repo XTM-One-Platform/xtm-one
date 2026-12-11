@@ -2604,9 +2604,10 @@ async def create_work_item(
                     else "a card with this key was already noted on it."
                 )
                 # The note is written: the answer never depends on the caller reading the decision.
+                # Its id, title and status come from the fold row when the caller cannot read it (#4931).
                 found = await get_work_item(str(fold.decision_id), user_id=user_id)
                 return {
-                    **(found or {"id": str(fold.decision_id)}),
+                    **(found or {"id": str(fold.decision_id), "title": fold.title, "status": fold.status}),
                     "folded_into": str(fold.decision_id),
                     "warnings": [warning],
                 }
@@ -2750,6 +2751,52 @@ async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
         logger.warning("CTEM gate withdrawal of work item %s not recorded on its case", item.id, exc_info=True)
 
 
+def parse_expect_updated_at(value: str | datetime | None) -> datetime | None:
+    """The ``updated_at`` a writer read, as an aware datetime (``None``: no guard).
+
+    An ISO-8601 text (``Z`` or an offset; a naive one is UTC) or a datetime.
+    A value that is not a time is refused (``ValueError``) before any read,
+    never taken as no guard (#4928).
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text_value = value.strip()
+        if not text_value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text_value.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(
+                f"expect_updated_at {text_value!r} is not an ISO-8601 time: pass the item's updated_at as read"
+            ) from None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def refuse_moved_since_read(item: WorkItem, expected_at: datetime) -> None:
+    """Refuse a write built from a read the item has moved past (#4928).
+
+    Called on the row locked for the update: when its ``updated_at`` is not
+    the one the writer read, another writer changed it in between (a second
+    run rewriting the same card), so nothing is written and the writer is
+    told to read it again and rebuild its change from what it holds now.
+    """
+    stored = item.updated_at
+    if stored is None:
+        return
+    if stored.tzinfo is None:
+        stored = stored.replace(tzinfo=UTC)
+    if stored == expected_at:
+        return
+    raise ValueError(
+        f"work item {item.id} changed since your read (updated_at {stored.isoformat()}, you read "
+        f"{expected_at.isoformat()}): nothing was written. Read it again (get_work_item), rebuild "
+        "the change from what it holds now, and write with the new updated_at."
+    )
+
+
 async def update_work_item(
     work_item_id: str,
     *,
@@ -2782,8 +2829,14 @@ async def update_work_item(
     attachment_file_ids: Sequence[str] | None = None,
     remove_attachment_file_ids: Sequence[str] | None = None,
     require_person_ask: bool = False,
+    expect_updated_at: str | None = None,
 ) -> dict | None:
     """Update a work item's fields.
+
+    *expect_updated_at* (the ``updated_at`` the caller read, ISO-8601) makes
+    the write conditional: the row is locked and, when the item moved since
+    that read, nothing is written and ``ValueError`` says to read it again
+    and rebuild the change (#4928: two runs rewriting one approval card).
 
     *require_person_ask* (an agent's tool write, #776): setting
     ``needs_human`` true needs an ask a person can read as a card, written
@@ -2901,11 +2954,12 @@ async def update_work_item(
     uid = safe_uuid(user_id) if user_id else None
     now = datetime.now(UTC)
     gate_warning: str | None = None
+    expected_at = parse_expect_updated_at(expect_updated_at)
 
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None:
+        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None or expected_at:
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
             # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
             # never from a read a concurrent requeue has since overwritten.
@@ -2916,6 +2970,9 @@ async def update_work_item(
         access = await _gate_write(db, writer, item, "update")
         if access is None:
             return None
+        if expected_at is not None:
+            # Compare-and-set on the locked row: a write built from a stale read is refused (#4928).
+            refuse_moved_since_read(item, expected_at)
         # A scheduled item keeps its owner, time, status and action through
         # its own audited writes; its labels stay editable here.
         if any(
@@ -4924,6 +4981,46 @@ async def _open_ux_gates(db: Any, item: WorkItem, bindings: list[dict]) -> dict[
     return found
 
 
+#: The CTEM re-test items whose run stops at the case's validation gate (#4920).
+_CTEM_RETEST_KEY = re.compile(r"^ctem:f[12]:retest:(?P<case>[0-9a-fA-F-]{36})$")
+#: The validation gate a re-test waits on, keyed by the case id.
+CTEM_VALIDATION_GATE_PREFIX = "ctem:validation:"
+
+
+async def _open_validation_gate(db: Any, item: WorkItem) -> str | None:
+    """The open ``ctem:validation:`` decision of a CTEM re-test item's case, else ``None`` (#4920).
+
+    A "Re-test due" run that stops at the gate files that decision (or finds it
+    open) and ends: released to the queue, the item would be dispatched again
+    while the gate still waits, run after run. Never raises: an unreadable gate
+    is no gate.
+    """
+    match = _CTEM_RETEST_KEY.match(str(getattr(item, "correlation_key", None) or ""))
+    if match is None or getattr(item, "user_id", None) is None:
+        return None
+    case_id = safe_uuid(match.group("case"))
+    if case_id is None:
+        return None
+    try:
+        gate_id = (
+            await db.execute(
+                select(WorkItem.id)
+                .where(
+                    WorkItem.user_id == item.user_id,
+                    WorkItem.correlation_key == f"{CTEM_VALIDATION_GATE_PREFIX}{case_id}",
+                    WorkItem.status.in_(WORK_ITEM_OPEN_STATUSES),
+                    WorkItem.id != item.id,
+                )
+                .order_by(WorkItem.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    except Exception as exc:
+        logger.info("Validation gate of work item %s not read at run end: %s", item.id, format_exception_message(exc))
+        return None
+    return str(gate_id) if gate_id is not None else None
+
+
 async def settle_inbox_work_item(
     work_item_id: str,
     *,
@@ -4980,6 +5077,10 @@ async def settle_inbox_work_item(
       is ``blocked`` with a reason naming the runs, never re-dispatched in a
       loop. Its own status was never ``done``: the requester never reads done
       on an unanswered tasking.
+    * ``blocked`` (validation gate) - *may_complete* is false and the item is
+      a CTEM re-test (``ctem:f1:retest:`` / ``ctem:f2:retest:``) whose case
+      has an open ``ctem:validation:`` decision: blocked on that decision, not
+      released, so it is dispatched again only once the gate is answered (#4920).
     * ``completed`` - otherwise ``done`` with *result*.
 
     Returns ``None`` when the item is not found or not visible.
@@ -5038,6 +5139,11 @@ async def settle_inbox_work_item(
             # merge or a CI completion, is what the item waits for (#11730).
             gates = await _open_ux_gates(db, item, pending)
         deferred_until = getattr(item, "not_before", None)
+        validation_gate = (
+            await _open_validation_gate(db, item)
+            if item.status != "blocked" and not pending and not may_complete
+            else None
+        )
         outcome: InboxSettlement
         if item.status == "blocked":
             outcome = "blocked"
@@ -5216,6 +5322,28 @@ async def settle_inbox_work_item(
                 {
                     "at": now.isoformat(),
                     "text": f"The inbox run ended with {names} still open ({stamp}): {path}",
+                },
+            ]
+        elif validation_gate is not None:
+            # A re-test stopped at its case's validation gate waits for that answer, never
+            # back in the queue while it waits (#4920): one dispatch per gate wait.
+            outcome = "blocked"
+            item.status = "blocked"
+            item.not_before = None
+            item.blocked_on = normalize_blocked_on(
+                [*(getattr(item, "blocked_on", None) or []), validation_gate], own_id=item.id
+            )
+            item.blocked_reason = normalize_blocked_reason(
+                f"WAITS FOR: the validation decision {validation_gate} of this case; released by its answer"
+            )
+            item.claim_notes = [
+                *(item.claim_notes or []),
+                {
+                    "at": now.isoformat(),
+                    "text": (
+                        f"The inbox run {run_id or 'unknown'} ended at the case's validation gate: blocked on "
+                        f"decision {validation_gate}, not released to the queue"
+                    ),
                 },
             ]
         elif not may_complete and deferred_until is not None and deferred_until > now:

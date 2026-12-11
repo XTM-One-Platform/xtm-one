@@ -51,6 +51,8 @@ DRAFT_SEARCH_CAP = 25
 REPAIR_CAP = 500
 
 _GROUPING = "query CtemGroupingPlacement($id: String!) { grouping(id: $id) { id } }"
+_GROUPING_STANDARD_ID = "query CtemGroupingStandardId($id: String!) { grouping(id: $id) { id standard_id } }"
+_DRAFT_STATUS = "query CtemPackageDraftStatus($id: String!) { draftWorkspace(id: $id) { id draft_status } }"
 _OPEN_DRAFTS = (
     "query CtemOpenDrafts { draftWorkspaces(filters: { mode: and, filters: "
     '[{ key: "draft_status", values: ["open"] }], filterGroups: [] }) { edges { node { id } } } }'
@@ -98,9 +100,13 @@ async def grouping_placement(
     *draft_first* (#1573): an open draft holding the Grouping wins over the live
     graph, for a package whose review did not approve it: an entity that exists
     live and is edited in a draft is still a drafted package.
+
+    The caller's transaction stays open (#4864): ``update_ctem_case`` reads the
+    placement in the middle of its write, so releasing the connection here would
+    commit the writes staged before a refusal that answers "Nothing was changed".
     """
     try:
-        cred = await _user_creds(db, user_id, "opencti")
+        cred = await _user_creds(db, user_id, "opencti", release=False)
     except Exception as exc:
         logger.info("CTEM threat package: OpenCTI access unreadable: %s", format_exception_message(exc))
         cred = None
@@ -177,6 +183,88 @@ def _refuse_unapproved_grouping(
     raise rules.CaseRuleError(NOT_THE_APPROVED_PACKAGE.format(current=current_name, approved=approved_name))
 
 
+async def _standard_id_of(
+    client: Any, base_url: str, headers: dict[str, str], grouping_id: str, *, draft_id: str = ""
+) -> str:
+    """The ``standard_id`` (``grouping--<uuid5>``) of *grouping_id*, live or inside *draft_id*; ``''`` unread."""
+    sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
+    if draft_id:
+        sent[_DRAFT_HEADER] = draft_id
+    data, err = await _graphql(
+        client, base_url, attach_probe(sent, base_url), _GROUPING_STANDARD_ID, {"id": grouping_id}, live=not draft_id
+    )
+    if err:
+        return ""
+    return str(((data or {}).get("grouping") or {}).get("standard_id") or "").strip().lower()
+
+
+async def _draft_status_of(client: Any, base_url: str, headers: dict[str, str], draft_id: str) -> str:
+    """The ``draft_status`` of *draft_id* (``open``, ``validated``...), ``''`` when unread or gone."""
+    sent = {k: v for k, v in headers.items() if k != _DRAFT_HEADER}
+    data, err = await _graphql(
+        client, base_url, attach_probe(sent, base_url), _DRAFT_STATUS, {"id": draft_id}, live=True
+    )
+    if err:
+        return ""
+    return str(((data or {}).get("draftWorkspace") or {}).get("draft_status") or "").strip().lower()
+
+
+async def _validated_from_approved_draft(
+    db: AsyncSession,
+    user_id: str,
+    package: dict[str, Any],
+    approved: str | None,
+    previous: dict[str, Any] | None,
+) -> bool:
+    """Whether a live Grouping of another internal id is the approved package once its draft was applied (#4863).
+
+    OpenCTI can give a Grouping created in a draft a new internal id when the
+    draft is validated; its ``standard_id`` (``grouping--<uuid5>``) survives.
+    The live Grouping is the approved one when its standard id equals the
+    approved Grouping's (read in the approved draft, then live). When either
+    standard id cannot be read, it is the approved one only when the package
+    recorded before (*previous*) sat in the approved draft and that draft is no
+    longer open: the review follows its draft once applied. A package recorded
+    in another draft than the approved one is never accepted (#4177), whatever
+    its standard id.
+    """
+    from app.services import ctem_case_loop as loop
+
+    bound = loop.parse_package_ref(approved)
+    current = loop.parse_package_ref(loop.package_ref(package))
+    if bound is None or current is None or bound[0] == current[0]:
+        return False
+    before = loop.parse_package_ref(loop.package_ref(previous))
+    if before is not None and before[1] and bound[1] and before[1] != bound[1]:
+        return False
+    try:
+        # Inside the caller's write (#4864): never commit it.
+        cred = await _user_creds(db, user_id, "opencti", release=False)
+    except Exception as exc:
+        logger.info("CTEM threat package: OpenCTI access unreadable: %s", format_exception_message(exc))
+        cred = None
+    if cred is None:
+        return False
+    base_url, headers = cred
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            live_standard = await _standard_id_of(client, base_url, headers, current[0])
+            approved_standard = ""
+            if bound[1]:
+                approved_standard = await _standard_id_of(client, base_url, headers, bound[0], draft_id=bound[1])
+            if not approved_standard:
+                approved_standard = await _standard_id_of(client, base_url, headers, bound[0])
+            if live_standard and approved_standard:
+                return live_standard == approved_standard
+            if not bound[1] or before is None or before[0] != bound[0] or before[1] != bound[1]:
+                return False
+            status = await _draft_status_of(client, base_url, headers, bound[1])
+            return bool(status) and status != "open"
+    except Exception as exc:
+        logger.warning("CTEM threat package: OpenCTI read failed: %s", format_exception_message(exc))
+        return False
+
+
 async def verify_package(
     db: AsyncSession,
     user_id: str,
@@ -202,7 +290,10 @@ async def verify_package(
     a live Grouping page is kept only for that Grouping, validated from that
     draft when the approval named one (*previous*, the package recorded before,
     names the draft it was validated from); an approval written before the
-    binding carries none and keeps the former rule.
+    binding carries none and keeps the former rule. A live Grouping whose
+    internal id changed when the approved draft was applied is the approved
+    package (#4863): same ``standard_id``, or, unread, the previous package sat
+    in the approved draft and that draft is validated.
     """
     if not isinstance(package, dict):
         return package
@@ -222,7 +313,11 @@ async def verify_package(
             "and the Grouping page once the review is approved and the draft applied"
         )
     if placement.where == LIVE:
-        _refuse_unapproved_grouping(package, approved, previous)
+        try:
+            _refuse_unapproved_grouping(package, approved, previous)
+        except rules.CaseRuleError:
+            if not await _validated_from_approved_draft(db, user_id, package, approved, previous):
+                raise
         return package
     if placement.where == ABSENT:
         raise rules.CaseRuleError(

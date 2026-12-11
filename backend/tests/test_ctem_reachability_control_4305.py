@@ -89,9 +89,22 @@ def test_a_control_needs_its_target_and_a_boolean_outcome():
 
 def test_the_note_names_the_control_and_its_outcome():
     ok = reach.control_note({"target": "www.example.com:443", "answered": True}, "ports 22, 3389 filtered")
-    assert ok == "reachability control www.example.com:443 answered. ports 22, 3389 filtered"
+    assert ok == "- Reachability control: www.example.com:443 answered\n- ports 22, 3389 filtered"
     ko = reach.control_note({"target": "www.example.com:443", "answered": False}, "")
-    assert ko == "reachability control www.example.com:443 did not answer."
+    assert ko == "- Reachability control: www.example.com:443 did not answer"
+
+
+def test_the_control_is_one_list_item_after_the_outcome_line_4805():
+    note = "**Exposure confirmed: web-01 answers on 443**\n- Open: 443/tcp"
+    out = reach.control_note({"target": "filigran.io", "answered": True, "source": "inventory"}, note)
+    assert out.splitlines() == [
+        "**Exposure confirmed: web-01 answers on 443**",
+        "- Reachability control: filigran.io answered (derived from the inventory)",
+        "- Open: 443/tcp",
+    ]
+    # Written once: a note that already names it is kept as it is.
+    assert reach.control_note({"target": "filigran.io", "answered": True}, out) == out
+    assert sum(line.startswith("- Reachability control:") for line in out.splitlines()) == 1
 
 
 # --- Acceptance 1: control OK and all filtered -> conclusive not exposed, the case resolves ----
@@ -114,7 +127,7 @@ async def test_control_answered_and_all_filtered_resolves_not_exposed():
     )
     entry = case.validations[-1]
     assert entry["result"] == "not_exposed" and entry["conclusive"] is True
-    assert entry["note"].startswith("reachability control www.example.com:443 answered.")
+    assert entry["note"].startswith("- Reachability control: www.example.com:443 answered")
     assert case.state == "resolved" and case.resolution_kind == "not_exposed"
 
 

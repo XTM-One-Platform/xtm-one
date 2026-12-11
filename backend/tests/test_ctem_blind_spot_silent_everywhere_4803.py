@@ -171,6 +171,84 @@ def test_no_other_source_keeps_the_former_rule() -> None:
     assert _decide(_agent_gap(17), coverage).reason == rescope.AGENT_NOT_IN_USE
 
 
+# ── #4803 reopen: a host-only gap and no EDR record of the device ─────────
+
+
+def _host_only_gap(sighting_days: float) -> Any:
+    """The reopened shape: the loop agent recorded the gap by host only (no OpenAEV asset id in evidence)."""
+    return _agent_signal("laptop-1", sighting_hours=int(24 * sighting_days))
+
+
+def _no_edr_ctx(
+    silent_days: float, *, device_management: float | None = None, openaev_record: bool = True
+) -> rescope.CoverageContext:
+    """No EDR record of the device in the inventory (the executor is read live); the OpenAEV record is keyed as
+    ``_coverage_context`` keys it (external id and host name key) and the device's other sources are read only
+    through its canonical asset, so the record must be found by host for them to be read."""
+    dm = silent_days if device_management is None else device_management
+    seen = (("intune", _days(dm)), ("openaev", _days(silent_days)), ("opencrq", _days(silent_days)))
+    agents: dict[str, Any] = {}
+    if openaev_record:
+        record = _agent_record("laptop-1", hours=int(24 * silent_days), external_id="aev-1")
+        record.asset_id = "a1"
+        agents = {"aev-1": record, "laptop-1": record}
+    return rescope.CoverageContext(
+        sensor_seen={},
+        agents=agents,
+        mode=EXECUTOR,
+        edr_by_host={},
+        device_seen={"asset:a1": seen} if openaev_record else {"laptop-1": seen},
+    )
+
+
+def test_a_host_only_gap_with_no_edr_record_is_silent_everywhere_under_the_threshold() -> None:
+    signal = _host_only_gap(17)
+    verdict = _decide(signal, _no_edr_ctx(18))
+    assert not verdict.holds and verdict.reason == rescope.SILENT_EVERYWHERE
+    assert verdict.evidence.startswith("asset laptop-1: sources ")
+    assert "intune: " in verdict.evidence and "opencrq: " in verdict.evidence
+    assert "openaev: " not in verdict.evidence  # the OpenAEV record stands for the sensor
+    assert "under the 30-day threshold" in verdict.evidence and f"signal {signal.id}" in verdict.evidence
+
+
+def test_a_host_only_gap_with_no_edr_record_past_the_threshold_is_handed_to_stale() -> None:
+    assert _decide(_host_only_gap(30), _no_edr_ctx(31)).reason == rescope.HANDED_TO_STALE
+
+
+def test_a_host_only_gap_with_a_fresher_device_management_stays_a_gap() -> None:
+    assert _decide(_host_only_gap(17), _no_edr_ctx(18, device_management=8)).reason == rescope.AGENT_NOT_IN_USE
+
+
+def test_with_no_openaev_record_the_gaps_own_sighting_is_the_sensor_date() -> None:
+    coverage = _no_edr_ctx(18, openaev_record=False)
+    assert _decide(_host_only_gap(17), coverage).reason == rescope.SILENT_EVERYWHERE
+    # A source fresher than the gap's sighting by more than the tolerance: a real gap.
+    fresher = _no_edr_ctx(18, device_management=8, openaev_record=False)
+    assert _decide(_host_only_gap(17), fresher).reason == rescope.AGENT_NOT_IN_USE
+
+
+async def test_the_reopened_shape_closes_the_case_and_answers_its_request(
+    silent_world: SimpleNamespace, no_case_data: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import ctem_cases_store
+
+    answered: list[Any] = []
+
+    async def _answer(_db: Any, case: Any, *, now: Any, asked_before: Any = None) -> int:
+        answered.append(case.id)
+        return 1
+
+    monkeypatch.setattr(ctem_cases_store, "answer_open_evidence_requests", _answer)
+    silent_world.coverage = _no_edr_ctx(18)
+    case = _gap_case(silent_world, [_host_only_gap(17)])
+    dry = await _run(silent_world, _Db(), trigger_paths=["blind_spot"])
+    assert dry["would_close"] == 1 and not dry.get("kept_open_by_reason")
+    out = await _run(silent_world, _Db(), trigger_paths=["blind_spot"], dry_run=False)
+    assert out["closed"] == 1 and out["by_reason"] == {rescope.SILENT_EVERYWHERE: 1}
+    assert case.state == "resolved" and case.resolution_kind == "not_relevant"
+    assert answered == [case.id]
+
+
 # ── the run: the case closes, its location request is answered obsolete ──
 
 

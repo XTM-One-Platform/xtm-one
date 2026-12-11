@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""#4584: one-off repair of the ``(duplicate)`` OpenAEV scenario copies CTEM case validations ran.
+"""#4584, #4934: one-off repair of the OpenAEV scenario copies CTEM case validations ran.
+
+#4934: a sample of a case ran from a copy (``<scenario> - sample <id8> <date>``) until a case
+sample ran in place; such an entry, whose simulation's scenario is not the case's validation
+scenario, is linked with ``copy_scenario_id`` (no rename, no delete: its simulation keeps the
+evidence). Its past result never reached OpenCTI (a copy carries no security coverage); the next
+run of the case scenario writes it.
 
 Before #4584 a case validation on the case assets launched a sample COPY of the case scenario,
 named by OpenAEV ``<scenario> (duplicate)``, linked to nothing on the case side. A case
@@ -38,7 +44,8 @@ from app.models.ctem_case import CtemCase
 logger = logging.getLogger(__name__)
 
 #: The repair the boot pass last ran; a new rule bumps it so the next boot runs again.
-UPGRADE_REPAIR_VERSION = "4584"
+#: #4934: the sample copies a case validation ran (``<scenario> - sample <id8> <date>``) are linked too.
+UPGRADE_REPAIR_VERSION = "4934"
 #: The Redis key that records the boot repair ran for :data:`UPGRADE_REPAIR_VERSION`.
 UPGRADE_MARKER_KEY = f"ctem:openaev-copy-repair:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-openaev-copy-repair"
@@ -93,12 +100,23 @@ def _scenario_of(simulation: Any) -> str | None:
     return str(scenario).strip() or None if scenario else None
 
 
-async def repair_case(case: CtemCase, read: Read, write: Write, *, today: date | None = None) -> tuple[int, int]:
-    """Name and link the ``(duplicate)`` copies *case*'s validations ran.
+async def repair_case(
+    case: CtemCase,
+    read: Read,
+    write: Write,
+    *,
+    today: date | None = None,
+    case_scenario_id: str | None = None,
+) -> tuple[int, int]:
+    """Name and link the copies *case*'s validations ran.
 
-    Answers ``(linked, pending)``: the entries linked, and the entries left for a later pass
-    because a read answered nothing (not :data:`MISSING`) or the rename was refused.
+    A ``(duplicate)`` copy (#4584) is renamed then linked. #4934: a simulation that ran from a
+    scenario other than the case's validation scenario (*case_scenario_id*, a sample copy) is
+    linked as it is, its name and its simulation evidence kept. Answers ``(linked, pending)``: the
+    entries linked, and the entries left for a later pass because a read answered nothing (not
+    :data:`MISSING`) or the rename was refused.
     """
+    own = str(case_scenario_id or "").strip()
     entries = list(case.validations or [])
     linked = pending = 0
     for index, entry in enumerate(entries):
@@ -117,6 +135,9 @@ async def repair_case(case: CtemCase, read: Read, write: Write, *, today: date |
             pending += 1
             continue
         if not isinstance(scenario, dict) or not has_duplicate_suffix(scenario.get("scenario_name")):
+            if own and scenario_id != own and isinstance(scenario, dict):
+                entries[index] = {**entry, COPY_FIELD: scenario_id}
+                linked += 1
             continue
         name = copy_name(scenario.get("scenario_name"), "validation", str(case.id), today=today)
         err = await write(f"/api/scenarios/{quote(scenario_id, safe='')}", renamed_body(scenario, name))
@@ -145,7 +166,9 @@ async def repair(db: AsyncSession, read: Read, write: Write, *, today: date | No
             if not any(simulation_ref(e) for e in case.validations or []):
                 continue
             out["scanned"] += 1
-            linked, pending = await repair_case(case, read, write, today=today)
+            linked, pending = await repair_case(
+                case, read, write, today=today, case_scenario_id=await _case_scenario(db, case.id)
+            )
             out["linked"] += linked
             out["pending"] += pending
         await db.flush()
@@ -154,6 +177,20 @@ async def repair(db: AsyncSession, read: Read, write: Write, *, today: date | No
         after = rows[-1].id
     logger.info("CTEM #4584 OpenAEV copy repair: %s", out)
     return out
+
+
+async def _case_scenario(db: AsyncSession, case_id: uuid.UUID) -> str | None:
+    """The case's validation scenario: its newest ``scenario`` event (#4934)."""
+    from app.models.ctem_case import CtemCaseEvent
+    from app.services.ctem_validation_scenario import SCENARIO_KIND
+
+    found = await db.scalar(
+        select(CtemCaseEvent.to_value)
+        .where(CtemCaseEvent.case_id == case_id, CtemCaseEvent.kind == SCENARIO_KIND)
+        .order_by(CtemCaseEvent.at.desc())
+        .limit(1)
+    )
+    return str(found) if found else None
 
 
 async def _connected_integrations(db: AsyncSession) -> list[str]:
