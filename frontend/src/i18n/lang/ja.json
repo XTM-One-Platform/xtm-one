@@ -24164,5 +24164,6 @@
   "Top sources, 30 days": "上位のソース (30 日間)",
   "Top trigger paths, 30 days": "上位のトリガーパス (30 日間)",
   "No source recorded a signal in 30 days": "30 日間にシグナルを記録したソースはありません",
-  "No trigger path recorded a signal in 30 days": "30 日間にシグナルを記録したトリガーパスはありません"
+  "No trigger path recorded a signal in 30 days": "30 日間にシグナルを記録したトリガーパスはありません",
+  "Type the value for “{option}” (required)": "「{option}」の値を入力（必須）"
 }
