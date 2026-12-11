@@ -21,6 +21,9 @@ Rules here, no model call, run by the scheduled case sweep
   cancel holds, so the loop is not re-run to file it again.
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed.
+- A ``validating`` case with no open re-test item (``ctem:<fleet>:retest:CASE_ID``)
+  that waits on neither is stalled whatever its activity, once per window (#4802):
+  a lost re-test item never leaves it silent.
 - An open case that waits on neither, with no case activity for
   :func:`stall_hours`, is stalled: the sweep writes a ``stalled`` case event and
   raises ``ctem_case.stalled``; the fleet that owns the case re-runs its loop.
@@ -60,6 +63,11 @@ GATE_KEY_PREFIX = "ctem:"
 REMEDIATION_KEY_PREFIX = "ctem:remediation:"
 #: The timer prefixes of the loop (``builtin_agents.CTEM_LOOP_REMINDER_PREFIX`` and its legacy ones).
 REMINDER_PREFIXES: tuple[str, ...] = ("ctem-loop-reminder:", "ctem-gate-watch:", "ctem-loop-watch:")
+
+#: The case state that waits on a re-test (#4802).
+VALIDATING = "validating"
+#: The key segment of a fleet's re-test item, ``ctem:<fleet>:retest:<case id>`` (#4802).
+RETEST_SEGMENT = ":retest:"
 
 NOBODY = "nobody"
 PERSON = "person"
@@ -224,6 +232,24 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     return or_(gated, reminded, _cancel_holds(case_id_text))
 
 
+def _validating_without_retest(case_id_text: ColumnElement[str], cutoff: datetime) -> ColumnElement[bool]:
+    """SQL: a ``validating`` case with no open ``ctem:...:retest:<case id>`` item, not raised since *cutoff* (#4802).
+
+    A lost re-test item (cancelled by another case's close) leaves a validating case silent even
+    while its signals keep it active: this raises it once per stall window, never every tick.
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+
+    retest = exists().where(
+        WorkItem.status.not_in(WORK_ITEM_TERMINAL_STATUSES),
+        WorkItem.correlation_key.like(literal(f"{GATE_KEY_PREFIX}%{RETEST_SEGMENT}", String) + case_id_text),
+    )
+    raised = exists().where(
+        CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == STALLED, CtemCaseEvent.at > cutoff
+    )
+    return and_(CtemCase.state == VALIDATING, ~retest, ~raised)
+
+
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
     """SQL: a person cancelled the case's remediation decision and no fact changed since (#4312)."""
     from app.models.work_item import WorkItem
@@ -277,6 +303,7 @@ async def sweep_stalled(
     now = now or datetime.now(UTC)
     cutoff = now - timedelta(hours=stall_hours())
     recent = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.at > cutoff)
+    case_id_text = cast(CtemCase.id, String)
     candidates = (
         (
             await db.execute(
@@ -285,9 +312,12 @@ async def sweep_stalled(
                     CtemCase.state.in_(OPEN_STATES),
                     # A demo case never stalls (#3475).
                     CtemCase.demo.is_(False),
-                    CtemCase.updated_at <= cutoff,
-                    ~recent,
-                    ~_waits_on_someone(cast(CtemCase.id, String)),
+                    or_(
+                        and_(CtemCase.updated_at <= cutoff, ~recent),
+                        # A validating case with no open re-test item is raised whatever its activity (#4802).
+                        _validating_without_retest(case_id_text, cutoff),
+                    ),
+                    ~_waits_on_someone(case_id_text),
                 )
                 .order_by(CtemCase.updated_at.asc())
                 .limit(STALL_BATCH)
@@ -299,17 +329,13 @@ async def sweep_stalled(
     raised = 0
     for case in candidates:
         idle_since = case.updated_at or case.state_since
-        db.add(
-            _event(
-                case.id,
-                actor,
-                STALLED,
-                now,
-                to_value=NOBODY,
-                reason=f"waits on nobody since {idle_since.isoformat() if idle_since else 'unknown'}: "
-                "no open gate, no armed reminder",
-            )
+        reason = (
+            f"waits on nobody since {idle_since.isoformat() if idle_since else 'unknown'}: "
+            "no open gate, no armed reminder"
         )
+        if case.state == VALIDATING:
+            reason += ", no open re-test item"
+        db.add(_event(case.id, actor, STALLED, now, to_value=NOBODY, reason=reason))
         raised += 1
         if events is not None:
             events.add(CASE_STALLED, case_data(case), _event_id(CASE_STALLED, case, now.isoformat()))

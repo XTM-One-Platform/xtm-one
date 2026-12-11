@@ -69,8 +69,37 @@ def _clean(value: object) -> str:
     return " ".join(str(value or "").split())
 
 
-#: The products a validation provider is named by on a card (#3262).
-_PROVIDER_NAMES = {"openaev": "OpenAEV", "opencti": "OpenCTI", "opencrq": "OpenCRQ"}
+#: The products a validation provider is named by on a card (#3262), over the signal providers'
+#: names (``ctem_signals.PROVIDER_NAMES``): the keys only a validation stores (#4818).
+_PROVIDER_NAMES = {
+    "openaev": "OpenAEV",
+    "opencti": "OpenCTI",
+    "opencrq": "OpenCRQ",
+    "microsoft_defender": "Microsoft Defender",
+}
+
+
+def reader_provider_name(key: object) -> str:
+    """The name a person reads on a card for a validation provider key, never the raw key (#3262, #4818).
+
+    A known key reads as its product (``microsoft_defender`` reads "Microsoft Defender", a signal
+    provider its ``ctem_signals.PROVIDER_NAMES`` name); an unknown lower-case key is humanized,
+    underscores and dashes to spaces in title case (``some_tool`` reads "Some Tool"); a name
+    already written with capitals reads as written. A source several providers saw reads each
+    name, comma-separated. Pure.
+    """
+    from app.services.ctem_signals import PROVIDER_NAMES, provider_keys
+
+    text = _clean(key)
+    names: list[str] = []
+    for part in provider_keys(text) if "+" in text else [text]:
+        known = _PROVIDER_NAMES.get(part.casefold()) or PROVIDER_NAMES.get(part.casefold())
+        if known:
+            names.append(known)
+        elif part:
+            spaced = " ".join(part.replace("_", " ").replace("-", " ").split())
+            names.append(spaced.title() if spaced == spaced.lower() else spaced)
+    return ", ".join(names)
 
 
 def _human_day(value: object) -> str:
@@ -93,8 +122,7 @@ def _proof_name(proof: Mapping[str, Any]) -> str:
     Never its reference or its stored timestamp: both are ids or machine text the
     card refuses; the case page lists the validations with their references.
     """
-    provider = _clean(proof.get("provider"))
-    name = _PROVIDER_NAMES.get(provider.casefold(), provider)
+    name = reader_provider_name(proof.get("provider"))
     day = _human_day(proof.get("at"))
     parts = [f"by {name}" if name else "", f"on {day}" if day else ""]
     return " ".join(part for part in parts if part)

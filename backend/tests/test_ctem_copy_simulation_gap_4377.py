@@ -54,7 +54,9 @@ def copied(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNames
     env.case.validations = [{"provider": "openaev", "ref": ORIGINAL}]
     env.owners = [(env.case.id, "remediating")]
 
-    async def _for_ref(_db: object, *, organization_id: object, provider: str, ref: str, limit: int = 5) -> list:
+    async def _for_ref(
+        _db: object, *, organization_id: object, provider: str, ref: str, limit: int = 5, **_kw: object
+    ) -> list:
         return [env.case.id] if (provider, ref) == ("openaev", ORIGINAL) else []
 
     async def _scenario(_db: object, simulation_id: str) -> str | None:

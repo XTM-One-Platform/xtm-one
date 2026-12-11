@@ -669,6 +669,42 @@ current threshold. One call reads at most 200 cases within 60 seconds and
 answers `matched`, `would_close` / `closed`, `kept_open`, `by_reason`,
 `kept_open_by_reason`, `by_path`, the case ids (200 each) and `next_cursor`.
 
+**A device silent in every source is a staleness question, not a coverage
+gap (#4803).** Before a `blind_spot` member holds `still_stale` (an EDR
+`sensor_silent` gap, or an OpenAEV agent gap in agent mode) or
+`agent_not_in_use` (executor mode with a dated EDR record of the host), the
+rule reads the latest `last_seen_at` of every other inventory source of the
+device (same canonical asset or host name key: device management, OpenCRQ,
+OpenAEV, any source; `CoverageContext.device_seen`). When none is fresher than
+the gap's sensor or agent by more than 24 hours, the device went offline
+everywhere: under `stale_after_days` the member no longer holds
+(`silent_everywhere`, evidence `asset <id>: sources <name: last seen>,
+freshest <t>, <n> days, under the <N>-day threshold; signal <id>`); past it,
+it no longer holds as a coverage gap (`handed_to_stale`) and the stale-asset
+path owns the device, one case per device. Both are source evidence (#4381):
+the case closes `not_relevant` through a gate held by a person too, and its
+open evidence requests (a location or retirement question included) are
+answered `obsolete`. A device another source saw more recently keeps its gap
+unchanged. The same comparison runs at recording: a `blind_spot` signal an
+agent or the API records whose premise fails is refused with the reason
+(`ctem_signals.record_signal`, `SignalError`), and the EDR coverage pass
+records no `sensor_silent` signal on such a device (counted
+`silent_everywhere`). An unreadable inventory refuses and closes nothing.
+
+**`kept_open_by_reason` codes.** What each code means and what closes it:
+
+| Code | Meaning | What closes it |
+|---|---|---|
+| `still_stale` | The record, host, sensor or agent is still past the threshold (or the agent has not reported since the gap's sighting), and another source of the device saw it more recently. | A sighting within the threshold, a raised threshold, or every other source going silent too (#4803). |
+| `still_uncovered` | A `no_sensor` gap: no EDR record of the device. | An EDR record of the device. |
+| `agent_not_in_use` | Executor mode (#4391): the EDR executor does not reach the host within the threshold. | The host's EDR record reporting within the threshold, or the device silent everywhere (#4803). |
+| `not_readable` | The record, host, sensor date or inventory cannot be read. | A readable source; never a close on missing evidence. |
+| `no_rescope_rule` | A member of a path, source or detail no rule decides (runZero, a port drift, an OpenCRQ evidence gap), or outside `record_sources`. | Its own path. |
+| `other_member_holds` | At least one member no longer holds but another one holds, or a member of another source is open. | Every member no longer holding. |
+| `validation_plan` | The case carries a validation plan (#857). | Its passing validation. |
+| `still_drifting` | A `surface_drift` host or asset still undeclared, in scope and not excluded. | Declared, excluded or out of scope. |
+| `declared_but_exposed` | Declared, but the latest evidence still records an open port, a service or a CVE (#4235, #4300). | Newer evidence without the exposure, or the exposure older than `drift_exposure_max_age_days`. |
+
 **Re-scoping the stale_asset signals that opened no case (#4283).** A
 `stale_asset` signal the gate left in `to_validate` or `watchlist` holds no
 case, so the case re-scope never reached it: a raised
@@ -1805,7 +1841,9 @@ An open evidence request (`update_ctem_case evidence_request`, the fact scoping 
 
 When a person answers a CTEM gate decision (`work_item.answer_work_item`, a grouped answer per member through `ctem_decision_groups.fan_out`), `ctem_gate_answer.apply_answer` writes on the case, in the same transaction: the `answered` gate event when the newest event of that gate is an unpaired `waited` (who answered, the option), so `ctem_case_audit.open_wait` and the `waiting_on` field of the list, the overview and the case page stop naming a gate nobody owes; and, when the option starts work (any option but a decline, a park, `later` or the close option `reject_and_close`, see `ctem_gate_answer.starts_work`), the move of a `waiting_decision` case to the gate's next status (`ctem_case_status.GATE_NEXT`, `validating` for `ctem.validation.non_readonly`) or `analyzing`. The case keeps `waiting_decision` while another decision of the case or an evidence request is still open. A decline, a park or a free-text answer moves nothing: the "Gate answered" run decides (#1675). The run's own `answered` gate write is then a retry of the same decision and is recorded once (`_same_gate`). A new gate the run files parks the case on it again (`after_gate`). The waits answered before the fix are paired at upgrade: `ctem_gate_answer.run_upgrade_repair` (once per `UPGRADE_REPAIR_VERSION`, one replica under an advisory lock, a Redis marker) writes the `answered` event of each open case's unpaired `waited` gate whose items are all closed and whose newest decision row is answered, dated at the answer; the case status is left as it is.
 
-**A closed case waits on nobody (#4677).** `ctem_cases_view.case_position` serves `waiting_on: None` for a case in `CLOSED_STATES` (the list, the overview and the case page), whatever its history holds; a reopened case names its newest wait again. Every close goes through `ctem_cases_store.cancel_on_close`, which calls `ctem_gate_answer.pair_waits_on_close`: each gate whose newest event is still `waited` gets an `answered` event by the platform (actor `system`, reason `the platform`), option `closed_with_case`, at the close, so the History tells the story the read model serves. The upgrade repair (version `4677`) does the same for the cases closed before: a closed case's unpaired wait with no answered decision is paired `closed_with_case` at `state_since`. A closed case keeps `phase` = the last phase it worked in (the phase of its newest event; a `state` move carries it): the list and the Kanban group closed cases by their state, never by that phase.
+**A closed case waits on nobody (#4677).** `ctem_cases_view.case_position` serves `waiting_on: None` for a case in `CLOSED_STATES` (the list, the overview and the case page), whatever its history holds; a reopened case names its newest wait again. Every close goes through `ctem_cases_store.cancel_on_close`, which calls `ctem_gate_answer.pair_waits_on_close`: each gate whose newest event is still `waited` gets a `cancelled` event by the platform (actor `system`, reason `the platform`), evidence `closed_with_case`, at the close, so the History tells the story the read model serves. The upgrade repair does the same for the cases closed before: a closed case's unpaired wait with no answered decision is ended `closed_with_case` at `state_since`.
+
+**A withdrawn decision is never "answered" (#4777).** `cancelled` is the fourth gate outcome (`ctem_case_loop.GATE_OUTCOMES`): the wait ended and nobody answered. A close writes it, and so does a CTEM gate decision item cancelled outside a close (`work_item._end_withdrawn_gate` on `update_work_item` and `complete_work_item`, through `ctem_gate_answer.pair_withdrawn`, evidence `decision_withdrawn`; nothing is written while another open item of the same gate still carries the wait). It moves no status (`ctem_case_status.after_gate`), its autonomy class is `system`, the gate records read it `cancelled`, and the audit's `gateAnswerKind` names nobody, so gate metrics never count it as a person's answer. The upgrade repair (version `4777`) rewrites the `answered` events a close wrote before (reason `the platform`, evidence `closed_with_case`) to `cancelled`. A closed case keeps `phase` = the last phase it worked in (the phase of its newest event; a `state` move carries it): the list and the Kanban group closed cases by their state, never by that phase.
 
 ### 9bis.3 The CTEM passes run off the scheduler tick (#2774)
 

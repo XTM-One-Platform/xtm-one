@@ -44,6 +44,13 @@ describe("case page icons (#1679, point 5)", () => {
     expect(chip.textContent?.trim().length).toBeGreaterThan(0);
   });
 
+  it("names a cancelled gate in its own chip, apart from the truncated Action text (#4777, UX round 2 on #4813, B1)", () => {
+    renderWithProviders(<CaseAutonomyChip autonomy="cancelled" testId="chip" />);
+    const chip = screen.getByTestId("chip");
+    expect(chip).toHaveTextContent("Cancelled");
+    expect(chip.querySelector("svg")).not.toBeNull();
+  });
+
   it("puts the section icon before the sentence of an empty section", () => {
     renderWithProviders(
       <MemoryRouter>
