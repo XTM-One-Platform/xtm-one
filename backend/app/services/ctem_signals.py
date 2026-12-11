@@ -586,6 +586,22 @@ async def record_signal(
     # #2528: every source records through here, so one check pauses them all while a purge deletes;
     # #2820: the pause ends with the delete step, so live intake runs during the resync.
     clean = normalize(signal)
+    if recorded_via in ("tool", "api") and clean.trigger_path == "blind_spot":
+        # #4803: a coverage gap whose sensor stopped with every other source of the device is a staleness
+        # question the stale-asset policy answers, never a coverage case: refused with the reason.
+        from app.services.ctem_case_rescope import refused_premise
+
+        why = await refused_premise(
+            db,
+            organization_id,
+            trigger_path=clean.trigger_path,
+            dedupe_key=clean.dedupe_key or "",
+            evidence=clean.evidence,
+            observed_at=clean.observed_at,
+            now=now,
+        )
+        if why:
+            raise SignalError(f"blind_spot refused, its premise does not hold (#4803): {why}")
     if not purge.RESYNC_BYPASS.get() and await purge.intake_paused():
         # #2821: the refused signal is kept, normalized, and recorded once intake reopens.
         from app.services import ctem_signal_refused
