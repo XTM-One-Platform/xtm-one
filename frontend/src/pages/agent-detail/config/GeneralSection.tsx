@@ -1449,7 +1449,7 @@ export function GeneralSection({
                     .map((haId) => {
                       const ha = allAgents?.find((a) => a.id === haId);
                       const deprecated = agent.deprecated_handovers?.find((d) => d.id === haId);
-                      return { haId, ha, deprecated, name: ha?.name ?? deprecated?.name ?? t_i18n("Unknown agent") };
+                      return { haId, ha, deprecated, name: ha?.name ?? deprecated?.name ?? t_i18n("An agent you cannot open") };
                     })
                     .filter((x) => !!x.ha || !!x.deprecated)
                     .sort((a, b) => a.name.localeCompare(b.name))
