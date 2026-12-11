@@ -1406,6 +1406,84 @@ async def join_case(
     return True
 
 
+#: #4840: the watchlist reasons an open case that already covers the fix overrides: admission thresholds
+#: decide whether a fix deserves a case, not whether a CVE belongs to a case that is already open.
+ADMISSION_HOLD_CODES: frozenset[str] = frozenset({"score_missing", "score_below_policy", "dev_dependency"})
+#: #4840: the ``reason_code`` of a held signal that joined the open case covering its fix.
+JOINED_OPEN_CASE_CODE = "joined_open_case"
+
+
+async def covering_case(db: AsyncSession, signal: CtemSignal, *, vertical: str = "cyber") -> CtemCase | None:
+    """The open upgrade case that already covers *signal*'s fix, ``None`` when none does (#4840).
+
+    The case holds the fix's key, one of its aliases, or a key of its family (the same package in
+    the same repository, #3197), and its target ``fixed_version`` is at or above the version the
+    signal needs: upgrading to the case's target fixes the signal too. A version that cannot be
+    compared never matches (doubt opens nothing). Reads only; the caller joins.
+    """
+    fix = fix_of(signal)
+    if fix.kind != "upgrade" or not fix.fixed_version:
+        return None
+    from app.services.ctem_fixed_version import compare_versions
+
+    wanted = {fix.key, canonical_key(fix.key), *fix.aliases}
+    for case in await _open_cases(db, signal.organization_id, vertical):
+        if case.remediation_kind != "upgrade" or not case.fixed_version:
+            continue
+        keys = case.keys or []
+        same = any(k in wanted or canonical_key(k) in wanted for k in keys)
+        if not same and not (fix.family and any(k.startswith(fix.family) for k in keys)):
+            continue
+        if compare_versions(fix.fixed_version, case.fixed_version) in (-1, 0):
+            return case
+    return None
+
+
+async def join_held_signal(
+    db: AsyncSession,
+    signal: CtemSignal,
+    *,
+    vertical: str = "cyber",
+    events: PendingEvents | None = None,
+    now: datetime | None = None,
+) -> CtemCase | None:
+    """Join a signal the gate held on an admission threshold to the open case covering its fix (#4840).
+
+    A signal held only on ``score_missing``, ``score_below_policy`` or ``dev_dependency`` whose fix an
+    open upgrade case already covers (:func:`covering_case`) is the same remediation: it joins that
+    case (its CVE then shows among the case's CVEs through the signal row) instead of the watchlist,
+    and its decision says so. Any other hold, a signal already in a case, no covering case, or case
+    opening paused for *vertical* (#1951) leaves the signal as the gate decided it. The caller commits.
+    """
+    decision = signal.decision if isinstance(signal.decision, dict) else {}
+    held = decision.get("reason_code")
+    # A gate row the caller built without a case link (a recheck or test stand-in) reads as not in a case.
+    in_case = getattr(signal, "case_id", None) is not None
+    if in_case or decision.get("outcome") != "watchlist" or held not in ADMISSION_HOLD_CODES:
+        return None
+    from app.services import ctem_case_opening as case_opening
+
+    if not await case_opening.is_on(db, vertical):
+        return None
+    case = await covering_case(db, signal, vertical=vertical)
+    if case is None:
+        return None
+    fix = fix_of(signal)
+    if fix.key not in (case.keys or []):
+        case.keys = [*(case.keys or []), fix.key]
+    held_key = (case.keys or [fix.key])[0]
+    signal.decision = {
+        **decision,
+        "outcome": "case",
+        "state": "confirmed",
+        "reason": f"joined open case {held_key}; admission thresholds not applied"[:COLUMN_MAX],
+        "reason_code": JOINED_OPEN_CASE_CODE,
+        "reason_params": {"case_key": held_key[:COLUMN_MAX], "held_on": held},
+    }
+    _link(db, signal, case, vertical=vertical, events=events, now=now or datetime.now(UTC), created=False)
+    return case
+
+
 def _link(
     db: AsyncSession,
     signal: CtemSignal,
@@ -2280,8 +2358,14 @@ def package_ref(package: dict[str, Any] | None) -> str | None:
     """The reference of a threat package a review gate is bound to (#4177), ``None`` without a Grouping.
 
     ``package:<grouping uuid>`` then ``@<draft id>`` when the package sits in a
-    draft (its page is the draft page). The Grouping is read by its UUID, so its
-    internal id and its STIX id (``grouping--<uuid>``) name the same package.
+    draft (its page is the draft page). The UUID is the one *package* names,
+    its internal id or the UUID of a ``grouping--<uuid>`` it was given as. In
+    OpenCTI these are not the same Grouping identity: the standard id is a
+    UUIDv5 of the Grouping's contributing properties, and a Grouping created in
+    a draft can get another internal id once the draft is validated (#4863).
+    The reference is therefore only compared as written here; whether a live
+    Grouping of another UUID is the approved one is read in OpenCTI by
+    ``ctem_threat_package_live.verify_package`` (its standard id).
     """
     if not isinstance(package, dict):
         return None
@@ -2305,10 +2389,12 @@ def parse_package_ref(ref: str | None) -> tuple[str, str] | None:
 def same_package(ref: str | None, package: dict[str, Any] | None) -> bool:
     """Whether *package* is the package *ref* was filed for (#4177).
 
-    The same Grouping, and, when both sit in a draft, the same draft: a
+    The same Grouping UUID, and, when both sit in a draft, the same draft: a
     package rebuilt in another draft is another package, even under an equal
-    Grouping id. A package validated into the live graph keeps its Grouping and
-    loses its draft page, so it stays the package its review approved.
+    Grouping id. A package validated into the live graph loses its draft page
+    and may get another internal id (#4863): this pure comparison then answers
+    ``False``; the record-time check (``ctem_threat_package_live.verify_package``)
+    accepts that live Grouping when its standard id is the approved one's.
     """
     bound = parse_package_ref(ref)
     current = parse_package_ref(package_ref(package))

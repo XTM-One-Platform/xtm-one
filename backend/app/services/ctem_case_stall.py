@@ -22,8 +22,9 @@ Rules here, no model call, run by the scheduled case sweep
 - A case waits on time when a ``ctem-loop-reminder:CASE_ID`` timer (or a
   legacy loop prefix) is armed.
 - A ``validating`` case with no open re-test item (``ctem:<fleet>:retest:CASE_ID``)
-  that waits on neither is stalled whatever its activity, once per window (#4802):
-  a lost re-test item never leaves it silent.
+  that waits on neither is stalled whatever its activity, once per window (#4802),
+  after a grace of one window in ``validating`` (#4853): a lost re-test item never
+  leaves it silent, and a case whose re-test item is still being filed is not raised.
 - An open case that waits on neither, with no case activity for
   :func:`stall_hours`, is stalled: the sweep writes a ``stalled`` case event and
   raises ``ctem_case.stalled``; the fleet that owns the case re-runs its loop.
@@ -233,10 +234,12 @@ def _waits_on_someone(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
 
 
 def _validating_without_retest(case_id_text: ColumnElement[str], cutoff: datetime) -> ColumnElement[bool]:
-    """SQL: a ``validating`` case with no open ``ctem:...:retest:<case id>`` item, not raised since *cutoff* (#4802).
+    """SQL: a case ``validating`` since *cutoff* or earlier, with no open ``ctem:...:retest:<case id>`` item, not raised since *cutoff* (#4802).
 
     A lost re-test item (cancelled by another case's close) leaves a validating case silent even
     while its signals keep it active: this raises it once per stall window, never every tick.
+    The validation write moves the case to ``validating`` before the re-test item is filed, so a
+    case validating for less than one stall window is never raised by this branch (#4853).
     """
     from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
 
@@ -247,7 +250,7 @@ def _validating_without_retest(case_id_text: ColumnElement[str], cutoff: datetim
     raised = exists().where(
         CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == STALLED, CtemCaseEvent.at > cutoff
     )
-    return and_(CtemCase.state == VALIDATING, ~retest, ~raised)
+    return and_(CtemCase.state == VALIDATING, CtemCase.state_since <= cutoff, ~retest, ~raised)
 
 
 def _cancel_holds(case_id_text: ColumnElement[str]) -> ColumnElement[bool]:
@@ -314,7 +317,8 @@ async def sweep_stalled(
                     CtemCase.demo.is_(False),
                     or_(
                         and_(CtemCase.updated_at <= cutoff, ~recent),
-                        # A validating case with no open re-test item is raised whatever its activity (#4802).
+                        # A validating case with no open re-test item is raised whatever its activity
+                        # once it has been validating for one window (#4802, #4853).
                         _validating_without_retest(case_id_text, cutoff),
                     ),
                     ~_waits_on_someone(case_id_text),
