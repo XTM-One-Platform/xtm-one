@@ -512,6 +512,17 @@ opens the asset overview (`/ctem/inventory/assets/:id`: its software with every
 version and source, SBOM included, its source records and its cases); a row
 outside the inventory is no link (CTEM-20-UI).
 
+**The ticket lists the case's own assets.** The affected-assets line of a patch case's
+ticket (`ctem_case_versions.ticket_scope`, called by `ctem_ticketing.ensure_ticket`) is
+built as the case page builds `affected_assets`: `assets_for_case` over the case's members (the
+assets its signals name when no rendered issue is at hand), then `set_apart_unaffected`. It
+lists every member not read on the fix, a member with no product reading included (doubt counts
+as exposure), never an inventory asset the version read joined (`joined_from` `inventory`):
+the organization-wide `running_versions` read never feeds the ticket. When the read joined a
+non-member or a member has no reading, one `note` event (reason `SCOPE_DISAGREEMENT_REASON`)
+names them. `sync_ctem_case_ticket(create: true)` answers the `description` it wrote, so the
+loop reads the line back against the case.
+
 **Detail reads gathered.** The case read runs its independent detail reads
 concurrently: the audit trail and the gate records on the request's session,
 the inventory reads (`running_versions`, `affected_assets`) and the settings
