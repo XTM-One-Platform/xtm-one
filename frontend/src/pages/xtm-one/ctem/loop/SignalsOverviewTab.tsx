@@ -80,8 +80,8 @@ function TopList({ title, entries, total, viewAll, empty, testId }: { title: str
   const { t_i18n, intl } = useFormatter();
   return (
     <Card className="min-w-0" data-testid={testId}>
-      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
-        <CardTitle className="truncate">{title}</CardTitle>
+      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+        <CardTitle className="min-w-0">{title}</CardTitle>
         <Link to={viewAll} className="shrink-0 rounded-sm content-compact text-accent hover:underline" data-testid={`${testId}-view-all`}>
           {t_i18n("View all")}
         </Link>
