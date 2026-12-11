@@ -1937,14 +1937,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             return {"relink_key": key}
         return {"recreate": True} if recreate else {}
 
-    async def _sync_ticket(
-        case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False, steps: Any = None
-    ) -> str:
+    async def _sync_ticket(case_id: str, create: bool = False, relink_key: str = "", recreate: bool = False) -> str:
         """#917 slice 4: the Mobilization role works the ticket through the sync layer only.
 
         #3174: *relink_key* links an existing ticket of the declared integration in place of the managed one,
-        *recreate* opens a new one; the old ticket stays in the case history. #4801: a ticket the call opens
-        carries the steps approved at the case's Mobilize decision, else the *steps* given; a sync never.
+        *recreate* opens a new one; the old ticket stays in the case history.
         """
         from app.core.config import settings as app_settings
         from app.core.database import async_session
@@ -1977,9 +1974,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 by_person = opens and await ctem_ticketing.mobilize_answered(db, shown[0].id)
                 # #2947: the chosen option's preconditions go into the ticket the create or recreate opens.
                 preconditions = await ctem_ticketing.remediation_preconditions(db, shown[0].id) if opens else []
-                # #4801: the steps the person approved at the Mobilize gate win; the argument is the fallback.
-                approved = await ctem_ticketing.approved_steps(db, shown[0].id) if opens else []
-                plan = approved or (ctem_ticketing.clean_steps(steps) if opens else [])
                 answer = await ctem_ticketing.sync_one(
                     db,
                     shown[0],
@@ -1988,7 +1982,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     base_url=getattr(app_settings, "frontend_url", "") or "",
                     by_person=by_person,
                     preconditions=preconditions,
-                    steps=plan,
                     **_relink_args(relink_key, recreate),
                 )
                 await db.commit()
@@ -3170,7 +3163,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure name to its scenario, what-if or plan.",
+                                    "description": "Figure to its what-if or plan; expected_loss: the pair's one source.",
                                     "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
@@ -3204,11 +3197,6 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "create": {"type": "boolean", "description": "First ticket."},
                     "relink_key": {"type": "string"},
                     "recreate": {"type": "boolean"},
-                    "steps": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Approved remediation steps, in order (create/recreate).",
-                    },
                 },
                 "required": ["case_id"],
             },
