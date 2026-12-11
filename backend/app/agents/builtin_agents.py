@@ -3125,7 +3125,9 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "contract, the approved targets and content), launch it (action launch), then record it on the "
     "case with record_ctem_case_validation provider openaev, ref the atomic test's inject id, result "
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
-    "injects, a recurrence or a contract without atomic testing keep the scenario path."
+    "injects, a recurrence or a contract without atomic testing keep the scenario path. A validation "
+    "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
+    "its card keeps your question and options."
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.
@@ -3642,10 +3644,6 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "Each phase (scoping, validation, mobilization) ends on one case note written with "
             "update_ctem_case, `Verdict PHASE: proven affected | proven not affected | unproven`, "
             "then its evidence in one line; the newest verdict of a phase is the one that holds. "
-            "Scoping also writes update_ctem_case scoping {verdict, relevance {score, bar, relevant, "
-            "override}, factors [{name, score, applicable, basis}], assets [{name, primary, basis}], hunts "
-            "[{source, query_summary, window, result}], context_fields, refs {run_id, task_id, stix_ids}, "
-            "summary}: the analyst's figures as given, never recomputed. "
             "On ctem_case.validation_finished: an OpenAEV result the case waits on arrived "
             "(the openaev block names the simulation, atomic test or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
