@@ -860,12 +860,36 @@ def destructive_without_cleanup(payload: Any) -> list[str]:
 #: Removal verbs a cleanup may run on a folder (xtm-one #4900).
 _REMOVE_VERBS = frozenset({"remove-item", "ri", "rm", "rmdir", "rd", "del", "erase"})
 _RECURSIVE_SHORT_FLAG = re.compile(r"^-[fvi]*r[fvi]*$")
+#: Machine-wide Windows folders a command may name through an environment
+#: variable (``%ProgramData%``, ``$env:ProgramData``): the default expansion, so
+#: both spellings of one folder compare equal. Per-user folders (TEMP, APPDATA)
+#: are left as written.
+_WINDOWS_FOLDER_VARIABLES = {
+    "programdata": "c:\\programdata",
+    "allusersprofile": "c:\\programdata",
+    "public": "c:\\users\\public",
+    "systemdrive": "c:",
+    "systemroot": "c:\\windows",
+    "windir": "c:\\windows",
+    "programfiles": "c:\\program files",
+}
+_FOLDER_VARIABLE = re.compile(r"^(?:%([a-z]+)%|\$\{?env:([a-z]+)\}?)")
+
+
+def _expand_folder_variable(path: str) -> str:
+    """*path* (lower case) with a leading machine-wide folder variable expanded."""
+    match = _FOLDER_VARIABLE.match(path)
+    if not match:
+        return path
+    folder = _WINDOWS_FOLDER_VARIABLES.get(match.group(1) or match.group(2))
+    return folder + path[match.end() :] if folder else path
 
 
 def _normal_path(raw: str) -> str:
-    """*raw* as a comparable path: unquoted, lower case, backslashes, no trailing
-    separator or wildcard (``C:/X/*`` is ``c:\\x``)."""
-    path = raw.strip().strip("\"'").lower().replace("/", "\\")
+    """*raw* as a comparable path: unquoted, lower case, backslashes, a leading
+    machine-wide folder variable expanded (``%ProgramData%`` is ``c:\\programdata``),
+    no trailing separator or wildcard (``C:/X/*`` is ``c:\\x``)."""
+    path = _expand_folder_variable(raw.strip().strip("\"'").lower().replace("/", "\\"))
     for suffix in ("\\*.*", "\\*"):
         if path.endswith(suffix):
             path = path[: -len(suffix)]

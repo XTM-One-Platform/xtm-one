@@ -118,7 +118,9 @@ async def test_injects_that_cannot_run_side_by_side_add_nothing(monkeypatch: pyt
     [
         ("Remove-Item -Recurse -Force C:\\ProgramData\\OpenAEV-Test", ["c:\\programdata\\openaev-test"]),
         ('Remove-Item -Path "C:\\X\\*" -Recurse -ErrorAction SilentlyContinue', ["c:\\x"]),
-        ("rmdir /s /q %ProgramData%\\OpenAEV\\artifacts", ["%programdata%\\openaev\\artifacts"]),
+        ("rmdir /s /q %ProgramData%\\OpenAEV\\artifacts", ["c:\\programdata\\openaev\\artifacts"]),
+        ("Remove-Item -Recurse -Force $env:ProgramData\\OpenAEV\\x", ["c:\\programdata\\openaev\\x"]),
+        ("rmdir /s /q %TEMP%\\OpenAEV", ["%temp%\\openaev"]),
         ("rd /S /Q C:\\X", ["c:\\x"]),
         ("rm -rf /opt/openaev", ["\\opt\\openaev"]),
         ("del /s /q C:\\X", ["c:\\x"]),
@@ -137,6 +139,14 @@ def test_a_root_overlaps_a_path_below_it_only() -> None:
     assert overlapping_cleanup_roots("Remove-Item -Recurse C:\\X", WRITE_B) == ["c:\\x"]
     assert overlapping_cleanup_roots("Remove-Item -Recurse C:\\X\\a", WRITE_B) == []
     assert overlapping_cleanup_roots("Remove-Item -Recurse C:\\XY", WRITE_B) == []
+
+
+def test_both_spellings_of_a_machine_wide_folder_overlap() -> None:
+    write = "'x' | Out-File C:\\ProgramData\\OpenAEV\\artifacts\\T1\\marker.txt"
+    root = "c:\\programdata\\openaev\\artifacts"
+    assert overlapping_cleanup_roots("rmdir /s /q %ProgramData%\\OpenAEV\\artifacts", write) == [root]
+    write_env = "'x' | Out-File $env:ProgramData\\OpenAEV\\artifacts\\T1\\marker.txt"
+    assert overlapping_cleanup_roots("Remove-Item -Recurse C:\\ProgramData\\OpenAEV\\artifacts", write_env) == [root]
 
 
 def test_the_payload_builder_skill_states_the_per_payload_folder_rule() -> None:
