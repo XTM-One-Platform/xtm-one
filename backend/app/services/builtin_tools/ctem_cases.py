@@ -2896,12 +2896,12 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 "properties": {
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
-                    "owner_user_id": {"type": "string", "description": "Only the cases this user owns."},
+                    "owner_user_id": {"type": "string", "description": "Cases this user owns."},
                     "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
-                        "description": "Signal trigger paths (OR); none: no signal.",
+                        "description": "Signal paths (OR); none: no signal.",
                     },
                     "limit": {"type": "integer", "description": "Cases a page (default 20, max 50)."},
                     "offset": {"type": "integer"},
@@ -2920,10 +2920,10 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             input_schema={
                 "type": "object",
                 "properties": {
-                    "case_id": {"type": "string", "description": "The id, or its first 8+ characters."},
+                    "case_id": {"type": "string", "description": "Id or its 8+ char prefix."},
                     "issues_offset": {
                         "type": "integer",
-                        "description": "First issue of the page (issues_next_offset).",
+                        "description": "First issue (issues_next_offset).",
                     },
                     "issues_limit": {"type": "integer", "description": "Issues a page, 1 to 100 (default 100)."},
                     "issue_fields": {
@@ -3219,7 +3219,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                             "passive or active, when), what validation proved and how, why decide now."
                         ),
                     },
-                    "currency": {"type": "string", "description": "ISO code the figures were read in."},
+                    "currency": {"type": "string", "description": "ISO code of the figures."},
                     "answered_by": {"type": "string"},
                     "answered_option": {"type": "string", "description": "The option key a person chose."},
                 },
