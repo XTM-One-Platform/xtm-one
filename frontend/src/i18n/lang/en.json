@@ -24168,5 +24168,10 @@
   "Top trigger paths, 30 days": "Top trigger paths, 30 days",
   "No source recorded a signal in 30 days": "No source recorded a signal in 30 days",
   "No trigger path recorded a signal in 30 days": "No trigger path recorded a signal in 30 days",
-  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)"
+  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)",
+  "Agent read by {agent}, next try {date}: {what}": "Agent read by {agent}, next try {date}: {what}",
+  "Agent read by {agent}: {what}": "Agent read by {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Agent read, next try {date}: {what}",
+  "Agent read: {what}": "Agent read: {what}",
+  "Agent read (list cell)": "Agent read"
 }

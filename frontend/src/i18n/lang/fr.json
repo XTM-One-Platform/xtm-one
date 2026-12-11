@@ -24168,5 +24168,10 @@
   "Top trigger paths, 30 days": "Principaux chemins de déclenchement, 30 jours",
   "No source recorded a signal in 30 days": "Aucune source n'a enregistré de signal en 30 jours",
   "No trigger path recorded a signal in 30 days": "Aucun chemin de déclenchement n'a enregistré de signal en 30 jours",
-  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)"
+  "Type the value for “{option}” (required)": "Saisissez la valeur pour « {option} » (obligatoire)",
+  "Agent read by {agent}, next try {date}: {what}": "Lecture par l'agent {agent}, prochain essai le {date} : {what}",
+  "Agent read by {agent}: {what}": "Lecture par l'agent {agent} : {what}",
+  "Agent read, next try {date}: {what}": "Lecture par un agent, prochain essai le {date} : {what}",
+  "Agent read: {what}": "Lecture par un agent : {what}",
+  "Agent read (list cell)": "Lecture agent"
 }
