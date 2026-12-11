@@ -2342,8 +2342,9 @@ def record_attack_path(
     return case
 
 
-#: What happened at a gate of the fleet's approval catalog (CTEM-34, #916).
-GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered")
+#: What happened at a gate of the fleet's approval catalog (CTEM-34, #916). ``cancelled``: the wait ended
+#: without an answer, its decision withdrawn or the case closed (#4777); it moves no status.
+GATE_OUTCOMES: tuple[str, ...] = ("passed_automatically", "waited", "answered", "cancelled")
 
 #: The gate whose outcome is bound to the threat package it was filed for (#4177).
 REVIEW_GATE_KEY = "ctem.analyst_review"

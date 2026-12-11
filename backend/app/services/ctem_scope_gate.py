@@ -394,6 +394,26 @@ def signal_scores(facts: SignalFacts) -> dict[str, Any]:
 #: #4125: the paths whose signal is a vulnerability of a product or a dependency, weighed on its own
 #: severity, dependency scope and scores before the asset's criticality can open a case.
 VULNERABILITY_PATHS: frozenset[str] = frozenset({"code_flaw", "new_vulnerability"})
+#: #4815: the paths whose signal is a coverage gap (a sensor, a source or a control that no longer sees),
+#: never a vulnerability: a CVE their evidence cites is context (``inputs.related_cves``), never weighed
+#: by the CVE score policy (KEV, CVSS, EPSS, version checks), never ``exploited_in_wild``.
+COVERAGE_PATHS: frozenset[str] = frozenset({"blind_spot", "stale_asset", "control_decay"})
+#: #4815: the name of the cap on a coverage gap whose primary asset link is inferred only.
+COVERAGE_INFERRED_CAP = "coverage_inferred_link"
+
+
+def is_coverage_path(facts: SignalFacts) -> bool:
+    """#4815: whether *facts* is a coverage gap signal (:data:`COVERAGE_PATHS`, pure)."""
+    return facts.trigger_path in COVERAGE_PATHS
+
+
+def matched_cve_ids(facts: SignalFacts) -> list[str]:
+    """#4815: the CVEs the gate matches and scores: :func:`signal_cve_ids`, none on a coverage path (pure)."""
+    if is_coverage_path(facts):
+        return []
+    return signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+
+
 #: #4125: the dependency scopes of a package the product does not ship (Dependabot ``development``).
 DEV_DEPENDENCY_SCOPES: frozenset[str] = frozenset({"development", "dev", "test"})
 #: #4125: a source's severity word on the scope scale (GitHub advisories write ``moderate``).
@@ -1501,7 +1521,10 @@ def decide(
         resolution = resolve(profile, facts, primary_assets)
     # #2542: every decision says how each OpenCTI software read went, never None; a read the subject
     # needed and OpenCTI did not answer leaves an unresolved decision incomplete (retried by the store).
-    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(_cve_ids(facts)), resolved=resolution.resolved)
+    coverage = is_coverage_path(facts)
+    # #4815: a coverage gap's cited CVEs are context: never matched, scored or read as KEV.
+    matched_cves = [] if coverage else _cve_ids(facts)
+    cve_lookup = lookup_value(facts.cve_lookup, applicable=bool(matched_cves), resolved=resolution.resolved)
     threat_lookup = lookup_value(
         facts.threat_lookup, applicable=bool(threat_opencti_id(facts)), resolved=resolution.resolved
     )
@@ -1512,7 +1535,7 @@ def decide(
     unproven_reach = (
         not resolution.resolved or name_only_reach(resolution) or version_unverified_reach(facts, resolution)
     )
-    confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach)
+    confidence, lenses, proven = _confidence(facts, related, name_only=unproven_reach or coverage)
     contradicted = [r.id for r in related if r.verdict in CONTRADICTING_VERDICTS]
     if _verdict(facts.evidence) in CONTRADICTING_VERDICTS:
         contradicted.insert(0, "this signal")
@@ -1524,7 +1547,13 @@ def decide(
             "subject": {"kind": facts.subject_kind, "ref": facts.subject_ref},
             "source_provider": facts.source_provider,
             "verdict": _verdict(facts.evidence) or None,
-            "cves": _cve_ids(facts),
+            "cves": matched_cves,
+            # #4815: the CVEs a coverage gap cites, kept as context (never matched, scored or KEV).
+            **(
+                {"related_cves": case_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)}
+                if coverage
+                else {}
+            ),
             # #3162: ids only, the first ones, and how many there are (contradicted_by names the dissenters).
             "related_signals": [r.id for r in related[:RELATED_SIGNALS_KEPT]],
             "related_signals_total": len(related),
@@ -1571,7 +1600,7 @@ def decide(
             "confidence": confidence,
             "proven": proven,
             # #2685: KEV says exploited in the wild, apart from whether the organization runs it.
-            "exploited_in_wild": bool(_kev(facts.evidence) or facts.cve_kev),
+            "exploited_in_wild": not coverage and bool(_kev(facts.evidence) or facts.cve_kev),
             "contradicted_by": contradicted,
         },
         "scope": None,
@@ -1790,7 +1819,7 @@ def decide(
     score_cves = score_cve_ids(facts) if vulnerability_path else []
     if score_cves:
         record["inputs"]["score_cves"] = score_cves
-    if record["inputs"]["cves"] or facts.subject_kind == "vulnerability" or score_cves:
+    if not coverage and (record["inputs"]["cves"] or facts.subject_kind == "vulnerability" or score_cves):
         record["reconcile"]["score_lookup"] = facts.score_lookup or (
             LOOKUP_NOT_NEEDED if scores_in_evidence(facts.evidence) else LOOKUP_NOT_READ
         )
@@ -1929,6 +1958,12 @@ def decide(
             record.setdefault("severity_uncapped", severity)
             record["severity_capped_by"] = INFERRED_LINK_CAP
             severity = cap
+    if coverage and record["scope"].get("primary_asset_basis") == "inferred" and severity < NO_EXPOSURE_SEVERITY:
+        # #4815: a coverage gap is scored on the gap: an inferred primary asset link alone never lifts
+        # it to P1 or P2 (as #4557 caps a finding stating no severity); the record names the cap.
+        record.setdefault("severity_uncapped", severity)
+        record["severity_capped_by"] = COVERAGE_INFERRED_CAP
+        severity = NO_EXPOSURE_SEVERITY
     record["severity"] = severity
     record["sla_hours"] = getattr(policy.sla_hours, severity.lower())
     return done(

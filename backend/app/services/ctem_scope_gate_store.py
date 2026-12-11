@@ -132,7 +132,7 @@ def needs_remote_reads(row: CtemSignal) -> bool:
     facts = facts_of(row)
     if not isinstance(facts, gate.SignalFacts):
         return False
-    return bool(gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence) or threat_opencti_id(facts))
+    return bool(gate.matched_cve_ids(facts) or threat_opencti_id(facts))
 
 
 @contextmanager
@@ -758,7 +758,7 @@ async def _with_cve_software(
     """
     from app.services import ctem_cve_software
 
-    cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    cves = gate.matched_cve_ids(facts)
     if not cves:
         return facts
     if not remote:
@@ -953,7 +953,7 @@ async def _needs_fixes(profile: Any, facts: gate.SignalFacts, primary_assets: An
     """
     if facts.trigger_path not in gate.VERSION_PATHS or gate.evidence_branch_fixes(facts.evidence):
         return []
-    cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    cves = gate.matched_cve_ids(facts)
     if not cves or not gate.version_not_verified(facts, await resolve_off_loop(profile, facts, primary_assets)):
         return []
     return cves
@@ -981,7 +981,7 @@ async def _with_cve_fixes(
 
     if not remote:
         # #4409 reopen: the cache first; _needs_fixes resolves, and answers these CVEs or none.
-        probe = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+        probe = gate.matched_cve_ids(facts)
         fallback = _session_hit(db, ("fallback_reader",))
         if not probe or _software_hit(db, ("cve_fixes", scenario_reader(row, fallback), tuple(probe))) is None:
             return facts
@@ -1036,7 +1036,7 @@ def _needs_scores(profile: Any, facts: gate.SignalFacts) -> list[str]:
     if vulnerability:
         # #4125: a dependency alert's advisory CVE (``cve_id``) is scored too.
         return gate.score_cve_ids(facts)
-    return gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+    return gate.matched_cve_ids(facts)
 
 
 async def _with_cve_scores(
@@ -1415,7 +1415,7 @@ async def _prefetch_cves_bulk(
             if not isinstance(facts, gate.SignalFacts):
                 continue
             reader = scenario_reader(row, fallback)
-            cves = gate.signal_cve_ids(facts.subject_ref, facts.subject_label, facts.evidence)
+            cves = gate.matched_cve_ids(facts)
             if cves and _session_hit(db, ("cve_software", reader, tuple(cves))) is None:
                 keys.append(("cve_software", reader, tuple(cves)))
             profile = (profiles or {}).get(row.organization_id)

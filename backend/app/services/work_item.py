@@ -2734,6 +2734,22 @@ def _names_workflow_run(refs: object) -> bool:
     return any(isinstance(r, dict) and r.get("kind") == "workflow_run" for r in items)
 
 
+async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
+    """A CTEM gate decision cancelled ends its gate's wait as withdrawn, never answered (#4777).
+
+    Any other item writes nothing (``ctem_gate_answer.pair_withdrawn`` reads its key first).
+    Never raises: the cancel stands whatever the case bookkeeping does.
+    """
+    from app.services import ctem_gate_answer
+
+    if ctem_gate_answer.gate_key(getattr(item, "correlation_key", None)) is None:
+        return
+    try:
+        await ctem_gate_answer.pair_withdrawn(db, item, now=now)
+    except Exception:
+        logger.warning("CTEM gate withdrawal of work item %s not recorded on its case", item.id, exc_info=True)
+
+
 async def update_work_item(
     work_item_id: str,
     *,
@@ -3291,6 +3307,8 @@ async def update_work_item(
             item.needs_human = None
             item.ask = None
         _clear_person_wait_if_finished(item)
+        if item.status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_withdrawn_gate(db, item, now)
         if fleet_impact is not None:
             await check_targets(
                 db, impact, owner_agent_id=item.owner_agent_id, created_by_agent_id=item.created_by_agent_id
@@ -4414,6 +4432,8 @@ async def complete_work_item(
         had_due = getattr(item, "due_at", None) is not None
         item.status = status
         _clear_person_wait_if_finished(item)
+        if status == "cancelled" and previous_status not in WORK_ITEM_TERMINAL_STATUSES:
+            await _end_withdrawn_gate(db, item, now)
         if result is not None:
             item.result = result
         if stated_verdict is not None:

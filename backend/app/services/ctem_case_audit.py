@@ -225,6 +225,9 @@ def autonomy(event: Mapping[str, Any], kind_of_actor: str) -> str:
             return VALIDATED_BY_POLICY
         if outcome == "answered":
             return VALIDATED_BY_PERSON
+        if outcome == "cancelled":
+            # A wait that ended with no answer (#4777): nobody validated it, the platform ended it.
+            return SYSTEM
         return WAITING
     if kind in CHANGE_KINDS:
         return CHANGED

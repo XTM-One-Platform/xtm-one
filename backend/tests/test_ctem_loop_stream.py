@@ -19,6 +19,37 @@ from app.services import ctem_loop_stream as stream
 _NO_DB = cast(AsyncSession, None)
 
 
+@pytest.fixture(autouse=True)
+def _no_kept_readers() -> Any:
+    stream._READERS.clear()
+    yield
+    stream._READERS.clear()
+
+
+class _Pipe:
+    def __init__(self, sent: list[tuple[str, dict[str, Any]]], rounds: list[int]) -> None:
+        self.sent, self.rounds, self.queued = sent, rounds, 0
+
+    def publish(self, channel: str, payload: str) -> None:
+        self.sent.append((channel, json.loads(payload)))
+        self.queued += 1
+
+    async def execute(self) -> None:
+        self.rounds.append(self.queued)
+
+
+class FakeRedis:
+    """Records what a publish sends and how many round trips it took."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.rounds: list[int] = []
+
+    def pipeline(self, transaction: bool = True) -> _Pipe:
+        assert transaction is False
+        return _Pipe(self.sent, self.rounds)
+
+
 def _signal(**over: Any) -> CtemSignal:
     base: dict[str, Any] = {
         "id": uuid.uuid4(),
@@ -81,14 +112,10 @@ async def test_a_publish_failure_never_raises(monkeypatch: pytest.MonkeyPatch) -
 
 @pytest.mark.asyncio
 async def test_publish_sends_one_frame_per_reader(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[tuple[str, dict[str, Any]]] = []
-
-    class FakeRedis:
-        async def publish(self, channel: str, payload: str) -> None:
-            sent.append((channel, json.loads(payload)))
+    redis = FakeRedis()
 
     async def client() -> FakeRedis:
-        return FakeRedis()
+        return redis
 
     admin = str(uuid.uuid4())
 
@@ -100,7 +127,48 @@ async def test_publish_sends_one_frame_per_reader(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(stream, "_down_until", 0.0)
     signal = _signal(recorded_by="system")
     await stream.publish_signal_update(_NO_DB, signal)
-    assert sent == [(f"activity:{admin}", stream.signal_frame(signal))]
+    assert redis.sent == [(f"activity:{admin}", stream.signal_frame(signal))]
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_signals_reads_the_admins_once_and_one_round_trip_each(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4671: the inbox publishes after every recording; 'publish' was a third of the record phase."""
+    redis = FakeRedis()
+    reads: list[int] = []
+
+    async def client() -> FakeRedis:
+        return redis
+
+    admins = [str(uuid.uuid4()) for _ in range(3)]
+
+    async def admin_ids(_db: AsyncSession) -> list[str]:
+        reads.append(1)
+        return admins
+
+    monkeypatch.setattr(stream, "redis_client", client)
+    monkeypatch.setattr(stream, "_admin_ids", admin_ids)
+    monkeypatch.setattr(stream, "_down_until", 0.0)
+    for _ in range(200):
+        await stream.publish_signal_update(_NO_DB, _signal())
+    assert len(reads) == 1
+    # One round trip per recording, carrying its recorder's channel and the three admins'.
+    assert redis.rounds == [4] * 200
+
+
+@pytest.mark.asyncio
+async def test_the_readers_are_read_again_after_their_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(stream.time, "monotonic", lambda: clock[0])
+    loads: list[list[str]] = [["a"], ["a", "b"]]
+
+    async def load() -> list[str]:
+        return loads.pop(0)
+
+    assert await stream._readers("admins", load) == ["a"]
+    clock[0] += stream.READERS_TTL_SECONDS - 1
+    assert await stream._readers("admins", load) == ["a"]
+    clock[0] += 2
+    assert await stream._readers("admins", load) == ["a", "b"]
 
 
 def test_case_frame_carries_ids_and_states_only() -> None:
@@ -122,14 +190,10 @@ def test_case_channels_are_personal_and_once_each() -> None:
 
 @pytest.mark.asyncio
 async def test_case_publish_sends_each_frame_to_each_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    sent: list[tuple[str, dict[str, Any]]] = []
-
-    class FakeRedis:
-        async def publish(self, channel: str, payload: str) -> None:
-            sent.append((channel, json.loads(payload)))
+    redis = FakeRedis()
 
     async def client() -> FakeRedis:
-        return FakeRedis()
+        return redis
 
     user = str(uuid.uuid4())
 
@@ -140,8 +204,9 @@ async def test_case_publish_sends_each_frame_to_each_user(monkeypatch: pytest.Mo
     monkeypatch.setattr(stream, "_active_user_ids", users)
     monkeypatch.setattr(stream, "_down_until", 0.0)
     frame = stream.case_frame("c1", "new", "created", "2026-11-21T08:00:00+00:00")
-    assert await stream.publish_case_updates([frame]) == 1
-    assert sent == [(f"activity:{user}", frame)]
+    assert await stream.publish_case_updates([frame, frame]) == 2
+    assert redis.sent == [(f"activity:{user}", frame), (f"activity:{user}", frame)]
+    assert redis.rounds == [2]
 
 
 @pytest.mark.asyncio
