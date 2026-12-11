@@ -485,3 +485,101 @@ def test_read_defender_partial_inventory_keeps_stored_software() -> None:
     read = asyncio.run(microsoft.read_defender("t", {}, limit=100, client=client))
     assert read.error is None and len(read.rows) == 1
     assert read.software == {} and read.software_unread == {"f3e2-mde"}
+
+
+# ── #4911: the owner of a Defender machine, opt-in ────────────────────
+
+LOGON_USERS = [
+    {
+        "accountName": "svc-backup",
+        "accountDomain": "CORP",
+        "isOnlyNetworkUser": True,
+        "lastSeen": "2026-11-22T10:00:00Z",
+    },
+    {
+        "accountName": "jdoe",
+        "accountDomain": "CORP",
+        "mostPrevalentMachineId": "f3e2-mde",
+        "lastSeen": "2026-11-20T08:00:00Z",
+    },
+    {
+        "accountName": "admin2",
+        "accountDomain": "CORP",
+        "mostPrevalentMachineId": "other",
+        "lastSeen": "2026-11-21T08:00:00Z",
+    },
+]
+
+
+def test_defender_filter_options_list_include_owner() -> None:
+    from app.services.organization_context_import import MICROSOFT_FILTER_VALUES
+
+    assert "include_owner" in SOURCE_FILTERS[("assets", "defender")]
+    assert MICROSOFT_FILTER_VALUES["defender"]["include_owner"] == ("true",)
+
+
+def test_defender_owner_is_the_user_whose_most_prevalent_machine_this_is() -> None:
+    assert microsoft.defender_owner(LOGON_USERS, "f3e2-mde") == "CORP\\jdoe"
+    # No user prevalent here: the one seen last; a network-only logon never names an owner.
+    assert microsoft.defender_owner(LOGON_USERS[:1] + LOGON_USERS[2:], "f3e2-mde") == "CORP\\admin2"
+    assert microsoft.defender_owner(LOGON_USERS[:1], "f3e2-mde") == ""
+    assert microsoft.defender_owner([{"accountName": "bob"}]) == "bob"
+
+
+def test_defender_machine_row_owner_only_when_asked() -> None:
+    plain = microsoft.defender_machine_row(DEFENDER_MACHINE)
+    assert "owner" not in plain and not any(t.startswith("owner:") for t in plain["tags"])
+    owned = AssetEntry.model_validate(microsoft.defender_machine_row(DEFENDER_MACHINE, owner="CORP\\jdoe"))
+    assert owned.owner == "CORP\\jdoe"
+    nobody = AssetEntry.model_validate(microsoft.defender_machine_row(DEFENDER_MACHINE, owner=""))
+    assert nobody.owner == "" and "owner:none_seen" in nobody.tags
+
+
+def _defender_client(logon: list[_Resp]) -> _Client:
+    return _Client(
+        {
+            f"{microsoft.MDE_BASE}/machines/f3e2-mde/logonusers": logon,
+            f"{microsoft.MDE_BASE}/machines/SoftwareInventoryByMachine": [_Resp(200, {"value": []})],
+            f"{microsoft.MDE_BASE}/machines": [_Resp(200, {"value": [DEFENDER_MACHINE]})],
+        }
+    )
+
+
+def test_read_defender_without_the_switch_reads_no_logon_users() -> None:
+    client = _defender_client([_Resp(200, {"value": LOGON_USERS})])
+    read = asyncio.run(microsoft.read_defender("t", {}, limit=100, client=client))
+    assert "owner" not in read.rows[0] and read.owner_reasons == {}
+    assert not any("logonusers" in url for url in client.calls)
+
+
+def test_read_defender_with_the_switch_fills_the_owner() -> None:
+    client = _defender_client([_Resp(200, {"value": LOGON_USERS})])
+    read = asyncio.run(microsoft.read_defender("t", {"include_owner": True}, limit=100, client=client))
+    assert read.error is None and read.rows[0]["owner"] == "CORP\\jdoe"
+    assert read.owner_unread == set() and read.owner_reasons == {}
+
+
+def test_read_defender_empty_logon_users_says_no_user_seen() -> None:
+    client = _defender_client([_Resp(200, {"value": []})])
+    read = asyncio.run(microsoft.read_defender("t", {"include_owner": True}, limit=100, client=client))
+    assert "owner" not in read.rows[0] and "owner:none_seen" in read.rows[0]["tags"]
+    assert read.owner_reasons == {"f3e2-mde": "no user seen by the source"}
+
+
+def test_read_defender_failed_logon_read_is_counted_never_fails_the_sync() -> None:
+    client = _defender_client([_Resp(403)])
+    read = asyncio.run(microsoft.read_defender("t", {"include_owner": True}, limit=100, client=client))
+    assert read.error is None and len(read.rows) == 1
+    assert read.owner_unread == {"f3e2-mde"} and "owner:unread" in read.rows[0]["tags"]
+    assert "User.Read.All" in read.owner_error
+
+
+def test_the_intune_owner_wins_over_the_defender_account_on_one_device() -> None:
+    intune = identity.section_record("assets", microsoft.intune_device_row(INTUNE_DEVICE, include_owner=True))
+    defender = identity.section_record("assets", microsoft.defender_machine_row(DEFENDER_MACHINE, owner="CORP\\admin2"))
+    [asset] = identity.match_records([intune, defender])
+    assert identity.resolve_fields(asset.records)["owner"].value == "Jane Doe"
+    # Defender's account is the fallback when the endpoint manager names nobody.
+    bare = identity.section_record("assets", microsoft.intune_device_row(INTUNE_DEVICE))
+    [alone] = identity.match_records([bare, defender])
+    assert identity.resolve_fields(alone.records)["owner"].value == "CORP\\admin2"

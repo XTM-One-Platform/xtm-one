@@ -207,6 +207,7 @@ The draft is a proposal, never a save. In **Settings > Organization**, open **Dr
 | Assets | OpenAEV | asset groups, tags, category, subcategory, criticality, platform |
 | Assets | OpenCRQ (supporting assets, with their criticality, exposure and identifiers) | tenant, name contains, category, subcategory, lowest criticality |
 | Assets | Wiz (virtual machines, containers, container images, Kubernetes clusters, serverless functions, buckets and databases, with the technologies Wiz detected on each as software) | resource type, cloud platform, cloud accounts, Wiz project, skip software |
+| Assets | Microsoft Defender for Endpoint (machines, their software and identifiers) | OS platform, sensor health, exposure level, last seen, device owner |
 | Asset groups | OpenAEV | tags, name contains |
 | Asset groups | Microsoft Intune (Entra device groups), Tanium (computer groups), CrowdStrike Falcon (host groups), ServiceNow (business services), Wiz (projects, with their resources as members) | name contains |
 | Software | OpenAEV | security platform type |
@@ -214,6 +215,8 @@ The draft is a proposal, never a save. In **Settings > Organization**, open **Dr
 | PIRs | OpenCTI | the PIRs to import |
 
 An asset group read from a platform brings its members, kept in sync at every run: an asset leaving the group in the platform leaves it here, a member added by hand stays. A member the inventory does not hold yet is counted as not in the inventory. Intune groups are the Entra ID security groups that hold Intune devices (user groups are left out); the Intune integration then needs the Graph permissions `GroupMember.Read.All` and `Device.Read.All` besides `DeviceManagementManagedDevices.Read.All`. CrowdStrike needs the Host groups: Read scope. ServiceNow groups are the business services, their members the hardware CIs related to them in the CMDB. Import the assets of the same platform first: a group binds its members to the assets that platform brought.
+
+The Intune and Microsoft Defender for Endpoint asset imports have a **Device owner** switch, off by default because the owner is personal data. On Intune it copies the device's primary user. On Defender it reads each machine's logged-on users (one call per machine, 5,000 machines at most, in parallel) and keeps the account of the user whose most used machine it is, else the one seen last; network-only logons never count, and the Defender application then needs `User.Read.All`. A machine whose users could not be read keeps no owner and is tagged `owner:unread`, the sync goes on; a machine with no user seen is tagged `owner:none_seen`, so an agent can tell a missing read from a device nobody uses. When Intune and Defender report the same device, the Intune primary user is the owner and the Defender account the fallback.
 
 OpenCTI Systems carry a category, a criticality, an exposure, an environment, an owner and a platform from the OpenCTI release that ships OpenCTI-Platform/opencti#19943; the import reads them. On an older OpenCTI those filters are hidden and every System takes the type you pick on the filters step, which is otherwise used only for Systems with no category. The owner falls back to the System's author; the platform and the markings are kept as `platform:` and `marking:` tags.
 

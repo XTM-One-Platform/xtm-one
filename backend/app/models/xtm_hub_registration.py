@@ -63,3 +63,9 @@ class XtmHubRegistration(Base):
     # (``active`` / ``inactive`` / ``unreachable``).
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_check_result: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Who connected the platform: the administrator's name and id, from the
+    # authenticated session (null for a registration the trial deployer made).
+    connected_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    connected_by_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # The Hub organization the platform is linked to, as the Hub last named it.
+    hub_organization_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
