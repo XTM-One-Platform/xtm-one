@@ -5732,6 +5732,11 @@ async def answer_work_item(
             )
             if chosen is None:
                 raise ValueError(f"option {key!r} is not one of the ask's options")
+            from app.services.decision_ask import NEEDS_TEXT_MESSAGE, needs_text
+
+            if needs_text(chosen) and not words:
+                # The option's answer is the typed value (#4794): never recorded without it.
+                raise ValueError(NEEDS_TEXT_MESSAGE)
             key, label = chosen["key"], chosen.get("label") or chosen["key"]
         answer: dict[str, Any] = {"answered_at": now.isoformat()}
         if ask.get("question") or item.blocked_reason:

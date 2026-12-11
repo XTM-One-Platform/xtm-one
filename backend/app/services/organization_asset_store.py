@@ -245,6 +245,8 @@ def canonical_insert_rows(
                     "raw_product": _cut(soft.get("raw_product"), 300),
                     "install_date": _cut(soft["install_date"], 40),
                     "bundled_in": _cut(soft.get("bundled_in"), 300),
+                    # #4827: the manifests that declare this version, one per line (whole paths only).
+                    "manifest_path": _manifest_text(soft.get("manifest_paths")),
                     "first_seen_at": _seen(soft["first_seen"]),
                     "last_seen_at": _seen(soft["last_seen"]),
                     "sources": list(soft["sources"]),
@@ -543,6 +545,16 @@ async def _import_cbom(db: AsyncSession, organization_id: uuid.UUID, asset_id: u
     return counts["components"]
 
 
+def _manifest_text(value: Any) -> str:
+    """Manifest paths as stored (#4827): one per line, whole paths only, under the column's 500 characters."""
+    kept: list[str] = []
+    for path in identity.manifest_paths(value):
+        if len("\n".join([*kept, path])) > 500:
+            break
+        kept.append(path)
+    return "\n".join(kept)
+
+
 def sbom_components(sbom: Any) -> list[dict[str, Any]]:
     """The rows an SBOM gives an asset: one per vendor, product and version, bundling component kept.
 
@@ -691,6 +703,8 @@ async def replace_endpoint_software(
                 "cpe": _cut(e.get("cpe"), 500),
                 "purl": _cut(e.get("purl"), 500),
                 "bundled_in": "",
+                # The manifest or lockfile a code source names for this version (#4827).
+                **({"manifest_path": _manifest_text(e.get("manifest_path"))} if e.get("manifest_path") else {}),
                 # The strings the source reported before they were made readable (#4148).
                 **{k: _cut(e.get(k), 300) for k in ("raw_vendor", "raw_product") if e.get(k)},
             }

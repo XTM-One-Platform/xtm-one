@@ -518,6 +518,38 @@ _SUSPECT_ZERO_PROMPT = (
 )
 
 
+# The outside lens answers the discovery stage's question (#4880): its analyst
+# reads the latest attack surface pass, an administrator read whose refusal is
+# a coverage fact, never an empty surface.
+_DISCOVERY_PASSES_RULE = (
+    "7. When list_ctem_attack_surface_passes is offered, call it once with "
+    "limit=1: the latest attack surface pass is the platform's own outside "
+    "lens. Use its coverage per domain or range, the scopes it could not "
+    "read and the providers that failed in the discovered-surface metrics. "
+    "An answer that starts with Not run (the person this run acts for is not "
+    "an administrator) or an Error goes to coverage.unread with that text "
+    "after attack surface passes, never as no data and never as an empty "
+    "surface; no pass yet is said with its why_empty.\n"
+)
+_DISCOVERY_PASSES_PROMPT = (
+    " Read the latest attack surface pass (list_ctem_attack_surface_passes, "
+    "limit=1) when offered: name its coverage per domain, unread scopes and "
+    "failed providers; a refusal or an error goes to coverage.unread with its "
+    "text, never as no data."
+)
+
+#: The ctem functions each stage analyst holds (#2936, #4880): every stage reads
+#: its previous assessment; discovery also reads the attack surface passes.
+_STAGE_CTEM_TOOLS: dict[str, tuple[str, ...]] = {
+    "discovery": ("get_ctem_stage_assessment", "list_ctem_attack_surface_passes"),
+}
+
+
+def _stage_ctem_tools(d: dict) -> list[str]:
+    """The ctem allowlist seeded on the analyst of stage *d*."""
+    return list(_STAGE_CTEM_TOOLS.get(d["key"], ("get_ctem_stage_assessment",)))
+
+
 def _stage_persona(d: dict) -> str:
     return (
         f"You are the CTEM {d['name'].split(' ', 1)[1]} for XTM One, Filigran's "
@@ -555,6 +587,7 @@ def _stage_persona(d: dict) -> str:
         "coverage.unread with the error text after the product name, never a bare false, "
         "and never a recommendation to connect it.\n"
         + (_SUSPECT_ZERO_RULE if d["key"] == "validation" else "")
+        + (_DISCOVERY_PASSES_RULE if d["key"] == "discovery" else "")
         + "\n"
         "Lead with what the organization HAS: the headline and the start of the "
         "assessment must surface the strongest finding from the CONNECTED "
@@ -597,6 +630,7 @@ def _stage_prompt(d: dict) -> str:
         "could not read in coverage.unread with the error. Every count written in "
         "the headline or the assessment equals the number of items listed."
         + (_SUSPECT_ZERO_PROMPT if d["key"] == "validation" else "")
+        + (_DISCOVERY_PASSES_PROMPT if d["key"] == "discovery" else "")
         + " Output only the JSON object."
     )
 
@@ -621,9 +655,10 @@ _STAGE_AGENTS: list[dict] = [
         "hide_runs": True,
         "tags": ["builtin", "ctem", "stage", d["key"]],
         # The previous assessment of the stage, for the trend (#2936): the
-        # ctem group scoped to its one read, the acting person's own runs.
+        # ctem group scoped to its reads, the acting person's own runs; the
+        # discovery analyst also reads the attack surface passes (#4880).
         "builtin_tool_ids": ["ctem"],
-        "builtin_allowed_tools": {"ctem": ["get_ctem_stage_assessment"]},
+        "builtin_allowed_tools": {"ctem": _stage_ctem_tools(d)},
         "integration_template_bindings": ["opencti", "openaev"],
         "memory_short_term_enabled": False,
         "memory_medium_term_enabled": False,
@@ -3414,6 +3449,15 @@ CTEM_STALE_ASSET_PROOF_RULE = (
     "read at the source, or a ticket to the asset's owner team to confirm it."
 )
 
+#: #4840: a dependency CVE reaches the open upgrade case of its fix by the fix's key, whatever the gate held it on.
+CTEM_DEPENDENCY_CVE_JOIN_RULE = (
+    "A dependency CVE reaches the existing upgrade case through the same key (affected_package, "
+    "repository, fixed_version), whatever the path: a signal held on the watchlist only on an "
+    "admission threshold (score_missing, score_below_policy, dev_dependency) whose fixed version is at "
+    "or below the target of an open upgrade case of the same package and repository joins that case "
+    "by itself; never open a second case or file a decision for it, read it among the case's CVEs."
+)
+
 #: The scoping proof rule of an exposure case (paths surface_drift and new_exposure, every
 #: close_exposure case, #4306): a passive internet-scan sighting proves nothing about a port
 #: today, so two runs on the same facts write the same verdict and the same first decision,
@@ -3486,6 +3530,18 @@ CTEM_DELEGATE_THEN_ARM_RULE = (
     "once with a narrower scope, else write why on the case and go on."
 )
 
+#: #4855: the coverage of a side finding is read where the closing summary is written. The
+#: #3794 persona rule alone did not hold on a long, resumed run: its summary still called an
+#: exposure on other assets untracked with no list_ctem_cases read.
+CTEM_SIDE_FINDING_COVERAGE_RULE = (
+    "Before the result names any asset or exposure outside this case's own assets (a side "
+    "finding met during enrichment), read its coverage in this run: call list_ctem_cases with "
+    "asset set to that exact asset name, once per asset, and cite the case id and state of any "
+    "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
+    "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
+    "'no case' without that read."
+)
+
 
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
     """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
@@ -3530,7 +3586,11 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "closed (resolved, accepted_risk, mitigated_watching), add one note to the work item and "
             "stop: a person may have closed it while you worked. A second open case for the same fix (the same product under another "
             "name, the same CVEs and assets) is merged with merge_ctem_cases into the case a person holds, "
-            "else the oldest one, never deleted. " + CTEM_CONTROL_DECAY_RECONCILE + " "
+            "else the oldest one, never deleted. "
+            + CTEM_DEPENDENCY_CVE_JOIN_RULE
+            + " "
+            + CTEM_CONTROL_DECAY_RECONCILE
+            + " "
             + CTEM_STALE_ASSET_PROOF_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
@@ -3585,6 +3645,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "step written only as prose leaves the case waiting on nobody. Never keep an "
             "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
             + CTEM_DELEGATE_THEN_ARM_RULE
+            + " "
+            + CTEM_SIDE_FINDING_COVERAGE_RULE
             + " End with the case id, its state and the next step."
         ),
     }
@@ -4029,6 +4091,8 @@ CTEM_F1_ASSIGNMENTS.append(
             + CTEM_DELEGATE_THEN_ARM_RULE
             + " "
             + CTEM_EXPOSURE_PROOF_RULE
+            + " "
+            + CTEM_SIDE_FINDING_COVERAGE_RULE
             + " End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
             "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "
             "is closed or a newer run already moved it past the step, do nothing and end with one line "

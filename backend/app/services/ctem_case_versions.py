@@ -586,10 +586,13 @@ def running_versions(
             platform = _platform(row.get("platform")) or platform_of.get(asset)
             entry = merged.setdefault(
                 (version, platform),
-                {"version": version, "platform": platform, "assets": set(), "sources": set()},
+                {"version": version, "platform": platform, "assets": set(), "sources": set(), "manifests": []},
             )
             entry["assets"].add(asset)
             entry["sources"].update(str(s) for s in row.get("sources") or () if s)
+            for path in row.get("manifests") or ():
+                if path and str(path) not in entry["manifests"]:
+                    entry["manifests"].append(str(path))
     if not merged:
         return None
     resolver = FixResolver(
@@ -638,7 +641,7 @@ def running_versions(
                 **({"status": status} if status else {}),
                 **({"status_reason": reason} if reason else {}),
                 **({"fixed_version": row_fix} if row_fix else {}),
-                **(_range_row_facts(resolver, entry["version"]) if resolver.ranges else {}),
+                **(_range_row_facts(resolver, entry["version"], entry["manifests"]) if resolver.ranges else {}),
             }
         )
     asset_status: dict[str, str] = {}
@@ -726,24 +729,46 @@ def running_versions(
     return answer
 
 
-def _range_row_facts(resolver: FixResolver, version: str) -> dict[str, list[Any]]:
-    """The manifests and advisories of one row of a package case (#4360, #4441).
+def _range_row_facts(resolver: FixResolver, version: str, own: Iterable[str] = ()) -> dict[str, Any]:
+    """The manifests and advisories of one row of a package case (#4360, #4441, #4827).
 
-    A version inside ranges names their manifests and advisories. A version outside every range
-    still names where the dependency is declared: the manifests of the ranges it was upgraded out
-    of, else every manifest of the case's advisories (the inventory row carries no manifest of its
-    own); it names no advisory.
+    *own*: the manifests the inventory row itself names (stored at sync, #4827). A row that names
+    them serves them as its ``manifests``, each with the scope of an advisory range of the same
+    manifest, and the advisories of the ranges it falls in on those manifests only: a version is
+    never attributed to a manifest whose constraint does not resolve to it.
+
+    A row synced before #4827 names none: the advisory-derived manifests are served marked
+    ``manifests_inferred`` true, never as the row's source. A version inside ranges names theirs and their
+    advisories; a version outside every range names the ranges it was upgraded out of, else every
+    manifest of the case's advisories, and no advisory.
     """
     matching = resolver.matching_ranges(version)
+    paths = [str(p) for p in own if p]
+    if paths:
+        scopes = {
+            str(r["manifest_path"]): str(r["scope"])
+            for r in resolver.ranges
+            if r.get("manifest_path") and r.get("scope")
+        }
+        manifests = [{"manifest_path": p, **({"scope": scopes[p]} if p in scopes else {})} for p in paths]
+        mine = [r for r in matching if not r.get("manifest_path") or str(r["manifest_path"]) in paths]
+        advisories = list(dict.fromkeys(str(r["advisory"]) for r in mine if r.get("advisory")))
+        return {"manifests": manifests, **({"advisories": advisories} if advisories else {})}
     if matching:
         advisories = list(dict.fromkeys(str(r["advisory"]) for r in matching if r.get("advisory")))
-        return {**_row_manifests(matching), **({"advisories": advisories} if advisories else {})}
+        return {**_advisory_manifests(matching), **({"advisories": advisories} if advisories else {})}
     passed = [
         r
         for r in resolver.ranges
         if fixed_versions.compare_versions(version, str(r.get("fixed_version") or "")) in (0, 1)
     ]
-    return _row_manifests(passed) or _row_manifests(resolver.ranges)
+    return _advisory_manifests(passed) or _advisory_manifests(resolver.ranges)
+
+
+def _advisory_manifests(ranges: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """The manifests the advisories name, ``manifests_inferred`` true: a row that names none of its own (#4827)."""
+    found = _row_manifests(ranges)
+    return {**found, "manifests_inferred": True} if found else {}
 
 
 def _row_manifests(ranges: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, str]]]:
@@ -1070,6 +1095,12 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
     evidences = await _signal_evidences(db, case) or []
     label = getattr(case, "product_label", None)
     ecosystems, scope = package_case_scope(evidences)
+    # A package case keeps its grouped read: its ecosystem and manifest facts are conditions of that read.
+    product_case = scope is None and not ecosystems
+    if product_case:
+        # #4871: the totals count the case's own assets, the ones its signals name; the other assets
+        # running the product are ``same_product_elsewhere``. Signals naming no asset keep the product-wide view.
+        scope = await member_asset_names(db, case) or None
     # #4360: read at view time, so an open case is corrected without a new joining signal.
     ranges = signal_fix_ranges(evidences)
     return await read_running_versions(
@@ -1083,7 +1114,16 @@ async def for_case(db: AsyncSession, case: Any, *, with_devices: bool = False) -
         ecosystems=ecosystems,
         scope_names=scope,
         fixed_ranges=tuple(ranges),
+        # #4871: per asset only its newest reading counts, as a patch case's (#3895).
+        newest_reading=product_case,
+        case_view=True,
     )
+
+
+async def member_asset_names(db: AsyncSession, case: Any) -> list[str]:
+    """#4871: the asset names the signals of *case* name (:func:`signal_member_issues`), first spelling kept."""
+    names = [str(n) for issue in await signal_member_issues(db, case) for n in issue.get("assets") or () if n]
+    return list(dict.fromkeys(names))
 
 
 def _case_platform_fixes(case: Any) -> dict[str, str]:
@@ -1107,8 +1147,13 @@ async def read_running_versions(
     scope_names: list[str] | None = None,
     fixed_lines: tuple[str, ...] = (),
     fixed_ranges: tuple[Mapping[str, Any], ...] = (),
+    case_view: bool = False,
 ) -> dict[str, Any] | None:
     """:func:`running_versions` over the organization's asset software (one grouped read).
+
+    *case_view* (an upgrade case, #4871): the answer says whether its totals count the case's own
+    assets (``inventory_scope`` ``case``) or every asset running the product (``product``), and the
+    newest-reading read names the assets of each row and the older readings that disagree.
 
     *fixed_lines* (#3954): the product's fixes per release line, see :func:`running_versions`.
     *fixed_ranges* (#4360): the vulnerable ranges of a package case's advisories, idem.
@@ -1137,6 +1182,10 @@ async def read_running_versions(
             case_id=case_id,
             platform_neutral=platform_neutral,
             fixed_lines=fixed_lines,
+            fixed_versions_by_platform=fixed_versions_by_platform,
+            fixed_ranges=fixed_ranges,
+            scope_names=scope_names,
+            case_view=case_view,
         )
         if newest is not _NOT_READ:
             return cast("dict[str, Any] | None", newest)
@@ -1144,7 +1193,10 @@ async def read_running_versions(
         # A savepoint, so a failed read never leaves the caller's transaction aborted.
         async with db.begin_nested():
             by_ecosystem = {"ecosystems": ecosystems} if ecosystems else {}
-            counted, named = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
+            read = await _read_rows(db, organization_id, keys, family, case_id, **by_ecosystem)
+            counted, named = read[0], read[1]
+            # #4827: the manifests each (vendor, product, version) row names, when its sync stored them.
+            manifests_of: dict[tuple[str, str, str], list[str]] = read[2] if len(read) > 2 else {}
             os_assets = await _read_os_assets(db, organization_id, family) if family else []
             platforms = await _read_platforms(db, organization_id, keys) if counted else {}
             in_scope = await _read_scope_ids(db, organization_id, scope_names) if counted and scope_names else None
@@ -1160,6 +1212,7 @@ async def read_running_versions(
             "version": version,
             "asset_ids": [str(a) for a in asset_ids or ()],
             "sources": sorted(named.get((vk, pk, version), ())),
+            **({"manifests": manifests_of[(vk, pk, version)]} if manifests_of.get((vk, pk, version)) else {}),
         }
         for vk, pk, version, vendor, product, asset_ids in counted
     ]
@@ -1195,6 +1248,8 @@ async def read_running_versions(
             answer["ecosystems"] = sorted(ecosystems)
         if elsewhere:
             answer["same_product_elsewhere"] = elsewhere
+        if case_view:
+            answer["inventory_scope"] = "case" if in_scope else "product"
     return answer
 
 
@@ -1213,8 +1268,17 @@ async def _read_newest_versions(
     case_id: uuid.UUID | None,
     platform_neutral: bool,
     fixed_lines: tuple[str, ...] = (),
+    fixed_versions_by_platform: Mapping[str, str] | None = None,
+    fixed_ranges: tuple[Mapping[str, Any], ...] = (),
+    scope_names: list[str] | None = None,
+    case_view: bool = False,
 ) -> Any:
     """:func:`running_versions` from the newest reading of each asset (#3895), else :data:`_NOT_READ`.
+
+    *case_view* (an upgrade case, #4871): the reading before the newest is read too, so an asset whose
+    older source disagrees is named in ``disagreements`` (:func:`reading_disagreements`); with
+    *scope_names* the totals count the case's own assets and the others are ``same_product_elsewhere``;
+    each row names its assets (``asset_names``, :func:`with_row_asset_names`).
 
     Two sources may report one product on one asset at different versions (one synced after
     the upgrade, one before): only the newest reading counts, so an asset patched since never
@@ -1224,7 +1288,10 @@ async def _read_newest_versions(
     """
     try:
         async with db.begin_nested():
-            found = await _read_asset_rows(db, organization_id, keys, None, None, case_id)
+            found = await _read_asset_rows(
+                db, organization_id, keys, None, None, case_id, readings=2 if case_view else 1
+            )
+            in_scope = await _read_scope_ids(db, organization_id, scope_names) if found and scope_names else None
     except Exception:  # the inventory never breaks a case read
         logger.info("CTEM case newest running versions unavailable", exc_info=True)
         return _NOT_READ
@@ -1232,18 +1299,94 @@ async def _read_newest_versions(
         return _NOT_READ
     newest = newest_readings(found)
     rows = await asyncio.to_thread(reading_rows, newest)
+    rows, elsewhere_ids = split_scope(rows, in_scope, product_label=product_label)
     answer = running_versions(
         rows,
         product_label=product_label,
         fixed_version=fixed_version,
+        fixed_versions_by_platform=fixed_versions_by_platform,
         with_devices=with_devices,
         platform_neutral=platform_neutral,
         fixed_lines=fixed_lines,
         one_reading=one_reading_assets(newest, product_label),
+        fixed_ranges=fixed_ranges,
     )
     if answer is None and with_devices:
-        return {"devices": {}}
+        answer = {"devices": {}}
+        if elsewhere_ids:
+            answer["devices_elsewhere"] = elsewhere_ids
+        return answer
+    if answer is not None and case_view:
+        counted = {a for row in rows for a in row["asset_ids"]}
+        with_row_asset_names(answer, found)
+        conflicts = reading_disagreements([r for r in found if str(r.get("asset_id") or "") in counted], product_label)
+        answer["disagreements"] = conflicts[:MAX_ALSO_REPORTED_ASSETS]
+        answer["more_disagreements"] = max(0, len(conflicts) - MAX_ALSO_REPORTED_ASSETS)
+        answer["inventory_scope"] = "case" if in_scope else "product"
+    if answer is not None and elsewhere_ids:
+        if with_devices:
+            # Uncapped, for the history only (#3940): never served, like ``devices``.
+            answer["devices_elsewhere"] = elsewhere_ids
+        answer["same_product_elsewhere"] = {
+            "asset_count": len(elsewhere_ids),
+            "asset_ids": elsewhere_ids[:MAX_ROW_ASSET_IDS],
+            **({"asset_names": _names_of(found, elsewhere_ids[:MAX_ROW_ASSET_IDS])} if case_view else {}),
+        }
     return answer
+
+
+def _names_of(found: Iterable[Mapping[str, Any]], ids: Iterable[str]) -> list[str]:
+    """The display names of the asset *ids* among the read rows *found*, in the order of *ids* (pure, #4871)."""
+    names: dict[str, str] = {}
+    for row in found:
+        asset = str(row.get("asset_id") or "")
+        if asset and asset not in names:
+            names[asset] = str(row.get("display") or row.get("name") or asset)
+    return [names.get(str(a), str(a)) for a in ids]
+
+
+def with_row_asset_names(answer: dict[str, Any], found: Iterable[Mapping[str, Any]]) -> None:
+    """#4871: each version row of *answer* names its assets (``asset_names``, aligned with ``asset_ids``)."""
+    rows = list(found)
+    for row in answer.get("versions") or ():
+        row["asset_names"] = _names_of(rows, row.get("asset_ids") or ())
+
+
+def reading_disagreements(found: Iterable[Mapping[str, Any]], product_label: str | None) -> list[dict[str, Any]]:
+    """#4871: per asset, the older reading of another version that the newest reading overrides (pure).
+
+    *found* holds the newest and the previous reading of each asset (:func:`_read_asset_rows`
+    ``readings=2``). An asset whose older reading lists a version the newest does not is named,
+    ``{asset_id, asset_name, version, sources, synced_at, older: {versions, sources, synced_at}}``:
+    the newest decides the status (:func:`newest_readings`), the older one is shown, never counted.
+    Assets sorted by name.
+    """
+    by_asset: dict[str, list[Mapping[str, Any]]] = {}
+    for row in found:
+        asset = str(row.get("asset_id") or "")
+        if asset and matches_case(product_label, row.get("vendor"), row.get("product")):
+            by_asset.setdefault(asset, []).append(row)
+    out: list[dict[str, Any]] = []
+    for asset, rows in by_asset.items():
+        newest = newest_readings(rows)
+        top = reading_provenance(newest)
+        if top is None:
+            continue
+        current = sorted({str(r.get("version") or "") for r in newest if r.get("version")})
+        older = [o for o in older_readings(rows, top) if set(o["versions"]) - set(current)]
+        if not older:
+            continue
+        out.append(
+            {
+                "asset_id": asset,
+                "asset_name": str(rows[0].get("display") or rows[0].get("name") or asset),
+                "versions": current,
+                "sources": top["sources"],
+                "synced_at": top["synced_at"],
+                "older": older[0],
+            }
+        )
+    return sorted(out, key=lambda d: (_key(d["asset_name"]), d["asset_id"]))
 
 
 def _row_index(rows: list[Any]) -> tuple[list[tuple[str, str]], dict[str, list[int]]]:
@@ -2096,34 +2239,89 @@ def exposed_device_ids(answer: Mapping[str, Any] | None) -> list[str]:
     return sorted(str(a) for a, d in devices.items() if isinstance(d, dict) and d.get("status") != "fixed")
 
 
-async def ticket_assets(db: AsyncSession, case: Any) -> tuple[list[str], int] | None:
-    """#4331: the affected asset names a patch case's ticket lists, and how many more; ``None`` when unread.
+async def signal_member_issues(db: AsyncSession, case: Any) -> list[dict[str, Any]]:
+    """#4835: the case's own members as issue rows, from the signals attached to it (no viewer needed).
 
-    The same affected set as the case page: an asset some source reads below an affected product's
-    fix (or not comparable), never a member no affected product runs on. Any other case, or an
-    inventory that cannot be read, answers ``None`` and the ticket lists no asset.
+    One open row per signal naming the assets the signal names (its subject, its scope's asset
+    sources), what the case opening routed on. A store that cannot be read answers ``[]``.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_owner import asset_names
+
+    case_id = getattr(case, "id", None)
+    if case_id is None:
+        return []
+    try:
+        async with db.begin_nested():
+            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
+    except Exception:  # the store never breaks a ticket
+        logger.info("CTEM case signal members unavailable for case %s", case_id, exc_info=True)
+        return []
+    return [{"assets": names, "open": True} for s in signals if (names := asset_names(s))]
+
+
+def ticket_scope_of(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """#4835: what a patch case's ticket lists from its :func:`assets_for_case` *answer* (pure).
+
+    The case's own members only: a member read on or above every fix is left out, a member
+    below a fix, not comparable or with no reading at all is listed (doubt counts as exposure).
+    An inventory asset the version read found below a fix that is not a member
+    (``joined_from`` ``inventory``) is never listed: it is named in ``joined`` so the caller
+    records the disagreement on the case. ``unread`` names the listed members with no reading.
+    """
+    rows = [r for r in answer.get("assets") or () if isinstance(r, Mapping)]
+    members = [r for r in rows if r.get("joined_from") != JOINED_FROM_INVENTORY]
+    listed = [r for r in members if r.get("status") != "fixed"]
+    names = sorted(dict.fromkeys(str(r.get("name") or "") for r in listed if r.get("name")), key=_key)
+    joined = sorted(
+        dict.fromkeys(
+            str(r.get("name") or "") for r in rows if r.get("joined_from") == JOINED_FROM_INVENTORY and r.get("name")
+        ),
+        key=_key,
+    )
+    unread = [
+        n for n in names if not any(_key(n) == _key(str(r.get("name") or "")) and r.get("product_read") for r in listed)
+    ]
+    # The members past the read's cap are not known by name: counted, never dropped.
+    more = max(0, int(answer.get("asset_count") or 0) - int(answer.get("joined_count") or 0) - len(members))
+    shown = names[:MAX_TICKET_ASSETS]
+    return {"names": shown, "more": len(names) - len(shown) + more, "joined": joined, "unread": unread}
+
+
+async def ticket_scope(
+    db: AsyncSession, case: Any, issues: Iterable[Mapping[str, Any]] | None = None
+) -> dict[str, Any] | None:
+    """#4835: the affected assets a patch case's ticket lists (:func:`ticket_scope_of`), ``None`` when none.
+
+    Built from the case's own assets exactly as the case page builds them (:func:`assets_for_case`
+    over the case's issues, then :func:`set_apart_unaffected`), never from an organization-wide
+    inventory read. *issues* are the rendered issues when the caller has them (the agent's tool);
+    without them the members are the assets the case's signals name (:func:`signal_member_issues`).
+    Any other case kind answers ``None`` and the ticket lists no asset (unchanged).
     """
     if getattr(case, "remediation_kind", None) != "patch":
         return None
-    ids = exposed_device_ids(await patch_versions(db, case, with_devices=True))
-    if not ids:
+    rows = [dict(i) for i in issues] if issues is not None else []
+    if not any(i.get("assets") for i in rows if not i.get("restricted")):
+        rows = await signal_member_issues(db, case)
+    answer = await assets_for_case(db, case, rows)
+    set_apart_unaffected(answer)
+    scope = ticket_scope_of(answer)
+    return scope if scope["names"] or scope["joined"] else None
+
+
+async def ticket_assets(
+    db: AsyncSession, case: Any, issues: Iterable[Mapping[str, Any]] | None = None
+) -> tuple[list[str], int] | None:
+    """#4331, #4835: the affected asset names a patch case's ticket lists, and how many more; ``None`` when none.
+
+    The case's own members (:func:`ticket_scope`): never an asset outside the case, never a
+    member dropped because the inventory holds no reading of the product on it.
+    """
+    scope = await ticket_scope(db, case, issues)
+    if scope is None or not scope["names"]:
         return None
-    wanted: list[uuid.UUID] = []
-    for value in ids:
-        try:
-            wanted.append(uuid.UUID(value))
-        except ValueError:
-            continue
-    try:
-        async with db.begin_nested():
-            names = (
-                (await db.execute(select(OrganizationAsset.name).where(OrganizationAsset.id.in_(wanted)))).scalars().all()
-            )
-    except Exception:  # the inventory never breaks a ticket
-        logger.info("CTEM ticket asset names unavailable", exc_info=True)
-        return None
-    shown = sorted({str(n) for n in names if n}, key=_key)
-    return shown[:MAX_TICKET_ASSETS], max(0, len(ids) - len(shown[:MAX_TICKET_ASSETS]))
+    return list(scope["names"]), int(scope["more"])
 
 
 async def with_asset_last_seen(db: AsyncSession, rows: Iterable[dict[str, Any]]) -> None:
@@ -2625,8 +2823,8 @@ async def _read_rows(
     case_id: uuid.UUID | None = None,
     *,
     ecosystems: frozenset[str] = frozenset(),
-) -> tuple[list[Any], dict[tuple[str, str, str], set[str]]]:
-    """The (vendor, product, version) groups with their distinct asset ids, and the sources of each.
+) -> tuple[list[Any], dict[tuple[str, str, str], set[str]], dict[tuple[str, str, str], list[str]]]:
+    """The (vendor, product, version) groups with their distinct asset ids, the sources and the manifests of each.
 
     An operating system case (*family*) keeps only the rows :func:`os_case_rows` allows (#2036);
     a case (*case_id*) keeps a language package row only as :func:`package_case_rows` says (#2223),
@@ -2665,11 +2863,24 @@ async def _read_rows(
         ).all()
     )
     named: dict[tuple[str, str, str], set[str]] = {}
+    manifests: dict[tuple[str, str, str], list[str]] = {}
     if not counted:
-        return counted, named
+        return counted, named, manifests
     source = func.jsonb_array_elements_text(soft.sources).label("source")
     for vk, pk, version, name in (
         await db.execute(base(select(soft.vendor_key, soft.product_key, soft.version, source)).where(*where).distinct())
     ).all():
         named.setdefault((vk, pk, version), set()).add(str(name))
-    return counted, named
+    # #4827: the manifests each version's rows name (one path per line), stored at the code sync.
+    for vk, pk, version, text in (
+        await db.execute(
+            base(select(soft.vendor_key, soft.product_key, soft.version, soft.manifest_path))
+            .where(*where, soft.manifest_path != "")
+            .distinct()
+        )
+    ).all():
+        paths = manifests.setdefault((vk, pk, version), [])
+        for path in str(text or "").splitlines():
+            if path.strip() and path.strip() not in paths:
+                paths.append(path.strip())
+    return counted, named, manifests
