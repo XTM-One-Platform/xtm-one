@@ -150,6 +150,15 @@ def unreadable_reasons(text: str) -> list[str]:
     A hexadecimal id or a long run of digits inside a URL, an email address or a
     hostname is not reported (#2254); a bare one next to an address still is.
     """
+    return _unreadable_reasons(text)
+
+
+def _unreadable_reasons(text: str) -> list[str]:
+    """The reasons of :func:`unreadable_reasons`.
+
+    A hexadecimal id or a long run of digits inside a URL, an email address or a
+    hostname is not reported (#2254); a bare one next to an address still is.
+    """
     readable = _ACTION_CODE.sub("", text or "")
     without_addresses = _ADDRESS.sub(" ", readable)
     return [
@@ -163,7 +172,9 @@ def _option_text(option: dict[str, Any]) -> str:
     return f"{option.get('label') or ''} {option.get('effect') or ''}"
 
 
-def keep_composed_ask_readable(composed: Any, written: Any) -> tuple[Any, list[str]]:
+def keep_composed_ask_readable(
+    composed: Any, written: Any, also: Callable[[str], list[str]] | None = None
+) -> tuple[Any, list[str]]:
     """*composed* without the platform text a person cannot read, and one warning per text removed (#3262).
 
     *written* is the ask the agent gave, already refused by :func:`normalize_ask`
@@ -172,10 +183,17 @@ def keep_composed_ask_readable(composed: Any, written: Any) -> tuple[Any, list[s
     readability rule finds in *composed* is a platform line, which the agent cannot
     fix: a context line is left off the card and off its full context, a question
     goes back to the agent's, an option text to the agent's option of the same key
-    or the option is dropped. Never an unreadable card stored silently. Pure.
+    or the option is dropped. Never an unreadable card stored silently. *also* is a further
+    check of the same kind on the platform's text (a CTEM gate's internal names,
+    ``ctem_card_quality.internal_name_check``, #4818): what it finds is cleaned the same way,
+    never refused. Pure.
     """
     if not isinstance(composed, dict) or composed is written:
         return composed, []
+
+    def unreadable_reasons(text: str) -> list[str]:
+        return _unreadable_reasons(text) + (also(text) if also is not None else [])
+
     out = dict(composed)
     given = written if isinstance(written, dict) else {}
     warnings: list[str] = []
