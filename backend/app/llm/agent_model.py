@@ -43,18 +43,9 @@ LLM_MODEL_SOURCE_ROUTING = "routing"
 # A decision agent: every turn is one choice question to a decision model
 # (``app.services.decision_agent``), never a chat model.
 LLM_MODEL_SOURCE_DECISION = "decision"
-# A flow agent: every turn runs a flow (``app.services.flow_agent``), never a
-# chat model.
-LLM_MODEL_SOURCE_FLOW = "flow"
 AGENT_LLM_MODEL_SOURCES: tuple[str, ...] = (
     LLM_MODEL_SOURCE_ROUTING,
     LLM_MODEL_SOURCE_DECISION,
-    LLM_MODEL_SOURCE_FLOW,
-)
-# The sources whose turns never reach the agent's chat model.
-LLM_MODEL_SOURCES_WITHOUT_CHAT_MODEL: tuple[str, ...] = (
-    LLM_MODEL_SOURCE_DECISION,
-    LLM_MODEL_SOURCE_FLOW,
 )
 
 
@@ -87,10 +78,10 @@ async def agent_model_selection(db: AsyncSession, agent: Any) -> AgentModelSelec
             # None configured: not the agent's own (stale) fields - the tiers.
             return AgentModelSelection(None, None, None)
         return AgentModelSelection(None, model, provider_id)
-    if getattr(agent, "llm_model_source", None) in LLM_MODEL_SOURCES_WITHOUT_CHAT_MODEL:
-        # A decision or flow agent's turns never reach a chat model; a path
-        # that still resolves one (an activation gate) gets the tiers, not a
-        # decision model id it could not chat with.
+    if getattr(agent, "llm_model_source", None) == LLM_MODEL_SOURCE_DECISION:
+        # A decision agent's turns never reach a chat model; a path that still
+        # resolves one (an activation gate) gets the tiers, not a decision
+        # model id it could not chat with.
         return AgentModelSelection(None, None, None)
     return AgentModelSelection(
         getattr(agent, "llm_provider", None) or None,

@@ -137,8 +137,9 @@ FLOW_CALL_RECHECK_SECONDS = 600
 # Trigger types whose payload is attacker-influenceable — mirrors the
 # assignment renderer's untrusted set.
 # A platform event's payload carries titles and notes other people and agents
-# wrote: read like a webhook's.
-UNTRUSTED_TRIGGER_TYPES = frozenset({"webhook", "integration_event", "platform_event"})
+# wrote: read like a webhook's. So does what a connected platform sends
+# (`trigger.platform`): an OpenCTI bundle carries descriptions feeds wrote.
+UNTRUSTED_TRIGGER_TYPES = frozenset({"webhook", "integration_event", "platform_event", "platform"})
 
 _ANNOTATION_KINDS = frozenset({"util.note", "util.group"})
 _TRIGGER_PREFIX = "trigger."
