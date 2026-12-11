@@ -84,6 +84,18 @@ const BARE: Record<string, string> = {
  * ("sur la dernière exécution" with no run).
  */
 const NEVER_ZERO: Record<string, string> = {
+  "{count, plural, one {One of this agent's handovers is inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access its target.} other {# of this agent's handovers are inactive for this flow's scheduled and event runs: {profile}, the flow owner they run as, cannot access their targets.}}":
+    "The run-profile notice renders nothing at zero (RunProfileDeprecatedHandoversNotice, data.count === 0 returns null).",
+  "{count, plural, one {One of this agent's handovers is inactive for its runs: {profile}, the profile they run as, cannot access its target.} other {# of this agent's handovers are inactive for its runs: {profile}, the profile they run as, cannot access their targets.}}":
+    "The run-profile notice renders nothing at zero (RunProfileDeprecatedHandoversNotice, data.count === 0 returns null).",
+  "{count, plural, one {One of this agent's handovers is inactive for its runs: the profile they run as cannot access its target.} other {# of this agent's handovers are inactive for its runs: the profile they run as cannot access their targets.}}":
+    "The run-profile notice renders nothing at zero (RunProfileDeprecatedHandoversNotice, data.count === 0 returns null).",
+  "{count, plural, one {A handover of this agent is refused by its target's fleet} other {# handovers of this agent are refused by their targets' fleets}}":
+    "The agent page's banner shows its refused handovers only when there is at least one (DeprecatedHandoversNotice, refused.length > 0).",
+  "{count, plural, one {an agent you cannot open} other {# agents you cannot open}}":
+    "Built only for the deprecated handover targets the reader may not open, when there is at least one (deprecatedTargetsLabel, hidden > 0).",
+  "{count, plural, one {A handover of this agent is deprecated} other {# handovers of this agent are deprecated}}":
+    "The agent page's banner renders nothing without a deprecated handover (DeprecatedHandoversNotice, deprecated.length === 0 returns null).",
   "{count, plural, one {Show the data store behind it} other {Show the # data stores behind it}}":
     "The evidence toggle of a data context group is drawn only when the group has evidence (CaseDataContext, evidence.length > 0).",
   "{count, plural, one {Every hour} other {Every # hours}}":

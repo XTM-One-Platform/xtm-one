@@ -108,6 +108,7 @@ from app.api.v1.schemas.agent import (
     BuiltinToolsNoticeResponse,
     ConfirmAgentImportRequest,
     CreateAgentRequest,
+    DeprecatedHandoverAgent,
     DuplicateAgentResponse,
     ExportFormat,
     ImportAgentFileCheckResponse,
@@ -1266,6 +1267,33 @@ async def channel_routing_summary(
     return routing
 
 
+@router.get("/deprecated-handovers", response_model=list[DeprecatedHandoverAgent])
+async def list_agents_with_deprecated_handovers(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The home notice: the agents the caller may edit that hold a deprecated
+    handover. Library scope (no administrator bypass): only an editor can
+    remove one."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    query = user_visible_query(Agent, user.id, user_group_ids).where(
+        Agent.deprecated_handover_agent_ids.isnot(None),
+        hidden_rows_excluded(Agent),
+    )
+    agents = (await db.execute(query)).scalars().all()
+    held: list[DeprecatedHandoverAgent] = []
+    for a in agents:
+        if not can_manage(user, a, user_group_ids):
+            continue
+        # Only a mark its configuration still names: a target deleted since
+        # leaves nothing the agent page could show or remove.
+        configured = {str(t) for t in a.handover_agent_ids or []}
+        count = len({str(t) for t in a.deprecated_handover_agent_ids or []} & configured)
+        if count:
+            held.append(DeprecatedHandoverAgent(id=str(a.id), name=a.name, count=count))
+    return sorted(held, key=lambda item: (item.name.lower(), item.id))
+
+
 @router.get("/budget-policy", response_model=BudgetPolicyResponse)
 async def get_budget_policy(
     user: User = Depends(get_current_user),
@@ -1387,7 +1415,8 @@ async def get_agent(
         # tools (drop_orphaned_bindings), and the page says so to whoever
         # can unbind them (#11229).
         response.orphaned_integrations = await agent_orphaned_integrations(db, agent)
-        response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
+    # Every viewer: the at-use warnings need it; names only what this viewer may open.
+    response.deprecated_handovers = await deprecated_handover_targets(db, agent, user.id)
     return response
 
 

@@ -85,6 +85,7 @@ from app.api.v1.helpers import (
     webhook_secret_visible,
     without_hidden_parent,
 )
+from app.api.v1.schemas.agent import RunProfileDeprecatedHandovers
 from app.api.v1.schemas.assignment import (
     ApprovalDecision,
     ApproveByToolRequest,
@@ -4127,6 +4128,29 @@ _UPDATE_LOOP_FIELDS: tuple[str, ...] = (
 _NON_NULLABLE_UPDATE_FIELDS: frozenset[str] = frozenset(
     field for field in _UPDATE_LOOP_FIELDS if not Assignment.__table__.c[field].nullable
 )
+
+
+@router.get("/{assignment_id}/deprecated-handovers", response_model=RunProfileDeprecatedHandovers)
+async def get_assignment_deprecated_handovers(
+    assignment_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """The assignment page's warning: its agent's deprecated handovers that its
+    runs, acting as the run-as user or else the owner, do not reach."""
+    from app.services.fleets import unreached_deprecated_handovers
+
+    user_group_ids = [] if user.is_admin else await get_user_group_ids(db, user.id)
+    assignment = await get_user_assignment(db, user.id, assignment_id, user_group_ids, is_admin=user.is_admin)
+    agent = await db.get(Agent, assignment.agent_id)
+    profile_id = assignment.run_as_user_id or assignment.user_id
+    if agent is None:
+        return RunProfileDeprecatedHandovers(count=0)
+    count = len(await unreached_deprecated_handovers(db, agent, profile_id))
+    name = await db.scalar(select(User.full_name).where(User.id == profile_id)) if profile_id else None
+    return RunProfileDeprecatedHandovers(
+        profile_id=str(profile_id) if profile_id else None, profile_name=name, count=count
+    )
 
 
 @router.put("/{assignment_id}", response_model=AssignmentResponse)

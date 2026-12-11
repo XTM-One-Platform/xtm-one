@@ -425,7 +425,7 @@ def _peer(name: str):
     )
 
 
-def _objects(peers, handover_types, *, owned=True, tool_deny_list=None):
+def _objects(peers, handover_types, *, owned=True, tool_deny_list=None, output_format="markdown"):
     from app.models.agent import Agent
     from app.models.assignment import Assignment, AssignmentRun
 
@@ -443,7 +443,7 @@ def _objects(peers, handover_types, *, owned=True, tool_deny_list=None):
         handover_agent_ids=[str(p.id) for p in peers],
         handover_types=handover_types,
         tool_deny_list=tool_deny_list,
-        output_format="markdown",
+        output_format=output_format,
         # Handover reach, not the approval gate.
         approve_tool_calls=False,
     )
@@ -478,8 +478,12 @@ def _objects(peers, handover_types, *, owned=True, tool_deny_list=None):
     return run, assignment, agent
 
 
+#: The run the last ``_run_turn`` executed, for a test reading its result.
+_last_run: list = []
+
+
 async def _run_turn(
-    monkeypatch, peers, handover_types, *, owned=True, self_fanout=False, tool_deny_list=None, calls=()
+    monkeypatch, peers, handover_types, *, owned=True, self_fanout=False, tool_deny_list=None, calls=(), output_format="markdown"
 ):
     """Run ``execute_assignment_run`` with a fake loop; return what the model was given.
 
@@ -492,8 +496,11 @@ async def _run_turn(
     from app.tools.base import ToolCall
     from app.tools.wait_policy import WaitPolicy
 
-    run, assignment, agent = _objects(peers, handover_types, owned=owned, tool_deny_list=tool_deny_list)
+    run, assignment, agent = _objects(
+        peers, handover_types, owned=owned, tool_deny_list=tool_deny_list, output_format=output_format
+    )
     session = _Session(run, assignment, agent, peers)
+    _last_run[:] = [run]
     seen: dict = {}
 
     async def _fake_loop(**kwargs):
@@ -791,3 +798,31 @@ async def test_self_fan_out_is_still_offered_when_nothing_denies_it(monkeypatch)
     _assert_every_listed_peer_has_its_tool(seen)
     assert "spawn_background_task" in seen["tools"]
     assert "Parallel self-execution" in seen["system"]
+
+
+async def test_a_run_carries_the_deprecated_handover_notice_on_its_result_and_none_without(monkeypatch):
+    from app.services import fleets
+
+    worker = _peer("Worker")
+    notices: list = []
+
+    async def _notice(_db, agent, person_id, output_format):
+        notices.append((agent.id, person_id, output_format))
+        return "⚠️ Inactive handovers: One of this agent's handovers is deprecated."
+
+    monkeypatch.setattr(fleets, "run_deprecated_handovers_notice", _notice)
+    await _run_turn(monkeypatch, [worker], {str(worker.id): "delegate"})
+    assert notices, "the run never asked for its deprecated handover notice"
+    assert _last_run[0].result_summary.endswith("⚠️ Inactive handovers: One of this agent's handovers is deprecated.")
+
+    async def _none(*_args):
+        return ""
+
+    monkeypatch.setattr(fleets, "run_deprecated_handovers_notice", _none)
+    await _run_turn(monkeypatch, [worker], {str(worker.id): "delegate"})
+    assert "Inactive handovers" not in (_last_run[0].result_summary or "")
+
+    # A JSON result stays parseable: no notice is appended to it.
+    monkeypatch.setattr(fleets, "run_deprecated_handovers_notice", _notice)
+    await _run_turn(monkeypatch, [worker], {str(worker.id): "delegate"}, output_format="json")
+    assert "Inactive handovers" not in (_last_run[0].result_summary or "")

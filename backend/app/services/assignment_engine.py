@@ -6447,6 +6447,8 @@ async def execute_assignment_run(
             composite = CompositeToolExecutor()
             mcp_manager = None
             integration_notice = ""
+            # The agent's deprecated handovers: the run goes without them and says so.
+            deprecated_notice = ""
             # Auth failures of the run's integration calls, and the refusal of
             # a credential already rejected in this run (#1454).
             from app.services.integration_auth_guard import AuthGuardedExecutor, IntegrationAuthGuard
@@ -7687,6 +7689,12 @@ async def execute_assignment_run(
                         # rule kept: a peer the run's person may not open is
                         # still reached through the tool of its type.
                         _granted = await configured_handover_reach(db, agent.id, h_uuids) if run.user_id else set()
+                        from app.services.fleets import run_deprecated_handovers_notice
+
+                        # Best effort: never raises, so the handover tools stay.
+                        deprecated_notice = await run_deprecated_handovers_notice(
+                            db, agent, run.user_id, agent.output_format or "markdown"
+                        )
                         _ho_query = (
                             select(Agent)
                             .where(Agent.id.in_(h_uuids), Agent.enabled.is_(True))
@@ -9597,6 +9605,10 @@ async def execute_assignment_run(
                     f"{run.result_summary}\n\n{integration_notice}"
                     if run.result_summary
                     else integration_notice
+                )
+            if deprecated_notice and agent.output_format != "json":
+                run.result_summary = (
+                    f"{run.result_summary}\n\n{deprecated_notice}" if run.result_summary else deprecated_notice
                 )
             # A run whose integration calls failed authentication is degraded,
             # never a plain success: the record names the integrations, and

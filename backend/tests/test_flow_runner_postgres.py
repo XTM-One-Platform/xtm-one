@@ -723,6 +723,7 @@ async def test_integration_answered_error_completes_and_passes_the_text_on(
         assert i1.status == "completed"
         assert i1.output == {"result": _NOT_FOUND}
         assert i1.warning == _NOT_FOUND
+        assert i1.warning_kind == "error_answer"
         walked = [s.node_id for s in steps]
         assert "next" in walked and "fallback" not in walked
 
@@ -823,6 +824,58 @@ async def test_agent_node_renders_prompt_and_respects_allow_handover(monkeypatch
                 s for s in await _steps(session, run) if s.node_id == "ag"
             )
             assert ag.output["output"] == "réponse de l'agent"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allow_handover", [True, False])
+async def test_an_agent_step_carries_the_deprecated_handover_notice_when_it_may_hand_over(monkeypatch, allow_handover):
+    async def fake_run_agent_chat(db, user_id, agent, history, user_message, **kw):
+        return "done", None
+
+    import app.services.agent_chat as agent_chat
+    from app.services import fleets
+
+    asked: list = []
+
+    async def fake_notice(_db, agent, person_id, output_format):
+        asked.append((agent.id, person_id, output_format))
+        return "⚠️ Inactive handovers: One of this agent's handovers is deprecated."
+
+    monkeypatch.setattr(agent_chat, "run_agent_chat", fake_run_agent_chat)
+    monkeypatch.setattr(fleets, "run_deprecated_handovers_notice", fake_notice)
+
+    from app.models.agent import Agent
+
+    graph = {
+        "nodes": [
+            _node("t1", "trigger.manual"),
+            _node("ag", "agent", agent_id="PLACEHOLDER", prompt="Go", allow_handover=allow_handover),
+        ],
+        "edges": [_edge("t1", "ag")],
+        "viewport": {"x": 0, "y": 0, "zoom": 1},
+    }
+    async with _temp_database() as sessions:
+        async with sessions() as session:
+            conn = await session.connection()
+            await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[Agent.__table__]))
+            await session.commit()
+        async with sessions() as session:
+            user, flow = await _seed(session, graph=graph)
+            agent = Agent(id=uuid.uuid4(), user_id=user.id, name="Analyste")
+            session.add(agent)
+            await session.commit()
+            flow.graph["nodes"][1]["config"]["agent_id"] = str(agent.id)
+
+            run, outcome = await _run_to_outcome(session, user, flow, payload={})
+            assert outcome.kind == "completed"
+            ag = next(s for s in await _steps(session, run) if s.node_id == "ag")
+            if allow_handover:
+                assert asked == [(agent.id, user.id, "text")]
+                assert ag.warning == "⚠️ Inactive handovers: One of this agent's handovers is deprecated."
+            else:
+                # A node that never hands over is not warned about handovers.
+                assert asked == []
+                assert ag.warning is None
 
 
 @pytest.mark.asyncio

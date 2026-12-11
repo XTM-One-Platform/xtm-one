@@ -39,6 +39,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 import app.models  # noqa: F401 - registers every table on Base.metadata
 from app.api import auth_sso, deps
 from app.api.v1 import agents as agents_api
+from app.api.v1 import assignments as assignments_api
+from app.api.v1 import flows as flows_api
 from app.api.v1 import groups as groups_api
 from app.api.v1 import scim as scim_api
 from app.api.v1 import users as users_api
@@ -75,6 +77,8 @@ async def _client(session_factory: async_sessionmaker, user: User) -> AsyncItera
     app.include_router(agents_api.router, prefix="/api/v1/agents")
     app.include_router(groups_api.router, prefix="/api/v1/groups")
     app.include_router(users_api.router, prefix="/api/v1/users")
+    app.include_router(assignments_api.router, prefix="/api/v1/assignments")
+    app.include_router(flows_api.router, prefix="/api/v1/flows")
 
     async def _get_db():
         async with session_factory() as db:
@@ -370,7 +374,7 @@ async def test_removing_a_grant_keeps_every_list_and_the_next_run_skips_the_agen
             read = (await client.get(f"/api/v1/agents/{ids['alice']}")).json()
             # Deprecated, unnamed: Alice may no longer open it.
             assert read["deprecated_handover_agent_ids"] == [str(target_id)]
-            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated"}]
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated", "reached": False}]
             hidden = await client.put(
                 f"/api/v1/agents/{ids['alice']}",
                 json={"handover_agent_ids": [str(target_id), str(other_id), str(ids["sam"])]},
@@ -541,7 +545,7 @@ async def test_making_a_company_managed_agent_private_keeps_every_list() -> None
             )
             assert renamed.status_code == 200, renamed.text
             read = (await client.get(f"/api/v1/agents/{company_id}")).json()
-            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding", "reason": "deprecated"}]
+            assert read["deprecated_handovers"] == [{"id": str(target_id), "name": "Onboarding", "reason": "deprecated", "reached": True}]
             assert (await client.get(f"/api/v1/agents/{admins_id}")).json()["deprecated_handovers"] == []
         rebound = await _tool(
             admin, "update_agent", agent_id=str(company_id), handover_agent_ids=str(target_id), binding_mode="add"
@@ -862,3 +866,185 @@ async def test_the_user_admin_tools_judge_a_members_handovers_again(monkeypatch:
         assert await mark() is None
         await executor.handler("remove_group_members")(group_id=str(ids["soc"]), users=[ids["bob"]])
         assert await mark() == [str(ids["target"])]
+
+
+async def test_the_home_notice_lists_the_agents_an_editor_holds_with_a_deprecated_handover() -> None:
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            dave = await _user(db, "Dave")
+            admin = await _user(db, "Admin", admin=True)
+            target = _agent(sam, "Onboarding", shared_user_ids=[str(alice.id)], shared_user_permissions={str(alice.id): "read_only"})
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(
+                alice,
+                "Alice desk",
+                target,
+                shared_user_ids=[str(carol.id), str(dave.id)],
+                shared_user_permissions={str(carol.id): "config", str(dave.id): "read_only"},
+            )
+            db.add(desk)
+            await db.commit()
+            target_id, desk_id = target.id, desk.id
+
+        async with _client(sessions, alice) as client:
+            assert (await client.get("/api/v1/agents/deprecated-handovers")).json() == []
+
+        async with _client(sessions, sam) as client:
+            removed = await client.put(f"/api/v1/agents/{target_id}", json={"shared_user_ids": None})
+            assert removed.status_code == 200, removed.text
+
+        expected = [{"id": str(desk_id), "name": "Alice desk", "count": 1}]
+        for editor in (alice, carol):
+            async with _client(sessions, editor) as client:
+                listed = await client.get("/api/v1/agents/deprecated-handovers")
+                assert listed.status_code == 200, listed.text
+                assert listed.json() == expected
+        # A read-only grantee cannot remove the handover, and an administrator
+        # gets the library's three tiers, not every agent.
+        for reader in (dave, admin):
+            async with _client(sessions, reader) as client:
+                assert (await client.get("/api/v1/agents/deprecated-handovers")).json() == []
+
+        # Whoever uses the agent is told which handover is inactive, the
+        # target named only for a viewer who may open it.
+        async with _client(sessions, dave) as client:
+            page = (await client.get(f"/api/v1/agents/{desk_id}")).json()
+            assert page["deprecated_handovers"] == [{"id": str(target_id), "name": None, "reason": "deprecated", "reached": False}]
+
+
+async def test_a_run_counts_only_the_deprecated_targets_its_person_may_not_open() -> None:
+    from app.services.fleets import run_deprecated_handovers_notice
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            # Carol may open the first target, nobody but Sam the second.
+            seen = _agent(sam, "Seen", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"})
+            hidden = _agent(sam, "Hidden")
+            db.add_all([seen, hidden])
+            await db.flush()
+            desk = _agent(
+                alice,
+                "Alice desk",
+                handover_agent_ids=[str(seen.id), str(hidden.id)],
+                handover_types={str(seen.id): "delegate", str(hidden.id): "delegate"},
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "config"},
+            )
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            desk_id, carol_id = desk.id, carol.id
+
+        async with sessions() as db:
+            desk = await db.get(Agent, desk_id)
+            assert sorted(desk.deprecated_handover_agent_ids) == sorted([str(seen.id), str(hidden.id)])
+            # Carol's run still reaches the target she may open.
+            assert "One of this agent's handovers is deprecated" in await run_deprecated_handovers_notice(db, desk, carol_id, "markdown")
+            # A run with no person reaches neither.
+            assert "2 of this agent's handovers are deprecated" in await run_deprecated_handovers_notice(db, desk, None, "markdown")
+            desk.handover_agent_ids = []
+            assert await run_deprecated_handovers_notice(db, desk, None, "markdown") == ""
+
+
+async def test_the_home_notice_ignores_a_mark_whose_target_left_the_configuration() -> None:
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            target = _agent(sam, "Onboarding")
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(alice, "Alice desk", target)
+            # A mark left behind by a target removed from the handovers.
+            desk.handover_agent_ids = []
+            desk.deprecated_handover_agent_ids = [str(target.id)]
+            db.add(desk)
+            await db.commit()
+
+        async with _client(sessions, alice) as client:
+            assert (await client.get("/api/v1/agents/deprecated-handovers")).json() == []
+
+
+async def test_an_administrator_is_named_a_deprecated_target_their_turns_do_not_reach() -> None:
+    from app.services.fleets import deprecated_handover_targets, run_deprecated_handovers_notice
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            admin = await _user(db, "Admin", admin=True)
+            hidden = _agent(sam, "Hidden")
+            db.add(hidden)
+            await db.flush()
+            desk = _pointing_at(alice, "Alice desk", hidden)
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            await db.commit()
+            desk_id, admin_id, hidden_id = desk.id, admin.id, hidden.id
+
+        async with sessions() as db:
+            desk = await db.get(Agent, desk_id)
+            # The administrator may open it, so it is named, but a run acting
+            # as them loads only the peers they would see without the bypass.
+            assert await deprecated_handover_targets(db, desk, admin_id) == [
+                {"id": str(hidden_id), "name": "Hidden", "reason": "deprecated", "reached": False}
+            ]
+            assert "One of this agent's handovers is deprecated" in await run_deprecated_handovers_notice(
+                db, desk, admin_id, "markdown"
+            )
+
+
+async def test_the_assignment_and_flow_pages_warn_for_the_profile_their_runs_act_as() -> None:
+    from app.models.assignment import Assignment
+    from app.models.flow import Flow
+
+    async with _database() as sessions:
+        async with sessions() as db:
+            sam = await _user(db, "Sam")
+            alice = await _user(db, "Alice")
+            carol = await _user(db, "Carol")
+            # Carol may open the target; Alice, whose profile the runs act as, may not.
+            target = _agent(sam, "Intel", shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"})
+            db.add(target)
+            await db.flush()
+            desk = _pointing_at(
+                alice, "Alice desk", target, shared_user_ids=[str(carol.id)], shared_user_permissions={str(carol.id): "read_only"}
+            )
+            db.add(desk)
+            await db.flush()
+            await refresh_deprecated_handovers(db, holder_ids=[desk.id])
+            assignment = Assignment(
+                id=uuid.uuid4(), agent_id=desk.id, user_id=alice.id, name="Nightly", trigger_type="manual", prompt="go"
+            )
+            flow = Flow(
+                id=uuid.uuid4(),
+                user_id=alice.id,
+                name="Triage flow",
+                graph={"nodes": [], "edges": []},
+                shared_user_ids=[str(carol.id)],
+                shared_user_permissions={str(carol.id): "read_only"},
+            )
+            db.add_all([assignment, flow])
+            await db.commit()
+            ids = {"assignment": assignment.id, "flow": flow.id, "desk": desk.id}
+
+        expected = {"profile_id": str(alice.id), "profile_name": "Alice", "count": 1}
+        async with _client(sessions, carol) as client:
+            on_assignment = await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")
+            assert on_assignment.status_code == 200, on_assignment.text
+            assert on_assignment.json() == expected
+            on_flow = await client.get(f"/api/v1/flows/{ids['flow']}/deprecated-handovers", params={"agent_id": str(ids["desk"])})
+            assert on_flow.status_code == 200, on_flow.text
+            assert on_flow.json() == expected
+        # Sam may not see the agent: neither page answers him.
+        async with _client(sessions, sam) as client:
+            assert (await client.get(f"/api/v1/assignments/{ids['assignment']}/deprecated-handovers")).status_code == 404

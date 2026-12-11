@@ -19,6 +19,7 @@ import { exactCount, formatCount, isCompacted } from "@/lib/number-format";
 import { isSharedOauthIntegration } from "@/lib/utils";
 import type { Integration } from "@/types";
 
+import { DeprecatedHandoversAlert } from "./DeprecatedHandoversAlert";
 import { KBHealthWarnings } from "./KBHealthWarnings";
 import { ModelConfigWarnings } from "./ModelConfigWarnings";
 
@@ -201,6 +202,7 @@ export function DashboardNotices() {
       <EnterpriseUpsellNotice />
       <ModelConfigWarnings />
       <KBHealthWarnings />
+      <DeprecatedHandoversAlert />
       <HealthCriticalFindingsAlert />
       <WorkItemsWaitingForMeAlert />
       <SharedOauthCredentialsAlert />

@@ -22,6 +22,7 @@ import { useFormatter } from "@/i18n";
 import { useAgents, useSubAgentTasks } from "@/hooks/api/useAgentApi";
 import { useAwaitedWork, useReturnToSource, useSharedConversations } from "@/hooks/api/useChatApi";
 import { conversationAgentId } from "@/lib/general-assistant-stand-in";
+import { DeprecatedHandoversUseNotice } from "@/components/agents/DeprecatedHandoversNotice";
 import { AwaitedWorkBanner } from "@/pages/chat/AwaitedWorkBanner";
 import { BackgroundTasksBanner } from "@/pages/chat/BackgroundTasksBanner";
 import { ChannelContinuityBanner } from "@/pages/chat/ChannelContinuityBanner";
@@ -32,8 +33,9 @@ import type { ConversationDetail, ConversationListItem } from "@/types";
  * Above the thread: what holds for the conversation as a whole - shared with
  * the user read-only, continued in
  * Slack or Teams, handed over by another agent, held by an agent the user
- * cannot open, and the work it waits on (background tasks, #6046). On a new
- * chat: the user's default agent that could not open it.
+ * cannot open, the agent's inactive handovers, and the work it waits on
+ * (background tasks, #6046). On a new chat: the user's default agent that
+ * could not open it.
  */
 export function ConversationBanner({
   conversation,
@@ -135,6 +137,7 @@ export function ConversationBanner({
           />
         </div>
       )}
+      {!readOnly && <DeprecatedHandoversUseNotice agentId={agentId} className="px-4 py-2" />}
       <BackgroundTasksBanner activeBgTasks={activeBgTasks} bgTasks={bgTasks} />
       {!working && <AwaitedWorkBanner items={awaitedWork ?? []} />}
     </>

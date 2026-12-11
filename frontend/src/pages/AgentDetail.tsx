@@ -60,6 +60,7 @@ import type { OverflowMenuItem } from "@/components/ui/overflow-menu";
 import { ICON_MAP, REFETCH_INTERVAL_SLOW } from "@/lib/constants";
 import { useAgenticAIEnabled, useIsXtmOne } from "@/hooks/usePlatformConfig";
 import { useFormatter } from "@/i18n";
+import { DeprecatedHandoversNotice } from "@/components/agents/DeprecatedHandoversNotice";
 import { OverviewTab } from "./agent-detail/OverviewTab";
 import { ConfigTab } from "./agent-detail/ConfigTab";
 import { BudgetTab } from "./agent-detail/BudgetTab";
@@ -425,6 +426,7 @@ export default function AgentDetail() {
       />
 
       <MissingVariablesBanner agentId={agent.id} />
+      <DeprecatedHandoversNotice agent={agent} canManage={canManage} />
 
       {/* Tabs */}
       <DetailTabs tabs={tabs} active={tab} />

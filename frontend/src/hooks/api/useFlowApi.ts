@@ -20,6 +20,7 @@ import { useEntityListScope } from "@/hooks/useEntityListScope";
 import { api, notFoundIsOrdinary, unavailableIsOrdinary } from "@/lib/api";
 import { entityListKey, entityListPath } from "@/lib/entity-list-scope";
 import type {
+  RunProfileDeprecatedHandovers,
   EntityListOptions,
   FlowCallableTool,
   CreateFlowRequest,
@@ -154,6 +155,16 @@ export function useFlow(
     queryFn: () => api.get(`/flows/${id}`),
     enabled: !!id,
     ...(options.notFoundIsOrdinary ? notFoundIsOrdinary : {}),
+  });
+}
+
+/** The flow editor's warning on an agent node: the agent's deprecated handovers the flow's runs do not reach. */
+export function useFlowAgentDeprecatedHandovers(flowId: string | undefined, agentId: string | undefined) {
+  return useQuery<RunProfileDeprecatedHandovers>({
+    queryKey: ["flow", flowId, "deprecated-handovers", agentId],
+    queryFn: () => api.get(`/flows/${flowId}/deprecated-handovers?agent_id=${encodeURIComponent(agentId ?? "")}`),
+    enabled: !!flowId && !!agentId,
+    ...notFoundIsOrdinary,
   });
 }
 

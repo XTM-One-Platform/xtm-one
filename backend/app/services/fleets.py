@@ -1830,6 +1830,66 @@ async def configured_handover_reach(
     return {t for t in targets if t not in hidden and t not in deprecated}
 
 
+def deprecated_handovers_notice(count: int, output_format: str) -> str:
+    """The run notice for *count* deprecated handovers of the agent that ran.
+
+    Shown on the run's result (assignments) and on the agent step (flows).
+    It names no target: whoever reads the run may not be allowed to open it.
+    Empty when *count* is 0.
+    """
+    if count <= 0:
+        return ""
+    heading = "Inactive handovers"
+    body = (
+        f"{count} of this agent's handovers are deprecated"
+        if count > 1
+        else "One of this agent's handovers is deprecated"
+    ) + ": it no longer reaches the target, so this run went without it until the target is shared back."
+    if output_format == "html":
+        return f"<p><strong>{heading}:</strong> {body}</p>"
+    return f"⚠️ {heading}: {body}"
+
+
+async def unreached_deprecated_handovers(db: AsyncSession, agent: Agent, person_id: uuid.UUID | None) -> set[uuid.UUID]:
+    """The deprecated handover targets of *agent* a run acting as *person_id*
+    does not reach: a person who may open a target still reaches it
+    (``handover_peer_clause``, no administrator bypass); every one for a run
+    with no person."""
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter
+
+    configured = {t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id}
+    if not configured:
+        return set()
+    unreached = (await deprecated_handover_ids(db, agent.id)) & configured
+    if unreached and person_id is not None:
+        group_ids = await get_user_group_ids(db, person_id)
+        opened = (
+            await db.execute(
+                select(Agent.id).where(Agent.id.in_(unreached), user_visible_filter(Agent, person_id, group_ids))
+            )
+        ).scalars().all()
+        unreached -= set(opened)
+    return unreached
+
+
+async def run_deprecated_handovers_notice(
+    db: AsyncSession, agent: Agent, person_id: uuid.UUID | None, output_format: str
+) -> str:
+    """The notice a run of *agent* acting as *person_id* carries for the
+    deprecated handovers it does not reach (:func:`deprecated_handovers_notice`),
+    or ``""``. Best effort, in a savepoint: a failure logs and adds no notice,
+    never aborting the run's transaction."""
+    if not _as_uuids(agent.handover_agent_ids):
+        return ""
+    try:
+        async with db.begin_nested():
+            unreached = await unreached_deprecated_handovers(db, agent, person_id)
+        return deprecated_handovers_notice(len(unreached), output_format)
+    except Exception:
+        logger.warning("Deprecated handover notice of agent %s not computed", agent.id, exc_info=True)
+        return ""
+
+
 async def deprecated_handover_ids(db: AsyncSession, agent_id: uuid.UUID) -> set[uuid.UUID]:
     """The deprecated handover targets of the agent *agent_id*, as stored.
 
@@ -2052,25 +2112,31 @@ async def _handover_pairs_reached(
 
 async def deprecated_handover_targets(
     db: AsyncSession, agent: Agent, viewer_id: uuid.UUID
-) -> list[dict[str, str | None]]:
+) -> list[dict[str, Any]]:
     """The stored handover targets of *agent* its handovers do not grant
     (:func:`configured_handover_reach`), ``{id, name, reason}`` each:
     ``reason`` is ``deprecated`` (the stored mark: inactive until shared back)
     or ``not_exposed`` (the exposure rule refuses it: a non-exposed home member
     of another fleet). The name is given only for a target *viewer_id* may
-    open (``None`` otherwise), named ones first in name order."""
-    from sqlalchemy import literal
+    open (``None`` otherwise), named ones first in name order; ``reached``
+    says whether the viewer's own turns still reach it."""
+    from sqlalchemy import case, literal
 
-    from app.api.v1.helpers import visible_to_user_column_clause
+    from app.api.v1.helpers import get_user_group_ids, user_visible_filter, visible_to_user_column_clause
 
     targets = [t for t in _as_uuids(agent.handover_agent_ids) if t != agent.id]
     if not targets:
         return []
+    group_ids = await get_user_group_ids(db, viewer_id)
     rows = (
         await db.execute(
-            select(Agent.id, Agent.name, visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen")).where(
-                Agent.id.in_(targets)
-            )
+            select(
+                Agent.id,
+                Agent.name,
+                visible_to_user_column_clause(Agent, literal(viewer_id)).label("seen"),
+                # The viewer's own turns reach it (the run's peer filter, no administrator bypass).
+                case((user_visible_filter(Agent, viewer_id, group_ids), True), else_=False).label("reached"),
+            ).where(Agent.id.in_(targets))
         )
     ).all()
     held = await configured_handover_reach(db, agent.id, [row.id for row in rows])
@@ -2080,6 +2146,7 @@ async def deprecated_handover_targets(
             "id": str(row.id),
             "name": row.name if row.seen else None,
             "reason": "deprecated" if row.id in deprecated else "not_exposed",
+            "reached": bool(row.reached),
         }
         for row in rows
         if row.id not in held
