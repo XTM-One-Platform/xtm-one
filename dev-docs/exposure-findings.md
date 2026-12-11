@@ -112,9 +112,17 @@ with none of those keys, stays home and is counted.
 Capability first: every run reads `GET /api/settings`; without
 `platform_external_findings_ingest: true`, or on a 404 or 405 from the
 route, the plan state is "Module does not support this push yet": nothing is
-pushed or withdrawn, no error is counted, the AI targets still sync and the
-next cycle checks again, so the push starts by itself on an OpenAEV release
-that ships the routes. The pushed keys live in `outbound_ids` as
-`aevf:<source>:<id>`; withdrawal (`.../findings/external/close`) follows the
-OpenCRQ rules: after a whole read and a clean push only, and all of them when
-`findings` is switched off. The preview answers the plan under `evidence`.
+pushed, no error is counted, the AI targets still sync and the next cycle
+checks again, so the push starts by itself on an OpenAEV release that ships
+the routes. The pushed keys live in `outbound_ids` as `aevf:<source>:<id>`.
+
+Decay, never closure: XTM One never calls `.../findings/external/close`.
+Each run re-sends the findings still selected, which refreshes their last
+seen in OpenAEV (`observed_at`); a finding fixed, purged, out of the filters
+or left behind by switching `findings` off is simply no longer sent and ages
+in OpenAEV by its last seen from the last run that sent it. After a whole
+read and a clean push the `aevf:` keys kept are the findings that run sent;
+a cut read or a failed push keeps the previous keys. The plan counts `push`,
+`refresh` (pushed again) and `stale` (no longer sent); the run's
+`distribution` block counts `pushed` and `refreshed`, `withdrawn` stays 0.
+The preview answers the plan under `evidence`.

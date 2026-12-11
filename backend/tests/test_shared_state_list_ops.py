@@ -995,6 +995,84 @@ def test_a_checked_unique_by_passes_the_check_again():
     assert _unique_by_shape(once) == once == {"prs": ("number",), "runs": ("repo", "id")}
 
 
+# ── unique_by merge mode (#5005) ─────────────────────────────────────────────
+
+
+def test_unique_by_merge_keeps_both_writers_fields():
+    writer_a = {"entries": [{"key": "x", "item": "A", "retest": "r"}]}
+    merge = {"entries": {"by": "key", "merge": True}}
+    after_a, _ = apply_list_ops({}, append=writer_a, unique_by=merge)
+    out, changes = apply_list_ops(after_a, append={"entries": [{"key": "x", "partner_ticket": "T"}]}, unique_by=merge)
+    assert out["entries"] == [{"key": "x", "item": "A", "retest": "r", "partner_ticket": "T"}]
+    assert changes == {"entries": {"appended": 0, "removed": 0, "replaced": 1}}
+    assert after_a["entries"][0] == {"key": "x", "item": "A", "retest": "r"}  # the input is not mutated
+
+
+def test_unique_by_merge_an_overlapping_field_takes_the_second_writers_value():
+    value = {"entries": [{"key": "x", "item": "A", "status": "PENDING_BOOT"}]}
+    replaced: dict = {}
+    out, _ = apply_list_ops(
+        value,
+        append={"entries": [{"key": "x", "status": "DEPLOYED"}]},
+        unique_by={"entries": {"by": ["key"], "merge": True}},
+        replaced_items=replaced,
+    )
+    assert out["entries"] == [{"key": "x", "item": "A", "status": "DEPLOYED"}]
+    assert replaced["entries"] == [{"identity": {"key": "x"}, "lost": [], "changed": ["status"]}]
+
+
+def test_unique_by_merge_an_item_already_holding_the_fields_counts_nothing():
+    value = {"entries": [{"key": "x", "item": "A"}]}
+    out, changes = apply_list_ops(
+        value, append={"entries": [{"key": "x"}]}, unique_by={"entries": {"by": "key", "merge": True}}
+    )
+    assert out == value
+    assert changes == {"entries": {"appended": 0, "removed": 0, "replaced": 0}}
+
+
+def test_unique_by_merge_false_and_the_plain_form_still_replace():
+    value = {"entries": [{"key": "x", "item": "A"}]}
+    for spec in ("key", {"by": "key", "merge": False}, {"by": "key"}):
+        out, _ = apply_list_ops(value, append={"entries": [{"key": "x", "t": 1}]}, unique_by={"entries": spec})
+        assert out["entries"] == [{"key": "x", "t": 1}]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"e": {"by": ""}}, {"e": {"merge": True}}, {"e": {"by": "k", "merge": "yes"}}, {"e": {"by": "k", "x": 1}}],
+)
+def test_a_badly_shaped_unique_by_merge_is_refused(bad):
+    with pytest.raises(ValueError, match="unique_by"):
+        apply_list_ops({"e": []}, append={"e": [{"k": 1}]}, unique_by=bad)
+
+
+def test_a_checked_unique_by_merge_passes_the_check_again():
+    from app.services.shared_state import _unique_by_shape
+
+    once = _unique_by_shape({"e": {"by": "key", "merge": True}, "prs": {"by": ["r", "n"], "merge": False}})
+    assert once == {"e": {"by": ("key",), "merge": True}, "prs": ("r", "n")}
+    assert _unique_by_shape(once) == once
+
+
+@pytest.mark.asyncio
+async def test_two_writers_merging_one_item_both_keep_their_fields_under_the_lock(monkeypatch):
+    """Each merge lands on the item as stored under the row lock, never on a
+    copy a writer read earlier: neither writer drops the other's fields."""
+    state = _state({"entries": []})
+    session = _Session(state)
+    monkeypatch.setattr("app.core.database.async_session", lambda: session)
+    for fields in ({"key": "x", "item": "A", "retest": "r"}, {"key": "x", "partner_ticket": "T"}):
+        await shared_state_service.upsert_state(
+            user_id=str(uuid.uuid4()),
+            key="open-prs",
+            append={"entries": [fields]},
+            unique_by={"entries": {"by": "key", "merge": True}},
+            writer=COMPANY_AGENT,
+        )
+    assert state.value["entries"] == [{"key": "x", "item": "A", "retest": "r", "partner_ticket": "T"}]
+    assert session.locked == [state, state]
+
+
 @pytest.mark.asyncio
 async def test_upsert_replaces_the_keyed_item_under_the_lock(monkeypatch):
     state = _state({"prs": [{"number": 5, "opened_at": "22:42Z"}]})
@@ -1099,6 +1177,37 @@ async def test_tool_reads_back_the_fields_a_replacement_dropped(monkeypatch):
     )
     assert not result.is_error
     assert 'replaced {"number": 5}: fields dropped hold, runs; fields changed none' in result.content
+    # The answer names the merge mode that would have kept them (#5005).
+    assert "to keep them, write unique_by_json as {by, merge: true}" in result.content
+
+
+@pytest.mark.asyncio
+async def test_tool_passes_the_unique_by_merge_form(monkeypatch):
+    captured: dict = {}
+
+    async def _upsert(**kwargs):
+        captured.update(kwargs)
+        return {"key": kwargs["key"], "value": {}, "notes": [], "list_changes": {}}
+
+    monkeypatch.setattr(shared_state_service, "upsert_state", _upsert)
+    _, executor = build_shared_state_tools(SimpleNamespace(), str(uuid.uuid4()), str(uuid.uuid4()))
+    result = await _call(
+        executor,
+        "set_shared_state",
+        key="watches",
+        append_json='{"entries": [{"key": "x"}]}',
+        unique_by_json='{"entries": {"by": "key", "merge": true}}',
+    )
+    assert not result.is_error, result.content
+    assert captured["unique_by"] == {"entries": {"by": "key", "merge": True}}
+    refused = await _call(
+        executor,
+        "set_shared_state",
+        key="watches",
+        append_json='{"entries": [{"key": "x"}]}',
+        unique_by_json='{"entries": {"by": "key", "merge": "yes"}}',
+    )
+    assert "unique_by_json must map" in refused.content
 
 
 @pytest.mark.asyncio

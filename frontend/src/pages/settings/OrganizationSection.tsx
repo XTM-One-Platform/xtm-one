@@ -53,7 +53,7 @@ import { OrganizationAiDraftDialog } from "./OrganizationAiDraftDialog";
 import { OrganizationAssetsImportDialog } from "./OrganizationAssetsImportDialog";
 import { OrganizationIntelligencePolicyCard } from "./OrganizationIntelligencePolicyCard";
 import { EXPOSURE_SECTIONS, type ExposureCard, type ExposureIssue, OrganizationExposureCards, exposureIssueFromRefusal, exposureIssues } from "./OrganizationExposureCards";
-import { type TicketingRefusal, ticketingRefusalOf, ticketingRefusalText } from "./organization-ticketing-refusal";
+import { type TicketingRefusal, type TicketingSyncRefusal, ticketingRefusalOf, ticketingRefusalText, ticketingSyncRefusalOf } from "./organization-ticketing-refusal";
 import { primeOrganizationOnboarding } from "@/lib/organization-onboarding";
 import { TIP_WRAP_FOCUS_RING, Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -237,6 +237,8 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
   const [refusedIssue, setRefusedIssue] = useState<ExposureIssue | null>(null);
   // The ticketing project the API refused (#2887 UX B1): drawn on the field in the reader's words until edited.
   const [ticketingRefusal, setTicketingRefusal] = useState<TicketingRefusal | null>(null);
+  // The Jira field map or assignee the API refused (#4899): drawn on that control until edited.
+  const [ticketingSyncRefusal, setTicketingSyncRefusal] = useState<TicketingSyncRefusal | null>(null);
   // A score typed out of range blocks Save until fixed (UX B4).
   const [scoreInvalid, setScoreInvalid] = useState(false);
   // The element a missing-field chip asked for, focused once the form has rendered it enabled.
@@ -502,6 +504,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     setExposureEdit(null);
     setInvalidField(null);
     setTicketingRefusal(null);
+    setTicketingSyncRefusal(null);
     setCheckExposure(false);
     setRefusedIssue(null);
     setScoreInvalid(false);
@@ -624,6 +627,7 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
     }
     setInvalidField(null);
     setTicketingRefusal(null);
+    setTicketingSyncRefusal(null);
     if (scoreInvalid) return;
     if (refuseBadRepositories()) return;
     // A ServiceNow table the CTEM case sync cannot write to is shown inline on the Record type
@@ -651,6 +655,18 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
           setTicketingRefusal(ticketing);
           goToTab(tabOfField("ticketing"));
           setFocusTarget(`${fieldId}-ticketing-project`);
+          return;
+        }
+        const syncRefusal = ticketingSyncRefusalOf(err);
+        if (syncRefusal) {
+          setTicketingSyncRefusal(syncRefusal);
+          goToTab(tabOfField("ticketing"));
+          const prefix = `${fieldId}-ticketing-sync`;
+          setFocusTarget(
+            syncRefusal.setting === "assignee"
+              ? `${prefix}-assignee`
+              : `${prefix}-field-${syncRefusal.fieldId}${syncRefusal.severity ? `-${syncRefusal.severity}` : ""}`,
+          );
           return;
         }
         const issue = exposureIssueFromRefusal(form, err.message);
@@ -1753,6 +1769,9 @@ export function OrganizationSection({ embed }: { embed?: OrganizationEmbed } = {
                 provider={ticketingIntegration?.provider ?? ""}
                 editing={editing}
                 onChange={(sync) => update({ ticketing: { ...current.ticketing, sync } })}
+                target={{ integration: current.ticketing.integration, project: current.ticketing.project }}
+                syncRefusal={ticketingSyncRefusal}
+                onSyncRefusalClear={() => setTicketingSyncRefusal(null)}
               />
             </div>
           </SettingsCard>
