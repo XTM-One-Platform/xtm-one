@@ -297,10 +297,16 @@ export function xtmHubActions({
   };
 }
 
+/** The origin of a Hub address, `null` for one that is not a web address: safe to call on what the backend stored. */
+export function xtmHubDisplayOrigin(hubUrl: string | null | undefined): string | null {
+  const url = httpUrl(hubUrl);
+  return url ? new URL(url).origin : null;
+}
+
 /** The address a browser probes to tell the Hub is reachable: its origin plus `/health`, `null` for an address that is not a web one. */
 export function xtmHubProbeUrl(hubUrl: string | null | undefined): string | null {
-  const url = httpUrl(hubUrl);
-  return url ? `${new URL(url).origin}/health` : null;
+  const origin = xtmHubDisplayOrigin(hubUrl);
+  return origin ? `${origin}/health` : null;
 }
 
 // ---------------------------------------------------------------------------

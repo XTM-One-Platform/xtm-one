@@ -16,6 +16,7 @@ import {
   xtmHubOrigin,
   xtmHubPill,
   xtmHubPillConnect,
+  xtmHubDisplayOrigin,
   xtmHubProbeUrl,
   xtmHubReachability,
   xtmHubRegistrationPageUrl,
@@ -744,4 +745,14 @@ test("the browser probes the Hub's origin plus /health, and nothing that is not 
   for (const bad of [null, undefined, "", "   ", "javascript:alert(1)", "ftp://hub.example.com", "not a url", "https://user:pw@hub.example.com"]) {
     assert.equal(xtmHubProbeUrl(bad), null, String(bad));
   }
+});
+
+test("xtmHubDisplayOrigin reads the origin of a web address and never throws on anything else", () => {
+  assert.equal(xtmHubDisplayOrigin("https://hub.example.com/some/path"), "https://hub.example.com");
+  assert.equal(xtmHubDisplayOrigin("http://localhost:3000/"), "http://localhost:3000");
+  assert.equal(xtmHubDisplayOrigin("not a url"), null);
+  assert.equal(xtmHubDisplayOrigin("ftp://hub.example.com"), null);
+  assert.equal(xtmHubDisplayOrigin("https://user:pass@hub.example.com"), null);
+  assert.equal(xtmHubDisplayOrigin(null), null);
+  assert.equal(xtmHubDisplayOrigin(undefined), null);
 });

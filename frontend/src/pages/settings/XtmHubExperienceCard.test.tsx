@@ -404,6 +404,20 @@ describe("XtmHubExperienceCard actions run the legacy Hub window", () => {
     expect(String(open.mock.calls[0][0])).toMatch(/^https:\/\/default-hub\.example\.com\/redirect\/register-xtmone\?/);
   });
 
+  it("renders, with its actions held back and no hint, when the stored Hub address is not a web address", () => {
+    const open = openPopup();
+    renderCard({ ...base, hub_url: "not a url" });
+
+    expect(screen.getByTestId("experience-xtm-hub-card")).toBeInTheDocument();
+    expect(button("Connect to XTM Hub")).toBeDisabled();
+    fireEvent.click(button("Connect to XTM Hub")!);
+    expect(open).not.toHaveBeenCalled();
+    cleanup();
+
+    renderCard({ ...connected, hub_url: "not a url" });
+    expect(button("Disconnect from XTM Hub")).toBeDisabled();
+  });
+
   it("can stop waiting for the window", () => {
     openPopup();
     renderCard(base);

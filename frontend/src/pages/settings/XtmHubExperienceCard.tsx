@@ -24,7 +24,6 @@
 
 import { useEffect, useRef } from "react";
 import { Alert, Button as FdsButton, Icon, Spinner } from "@filigran/design-system";
-import { Button } from "@/components/ui/button";
 import { ToneBadge } from "@/components/ui/tone-badge";
 import { Tip } from "@/components/ui/tooltip";
 import { useFormatter } from "@/i18n";
@@ -33,6 +32,7 @@ import {
   isTrialLicense,
   xtmHubActions,
   xtmHubConnection,
+  xtmHubDisplayOrigin,
   xtmHubProbeUrl,
   xtmHubReachability,
   xtmHubRegistrationUrl,
@@ -117,17 +117,20 @@ export function XtmHubExperienceCard() {
   const describedBy = reasons.length > 0 ? REASONS_ID : undefined;
 
   // The Hub a click opens: the stored one, else the default one (no address field on this card).
-  const connectHint = targetHubUrl ? t_i18n("Connects this platform to {hub}.", { hub: new URL(targetHubUrl).origin }) : undefined;
+  // A stored address that is not a web one (a backend that stored garbage) opens nothing and hints nothing.
+  const hubOrigin = xtmHubDisplayOrigin(targetHubUrl);
+  const connectHint = hubOrigin ? t_i18n("Connects this platform to {hub}.", { hub: hubOrigin }) : undefined;
   const connectButton = actions.connect && (
     <Tip content={reasonText || connectHint} wrap="auto">
-      <Button
-        variant="outline"
-        disabled={actions.connect.disabled || busy || targetHubUrl === null}
+      <FdsButton
+        variant="highlight"
+        priority="secondary"
+        disabled={actions.connect.disabled || busy || hubOrigin === null}
         aria-describedby={describedBy}
         onClick={() => openHubPage("register")}
       >
         {t_i18n("Connect to XTM Hub")}
-      </Button>
+      </FdsButton>
     </Tip>
   );
   const disconnectButton = actions.disconnect && (
@@ -135,7 +138,7 @@ export function XtmHubExperienceCard() {
       <FdsButton
         variant="destructive"
         priority="secondary"
-        disabled={actions.disconnect.disabled || busy || targetHubUrl === null}
+        disabled={actions.disconnect.disabled || busy || hubOrigin === null}
         aria-describedby={describedBy}
         onClick={() => openHubPage("unregister")}
       >
@@ -143,20 +146,22 @@ export function XtmHubExperienceCard() {
       </FdsButton>
     </Tip>
   );
+  // The design system paints a gradient label itself only on a real button: on the link, the label carries it.
   const openLink = hubLink && (
-    <Button variant="outline" className="gap-1.5" asChild>
-      <a href={hubLink} target="_blank" rel="noopener noreferrer">
-        {t_i18n("Open XTM Hub")} <Icon name="external-link" size={16} aria-hidden />
+    <FdsButton variant="highlight" priority="secondary" asChild>
+      <a href={hubLink} target="_blank" rel="noopener noreferrer" className="gap-1.5">
+        <span className="text-gradient-focus">{t_i18n("Open XTM Hub")}</span>
+        <Icon name="external-link" size={16} aria-hidden />
       </a>
-    </Button>
+    </FdsButton>
   );
   const waitingNotice = waiting && (
     <div className="flex items-center gap-2 content-base text-default-secondary" role="status">
       <Spinner size="sm" tone="inherit" />
       {t_i18n("Waiting for the XTM Hub window...")}
-      <Button variant="ghost" onClick={cancel}>
+      <FdsButton priority="tertiary" onClick={cancel}>
         {t_i18n("Cancel")}
-      </Button>
+      </FdsButton>
     </div>
   );
   // The order OpenCTI draws: the Hub link last once connected or lost, first when not connected.
