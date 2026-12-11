@@ -17981,6 +17981,7 @@
   "A ticket, a change or a validation run.": "チケット、変更、または検証の実行。",
   "About cases": "ケースについて",
   "Accept risk": "リスクを受容",
+  "Close without re-test": "再テストなしでクローズ",
   "Added a note": "メモを追加",
   "Added an issue": "課題を追加",
   "All visible to you": "すべて表示可能",
@@ -24196,5 +24197,13 @@
   "Push the findings of {source} to {module}": "{source} の検出事項を {module} に送信",
   "{module} did not answer: check its Base URL and token in Integrations.": "{module} から応答がありません。インテグレーションでベース URL とトークンを確認してください。",
   "The last run to {module} failed: check its Base URL and token in Integrations.": "{module} への前回の送信に失敗しました。インテグレーションでベース URL とトークンを確認してください。",
-  "Choose a source": "ソースを選択"
+  "Choose a source": "ソースを選択",
+  "{name} chose {option}": "{name} が {option} を選択",
+  "{name} answered in their own words": "{name} が自由記述で回答",
+  "Answered by {name}": "{name} が回答",
+  "Asked of {who}": "依頼先: {who}",
+  "Waiting {wait}": "待機中: {wait}",
+  "Deadline {date}": "期限: {date}",
+  "Hide details": "詳細を隠す",
+  "Production change": "本番環境の変更"
 }

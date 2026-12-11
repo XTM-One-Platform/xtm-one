@@ -755,6 +755,8 @@ export interface CtemCaseGateRecord {
   comment: string | null;
   reason: { kind: CtemCaseGateReasonKind; runbook?: string } | null;
   passed_at: string | null;
+  /** When a cancelled decision was withdrawn (#4805); absent on an older API. */
+  cancelled_at?: string | null;
   wait_seconds: number | null;
   decision_id: string | null;
   work_item_id: string | null;
