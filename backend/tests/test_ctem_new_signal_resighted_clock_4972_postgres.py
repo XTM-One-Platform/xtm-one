@@ -13,10 +13,10 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import Table, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 - registers every mapper on Base.metadata
@@ -33,8 +33,8 @@ GRACE = store.UNDECIDED_GRACE
 
 
 @asynccontextmanager
-async def _database() -> AsyncIterator[async_sessionmaker]:
-    tables = with_referenced_tables([CtemSignal.__table__])
+async def _database() -> AsyncIterator[async_sessionmaker[Any]]:
+    tables = with_referenced_tables([cast(Table, CtemSignal.__table__)])
     async with scratch_database("ctemgateclk", tables=tables) as db:
         yield db.sessions
 
@@ -69,6 +69,7 @@ async def _record_every_minute(session: Any, org: uuid.UUID, minutes: int) -> Ct
             organization_id=org,
             signal=_vuln(evidence={"cve": "CVE-2026-0001", "software": f"browser {minute % 3}"}),
             recorded_via="listener",
+            recorded_by="system",
             now=at,
         )
         await session.commit()
@@ -107,7 +108,7 @@ async def test_a_re_sighting_never_moves_the_recheck_clock_state_decision_or_cas
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
         first, created = await signals.record_signal(
-            session, organization_id=org, signal=_vuln(), recorded_via="listener", now=T0
+            session, organization_id=org, signal=_vuln(), recorded_via="listener", recorded_by="system", now=T0
         )
         await session.commit()
         assert created and first.gate_attempted_at == T0
@@ -138,7 +139,7 @@ async def test_a_fresh_signal_waits_its_grace_and_an_attempt_restarts_it(monkeyp
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
         row, _ = await signals.record_signal(
-            session, organization_id=org, signal=_vuln(), recorded_via="listener", now=T0
+            session, organization_id=org, signal=_vuln(), recorded_via="listener", recorded_by="system", now=T0
         )
         await session.commit()
         assert await _selected(session, T0 + GRACE - timedelta(seconds=1), monkeypatch) == []
@@ -157,7 +158,7 @@ async def test_a_row_an_older_build_wrote_is_read_by_its_updated_at(monkeypatch:
     async with _database() as sessions, sessions() as session:
         org = await _org(session)
         row, _ = await signals.record_signal(
-            session, organization_id=org, signal=_vuln(), recorded_via="listener", now=T0
+            session, organization_id=org, signal=_vuln(), recorded_via="listener", recorded_by="system", now=T0
         )
         await session.commit()
         # No column before #4972: the migration adds it null, with no backfill.
