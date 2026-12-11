@@ -389,12 +389,13 @@ export default function CtemInventory() {
         infoLabel={t_i18n("About the inventory")}
         actions={
           <span className="flex flex-wrap items-center gap-2">
-              {/* Sources, a secondary action top right (#1367, point 4: a button, not a tab), for administrators only: the
-                  sources API is admin-only (UX round 1 on #1476, B2). Secondary before the filled action, which stays at the
-                  right end (design-system Page-title actions). */}
+              {/* Configuration, a secondary action top right (#1367, point 4: a button, not a tab), for administrators only:
+                  the sources API is admin-only (UX round 1 on #1476, B2). Named and drawn as the Signals page's Configuration
+                  (Sam, 11 Dec 2026): the page holds the inventory's sources and its destinations. Secondary before the filled
+                  action, which stays at the right end (design-system Page-title actions). */}
               {isAdmin && (
                 <Button variant="secondary" className="gap-1.5" onClick={() => navigate(`${INVENTORY_PATH}/sources`)} data-testid="ctem-inventory-sources">
-                  <Icon name="database" size={16} aria-hidden /> {t_i18n("Sources")}
+                  <Icon name="settings" size={16} aria-hidden /> {t_i18n("Configuration")}
                 </Button>
               )}
               {isAdmin && (tab === "assets" || tab === "asset-groups") && (
