@@ -226,7 +226,7 @@ async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
     from tests.test_ctem_case_stall import _case as stall_case
     from tests.test_ctem_case_stall import _session
 
-    case = stall_case(state="validating", updated_at=NOW - timedelta(minutes=5))
+    case = stall_case(state="validating", state_since=NOW - timedelta(days=1), updated_at=NOW - timedelta(minutes=5))
     db, session = _session([case])
     assert await stall.sweep_stalled(session, events=loop.PendingEvents(), now=NOW) == 1
     event: Any = db.added[0]
@@ -235,3 +235,47 @@ async def test_a_validating_case_without_a_retest_item_is_raised() -> None:
     compiled = cast(Any, db.statements[0]).compile(dialect=dialect)
     values = [str(v) for v in compiled.params.values()]
     assert any(":retest:" in v for v in values) and "validating" in values
+
+
+# ── 5. a grace of one window in validating before the retest-less branch applies (#4853) ──
+
+
+def _retest_less_sql(cutoff: datetime) -> tuple[str, dict[str, Any]]:
+    from sqlalchemy import String, cast as sql_cast
+
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_case_stall as stall
+
+    clause = stall._validating_without_retest(sql_cast(CtemCase.id, String), cutoff)
+    dialect: Any = cast(Any, postgresql).dialect()
+    compiled = clause.compile(dialect=dialect)
+    return str(compiled), dict(compiled.params)
+
+
+def test_the_retest_less_branch_waits_one_window_in_validating() -> None:
+    from app.services import ctem_case_stall as stall
+
+    cutoff = NOW - timedelta(hours=stall.stall_hours())
+    sql, params = _retest_less_sql(cutoff)
+    # The case must have entered validating at or before the cutoff.
+    assert "ctem_cases.state_since <=" in sql
+    assert list(params.values()).count(cutoff) == 2  # state_since <= cutoff, and no stalled event after it
+
+
+def _retest_less_applies(case: Any, cutoff: datetime, *, retest_open: bool, raised_since: bool) -> bool:
+    """The rule ``_validating_without_retest`` writes in SQL, evaluated in Python on one case."""
+    return case.state == "validating" and case.state_since <= cutoff and not retest_open and not raised_since
+
+
+def test_a_fresh_validating_case_is_not_raised_and_one_past_the_window_is_raised_once() -> None:
+    from app.services import ctem_case_stall as stall
+
+    cutoff = NOW - timedelta(hours=stall.stall_hours())
+    fresh = SimpleNamespace(state="validating", state_since=NOW - timedelta(minutes=5))
+    old = SimpleNamespace(state="validating", state_since=cutoff - timedelta(minutes=1))
+    assert not _retest_less_applies(fresh, cutoff, retest_open=False, raised_since=False)
+    assert _retest_less_applies(old, cutoff, retest_open=False, raised_since=False)
+    # Once raised, the stalled event inside the window holds it until the next window.
+    assert not _retest_less_applies(old, cutoff, retest_open=False, raised_since=True)
+    sql, _ = _retest_less_sql(cutoff)
+    assert "ctem_case_events.kind =" in sql and "ctem_case_events.at >" in sql
