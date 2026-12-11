@@ -63,7 +63,7 @@ export function catalogMatches(provider: CtemCatalogProvider, query: string, nam
 }
 
 /** The state of an added source on the Sources tab. */
-export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "unrouted";
+export type AddedSourceState = "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
 
 /** @i18n-keys */
 export const ADDED_SOURCE_STATE_LABEL = {
@@ -71,6 +71,7 @@ export const ADDED_SOURCE_STATE_LABEL = {
   paused: "Paused",
   error: "Error",
   not_connected: "Not connected",
+  pass_not_set_up: "Pass not set up",
   unrouted: "Feeds no path",
 } as const satisfies Record<AddedSourceState, string>;
 
@@ -158,6 +159,9 @@ export function sourcesOfPath<T extends Pick<CtemAddedSource, "paths">>(sources:
   return sources.filter((s) => s.paths.includes(pathId));
 }
 
+/** The providers whose source needs no integration: XTM One's own records (backend `NO_INTEGRATION_PROVIDERS`). */
+const NO_INTEGRATION_PROVIDERS: ReadonlySet<string> = new Set(["xtm_one"]);
+
 /** One row of what feeds a path: an added source, or an integration the path's status reads as feeding it. */
 export type PathFeed = CtemAddedSource & {
   /** XTM One's own pass (a source with no integration): built in, never counted as an integration nor removed. */
@@ -182,6 +186,7 @@ export const PATH_FEED_STATE_LABEL = {
   paused: "Paused",
   error: "Error",
   not_connected: "Not connected",
+  pass_not_set_up: "Pass not set up",
   unrouted: "Feeds no path",
 } as const satisfies Record<PathFeedState, string>;
 
@@ -192,8 +197,10 @@ export const PATH_FEED_STATE_LABEL = {
 export function pathFeedState(feed: Pick<PathFeed, "paused" | "status" | "state" | "waiting" | "excluded">): PathFeedState {
   const state = addedSourceState(feed);
   // A row of the path page feeds this path: the source-wide "feeds no path" never applies to it.
-  if (state !== "reading" && state !== "unrouted") return state;
+  if (state !== "reading" && state !== "unrouted" && state !== "pass_not_set_up") return state;
   if (feed.excluded) return "excluded";
+  // A pass that does not run on the source records nothing on any path (B2 of UX round 3 on #4760).
+  if (state === "pass_not_set_up") return state;
   return feed.waiting ? "waiting" : "reading";
 }
 
@@ -229,6 +236,9 @@ export function feedsOfPath(path: Pick<CtemSignalPath, "id" | "sources">, added:
   for (const src of path.sources ?? []) {
     if (!src.bound || src.excluded) continue;
     const integrations = (src.integrations ?? []).filter((i) => i.used);
+    // A source with no integration used here feeds nothing (B1 of UX round 3 on #4760): only a provider that needs no
+    // integration (XTM One's own pass) is the built-in row, never a phantom row of an integration taken off.
+    if (integrations.length === 0 && !NO_INTEGRATION_PROVIDERS.has(src.provider)) continue;
     const refs = integrations.length > 0 ? integrations.map((i) => ({ id: i.id, name: i.name, status: i.status, last: i.last_delivery_at })) : [{ id: "", name: "", status: "", last: null }];
     for (const ref of refs) {
       const key = addedSourceKey({ provider: src.provider, integration_id: ref.id });

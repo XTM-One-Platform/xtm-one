@@ -293,17 +293,18 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
 
 
 #: The states a row of the Sources tab shows, in the order they sort.
-SOURCE_STATES = ("reading", "paused", "error", "not_connected", "unrouted")
+SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
 #: The columns :func:`list_sources` sorts on.
 SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "state", "created")
 
 
-def source_state(paused: bool, status: str, routed: bool = True) -> str:
+def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
     """The state of an added source: paused first, then what its integration says, then its routes. Pure.
 
     The Sources tab draws and filters on this word, so a filter label always matches its rows. A source that
     reads its integration but feeds no trigger path is ``unrouted``, never ``reading``: its findings reach no
-    case (B2 of UX round 1 on #4760).
+    case (B2 of UX round 1 on #4760). A source fed only by a scheduled pass that does not run on its integration
+    is ``pass_not_set_up``, the word of its path settings row (B2 of UX round 3 on #4760).
     """
     if paused:
         return "paused"
@@ -311,7 +312,65 @@ def source_state(paused: bool, status: str, routed: bool = True) -> str:
         return "error"
     if status and status not in ("connected", "active"):
         return "not_connected"
-    return "reading" if routed else "unrouted"
+    if not routed:
+        return "unrouted"
+    return "reading" if pass_set_up else "pass_not_set_up"
+
+
+def _is_pass_key(source_key: str) -> bool:
+    parts = str(source_key).split(":", 2)
+    return len(parts) > 1 and parts[1] == "pass"
+
+
+def pass_set_up(
+    used_keys: Iterable[str], provider: str, integration_id: str, runs_on: Mapping[str, AbstractSet[str]] | None
+) -> bool:
+    """Whether a source's used routes record: False only when every one is a scheduled pass of its provider and that
+    pass does not run on this integration (*runs_on*: per provider, the integration ids the pass runs on). Pure.
+
+    *runs_on* ``None`` (not read) never demotes a source.
+    """
+    keys = list(used_keys)
+    if runs_on is None or provider not in runs_on or not keys or not all(_is_pass_key(k) for k in keys):
+        return True
+    return (integration_id or "").lower() in {i.lower() for i in runs_on[provider]}
+
+
+def pass_runs_on(
+    profile: Any, platform: Mapping[str, AbstractSet[str]], evidence_connected: Iterable[str]
+) -> dict[str, set[str]]:
+    """Per scheduled pass provider, the connected integration ids its pass runs on, by the rule of
+    ``ctem_signal_sources.bound_sources`` (the attack surface pass on its declared integrations when on, the
+    evidence health pass on the one ``resolve_pass`` picks). Pure.
+    """
+    from app.services import ctem_evidence_health as evidence_health
+    from app.services.ctem_signal_sources import ATTACK_SURFACE_PROVIDERS, EVIDENCE_HEALTH_PROVIDERS
+
+    out: dict[str, set[str]] = {}
+    surface = profile.attack_surface
+    declared = {str(i) for i in [surface.integration, *surface.integrations] if i}
+    for provider in ATTACK_SURFACE_PROVIDERS:
+        out[provider] = declared & set(platform.get(provider, set())) if surface.enabled else set()
+    state, picked = evidence_health.resolve_pass(profile.evidence_health, list(evidence_connected))
+    for provider in EVIDENCE_HEALTH_PROVIDERS:
+        on = state == evidence_health.PASS_ON and picked in platform.get(provider, set())
+        out[provider] = {picked} if on else set()
+    return out
+
+
+async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
+    from app.services import ctem_evidence_health as evidence_health
+    from app.services import organization_context as org_context
+    from app.services.ctem_signal_sources import (
+        ATTACK_SURFACE_PROVIDERS,
+        EVIDENCE_HEALTH_PROVIDERS,
+        platform_connected_ids,
+    )
+
+    platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
+    version = await org_context.current_version(db, organization_id)
+    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    return pass_runs_on(profile, platform, await evidence_health.connected_integration_ids(db))
 
 
 def used_paths(
@@ -459,6 +518,12 @@ async def list_sources(
     except Exception:
         maps = None
     path_off, integration_off = maps if maps is not None else ({}, {})
+    # A scheduled pass that does not run on a source's integration records nothing for it (B2 of UX round 3 on
+    # #4760): the source reads Pass not set up, as its path settings row does. A read failure demotes nothing.
+    try:
+        runs_on: dict[str, set[str]] | None = await _pass_runs_on(db, organization_id)
+    except Exception:
+        runs_on = None
     counts = await intake_counts(db, organization_id)
     kinds_of = provider_kinds()
     wanted_states = {s for s in states if s}
@@ -474,7 +539,8 @@ async def list_sources(
         paths = sorted({r[0] for r in mine})
         used = used_paths(mine, source.integration_id, path_off, integration_off)
         excluded_paths = [p for p in paths if p not in used]
-        state = source_state(bool(source.paused), str(integration_status or ""), bool(used))
+        set_up = pass_set_up([r[1] for r in mine if r[0] in used], source.provider, source.integration_id, runs_on)
+        state = source_state(bool(source.paused), str(integration_status or ""), bool(used), set_up)
         produces = kinds_of.get(source.provider, [])
         if wanted_states and state not in wanted_states:
             continue
@@ -517,6 +583,8 @@ __all__ = [
     "list_sources",
     "load_sources",
     "parse_sort",
+    "pass_runs_on",
+    "pass_set_up",
     "provider_kinds",
     "remove_sources",
     "set_paused",

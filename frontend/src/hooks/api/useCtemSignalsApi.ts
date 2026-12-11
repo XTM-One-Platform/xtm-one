@@ -718,8 +718,11 @@ export interface CtemAddedSource {
   status: string;
   /** Paused: intake off, its routes and destinations kept. */
   paused: boolean;
-  /** The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path). */
-  state: "reading" | "paused" | "error" | "not_connected" | "unrouted";
+  /**
+   * The state the Sources tab shows and filters on, computed by the API (`unrouted`: it feeds no trigger path;
+   * `pass_not_set_up`: fed only by a scheduled pass that does not run on its integration).
+   */
+  state: "reading" | "paused" | "error" | "not_connected" | "pass_not_set_up" | "unrouted";
   /** The kinds of finding its provider produces (`vulnerability`, `code_flaw`...). */
   kinds: string[];
   /** Its open findings seen in the last 30 days. */

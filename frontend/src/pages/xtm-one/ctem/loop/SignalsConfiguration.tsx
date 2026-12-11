@@ -405,6 +405,7 @@ const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circ
   paused: { icon: "circle-stop", className: "text-default-secondary" },
   error: { icon: "circle-alert", className: "text-feedback-error-primary" },
   not_connected: { icon: "circle-plus", className: "text-default-secondary" },
+  pass_not_set_up: { icon: "circle-alert", className: "text-feedback-warning-primary" },
   unrouted: { icon: "circle-alert", className: "text-feedback-warning-primary" },
 };
 

@@ -71,6 +71,7 @@ const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
   paused: "neutral",
   error: "red",
   not_connected: "neutral",
+  pass_not_set_up: "yellow",
   unrouted: "yellow",
 };
 

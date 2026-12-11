@@ -48,7 +48,43 @@ def test_a_source_state_reads_paused_first_then_its_integration() -> None:
     assert added.source_state(False, "connected", False) == "unrouted"
     assert added.source_state(True, "connected", False) == "paused"
     assert added.source_state(False, "error", False) == "error"
-    assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected", "unrouted"}
+    assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted"}
+    # B2 of UX round 3 on #4760: a routed source fed only by a pass that does not run on it reads Pass not set up.
+    assert added.source_state(False, "connected", True, False) == "pass_not_set_up"
+    assert added.source_state(True, "connected", True, False) == "paused"
+    assert added.source_state(False, "connected", False, False) == "unrouted"
+
+
+def test_a_source_fed_by_a_pass_that_does_not_run_on_it_is_not_set_up() -> None:
+    """B2 of UX round 3 on #4760: the Sources row, the source page and the path page read the pass's own state."""
+    runs_on = {"shodan": {"S-1"}, "opencrq": set()}
+    assert added.pass_set_up(["shodan:pass"], "shodan", "s-1", runs_on)
+    assert not added.pass_set_up(["shodan:pass"], "shodan", "s-2", runs_on)
+    assert not added.pass_set_up(["opencrq:pass"], "opencrq", "q-1", runs_on)
+    # A source with a route that is not a pass, a provider with no pass, or maps not read is never demoted.
+    assert added.pass_set_up(["shodan:pass", "shodan:listener"], "shodan", "s-2", runs_on)
+    assert added.pass_set_up(["wiz:sync"], "wiz", "w-1", runs_on)
+    assert added.pass_set_up(["shodan:pass"], "shodan", "s-2", None)
+    assert added.pass_set_up([], "shodan", "s-2", runs_on)
+
+
+def test_the_pass_runs_on_the_integrations_the_profile_declares_when_on() -> None:
+    from types import SimpleNamespace
+
+    surface = SimpleNamespace(enabled=True, integration="s-1", integrations=["c-1", "x-9"])
+    health = SimpleNamespace(enabled=None, integration="")
+    profile = SimpleNamespace(attack_surface=surface, evidence_health=health)
+    platform = {"shodan": {"s-1", "s-2"}, "censys": {"c-1"}, "opencrq": {"q-1"}}
+    runs = added.pass_runs_on(profile, platform, ["q-1"])
+    assert runs["shodan"] == {"s-1"}
+    assert runs["censys"] == {"c-1"}
+    assert runs["gti"] == set()
+    assert runs["opencrq"] == {"q-1"}
+    # The attack surface pass switched off runs on nothing: every Shodan source reads Pass not set up.
+    off = SimpleNamespace(
+        attack_surface=SimpleNamespace(enabled=False, integration="s-1", integrations=[]), evidence_health=health
+    )
+    assert added.pass_runs_on(off, platform, ["q-1"])["shodan"] == set()
 
 
 def test_a_route_the_path_settings_take_off_feeds_nothing() -> None:

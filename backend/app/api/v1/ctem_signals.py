@@ -672,7 +672,7 @@ async def list_ctem_added_sources(
     ``provider`` may repeat (the Provider filter is multi-select); ``integration_id`` with one ``provider``
     reads one source (its page). Each row carries the paths it feeds, its
     computed ``state`` (``state`` filters on it: reading, paused,
-    error, not_connected, unrouted), the ``kinds`` of finding its provider produces (``kind`` filters on them), its
+    error, not_connected, pass_not_set_up, unrouted), the ``kinds`` of finding its provider produces (``kind`` filters on them), its
     open findings of 30 days and its last sighting. ``sort`` is ``key:asc|desc`` (name, kinds, paths,
     findings, last_seen, state, created).
     """
