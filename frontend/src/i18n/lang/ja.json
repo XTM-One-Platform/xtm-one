@@ -24048,6 +24048,7 @@
   "Destination": "送信先",
   "Last good push": "最後に成功した送信",
   "Findings pushed": "送信済み",
+  "Findings refreshed": "更新済み",
   "Findings rejected": "却下",
   "Findings withdrawn": "取り下げ",
   "Never pushed": "未送信",
@@ -24231,5 +24232,8 @@
   "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "{module} に送信するすべてのオブジェクト (システム、ソフトウェア、脆弱性、それらのリレーションシップ) に設定されます。なし: マーキングなし。",
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "新規なし: 一致する検出事項 {count, plural, other {# 件}}はすでに {module} にあります。",
   "Nothing found: no open finding matches the filters on the pushed assets.": "該当なし: 送信した資産でフィルターに一致する未解決の検出事項はありません。",
-  "The last run read only part of the findings, so it withdrew nothing.": "前回の実行では検出事項の一部しか読み取れなかったため、何も取り下げていません。"
+  "The last run read only part of the findings, so it withdrew nothing.": "前回の実行では検出事項の一部しか読み取れなかったため、何も取り下げていません。",
+  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "次回の実行で {push, plural, other {# 件の検出事項}}を送信し、送信済みの{refresh, plural, other {# 件の検出事項}}の最終確認日時を更新します。",
+  "Its findings are no longer refreshed from the next run.": "次回の実行から、その検出事項は更新されなくなります。",
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One は {module} に送信した検出事項の更新を停止します。検出事項は最終確認日時に従って古くなります。"
 }
