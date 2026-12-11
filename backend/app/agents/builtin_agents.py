@@ -3585,8 +3585,10 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
         ),
         apply=(
             "Read the case its key names (the case id, else the case of the subject id, found with "
-            "list_ctem_cases) with get_ctem_case, and write the decision on it with "
-            "update_ctem_case gate (outcome answered, the gate, the option chosen, who answered). "
+            "list_ctem_cases) with get_ctem_case. The platform records the person's answer on the case "
+            "itself: when the newest history event of that gate is already answered, do not write it again; "
+            "otherwise write the decision with update_ctem_case gate (outcome answered, the gate, the "
+            "option chosen, who answered). "
             "The answer does not move the case: you decide its next state and set it with "
             "update_ctem_case state and the reason. Approved: run exactly what the ask covered and "
             "continue the loop from that step, writing every result on the case; the case's own work "
