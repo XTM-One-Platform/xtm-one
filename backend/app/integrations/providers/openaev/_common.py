@@ -857,6 +857,79 @@ def destructive_without_cleanup(payload: Any) -> list[str]:
     return destructive_command_markers(str(payload.get("command_content") or ""))
 
 
+#: Removal verbs a cleanup may run on a folder (xtm-one #4900).
+_REMOVE_VERBS = frozenset({"remove-item", "ri", "rm", "rmdir", "rd", "del", "erase"})
+_RECURSIVE_SHORT_FLAG = re.compile(r"^-[fvi]*r[fvi]*$")
+
+
+def _normal_path(raw: str) -> str:
+    """*raw* as a comparable path: unquoted, lower case, backslashes, no trailing
+    separator or wildcard (``C:/X/*`` is ``c:\\x``)."""
+    path = raw.strip().strip("\"'").lower().replace("/", "\\")
+    for suffix in ("\\*.*", "\\*"):
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+    return path.rstrip("\\")
+
+
+def _is_absolute(path: str) -> bool:
+    """Whether a normalised *path* is absolute and below a root (``c:\\`` alone is not)."""
+    return bool(path) and bool(_ABSOLUTE_PATH.match(path + "\\")) and "\\" in path.lstrip("\\")
+
+
+def recursive_cleanup_roots(cleanup: str) -> list[str]:
+    """The absolute folders *cleanup* removes recursively, normalised.
+
+    ``Remove-Item -Recurse X``, ``rm -rf X``, ``rmdir /s X`` and ``del /s X``
+    count; a removal of named files does not.
+    """
+    roots: list[str] = []
+    for tokens in _statements(cleanup or ""):
+        for index, token in enumerate(tokens):
+            verb = re.sub(r"\.exe$", "", token.lower().rsplit("\\", 1)[-1].rsplit("/", 1)[-1])
+            if verb not in _REMOVE_VERBS:
+                continue
+            args = tokens[index + 1 :]
+            lowered = [a.lower() for a in args]
+            recursive = verb in ("rmdir", "rd") and "/s" in lowered
+            recursive = recursive or any(
+                a == "/s" or a.startswith("-rec") or _RECURSIVE_SHORT_FLAG.match(a) for a in lowered
+            )
+            if recursive:
+                named = _flag_value(args, ("-path", "-literalpath"))
+                candidates = [named] if named else _positionals(args, windows=True)
+                for candidate in candidates:
+                    path = _normal_path(candidate)
+                    if _is_absolute(path) and path not in roots:
+                        roots.append(path)
+            break
+    return roots
+
+
+def command_paths(command: str) -> list[str]:
+    """The absolute paths *command* names (written, read or listed), normalised."""
+    found: list[str] = []
+    for tokens in _statements(command or ""):
+        for token in tokens:
+            raw = re.sub(r"^\d?>>?", "", token)
+            for candidate in (raw, raw.split("=", 1)[-1]):
+                path = _normal_path(candidate)
+                if _is_absolute(path) and path not in found:
+                    found.append(path)
+    return found
+
+
+def overlapping_cleanup_roots(cleanup: str, command: str) -> list[str]:
+    """The folders *cleanup* removes recursively that are, or contain, a path
+    *command* names: run side by side, the cleanup deletes the command's files."""
+    used = command_paths(command)
+    return [
+        root
+        for root in recursive_cleanup_roots(cleanup)
+        if any(path == root or path.startswith(root + "\\") for path in used)
+    ]
+
+
 async def read_contract_payload(
     get_json: Callable[[str, str], Awaitable[tuple[Any, str | None]]],
     contract_id: str,
