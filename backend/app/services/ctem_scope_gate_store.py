@@ -548,14 +548,135 @@ async def repository_kinds_included(db: AsyncSession) -> tuple[str, ...]:
     return tuple(sorted(set(left_out_kinds({})) - left_out))
 
 
+#: #5083: the key of a GitHub assets sync's result that lists the repositories its filters leave out.
+LEFT_OUT_REPOSITORIES_KEY = "left_out_repositories"
+#: #5083: the flag each left-out repository kind sets on the facts the gate decides on.
+_KIND_FLAG: dict[str, str] = {kind: flag for flag, kind in gate.REPOSITORY_LEFT_OUT.items()}
+
+
+async def left_out_repositories(db: AsyncSession) -> dict[str, str]:
+    """#5083: the repositories (lower-cased ``owner/name`` to kind) the GitHub assets syncs never import.
+
+    Read from the last result of each enabled GitHub assets sync (the repositories its read left out:
+    ``repo.fork``, ``archived``), kept only for a kind every enabled sync leaves out
+    (:func:`repositories_left_out`). The fork-ness of a signal's repository is read from the repository
+    the sync read, never from the delivery, whose payload may not say it.
+    """
+    from app.models.organization_context import OrganizationContextSync
+
+    kinds = set(await repositories_left_out(db))
+    if not kinds:
+        return {}
+    sync = OrganizationContextSync
+    results = (
+        await db.execute(
+            select(sync.last_result).where(sync.section == "assets", sync.source == "github", sync.enabled.is_(True))
+        )
+    ).scalars()
+    out: dict[str, str] = {}
+    for result in results:
+        names = result.get(LEFT_OUT_REPOSITORIES_KEY) if isinstance(result, dict) else None
+        if isinstance(names, dict):
+            out.update({str(k).lower(): str(v) for k, v in names.items() if str(v) in kinds})
+    return out
+
+
+def _repository_name(evidence: dict[str, Any]) -> str:
+    return str((evidence or {}).get("repository") or "").strip().strip("/").lower()
+
+
 async def _with_repository_scope(db: AsyncSession, facts: gate.SignalFacts) -> gate.SignalFacts:
-    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal."""
-    if facts.source_provider != "github" or not any(
-        facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT
-    ):
+    """#4205: *facts* with the repository kinds the GitHub sync leaves out, read only for a flagged GitHub signal.
+
+    #5083: a GitHub signal whose delivery carries no flag is flagged from the repositories the GitHub assets
+    sync last left out (:func:`left_out_repositories`), so a fork's Dependabot alert is discarded at ingestion.
+    """
+    if facts.source_provider != "github":
         return facts
+    if not any(facts.evidence.get(flag) is True for flag in gate.REPOSITORY_LEFT_OUT):
+        name = _repository_name(facts.evidence)
+        if not name:
+            return facts
+        known = await _session_cached(db, ("github_left_out_repositories",), lambda: left_out_repositories(db))
+        kind = known.get(name)
+        if not kind or kind not in _KIND_FLAG:
+            return facts
+        facts = replace(facts, evidence={**facts.evidence, _KIND_FLAG[kind]: True})
     kinds = await _session_cached(db, ("github_left_out",), lambda: repositories_left_out(db))
     return replace(facts, repositories_left_out=tuple(kinds))
+
+
+#: #5083: waiting signals one clean-up of left-out repositories discards at most per call.
+DISCARD_LEFT_OUT_MAX = 20_000
+#: #5083: repository names per ``IN`` list of that clean-up.
+_DISCARD_NAMES_CHUNK = 500
+
+
+async def discard_left_out_repositories(
+    db: AsyncSession, *, organization_id: uuid.UUID, left_out: dict[str, str], now: datetime | None = None
+) -> int:
+    """#5083: the waiting GitHub signals of the repositories the asset sync leaves out, discarded in bulk.
+
+    A signal waiting ``to_validate`` / ``subject_unresolved`` whose repository is in *left_out* (and of a kind
+    every enabled GitHub assets sync leaves out) is discarded ``repository_not_imported`` with its kind, as
+    the gate would: it can never match an asset, so the source recheck never takes it again. Idempotent; at
+    most :data:`DISCARD_LEFT_OUT_MAX` per call. Answers how many were discarded. The caller commits.
+    """
+    kinds = set(await repositories_left_out(db))
+    wanted = {str(k).lower(): str(v) for k, v in (left_out or {}).items() if str(v) in kinds}
+    if not wanted:
+        return 0
+    at = now or datetime.now(UTC)
+    repository = func.lower(CtemSignal.evidence["repository"].as_string())
+    names = sorted(wanted)
+    discarded = 0
+    for start in range(0, len(names), _DISCARD_NAMES_CHUNK):
+        if discarded >= DISCARD_LEFT_OUT_MAX:
+            break
+        rows = list(
+            (
+                await db.execute(
+                    select(CtemSignal)
+                    .where(
+                        CtemSignal.organization_id == organization_id,
+                        CtemSignal.source_provider == "github",
+                        CtemSignal.state == "to_validate",
+                        CtemSignal.decision["reason_code"].as_string() == "subject_unresolved",
+                        repository.in_(names[start : start + _DISCARD_NAMES_CHUNK]),
+                    )
+                    .limit(DISCARD_LEFT_OUT_MAX - discarded)
+                )
+            ).scalars()
+        )
+        for row in rows:
+            kind = wanted.get(_repository_name(row.evidence or {}))
+            if not kind:
+                continue
+            row.decision = left_out_record(row, kind=kind, at=at)
+            row.state = "discarded"
+            mark_gate_attempt(row, at)
+            discarded += 1
+    return discarded
+
+
+def left_out_record(row: CtemSignal, *, kind: str, at: datetime) -> dict[str, Any]:
+    """#5083: the decision record of a signal discarded because the GitHub sync never imports its repository."""
+    previous = dict(row.decision or {})
+    return {
+        "version": gate.DECISION_VERSION,
+        "inputs": previous.get("inputs") or {},
+        "reconcile": previous.get("reconcile") or {},
+        "scope": None,
+        "policy_checks": [],
+        "severity": None,
+        "sla_hours": None,
+        "outcome": "discarded",
+        "state": "discarded",
+        "reason": f"the repository ({kind}) is left out by the GitHub asset sync, never imported",
+        "reason_code": REPOSITORY_NOT_IMPORTED_CODE,
+        "reason_params": {"reason": kind},
+        "decided_at": at.isoformat(),
+    }
 
 
 async def default_scenario_reader(db: AsyncSession) -> uuid.UUID | None:

@@ -52,8 +52,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
   savepoint too. A signal the live listener decides while a run is between its
   writes and its commit is taken by the next run of the same sync, which
   rechecks even when it writes nothing (`source_recheck_due` reads
-  `rows_written` of this run and of `last_result`); two runs in a row that
-  write nothing never re-gate the backlog. A run that owes the recheck and
+  `rows_written` and `added` of this run and of `last_result`): only a run whose
+  inventory gained an asset makes the recheck due, so a run that only updates
+  assets (every GitHub run moves `last_seen`) never re-decides the backlog. The
+  recheck (source and held) is the signal side of the run: it is tracked as the
+  pass `inventory_signal_recheck` (`get_ctem_pass_outcomes`) and written under
+  `signal_recheck` on the result, never as the inventory's `warning`: a recheck
+  backlog or failure never turns an inventory sync row orange. A GitHub assets
+  run records the repositories its filters leave out (`left_out_repositories`,
+  `owner/name` to `fork` or `archived`, read from `repo.fork` and `archived`);
+  the gate flags a GitHub signal of such a repository even when its delivery
+  carries no `repository_fork` flag, so it is discarded `repository_not_imported`
+  at ingestion, and the run discards the waiting ones in bulk
+  (`signal_recheck.left_out_discarded`). A run that owes the recheck and
   cannot complete it (a provider error, a failed recheck, an exception) records
   `source_recheck_pending` on its `last_result`, so the obligation survives
   until a run decides the backlog. Signals of another source are never read.

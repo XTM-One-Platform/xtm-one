@@ -536,6 +536,23 @@ class CodeRead:
     #: lifecycle (tag ``archived``, status ``inactive``): they only update a record the source already
     #: holds, never create one, and their dependencies are not read.
     archived: list[dict[str, Any]] = field(default_factory=list)
+    #: #5083: the repositories the filters leave out and never import (a fork, an archived one when
+    #: ``include_archived`` is off), lower-cased ``owner/name`` to its kind (``fork``, ``archived``). The
+    #: CTEM gate reads it to discard the signals of such a repository whatever their delivery says.
+    left_out: dict[str, str] = field(default_factory=dict)
+
+
+#: #5083: at most this many left-out repositories are recorded on a run.
+MAX_LEFT_OUT = 2000
+
+
+def left_out_kind(raw: dict[str, Any], filters: dict[str, Any]) -> str:
+    """#5083: ``fork`` or ``archived`` when :func:`keep_repository` leaves *raw* out, else ``""``."""
+    if bool(raw.get("fork") or raw.get("forked_from_project")) and not _flag(filters, "include_forks"):
+        return "fork"
+    if raw.get("archived") and not _flag(filters, "include_archived"):
+        return "archived"
+    return ""
 
 
 def _headers(source: str, token: str) -> dict[str, str]:
@@ -725,8 +742,13 @@ async def read_repositories(
                 continue
             if keep_repository(row, repo, filters):
                 result.rows.append(row)
-            elif archived_only(repo, filters):
+                continue
+            if archived_only(repo, filters):
                 result.archived.append(row)
+            kind = left_out_kind(repo, filters)
+            full_name = str(repo.get("full_name") or repo.get("path_with_namespace") or "").strip().lower()
+            if kind and full_name and len(result.left_out) < MAX_LEFT_OUT:
+                result.left_out[full_name] = kind
         result.total, result.truncated = len(result.rows), cut
         if _flag(filters, "skip_dependencies"):
             return result

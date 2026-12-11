@@ -328,6 +328,8 @@ class ReadResult:
     #: one (a code repository the filters leave out because it is archived, read with its lifecycle). Their
     #: ids count as read: such a record is updated, never reported gone.
     update_only: list[Any] = field(default_factory=list)
+    #: #5083: the repositories a code source's filters leave out (lower-cased ``owner/name`` to its kind).
+    left_out: dict[str, str] = field(default_factory=dict)
     #: An asset group source (#1556): member asset ids per group ``external_id``, each group read whole.
     members: dict[str, list[str]] = field(default_factory=dict)
     #: The source whose asset records those member ids name.
@@ -387,6 +389,8 @@ class ImportPlan:
     #: Group memberships the source answered (#1556), written by :func:`apply_record_import`.
     members: dict[str, list[str]] = field(default_factory=dict)
     members_source: str = ""
+    #: #5083: the repositories the code source's filters leave out, as :class:`ReadResult` reads them.
+    left_out: dict[str, str] = field(default_factory=dict)
 
     @property
     def on_records(self) -> bool:
@@ -1067,6 +1071,7 @@ def plan_record_import(
         organization_id=organization_id,
         members={} if read.error else read.members,
         members_source=read.members_source,
+        left_out={} if read.error else dict(read.left_out),
     )
     excluded = {str(i) for i in excluded_ids or [] if str(i)}
     _attr, name_attr, _cap, local = SOURCED_FIELDS[section]
@@ -2089,6 +2094,7 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     result.repositories = {
         r.external_id: {"name": r.name, "identity_key": r.cloud_resource_id} for r in result.rows if r.external_id
     }
+    result.left_out = dict(read.left_out)
     for row in read.archived:
         try:
             result.update_only.append(AssetEntry.model_validate(row))
