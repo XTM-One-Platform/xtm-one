@@ -24244,5 +24244,10 @@
   "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}",
   "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.",
   "Its findings are no longer refreshed from the next run.": "Its findings are no longer refreshed from the next run.",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen."
+  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.",
+  "None chosen: every source.": "None chosen: every source.",
+  "Every source": "Every source",
+  "Reading the sources...": "Reading the sources...",
+  "No source added yet": "No source added yet",
+  "No matching sources.": "No matching sources."
 }
