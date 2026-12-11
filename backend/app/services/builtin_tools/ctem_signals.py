@@ -48,7 +48,8 @@ _SOURCE = "builtin:ctem_signals"
 EVIDENCE_DESCRIPTION = (
     "Facts and a link. Matched keys (string or list): assets, hostnames, urls, ips; "
     "software, products, cpe (CPE 2.3); cve, cves. Version facts: fixed_version, running_version, "
-    "affected_package, fixes [{product, fixed_version, running_versions}]. Other keys are text."
+    "affected_package, fixes [{product, fixed_version, running_versions}]; version_basis: inferred if "
+    "not read. Other keys are text."
 )
 #: #2883: the version facts the case loop reads from ``evidence``; versions in any other key stay text.
 VERSION_FACT_KEYS: tuple[str, ...] = (
@@ -57,6 +58,7 @@ VERSION_FACT_KEYS: tuple[str, ...] = (
     "installed_version",
     "affected_package",
     "fixes",
+    "version_basis",
 )
 
 

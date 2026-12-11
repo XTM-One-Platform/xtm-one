@@ -211,8 +211,9 @@ GROUP_SCHEMA_CHARS_CEILING: dict[str, int] = {
     # list_shared_state's key_prefix (about 37,870 on 18 Nov 2026); 38,500 with the
     # readable decision card ask (#776: 38,479 on 20 Nov 2026); 39,150 with
     # send_decision_card (#1156: 39,107 on 22 Nov 2026); 39,450 with list_my_notifications
-    # (#2198: 39,401 on 25 Nov 2026).
-    "coordination": 39_450,
+    # (#2198: 39,401 on 25 Nov 2026); 39,700 with set_shared_state's increment_json and
+    # expected_revision (#4763: 39,675 on 11 Dec 2026).
+    "coordination": 39_700,
     # 89,700 with the video spec's quality field (#3357: 89,649 on 1 Dec 2026); 89,800 with get_video_recording's
     # video_id, each step's on-screen times in a scene (#3371: 89,731 on 1 Dec 2026); 90,300 with
     # delete_video_recordings (#3390: 90,261 on 2 Dec 2026); 90,500 with save_browser_profile's hide_app_notices

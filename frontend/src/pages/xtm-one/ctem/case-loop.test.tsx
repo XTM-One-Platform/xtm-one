@@ -41,6 +41,12 @@ describe("caseLoopMarks", () => {
   it("marks an open case whose last validation failed as reopened", () => {
     expect(caseLoopMarks({ state: "new", validations: failed, sla_breached_at: null })).toMatchObject({ reopened: true, escalated: false, closedOnRetest: false });
   });
+  it("never marks a failed initial exposure proof as reopened, only a failed re-test after it (#4802)", () => {
+    const proof = { provider: "openaev", kind: "retest", ref: "p1", result: "failed" as const, at: "x", evidence_type: "exposure" };
+    expect(caseLoopMarks({ state: "validating", validations: [proof], sla_breached_at: null }).reopened).toBe(false);
+    expect(caseLoopMarks({ state: "validating", validations: [proof, ...failed], sla_breached_at: null }).reopened).toBe(true);
+    expect(caseLoopMarks({ state: "validating", validations: [...passed, proof], sla_breached_at: null }).reopened).toBe(false);
+  });
   it("marks an open case past its SLA as escalated", () => {
     expect(caseLoopMarks({ state: "remediating", validations: passed, sla_breached_at: "x" })).toMatchObject({ reopened: false, escalated: true, closedOnRetest: false });
   });

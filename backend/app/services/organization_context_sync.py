@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -874,12 +875,20 @@ async def _run_outbound(
     db: AsyncSession, sync: OrganizationContextSync, owner: User, result: dict[str, Any], *, trigger: str
 ) -> None:
     """An outbound run (#1134 S3): the platform follows the profile; counts are the platform's rows."""
+    from app.services import exposure_distribution as distribution
     from app.services import organization_context_outbound as outbound
     from app.services.audit import log_audit
 
+    previous = sync.last_result if isinstance(sync.last_result, dict) else {}
+    started = time.monotonic()
     plan, ids = await outbound.run_outbound(db, sync, user_id=owner.id, apply=True)
     sync.outbound_ids = ids
     result["direction"] = "outbound"
+    stats = distribution.run_stats(sync, plan)
+    if stats is not None:
+        # #4645: what the run did with its findings, the record the destination health and admin view read.
+        distribution.observe(stats, time.monotonic() - started)
+        result["distribution"] = distribution.distribution_block(stats, previous.get("distribution"), datetime.now(UTC))
     result["added"], result["updated"], result["removed"] = len(plan.create), len(plan.update), len(plan.delete)
     result["skipped_platform_rows"] = len(plan.skipped)
     if plan.error:

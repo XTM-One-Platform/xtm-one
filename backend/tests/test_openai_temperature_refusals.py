@@ -152,4 +152,5 @@ def test_the_chain_error_names_the_refused_parameter() -> None:
     leg = FailoverLeg.of("openai", _temperature_refusal(), model="gpt-6-astra")
     assert leg.status == 400
     assert leg.code == "temperature not supported"
-    assert leg.outcome() == "HTTP 400 temperature not supported"
+    # The provider's message rides along on a refused request (#4779).
+    assert leg.outcome() == f"HTTP 400 temperature not supported ({_REFUSAL})"

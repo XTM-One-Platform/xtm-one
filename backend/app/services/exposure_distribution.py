@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The shared layer of the exposure findings distributors (#4645, distribution S5 of #4639).
+
+Each distributor (OpenCRQ evidence #4646, OpenCTI vulnerabilities #4648, OpenAEV #4647) rides an outbound
+organization sync. This module reads, for any of them, what one run did with the findings and turns it into:
+
+- the ``distribution`` block of the sync's ``last_result`` (pushed, withdrawn, rejected, error, the time of the
+  last good push), the one record the health check and the admin view read;
+- the Prometheus series per destination (findings pushed, withdrawn, rejected, the run duration);
+- the support state: a module that lacks the push answers :data:`NOT_SUPPORTED`, never an error.
+
+A destination is wired by one entry of :data:`_READERS` (OpenCRQ, OpenCTI and OpenAEV since #4787): a module
+without one has no distributor, and its syncs are not destinations. Pure but for the metric writes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from app.core.metrics import get_or_create_counter, get_or_create_histogram
+
+#: The modules a finding can be pushed to, in the order of the Destinations tab.
+DESTINATIONS: tuple[str, ...] = ("opencrq", "opencti", "openaev")
+#: The state of a destination whose module answers it has no push for findings yet (#4639, Sam 10 Dec 2026).
+NOT_SUPPORTED = "Module does not support this push yet"
+
+FINDINGS_PUSHED = get_or_create_counter(
+    "xtmone_distribution_findings_pushed_total",
+    "Exposure findings XTM One pushed to a destination module, per destination (per process).",
+    ["destination"],
+)
+FINDINGS_WITHDRAWN = get_or_create_counter(
+    "xtmone_distribution_findings_withdrawn_total",
+    "Exposure findings XTM One withdrew from a destination module (fixed, purged, out of the filters).",
+    ["destination"],
+)
+FINDINGS_REJECTED = get_or_create_counter(
+    "xtmone_distribution_findings_rejected_total",
+    "Exposure findings a destination module did not take (a failed batch counts each finding of it).",
+    ["destination"],
+)
+RUN_SECONDS = get_or_create_histogram(
+    "xtmone_distribution_run_seconds",
+    "Seconds one distribution run took (the outbound sync carrying the findings), per destination and outcome.",
+    ["destination", "outcome"],
+    buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800),
+)
+
+
+@dataclass(frozen=True)
+class RunStats:
+    """What one run did with the findings of one destination."""
+
+    destination: str
+    pushed: int = 0
+    withdrawn: int = 0
+    rejected: int = 0
+    error: str = ""
+    supported: bool = True
+
+    @property
+    def outcome(self) -> str:
+        if not self.supported:
+            return "not_supported"
+        return "error" if self.error else "ok"
+
+
+def _opencrq_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
+    from app.services import exposure_distribution_opencrq as crq
+
+    if not crq.enabled(filters):
+        return None
+    evidence = plan.evidence if isinstance(getattr(plan, "evidence", None), Mapping) else {}
+    error = str(evidence.get("error") or getattr(plan, "error", "") or "")
+    if crq.NEEDS_OPENCRQ_EVIDENCE in error:
+        return RunStats("opencrq", supported=False)
+    planned = int(evidence.get("push") or 0)
+    return RunStats(
+        "opencrq",
+        pushed=0 if error else planned,
+        withdrawn=0 if error else int(evidence.get("withdraw") or 0),
+        rejected=planned if error else 0,
+        error=error[:500],
+    )
+
+
+def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
+    from app.services import organization_context_opencti_outbound as octi
+
+    if not octi.pushes_findings(filters):
+        return None
+    error = str(getattr(plan, "error", "") or "")
+    if octi.NOT_SUPPORTED in error:
+        return RunStats("opencti", supported=False)
+    planned = len(getattr(plan, "findings", []) or [])
+    return RunStats(
+        "opencti",
+        pushed=0 if error else planned,
+        withdrawn=0 if error else len(getattr(plan, "findings_delete", []) or []),
+        rejected=planned if error else 0,
+        error=error[:500],
+    )
+
+
+def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
+    """The OpenAEV run (#4647): its ``evidence`` is the finding plan's summary (``aevf:`` outbound ids)."""
+    from app.services import exposure_distribution_openaev as aev
+
+    if not aev.enabled(filters):
+        return None
+    evidence = plan.evidence if isinstance(getattr(plan, "evidence", None), Mapping) else {}
+    if str(evidence.get("state") or "") == aev.NOT_SUPPORTED:
+        return RunStats("openaev", supported=False)
+    error = str(evidence.get("error") or getattr(plan, "error", "") or "")
+    planned = int(evidence.get("push") or 0)
+    skipped = evidence.get("skipped") if isinstance(evidence.get("skipped"), Mapping) else {}
+    refused = min(int(skipped.get("rejected") or 0), planned)
+    return RunStats(
+        "openaev",
+        pushed=0 if error else planned - refused,
+        withdrawn=0 if error else int(evidence.get("withdraw") or 0),
+        rejected=planned if error else refused,
+        error=error[:500],
+    )
+
+
+def _opencrq_on(filters: Mapping[str, Any]) -> bool:
+    from app.services import exposure_distribution_opencrq as crq
+
+    return crq.enabled(filters)
+
+
+def _opencti_on(filters: Mapping[str, Any]) -> bool:
+    from app.services import organization_context_opencti_outbound as octi
+
+    return octi.pushes_findings(filters)
+
+
+def _openaev_on(filters: Mapping[str, Any]) -> bool:
+    from app.services import exposure_distribution_openaev as aev
+
+    return aev.enabled(filters)
+
+
+StatsReader = Callable[[Any, Mapping[str, Any]], RunStats | None]
+
+#: ``(sync source, sync section) -> (switched on?, reader of one run)``; a module without a merged
+#: distributor has no entry, so none of its syncs is a destination.
+_READERS: dict[tuple[str, str], tuple[Callable[[Mapping[str, Any]], bool], StatsReader]] = {
+    ("opencrq", "assets"): (_opencrq_on, _opencrq_stats),
+    ("opencti", "assets"): (_opencti_on, _opencti_stats),
+    ("openaev", "assets"): (_openaev_on, _openaev_stats),
+}
+
+
+def _reader(sync: Any) -> tuple[Callable[[Mapping[str, Any]], bool], StatsReader] | None:
+    if str(getattr(sync, "direction", "")) != "outbound":
+        return None
+    return _READERS.get((str(getattr(sync, "source", "")), str(getattr(sync, "section", ""))))
+
+
+def is_destination(sync: Any) -> bool:
+    """Whether *sync* is an outbound sync that carries findings (its distributor wired and switched on)."""
+    reader = _reader(sync)
+    return reader is not None and reader[0](dict(getattr(sync, "filters", None) or {}))
+
+
+def run_stats(sync: Any, plan: Any) -> RunStats | None:
+    """What the run of *sync* that produced *plan* did with its findings; ``None`` when it carries none."""
+    reader = _reader(sync)
+    if reader is None:
+        return None
+    return reader[1](plan, dict(getattr(sync, "filters", None) or {}))
+
+
+# --------------------------------------------------------------------------- purge by source
+
+#: The sync filter key of the purge by source: the providers whose findings never leave for this destination.
+#: A provider added here makes the next run withdraw what it pushed for that source, as any finding that leaves
+#: the filters is withdrawn (the closure rule of every distributor).
+EXCLUDED_PROVIDERS_FILTER = "finding_excluded_providers"
+
+
+def excluded_providers(filters: Mapping[str, Any] | None) -> frozenset[str]:
+    raw = (filters or {}).get(EXCLUDED_PROVIDERS_FILTER)
+    items = raw if isinstance(raw, list) else ([raw] if raw else [])
+    return frozenset(str(p).strip().lower() for p in items if str(p).strip())
+
+
+def keep_finding(finding: Mapping[str, Any], filters: Mapping[str, Any] | None) -> bool:
+    """Whether a finding read for a distributor stays in its run (its source is not purged from it)."""
+    excluded = excluded_providers(filters)
+    return not excluded or str(finding.get("source_provider") or "").strip().lower() not in excluded
+
+
+def with_purged(filters: Mapping[str, Any] | None, provider: str) -> dict[str, Any]:
+    """*filters* with *provider* purged; the purge stays until the source is restored."""
+    out = dict(filters or {})
+    out[EXCLUDED_PROVIDERS_FILTER] = sorted(excluded_providers(out) | {provider.strip().lower()})
+    return out
+
+
+def with_restored(filters: Mapping[str, Any] | None, provider: str) -> dict[str, Any]:
+    out = dict(filters or {})
+    left = sorted(excluded_providers(out) - {provider.strip().lower()})
+    if left:
+        out[EXCLUDED_PROVIDERS_FILTER] = left
+    else:
+        out.pop(EXCLUDED_PROVIDERS_FILTER, None)
+    return out
+
+
+def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
+    """The ``last_result["distribution"]`` block of a run: its counts and the time of the last good push."""
+    previous = previous if isinstance(previous, Mapping) else {}
+    good = stats.supported and not stats.error
+    return {
+        "destination": stats.destination,
+        "supported": stats.supported,
+        "state": "not_supported" if not stats.supported else ("error" if stats.error else "ok"),
+        "pushed": stats.pushed,
+        "withdrawn": stats.withdrawn,
+        "rejected": stats.rejected,
+        "error": stats.error,
+        "last_success_at": now.isoformat() if good else previous.get("last_success_at"),
+    }
+
+
+def observe(stats: RunStats, seconds: float) -> None:
+    """The Prometheus series of one run (per process, see ``app.core.metrics``)."""
+    if stats.pushed:
+        FINDINGS_PUSHED.labels(destination=stats.destination).inc(stats.pushed)
+    if stats.withdrawn:
+        FINDINGS_WITHDRAWN.labels(destination=stats.destination).inc(stats.withdrawn)
+    if stats.rejected:
+        FINDINGS_REJECTED.labels(destination=stats.destination).inc(stats.rejected)
+    RUN_SECONDS.labels(destination=stats.destination, outcome=stats.outcome).observe(max(seconds, 0.0))
+
+
+def destination_view(sync: Any) -> dict[str, Any]:
+    """One destination as the admin view and the health check read it, from the sync's last run."""
+    last = getattr(sync, "last_result", None)
+    block = last.get("distribution") if isinstance(last, Mapping) else None
+    block = block if isinstance(block, Mapping) else {}
+    last_run = getattr(sync, "last_run_at", None)
+    return {
+        "sync_id": str(getattr(sync, "id", "")),
+        "destination": str(getattr(sync, "source", "")),
+        "enabled": bool(getattr(sync, "enabled", True)) and not getattr(sync, "paused_reason", ""),
+        "paused_reason": str(getattr(sync, "paused_reason", "") or ""),
+        "state": str(block.get("state") or ("never_run" if last_run is None else "ok")),
+        "status_text": NOT_SUPPORTED if block.get("state") == "not_supported" else "",
+        "pushed": int(block.get("pushed") or 0),
+        "withdrawn": int(block.get("withdrawn") or 0),
+        "rejected": int(block.get("rejected") or 0),
+        "error": str(block.get("error") or ""),
+        "last_run_at": last_run.isoformat() if last_run else None,
+        "last_success_at": block.get("last_success_at"),
+        "purged_providers": sorted(excluded_providers(getattr(sync, "filters", None))),
+    }

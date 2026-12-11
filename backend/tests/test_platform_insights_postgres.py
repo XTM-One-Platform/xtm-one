@@ -726,3 +726,30 @@ async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):
         assert reads == 2
         too_many = await _call(admin, "query_audit_log", limit=1000)
         assert len(too_many["entries"]) <= 200
+
+
+async def test_the_overview_caveats_carry_the_mixed_versions_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#4843: the previous build still seen past the settle limit serves ``rollout.state`` ``mixed`` and the
+    overview's caveats carry the mixed-versions sentence; never ``draining`` beside it."""
+    from app.services import platform_builds
+    from app.services.platform_insights import overview as overview_module
+
+    new = datetime.now(UTC) - timedelta(minutes=25)
+    last_seen = datetime.now(UTC) - timedelta(seconds=30)
+    windows = [
+        platform_builds.ReleaseWindow("1.0.0 (aaaaaaa)", "1.0.0", "aaaaaaa1", new - timedelta(days=1), last_seen, new),
+        platform_builds.ReleaseWindow("1.1.0 (bbbbbbb)", "1.1.0", "bbbbbbb2", new, last_seen, None),
+    ]
+
+    async def _windows_of(_db: object) -> list[platform_builds.ReleaseWindow]:
+        return list(windows)
+
+    monkeypatch.setattr(overview_module, "release_windows", _windows_of)
+    monkeypatch.setattr(overview_module, "running_build", lambda: ("1.1.0", "bbbbbbb2"))
+    async with _platform() as (_sessions, people, _groups):
+        overview = await _call(people["admin"], "get_platform_overview")
+    assert isinstance(overview, dict)
+    rollout = overview["deployed_build"]["rollout"]
+    assert rollout["state"] == platform_builds.ROLLOUT_MIXED
+    assert rollout["words"].startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert rollout["words"] in overview["caveats"]

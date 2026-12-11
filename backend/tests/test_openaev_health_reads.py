@@ -142,10 +142,12 @@ async def test_data_health_counts_totals_weekly_updates_and_stuck_simulations(mo
 
 async def test_data_health_keeps_going_past_a_refused_search(monkeypatch: pytest.MonkeyPatch) -> None:
     def count(path: str, filters: list[dict[str, Any]]) -> Any:
-        return "403 forbidden" if path == "/api/scenarios/search" else 5
+        return "timed out" if path == "/api/scenarios/search" else 5
 
+    # A read that is not an auth failure keeps the others going; a refused
+    # credential is the whole answer (#4765: test_openaev_health_reads_auth_failure_4765.py).
     out = await _call(monkeypatch, _Counts(count), "get_openaev_data_health")
-    assert "Scenarios: 403 forbidden" in out
+    assert "Scenarios: timed out" in out
     assert "Simulations: total 5" in out
 
 
@@ -163,8 +165,9 @@ async def test_error_rate_counts_errors_per_day_with_the_mean(monkeypatch: pytes
     )
     assert "7-day daily mean 4.0; today 7" in out
     assert "not exposed by the OpenAEV API" in out
-    out = await _call(monkeypatch, _Counts(lambda path, filters: "403 forbidden"), "get_openaev_error_rate")
-    assert out == "OpenAEV error rate: 403 forbidden"
+    # A refused count is the whole answer, error first (#4765: test_openaev_health_reads_auth_failure_4765.py).
+    out = await _call(monkeypatch, _Counts(lambda path, filters: "timed out"), "get_openaev_error_rate")
+    assert out == "OpenAEV error rate: timed out"
 
 
 HEALTH_DATA = {
@@ -333,10 +336,10 @@ async def test_platform_health_answers_version_licence_services_and_links(monkey
 
 async def test_platform_health_keeps_going_past_a_refused_read(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeApi(
-        {"/api/settings": (None, "403 forbidden"), "/api/tenant-settings": ({"xtm_opencti_enable": False}, None)}
+        {"/api/settings": (None, "timed out"), "/api/tenant-settings": ({"xtm_opencti_enable": False}, None)}
     )
     out = await _call(monkeypatch, fake, "get_openaev_platform_health")
-    assert "Platform settings: 403 forbidden" in out
+    assert "Platform settings: timed out" in out
     assert "OpenCTI link: enabled false" in out
 
 
@@ -365,5 +368,7 @@ async def test_expectations_due_count_by_type_overdue_and_oldest(monkeypatch: py
 async def test_expectations_due_none_and_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     out = await _call(monkeypatch, _FakeApi({"/api/injects/expectations": ([], None)}), "list_openaev_expectations_due")
     assert out == "OpenAEV expectations due: none waiting for a result."
-    out = await _call(monkeypatch, _FakeApi({}), "list_openaev_expectations_due")
-    assert out == "OpenAEV expectations due: 404 not found"
+    out = await _call(
+        monkeypatch, _FakeApi({"/api/injects/expectations": (None, "timed out")}), "list_openaev_expectations_due"
+    )
+    assert out == "OpenAEV expectations due: timed out"

@@ -642,7 +642,8 @@ _BLOCKED_WHY_SCHEMA: dict[str, dict] = {
     "ask": {
         "type": "object",
         "description": (
-            "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?}], recommendation: option key, deadline, "
+            "{question, context, options:[{key,label,effect,keeps_waiting?,confirm?,needs_text?}], "
+            "recommendation: option key, deadline, "
             "links:[{label,url}]}. needs_human: all but deadline, links; 2+ options. "
             f"Max chars, cut past: question {MAX_QUESTION_CHARS}, context {MAX_CONTEXT_CHARS}, "
             f"label {MAX_LABEL_CHARS}, effect {MAX_EFFECT_CHARS}. "

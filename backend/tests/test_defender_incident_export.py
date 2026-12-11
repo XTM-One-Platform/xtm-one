@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 
 from app.integrations.providers import defender as df
-from app.tools.base import CallableToolExecutor, ToolCall
+from app.tools.base import CallableToolExecutor, ToolCall, timing_tool_call
 
 _URL = "https://graph.microsoft.com/v1.0/security/incidents"
 _TIMEOUT = (
@@ -70,6 +70,11 @@ def _pages(total: int, size: int = 50) -> list[dict[str, Any]]:
 
 async def _run(monkeypatch, graph: _Graph, name: str, **arguments: Any):
     monkeypatch.setattr(df, "safe_request", graph)
+    return await _run_with_request(monkeypatch, name, **arguments)
+
+
+async def _run_with_request(monkeypatch, name: str, **arguments: Any):
+    """Run *name* with whatever ``safe_request`` stub is installed."""
 
     async def _token(*_a, **_k):
         return "dummy-token"
@@ -330,8 +335,229 @@ async def test_a_failure_after_the_first_page_says_where_to_resume(monkeypatch):
 
     result = await _run(monkeypatch, graph, "list_defender_incidents", count=100)
 
-    assert "50 incident(s) were read before the failure" in result.content
+    # The 50 incidents read are returned, labelled partial, with the failing page to resume from.
+    assert "Incident 49" in result.content
+    assert "Partial result: the read stopped on an error" in result.content
+    assert "server error (500)" in result.content
     assert f"page_token={_URL}?$skiptoken=p50" in result.content
+    assert "do not repeat the same call" in result.content
+
+
+@pytest.mark.asyncio
+async def test_a_server_error_after_pages_keeps_the_json_export_partial(monkeypatch):
+    """#4770: a 5xx takes the same path as a timeout: what was read, partial, a token and a hint."""
+    error = "Error: Microsoft Defender server error (500) while trying to list incidents."
+    graph = _Graph([*_skip_pages(100), error])
+
+    result = await _run(
+        monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+    )
+
+    assert not result.is_error
+    body = json.loads(result.content)
+    assert body["count"] == 100
+    assert body["partial"] is True
+    assert body["error"] == error
+    assert _skip_of(body["next_page"]) == "100"
+    assert "output='text'" in body["hint"]
+    # A 5xx is not a timeout: the page is not tried a second time.
+    assert len(graph.calls) == 3
+
+
+def _skip_of(url: str) -> str:
+    return dict(parse_qsl(urlsplit(url).query))["$skip"]
+
+
+def _skip_pages(total: int) -> list[dict[str, Any]]:
+    """Pages of 50 that Graph ends without @odata.nextLink, so the export reads on with $skip."""
+    return [{"value": [_incident(n) for n in range(start, start + 50)]} for start in range(0, total, 50)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output", ["text", "json"])
+async def test_a_page_timing_out_twice_keeps_the_incidents_already_read(monkeypatch, output):
+    """#4770: pages 1-8 answer 50 incidents, page 9 times out twice."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _Graph([*_skip_pages(400), _TIMEOUT, _TIMEOUT])
+
+    result = await _run(
+        monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output=output
+    )
+
+    assert not result.is_error
+    assert len(graph.calls) == 10
+    if output == "json":
+        body = json.loads(result.content)
+        assert body["count"] == 400
+        assert [inc["id"] for inc in body["value"]] == [str(n) for n in range(400)]
+        assert body["partial"] is True
+        assert "timed out" in body["error"]
+        assert _skip_of(body["next_page"]) == "400"
+    else:
+        assert "Incident 0" in result.content
+        assert "Incident 399" in result.content
+        assert "Partial result: the read stopped on an error" in result.content
+        token = result.content.split("page_token=")[1].split()[0]
+        assert _skip_of(token) == "400"
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_call_failing_on_its_first_page_answers_the_same_token(monkeypatch):
+    """#4770: a call started from a page token whose first page times out twice."""
+    token = f"{_URL}?%24top=50&%24filter=createdDateTime+ge+2026-06-01T00%3A00%3A00Z&%24skip=400"
+    graph = _Graph([_TIMEOUT, _TIMEOUT])
+
+    result = await _run(monkeypatch, graph, "list_defender_incidents", page_token=token, output="json")
+
+    assert "timed out" in result.content
+    assert f"resume with page_token={token}" in result.content
+    assert "narrow created_after / created_before or lower count" in result.content
+    assert len(graph.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_first_call_failing_on_its_first_page_answers_a_token(monkeypatch):
+    graph = _Graph([_TIMEOUT, _TIMEOUT])
+
+    result = await _run(monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", output="json")
+
+    assert "timed out" in result.content
+    token = result.content.split("page_token=")[1].split()[0]
+    assert token.startswith(f"{_URL}?")
+    assert _skip_of(token) == "0"
+    assert "createdDateTime ge 2026-06-01T00:00:00Z" in dict(parse_qsl(urlsplit(token).query))["$filter"]
+
+
+@pytest.mark.asyncio
+async def test_the_time_budget_returns_what_was_read_with_a_page_token(monkeypatch):
+    """#4770: every page within its own timeout, the call's total budget reached."""
+    clock = iter(range(0, 10_000, 60))
+    monkeypatch.setattr(df.time, "monotonic", lambda: next(clock))
+    graph = _Graph(_skip_pages(500))
+
+    result = await _run(
+        monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+    )
+
+    assert not result.is_error
+    body = json.loads(result.content)
+    # Started at 0, pages read at 60 and 120: the third check (180 s) is past the 150 s budget.
+    assert body["count"] == 150
+    assert "partial" not in body
+    assert "error" not in body
+    assert _skip_of(body["next_page"]) == "150"
+    assert len(graph.calls) == 3
+
+
+class _SlowGraph(_Graph):
+    """A _Graph whose every GET takes *seconds* on a fake monotonic clock."""
+
+    def __init__(self, answers: list[dict[str, Any] | str], seconds: float):
+        super().__init__(answers)
+        self.now = 0.0
+        self.seconds = seconds
+
+    def clock(self) -> float:
+        return self.now
+
+    async def __call__(self, _client, method, url, provider, op, **kwargs):
+        self.now += self.seconds
+        return await super().__call__(_client, method, url, provider, op, **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("output", ["text", "json"])
+async def test_the_call_timeout_stops_before_a_page_that_cannot_finish(monkeypatch, output):
+    """#4830: a 30 s call timeout and 12 s pages answer what was read before 30 s, partial, with a token."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _SlowGraph(_skip_pages(500), seconds=12)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+
+    with timing_tool_call(30):
+        result = await _run(
+            monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output=output
+        )
+
+    assert not result.is_error
+    # Budget 20 s: page 1 ends at 12 s, a second 12 s page would end past it.
+    assert graph.now < 30
+    assert len(graph.calls) == 1
+    # The page request's own timeout is capped to the budget left.
+    assert graph.calls[0]["timeout"] == 20
+    assert graph.calls[0]["max_total_seconds"] == 20
+    if output == "json":
+        body = json.loads(result.content)
+        assert body["count"] == 50
+        assert body["partial"] is True
+        assert "time limit (30 s)" in body["stopped"]
+        assert "do not repeat the same call" in body["hint"]
+        assert _skip_of(body["next_page"]) == "50"
+    else:
+        assert "Incident 49" in result.content
+        assert "Partial result: the read stopped before this call's time limit (30 s)." in result.content
+        assert "do not repeat the same call" in result.content
+        token = result.content.split("page_token=")[1].split()[0]
+        assert _skip_of(token) == "50"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call_timeout", [None, 300])
+async def test_without_a_tighter_call_timeout_the_150_s_budget_is_unchanged(monkeypatch, call_timeout):
+    """#4830: no known timeout (or one above the budget): pages run to 150 s, no per-request cap."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _SlowGraph(_skip_pages(1000), seconds=12)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+
+    with timing_tool_call(call_timeout):
+        result = await _run(
+            monkeypatch, graph, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+        )
+
+    body = json.loads(result.content)
+    # 13 pages: the check after the 13th (156 s) is the first past 150 s.
+    assert len(graph.calls) == 13
+    assert body["count"] == 650
+    assert "partial" not in body
+    assert _skip_of(body["next_page"]) == "650"
+    assert all("timeout" not in call and "max_total_seconds" not in call for call in graph.calls)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_past_the_call_deadline_is_not_made(monkeypatch):
+    """#4830: a page timing out at the deadline keeps what was read and is not tried again."""
+    monkeypatch.setattr(df, "_INCIDENTS_JSON_INLINE_CHARS", 10_000_000)
+    graph = _SlowGraph([*_skip_pages(50), _TIMEOUT, _TIMEOUT], seconds=5)
+    monkeypatch.setattr(df.time, "monotonic", graph.clock)
+    real = graph.__call__
+
+    async def _slow_timeout(_client, method, url, provider, op, **kwargs):
+        if len(graph.calls) == 1:
+            graph.now += 30  # the second page times out at its capped timeout
+        return await real(_client, method, url, provider, op, **kwargs)
+
+    monkeypatch.setattr(df, "safe_request", _slow_timeout)
+
+    with timing_tool_call(40):
+        result = await _run_with_request(
+            monkeypatch, "list_defender_incidents", created_after="2026-06-01", count=1000, output="json"
+        )
+
+    body = json.loads(result.content)
+    assert len(graph.calls) == 2
+    assert body["count"] == 50
+    assert body["partial"] is True
+    assert _skip_of(body["next_page"]) == "50"
+
+
+def test_the_budget_follows_the_call_timeout():
+    assert df._incidents_budget(None) is None
+    assert df._incidents_budget(0) is None
+    assert df._incidents_budget(30) == 20
+    # A very short call keeps half of it rather than nothing.
+    assert df._incidents_budget(12) == 6
+    # A call timeout that leaves the fixed budget whole changes nothing.
+    assert df._incidents_budget(160) is None
+    assert df._incidents_budget(300) is None
 
 
 @pytest.mark.asyncio

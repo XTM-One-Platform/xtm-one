@@ -2,8 +2,8 @@
 
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
-Each repair (#4367, #4418, #4380, #4383, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
+#4435, #4897) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -42,6 +42,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
     from app.services.ctem_cases_store import run_merged_work_cleanup
     from app.services.ctem_copy_simulation import run_upgrade_sweep
+    from app.services.ctem_cross_case_cancel_repair import run_upgrade_repair as cross_case_cancel
     from app.services.ctem_decision_executor import run_upgrade_repair as executor_refile
     from app.services.ctem_detection_gap_merge import run_upgrade_merge
     from app.services.ctem_gate_answer import run_upgrade_repair as gate_answer
@@ -51,13 +52,18 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_past_due_repair import run_upgrade_repair as past_due
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
     from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
+    from app.services.detection_desk_gap_reconcile import run_upgrade_repair as desk_gap_reconcile
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
 
     return [
         ("ctem-family-key-repair", ctem_family_key_repair.run_upgrade_repair),
         ("ctem-finding-subject-repair", ctem_finding_subject_repair.run_upgrade_repair),
         ("ctem-detection-gap-merge", run_upgrade_merge),
+        # #4897: the desk's open gaps keyed, folded and cleared of cancelled remediations, after the merge.
+        ("ctem-detection-desk-gap-reconcile", desk_gap_reconcile),
         ("ctem-past-due-repair", past_due),
+        # #4802: the items another case's close cancelled, reopened while their own case is open.
+        ("ctem-cross-case-cancel-repair", cross_case_cancel),
         ("ctem-gate-answer-repair", gate_answer),
         ("ctem-openaev-link-repair", openaev_link),
         ("ctem-openaev-copy-repair", openaev_copy),

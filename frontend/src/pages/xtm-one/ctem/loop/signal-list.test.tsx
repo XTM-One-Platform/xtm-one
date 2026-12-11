@@ -87,6 +87,9 @@ function Probe() {
   return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
 }
 
+/** The destination modules answer of the next renderPage (#4787); reset after each test. */
+const destinations: { answer: unknown } = { answer: { modules: [], not_supported_text: "" } };
+
 function renderPage(
   entry: string,
   list: { total: number; counts: Record<string, number>; signals: CtemSignal[] },
@@ -94,6 +97,7 @@ function renderPage(
   cases?: { state: string }[],
 ) {
   get.mockImplementation(async (url: string) => {
+    if (url.startsWith("/exposure-findings/destination-modules")) return destinations.answer;
     if (url.startsWith("/ctem-signals/paths")) return { paths };
     if (url.startsWith("/ctem-cases")) {
       if (!cases) throw new Error("no cases read in this test");
@@ -119,6 +123,7 @@ const location = () => screen.getByTestId("location").textContent ?? "";
 afterEach(() => {
   get.mockReset();
   auth.admin = false;
+  destinations.answer = { modules: [], not_supported_text: "" };
 });
 
 describe("signals routes", () => {
@@ -416,24 +421,24 @@ describe("Signals summary strip", () => {
 });
 
 describe("Signals configuration page (#4640)", () => {
-  it("draws no tabs on the list and opens the configuration's Sources tab from the Configuration button", async () => {
+  it("draws no tabs on the list and opens the configuration's Overview tab from the Configuration button", async () => {
     renderPage("/ctem/signals", { total: 0, counts: {}, signals: [] });
     expect(screen.queryByRole("tablist")).toBeNull();
     const button = await screen.findByTestId("ctem-signals-configuration");
     expect(button.textContent).toContain("Configuration");
     expect(screen.queryByTestId("ctem-signals-sources-count")).toBeNull();
     fireEvent.click(button);
-    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/sources"));
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/overview"));
     expect(await screen.findByTestId("ctem-signals-configuration-page")).toBeTruthy();
   });
 
-  it("draws its own page: the back link first, the title, three tabs, no summary strip", async () => {
+  it("draws its own page: the back link first, the title, four tabs with the Overview first, no summary strip", async () => {
     renderPage("/ctem/signals/configuration/paths", { total: 0, counts: {}, signals: [] });
     const page = await screen.findByTestId("ctem-signals-configuration-page");
     const back = within(page).getByRole("button", { name: "Back to Signals" });
     expect(page.firstElementChild).toBe(back);
     expect(within(page).getByRole("heading", { name: "Signals configuration" })).toBeTruthy();
-    expect(within(page).getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Sources", "Paths", "Destinations"]);
+    expect(within(page).getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Overview", "Sources", "Paths", "Destinations"]);
     expect(await within(page).findByTestId("ctem-signal-sources-page")).toBeTruthy();
     expect(screen.queryByTestId("ctem-signals-summary")).toBeNull();
     expect(screen.queryByTestId("ctem-signals-page")).toBeNull();
@@ -442,28 +447,56 @@ describe("Signals configuration page (#4640)", () => {
     expect(await screen.findByTestId("ctem-signals-page")).toBeTruthy();
   });
 
-  it("opens the former sources link on the Paths tab, its query kept", async () => {
+  it("opens the former sources link of one path on that path's page (#4686 slice 3a)", async () => {
     renderPage("/ctem/signals/sources?path=code_flaw", { total: 0, counts: {}, signals: [] });
-    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths?path=code_flaw"));
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/paths/code_flaw"));
   });
 
-  it("shows the three destinations off and coming", async () => {
+  it("shows each destination's live state, never Coming (#4787)", async () => {
+    auth.admin = true;
+    const view = (module: string, state: string) => ({
+      module,
+      state,
+      kinds: ["vulnerability"],
+      filterable: module !== "opencti",
+      sync_id: state === "on" ? "s-1" : null,
+      run_as_user_id: null,
+      filters: {},
+      destination:
+        state === "on"
+          ? { sync_id: "s-1", state: "ok", pushed: 12, withdrawn: 1, rejected: 0, error: "", last_run_at: null, last_success_at: null, purged_providers: [] }
+          : null,
+    });
+    destinations.answer = { modules: [view("opencrq", "on"), view("opencti", "off"), view("openaev", "not_supported")], not_supported_text: "" };
     renderPage("/ctem/signals/configuration/destinations", { total: 0, counts: {}, signals: [] });
-    const cards = await screen.findAllByTestId("ctem-signals-destination");
-    expect(cards.map((c) => c.getAttribute("data-module"))).toEqual(["opencrq", "opencti", "openaev"]);
-    for (const card of cards) {
-      expect(within(card).getByText("Coming")).toBeTruthy();
-      expect(within(card).getByRole("switch").getAttribute("aria-checked")).toBe("false");
-    }
+    await waitFor(() => expect(screen.getAllByTestId("ctem-signals-destination-state")).toHaveLength(3));
+    const cards = screen.getAllByTestId("ctem-signals-destination");
+    expect(cards.map((c) => [c.getAttribute("data-module"), c.getAttribute("data-state")])).toEqual([
+      ["opencrq", "on"],
+      ["opencti", "off"],
+      ["openaev", "not_supported"],
+    ]);
+    expect(screen.queryByText("Coming")).toBeNull();
+    expect(within(cards[0]).getByTestId("ctem-destination-counts").textContent).toContain("12");
+    expect(within(cards[1]).getByTestId("ctem-destination-enable")).toBeTruthy();
+    expect(within(cards[2]).queryByTestId("ctem-destination-enable")).toBeNull();
   });
 
-  it("draws the read-only Sources table with no required marker and no fixed column width", async () => {
+  it("lists only the added sources, paths as a plain count, with no fixed column width (#4686)", async () => {
     auth.admin = true;
     get.mockImplementation(async (url: string) => {
-      if (url.startsWith("/exposure-findings/intake")) {
+      if (url.startsWith("/integrations")) return [];
+      if (url.startsWith("/ctem-signals/added-sources/catalog")) {
+        return { providers: [{ provider: "aikido", needs_integration: true, kinds: ["secret"], paths: ["code_flaw"], sources: [] }] };
+      }
+      if (url.startsWith("/ctem-signals/added-sources")) {
+        expect(url).toContain("limit=25");
         return {
-          integrations: [
-            { integration_id: "i1", provider: "aikido", name: "Aikido", enabled: true, kinds: ["secret"], paths: [], findings_30d: 3, last_seen_at: null },
+          total: 1,
+          offset: 0,
+          limit: 25,
+          sources: [
+            { provider: "aikido", integration_id: "i1", name: "Aikido", status: "connected", paused: false, origin: "person", created_by: null, created_at: null, paths: ["code_flaw", "new_exposure"] },
           ],
         };
       }
@@ -477,7 +510,12 @@ describe("Signals configuration page (#4640)", () => {
         </Routes>
       </MemoryRouter>,
     );
-    const row = await screen.findByTestId("ctem-signals-intake-row");
+    const row = await screen.findByTestId("ctem-signals-source-row");
+    // A plain count, never N/N (#4686 refinement point 2).
+    expect(within(row).getByTestId("ctem-signals-source-paths").textContent).toBe("2 paths");
+    expect(within(row).getByTestId("ctem-signals-source-state").getAttribute("data-state")).toBe("reading");
+    expect(within(row).queryByRole("switch")).toBeNull();
+    expect(screen.getByTestId("ctem-signals-add-source")).toBeTruthy();
     const table = row.closest("table") as HTMLTableElement;
     // UX r1 B2: a read-only table carries no required marker.
     expect(within(table).queryByLabelText("Required")).toBeNull();

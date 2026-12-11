@@ -1202,7 +1202,7 @@ def test_preserves_supported_keywords():
     kind = out["properties"]["kind"]
     assert kind["enum"] == ["a", "b"]
     assert kind["description"] == "d"
-    # minItems (0 or 1) is API-enforced by Anthropic and must survive.
+    # minItems (0 or 1) is API-enforced by Anthropic and must survive (#4779 strips the rest).
     assert out["properties"]["tags"]["minItems"] == 1
     assert out["additionalProperties"] is False
 

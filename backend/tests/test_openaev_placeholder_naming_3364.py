@@ -4,9 +4,10 @@ OpenAEV builds a scenario from a security coverage with one disabled
 placeholder per technique no payload covers ("[T1572] Placeholder - Windows
 x86_64"). Once the CTEM loop authors the action and moves the placeholder onto
 it ('replace', or 'update' to another version), the inject is named
-"[T1572] <label>" after the contract, its description says what covers it, and
-it is enabled. A title the caller passes, and any inject that is not a
-placeholder, are left alone.
+"[T1572] <label>" after the contract and its description says what covers it.
+Its enabled state is the stored one (a placeholder is disabled) unless the
+caller passes ``enabled`` (#4822). A title the caller passes, and any inject
+that is not a placeholder, are left alone.
 """
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ async def _run(monkeypatch: pytest.MonkeyPatch, api: _Api, **arguments: Any) -> 
 
 
 @pytest.mark.asyncio
-async def test_replace_names_the_placeholder_after_its_action_and_enables_it(monkeypatch):
+async def test_replace_names_the_placeholder_after_its_action_and_keeps_it_disabled(monkeypatch):
     api = _Api(PLACEHOLDER)
     content = await _run(monkeypatch, api, action="replace", inject_id="i1", injector_contract_id="c-new")
 
@@ -102,10 +103,11 @@ async def test_replace_names_the_placeholder_after_its_action_and_enables_it(mon
     body = create["json"]
     assert body["inject_title"] == "[T1572] Protocol tunneling over DNS (Windows)"
     assert body["inject_description"] == "Covers T1572 with the action Protocol tunneling over DNS (Windows)."
-    assert body["inject_enabled"] is True
+    assert body["inject_enabled"] is False
     assert body["inject_asset_groups"] == ["g1"]
     assert "Placeholder" not in content
     assert "named after the action that covers it" in content
+    assert "New inject i2 is disabled" in content
 
 
 @pytest.mark.asyncio
@@ -115,7 +117,39 @@ async def test_update_to_another_version_names_the_placeholder_too(monkeypatch):
 
     [put] = api.of("put", "/api/scenarios/s1/injects/i1")
     assert put["json"]["inject_title"] == "[T1572] Protocol tunneling over DNS (Windows)"
-    assert put["json"]["inject_enabled"] is True
+    assert put["json"]["inject_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_replace_with_enabled_true_enables_the_new_inject(monkeypatch):
+    api = _Api(PLACEHOLDER)
+    content = await _run(
+        monkeypatch, api, action="replace", inject_id="i1", injector_contract_id="c-new", enabled=True
+    )
+
+    [create] = api.of("post", "/api/scenarios/s1/injects")
+    assert create["json"]["inject_enabled"] is True
+    assert create["json"]["inject_title"] == "[T1572] Protocol tunneling over DNS (Windows)"
+    assert "New inject i2 is enabled." in content
+
+
+@pytest.mark.asyncio
+async def test_replacing_an_enabled_inject_keeps_it_enabled(monkeypatch):
+    stored = {**PLACEHOLDER, "inject_title": "Wi-Fi harvest", "inject_enabled": True}
+    api = _Api(stored)
+    content = await _run(monkeypatch, api, action="replace", inject_id="i1", injector_contract_id="c-new")
+
+    [create] = api.of("post", "/api/scenarios/s1/injects")
+    assert create["json"]["inject_enabled"] is True
+    assert "New inject i2 is enabled." in content
+
+
+def test_the_tool_documents_enabled_for_replace():
+    [tool] = [t for t in build_tools(TOKEN, CallableToolExecutor()) if t.name == "manage_openaev_inject"]
+    assert "enabled state unless enabled is passed" in tool.description
+    enabled = tool.input_schema["properties"]["enabled"]["description"]
+    assert "replace" in enabled
+    assert "update" in enabled
 
 
 @pytest.mark.asyncio

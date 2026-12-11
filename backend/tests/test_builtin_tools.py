@@ -708,6 +708,40 @@ async def test_get_full_task_result_short_answer_is_unchanged(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_get_full_task_result_names_a_partial_answer_above_its_first_window(monkeypatch):
+    """#4755: a completed answer stored partial, output_invalid, starts with
+    the partial line on its first window only; the rest reads as stored."""
+    errors = ["(root): the JSON answer only parsed after a repair that dropped part of it"]
+
+    async def _result(*_args: Any, **_kwargs: Any) -> Any:
+        return {
+            "task_id": "t",
+            "status": "completed",
+            "result": '{"a": 1 "b" 2}',
+            "error": None,
+            "result_file_ids": [],
+            "partial": True,
+            "stop_reason": "output_invalid",
+            "schema_errors": errors,
+        }
+
+    monkeypatch.setattr("app.services.sub_agent.get_task_result", _result)
+    _, executor = build_sub_agent_tools(
+        db=SimpleNamespace(),
+        user_id=str(uuid.uuid4()),
+        parent_agent_id=str(uuid.uuid4()),
+        handover_agents=[SimpleNamespace(id=uuid.uuid4(), name="Helper")],
+    )
+    task_id = str(uuid.uuid4())
+
+    first = await _full(executor, task_id=task_id)
+    assert first.startswith("partial (output_invalid): the JSON answer is not valid as written: ")
+    assert first.endswith('{"a": 1 "b" 2}')
+    later = await _full(executor, task_id=task_id, offset=3)
+    assert not later.startswith("partial")
+
+
+@pytest.mark.asyncio
 async def test_get_task_result_says_a_long_answer_pages(monkeypatch):
     executor = _completed_executor(monkeypatch, _sections_answer())
     task_id = str(uuid.uuid4())

@@ -179,6 +179,10 @@ def format_case_chat_prompt(ctx: CaseChatContext) -> str:
             "to talk about it or act on it. Every question is about THIS case unless they say otherwise; "
             "never ask which case. Read it with get_ctem_case first, then answer or act as the user."
         ),
+        (
+            "Answer in this chat turn yourself: the user is reading the answer as it streams. Never start a "
+            "background task, a sub-agent task or a work item to answer a question about the case."
+        ),
     ]
     for line in (
         _line("State", case.get("state")),

@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from app.services.sandbox_workspace import hooks
+from app.services.sandbox_workspace import commands, edit_hooks, hooks
 
 ROOT = "/tmp/workspace"  # noqa: S108 - the container path the hooks see, never a host file
 FLOW_SETTINGS = json.dumps(
@@ -175,6 +175,60 @@ def test_exit_2_refuses_a_pre_edit_and_hands_back_post_edit_findings() -> None:
 def test_a_failing_hook_never_blocks(kwargs: dict[str, Any], why: str) -> None:
     got = hooks.verdict(hooks.PRE_EDIT, **kwargs)
     assert not got.refused and why in got.failed
+
+
+def _claude(command: str) -> hooks.HookSpec:
+    return hooks.HookSpec(name="h", event=hooks.POST_EDIT, argv=("sh", "-c", command))
+
+
+@pytest.mark.parametrize(
+    ("command", "program", "stack"),
+    [
+        ('bash "${CLAUDE_PLUGIN_ROOT}/hooks/lint_artifact.sh"', "bash", hooks.SHELL_STACK),
+        ('python3 "${CLAUDE_PLUGIN_ROOT}/hooks/guard_approval.py"', "python3", "python"),
+        ("/usr/bin/env python3.12 x.py", "python3.12", "python"),
+        ("FOO=1 exec node lint.mjs", "node", "node"),
+        ("uv run tools/lint.py", "uv", "python"),
+        ("./scripts/check.sh", "check.sh", hooks.SHELL_STACK),
+        ('"unbalanced', '"unbalanced', hooks.SHELL_STACK),
+    ],
+)
+def test_the_program_of_a_hook_command_picks_its_stack(command: str, program: str, stack: str) -> None:
+    spec = _claude(command)
+    assert hooks.hook_program(spec) == program
+    assert hooks.hook_stack(spec) == stack
+
+
+def test_a_declared_argv_names_its_program() -> None:
+    spec = hooks.HookSpec(name="d", event=hooks.PRE_EDIT, argv=("node", "guard.mjs"))
+    assert hooks.hook_stack(spec) == "node"
+
+
+TOOLCHAIN_IMAGES = frozenset({"python", "toolchain-python", "toolchain-node"})
+
+
+def test_a_bash_hook_runs_on_an_image_carrying_bash() -> None:
+    spec = _claude('bash "${CLAUDE_PLUGIN_ROOT}/hooks/lint_artifact.sh"')
+    assert edit_hooks.hook_image(spec, TOOLCHAIN_IMAGES) == "toolchain-python"
+    assert edit_hooks.hook_image(spec, frozenset({"python", "nodejs-dev"})) == "nodejs-dev"
+
+
+def test_a_python_or_node_hook_runs_on_its_stack_image() -> None:
+    assert edit_hooks.hook_image(_claude("python3 guard.py"), TOOLCHAIN_IMAGES) == "toolchain-python"
+    assert edit_hooks.hook_image(_claude("node lint.mjs"), TOOLCHAIN_IMAGES) == "toolchain-node"
+
+
+def test_a_declared_image_wins_and_no_match_falls_back_to_the_default() -> None:
+    declared = hooks.HookSpec(name="d", event=hooks.PRE_EDIT, argv=("bash", "x.sh"), image="custom")
+    assert edit_hooks.hook_image(declared, TOOLCHAIN_IMAGES) == "custom"
+    assert edit_hooks.hook_image(_claude("bash x.sh"), frozenset({"python"})) == commands.DEFAULT_IMAGE_KEY
+
+
+def test_the_hook_command_carries_the_chosen_image() -> None:
+    spec = _claude("bash lint.sh")
+    command = edit_hooks.hook_command(spec, "flow", "{}", max_timeout=60, known_images=TOOLCHAIN_IMAGES)
+    assert command.image == "toolchain-python"
+    assert command.argv[-3:] == ("sh", "-c", "bash lint.sh")
 
 
 def test_a_silent_success_lets_the_edit_through() -> None:

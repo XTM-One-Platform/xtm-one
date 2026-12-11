@@ -696,8 +696,11 @@ describe("the work item detail", () => {
       expect(ask_agent.textContent).toContain("Re-check is sent to Notion Agent");
       fireEvent.click(within(ask_agent).getByTestId("work-item-ask-agent-explain"));
       const draft = sessionStorage.getItem("copilot:chat-input-draft:new") ?? "";
-      expect(draft).toContain(item().id);
+      // The id goes beside the message, never in what the person reads (#4884).
+      expect(draft).not.toContain(item().id);
+      expect(draft).toContain(item().title);
       expect(draft).toContain("Explain in plain words");
+      expect(sessionStorage.getItem("copilot:chat-input-draft:work-item")).toBe(item().id);
       expect(sessionStorage.getItem("copilot:chat-input-draft:agent")).toBe("agent-1");
       expect(sessionStorage.getItem("copilot:chat-input-draft:autosend")).toBe("1");
       expect(onClose).toHaveBeenCalledTimes(1);

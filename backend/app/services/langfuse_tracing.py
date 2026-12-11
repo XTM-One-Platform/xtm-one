@@ -3163,6 +3163,46 @@ def start_loop_span(
     )
 
 
+FINALIZE_DELIVERY_OBSERVATION_KIND = "finalize_delivery"
+
+
+def start_finalize_delivery_span(
+    parent_ctx: dict | None,
+    *,
+    tool_name: str,
+    content_chars: int,
+    serialize_ms: int,
+    streamed: bool,
+) -> dict | None:
+    """Open a child span timing the delivery of a terminal tool's final answer.
+
+    The finalize fast path ends the loop on a trusted tool's result: what
+    follows the tool span (handing the already serialised final content to
+    the caller's token stream) used to leave no observation, so a
+    multi-megabyte answer showed as minutes of silent time after the tool.
+    The span records the size and the serialisation time as input; the
+    caller closes it with :func:`end_span` and the stream time as output.
+    Never carries the content itself.
+    """
+    return _start_child_observation(
+        parent_ctx,
+        as_type="span",
+        name=f"finalize:{tool_name}",
+        span_type="SPAN",
+        input_payload={
+            "tool": tool_name,
+            "content_chars": content_chars,
+            "serialize_ms": serialize_ms,
+            "streamed": streamed,
+        },
+        metadata={
+            "observation_kind": FINALIZE_DELIVERY_OBSERVATION_KIND,
+            "tool_name": tool_name,
+        },
+        log_label="start_finalize_delivery_span",
+    )
+
+
 def start_llm_generation(
     parent_ctx: dict | None,
     *,

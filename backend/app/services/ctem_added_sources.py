@@ -12,7 +12,8 @@ single list of what feeds the CTEM signals.
 - :func:`add_sources` adds integrations (idempotent); :func:`set_paused` pauses
   (intake off, routes kept) or resumes them; :func:`remove_sources` removes them and
   the routes that name them.
-- :func:`list_sources` answers one page, searched and filtered on the server.
+- :func:`list_sources` answers one page, searched, filtered and sorted on the server, each row with
+  its computed state, the kinds of finding it produces and its findings of 30 days.
 
 No recording point reads this list yet: they keep reading the exclusion lists and
 the intake switches until the slice that writes the sources and routes effective at
@@ -23,7 +24,8 @@ No model call.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ctem_added_source import ADDED_SOURCE_ORIGINS, CtemAddedSource
 from app.models.ctem_signal_route import ALL_INTEGRATIONS, CtemSignalRoute
 from app.services.ctem_signal_routes import NO_INTEGRATION_PROVIDERS
-from app.services.ctem_signal_sources import OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
+from app.services.ctem_signal_sources import INVENTORY_PASS, OAUTH_DEFAULT_INTEGRATION, PATH_SOURCES
 
 #: The provider of a custom webhook source (``ctem_webhook_sources.PROVIDER``).
 WEBHOOK_PROVIDER = "webhook"
@@ -54,6 +56,10 @@ class SourceRef:
 
     provider: str
     integration_id: str = ""
+
+
+#: The product name a source with no integration reads by, never its provider key (B6 on #4736).
+NO_INTEGRATION_NAMES: dict[str, str] = {INVENTORY_PASS[0]: "XTM One"}
 
 
 def _clean(ref: SourceRef) -> SourceRef:
@@ -286,24 +292,182 @@ async def load_sources(db: AsyncSession, organization_id: uuid.UUID) -> dict[Sou
     return {SourceRef(r[0], r[1] or ""): bool(r[2]) for r in rows}
 
 
+#: The states a row of the Sources tab shows, in the order they sort.
+SOURCE_STATES = ("reading", "paused", "error", "not_connected", "pass_not_set_up", "unrouted")
+#: The columns :func:`list_sources` sorts on.
+SORT_KEYS = ("name", "kinds", "paths", "findings", "last_seen", "state", "created")
+
+
+def source_state(paused: bool, status: str, routed: bool = True, pass_set_up: bool = True) -> str:
+    """The state of an added source: paused first, then what its integration says, then its routes. Pure.
+
+    The Sources tab draws and filters on this word, so a filter label always matches its rows. A source that
+    reads its integration but feeds no trigger path is ``unrouted``, never ``reading``: its findings reach no
+    case (B2 of UX round 1 on #4760). A source fed only by a scheduled pass that does not run on its integration
+    is ``pass_not_set_up``, the word of its path settings row (B2 of UX round 3 on #4760).
+    """
+    if paused:
+        return "paused"
+    if status == "error":
+        return "error"
+    if status and status not in ("connected", "active"):
+        return "not_connected"
+    if not routed:
+        return "unrouted"
+    return "reading" if pass_set_up else "pass_not_set_up"
+
+
+def _is_pass_key(source_key: str) -> bool:
+    parts = str(source_key).split(":", 2)
+    return len(parts) > 1 and parts[1] == "pass"
+
+
+def pass_set_up(
+    used_keys: Iterable[str], provider: str, integration_id: str, runs_on: Mapping[str, AbstractSet[str]] | None
+) -> bool:
+    """Whether a source's used routes record: False only when every one is a scheduled pass of its provider and that
+    pass does not run on this integration (*runs_on*: per provider, the integration ids the pass runs on). Pure.
+
+    *runs_on* ``None`` (not read) never demotes a source.
+    """
+    keys = list(used_keys)
+    if runs_on is None or provider not in runs_on or not keys or not all(_is_pass_key(k) for k in keys):
+        return True
+    return (integration_id or "").lower() in {i.lower() for i in runs_on[provider]}
+
+
+def pass_runs_on(
+    profile: Any, platform: Mapping[str, AbstractSet[str]], evidence_connected: Iterable[str]
+) -> dict[str, set[str]]:
+    """Per scheduled pass provider, the connected integration ids its pass runs on, by the rule of
+    ``ctem_signal_sources.bound_sources`` (the attack surface pass on its declared integrations when on, the
+    evidence health pass on the one ``resolve_pass`` picks). Pure.
+    """
+    from app.services import ctem_evidence_health as evidence_health
+    from app.services.ctem_signal_sources import ATTACK_SURFACE_PROVIDERS, EVIDENCE_HEALTH_PROVIDERS
+
+    out: dict[str, set[str]] = {}
+    surface = profile.attack_surface
+    declared = {str(i) for i in [surface.integration, *surface.integrations] if i}
+    for provider in ATTACK_SURFACE_PROVIDERS:
+        out[provider] = declared & set(platform.get(provider, set())) if surface.enabled else set()
+    state, picked = evidence_health.resolve_pass(profile.evidence_health, list(evidence_connected))
+    for provider in EVIDENCE_HEALTH_PROVIDERS:
+        on = state == evidence_health.PASS_ON and picked in platform.get(provider, set())
+        out[provider] = {picked} if on else set()
+    return out
+
+
+async def _pass_runs_on(db: AsyncSession, organization_id: uuid.UUID) -> dict[str, set[str]]:
+    from app.services import ctem_evidence_health as evidence_health
+    from app.services import organization_context as org_context
+    from app.services.ctem_signal_sources import (
+        ATTACK_SURFACE_PROVIDERS,
+        EVIDENCE_HEALTH_PROVIDERS,
+        platform_connected_ids,
+    )
+
+    platform = await platform_connected_ids(db, ATTACK_SURFACE_PROVIDERS + EVIDENCE_HEALTH_PROVIDERS)
+    version = await org_context.current_version(db, organization_id)
+    profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
+    return pass_runs_on(profile, platform, await evidence_health.connected_integration_ids(db))
+
+
+def used_paths(
+    routes: Iterable[Sequence[Any]],
+    integration_id: str,
+    path_off: Mapping[str, AbstractSet[tuple[str, ...]]],
+    integration_off: Mapping[str, AbstractSet[str]],
+) -> set[str]:
+    """The paths of *routes* (``trigger_path, source_key, integration_id``) the recorders read as fed. Pure.
+
+    A route records nothing on its path when the path map takes its source key off the path, or the integration
+    map takes this source's integration off the key (the maps of ``ctem_signal_sources.routed_maps``).
+    """
+    iid = (integration_id or "").lower()
+    out: set[str] = set()
+    for route in routes:
+        path, key = str(route[0]), str(route[1])
+        if tuple(key.split(":", 2)) in path_off.get(path, set()):
+            continue
+        if iid and iid in integration_off.get(key, set()):
+            continue
+        out.add(path)
+    return out
+
+
+def provider_kinds() -> dict[str, list[str]]:
+    """The kinds of finding each provider produces, by the paths it can feed (``PATH_KINDS``). Pure."""
+    from app.services.exposure_findings import PATH_KINDS
+
+    out: dict[str, set[str]] = {}
+    for path, sources in PATH_SOURCES.items():
+        for s in sources:
+            if path in PATH_KINDS:
+                out.setdefault(s.provider, set()).add(PATH_KINDS[path])
+    return {p: sorted(k) for p, k in out.items()}
+
+
+def parse_sort(sort: str) -> tuple[str, bool]:
+    """``key:asc`` or ``key:desc`` into (key, descending); an unknown key sorts on the name."""
+    key, _, direction = (sort or "").partition(":")
+    key = key.strip().lower()
+    return (key if key in SORT_KEYS else "name"), direction.strip().lower() == "desc"
+
+
+def _sort_value(row: dict[str, Any], key: str) -> Any:
+    if key == "kinds":
+        return ", ".join(row["kinds"])
+    if key == "paths":
+        return len(row["paths"])
+    if key == "findings":
+        return row["findings_30d"]
+    if key == "last_seen":
+        return row["last_seen_at"] or ""
+    if key == "state":
+        return SOURCE_STATES.index(row["state"])
+    if key == "created":
+        return row["created_at"] or ""
+    return str(row["name"] or "").lower()
+
+
+def sort_rows(rows: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    """*rows* in the order *sort* names, the name then the provider breaking ties. Pure."""
+    key, descending = parse_sort(sort)
+    tie = sorted(rows, key=lambda r: (str(r["name"] or "").lower(), r["provider"], r["integration_id"]))
+    return sorted(tie, key=lambda r: _sort_value(r, key), reverse=descending)
+
+
 async def list_sources(
     db: AsyncSession,
     organization_id: uuid.UUID,
     *,
     q: str = "",
-    provider: str = "",
+    providers: Iterable[str] = (),
+    integration_id: str = "",
     paused: bool | None = None,
+    states: Iterable[str] = (),
+    kinds: Iterable[str] = (),
+    sort: str = "name:asc",
     offset: int = 0,
     limit: int = 50,
 ) -> dict[str, Any]:
-    """One page of the added sources, searched on the integration name and the provider, provider then name order.
+    """One page of the added sources, searched, filtered and sorted on the server.
 
     Each row: ``provider``, ``integration_id``, ``name`` (the integration's, the webhook source's, or the
-    provider), ``status``, ``paused``, ``origin``, ``created_by``, ``created_at`` and ``paths``: the
-    trigger paths a route of this source feeds (its own integration, or every integration).
+    provider), ``status``, ``state`` (:func:`source_state`), ``paused``, ``origin``, ``created_by``,
+    ``created_at``, ``paths`` (the trigger paths a route of this source feeds: its own integration, or
+    every integration), ``kinds`` (what its provider produces), ``findings_30d`` and ``last_seen_at`` (its
+    open findings seen in 30 days and its last sighting). *providers*, *states* and *kinds* keep the rows
+    carrying one of them; *integration_id* keeps the rows of that integration (with one provider, the one
+    source a source page reads, whatever its rank among the others); *sort* is ``key:asc|desc`` over
+    :data:`SORT_KEYS`. The organization's added sources are one bounded list (one row per integration of a
+    signal provider), read whole, then filtered, sorted and paged, so a sort on a computed column (paths,
+    state, findings) orders every match, not one page.
     """
     from app.models.ctem_webhook_source import CtemWebhookSource
     from app.models.integration import Integration
+    from app.services.exposure_findings import intake_counts
 
     limit = max(1, min(limit, MAX_PAGE))
     offset = max(0, offset)
@@ -330,14 +494,14 @@ async def list_sources(
     if q.strip():
         like = f"%{q.strip().lower()}%"
         stmt = stmt.where(or_(func.lower(name).like(like), CtemAddedSource.provider.like(like)))
-    if provider:
-        stmt = stmt.where(CtemAddedSource.provider == provider.strip().lower())
+    wanted_providers = sorted({p.strip().lower() for p in providers if p and p.strip()})
+    if wanted_providers:
+        stmt = stmt.where(CtemAddedSource.provider.in_(wanted_providers))
+    if integration_id:
+        stmt = stmt.where(CtemAddedSource.integration_id == integration_id)
     if paused is not None:
         stmt = stmt.where(CtemAddedSource.paused.is_(paused))
-    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
-    rows = (
-        await db.execute(stmt.order_by(CtemAddedSource.provider, func.lower(name)).offset(offset).limit(limit))
-    ).all()
+    rows = (await db.execute(stmt)).all()
     routes = (
         await db.execute(
             select(CtemSignalRoute.trigger_path, CtemSignalRoute.source_key, CtemSignalRoute.integration_id).where(
@@ -345,33 +509,71 @@ async def list_sources(
             )
         )
     ).all()
+    # What the recorders read (B1 of UX round 2 on #4760): a route the path settings take off records nothing, so
+    # the source does not feed that path; a source whose every route is taken off is never Reading signals.
+    from app.services.ctem_signal_sources import routed_maps
+
+    try:
+        maps = await routed_maps(db, organization_id)
+    except Exception:
+        maps = None
+    path_off, integration_off = maps if maps is not None else ({}, {})
+    # A scheduled pass that does not run on a source's integration records nothing for it (B2 of UX round 3 on
+    # #4760): the source reads Pass not set up, as its path settings row does. A read failure demotes nothing.
+    try:
+        runs_on: dict[str, set[str]] | None = await _pass_runs_on(db, organization_id)
+    except Exception:
+        runs_on = None
+    counts = await intake_counts(db, organization_id)
+    kinds_of = provider_kinds()
+    wanted_states = {s for s in states if s}
+    wanted_kinds = {k for k in kinds if k}
     out = []
-    for source, label, state in rows:
+    for source, label, integration_status in rows:
         if source.provider == WEBHOOK_PROVIDER:
             keys = {f"{WEBHOOK_PROVIDER}:{WEBHOOK_PROVIDER}:{source.integration_id}"}
         else:
             keys = _route_keys(source.provider)
         wanted = {ALL_INTEGRATIONS, source.integration_id}
-        paths = sorted({r[0] for r in routes if r[1] in keys and (r[2] or ALL_INTEGRATIONS) in wanted})
+        mine = [r for r in routes if r[1] in keys and (r[2] or ALL_INTEGRATIONS) in wanted]
+        paths = sorted({r[0] for r in mine})
+        used = used_paths(mine, source.integration_id, path_off, integration_off)
+        excluded_paths = [p for p in paths if p not in used]
+        set_up = pass_set_up([r[1] for r in mine if r[0] in used], source.provider, source.integration_id, runs_on)
+        state = source_state(bool(source.paused), str(integration_status or ""), bool(used), set_up)
+        produces = kinds_of.get(source.provider, [])
+        if wanted_states and state not in wanted_states:
+            continue
+        if wanted_kinds and not wanted_kinds.intersection(produces):
+            continue
+        seen = counts.get((source.integration_id or "").lower(), {})
         out.append(
             {
                 "provider": source.provider,
                 "integration_id": source.integration_id,
-                "name": label,
-                "status": state,
+                "name": label if source.integration_id else NO_INTEGRATION_NAMES.get(source.provider, label),
+                "status": integration_status,
+                "state": state,
                 "paused": source.paused,
                 "origin": source.origin,
                 "created_by": source.created_by,
                 "created_at": source.created_at.isoformat() if source.created_at else None,
                 "paths": paths,
+                "excluded_paths": excluded_paths,
+                "kinds": produces,
+                "findings_30d": int(seen.get("findings_30d", 0)),
+                "last_seen_at": seen.get("last_seen_at"),
             }
         )
-    return {"total": int(total), "offset": offset, "limit": limit, "sources": out}
+    ordered = sort_rows(out, sort)
+    return {"total": len(ordered), "offset": offset, "limit": limit, "sources": ordered[offset : offset + limit]}
 
 
 __all__ = [
     "MAX_PAGE",
     "MAX_SOURCES_PER_CALL",
+    "SORT_KEYS",
+    "SOURCE_STATES",
     "WEBHOOK_PROVIDER",
     "AddedSourceError",
     "SourceRef",
@@ -380,6 +582,12 @@ __all__ = [
     "catalog_providers",
     "list_sources",
     "load_sources",
+    "parse_sort",
+    "pass_runs_on",
+    "pass_set_up",
+    "provider_kinds",
     "remove_sources",
     "set_paused",
+    "sort_rows",
+    "source_state",
 ]

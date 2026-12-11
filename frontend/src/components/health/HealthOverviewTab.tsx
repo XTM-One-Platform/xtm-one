@@ -54,6 +54,7 @@ import {
   categoryLabel,
   checkRecommendation,
   checkTitle,
+  destinationEvidenceValue,
   evidenceLabel,
   evidenceTime,
   findingTenant,
@@ -121,12 +122,15 @@ function evidenceValue(value: unknown, t: Translate): string {
 /** The evidence as translated label and value pairs. */
 function evidenceLines(finding: HealthFinding, intl: Pick<IntlShape, "formatDate">, t: Translate): [string, string][] {
   const values = (finding.evidence?.values ?? {}) as Record<string, unknown>;
-  // A quota period is a word to translate (UX round 2 B2 on #634: never "month" raw).
+  const destination = finding.check_id === "xtm_one.distribution_destination";
+  // A quota period is a word to translate (UX round 2 B2 on #634: never "month" raw); a findings destination
+  // reads its product name and its state's cause (UX round 1 B1, B2 on #4740).
   const lines = Object.entries(values).map(
     ([key, value]) =>
       [
         evidenceLabel(key, t),
-        key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceValue(value, t),
+        (destination ? destinationEvidenceValue(key, value, t) : null) ??
+          (key === "period" && typeof value === "string" ? periodLabel(value, t) : key.endsWith("_at") ? evidenceTime(value, intl, t) : evidenceValue(value, t)),
       ] as [string, string],
   );
   const threshold = finding.evidence?.threshold;

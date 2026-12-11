@@ -159,4 +159,17 @@ describe("WhoCanUseItCard", () => {
     expect(screen.getByText("Runs with it: no assignment.")).toBeTruthy();
     expect(screen.getByText("Runs with it: 1 assignment.")).toBeTruthy();
   });
+
+  it("says each person enters their own API key on a share without the key", () => {
+    exposure.data = answer([{ ...groupPath, usable: false }]);
+    render(<WhoCanUseItCard integration={{ ...integration, auth_type: "api_key" } as Integration} agents={[]} />);
+    expect(screen.getByText("Shared without the API key: they enter their own.")).toBeTruthy();
+    expect(screen.queryByText("Shared without the connected account: they connect their own.")).toBeNull();
+  });
+
+  it("keeps the connected-account wording on an OAuth share without the account", () => {
+    exposure.data = answer([{ ...groupPath, usable: false }]);
+    render(<WhoCanUseItCard integration={{ ...integration, auth_type: "oauth" } as Integration} agents={[]} />);
+    expect(screen.getByText("Shared without the connected account: they connect their own.")).toBeTruthy();
+  });
 });

@@ -182,7 +182,7 @@ def test_a_derived_control_carries_its_source_and_the_note_names_it() -> None:
     derived = reach.parse_control({"target": "app.example.com:443", "answered": True, "source": "inventory"})
     assert derived == {"target": "app.example.com:443", "answered": True, "source": "inventory"}
     assert reach.control_note(derived, "22/tcp filtered").startswith(
-        "reachability control app.example.com:443 (derived from the inventory) answered."
+        "- Reachability control: app.example.com:443 answered (derived from the inventory)"
     )
     egress = reach.parse_control({"target": "scanner", "answered": True, "source": "egress_self_check"})
     assert "(scanner egress self-check)" in reach.control_note(cast(dict[str, Any], egress), "")
@@ -241,7 +241,7 @@ async def test_a_derived_inventory_control_that_answered_makes_all_filtered_not_
     )
     entry = case.validations[-1]
     assert entry["result"] == "not_exposed" and entry["conclusive"] is True
-    assert "(derived from the inventory) answered." in entry["note"]
+    assert "answered (derived from the inventory)" in entry["note"]
     assert case.state == "resolved"
 
 
@@ -256,7 +256,8 @@ def test_a_dead_derived_control_is_still_an_egress_fault() -> None:
     dead = reach.parse_control({"target": "app.example.com:443", "answered": False, "source": "inventory"})
     assert dead is not None and dead["answered"] is False
     source = inspect.getsource(tools)
-    # Whatever its source, a control that did not answer returns before record_validation is reached.
-    assert 'if checked is not None and not checked["answered"]:' in source
+    # Whatever its source, a control that did not answer returns before record_validation is reached;
+    # a pending control (answered None, #4772) is recorded, never an egress fault.
+    assert 'if checked is not None and checked["answered"] is False:' in source
     fault = source.index("reach.alert_scanner_egress")
     assert fault < source.index("await case_loop.record_validation(", fault - 2000)

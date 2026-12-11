@@ -272,6 +272,19 @@ decision). Tests: `backend/tests/test_ctem_scope_gate.py`.
    decision records `version_rule` (`ctem_scope_gate.VERSION_RULE`); the retry
    pass decides once more any one recorded under an older rule, so a change to
    the version check reaches the held backlog, 500 per pass, oldest first.
+   **An inferred version is never proven** (#4876): a `new_vulnerability`
+   signal whose evidence carries `version_basis: inferred` (or `unverified`,
+   `deduced`, `assumed`), or `version_verified: false`, goes `to_validate`
+   with `version_not_verified` and `reconcile.version_basis: inferred` unless
+   a reached hop is `version_verified` (a versioned installed row) or a
+   proving verdict holds, even when the evidence names the host: a named host
+   proves the host, not the version, so KEV never opens a case on it. Free
+   text such as a title saying "version inferred" is never read. The signal
+   tool documents the field. The vulnerability policy backfill
+   (`ctem_scope_gate_backfill`, repair version `4876`) closes at the next boot
+   an open `new`, `analyzing` or `waiting_decision` case whose every signal
+   leaves on that recorded inference (a gate held by a person gets the close
+   proposed instead), cancelling its pending decision.
    **A read that did not answer is retried** (#2542): an unresolved decision
    whose `cve_lookup` or `threat_lookup` is not `read`, `not needed` or
    `not applicable` is written with `incomplete: true`, `lookup_attempts` (the
@@ -464,6 +477,13 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+A surface signal raised by a passive TLS posture drift (`crypto_change` on its
+evidence) that names no CVE and does not flag quantum-vulnerable cryptography
+is capped at P3 the same way (#4790), `severity_capped_by` `crypto_drift`: a
+drift confirms no weakness until an active check does. A protocol version
+drift is raised at all only below the accepted floor (`CTEM_TLS_MIN_VERSION`,
+default TLS 1.2): TLS 1.3 then TLS 1.2 joins the baseline silently.
+
 ### 4.1 OpenAEV findings: the class before the policy (#4557)
 
 An OpenAEV `finding_created` signal is classified after the accepted risks
@@ -543,7 +563,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
-  "severity_capped_by": "no_exposure_recorded (#4243, only when capped)",
+  "severity_capped_by": "no_exposure_recorded (#4243) | crypto_drift (#4790) | finding_severity_inferred_link (#4557), only when capped",
   "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",

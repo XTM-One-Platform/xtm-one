@@ -991,9 +991,9 @@ export interface AllowedChannel {
   group: string;
 }
 
-/** Whose account the people an OAuth integration is shared with act with:
- * the share choice as stored - `shared` (its connected account) or
- *  `per_user` ("Don't share my connected account": each authorizes their own). */
+/** Whose account the people an OAuth or API key integration is shared with act with:
+ * the share choice as stored - `shared` (its connected account or key) or
+ *  `per_user` ("Don't share my connected account" / "Don't share my API key": each uses their own). */
 type CredentialMode = "shared" | "per_user";
 
 /** A person's own account on a `per_user` integration: its state, never its secret. */
@@ -1001,6 +1001,8 @@ interface UserCredentialStatus {
   /** `connected` / `error` / `reauthorize`. */
   status: string;
   has_access_token: boolean;
+  /** An API key integration (#4714): whether the person saved a key of their own. */
+  has_api_key?: boolean;
   token_expires_at: string | null;
   connected_at: string | null;
   updated_at: string | null;
@@ -2337,8 +2339,9 @@ export interface Agent {
   llm_provider_id: string | null;
   llm_model: string | null;
   /** "routing" = runs on the platform routing model, ignoring the fields above;
-   *  "decision" = each turn asks the decision model one choice question (`config.decision`). */
-  llm_model_source?: "routing" | "decision" | null;
+   *  "decision" = each turn asks the decision model one choice question (`config.decision`);
+   *  "flow" = each turn runs the flow `config.flow` names. */
+  llm_model_source?: "routing" | "decision" | "flow" | null;
   /** LLM temperature override (0.0–2.0). null = provider default. */
   temperature: number | null;
   /** Reasoning effort for thinking/reasoning models. null = platform default. */
@@ -6664,6 +6667,8 @@ export interface WorkItemAskOption {
   confirm?: boolean;
   /** Answering with it records the answer and leaves the item waiting, nothing dispatched (#1719, #2500). */
   keeps_waiting?: boolean;
+  /** Its answer is a value the person types: refused without the text, the card requires the field (#4794). */
+  needs_text?: boolean;
 }
 
 /** `work_items.ask` (#9437): the question a person answers, as the agent wrote it. */
@@ -6674,6 +6679,8 @@ export interface WorkItemAsk {
   /** The whole context when the card's cap cut `context` (#2800): written by the platform, shown under "Full context". */
   context_full?: string | null;
   options?: WorkItemAskOption[];
+  /** How the card words the text field of a `needs_text` option (#4794). */
+  text_label?: string | null;
   /** The key of the option the agent recommends. */
   recommendation?: string | null;
   /** When the answer is needed, ISO-8601 UTC. */

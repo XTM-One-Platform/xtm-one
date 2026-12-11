@@ -7,7 +7,8 @@ from risk quantification scenario runs, the cost and the expected loss after are
 supplied with no source. The call is refused with a readable reason pointing to
 ``not_priced_reason`` before any gate or threshold is read, so no gate passes, no
 case moves and no ticket follows. A figure left out reads "not priced" on the card,
-per field, and the approval threshold only ever reads sourced figures.
+per field, and the approval threshold only ever reads sourced figures. Since #4791 an
+expected loss counts only as a before/after pair, so the accepted variants carry a pair or no loss.
 """
 
 from __future__ import annotations
@@ -52,19 +53,20 @@ def test_a_source_over_its_room_is_refused() -> None:
 
 
 def test_the_same_option_with_the_unsourced_figures_left_out_is_accepted_and_reads_not_priced() -> None:
-    option = {k: v for k, v in _REPLAY.items() if k not in ("cost", "expected_loss_after")}
+    option = {k: v for k, v in _REPLAY.items() if k not in ("cost", "expected_loss_before", "expected_loss_after")}
+    option["sources"] = {}
     option["not_priced_reason"] = "no what-if or treatment plan for this option"
     (parsed,) = rd.parse_options([option])
-    assert parsed.cost is None and parsed.expected_loss_after is None and parsed.expected_loss_before == 1702
+    assert parsed.cost is None and parsed.expected_loss_after is None and parsed.expected_loss_before is None
     effect = rd.option_effect(parsed, figures=True, currency="EUR")
-    assert effect.startswith("cost not priced; expected loss 1,702 EUR before, not priced after")
-    assert "not priced: no what-if or treatment plan for this option" in effect
+    assert effect == "not priced: no what-if or treatment plan for this option"
     assert "unknown" not in effect
 
 
 def test_the_threshold_rule_reads_sourced_figures_only() -> None:
-    """An unsourced figure never reaches ``decide``: under a threshold the sourced loss decides."""
-    option = {k: v for k, v in _REPLAY.items() if k not in ("cost", "expected_loss_after")}
+    """An unsourced figure never reaches ``decide``: under a threshold the sourced loss pair decides."""
+    option = {k: v for k, v in _REPLAY.items() if k != "cost"}
+    option["sources"] = {"expected_loss": "what-if scanner connected"}
     parsed = rd.parse_options([option])
     within = rd.decide(parsed, "connect_scanner", gate_waits=False, gate_by="level low", approval_threshold=2000)
     assert not within.waits and "1702" in within.reason

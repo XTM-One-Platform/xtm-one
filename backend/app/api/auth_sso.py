@@ -30,7 +30,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from types import SimpleNamespace
@@ -691,6 +691,13 @@ async def _sync_user_groups(
     neither), for the caller to drop the user's cached quota resolution once
     the change has committed.
     """
+
+    async def _reroute_emptied(group_ids: Iterable[uuid.UUID]) -> None:
+        # A group the sign-in left with no active member reroutes the decisions waiting on it (#4799).
+        from app.services.work_item_group_reroute import reroute_emptied_groups
+
+        await reroute_emptied_groups(db, group_ids, why="SAML sync removed the last active member of its group")
+
     # Load ALL memberships in one query — the unique constraint is on
     # (group_id, user_id) regardless of source, so we must know about
     # every existing row to avoid insert conflicts.
@@ -720,6 +727,7 @@ async def _sync_user_groups(
         for membership in removed:
             await db.delete(membership)
         if removed:
+            await _reroute_emptied([m.group_id for m in removed])
             logger.info(
                 "SAML group sync for %s: removed %d SAML memberships (no groups in assertion)",
                 user.email,
@@ -745,6 +753,17 @@ async def _sync_user_groups(
             await db.flush()
             target_group_ids.add(new_group.id)
             logger.info("Auto-created group '%s' from SAML assertion", name)
+            # Every group created is audited, a SAML one included (#4799).
+            await log_audit(
+                db,
+                user=user,
+                action="create",
+                entity_type="group",
+                entity_id=new_group.id,
+                entity_name=new_group.name,
+                summary=f"Auto-created group '{new_group.name}' from SAML claim",
+                details={"source": "saml"},
+            )
 
     # Re-tag existing non-SAML memberships whose group is in the assertion
     # so they are progressively marked as "saml" (convergence after the
@@ -766,6 +785,8 @@ async def _sync_user_groups(
     to_remove = current_saml_group_ids - target_group_ids - kept_auto_join
     for gid in to_remove:
         await db.delete(saml_memberships[gid])
+    if to_remove:
+        await _reroute_emptied(to_remove)
 
     if to_add or to_remove or to_retag:
         logger.info(

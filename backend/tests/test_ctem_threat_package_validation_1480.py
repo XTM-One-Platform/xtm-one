@@ -185,7 +185,7 @@ def _fake_opencti(
     """OpenCTI as seen by the user: *live* Groupings, and the Groupings inside each open draft."""
     sent: list[tuple[str, str]] = []
 
-    async def creds(db: Any, user_id: str, provider: str) -> tuple[str, dict[str, str]]:
+    async def creds(db: Any, user_id: str, provider: str, **_: Any) -> tuple[str, dict[str, str]]:
         assert (user_id, provider) == ("u-1", "opencti")
         return "https://cti.example.test", {"Authorization": "Bearer user-jwt"}
 

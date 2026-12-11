@@ -59,7 +59,8 @@ def _case(state: str = "analyzing") -> CtemCase:
 
 def test_the_mobilization_role_can_be_bound_to_the_edr_and_the_siem() -> None:
     # Search engine (#2728): vendor advisories and fixed versions for the fix it mobilises.
-    assert {"ticketing", "notification", "edr_xdr", "siem", "search_engine"} == set(
+    # Device management (#4771): the configuration and compliance policies of a workstation fix.
+    assert {"ticketing", "notification", "edr_xdr", "siem", "device_management", "search_engine"} == set(
         slots.slots_for_role("Mobilization")
     )
 

@@ -97,8 +97,12 @@ const CASE_EVENT_ICON: Readonly<Record<string, IconName>> = {
   run: "bot",
 };
 
-/** The icon of a history event by its kind (`run` for a fleet run). */
-export function caseEventIcon(kind: string): IconName {
+/**
+ * The icon of a history event by its kind (`run` for a fleet run); a gate that ended with no
+ * answer (`cancelled`, #4777) takes the ban icon of its record, never the check of a passed gate.
+ */
+export function caseEventIcon(kind: string, outcome?: string | null): IconName {
+  if (kind === "gate" && outcome === "cancelled") return "ban";
   return CASE_EVENT_ICON[kind] ?? "circle";
 }
 

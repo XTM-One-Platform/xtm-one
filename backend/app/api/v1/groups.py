@@ -3,7 +3,7 @@
 """Groups admin endpoints – CRUD for user groups and group membership."""
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
@@ -773,8 +773,20 @@ async def delete_group(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(run_after_commit, scope="function"),
+    # Last and a real ``False`` default: direct callers pass the others positionally (#4832).
+    force: Annotated[
+        bool,
+        Query(description="Delete even when open decisions wait on the group: they are rerouted (#4799)."),
+    ] = False,
 ):
-    """Delete a group and clean up shared_group_ids references (admin-only)."""
+    """Delete a group and clean up shared_group_ids references (admin-only).
+
+    Refused with 409 while open decisions wait on the group, unless ``force``:
+    those decisions are then rerouted (``services/work_item_group_reroute.py``,
+    #4799), each with a note, and the reroute is audited.
+    """
+    from app.services import work_item_group_reroute as reroute
+
     gid = parse_path_id(group_id, not_found_detail="Group not found")
     result = await db.execute(select(Group).where(Group.id == gid))
     group = result.scalar_one_or_none()
@@ -796,6 +808,23 @@ async def delete_group(
             ),
         )
 
+    # Open decisions addressed to the group would wait on nobody once it is gone (#4799).
+    waiting = await reroute.count_routed_to(db, group.id)
+    if waiting and not force:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            # A string detail, as every other refusal of this router: the admin screen shows it as is.
+            detail=(
+                f"{waiting} open decision(s) wait on this group. Delete it with force=true to reroute "
+                "them (to their other groups, the CTEM decide groups, the fleet owner, or the "
+                "administrators), or name another recipient on each first."
+            ),
+            headers={"X-Open-Decisions": str(waiting)},
+        )
+    rerouted = (
+        await reroute.reroute_off_groups(db, [group.id], why=f"its group '{group.name}' was deleted") if waiting else []
+    )
+
     # Group grants live in JSON arrays with no foreign key, so nothing cascades
     # them out: drop them from every entity carrying them before the row goes.
     await prune_group_grants(db, group.id)
@@ -807,7 +836,8 @@ async def delete_group(
         entity_type="group",
         entity_id=group.id,
         entity_name=group.name,
-        summary=f"Deleted group '{group.name}'",
+        summary=f"Deleted group '{group.name}'" + (f", {len(rerouted)} open decision(s) rerouted" if rerouted else ""),
+        details=reroute.audit_details(rerouted) if rerouted else None,
         request=request,
     )
 
@@ -975,5 +1005,33 @@ async def remove_member(
     from app.services.fleets import refresh_handovers_of_members
 
     await refresh_handovers_of_members(db, [uid])
+    await reroute_if_emptied(db, [gid], actor=admin, request=request, why="its group lost its last active member")
     # Commit before answering: the get_db teardown only commits after the response is sent.
     await db.commit()
+
+
+async def reroute_if_emptied(
+    db: AsyncSession, group_ids: Any, *, actor: User | None, request: Request | None, why: str
+) -> int:
+    """Reroute the open decisions of the groups among *group_ids* left with no active member (#4799).
+
+    Flushes first (the removal must be visible), audits each group rerouted
+    when *actor* is known, never commits. How many decisions moved.
+    """
+    from app.services import work_item_group_reroute as reroute
+
+    moved = 0
+    for gid, rerouted in (await reroute.reroute_emptied_groups(db, group_ids, why=why)).items():
+        moved += len(rerouted)
+        if actor is not None:
+            await log_audit(
+                db,
+                user=actor,
+                action="update",
+                entity_type="group",
+                entity_id=gid,
+                summary=f"Rerouted {len(rerouted)} open decision(s): {why}",
+                details=reroute.audit_details(rerouted),
+                request=request,
+            )
+    return moved
