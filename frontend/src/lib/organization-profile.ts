@@ -71,6 +71,8 @@ export interface ProfileLike {
   asset_identity?: AssetIdentitySettings;
   /** The OpenAEV asset group each platform's validation sample runs on (#3023), set in CTEM > Inventory, Sources; kept whole. */
   validation_sample_groups?: ValidationSampleGroup[];
+  /** The default case owner (#4963), set in CTEM > Cases routing; kept whole through the form. */
+  case_default_owner?: string;
 }
 
 /** The platforms a validation sample group is named for (#3023), as OpenAEV writes them. */
@@ -919,6 +921,7 @@ export function toForm(profile: ProfileLike): ProfileForm {
     ...(profile.attack_surface ? { attack_surface: { ...profile.attack_surface } } : {}),
     ...(profile.case_attention ? { case_attention: { ...profile.case_attention } } : {}),
     ...(profile.validation_sample_groups ? { validation_sample_groups: profile.validation_sample_groups.map((g) => ({ ...g })) } : {}),
+    ...(profile.case_default_owner ? { case_default_owner: profile.case_default_owner } : {}),
     ...(profile.evidence_health ? { evidence_health: profile.evidence_health } : {}),
     ...(profile.cases_recompute ? { cases_recompute: profile.cases_recompute } : {}),
     ...(profile.signal_sources
@@ -1032,6 +1035,7 @@ export function fromForm(form: ProfileForm): { profile: ProfileLike } | { invali
         ...(form.attack_surface ? { attack_surface: form.attack_surface } : {}),
         ...(form.case_attention ? { case_attention: form.case_attention } : {}),
         ...(form.validation_sample_groups ? { validation_sample_groups: form.validation_sample_groups } : {}),
+        ...(form.case_default_owner ? { case_default_owner: form.case_default_owner } : {}),
         ...(form.evidence_health ? { evidence_health: form.evidence_health } : {}),
         ...(form.cases_recompute ? { cases_recompute: form.cases_recompute } : {}),
         ...(form.signal_sources ? { signal_sources: form.signal_sources } : {}),

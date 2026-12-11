@@ -74,6 +74,8 @@ export interface OrganizationProfile {
   case_attention?: CaseAttentionProfile;
   /** The OpenAEV asset group of each platform's validation sample (#3023); absent or empty: the agent samples 3 assets. */
   validation_sample_groups?: ValidationSampleGroup[];
+  /** The default case owner (#4963): an account email or a platform group name, set in CTEM > Cases routing. */
+  case_default_owner?: string;
   /** Parts edited elsewhere (CTEM-28, #1216), carried whole by every profile save. */
   evidence_health?: Record<string, unknown>;
   cases_recompute?: Record<string, unknown>;
