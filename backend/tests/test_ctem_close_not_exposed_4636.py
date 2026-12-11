@@ -256,7 +256,8 @@ def test_a_dead_derived_control_is_still_an_egress_fault() -> None:
     dead = reach.parse_control({"target": "app.example.com:443", "answered": False, "source": "inventory"})
     assert dead is not None and dead["answered"] is False
     source = inspect.getsource(tools)
-    # Whatever its source, a control that did not answer returns before record_validation is reached.
-    assert 'if checked is not None and not checked["answered"]:' in source
+    # Whatever its source, a control that did not answer returns before record_validation is reached;
+    # a pending control (answered None, #4772) is recorded, never an egress fault.
+    assert 'if checked is not None and checked["answered"] is False:' in source
     fault = source.index("reach.alert_scanner_egress")
     assert fault < source.index("await case_loop.record_validation(", fault - 2000)
