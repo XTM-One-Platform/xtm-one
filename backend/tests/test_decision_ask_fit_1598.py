@@ -50,7 +50,7 @@ def test_remediation_figures_read_in_the_organization_currency() -> None:
                 "cost": 6000,
                 "expected_loss_before": 100_000,
                 "expected_loss_after": 1000,
-                "sources": {"cost": "plan A", "expected_loss_before": "scenario A", "expected_loss_after": "what-if A"},
+                "sources": {"cost": "plan A", "expected_loss_before": "what-if A", "expected_loss_after": "what-if A"},
             }
         ]
     )
