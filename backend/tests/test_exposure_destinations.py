@@ -176,6 +176,58 @@ async def test_the_card_state_is_read_as_the_run_as_user(monkeypatch: pytest.Mon
     assert (view["state"], read_as[-1]) == ("not_connected", viewer)
 
 
+def _opencrq_answering(monkeypatch: pytest.MonkeyPatch, procedures: list[dict]) -> None:
+    """A connected OpenCRQ whose ``procedureManifest`` lists *procedures*."""
+    import httpx
+
+    from app.integrations.providers.opencrq import procedure_manifest as pm
+    from app.services import organization_context_opencrq as crq_context
+
+    async def connection(_db: object, _user_id: str) -> tuple[str, dict[str, str]]:
+        return "https://crq.example.com", {}
+
+    document = {"formatVersion": 1, "procedures": procedures, "fingerprint": "ab" * 32}
+    monkeypatch.setattr(crq_context, "_opencrq_connection", connection)
+    monkeypatch.setattr(
+        pm,
+        "egress_client",
+        lambda **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json={"result": {"data": document}})),
+            **kwargs,
+        ),
+    )
+
+
+_PUSH = (
+    "supportingAssets.upsertPushedAssets",
+    "supportingAssets.withdrawPushedAssets",
+    "supportingAssets.upsertPushedEvidence",
+    "supportingAssets.withdrawPushedEvidence",
+)
+
+
+@pytest.mark.asyncio
+async def test_an_opencrq_serving_the_push_procedures_and_a_subscription_is_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4942: OpenCRQ lists events.onDataChanged as a subscription; the card is supported, not refused."""
+    import uuid
+
+    procedures = [{"path": p, "type": "mutation", "input": None} for p in _PUSH]
+    procedures.append({"path": "events.onDataChanged", "type": "subscription", "input": None})
+    _opencrq_answering(monkeypatch, procedures)
+    assert await dest.readiness(None, "opencrq", uuid.uuid4()) == (True, True, "")  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_an_opencrq_without_the_evidence_push_is_not_supported(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uuid
+
+    procedures = [{"path": p, "type": "mutation", "input": None} for p in _PUSH[:2]]
+    _opencrq_answering(monkeypatch, procedures)
+    assert await dest.readiness(None, "opencrq", uuid.uuid4()) == (True, False, "")  # type: ignore[arg-type]
+
+
 def test_unknown_module_is_refused() -> None:
     with pytest.raises(dest.DestinationRefusedError) as refused:
         dest.check_module("openvas")
