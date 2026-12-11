@@ -137,7 +137,8 @@ def test_not_playable_card_states_it_and_never_recommends_a_launch() -> None:
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
     out = scenario_mod.complete_ask(_ASK, found, _PACKAGE, "APT-X")
     assert str(out["context"]).startswith(
-        "Scenario not playable: 11 of 12 techniques have no payload; the only playable injects test a DNS beacon, not APT-X."
+        "Scenario not playable: 11 of 12 techniques have no payload; the playable injects run 1 test: a DNS beacon. "
+        "It does not test the threat APT-X."
     )
     assert [o["key"] for o in out["options"]] == ["A", "B", "C"]
     labels = " ".join(o["label"] for o in out["options"]).lower()
@@ -167,7 +168,7 @@ def test_not_playable_line_without_a_threat_name_says_the_threat() -> None:
     db, case = _Db(), _case()
     _record(db, case)
     found = scenario_mod.scenario_of([_event(r) for r in db.added])
-    assert scenario_mod.not_playable_line(found, None).endswith("not the threat.")
+    assert scenario_mod.not_playable_line(found, None).endswith("It does not test the threat.")
 
 
 def test_newest_scenario_wins() -> None:

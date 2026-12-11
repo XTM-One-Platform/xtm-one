@@ -35,6 +35,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import ctem_cases as rules
+from app.services import ctem_fixed_version as fixed_versions
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +332,7 @@ def with_validated_versions(running: Mapping[str, Any] | None, validations: Any)
     return out
 
 
-def unverified_reason(issues: Any, validations: Any = None) -> str | None:
+def unverified_reason(issues: Any, validations: Any = None, running: Mapping[str, Any] | None = None) -> str | None:
     """Why a case's running version is not verified, else ``None`` (pure, #2004).
 
     *issues* are the case's open OpenCTI issues with their details
@@ -351,6 +352,11 @@ def unverified_reason(issues: Any, validations: Any = None) -> str | None:
     remediation validation that recorded a running version (:func:`validated_versions`)
     clears "no running version reported". A version OpenCTI cannot place stays to
     validate: OpenCTI's outcome is read live on every view, so it is always the newer fact.
+
+    *running* (#4827): the case's running versions as the inventory serves them
+    (``ctem_case_versions.for_case``). A parsed version the inventory reads for the case's
+    product on its in-scope assets is a reported running version: it clears "no running
+    version reported" the way a conclusive validation does. "Not known" stays.
     """
     not_known: set[str] = set()
     not_reported = False
@@ -373,9 +379,41 @@ def unverified_reason(issues: Any, validations: Any = None) -> str | None:
         not_known.update(_clean(f.version) for f in outcomes if _clean(f.outcome) == UNKNOWN and _clean(f.version))
     if not_known:
         return f"{UNVERIFIED_NOT_KNOWN} {', '.join(sorted(not_known))}"
-    if not_reported and validated_versions(validations):
+    if not_reported and (validated_versions(validations) or inventory_reports_version(running)):
         return None
     return UNVERIFIED_NOT_REPORTED if not_reported else None
+
+
+def inventory_reports_version(running: Mapping[str, Any] | None) -> bool:
+    """Whether the inventory reads a parsed running version of the case's product (pure, #4827).
+
+    The rows of ``running`` are the in-scope assets running the product (the rows of other
+    repositories are set apart as ``elsewhere``); a row read from a validation or a signal is not
+    the inventory's.
+    """
+    if not running:
+        return False
+    for row in running.get("versions") or ():
+        if not isinstance(row, Mapping):
+            continue
+        version = _clean(row.get("version"))
+        sources = {str(s) for s in row.get("sources") or () if s}
+        if not version or version == UNKNOWN or not sources - {VALIDATION_SOURCE, "signal"}:
+            continue
+        if fixed_versions.parse_version(version) is not None:
+            return True
+    return False
+
+
+def reconcile_unverified(case_row: dict[str, Any], running: Mapping[str, Any] | None) -> None:
+    """Clear "no running version reported" on a case row the inventory answers (in place, #4827).
+
+    The case row computes ``version_unverified`` from its members alone; the read that also
+    holds the inventory's running versions calls this so both facts agree.
+    """
+    if case_row.get("version_unverified_reason") == UNVERIFIED_NOT_REPORTED and inventory_reports_version(running):
+        case_row["version_unverified"] = False
+        case_row["version_unverified_reason"] = None
 
 
 def blind_reasons(match: Mapping[str, Any]) -> list[str]:

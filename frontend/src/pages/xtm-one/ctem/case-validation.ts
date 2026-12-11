@@ -28,6 +28,14 @@ export function latestValidations(validations: readonly Validation[] | undefined
   return [...(validations ?? [])].reverse().slice(0, VALIDATIONS_SHOWN);
 }
 
+/**
+ * The initial exposure proof of a case (#2118, #4802): the read that found the weakness before any fix
+ * (`evidence_type` exposure), drawn apart from the re-tests so a failed proof never reads as a failed re-test.
+ */
+export function isExposureProof(v: { evidence_type?: string | null }): boolean {
+  return (v.evidence_type ?? "").trim().toLowerCase() === "exposure";
+}
+
 /** The part of a decision work item the chosen label is read from. */
 export interface AnsweredDecision {
   payload?: Record<string, unknown> | null;

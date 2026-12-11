@@ -79,10 +79,12 @@ def test_a_previous_build_seen_past_the_settle_limit_reads_as_mixed_versions():
         new,
     )
     found = pb.rollout([late, newest], ("1.1.0", "bbbbbbb2"), now=late.last_seen_at + timedelta(seconds=30))
-    assert found.state == pb.ROLLOUT_DRAINING and found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    # #4843: the state says it too, never draining beside a mixed-versions sentence.
+    assert found.state == pb.ROLLOUT_MIXED and found.words().startswith("mixed versions: 1.1.0 (bbbbbbb)")
+    assert found.payload()["state"] == "mixed"
     early = pb.ReleaseWindow(old.label, old.version, old.git_sha, old.first_seen_at, new + timedelta(minutes=2), new)
     drain = pb.rollout([early, newest], ("1.1.0", "bbbbbbb2"), now=new + timedelta(minutes=3))
-    assert "may still be draining" in drain.words()
+    assert drain.state == pb.ROLLOUT_DRAINING and "may still be draining" in drain.words()
 
 
 def test_the_event_id_is_stable_per_build_and_fits_a_watch():

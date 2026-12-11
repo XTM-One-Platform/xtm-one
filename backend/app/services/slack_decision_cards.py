@@ -220,6 +220,8 @@ def _proposal_blocks(view: DecisionView, language: str) -> list[dict[str, Any]]:
 
 def _answer_block(view: DecisionView, ask: dict[str, Any], language: str) -> dict[str, Any] | None:
     """One button per option (the recommendation ``primary``), then "Answer with text" (I.1)."""
+    from app.services.decision_ask import needs_text
+
     kind = view.decision.kind
     recommendation = str(ask.get("recommendation") or "")
     elements: list[dict[str, Any]] = []
@@ -229,7 +231,8 @@ def _answer_block(view: DecisionView, ask: dict[str, Any], language: str) -> dic
             continue
         button: dict[str, Any] = {
             "type": "button",
-            "action_id": f"{ACTION_ANSWER}:{key}"[:255],
+            # An option answered by a typed value opens the text modal pinned to it, its field required (#4794).
+            "action_id": f"{ACTION_TEXT}:{key}"[:255] if needs_text(option) else f"{ACTION_ANSWER}:{key}"[:255],
             "text": _plain(_label(option, kind, language, _MAX_BUTTON), _MAX_BUTTON),
             "value": button_value(view, key),
         }
@@ -349,11 +352,19 @@ def render_slack_decision(
     return {"text": preview, "blocks": blocks}
 
 
-def text_modal(view: DecisionView, language: str, *, channel: str, ts: str) -> dict[str, Any]:
-    """The modal "Answer with text" opens; ``private_metadata`` pins the decision and the message."""
-    metadata = json.loads(button_value(view))
+def text_modal(
+    view: DecisionView, language: str, *, channel: str, ts: str, option: str | None = None
+) -> dict[str, Any]:
+    """The modal "Answer with text" opens; ``private_metadata`` pins the decision, the message and *option*."""
+    from app.services.decision_cards import text_field_hint, typed_option
+
+    metadata = json.loads(button_value(view, option))
     metadata.update({"channel": channel, "ts": ts})
     ask = view.decision.ask if isinstance(view.decision.ask, dict) else {}
+    typed = typed_option(ask, option) if option else None
+    # Opened from an option answered by a typed value (#4794): the field is that option's answer, required
+    # (a Slack input block is required unless marked optional) and worded from the option.
+    hint = text_field_hint(ask, view.decision.kind, language, "card_answer_text") if typed else None
     return {
         "type": "modal",
         "callback_id": MODAL_CALLBACK,
@@ -366,13 +377,15 @@ def text_modal(view: DecisionView, language: str, *, channel: str, ts: str) -> d
             {
                 "type": "input",
                 "block_id": MODAL_BLOCK,
-                "label": _plain(notice("card_answer", language), 2000),
+                "label": _plain(hint or notice("card_answer", language), 2000),
                 "element": {
                     "type": "plain_text_input",
                     "action_id": MODAL_INPUT,
                     "multiline": True,
                     "max_length": _MAX_TEXT,
-                    "placeholder": _plain(notice("card_answer_text", language), 150),
+                    "placeholder": _plain(
+                        hint or text_field_hint(ask, view.decision.kind, language, "card_answer_text"), 150
+                    ),
                 },
             },
         ],
@@ -435,6 +448,11 @@ async def answer(
         return None, notice("card_choose_approval", language)
     if option is None and text is None:
         return None, notice("card_answer_empty", language)
+    from app.services.decision_cards import missing_typed_value
+
+    if missing_typed_value(row.ask if isinstance(row.ask, dict) else {}, option, text):
+        # The option's answer is the typed value (#4794): nothing is sent.
+        return None, notice("card_needs_text", language)
     public = row.public_id
     try:
         await answer_decision(db, public, user, option=option, text=text, surface=SURFACE)
