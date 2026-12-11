@@ -2475,6 +2475,23 @@ async def uncollected_task_ids(task_ids: Iterable[str], user_id: str | None) -> 
     *user_id* are read; an unknown, foreign or unreadable id is never reported
     (the caller keeps its default text). Never raises.
     """
+    return await _tasks_by_collection(task_ids, user_id, want_collected=False)
+
+
+async def collected_task_ids(task_ids: Iterable[str], user_id: str | None) -> list[str]:
+    """The ids of *task_ids* an open work item or an armed timer collects after the run ends (#4905).
+
+    The positive twin of :func:`uncollected_task_ids`: the run that spawned
+    such a task has handed it off (#4555, #4785), so its implicit park on the
+    task is not needed. A conversation is not counted here (a chat turn keeps
+    its park). Only the tasks of *user_id* are read; an unknown, foreign or
+    unreadable id is never reported. Never raises.
+    """
+    return await _tasks_by_collection(task_ids, user_id, want_collected=True)
+
+
+async def _tasks_by_collection(task_ids: Iterable[str], user_id: str | None, *, want_collected: bool) -> list[str]:
+    """The ids of *task_ids* adopted (``want_collected``) or left with no collector; never raises."""
     from app.core.database import async_session
 
     user_uuid = safe_uuid(str(user_id or ""))
@@ -2497,14 +2514,14 @@ async def uncollected_task_ids(task_ids: Iterable[str], user_id: str | None) -> 
                 .all()
             )
             by_id = {str(task.id): task for task in tasks}
-            uncollected: list[str] = []
+            found: list[str] = []
             for raw, parsed in wanted.items():
                 task = by_id.get(str(parsed))
                 if task is None or _collected_by_conversation(task):
                     continue
-                if not await task_adopted(db, task):
-                    uncollected.append(raw)
-            return uncollected
+                if await task_adopted(db, task) == want_collected:
+                    found.append(raw)
+            return found
     except Exception as exc:
         logger.debug("Collectors of tasks %s not read: %s", list(wanted), format_exception_message(exc))
         return []
