@@ -435,6 +435,69 @@ def open_evidence_requests(events: Iterable[Any]) -> list[str]:
     return list(pending.values())
 
 
+#: Who answers an evidence request (#4849): a person confirms the fact (the default, a decision owed), or an agent of
+#: the fleet reads it through a bound integration (a machine read, retried by the loop: no decision owed).
+EVIDENCE_READERS: tuple[str, ...] = ("person", "agent")
+#: The ``from_value`` head of an ``evidence_request`` event an agent reads: ``agent|<agent>|<next try ISO>``.
+AGENT_READER = "agent"
+
+
+def evidence_reader_value(reader: str, agent: str | None = None, next_try_at: str | None = None) -> str | None:
+    """The ``from_value`` an ``evidence_request`` event stores for its reader (#4849); ``None`` for a person. Pure."""
+    if reader != AGENT_READER:
+        return None
+    name = " ".join(str(agent or "").replace("|", " ").split())[:120]
+    when = str(next_try_at or "").strip()[:40]
+    return f"{AGENT_READER}|{name}|{when}" if (name or when) else AGENT_READER
+
+
+def evidence_reader(from_value: object) -> dict[str, str | None]:
+    """The reader an ``evidence_request`` event's ``from_value`` names (#4849): ``{reader, agent, next_try_at}``. Pure.
+
+    No value (every request written before #4849) is a person, today's behaviour.
+    """
+    text = str(from_value or "").strip()
+    if text != AGENT_READER and not text.startswith(f"{AGENT_READER}|"):
+        return {"reader": "person", "agent": None, "next_try_at": None}
+    parts = [*text.split("|"), "", ""][1:3]
+    return {"reader": AGENT_READER, "agent": parts[0] or None, "next_try_at": parts[1] or None}
+
+
+def open_evidence_reads(events: Iterable[Any]) -> list[dict[str, str | None]]:
+    """The case's open evidence requests with their reader (#4849), oldest first. Pure.
+
+    ``{what, reader, agent, next_try_at}`` each; the newest ``open`` event of a request names its reader, a later
+    ``answered`` one clears it, as :func:`open_evidence_requests` pairs them.
+    """
+    pending: dict[str, dict[str, str | None]] = {}
+    for event in (e for e in events if getattr(e, "kind", None) == "evidence_request"):
+        what = str(getattr(event, "reason", "") or "").strip()
+        key = " ".join(what.lower().split())
+        if getattr(event, "to_value", None) == "answered":
+            pending.pop(key, None)
+        elif key:
+            pending.pop(key, None)
+            pending[key] = {"what": what, **evidence_reader(getattr(event, "from_value", None))}
+    return list(pending.values())
+
+
+def person_evidence_requests(events: Iterable[Any]) -> list[str]:
+    """What the open evidence requests a person answers ask (#4849), oldest first: the ones that park a case. Pure."""
+    return [r["what"] or "" for r in open_evidence_reads(events) if r["reader"] != AGENT_READER]
+
+
+def agent_evidence_wait(events: Iterable[Any]) -> dict[str, Any] | None:
+    """The agent read a case waits on (#4849): every open request is an agent read; ``None`` otherwise. Pure.
+
+    ``{what, agent, next_try_at, count}``: the oldest read, its agent and next attempt, and how many reads are open.
+    """
+    reads = open_evidence_reads(events)
+    if not reads or any(r["reader"] != AGENT_READER for r in reads):
+        return None
+    first = reads[0]
+    return {"what": first["what"], "agent": first["agent"], "next_try_at": first["next_try_at"], "count": len(reads)}
+
+
 def evidence_pending_refusal(gate: str, state: str | None, pending: list[str]) -> str | None:
     """Why a close at scoping is refused while an evidence request is open (#2798), else ``None``. Pure.
 

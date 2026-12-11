@@ -24,6 +24,7 @@ import { CaseLoopLine, CaseUrgencyChip } from "./case-loop";
 import { CaseOwner, CaseStateChip } from "./cases-shared";
 import { caseWaitWho } from "./case-wait";
 import { CaseNextCheckLine } from "./case-next-check";
+import { CaseEvidenceReadLine } from "./case-evidence-read";
 
 interface CasesKanbanProps {
   cases: CtemCaseSummary[];
@@ -79,6 +80,8 @@ function KanbanCard({ c, by, now, ownerName }: { c: CtemCaseSummary; by: KanbanC
           />
         </span>
       )}
+      {/* The agent read the case waits on, never a person (#4849). */}
+      <CaseEvidenceReadLine c={c} />
       {/* When the loop looks again at a deferred case, and for what (#4309), on any open state. */}
       <CaseNextCheckLine c={c} />
       <CaseLoopLine c={c} now={now} />
