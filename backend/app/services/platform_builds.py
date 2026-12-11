@@ -22,7 +22,8 @@ progress, unless the answering build's commit contains the newest one's
 ``superseded``) -, or the previous build was still seen after the newest one's first
 boot and recently - it may still be draining, or, still seen
 :data:`RELEASE_SETTLE_LIMIT` or more after that boot, ``mixed`` (mixed-version
-serving, #4843) -, else the rollout is complete.
+serving, #4843) -, else the rollout is complete. An older build still answering
+that long after the newest one's first boot reads ``mixed`` too (#4986).
 Nothing is known of a deploy before its first pod boots and records itself.
 
 A build's rollout complete raises the platform event ``platform.release.deployed``
@@ -633,9 +634,11 @@ def history_note(windows: list[ReleaseWindow], window_start: datetime | None = N
 ROLLOUT_UNKNOWN = "unknown"
 ROLLOUT_IN_PROGRESS = "in_progress"
 ROLLOUT_DRAINING = "draining"
-#: The newest build answers and the previous one is still seen within :data:`DRAIN_GRACE`, last seen
-#: :data:`RELEASE_SETTLE_LIMIT` or more after the newest one's first boot: a lingering pod or worker on the old
-#: image, mixed-version serving rather than a drain about to end (#3970, decided here since #4843).
+#: Two builds serving :data:`RELEASE_SETTLE_LIMIT` or more after the newest one's first boot: the newest answers
+#: and the previous one is still seen within :data:`DRAIN_GRACE`, last seen that long after the boot (#3970,
+#: decided here since #4843), or an older recorded build answers while the newest is still seen within the grace
+#: (#4986). A lingering pod or worker on the old image, mixed-version serving rather than a drain about to end;
+#: the same rollout reads the same from a pod of either build.
 ROLLOUT_MIXED = "mixed"
 ROLLOUT_COMPLETE = "complete"
 ROLLOUT_ROLLED_BACK = "rolled_back"
@@ -667,6 +670,8 @@ class Rollout:
     previous: ReleaseWindow | None = None
     #: ``unrecorded`` only: whether the answering build carries the newest recorded one, ``None`` when not read.
     carries_newest: bool | None = None
+    #: ``mixed`` only: an older build answers, not the newest (#4986).
+    older_answers: bool = False
 
     def words(self) -> str:
         """The sentence a result carries: ``rollout in progress: 1.1.0 (bbbbbbb), started 2026-10-01T09:00:00+00:00;
@@ -678,6 +683,13 @@ class Rollout:
             return (
                 f"rollout in progress: {self.newest.label}, started {started} (its first pod booted); this answer "
                 f"comes from {self.answered_by}, still serving"
+            )
+        if self.state == ROLLOUT_MIXED and self.older_answers:
+            # #4986: the mirror of #4843, read from a pod on the older build; the same rollout reads mixed there too.
+            return (
+                f"mixed versions: {self.newest.label} serves since {started}; this answer comes from "
+                f"{self.answered_by}, an older build still serving more than "
+                f"{int(RELEASE_SETTLE_LIMIT.total_seconds() // 60)} minutes later"
             )
         if self.state == ROLLOUT_MIXED and self.previous is not None:
             # #3970: an older build still answering long after the newest one booted is mixed-version serving
@@ -742,7 +754,11 @@ def rollout(
 
     ``in_progress`` when the newest recorded build is not the one answering and
     was seen within :data:`DRAIN_GRACE` of *now*: a newer pod booted and
-    recorded itself while this one still serves. ``rolled_back`` when it is not
+    recorded itself while this one still serves; ``mixed`` in that same case
+    once *now* is :data:`RELEASE_SETTLE_LIMIT` or more after the newest one's
+    first boot (the answering older build is alive by definition, so *now* is
+    its last sighting; #4986, the mirror of #4843, so a pod of either build
+    reads the same state). ``rolled_back`` when it is not
     the one answering and has not been seen for longer: its pods are gone and an
     older build serves (a rollback is not a new row). ``draining`` when it is
     the one answering, but the previous build was still seen after its first
@@ -777,8 +793,11 @@ def rollout(
             return Rollout(ROLLOUT_UNRECORDED, newest, answered_by, previous, carries_newest=running_carries_newest)
         if running_carries_newest:
             return Rollout(ROLLOUT_SUPERSEDED, newest, answered_by, previous)
-        state = ROLLOUT_IN_PROGRESS if moment - newest.last_seen_at < DRAIN_GRACE else ROLLOUT_ROLLED_BACK
-        return Rollout(state, newest, answered_by, previous)
+        if moment - newest.last_seen_at >= DRAIN_GRACE:
+            return Rollout(ROLLOUT_ROLLED_BACK, newest, answered_by, previous)
+        if moment - newest.first_seen_at >= RELEASE_SETTLE_LIMIT:
+            return Rollout(ROLLOUT_MIXED, newest, answered_by, previous, older_answers=True)
+        return Rollout(ROLLOUT_IN_PROGRESS, newest, answered_by, previous)
     if (
         previous is not None
         and previous.last_seen_at > newest.first_seen_at
@@ -828,7 +847,10 @@ async def read_rollout(
     """:func:`rollout`, the commit order read when the newest build by first boot is not the one answering (an
     answering build no row names included: it is ordered by commit, never assumed newer, #4253)."""
     found = rollout(windows, running, now=now)
-    if found.newest is None or found.state not in (ROLLOUT_IN_PROGRESS, ROLLOUT_ROLLED_BACK, ROLLOUT_UNRECORDED):
+    older_answers = found.state == ROLLOUT_MIXED and found.older_answers  # #4986: still an order to read
+    if found.newest is None or (
+        found.state not in (ROLLOUT_IN_PROGRESS, ROLLOUT_ROLLED_BACK, ROLLOUT_UNRECORDED) and not older_answers
+    ):
         return found
     version, git_sha = running
     carries = await running_carries(db, user_id, found.newest, git_sha or version_git_sha(version))
