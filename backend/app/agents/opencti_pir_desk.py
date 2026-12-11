@@ -177,6 +177,17 @@ _RUN_SCHEMA: dict[str, Any] = {
                 "the rule's OpenCTI id, the hit count and the id of its follow-up work item."
             ),
         },
+        # #4851: the follow-up items this run created or noted for an unfinished package, so a
+        # package left unfinished with no hand-off is visible in the run JSON.
+        "followup_items": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "One entry per unfinished hunt package or detection set: the id of the follow-up work "
+                "item created or noted for it and the background task ids it names; empty when "
+                "everything finished."
+            ),
+        },
         "missing_context": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["summary", "missing_context"],
@@ -262,15 +273,23 @@ PIR_DESK_AGENTS: list[dict[str, Any]] = [
 ]
 
 #: #2659: the step both triage prompts end with, so an unfinished package never becomes an
-#: item nobody owns.
+#: item nobody owns. #4851: the follow-up is the FIRST step, written before any re-delegation
+#: or wait, so a run that reaches its deadline while a re-run is going still leaves the
+#: hand-off (and the task id) behind; the re-run is collected by the Follow-up due run.
 _UNFINISHED = (
-    "\nWhen the hunt package or the detections of a top threat cannot be finished in this run, "
-    "delegate the rest again now until it is done, at most 2 more times; when it still cannot be "
-    "finished, create one "
+    "\nWhen the hunt package or the detections of a top threat come back unfinished (hunt "
+    "queries or detections not done), the follow-up comes first: before you delegate the rest "
+    "again and before any wait on a delegated task, create (or, when one is open, note on) one "
     f"work item keyed {FOLLOWUP_PREFIX} followed by the entity's OpenCTI id, owner_agent_id "
-    "yourself, naming the staged draft, what is done and what remains (your Follow-up due "
-    "automation resumes it); when a person must act, create it with needs_human true and a "
-    "complete ask card instead. Never create a work item with no owner and no ask."
+    "yourself, dedupe true, dedupe_by key, naming the staged draft, what is done and what remains "
+    "(the count of unfinished hunt queries and detections). Then delegate the rest again at most "
+    "once with spawn_background_task and write that task id on the item at once (its payload "
+    "task_ids, and a note): your Follow-up due automation collects the task with get_task_result, "
+    "or delegates the rest again. After that, one short check of the task at most, then end the "
+    "run with the run JSON: never wait the re-run out. Count each follow-up item in "
+    "followup_items with the task ids it names. When a person must act, create it with "
+    "needs_human true and a complete ask card instead. Never create a work item with no owner "
+    "and no ask."
 )
 
 #: #4834: a run never waits out a delegated child: the child inherits the run's budget, so the
@@ -332,8 +351,12 @@ _DRAFT_APPROVAL = (
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
     "data?), the draft link and what it holds, the options validate and discard with their effect, "
-    "your recommendation. Read list_work_items with that correlation key first, any status, and "
-    "never create a second item for a draft. When the draft already has an open approval item, "
+    "your recommendation. When the package still has unfinished hunt queries or detections, the "
+    "card says so in its context, as hunt queries not finished: N, detections not finished: N, "
+    "re-run pending, follow-up and the follow-up item's key, and recommends waiting for that "
+    "follow-up before validating; when the follow-up finishes them, its run refreshes this card "
+    "as below and drops that line. Read list_work_items with that correlation key first, any "
+    "status, and never create a second item for a draft. When the draft already has an open approval item, "
     "refresh it instead: run the marking check again on the draft as it stands now, after this "
     "run's additions, then rewrite that item's card with update_work_item and ask: the question "
     "unchanged, a context naming what the draft holds now (counts by object type) and what this "
