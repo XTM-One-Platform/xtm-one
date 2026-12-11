@@ -582,12 +582,22 @@ def _same_gate(events: list[Any], gate: dict[str, Any]) -> bool:
     """Whether the newest ``gate`` event of this gate key already records this decision (#2092).
 
     An identical decision written again (a retried call after a timeout) is not
-    recorded twice.
+    recorded twice. An ``answered`` write is matched on the answer alone, never on
+    who answered (#4774): the platform records a person's answer with their user id
+    (``ctem_gate_answer.apply_answer``) and the "Gate answered" run writes it again
+    with a name or its own id. The newest event of the gate already ``answered``
+    (no ``waited`` after it) with the same option, or with no option (a free-text
+    answer the run maps to one), is that decision; another option is a new answer.
     """
     key = str(gate.get("key") or "").strip()
     newest = next((e for e in reversed(events) if e.kind == "gate" and e.from_value == key), None)
     if newest is None:
         return False
+    outcome = str(gate.get("outcome") or "")
+    if outcome == "answered" and newest.to_value == "answered":
+        recorded = (newest.evidence or "").strip().casefold()
+        option = str(gate.get("option") or "").strip()[:300].casefold()
+        return not recorded or recorded == option
     return (
         (newest.to_value or "") == str(gate.get("outcome") or "")
         and (newest.reason or "") == (str(gate.get("by") or "").strip()[:300])
