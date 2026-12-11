@@ -689,6 +689,108 @@ export function useExposureIntake(enabled = true) {
   });
 }
 
+/** A destination module's card state, read live (#4787): its connection, the module's support of the push, the switch and the pause. */
+export type DestinationModuleState = "not_connected" | "not_supported" | "off" | "on" | "paused";
+
+/** The `finding_*` filters of a module's push (#4787). */
+export interface DestinationFindingFilters {
+  finding_kinds?: string[];
+  finding_providers?: string[];
+  finding_severities?: string[];
+  finding_kev?: boolean;
+  finding_min_cvss?: number;
+  finding_min_epss?: number;
+}
+
+/** The last run of a destination (`destination_view` of backend/app/services/exposure_distribution.py). */
+export interface DestinationRun {
+  sync_id: string;
+  state: string;
+  pushed: number;
+  withdrawn: number;
+  rejected: number;
+  error: string;
+  last_run_at: string | null;
+  last_success_at: string | null;
+  purged_providers: string[];
+}
+
+/** One card of the Destinations tab (`GET /exposure-findings/destination-modules`, #4787). */
+export interface DestinationModuleView {
+  module: "opencrq" | "opencti" | "openaev";
+  state: DestinationModuleState;
+  /** The finding kinds this module accepts. */
+  kinds: string[];
+  /** False for OpenCTI: it pushes the open CVE vulnerabilities of the inventory, no finding filter. */
+  filterable: boolean;
+  sync_id: string | null;
+  run_as_user_id: string | null;
+  filters: DestinationFindingFilters;
+  destination: DestinationRun | null;
+}
+
+/** What enabling would push and withdraw (`POST .../preview`, planned with apply=false). */
+export interface DestinationPreview {
+  state: "ok" | "error" | "not_supported";
+  push: number;
+  withdraw: number;
+  error: string;
+}
+
+/** The three destination modules with their live state, administrators only (#4787). */
+export function useDestinationModules(enabled = true) {
+  return useQuery<{ modules: DestinationModuleView[]; not_supported_text: string }>({
+    queryKey: ["exposure-findings", "destination-modules"],
+    queryFn: () => api.get("/exposure-findings/destination-modules"),
+    // An answer without modules (an older backend, a stub) reads as no card state, never a crash of the page.
+    select: (data) => ({ modules: Array.isArray(data?.modules) ? data.modules : [], not_supported_text: data?.not_supported_text ?? "" }),
+    enabled,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
+interface DestinationBody {
+  module: string;
+  run_as_user_id: string;
+  filters: DestinationFindingFilters;
+}
+
+/** Plan the module's next run with these filters, nothing written (#4787). */
+export function usePreviewDestination() {
+  return useMutation<DestinationPreview, Error, DestinationBody>({
+    mutationFn: ({ module, ...body }) => api.post(`/exposure-findings/destination-modules/${module}/preview`, body),
+  });
+}
+
+/** Enable the findings push to a module, or change its filters and run-as (#4787). */
+export function useEnableDestination() {
+  const qc = useQueryClient();
+  return useMutation<DestinationModuleView, Error, DestinationBody>({
+    mutationFn: ({ module, ...body }) => api.post(`/exposure-findings/destination-modules/${module}/enable`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Pause, resume or disable (withdraw what was pushed) a module's findings push (#4787). */
+export function useSwitchDestination() {
+  const qc = useQueryClient();
+  return useMutation<DestinationModuleView, Error, { module: string; action: "pause" | "resume" | "disable" }>({
+    mutationFn: ({ module, action }) => api.post(`/exposure-findings/destination-modules/${module}/${action}`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
+/** Purge one source's findings from a destination, or restore them (#4645). */
+export function usePurgeDestinationSource() {
+  const qc = useQueryClient();
+  return useMutation<DestinationRun, Error, { syncId: string; provider: string; restore: boolean }>({
+    mutationFn: ({ syncId, provider, restore }) =>
+      api.post(`/exposure-findings/destinations/${syncId}/${restore ? "restore" : "purge"}`, { provider }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exposure-findings"] }),
+  });
+}
+
 /** One source of a provider in the signal catalog (#4686): its key, the kind it produces and the paths it can feed. */
 interface CtemCatalogSource {
   source_key: string;

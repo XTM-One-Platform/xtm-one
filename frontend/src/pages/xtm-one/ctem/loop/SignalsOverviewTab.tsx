@@ -14,13 +14,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TruncatedText } from "@/components/ui/truncated-text";
-import { useCtemAddedSources, useCtemSignalPaths, type CtemAddedSource } from "@/hooks/api/useCtemSignalsApi";
+import { useCtemAddedSources, useCtemSignalPaths, useDestinationModules, type CtemAddedSource } from "@/hooks/api/useCtemSignalsApi";
 import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { AddSourceDialog } from "./AddSourceDialog";
-import { configurationHref, DESTINATION_MODULES } from "./signals-configuration";
+import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL } from "./signals-configuration";
 import { flowPaths, flowSources, needsAction, nothingNeedsAction, type FlowEntry } from "./signals-overview-model";
 import { addedSourceName, providerDisplayName } from "./signals-sources-model";
 
@@ -76,6 +76,8 @@ export function SignalsOverviewTab() {
   const [adding, setAdding] = useState(false);
   const paths = useCtemSignalPaths();
   const busiest = useCtemAddedSources({ sort: "findings:desc", offset: 0, limit: FLOW_SOURCES * 2 }, isAdmin);
+  const destinations = useDestinationModules(isAdmin);
+  const destinationState = new Map((destinations.data?.modules ?? []).map((d) => [d.module as string, d.state]));
   const inError = useCtemAddedSources({ states: ["error"], offset: 0, limit: 1 }, isAdmin);
   if (!isAdmin) {
     return (
@@ -186,11 +188,16 @@ export function SignalsOverviewTab() {
                       <ProviderLogo provider={m} className="size-4 shrink-0" decorative />
                       <TruncatedText text={providerDisplayName(m)} className="min-w-0" />
                     </span>
-                    <span className="shrink-0 text-default-secondary">{t_i18n("Coming")}</span>
+                    <span className="shrink-0 text-default-secondary" data-testid="ctem-signals-overview-destination-state">
+                      {(() => {
+                        const state = destinationState.get(m);
+                        return state ? t_i18n(DESTINATION_STATE_LABEL[state]) : "-";
+                      })()}
+                    </span>
                   </li>
                 ))}
               </ul>
-              <p className="content-compact text-default-secondary">{t_i18n("Nothing is pushed until a destination ships and is turned on.")}</p>
+              <p className="content-compact text-default-secondary">{t_i18n("Nothing is pushed until a destination is turned on.")}</p>
             </section>
           </div>
           <p className="mt-4 content-compact text-default-secondary" data-testid="ctem-signals-overview-added">
