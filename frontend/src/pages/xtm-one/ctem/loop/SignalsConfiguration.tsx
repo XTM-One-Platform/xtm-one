@@ -10,13 +10,15 @@
  *   sighting, the trigger paths it can feed and its state. Administrators switch the intake; a reader sees it.
  * - Paths: the trigger paths by lens and the sources each one routes (the former signal sources page, #1519),
  *   with the case opening switch.
- * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default, its state read live (SignalsDestinationsTab, #4787).
+ * - Destinations: OpenCRQ, OpenCTI and OpenAEV, each off by default and shown as coming until its slice ships.
  */
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Icon } from "@filigran/design-system";
 import { BackButton } from "@/components/ui/back-button";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { useRowIsTarget } from "@/components/ui/row-target-context";
 import { DateTimeCell } from "@/components/ui/date-time-cell";
@@ -26,6 +28,7 @@ import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { SegmentedFilter } from "@/components/ui/segmented-filter";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { Tip } from "@/components/ui/tooltip";
 import { TruncatedText } from "@/components/ui/truncated-text";
@@ -46,15 +49,17 @@ import { cn } from "@/lib/utils";
 import { CaseOpeningSwitch } from "../CaseOpeningSwitch";
 import { AddSourceDialog } from "./AddSourceDialog";
 import { SignalPathsTab } from "./SignalPathsTab";
-import { SignalsDestinationsTab } from "./SignalsDestinationsTab";
 import { SignalsOverviewTab } from "./SignalsOverviewTab";
 import { SignalsRoutingMatrix } from "./SignalsRoutingMatrix";
 import {
   CONFIGURATION_TABS,
   configurationHref,
+  DESTINATION_MODULES,
+  DESTINATION_PURPOSE,
   readConfigurationTab,
   signalSourceHref,
   type ConfigurationTab,
+  type DestinationModule,
 } from "./signals-configuration";
 import {
   ADDED_SOURCE_STATE_LABEL,
@@ -110,7 +115,7 @@ export default function SignalsConfiguration() {
           <SignalPathsTab />
         </div>
       )}
-      {tab === "destinations" && <SignalsDestinationsTab />}
+      {tab === "destinations" && <DestinationsTab />}
     </div>
   );
 }
@@ -215,9 +220,9 @@ function SourcesTab() {
       fill: true,
       cell: (r) => (
         // The primary column takes the free width; a long name ends with an ellipsis (#4686 "Column widths").
-        <span className="flex min-w-[10rem] items-center gap-2">
+        <span className="flex min-w-0 items-center gap-2">
           <ProviderLogo provider={r.provider} className="size-4 shrink-0" decorative />
-          <span className="min-w-0">
+          <span className="block min-w-0 flex-1">
             <TruncatedText text={nameOf(r)} className="block" />
             {r.integration_id && (
               <TruncatedText text={providerName(r.provider)} className="block content-compact text-default-secondary" />
@@ -427,3 +432,45 @@ const SOURCE_STATE_ICON: Record<AddedSourceState, { icon: "circle-check" | "circ
 };
 
 
+function DestinationCard({ module }: { module: DestinationModule }) {
+  const { t_i18n } = useFormatter();
+  return (
+    <Card data-testid="ctem-signals-destination" data-module={module} className="flex flex-col">
+      <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+        <CardTitle className="flex min-w-0 items-center gap-2">
+          <ProviderLogo provider={module} className="size-5 shrink-0" decorative />
+          <span className="truncate">{providerName(module)}</span>
+        </CardTitle>
+        <Badge variant="outline" data-testid="ctem-signals-destination-coming">{t_i18n("Coming")}</Badge>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3 content-base">
+        <p className="text-default-secondary">{t_i18n(DESTINATION_PURPOSE[module])}</p>
+        <div className="mt-auto flex items-center justify-between gap-3">
+          <span className="text-default-secondary">{t_i18n("Off")}</span>
+          <Tip content={t_i18n("This destination ships in a coming release")}>
+            <span tabIndex={0} className="inline-flex rounded-sm">
+              <Switch checked={false} disabled aria-label={t_i18n("Push findings to {module}", { module: providerName(module) })} />
+            </span>
+          </Tip>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DestinationsTab() {
+  const { t_i18n } = useFormatter();
+  return (
+    // The @container makes @3xl:grid-cols-3 apply: three cards side by side at 1080 and 1728 (UX r1 B4 on #4670).
+    <div className="@container space-y-3" data-testid="ctem-signals-destinations">
+      <p className="content-base text-default-secondary">
+        {t_i18n("Push the findings of your sources to the other modules of the XTM Platform. Every destination is off by default.")}
+      </p>
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-3">
+        {DESTINATION_MODULES.map((m) => (
+          <DestinationCard key={m} module={m} />
+        ))}
+      </div>
+    </div>
+  );
+}

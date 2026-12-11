@@ -360,6 +360,23 @@ in `evidence.assets`. Nothing is evaluated while no record of an EDR source
 exists (`skipped: no_edr_source`): without a sensor fleet every host would
 read as a blind spot.
 
+Coverage paths and cited CVEs (#4815): `blind_spot`, `stale_asset` and
+`control_decay` are coverage gaps, never vulnerabilities. A CVE their evidence
+cites is kept as context (`decision.inputs.related_cves`): the gate never
+matches, scores or reads it as KEV (no `kev_always_in`, `cvss_min`, `epss_min`
+or version check, `exploited_in_wild` false), and the case view never enriches
+a coverage member (no `kev_count`, no `max_cvss`). A coverage gap is scored on
+the gap: an inferred primary asset link alone caps it at P3
+(`severity_capped_by` `coverage_inferred_link`). A recorder cites a related CVE
+or case as `related_signal` / `related_case` text, never as a CVE id the gate
+reads. A `blind_spot` whose subject is `inventory:source:<provider>` for a
+provider of `PATH_SOURCES` (a signal source) is refused at record: what a signal
+source sees and the inventory lacks is no coverage gap; the re-scope resolves an
+open case whose every member is such a signal `not_relevant`
+(`signal_source_not_inventory`) and cancels its open decisions. A remediation
+option that asks an administrator to change the organisation's settings or add
+a source is refused (`ctem_remediation_decision.requires_settings_change`).
+
 Entra ID Protection risky accounts (#3927 slice 3, `ctem_identity_risk`): once
 a day, started on the `scanner sync` tick, each connected Entra ID integration
 not taken off the source is read whole: `/identityProtection/riskyUsers`
@@ -997,13 +1014,12 @@ Every reader writes what it read to `exposure_findings` before the routing of th
 
 ### Distribution: the shared layer of the destinations (#4645)
 
-The distributors (OpenCRQ evidence `services/exposure_distribution_opencrq`, OpenCTI vulnerabilities in `organization_context_opencti_outbound`, OpenAEV external findings `services/exposure_distribution_openaev`) ride an outbound organization sync. `services/exposure_distribution` is the layer they share, wired per `(source, section)` in `_READERS` (a module without a distributor has no entry, so its syncs are not destinations; the OpenAEV row, #4787, reads the finding plan summary of the `assets` sync, its `aevf:` outbound ids, and counts the findings OpenAEV answered `rejected`):
+The distributors (OpenCRQ evidence `services/exposure_distribution_opencrq`, OpenCTI vulnerabilities in `organization_context_opencti_outbound`) ride an outbound organization sync. `services/exposure_distribution` is the layer they share, wired per `(source, section)` in `_READERS` (a module without a merged distributor has no entry, so its syncs are not destinations; the OpenAEV distributor adds its row there):
 
 - `run_stats(sync, plan)` reads what one run did with its findings (pushed, withdrawn, rejected, error); `organization_context_sync._run_outbound` writes it as `last_result["distribution"]` (with `last_success_at`, kept across a failed run) and observes the per-process series `xtmone_distribution_findings_{pushed,withdrawn,rejected}_total` and `xtmone_distribution_run_seconds`, label `destination`.
 - A module that answers it lacks the push (`NEEDS_OPENCRQ_EVIDENCE`, the OpenCTI `NOT_SUPPORTED`) is state `not_supported`, shown as `Module does not support this push yet`, never an error and never a failing health check.
 - Health: `xtm_one.distribution_destination` (platform checks, warning, one result per destination sync) fails on an error, a rejected finding, a pause, or no good push for 3 h / 2 d / 8 d by the sync's frequency.
 - Purge by source: the sync filter `finding_excluded_providers` (providers, lower case). Each distributor drops those findings from its read (`keep_finding`), so the closure rule withdraws what they pushed at the next run; restoring the provider lets them back. API (administrators, XTM One mode): `GET /api/v1/exposure-findings/destinations`, `POST .../destinations/{sync_id}/purge` and `.../restore`, body `{provider}`, audited on the sync.
-- The Destinations tab per module (#4787, `services/exposure_destinations`): `GET /api/v1/exposure-findings/destination-modules` answers one card per module with its state read live: `not_connected` (no connection for the caller), `not_supported` (OpenCRQ without the evidence procedures of opencrq#713, OpenAEV without the external-finding ingest of openaev#10472; OpenCTI has no module-side check, connected is supported), `off`, `on` or `paused`, plus the kinds it accepts, its `finding_*` filters, its run-as and the last run's destination view. `POST .../destination-modules/{module}/preview` plans the next run with `apply=false` (push and withdraw counts, nothing written); `.../enable` writes the switch (`findings`, `push_findings` for OpenCTI) and the `finding_*` filters on the module's outbound `assets` sync, creating it (daily, run as the picked user, checked by `module_run_as.resolve`) when absent, and refuses a module not connected (400) or not supported (409); `.../pause`, `.../resume` and `.../disable` (findings off, so the next run withdraws what XTM One pushed; a paused sync is resumed so that run happens). Every write is audited on the sync.
 
 ## 4septies. Explicit signal routes (#4686, S1c)
 
