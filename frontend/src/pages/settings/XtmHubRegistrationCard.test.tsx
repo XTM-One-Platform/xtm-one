@@ -139,7 +139,7 @@ describe("XtmHubRegistrationCard Hub link", () => {
 // `useXtmHubLegacyFlow`, so a move of that logic cannot change it unseen.
 describe("XtmHubRegistrationCard legacy Hub flow", () => {
   const HUB = "https://hub.example.com";
-  const TOKEN = "0b8e3a52-1f4d-4c6a-9d7e-2a5b8c1d3e4f";
+  const TOKEN = "11111111-1111-4111-8111-111111111111";
   const registeredHub: XtmHubRegistration = { ...unregistered, status: "registered", hub_url: HUB, registered_at: "2026-10-01T00:00:00Z" };
 
   function openPopup() {

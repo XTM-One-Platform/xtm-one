@@ -14,7 +14,7 @@ import type { XtmHubRegistration } from "@/types";
 import { useXtmHubLegacyFlow } from "./useXtmHubLegacyFlow";
 
 const HUB = "https://hub.example.com";
-const TOKEN = "0b8e3a52-1f4d-4c6a-9d7e-2a5b8c1d3e4f";
+const TOKEN = "11111111-1111-4111-8111-111111111111";
 const registration: XtmHubRegistration = {
   status: "unregistered",
   hub_url: null,
