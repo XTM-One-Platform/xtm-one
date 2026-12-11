@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -1148,6 +1149,7 @@ async def test_registering_forgetting_and_a_hub_that_forgot_us_move_the_hub_orig
             assert (await client.post("/api/v1/xtm-hub/registration/check")).json()["status"] == "unregistered"
             assert _HUB not in connect_origins.xtm_hub_connect_origins()
 
+            monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("active", organization="Acme Corp"))
             await _connect(client, None)
             assert _HUB in connect_origins.xtm_hub_connect_origins()
         monkeypatch.setattr(hub, "xtm_hub_graphql", _FakeHub("not_found"))
@@ -1168,7 +1170,8 @@ async def test_the_header_of_the_spa_document_carries_the_hub_origin_only_and_th
     frontend_dir.mkdir()
     monkeypatch.setattr(settings, "content_security_policy_mode", "enforce")
     async with _database() as sessions:
-        await _register(sessions, monkeypatch)
+        stored = await _register(sessions, monkeypatch)
+        platform_id = stored.platform_id
         await connect_origins.refresh_xtm_hub_connect_origins()
 
         application = FastAPI()
@@ -1183,7 +1186,11 @@ async def test_the_header_of_the_spa_document_carries_the_hub_origin_only_and_th
     # Whoever asks gets the same policy: it is no authorization surface.
     assert anonymous == signed_in
     connect_src = next(part for part in anonymous.split(";") if part.split()[:1] == ["connect-src"]).split()
-    assert _HUB in connect_src and "https://hub.default.example.com" in connect_src
-    # An origin and nothing else of the registration: no path, no token, no platform id.
-    assert not [source for source in connect_src if "/" in source.removeprefix("https://").removeprefix("http://")]
+    assert connect_src.count(_HUB) == 1 and "https://hub.default.example.com" in connect_src
+    # An origin and nothing else of the registration: every URL source (http, https, ws, wss) is a bare
+    # origin, with no path, query, fragment or credential; keyword and scheme sources are not URLs.
+    url_sources = [source for source in connect_src[1:] if "://" in source]
+    assert url_sources
+    assert all(re.fullmatch(r"[a-z]+://[^/@?#\s]+", source) for source in url_sources), url_sources
     assert _TOKEN not in anonymous
+    assert str(platform_id) not in anonymous
