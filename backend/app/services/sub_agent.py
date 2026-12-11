@@ -3985,6 +3985,36 @@ def task_turn_user_id(metadata: dict | None, user_id: str) -> str:
     return "" if (metadata or {}).get(HEALTH_ALONE_KEY) else user_id
 
 
+async def _target_offers_file_reader(target_agent_id: Any) -> bool:
+    """Whether the resumed attempt of a task run by *target_agent_id* can call ``read_file_content``.
+
+    Read from the target's built-in selection, allow list and deny list, as
+    ``turn_checkpoint.file_reader_callable`` decides it; ``True`` on any doubt
+    (no such agent, an unreadable row), so a cut result keeps its file (#4858).
+    Its own session: the task's session reads its rows in a fixed order.
+    """
+    from app.core.database import async_session
+    from app.services.turn_checkpoint import file_reader_callable
+
+    target = safe_uuid(target_agent_id)
+    if target is None:
+        return True
+    try:
+        async with async_session() as own_db:
+            row = (
+                await own_db.execute(
+                    select(Agent.builtin_tool_ids, Agent.tool_deny_list, Agent.builtin_allowed_tools).where(
+                        Agent.id == target
+                    )
+                )
+            ).first()
+        builtin_ids, deny_list, allowed_map = row
+    except Exception as exc:
+        logger.debug("Could not read the tools of agent %s for a resume: %s", target_agent_id, exc)
+        return True
+    return file_reader_callable(builtin_ids, deny_list, allowed_map)
+
+
 @known_secrets_scoped()
 @_outcome_error_redacted
 async def _execute_sub_agent_task(
@@ -4298,8 +4328,12 @@ async def _execute_sub_agent_task(
             if _earlier_attempt_ran:
                 from app.services import background_checkpoint
 
+                # The note and a cut result name read_file_content only to a target that can call it (#4858).
                 _task_replay = await background_checkpoint.load_task_replay(
-                    task_id, conversation_id=task.conversation_id, user_id=user_id
+                    task_id,
+                    conversation_id=task.conversation_id,
+                    user_id=user_id,
+                    file_reader=await _target_offers_file_reader(target_agent_id),
                 )
                 refused_resume = background_checkpoint.resume_refused(
                     task.metadata_json,
