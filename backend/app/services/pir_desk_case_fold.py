@@ -25,9 +25,20 @@ This repair ends the loose cards filed before it, whatever wrote them, never by 
 * No case yet, but a desk hunt signal on the subject parked with no case (recorded before the
   gate knew the desk, slice 3): it is decided again and opens or joins its case
   (:func:`open_parked_hunt_case`), then the card is handled as above.
-* No case found (no signal recorded yet, case opening paused or out of scope): the card is left
-  as it is and counted ``unresolved``; the version marker is written only when none is left, so
-  the next boot folds it once its case exists.
+* No desk signal at all (#5074: a card filed before slice 1, or a threat case another source
+  opened): the card is resolved to the OpenCTI entities it is about, without a desk signal
+  (:func:`resolve_by_entities`): the OpenCTI ids its payload, ask and text name, then the threats
+  its draft stages or its rule indicates, read from OpenCTI with the card's person's own access
+  (:func:`read_card_entities`). The case keyed on one of those ids (#4953), in any state, is the
+  card's case; when none exists, a ``pir-desk:hunt:<OpenCTI id>`` signal is recorded for the first
+  threat and opens its case through ``open_from_signal`` (reach unproven). The card is then handled
+  as above.
+* A card whose entities cannot exist any more (its draft is gone, its draft stages no threat, its
+  rule indicates none) is recorded ``unresolvable`` with the reason on the card and is never
+  retried; it is left for a person, never cancelled.
+* No case found for a reason that can change (OpenCTI unreadable, no access, case opening paused):
+  the card is left as it is and counted ``unresolved`` with its reason; the version marker is
+  written only when none is left, so the next boot folds it once its case can exist.
 
 No OpenCTI draft is applied and no card is answered: every end is a platform cancel
 (``work_item_case_decision_fold.platform_cancel``) naming the case.
@@ -35,21 +46,23 @@ No OpenCTI draft is applied and no card is answered: every end is a platform can
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Text, cast, select, text
+from sqlalchemy import Text, cast, or_, select, text
 
 from app.core.utils import format_exception_message
 
 logger = logging.getLogger(__name__)
 
-#: The repair runs again when this changes.
-UPGRADE_REPAIR_VERSION = "4968.3"
+#: The repair runs again when this changes (#5074: the cards filed before the desk recorded signals).
+UPGRADE_REPAIR_VERSION = "5074.1"
 #: Redis marker of a full pass (nothing left unresolved).
 UPGRADE_MARKER_KEY = f"ctem:pir-desk-case-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-pir-desk-case-fold"
@@ -66,8 +79,28 @@ CARD_PREFIXES: tuple[str, ...] = (DRAFT_PREFIX, HITS_PREFIX, FOLLOWUP_PREFIX)
 CASE_LINK_FIELD = "ctem_case_id"
 #: Payload marker of a card this repair already noted on a closed case.
 NOTED_KEY = "_pir_desk_case_noted"
+#: Payload marker of a card whose entities cannot exist any more (#5074): ``{version, reason}``.
+UNRESOLVABLE_KEY = "_pir_desk_case_unresolvable"
 #: Shortest subject a card key may carry: a shorter one would match unrelated evidence.
 _MIN_SUBJECT = 8
+#: An OpenCTI internal id (a UUID) in a card's payload, ask or text.
+_OPENCTI_ID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+#: Most ids one card is resolved through, and most objects one OpenCTI read lists.
+ENTITY_CAP = 20
+ENTITY_READ_CAP = 500
+#: The OpenCTI entity types whose case a PIR desk hunt opens (``ctem_case_loop.OPENCTI_THREAT_TYPES``).
+_THREAT_TYPE_PREFIXES: tuple[str, ...] = ("intrusion-set", "threat-actor", "campaign", "malware")
+
+_DRAFT_STATUS = "query PirDeskFoldDraft($id: String!) { draftWorkspace(id: $id) { id draft_status } }"
+_DRAFT_ENTITIES = (
+    "query PirDeskFoldDraftEntities($id: String!, $first: Int) {"
+    " draftWorkspaceEntities(draftId: $id, first: $first) { edges { node { id entity_type } } } }"
+)
+_RULE_THREATS = (
+    "query PirDeskFoldRuleThreats($id: [String], $first: Int) {"
+    ' stixCoreRelationships(fromId: $id, relationship_type: ["indicates"], first: $first) {'
+    " edges { node { to { ... on BasicObject { id entity_type } } } } } }"
+)
 
 #: The counts of a pass, in report order.
 COUNT_KEYS: tuple[str, ...] = (
@@ -77,6 +110,7 @@ COUNT_KEYS: tuple[str, ...] = (
     "cancelled_not_relevant",
     "kept_new_fact",
     "kept_closed",
+    "unresolvable",
     "unresolved",
 )
 
@@ -132,8 +166,6 @@ async def case_of_card(db: Any, organization_id: uuid.UUID | None, card: Card) -
     The subject is matched on the signal's OpenCTI id (``source_external_id``), its subject
     reference, or anywhere in its evidence (the draft and the rule a hunt package signal names).
     """
-    from sqlalchemy import or_
-
     from app.models.ctem_case import CtemCase
     from app.models.ctem_signal import CtemSignal
 
@@ -165,8 +197,6 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
     (the gate opens a desk hunt on its OpenCTI id, reach unproven), then its case opened or joined
     through ``open_from_signal``, the single way in. Case opening paused: ``None``, the card waits.
     """
-    from sqlalchemy import or_
-
     from app.models.ctem_signal import CtemSignal
     from app.services import ctem_case_loop as loop
     from app.services import ctem_scope_gate_store as gate_store
@@ -201,6 +231,267 @@ async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card
     return None
 
 
+@dataclass(frozen=True)
+class EntityRead:
+    """What OpenCTI says a card is about (#5074).
+
+    *threats*: ``(OpenCTI id, entity type)`` of each threat, in OpenCTI's order. *gone*: why the card
+    can have no entity any more (terminal). *error*: why the read failed (retried at a next boot).
+    """
+
+    threats: tuple[tuple[str, str], ...] = ()
+    gone: str = ""
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """The case :func:`resolve_by_entities` found or opened, else why none (*terminal*: never retried)."""
+
+    case: Any = None
+    opened: bool = False
+    reason: str = ""
+    terminal: bool = False
+
+
+#: How a card's entities are read: ``(db, card item, card) -> EntityRead`` (a test passes its own).
+EntityReader = Callable[[Any, Any, Card], Awaitable[EntityRead]]
+
+
+def _texts(item: Any) -> Iterable[str]:
+    for value in (getattr(item, "payload", None), getattr(item, "ask", None)):
+        if value:
+            yield json.dumps(value, default=str)
+    for value in (getattr(item, "title", None), getattr(item, "description", None)):
+        if value:
+            yield str(value)
+
+
+def ids_in_card(item: Any, card: Card) -> list[str]:
+    """The OpenCTI ids a card names in its payload, ask, title and text, first seen first (pure, #5074).
+
+    The card's own id and its key's subject (a draft or a rule, never a threat) are left out; at
+    most :data:`ENTITY_CAP`. An id that is no threat matches no case key, so it is harmless.
+    """
+    skip = {card.subject.lower(), str(getattr(item, "id", "") or "").lower()}
+    found: list[str] = []
+    for chunk in _texts(item):
+        for match in _OPENCTI_ID.findall(chunk):
+            value = match.lower()
+            if value not in skip and value not in found:
+                found.append(value)
+                if len(found) >= ENTITY_CAP:
+                    return found
+    return found
+
+
+def threats_of(nodes: Iterable[Any]) -> tuple[tuple[str, str], ...]:
+    """The ``(id, entity type)`` of the threat objects among OpenCTI *nodes*, once each (pure, #5074)."""
+    out: list[tuple[str, str]] = []
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            continue
+        oid = str(node.get("id") or "").strip().lower()
+        kind = str(node.get("entity_type") or "").strip().lower()
+        if oid and kind.startswith(_THREAT_TYPE_PREFIXES) and oid not in {o for o, _ in out}:
+            out.append((oid, kind))
+    return tuple(out[:ENTITY_CAP])
+
+
+async def case_of_entities(db: Any, organization_id: uuid.UUID | None, ids: Iterable[str]) -> Any | None:
+    """The oldest CTEM case keyed on one of the OpenCTI *ids* (``<kind>:threat/opencti:<id>``, #4953), any state."""
+    from app.models.ctem_case import CtemCase
+
+    tails = [f"threat/opencti:{str(i).strip().lower()}" for i in ids if str(i).strip()]
+    if not tails:
+        return None
+    query = (
+        select(CtemCase)
+        .where(or_(*(cast(CtemCase.keys, Text).contains(tail) for tail in tails)))
+        .order_by(CtemCase.created_at.asc())
+    )
+    if organization_id is not None:
+        query = query.where(CtemCase.organization_id == organization_id)
+    for case in (await db.execute(query)).scalars().all():
+        # The text match is a pre-filter: the key itself must end with the id.
+        if any(str(key).lower().endswith(tail) for key in case.keys or [] for tail in tails):
+            return case
+    return None
+
+
+async def _draft_threats(client: Any, base_url: str, headers: Any, draft_id: str) -> EntityRead:
+    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
+    from app.integrations.providers.opencti.capabilities import attach_probe
+
+    live = {k: v for k, v in dict(headers).items() if k != _DRAFT_HEADER}
+    data, err = await _graphql(
+        client, base_url, attach_probe(live, base_url), _DRAFT_STATUS, {"id": draft_id}, live=True
+    )
+    if err:
+        return EntityRead(error=f"draft {draft_id} unread: {err}"[:300])
+    draft = (data or {}).get("draftWorkspace")
+    if not draft:
+        return EntityRead(gone=f"draft {draft_id} is gone (validated or deleted)")
+    status = str(draft.get("draft_status") or "").strip().lower()
+    if status and status != "open":
+        return EntityRead(gone=f"draft {draft_id} is {status}: nothing is left to validate")
+    staged = {**live, _DRAFT_HEADER: draft_id}
+    data, err = await _graphql(
+        client, base_url, attach_probe(staged, base_url), _DRAFT_ENTITIES, {"id": draft_id, "first": ENTITY_READ_CAP}
+    )
+    if err:
+        return EntityRead(error=f"draft {draft_id} entities unread: {err}"[:300])
+    edges = ((data or {}).get("draftWorkspaceEntities") or {}).get("edges") or []
+    threats = threats_of((edge or {}).get("node") for edge in edges)
+    if not threats:
+        return EntityRead(gone=f"draft {draft_id} stages no threat")
+    return EntityRead(threats=threats)
+
+
+async def _rule_threats(client: Any, base_url: str, headers: Any, rule_id: str) -> EntityRead:
+    from app.integrations.providers.opencti._common import _DRAFT_HEADER, _graphql
+    from app.integrations.providers.opencti.capabilities import attach_probe
+
+    live = {k: v for k, v in dict(headers).items() if k != _DRAFT_HEADER}
+    data, err = await _graphql(
+        client,
+        base_url,
+        attach_probe(live, base_url),
+        _RULE_THREATS,
+        {"id": [rule_id], "first": ENTITY_READ_CAP},
+        live=True,
+    )
+    if err:
+        return EntityRead(error=f"rule {rule_id} relations unread: {err}"[:300])
+    edges = ((data or {}).get("stixCoreRelationships") or {}).get("edges") or []
+    threats = threats_of(((edge or {}).get("node") or {}).get("to") for edge in edges)
+    if not threats:
+        return EntityRead(gone=f"rule {rule_id} indicates no threat")
+    return EntityRead(threats=threats)
+
+
+async def read_card_entities(db: Any, item: Any, card: Card) -> EntityRead:
+    """The threats *card* is about, read from OpenCTI with its person's own access (#5074); never raises.
+
+    A follow-up card's subject is its entity (no read); a draft card reads the threats its draft
+    stages, a hits card the threats its rule ``indicates``.
+    """
+    if card.kind == "followup":
+        return EntityRead(threats=((card.subject.lower(), ""),))
+    import httpx
+
+    from app.services import work_item_case_decision_fold as fold
+    from app.services.ctem_metrics_collector import _user_creds
+
+    person = fold.person_of(item)
+    if person is None:
+        return EntityRead(error="no person to read OpenCTI as")
+    try:
+        cred = await _user_creds(db, str(person), "opencti", release=False)
+    except Exception as exc:
+        return EntityRead(error=f"OpenCTI access unreadable: {format_exception_message(exc)}"[:300])
+    if cred is None:
+        return EntityRead(error="no OpenCTI access for the card's person")
+    base_url, headers = cred
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            if card.kind == "draft":
+                return await _draft_threats(client, base_url, headers, card.subject)
+            return await _rule_threats(client, base_url, headers, card.subject)
+    except Exception as exc:
+        return EntityRead(error=f"OpenCTI read failed: {format_exception_message(exc)}"[:300])
+
+
+async def open_hunt_case(
+    db: Any, organization_id: uuid.UUID | None, item: Any, card: Card, threat: tuple[str, str], now: datetime
+) -> Resolution:
+    """Record ``pir-desk:hunt:<OpenCTI id>`` for *threat* and open or join its case (#5074).
+
+    The signal is the one the desk records since #4968 slice 1, so the scope gate decides it as a
+    desk hunt (reach unproven) and ``open_from_signal``, the single way in, opens the case. Intake or
+    case opening paused: no case, the reason answered, the card retried at a next boot.
+    """
+    from app.models.ctem_case import CtemCase
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_scope_gate_store as gate_store
+    from app.services import ctem_signals as signals
+    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
+
+    if organization_id is None:
+        return Resolution(reason="no primary organization to record the hunt signal in")
+    threat_id, entity_type = threat
+    evidence: dict[str, Any] = {
+        "pir_desk_card": item.correlation_key,
+        ("draft" if card.kind == "draft" else "rule" if card.kind == "hits" else "entity"): card.subject,
+        "recorded_by": f"pir-desk-case-fold {UPGRADE_REPAIR_VERSION}",
+    }
+    if entity_type:
+        evidence["stix_type"] = entity_type
+    try:
+        async with db.begin_nested():
+            row, _ = await signals.record_signal(
+                db,
+                organization_id=organization_id,
+                signal=signals.SignalInput(
+                    trigger_path="relevant_threat",
+                    source_provider="opencti",
+                    subject_kind="threat",
+                    subject_ref=threat_id,
+                    lens="world",
+                    source_external_id=threat_id,
+                    evidence=evidence,
+                    dedupe_key=f"{PIR_DESK_HUNT_PREFIX}{threat_id}",
+                ),
+                recorded_via="listener",
+                recorded_by=signals.SYSTEM_ACTOR,
+                now=now,
+            )
+            case = None
+            if row.case_id is None and not gate_store.dismissed(row):
+                await gate_store.evaluate(db, row, now=now, remote_reads=False)
+                case = await loop.open_from_signal(db, row, now=now)
+            if case is None and row.case_id is not None:
+                case = await db.get(CtemCase, row.case_id)
+    except Exception as exc:
+        # A refused or paused intake, or a failed gate step: the savepoint is rolled back, the card retried.
+        logger.info("PIR desk case fold: hunt signal for %s not recorded: %s", threat_id, format_exception_message(exc))
+        return Resolution(reason=f"hunt signal not recorded: {type(exc).__name__}")
+    if case is None:
+        return Resolution(reason=f"no case opened for threat {threat_id} (case opening paused, or the signal parked)")
+    return Resolution(case=case, opened=True)
+
+
+async def resolve_by_entities(
+    db: Any, organization_id: uuid.UUID | None, item: Any, card: Card, now: datetime, read: EntityReader
+) -> Resolution:
+    """The case of a card no desk signal names (#5074): through the OpenCTI entities it is about.
+
+    1. The ids the card names (payload, ask, text): the oldest case keyed on one of them.
+    2. Else the threats OpenCTI says it is about (*read*): the oldest case keyed on one of them,
+       else the case the first threat's desk hunt signal opens.
+    """
+    case = await case_of_entities(db, organization_id, ids_in_card(item, card))
+    if case is not None:
+        return Resolution(case=case)
+    got = await read(db, item, card)
+    if got.threats:
+        case = await case_of_entities(db, organization_id, [oid for oid, _ in got.threats])
+        if case is not None:
+            return Resolution(case=case)
+        return await open_hunt_case(db, organization_id, item, card, got.threats[0], now)
+    if got.gone:
+        return Resolution(reason=got.gone, terminal=True)
+    return Resolution(reason=got.error or "no OpenCTI entity found")
+
+
+def _unresolvable_reason(payload: object) -> str:
+    """The reason this version recorded the card unresolvable, ``''`` when it did not (pure)."""
+    marker = payload.get(UNRESOLVABLE_KEY) if isinstance(payload, Mapping) else None
+    if isinstance(marker, Mapping) and marker.get("version") == UPGRADE_REPAIR_VERSION:
+        return str(marker.get("reason") or "unresolvable")
+    return ""
+
+
 def _case_note(db: Any, case: Any, card: Any, reason: str, now: datetime) -> None:
     from app.models.ctem_case import CtemCaseEvent
 
@@ -217,11 +508,14 @@ def _case_note(db: Any, case: Any, card: Any, reason: str, now: datetime) -> Non
     )
 
 
-async def fold_pir_desk_cards(db: Any, *, now: datetime | None = None) -> dict[str, Any]:
+async def fold_pir_desk_cards(
+    db: Any, *, now: datetime | None = None, read: EntityReader | None = None
+) -> dict[str, Any]:
     """One pass over the waiting PIR desk cards; the counts and the unresolved card ids. The caller commits.
 
     A card held by a run or carrying an answer (``fleet_health_cards.card_in_hand``) is left to it.
-    Idempotent: a second pass changes nothing.
+    *read* reads a card's OpenCTI entities (default :func:`read_card_entities`). Idempotent: a second
+    pass changes nothing.
     """
     from app.models.ctem_case import OPEN_STATES
     from app.models.work_item import WORK_ITEM_OPEN_STATUSES, WorkItem
@@ -230,8 +524,10 @@ async def fold_pir_desk_cards(db: Any, *, now: datetime | None = None) -> dict[s
     from app.services.organizations import get_primary
 
     now = now or datetime.now(UTC)
+    read = read or read_card_entities
     counts: dict[str, Any] = {name: 0 for name in COUNT_KEYS}
     unresolved: list[str] = []
+    reasons: dict[str, int] = {}
     primary = await get_primary(db)
     organization_id = getattr(primary, "id", None)
     cards = (
@@ -253,6 +549,10 @@ async def fold_pir_desk_cards(db: Any, *, now: datetime | None = None) -> dict[s
         card = card_of_key(item.correlation_key)
         if card is None or card_in_hand(item):
             continue
+        if linked_case(item.payload) is None and _unresolvable_reason(item.payload):
+            # #5074: recorded unresolvable by this version: its entities cannot exist any more.
+            counts["unresolvable"] += 1
+            continue
         case = None
         known = linked_case(item.payload)
         if known is not None:
@@ -266,6 +566,26 @@ async def fold_pir_desk_cards(db: Any, *, now: datetime | None = None) -> dict[s
             case = await open_parked_hunt_case(db, organization_id, card, now)
             if case is not None:
                 counts["opened"] += 1
+        if case is None:
+            # #5074: a card filed before the desk recorded signals, through the entities it is about.
+            found = await resolve_by_entities(db, organization_id, item, card, now, read)
+            case = found.case
+            if found.opened:
+                counts["opened"] += 1
+            elif case is None and found.terminal:
+                payload = dict(item.payload) if isinstance(item.payload, Mapping) else {}
+                payload[UNRESOLVABLE_KEY] = {"version": UPGRADE_REPAIR_VERSION, "reason": found.reason}
+                item.payload = payload
+                fold.prepend_note(
+                    item,
+                    f"No CTEM case at upgrade (#5074): {found.reason}. This card is left for a person; no OpenCTI "
+                    "draft was applied.",
+                    now,
+                )
+                counts["unresolvable"] += 1
+                continue
+            elif case is None:
+                reasons[found.reason] = reasons.get(found.reason, 0) + 1
         if case is None:
             counts["unresolved"] += 1
             unresolved.append(str(item.id))
@@ -329,6 +649,7 @@ async def fold_pir_desk_cards(db: Any, *, now: datetime | None = None) -> dict[s
             fold.prepend_note(item, f"Linked to CTEM case {case.id} (closed: {case.state}) at upgrade (#4968).", now)
             counts["kept_closed"] += 1
     counts["unresolved_ids"] = unresolved[:50]
+    counts["unresolved_reasons"] = dict(sorted(reasons.items(), key=lambda kv: -kv[1])[:10])
     return counts
 
 
@@ -357,7 +678,8 @@ async def run_upgrade_repair() -> dict[str, Any]:
     """#4968: :func:`fold_pir_desk_cards` at boot until a pass leaves no card unresolved.
 
     One replica at a time (a session advisory lock). The marker is written only after a pass with
-    nothing unresolved, so a card whose case does not exist yet is folded at a later boot. Never
+    nothing unresolved (a card recorded ``unresolvable`` is terminal and does not hold it, #5074), so
+    a card whose case does not exist yet is folded at a later boot. Never
     raises; answers the counts (the fold report, logged).
     """
     from app.core.database import async_session
@@ -390,14 +712,23 @@ __all__ = [
     "CARD_PREFIXES",
     "CASE_LINK_FIELD",
     "COUNT_KEYS",
+    "UNRESOLVABLE_KEY",
     "UPGRADE_MARKER_KEY",
     "UPGRADE_REPAIR_VERSION",
     "Card",
+    "EntityRead",
+    "Resolution",
     "card_of_key",
     "case_of_card",
+    "case_of_entities",
     "fold_pir_desk_cards",
+    "ids_in_card",
     "linked_case",
+    "open_hunt_case",
     "open_parked_hunt_case",
+    "read_card_entities",
+    "resolve_by_entities",
     "run_upgrade_repair",
+    "threats_of",
     "with_case",
 ]

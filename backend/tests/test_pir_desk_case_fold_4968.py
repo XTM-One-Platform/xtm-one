@@ -62,9 +62,9 @@ def test_with_case_and_linked_case() -> None:
 
 
 def test_the_repair_has_its_own_version_marker() -> None:
-    # Slice 3 bumps the version so the boot repair runs again for the cards it left unresolved.
-    assert pir.UPGRADE_REPAIR_VERSION == "4968.3"
-    assert pir.UPGRADE_MARKER_KEY.endswith(":4968.3")
+    # #5074 bumps the version so the boot repair runs again for the cards 4968.3 left unresolved.
+    assert pir.UPGRADE_REPAIR_VERSION == "5074.1"
+    assert pir.UPGRADE_MARKER_KEY.endswith(":5074.1")
 
 
 def _hunt_facts(dedupe: str, **evidence: Any) -> gate.SignalFacts:
