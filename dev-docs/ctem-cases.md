@@ -289,6 +289,25 @@ fix of its own and still carries the case's `manifests` (the ranges it left,
 else all of them), so the card states the target once and every row names its
 lockfile.
 
+Each repository package row names its own manifest (#4827): the GitHub and
+GitLab code syncs store the manifest or lockfile paths that pin a version on
+`organization_asset_software.manifest_path` (one per line; GitHub from the
+dependency graph manifests' pinned requirements, GitLab from
+`dependency_file_path`), and the row's `manifests` are those, with the scope of
+an advisory range of the same file. Its `advisories` are only the ranges it
+falls in on its own manifests, so a version that one manifest's constraint
+cannot resolve to is never attributed to it. A row synced before the column
+names none: it carries the advisory manifests above marked
+`manifests_inferred: true`, until the next sync fills the column (no
+backfill).
+
+The case's `version_unverified` reads the inventory too (#4827,
+`ctem_version_match.inventory_reports_version`): a parsed running version the
+inventory reads for the case's product on its in-scope assets (a row whose
+sources are not only `validation` or `signal`) clears "no running version
+reported" on the case page and `get_ctem_case`, the way a conclusive
+validation does; "not known" outcomes are unchanged.
+
 A patch case whose fix is known (#3885) reads its running versions too: each
 product of its `fixed_versions` (`{product: version}`, #2883), or its
 `product_label` with its single `fixed_version`, is read against its own fix

@@ -667,6 +667,10 @@ async def case_read_extra(
         else None
     )
     extra: dict[str, Any] = {"running_versions": running, "version_match": match}
+    # #4827: the inventory's running versions clear "no running version reported", as the case page reads it.
+    unverified = {k: rendered.get(k) for k in ("version_unverified", "version_unverified_reason") if k in rendered}
+    matching.reconcile_unverified(unverified, running)
+    extra.update({k: v for k, v in unverified.items() if rendered.get(k) != v})
     # The case page on the XTM One host (#3063): an agent links it as served, never composes it.
     extra["url"] = case_page_url(case.id)
     # A case the catch-up has not asked yet names its place in the backlog (#2345).
