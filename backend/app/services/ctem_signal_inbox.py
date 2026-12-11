@@ -197,6 +197,7 @@ async def record(
     from app.core.database import intake_session
     from app.services import ctem_analyst_mark, ctem_openaev_events, ctem_signal_listeners
 
+    lap = time.monotonic()
     if provider == "openaev":
         await ctem_openaev_events.stamp_reachability_assertion(
             event_key, payload, integration_id=str(integration_id), verified=verified
@@ -210,6 +211,7 @@ async def record(
         await ctem_openaev_events.stamp_asset_facts(
             event_key, payload, integration_id=str(integration_id), verified=verified
         )
+        lap = record_step("openaev facts", lap)
     recorded = await ctem_signal_listeners.note_event(
         provider,
         event_key,
@@ -218,8 +220,10 @@ async def record(
         session_factory=intake_session,
         integration_id=str(integration_id) if integration_id else None,
     )
+    lap = time.monotonic()
     if provider == "opencti":
         await ctem_analyst_mark.note_event(provider, payload, verified=verified)
+        lap = record_step("analyst mark", lap)
         named = payload.get(TRACKED_KEY)
         if isinstance(named, list) and named:
             # #2583 point 5: path 11, one signal per tracked organization the report or incident names.
@@ -228,6 +232,7 @@ async def record(
                     payload, [str(n) for n in named], verified=verified, session_factory=intake_session
                 )
             ) or bool(recorded)
+            lap = record_step("tracked organizations", lap)
     if provider == "openaev":
         await ctem_openaev_events.note_event(
             event_key,
@@ -236,6 +241,7 @@ async def record(
             # #4301: read for the scenario of a finished simulation.
             integration_id=str(integration_id) if integration_id else None,
         )
+        record_step("openaev event", lap)
     return bool(recorded)
 
 
@@ -317,16 +323,51 @@ def _lap(phases: dict[str, float] | None, phase: str, started: float) -> float:
     return now
 
 
-def phase_line(phases: Mapping[str, float], counts: Mapping[str, int], *, workers: int, wall: float) -> str:
+#: #4671: the prefix of a step inside the record phase (:func:`record_step`), e.g. ``record.gate``.
+RECORD_STEP_PREFIX = "record."
+
+
+def record_step(step: str, started: float) -> float:
+    """#4671: add the seconds since *started* to the step *step* of the record phase of the pass under way.
+
+    The record phase is nearly all of a pass on ctem.one (61 of 63 s summed over 4 workers, build
+    9dc94cf): its steps say which part of a recording costs. Outside a pass it only reads the clock.
+    """
+    return _lap(_PASS_PHASES.get(), RECORD_STEP_PREFIX + step, started)
+
+
+def phase_line(
+    phases: Mapping[str, float],
+    counts: Mapping[str, int],
+    *,
+    workers: int,
+    wall: float,
+    cpu: float | None = None,
+) -> str:
     """#4671: one pass's phases as the log reads them: seconds summed over its workers, and per recording.
 
     What a pass spends where, so the recordings a pass settles are read against what it spent on
-    claiming, folding, recording and deleting (the per-delivery cost of #4671 item 4). Pure.
+    claiming, folding, recording and deleting (the per-delivery cost of #4671 item 4). The steps
+    of the record phase (:func:`record_step`) follow, largest first, and *cpu*, the process CPU
+    seconds the pass spanned: near *wall*, the worker's CPU, not a wait, bounds the drain. Pure.
     """
     parts = ", ".join(f"{name} {phases.get(name, 0.0):.2f}s" for name in PASS_PHASES)
     recorded = int(counts.get("recorded", 0) or 0) + int(counts.get("retried", 0) or 0)
     per = phases.get("record", 0.0) / recorded if recorded else 0.0
-    return f"{parts}; {workers} worker(s), {wall:.1f}s wall, {per:.2f}s per recording"
+    line = f"{parts}; {workers} worker(s), {wall:.1f}s wall, {per:.2f}s per recording"
+    steps = sorted(
+        (
+            (name[len(RECORD_STEP_PREFIX) :], seconds)
+            for name, seconds in phases.items()
+            if name.startswith(RECORD_STEP_PREFIX)
+        ),
+        key=lambda step: -step[1],
+    )
+    if steps:
+        line += "; record steps: " + ", ".join(f"{name} {seconds:.2f}s" for name, seconds in steps)
+    if cpu is not None:
+        line += f"; process CPU {cpu:.1f}s"
+    return line
 
 
 async def drain(limit: int = DRAIN_BATCH, *, deadline: float | None = None) -> dict[str, int]:
@@ -619,13 +660,13 @@ async def drain_within(
     phases = _phases()
     token = _PASS_PHASES.set(phases)
     try:
-        return await _drain_pass(limit, stop, started, totals, phases)
+        return await _drain_pass(limit, stop, started, totals, phases, time.process_time())
     finally:
         _PASS_PHASES.reset(token)
 
 
 async def _drain_pass(
-    limit: int, stop: float, started: float, totals: dict[str, int], phases: dict[str, float]
+    limit: int, stop: float, started: float, totals: dict[str, int], phases: dict[str, float], cpu_started: float
 ) -> dict[str, int]:
     """The body of :func:`drain_within`, its phases bound to the context."""
     from app.services.ctem_scope_gate_store import local_record_time_gate, shared_reads
@@ -652,7 +693,13 @@ async def _drain_pass(
     if any(totals.values()):
         logger.info(
             "CTEM signal inbox: pass phases: %s",
-            phase_line(phases, totals, workers=workers, wall=time.monotonic() - started),
+            phase_line(
+                phases,
+                totals,
+                workers=workers,
+                wall=time.monotonic() - started,
+                cpu=time.process_time() - cpu_started,
+            ),
         )
     return totals
 

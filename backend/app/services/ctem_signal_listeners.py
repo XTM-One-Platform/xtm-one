@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -1537,13 +1538,17 @@ async def note_event(
     stays the listener's for the exclusions, and the last delivery time is not stamped.
     """
     from app.core.config import settings
+    from app.services.ctem_signal_inbox import record_step
 
     if not verified or settings.is_copilot_like or not isinstance(payload, Mapping):
         return False
+    # #4671: each step of a recording is added to the record phase of the inbox pass under way.
+    lap = time.monotonic()
     if integration_id and not replay:
         from app.services.ctem_signal_sources import note_delivery
 
         await note_delivery(provider, integration_id, session_factory=session_factory)
+        lap = record_step("delivery stamp", lap)
     if provider == "aikido" and event_key in AIKIDO_CLOSING_EVENTS:
         await _close_at_source(provider, aikido_issue_id(payload))
         return False
@@ -1575,6 +1580,7 @@ async def note_event(
             await _close_at_source(provider, wiz_object_id(payload))
             return False
     found = match(provider, event_key, payload)
+    lap = record_step("match", lap)
     if found is None:
         return False
     row, fields = found
@@ -1615,6 +1621,7 @@ async def note_event(
             # #4642: an integration whose intake is off keeps nothing: no finding, no signal.
             if not await intake_enabled(db, integration_id):
                 return False
+            lap = record_step("session and organization", lap)
             if routed and (cached is None or cached[0] != primary.id):
                 excluded = await excluded_sources(db, primary.id)
                 remember_exclusions(primary.id, excluded)
@@ -1627,9 +1634,11 @@ async def note_event(
                 if integration_excluded(by_integration, provider, kind, row.source, integration_id):
                     routed = False
             # #4642: the finding first, whatever the routing.
+            lap = record_step("exclusions", lap)
             kept = await _keep_finding(
                 db, primary.id, provider, kind, row.trigger_path, fields, integration_id, used=routed, replay=replay
             )
+            lap = record_step("finding", lap)
             if not routed:
                 if kept:
                     await db.commit()
@@ -1672,12 +1681,16 @@ async def note_event(
                 recorded_via="listener",
                 recorded_by=ctem_signals.SYSTEM_ACTOR,
             )
+            lap = record_step("signal", lap)
             from app.services import ctem_case_loop, ctem_scope_gate_store
 
             pending = await ctem_scope_gate_store.evaluate_after_record(db, signal, created=created)
+            lap = record_step("scope gate", lap)
             await db.commit()
+            lap = record_step("commit", lap)
             await ctem_case_loop.publish_pending(pending)
             await publish_signal_update(db, signal)
+            record_step("publish", lap)
             return True
     except Exception:
         logger.warning("CTEM signal from a %s %s delivery not recorded", provider, event_key, exc_info=True)

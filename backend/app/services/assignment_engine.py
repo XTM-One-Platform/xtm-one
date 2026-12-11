@@ -9633,6 +9633,12 @@ async def execute_assignment_run(
                             loop_result.usage, _usage, run_model=loop_result.model, served_model=_served
                         )
                     apply_run_usage_accounting(run, loop_result.usage, wf_trace_ctx)
+                if _run_json.corrective is not None:
+                    # The corrective call is made aside from the loop: its
+                    # outcome goes on the run's trace (#4755).
+                    from app.services.langfuse_tracing import enrich_trace_metadata as _enrich_trace
+
+                    _enrich_trace(wf_trace_ctx, {"json_corrective": dict(_run_json.corrective)})
                 if _run_json.stop_reason and run.stop_reason is None:
                     run.stop_reason = _run_json.stop_reason
                 if _run_json.error:

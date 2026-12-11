@@ -93,6 +93,43 @@ async def test_a_pass_that_settled_nothing_logs_no_phases(
     assert not [r for r in caplog.records if "pass phases" in r.getMessage()]
 
 
+def test_phase_line_lists_the_record_steps_largest_first_then_the_process_cpu() -> None:
+    phases = inbox._phases()
+    phases["record"] = 6.0
+    phases[inbox.RECORD_STEP_PREFIX + "commit"] = 0.5
+    phases[inbox.RECORD_STEP_PREFIX + "scope gate"] = 4.0
+    line = inbox.phase_line(phases, {"recorded": 4}, workers=4, wall=16.0, cpu=13.9)
+    assert line.endswith("1.50s per recording; record steps: scope gate 4.00s, commit 0.50s; process CPU 13.9s")
+
+
+def test_a_record_step_adds_to_the_pass_under_way_and_nothing_outside_one() -> None:
+    phases = inbox._phases()
+    token = inbox._PASS_PHASES.set(phases)
+    try:
+        lap = inbox.record_step("signal", time.monotonic() - 0.25)
+        inbox.record_step("signal", lap - 0.25)
+    finally:
+        inbox._PASS_PHASES.reset(token)
+    assert phases[inbox.RECORD_STEP_PREFIX + "signal"] == pytest.approx(0.5, abs=0.1)
+    started = time.monotonic()
+    assert inbox.record_step("signal", started) >= started
+
+
+async def test_a_recording_names_its_listener_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core.config import settings
+    from app.services import ctem_signal_listeners as listeners
+
+    monkeypatch.setattr(type(settings), "is_copilot_like", property(lambda self: False), raising=False)
+    monkeypatch.setattr(listeners, "match", lambda *args: None)
+    phases = inbox._phases()
+    token = inbox._PASS_PHASES.set(phases)
+    try:
+        assert await listeners.note_event("opencti", "create", {}, verified=True) is False
+    finally:
+        inbox._PASS_PHASES.reset(token)
+    assert inbox.RECORD_STEP_PREFIX + "match" in phases
+
+
 def test_a_lap_outside_a_pass_only_moves_the_clock() -> None:
     started = time.monotonic()
     assert inbox._lap(None, "claim", started) >= started
