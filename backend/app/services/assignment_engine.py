@@ -5338,14 +5338,19 @@ async def execute_assignment_run(
             from app.services import schedule_overlap
             from app.services.builtin_tool_aliases import runtime_builtin_tool_ids as _resume_builtin_ids
             from app.services.code_interpreter import code_interpreter_callable
+            from app.services.turn_checkpoint import file_reader_callable
 
-            # The resume note names attachments/ only to a run that can call the code interpreter (#2677).
+            # The resume note names attachments/ only to a run that can call the code interpreter (#2677),
+            # and read_file_content only to a run offered the files group (#4858).
             _run_replay = await assignment_run_resume.load_replay(
                 run.id,
                 user_id=getattr(run, "user_id", None),
                 code_interpreter=code_interpreter_callable(
                     _resume_builtin_ids(agent.builtin_tool_ids, getattr(agent, "builtin_allowed_tools", None)),
                     agent.tool_deny_list,
+                ),
+                file_reader=file_reader_callable(
+                    agent.builtin_tool_ids, agent.tool_deny_list, getattr(agent, "builtin_allowed_tools", None)
                 ),
             )
             # The timeout bounds the run's wall time across its resumes, from
