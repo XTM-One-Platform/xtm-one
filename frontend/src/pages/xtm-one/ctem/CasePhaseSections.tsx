@@ -17,6 +17,7 @@
  */
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CtemCaseEvent, CtemCaseGateRecord, CtemCaseScopingRecord, CtemCaseState } from "@/hooks/api/useCtemCasesApi";
+import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { ACCEPT_RISK_GATE, CLOSE_WITHOUT_RETEST_GATE, GATE_LABEL, GATE_SHORT_LABEL, SCOPING_GATE } from "./case-gates";
 import { EVIDENCE_REQUEST_STATUS_LABEL, evidenceRequestStep } from "./case-events";
@@ -79,6 +80,7 @@ function contextLabel(entry: CtemCaseScopingRecord["context_fields"][number]): s
  */
 function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
   const { t_i18n, intl } = useFormatter();
+  const { count } = useNumberFormat();
   const relevance = record.relevance;
   const context = record.context_fields.map(contextLabel).filter(Boolean);
   return (
@@ -90,8 +92,8 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
       {relevance && relevance.score != null && (
         <div className="text-default-secondary" data-testid="ctem-case-scoping-relevance">
           {relevance.bar != null
-            ? t_i18n("Relevance {score} against a bar of {bar}", { score: intl.formatNumber(relevance.score), bar: intl.formatNumber(relevance.bar) })
-            : t_i18n("Relevance {score}", { score: intl.formatNumber(relevance.score) })}
+            ? t_i18n("Relevance {score} against a bar of {bar}", { score: count(relevance.score), bar: count(relevance.bar) })
+            : t_i18n("Relevance {score}", { score: count(relevance.score) })}
           {relevance.override && <span className="block">{t_i18n("Override: {reason}", { reason: relevance.override })}</span>}
         </div>
       )}
@@ -101,7 +103,7 @@ function ScopingRecord({ record }: { record: CtemCaseScopingRecord }) {
           {record.factors.map((factor, index) => (
             <li key={`${factor.name ?? ""}-${index}`} className="flex min-w-0 flex-wrap items-baseline gap-x-2" data-applicable={factor.applicable ?? undefined}>
               <span className="font-medium">{factor.name ?? t_i18n("Factor")}</span>
-              {factor.score != null && <span>{intl.formatNumber(factor.score)}</span>}
+              {factor.score != null && <span>{count(factor.score)}</span>}
               {factor.applicable === false && <span className="text-default-secondary">{t_i18n("Not applicable")}</span>}
               {factor.basis && <span className="min-w-0 break-words text-default-secondary">{factor.basis}</span>}
             </li>
