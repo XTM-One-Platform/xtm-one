@@ -61,11 +61,13 @@ class _OpenAEV:
         self.created: list[str] = []
         self.launched: list[str] = []
         self.writes: list[str] = []
+        self.events: list[tuple[str, str]] = []
 
     async def api(self, base_url: str, headers: Any, method: str, path: str, action: str, **kw: Any) -> Any:
         parts = path.strip("/").split("/")
         if method == "post" and path.endswith("/exercise/running"):
             self.launched.append(parts[2])
+            self.events.append(("launch", parts[2]))
             return _Resp({"simulation_id": f"sim-of-{parts[2]}"}), None
         if method == "post" and (path.endswith("/duplicate") or (len(parts) == 3 and parts[1] == "scenarios")):
             self.created.append(path)
@@ -85,6 +87,11 @@ class _OpenAEV:
             stored["inject_assets"] = list(body["inject_assets"])
             stored["inject_asset_groups"] = list(body["inject_asset_groups"])
             return _Resp(stored), None
+        if method == "put" and path.endswith("/activation"):
+            self.writes.append(path)
+            self.injects[parts[4]]["inject_enabled"] = kw["json"]["inject_enabled"]
+            self.events.append(("enable" if kw["json"]["inject_enabled"] else "disable", parts[4]))
+            return _Resp({}), None
         if method == "put":
             self.writes.append(path)
             return _Resp({}), None
@@ -119,6 +126,24 @@ async def test_a_case_sample_runs_the_case_scenario_in_place_on_the_sampled_asse
     for inject in fake.injects.values():
         assert inject["inject_assets"] == ["h1", "h2"] and inject["inject_asset_groups"] == []
     assert "Targets now on the case scenario: h1, h2" in answer
+
+
+async def test_a_windows_sample_re_enables_the_linux_inject_so_a_full_scope_run_runs_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4934 review (davidloiret): the injects a sample disabled are enabled again after the launch."""
+    fake = _OpenAEV()
+    fake.injects["a"]["inject_injector_contract"]["injector_contract_platforms"] = ["Windows"]
+    fake.injects["b"]["inject_injector_contract"]["injector_contract_platforms"] = ["Linux"]
+    monkeypatch.setattr(simulations, "_api", fake.api)
+    answer = await _launch({"scenario_id": "s1", "case_id": "case-1", "asset_ids": ["h1"]})
+    assert fake.events == [("disable", "b"), ("launch", "s1"), ("enable", "b")]
+    assert fake.injects["b"]["inject_enabled"] is True
+    assert "Re-enabled after the sample: 1 inject(s) (b)" in answer
+    fake.events.clear()
+    await _launch({"scenario_id": "s1", "case_id": "case-1"})
+    assert fake.events == [("launch", "s1")]  # full scope: both injects enabled, none disabled
+    assert all(inject["inject_enabled"] for inject in fake.injects.values())
 
 
 async def test_a_sample_retest_of_the_same_case_creates_no_scenario(monkeypatch: pytest.MonkeyPatch) -> None:

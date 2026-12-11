@@ -3711,7 +3711,8 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "the sample option or assets the person named launches the sample in place too (launch "
             "with case_id and those asset_ids: the case scenario itself on the sampled assets, never a "
             "copy; write the targets used in the case note, a later full-scope run resets them to the "
-            "case assets). An approval that covers specific "
+            "case assets and runs every inject, the tool re-enabling the injects the sample left "
+            "out). An approval that covers specific "
             "checks launches with inject_ids set to exactly those injects, never the whole scenario; "
             "a validation gate whose payload names excluded_injectors (an execution failure accepted, "
             "#4334) launches with inject_ids set to the scenario's injects minus those of the excluded "
@@ -3719,7 +3720,7 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
             "an inject refused for its platform is reported on the case, never retargeted. "
             + CTEM_ONE_OFF_ATOMIC_RULE
             + " Write the "
-            "scope, the assets, the injects the copy runs and "
+            "scope, the assets, the injects launched and "
             "the scenario launched on the case with update_ctem_case note, and scope and asset_count on "
             "record_ctem_case_validation. Reject and close "
             "(option `reject_and_close`, not relevant): delete the draft if any, set state resolved with "
