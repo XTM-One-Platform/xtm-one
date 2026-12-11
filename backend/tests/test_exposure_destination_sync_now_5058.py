@@ -133,7 +133,7 @@ async def test_the_route_queues_audits_and_answers_the_card(wired: dict) -> None
 
     again = await route.sync_destination_module_now("opencti", db=db, user=user)  # type: ignore[arg-type]
     assert again["run_status"] == "queued"
-    assert (db.commits, db.rollbacks, len(wired["audits"])) == (1, 1, 1)
+    assert (db.commits, db.rollbacks, len(wired["audits"])) == (1, 0, 1)
 
 
 async def test_the_route_answers_409_on_a_paused_destination_and_404_on_an_unknown_one(wired: dict) -> None:

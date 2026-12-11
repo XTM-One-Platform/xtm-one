@@ -13,7 +13,7 @@
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Checkbox } from "@filigran/design-system";
+import { Checkbox, Icon, Spinner } from "@filigran/design-system";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +22,7 @@ import { DateTimeCell } from "@/components/ui/date-time-cell";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { ProviderLogo } from "@/components/ui/provider-logo";
+import { Tip } from "@/components/ui/tooltip";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Input } from "@/components/ui/input";
 import { MultiSelect } from "@/components/ui/multi-select";
@@ -417,6 +418,7 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
   const runStatus = view?.run_status ?? null;
 
   const syncNow = () =>
+    // err.message is the server's detail (a 409 "paused: resume it first"), the global toast suppressed (UX r1 B2).
     syncing.mutate({ module }, { onError: (err) => toast({ title: t_i18n("The sync did not start"), description: err.message, variant: "error" }) });
 
   const act = async (action: "pause" | "resume" | "disable") => {
@@ -456,12 +458,11 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
         {state === "not_supported" && <p className="text-default-secondary">{t_i18n("Module does not support this push yet")}</p>}
         {run && (state === "on" || state === "paused") && (
           <dl className="grid grid-cols-2 gap-2" data-testid="ctem-destination-counts">
-            {typeof run.matched === "number" && (
-              <div>
-                <dt className="content-compact text-default-secondary">{t_i18n("Findings matched")}</dt>
-                <dd>{n.count(run.matched)}</dd>
-              </div>
-            )}
+            {/* Matched is always a cell ("Never" before the first run), so the four counts stay 2 by 2 (UX r1 B4 on #5061). */}
+            <div data-testid="ctem-destination-matched">
+              <dt className="content-compact text-default-secondary">{t_i18n("Findings matched")}</dt>
+              <dd>{typeof run.matched === "number" ? n.count(run.matched) : t_i18n("Never")}</dd>
+            </div>
             <div>
               <dt className="content-compact text-default-secondary">{t_i18n("Findings pushed")}</dt>
               <dd>{n.count(run.pushed)}</dd>
@@ -521,13 +522,24 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               </Button>
             )}
             {(state === "on" || state === "paused") && (
-              // One row at 1080 and 1728 (UX r1 B4 on #4816): Edit filters as the button, Pause or Resume and Disable in
-              // the shared OverflowMenu, as on the Sources rows.
+              // One row at 1080 and 1728 in every locale (UX r1 B4 on #4816, B3 on #5061): Sync now as an icon button
+              // with its tooltip (the Run now of Settings > Organization > Sources syncs), Edit filters as the button,
+              // Pause or Resume and Disable in the shared OverflowMenu, as on the Sources rows.
               <>
                 {state === "on" && (
-                  <Button size="sm" variant="secondary" onClick={syncNow} disabled={Boolean(runStatus) || syncing.isPending} data-testid="ctem-destination-sync-now">
-                    {t_i18n("Sync now")}
-                  </Button>
+                  <Tip content={t_i18n("Sync now")}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-6 w-6"
+                      aria-label={t_i18n("Sync {name} now", { name })}
+                      onClick={syncNow}
+                      disabled={Boolean(runStatus) || syncing.isPending}
+                      data-testid="ctem-destination-sync-now"
+                    >
+                      {syncing.isPending ? <Spinner size="sm" tone="inherit" label={t_i18n("Sync running...")} /> : <Icon name="play" size={16} aria-hidden />}
+                    </Button>
+                  </Tip>
                 )}
                 <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
                   {t_i18n("Edit filters")}

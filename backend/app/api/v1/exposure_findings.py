@@ -341,11 +341,11 @@ async def sync_destination_module_now(
     async def go() -> bool:
         return await dest.sync_now(row, module)
 
+    # A run already queued or running writes nothing, so nothing is rolled back: a rollback would expire the
+    # session's rows (the user included) and the view would lazy-load them outside the greenlet (UX r1 B1).
     if await _module_call(go):
         await _audit_destination(db, user, row, f"Queued a sync now of the findings push to {module}")
         await db.commit()
-    else:
-        await db.rollback()  # a run is already queued or running: nothing written
     return await dest.module_view(db, module, user.id)
 
 

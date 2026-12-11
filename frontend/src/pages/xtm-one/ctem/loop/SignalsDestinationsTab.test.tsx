@@ -128,10 +128,10 @@ describe("Sync now on a destination card (#5058)", () => {
     });
     renderWithProviders(<SignalsDestinationsTab />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await user.click(await screen.findByRole("button", { name: "Sync OpenCTI now" }));
     expect(api.post).toHaveBeenCalledWith("/exposure-findings/destination-modules/opencti/sync-now", {});
     expect(await screen.findByTestId("ctem-destination-run-status")).toHaveTextContent("Sync running...");
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeDisabled();
 
     current = { ...opencti({ matched: 3, pushed: 2, last_run_at: "2026-12-11T18:00:00Z" }), run_status: null };
     await waitFor(() => expect(screen.queryByTestId("ctem-destination-run-status")).not.toBeInTheDocument(), { timeout: 5000 });
@@ -139,20 +139,20 @@ describe("Sync now on a destination card (#5058)", () => {
     expect(within(counts).getByText("Findings matched")).toBeInTheDocument();
     expect(within(counts).getByText("3")).toBeInTheDocument();
     expect(within(counts).getByText("2")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeEnabled();
   });
 
   it("says a queued run starts within a minute and offers no Sync now on a paused destination", async () => {
     serve({ ...opencti({ matched: 1 }), run_status: "queued" });
     const { unmount } = renderWithProviders(<SignalsDestinationsTab />);
     expect(await screen.findByTestId("ctem-destination-run-status")).toHaveTextContent("Sync queued: it starts within a minute.");
-    expect(screen.getByRole("button", { name: "Sync now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Sync OpenCTI now" })).toBeDisabled();
     unmount();
 
     serve({ ...opencti({ matched: 1 }), state: "paused", run_status: null });
     renderWithProviders(<SignalsDestinationsTab />);
     expect(await screen.findByRole("button", { name: "Edit filters" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sync OpenCTI now" })).not.toBeInTheDocument();
   });
 
   it("says why the sync did not start", async () => {
@@ -160,7 +160,17 @@ describe("Sync now on a destination card (#5058)", () => {
     api.post.mockRejectedValue(new Error("The findings push to opencti is paused: resume it first"));
     renderWithProviders(<SignalsDestinationsTab />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await user.click(await screen.findByRole("button", { name: "Sync OpenCTI now" }));
     expect(await screen.findByText("The sync did not start")).toBeInTheDocument();
+    // The server's reason, never the generic "Request failed" (UX r1 B2 on #5061).
+    expect(screen.getByText("The findings push to opencti is paused: resume it first")).toBeInTheDocument();
+  });
+
+  it("keeps the four counts 2 by 2 before the first run: Matched reads Never (UX r1 B4 on #5061)", async () => {
+    serve({ ...opencti({ matched: null, last_run_at: null }), run_status: null });
+    renderWithProviders(<SignalsDestinationsTab />);
+    const matched = await screen.findByTestId("ctem-destination-matched");
+    expect(within(matched).getByText("Findings matched")).toBeInTheDocument();
+    expect(within(matched).getByText("Never")).toBeInTheDocument();
   });
 });

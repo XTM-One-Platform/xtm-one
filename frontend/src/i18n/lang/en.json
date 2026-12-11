@@ -5508,6 +5508,7 @@
   "Sync enabled": "Sync enabled",
   "Sync failed": "Sync failed",
   "Sync now": "Sync now",
+  "Sync {name} now": "Sync {name} now",
   "Sync quarantined": "Sync quarantined",
   "Sync source added": "Sync source added",
   "Sync source removed": "Sync source removed",
