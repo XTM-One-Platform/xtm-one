@@ -185,6 +185,6 @@ async def test_a_demo_case_is_left_as_it_is() -> None:
 
 
 def test_the_repair_runs_again_for_closed_cases() -> None:
-    # #4777 bumped it again: the closing answers written before it are relabelled.
-    assert answer.UPGRADE_REPAIR_VERSION == "4777"
-    assert answer.UPGRADE_MARKER_KEY.endswith(":4777")
+    # #4879 bumped it again: the waits of decisions cancelled before #4777 end as withdrawn.
+    assert answer.UPGRADE_REPAIR_VERSION == "4879"
+    assert answer.UPGRADE_MARKER_KEY.endswith(":4879")

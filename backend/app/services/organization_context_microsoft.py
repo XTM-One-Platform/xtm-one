@@ -270,7 +270,11 @@ def defender_machine_row(machine: dict[str, Any]) -> dict[str, Any]:
 
 
 def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """The ``SoftwareInventoryByMachine`` export grouped by machine id, as software entries."""
+    """The ``SoftwareInventoryByMachine`` export grouped by machine id, as software entries.
+
+    Each entry carries the files the version is installed at (``install_path``, the export's
+    ``diskPaths``, #4872), so a case keyed on one copy of a product reads that copy only.
+    """
     out: dict[str, dict[tuple[str, str, str], dict[str, Any]]] = {}
     for entry in entries:
         machine = _text(entry.get("deviceId") or entry.get("machineId"))
@@ -279,7 +283,7 @@ def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, lis
             continue
         vendor = _text(entry.get("softwareVendor"), 200)
         version = _text(entry.get("softwareVersion"), 100) or "unknown"
-        out.setdefault(machine, {}).setdefault(
+        item = out.setdefault(machine, {}).setdefault(
             (vendor.lower(), product.lower(), version.lower()),
             {
                 "vendor": vendor,
@@ -287,7 +291,19 @@ def defender_software_by_machine(entries: list[dict[str, Any]]) -> dict[str, lis
                 "version": version,
             },
         )
+        for path in _disk_paths(entry.get("diskPaths")):
+            paths = item.setdefault("install_path", [])
+            if path not in paths:
+                paths.append(path)
     return {machine: list(items.values()) for machine, items in out.items()}
+
+
+def _disk_paths(value: Any) -> list[str]:
+    """The ``diskPaths`` of an inventory entry (#4872): a list, or a JSON-like text of one, as paths."""
+    if isinstance(value, str):
+        value = [p.strip().strip("'\"") for p in value.strip().strip("[]").split(",")]
+    items = value if isinstance(value, (list, tuple)) else ()
+    return list(dict.fromkeys(p for p in (_text(i, 300) for i in items) if p))
 
 
 #: The Defender Vulnerability Management export of every device's vulnerable software (#3927), one tenant-wide read.

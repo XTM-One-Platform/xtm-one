@@ -724,6 +724,7 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
                     "install_date": None,
                     "bundled_in": "",
                     "manifest_paths": [],
+                    "install_paths": [],
                     "type": "",
                     "depends_on": [],
                     "first_seen": None,
@@ -743,6 +744,10 @@ def merge_software(records: Sequence[SourceRecord]) -> list[dict[str, Any]]:
             for path in manifest_paths(raw.get("manifest_path")):
                 if path not in entry["manifest_paths"]:
                     entry["manifest_paths"].append(path)
+            # Where the version is installed on the asset (#4872): the union of the sources.
+            for path in manifest_paths(raw.get("install_path")):
+                if path not in entry["install_paths"]:
+                    entry["install_paths"].append(path)
             # A declared type (an SBOM's component type) other than the default wins over none.
             if raw.get("type") and entry["type"] in ("", "application"):
                 entry["type"] = str(raw["type"]).strip()

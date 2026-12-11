@@ -3,7 +3,7 @@
 // five number tiles, the signals per day by lens, the busiest sources and trigger paths; the first-run state unchanged.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { api } from "@/lib/api";
@@ -98,6 +98,25 @@ describe("signals configuration Overview dashboard (#4786)", () => {
     expect(screen.getByTestId("ctem-signals-overview-top-paths").textContent).not.toContain("code_flaw");
     expect(screen.getByTestId("ctem-signals-overview-top-sources").textContent).toContain("GitHub");
     expect(screen.queryByText("Coming")).toBeNull();
+  });
+
+  it("links a top source with no added source to the signals list filtered on it, over the window (#4786 retest C5)", async () => {
+    serve([source("aikido", "a1")], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const top = await screen.findByTestId("ctem-signals-overview-top-sources");
+    const row = await within(top).findByRole("link", { name: /GitHub/ });
+    const target = new URL(row.getAttribute("href") ?? "", "http://x");
+    expect(target.pathname).toBe("/ctem/signals");
+    expect(target.searchParams.get("s_f_source")).toBe("github");
+    expect(target.searchParams.get("recorded_since")).toBeTruthy();
+  });
+
+  it("links a top source with one added source to that source's page", async () => {
+    serve([source("github", "gh-1")], [fedPath("new_vulnerability", 5)]);
+    renderTab();
+    const top = await screen.findByTestId("ctem-signals-overview-top-sources");
+    const row = await within(top).findByRole("link", { name: /GitHub/ });
+    expect(row.getAttribute("href")).not.toContain("/ctem/signals?");
   });
 
   it("raises the banner for a source in error, an unfed path and a failing destination", async () => {

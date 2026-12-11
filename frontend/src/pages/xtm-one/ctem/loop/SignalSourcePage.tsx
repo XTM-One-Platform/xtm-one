@@ -5,7 +5,8 @@
  * opened from a row of the Sources tab or of a path page. Everything about the source in one place:
  * - Overview: its provider, its state, the kinds of finding it produces, who added it and when;
  * - Routing: the trigger paths it feeds, a path added (the catalog's paths it can feed) or removed there;
- * - Destinations: the modules its findings are pushed to (none ships yet: shown as coming);
+ * - Destinations: the modules its findings are pushed to, each with its live state, or Purged when this source's
+ *   findings are purged from it (#4787);
  * - Connection: its integration (opened in Integrations), the run-as user of each source XTM One provisions on it
  *   (`PlatformSourceEnableDialog`), and for a custom webhook its setup, secret rotation, test delivery and mapping
  *   (`WebhookSourceDialog`);
@@ -36,6 +37,7 @@ import {
   useCtemSignalRoutes,
   useCtemSourceCatalog,
   useCtemWebhookSources,
+  useDestinationModules,
   type CtemAddedSource,
   type CtemPlatformSource,
   type CtemSignalPath,
@@ -45,7 +47,7 @@ import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { PlatformSourceEnableDialog, RunAsName } from "./PlatformSourceControls";
 import { PATH_ICON } from "./signal-sources";
-import { configurationHref, DESTINATION_MODULES, signalPathHref } from "./signals-configuration";
+import { configurationHref, DESTINATION_MODULES, DESTINATION_STATE_LABEL, signalPathHref } from "./signals-configuration";
 import { signalsHref } from "./signals-route";
 import {
   ADDED_SOURCE_STATE_LABEL,
@@ -176,6 +178,13 @@ export default function SignalSourcePage() {
   // The one source, read by its key (B4 of UX round 1 on #4760): never looked up in a first page of sources.
   const { data: added, isLoading } = useCtemAddedSources({ providers: [ref.provider], integrationId: ref.integration_id, offset: 0, limit: 1 }, isAdmin && !!ref.provider);
   const source = (added?.sources ?? []).find((s) => addedSourceKey(s) === key) ?? null;
+  const destinations = useDestinationModules(isAdmin);
+  const destinationLabel = (module: string): string => {
+    const view = destinations.data?.modules.find((d) => d.module === module);
+    if (!view) return "-";
+    if (view.state === "on" && view.destination?.purged_providers.includes(ref.provider.toLowerCase())) return t_i18n("Purged");
+    return t_i18n(DESTINATION_STATE_LABEL[view.state]);
+  };
   // The sources sharing its paths, for a Remove that rewrites an all-integrations route (read only when one is asked).
   const { data: pathPeers } = useCtemAddedSources({ providers: [ref.provider], offset: 0, limit: 200 }, isAdmin && !!source && source.paths.length > 0);
   const sources = pathPeers?.sources ?? (source ? [source] : []);
@@ -447,7 +456,7 @@ export default function SignalSourcePage() {
                 <span key={m} className="flex items-center gap-2 rounded-md border border-elevation-subtle px-3 py-1.5" data-testid="ctem-signal-source-destination" data-module={m}>
                   <ProviderLogo provider={m} className="size-4 shrink-0" decorative />
                   {providerDisplayName(m)}
-                  <Badge variant="outline">{t_i18n("Coming")}</Badge>
+                  <Badge variant="outline" data-testid="ctem-signal-source-destination-state">{destinationLabel(m)}</Badge>
                 </span>
               ))}
             </CardContent>
