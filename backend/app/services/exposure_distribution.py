@@ -185,10 +185,11 @@ StatsReader = Callable[[Any, Mapping[str, Any]], RunStats | None]
 
 #: ``(sync source, sync section) -> (switched on?, reader of one run)``; a module without a merged
 #: distributor has no entry, so none of its syncs is a destination.
+#: #5082: the findings push is its own sync (section ``findings``); an inventory (``assets``) sync is never one.
 _READERS: dict[tuple[str, str], tuple[Callable[[Mapping[str, Any]], bool], StatsReader]] = {
-    ("opencrq", "assets"): (_opencrq_on, _opencrq_stats),
-    ("opencti", "assets"): (_opencti_on, _opencti_stats),
-    ("openaev", "assets"): (_openaev_on, _openaev_stats),
+    ("opencrq", "findings"): (_opencrq_on, _opencrq_stats),
+    ("opencti", "findings"): (_opencti_on, _opencti_stats),
+    ("openaev", "findings"): (_openaev_on, _openaev_stats),
 }
 
 

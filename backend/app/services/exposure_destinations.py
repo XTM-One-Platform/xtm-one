@@ -79,7 +79,8 @@ def saved_markings(filters: Mapping[str, Any]) -> list[dict[str, str]]:
     return [{"id": str(m), "label": str(labels.get(m) or "")} for m in filters.get(MARKINGS_KEY) or []]
 
 
-SECTION = "assets"
+#: The findings push of a module is its own sync (#5082): a card never reads or writes the inventory (``assets``) sync.
+SECTION = "findings"
 STATES: tuple[str, ...] = ("not_connected", "unreachable", "not_supported", "off", "on", "paused")
 
 
@@ -172,7 +173,7 @@ def card_state(*, connected: bool, supported: bool, sync: Any | None, module: st
 
 
 async def module_sync(db: AsyncSession, module: str) -> Any | None:
-    """The outbound ``assets`` sync to *module* (the oldest when several were saved), or ``None``."""
+    """The findings push to *module* (the oldest when several were saved), or ``None`` (#5082: never its inventory sync)."""
     from app.models.organization_context import OrganizationContextSync as S
 
     return (

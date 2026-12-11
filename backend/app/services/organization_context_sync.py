@@ -140,9 +140,13 @@ def validate(
     from app.services import organization_context_import as imp
     from app.services import organization_context_outbound as outbound
 
-    if section != ALL_SECTIONS and section not in SYNCABLE_SECTIONS:
+    if section == outbound.FINDINGS_SECTION:
+        # #5082: a module's findings push, outbound only, apart from its inventory push.
+        if source not in outbound.FINDINGS_SOURCES or direction != outbound.OUTBOUND:
+            raise SyncRefusedError(f"findings push to {source or 'no source'} must be outbound to a findings module")
+    elif section != ALL_SECTIONS and section not in SYNCABLE_SECTIONS:
         raise SyncRefusedError(f"section must be one of {', '.join((*SYNCABLE_SECTIONS, ALL_SECTIONS))}")
-    if section != ALL_SECTIONS and source not in imp.SECTION_SOURCES[section]:
+    if section not in (ALL_SECTIONS, outbound.FINDINGS_SECTION) and source not in imp.SECTION_SOURCES[section]:
         raise SyncRefusedError(f"{source or 'no source'} cannot feed {section}")
     if direction not in outbound.SYNC_DIRECTIONS:
         raise SyncRefusedError("direction must be inbound or outbound")

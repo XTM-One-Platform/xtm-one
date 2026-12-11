@@ -136,6 +136,20 @@ def asset_key_index(assets: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[s
     return {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
 
 
+def match_asset(finding: Mapping[str, Any], index: Mapping[str, str]) -> tuple[str, str]:
+    """``(XTM One asset id, "")`` of the one asset *finding* sits on, else ``("", skip reason)`` (pure).
+
+    The finding's asset key and identity keys are matched on *index* (:func:`asset_key_index`); no match is
+    ``asset_unresolved``, two assets ``asset_ambiguous``. Every findings push resolves its asset this way, so a
+    finding lands on the asset the inventory push writes (#5082).
+    """
+    keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
+    matches = {index[n] for n in (_norm(k) for k in keys) if n in index}
+    if len(matches) != 1:
+        return "", ("asset_unresolved" if not matches else "asset_ambiguous")
+    return next(iter(matches)), ""
+
+
 def source_name(provider: str) -> str:
     """The OpenCRQ ``source`` of a provider (``[a-z0-9_.-]{1,64}``)."""
     return _SOURCE_CHARS.sub("_", str(provider or "").strip().lower()).strip("_")[:64] or "xtm_one"
@@ -217,12 +231,10 @@ def plan_evidence(
     plan = EvidencePlan(complete=complete)
     wanted: set[str] = set()
     for finding in findings:
-        keys = [str(finding.get("asset_key") or ""), *[str(k) for k in finding.get("identity_keys") or []]]
-        matches = {index[n] for n in (_norm(k) for k in keys) if n in index}
-        if len(matches) != 1:
-            plan.skip("asset_unresolved" if not matches else "asset_ambiguous")
+        asset_id, reason = match_asset(finding, index)
+        if reason:
+            plan.skip(reason)
             continue
-        asset_id = next(iter(matches))
         if asset_id not in pushed_assets:
             plan.skip("asset_not_pushed")
             continue

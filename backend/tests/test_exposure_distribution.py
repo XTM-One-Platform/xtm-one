@@ -26,7 +26,7 @@ def _sync(source: str = "opencti", filters: dict[str, Any] | None = None, **kw: 
     return SimpleNamespace(
         id="s1",
         source=source,
-        section="assets",
+        section="findings",
         direction="outbound",
         filters=filters or {},
         enabled=True,
