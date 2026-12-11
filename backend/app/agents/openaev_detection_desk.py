@@ -143,12 +143,15 @@ CASE_TOOLS: tuple[str, ...] = ("get_ctem_case", "record_ctem_case_detection_gap"
 #: ``no_platform``: no security platform of the type the expectation is scoped to
 #: is registered, so the control cannot be measured here (#2378): a configuration
 #: gap of the tenant, grouped per platform type, never a per-host remediation.
+#: ``no_response``: the detection fired, only the prevention or response action is
+#: missing (#5025), never filed as ``no_rule``.
 ROOT_CAUSES: tuple[str, ...] = (
     "none",
     "no_rule",
     "no_log",
     "broken_collector",
     "matching_defect",
+    "no_response",
     "no_platform",
     "unknown",
 )
@@ -602,7 +605,9 @@ DETECTION_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "its results come back through Simulation finished, which closes or keeps open each gap it covers. "
             "Declined: record the decline on every re-test it lists. "
             f"A remediation ({REMEDIATION_PREFIX}) answered: when its payload names a ctem_case_id, record "
-            "the answer on the case with record_ctem_case_detection_gap (action answer). Answered done: "
+            "the answer on the case with record_ctem_case_detection_gap (action answer). Answered accept_unmet: "
+            "also record action accept with the case id, the asset, the technique, the gap's missing controls, "
+            "by the person and evidence their words; it files no re-test. Answered done: "
             "create the re-test work item keyed "
             f"{RETEST_PREFIX} followed by the same ids, owned by you (none when one is already open), "
             "with the payload links of the remediation item. "
