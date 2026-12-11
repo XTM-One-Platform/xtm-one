@@ -347,8 +347,9 @@ class TestAStageThatHandsOnStillRecordsItsOwnPrompt:
 
         src = inspect.getsource(agent_chat.run_agent_chat)
         transfer_return = src.index("return transferred_text, final_agent_id")
-        assert "messages_out.extend(messages)" in src[transfer_return - 600 : transfer_return]
-        assert src.count("messages_out.extend(messages)") == 2
+        assert "_fill_messages_out()" in src[transfer_return - 600 : transfer_return]
+        # One writer, called on every exit (#4781).
+        assert src.count("messages_out.extend(messages)") == 1
 
 
 class TestNothingAfterTheLoopRunsOnACancelledTurn:
