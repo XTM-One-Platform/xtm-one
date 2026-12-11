@@ -336,6 +336,20 @@ def record_step(step: str, started: float) -> float:
     return _lap(_PASS_PHASES.get(), RECORD_STEP_PREFIX + step, started)
 
 
+def add_record_seconds(steps: Mapping[str, float]) -> None:
+    """#4671: add measured *steps* (name to seconds) to the record phase of the pass under way; no-op outside one.
+
+    For the parts of a step a callee timed itself (the scope gate's reads, resolve, decide, case
+    opening): they are named apart in the pass log and are already counted in their parent step.
+    """
+    phases = _PASS_PHASES.get()
+    if phases is None:
+        return
+    for step, seconds in steps.items():
+        key = RECORD_STEP_PREFIX + step
+        phases[key] = phases.get(key, 0.0) + max(0.0, float(seconds))
+
+
 def phase_line(
     phases: Mapping[str, float],
     counts: Mapping[str, int],

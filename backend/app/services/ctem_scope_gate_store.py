@@ -1777,9 +1777,46 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
             return pending
         # #4280: a re-sighting is decided on what is cached; an unread lookup leaves it incomplete (retried).
         remote = False
+    # #4671: the parts of this step, named apart in the signal inbox's pass log ("gate reads", "gate
+    # resolve", "gate decide", ..., "gate case open"): the step was 11 to 34 s a pass on ctem.one
+    # (build 2f586d4), the largest of a recording, and one number said nothing of where it went.
+    timings: dict[str, float] = {}
+    token = _EVALUATE_TIMINGS.set(timings)
+    try:
+        return await _decide_and_open(db, row, remote=remote, pending=pending, timings=timings, recorded=recorded)
+    finally:
+        _EVALUATE_TIMINGS.reset(token)
+        from app.services.ctem_signal_inbox import add_record_seconds
+
+        add_record_seconds({f"gate {name}": seconds for name, seconds in timings.items()})
+
+
+#: #4671: the steps :func:`evaluate` times itself; the rest of its time is its setup (profile, index, scenarios).
+_EVALUATE_STEPS = ("reads", "related", "resolve", "decide", "inventory")
+
+
+async def _decide_and_open(
+    db: AsyncSession,
+    row: CtemSignal,
+    *,
+    remote: bool,
+    pending: Any,
+    timings: dict[str, float],
+    recorded: Callable[[str | None], None],
+) -> Any:
+    """The gate's decision on *row*, then its case (:func:`evaluate_after_record`); never raises.
+
+    *timings* gets what :func:`evaluate` timed, ``setup`` (its profile, primary-asset index and
+    scenario reads, and a held signal's join, the time it did not name) and ``case open``.
+    """
+    from app.services import ctem_case_loop
+
+    started = time.monotonic()
     try:
         async with db.begin_nested():
             await evaluate(db, row, remote_reads=remote)
+        named = sum(timings.get(step, 0.0) for step in _EVALUATE_STEPS)
+        timings["setup"] = round(max(0.0, time.monotonic() - started - named), 3)
     except Exception:
         logger.warning(
             "CTEM scope gate failed on signal %s; deciding it again without remote reads",
@@ -1802,9 +1839,11 @@ async def evaluate_after_record(db: AsyncSession, row: CtemSignal, *, created: b
         # #1951: nothing opens while an administrator paused case opening; the signal waits confirmed.
         from app.services import ctem_case_opening
 
+        opening = time.monotonic()
         if await ctem_case_opening.is_on(db, "cyber"):
             async with db.begin_nested():
                 await ctem_case_loop.open_from_signal(db, row, events=pending)
+        timings["case open"] = round(timings.get("case open", 0.0) + time.monotonic() - opening, 3)
     except Exception:
         pending.items.clear()
         logger.warning("CTEM case not opened for signal %s; the sweep retries", getattr(row, "id", "?"), exc_info=True)
