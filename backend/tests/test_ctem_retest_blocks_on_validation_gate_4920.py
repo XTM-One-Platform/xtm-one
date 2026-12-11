@@ -43,7 +43,7 @@ def test_both_retest_prompts_block_the_item_on_the_gate() -> None:
     assert "update_work_item (status blocked" in rule and "blocked_on its id" in rule
 
 
-def _item(**overrides: Any) -> SimpleNamespace:
+def _item(**overrides: Any) -> Any:
     now = datetime.now(UTC)
     base = dict(
         id=uuid.uuid4(),
@@ -106,8 +106,8 @@ class _Session:
 
 
 @pytest.fixture
-def settle(monkeypatch: pytest.MonkeyPatch):
-    async def _tiers(db: Any, user_id: Any) -> tuple[list, list]:
+def settle(monkeypatch: pytest.MonkeyPatch) -> Any:
+    async def _tiers(db: Any, user_id: Any) -> tuple[list[Any], list[Any]]:
         return [], []
 
     async def _gate(db: Any, writer: Any, item: Any, action: Any) -> object:
@@ -116,7 +116,7 @@ def settle(monkeypatch: pytest.MonkeyPatch):
     async def _publish(events: Any) -> None:
         return None
 
-    async def _no_live_ci(bindings: Any, user_id: Any) -> dict:
+    async def _no_live_ci(bindings: Any, user_id: Any) -> dict[Any, Any]:
         return {}
 
     monkeypatch.setattr(wi_service, "_workspace_tiers", _tiers)
@@ -145,7 +145,7 @@ def settle(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.asyncio
-async def test_a_retest_run_ended_at_the_gate_is_blocked_on_the_decision_not_released(settle) -> None:
+async def test_a_retest_run_ended_at_the_gate_is_blocked_on_the_decision_not_released(settle: Any) -> None:
     gate = str(uuid.uuid4())
     item = _item()
     out = await settle(item, gate, may_complete=False, release_reason="it did not call complete_work_item")
@@ -160,7 +160,7 @@ async def test_a_retest_run_ended_at_the_gate_is_blocked_on_the_decision_not_rel
 
 
 @pytest.mark.asyncio
-async def test_a_reentry_run_keeps_the_item_blocked_on_the_same_decision_once(settle) -> None:
+async def test_a_reentry_run_keeps_the_item_blocked_on_the_same_decision_once(settle: Any) -> None:
     gate = str(uuid.uuid4())
     item = _item(blocked_on=[gate])
     out = await settle(item, gate, may_complete=False)
@@ -169,7 +169,7 @@ async def test_a_reentry_run_keeps_the_item_blocked_on_the_same_decision_once(se
 
 
 @pytest.mark.asyncio
-async def test_a_retest_with_no_open_gate_is_released_as_before(settle) -> None:
+async def test_a_retest_with_no_open_gate_is_released_as_before(settle: Any) -> None:
     item = _item()
     out = await settle(item, None, may_complete=False, release_reason="it did not call complete_work_item")
     assert out == "released"
@@ -178,7 +178,7 @@ async def test_a_retest_with_no_open_gate_is_released_as_before(settle) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_run_that_blocked_the_item_itself_is_kept_and_no_gate_is_read(settle) -> None:
+async def test_a_run_that_blocked_the_item_itself_is_kept_and_no_gate_is_read(settle: Any) -> None:
     gate = str(uuid.uuid4())
     item = _item(status="blocked", blocked_on=[gate])
     out = await settle(item, gate, may_complete=False)
@@ -187,7 +187,7 @@ async def test_a_run_that_blocked_the_item_itself_is_kept_and_no_gate_is_read(se
 
 
 @pytest.mark.asyncio
-async def test_a_completed_retest_reads_no_gate(settle) -> None:
+async def test_a_completed_retest_reads_no_gate(settle: Any) -> None:
     item = _item()
     out = await settle(item, str(uuid.uuid4()), may_complete=True)
     assert out == "completed"
