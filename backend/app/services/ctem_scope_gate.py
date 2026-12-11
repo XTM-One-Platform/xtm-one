@@ -1062,12 +1062,25 @@ def resolve(
             refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
         )
     if out.products and not narrow:
+        # #4671: an asset already listed is found by its name, id and hostname first, then compared:
+        # ``asset not in out.assets`` compared every listed asset field by field, 10 million pydantic
+        # comparisons for 20 signals on 5,000 assets running a CVE's products (26 s of a 46 s profile).
+        listed: dict[tuple[str, str, str], list[Any]] = {}
+        for asset in out.assets:
+            listed.setdefault(_asset_bucket(asset), []).append(asset)
         for position in index.assets_running({p.lower() for p in out.products}):
             asset = profile.assets_exposure[position]
-            if asset not in out.assets:
+            same = listed.setdefault(_asset_bucket(asset), [])
+            if asset not in same:
+                same.append(asset)
                 out.assets.append(asset)
                 out.product_assets.append(asset.name)
     return out
+
+
+def _asset_bucket(asset: Any) -> tuple[str, str, str]:
+    """#4671: the fields two equal assets share, so an equality test reads only the assets that hold them."""
+    return (str(asset.name or ""), str(asset.external_id or ""), str(asset.hostname or ""))
 
 
 @dataclass(frozen=True)

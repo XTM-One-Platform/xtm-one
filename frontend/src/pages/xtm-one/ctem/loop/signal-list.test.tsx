@@ -464,7 +464,7 @@ describe("Signals configuration page (#4640)", () => {
       filters: {},
       destination:
         state === "on"
-          ? { sync_id: "s-1", state: "ok", pushed: 12, withdrawn: 1, rejected: 0, error: "", last_run_at: null, last_success_at: null, purged_providers: [] }
+          ? { sync_id: "s-1", state: "ok", pushed: 12, refreshed: 0, withdrawn: 1, rejected: 0, error: "", last_run_at: null, last_success_at: null, purged_providers: [] }
           : null,
     });
     destinations.answer = { modules: [view("opencrq", "on"), view("opencti", "off"), view("openaev", "not_supported")], not_supported_text: "" };
@@ -480,6 +480,31 @@ describe("Signals configuration page (#4640)", () => {
     expect(within(cards[0]).getByTestId("ctem-destination-counts").textContent).toContain("12");
     expect(within(cards[1]).getByTestId("ctem-destination-enable")).toBeTruthy();
     expect(within(cards[2]).queryByTestId("ctem-destination-enable")).toBeNull();
+    expect(within(cards[0]).getByTestId("ctem-destination-counts").textContent).toContain("Findings withdrawn");
+  });
+
+  it("counts what an OpenAEV run refreshed, never a withdrawn count: its findings decay by last seen (#4943)", async () => {
+    auth.admin = true;
+    destinations.answer = {
+      modules: [
+        {
+          module: "openaev",
+          state: "on",
+          kinds: ["vulnerability"],
+          filterable: true,
+          sync_id: "s-2",
+          run_as_user_id: null,
+          filters: {},
+          destination: { sync_id: "s-2", state: "ok", pushed: 9, refreshed: 7, withdrawn: 0, rejected: 0, error: "", last_run_at: null, last_success_at: null, purged_providers: [] },
+        },
+      ],
+      not_supported_text: "",
+    };
+    renderPage("/ctem/signals/configuration/destinations", { total: 0, counts: {}, signals: [] });
+    const counts = await screen.findByTestId("ctem-destination-counts");
+    expect(counts.textContent).toContain("Findings refreshed");
+    expect(counts.textContent).toContain("7");
+    expect(counts.textContent).not.toContain("Findings withdrawn");
   });
 
   it("lists only the added sources, paths as a plain count, with no fixed column width (#4686)", async () => {

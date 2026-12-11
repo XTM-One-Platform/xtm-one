@@ -5,8 +5,9 @@
 Each distributor (OpenCRQ evidence #4646, OpenCTI vulnerabilities #4648, OpenAEV #4647) rides an outbound
 organization sync. This module reads, for any of them, what one run did with the findings and turns it into:
 
-- the ``distribution`` block of the sync's ``last_result`` (pushed, withdrawn, rejected, error, the time of the
-  last good push), the one record the health check and the admin view read;
+- the ``distribution`` block of the sync's ``last_result`` (pushed, refreshed, withdrawn, rejected, error, the
+  time of the last good push), the one record the health check and the admin view read; OpenAEV withdraws
+  nothing (#4943): what it no longer receives ages there by its last seen, and its run counts the refreshed;
 - the Prometheus series per destination (findings pushed, withdrawn, rejected, the run duration);
 - the support state: a module that lacks the push answers :data:`NOT_SUPPORTED`, never an error.
 
@@ -57,6 +58,8 @@ class RunStats:
 
     destination: str
     pushed: int = 0
+    #: Among :attr:`pushed`, the findings this sync had already pushed: their last seen is refreshed (OpenAEV, #4943).
+    refreshed: int = 0
     withdrawn: int = 0
     rejected: int = 0
     error: str = ""
@@ -114,7 +117,10 @@ def _opencti_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
 
 
 def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
-    """The OpenAEV run (#4647): its ``evidence`` is the finding plan's summary (``aevf:`` outbound ids)."""
+    """The OpenAEV run (#4647): its ``evidence`` is the finding plan's summary (``aevf:`` outbound ids).
+
+    OpenAEV withdraws nothing (#4943): the run counts what it pushed and, of those, what it refreshed.
+    """
     from app.services import exposure_distribution_openaev as aev
 
     if not aev.enabled(filters):
@@ -129,7 +135,7 @@ def _openaev_stats(plan: Any, filters: Mapping[str, Any]) -> RunStats | None:
     return RunStats(
         "openaev",
         pushed=0 if error else planned - refused,
-        withdrawn=0 if error else int(evidence.get("withdraw") or 0),
+        refreshed=0 if error else min(int(evidence.get("refresh") or 0), planned - refused),
         rejected=planned if error else refused,
         error=error[:500],
     )
@@ -188,7 +194,7 @@ def run_stats(sync: Any, plan: Any) -> RunStats | None:
 
 #: The sync filter key of the purge by source: the providers whose findings never leave for this destination.
 #: A provider added here makes the next run withdraw what it pushed for that source, as any finding that leaves
-#: the filters is withdrawn (the closure rule of every distributor).
+#: the filters is withdrawn (the closure rule of OpenCRQ and OpenCTI); OpenAEV only stops refreshing them (#4943).
 EXCLUDED_PROVIDERS_FILTER = "finding_excluded_providers"
 
 
@@ -230,6 +236,7 @@ def distribution_block(stats: RunStats, previous: Mapping[str, Any] | None, now:
         "supported": stats.supported,
         "state": "not_supported" if not stats.supported else ("error" if stats.error else "ok"),
         "pushed": stats.pushed,
+        "refreshed": stats.refreshed,
         "withdrawn": stats.withdrawn,
         "rejected": stats.rejected,
         "matched": stats.matched,
@@ -264,6 +271,7 @@ def destination_view(sync: Any) -> dict[str, Any]:
         "state": str(block.get("state") or ("never_run" if last_run is None else "ok")),
         "status_text": NOT_SUPPORTED if block.get("state") == "not_supported" else "",
         "pushed": int(block.get("pushed") or 0),
+        "refreshed": int(block.get("refreshed") or 0),
         "withdrawn": int(block.get("withdrawn") or 0),
         "rejected": int(block.get("rejected") or 0),
         "matched": int(block["matched"]) if isinstance(block.get("matched"), int) else None,

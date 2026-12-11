@@ -43,8 +43,9 @@ _NOT_TOOLS = {
     "start_date",
     "start_time",
     "stop_time",
-    # ``set_shared_state`` list operations and its retention argument.
+    # ``set_shared_state`` list operations and its retention arguments.
     "archive_key",
+    "archive_evict",
     "remove_json",
     "update_json",
     # A ``manage_openaev_scenario`` action (the CTEM orchestrators set the repeat with it).

@@ -28,6 +28,7 @@ from app.agents.builtin_fleet_docs import (
     CTEM_MOBILIZE_GATE,
     CTEM_SCOPING_GATE,
     CTEM_VALIDATION_GATE,
+    PIR_DRAFT_GATE_KEYS,
 )
 from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL, _seed_approval_gates
 from app.agents.seed import SEED_DATA_DIR
@@ -42,9 +43,14 @@ def _gates(slug: str) -> list[dict]:
     return BUILTIN_FLEET_STRUCTURED[slug]["gates"]
 
 
+def _keys(slug: str) -> tuple[str, ...]:
+    """The declared keys: the CTEM case catalog, then the PIR desk's draft rows on the generic loop (#4971)."""
+    return (*CTEM_GATE_KEYS, *PIR_DRAFT_GATE_KEYS) if slug == "ctem-loop" else CTEM_GATE_KEYS
+
+
 @pytest.mark.parametrize("slug", _LOOP_FLEETS)
 def test_every_loop_fleet_declares_the_ctem_gate_catalog_in_loop_order(slug):
-    assert tuple(g["key"] for g in _gates(slug)) == CTEM_GATE_KEYS
+    assert tuple(g["key"] for g in _gates(slug)) == _keys(slug)
 
 
 _VALIDATION_FLEETS = ("ctem-loop", "ctem-vuln-prioritization", "ctem-ai-security")
@@ -54,7 +60,7 @@ _VALIDATION_FLEETS = ("ctem-loop", "ctem-vuln-prioritization", "ctem-ai-security
 def test_out_of_the_box_every_gate_waits(slug: str) -> None:
     """#2279: a seeded fleet ships at Full human gates; no gate names a tool (#1675)."""
     catalog = gate_catalog(SEEDED_FLEET_AUTONOMY_LEVEL, _gates(slug))
-    assert [e["key"] for e in catalog if e["gated"]] == list(CTEM_GATE_KEYS)
+    assert [e["key"] for e in catalog if e["gated"]] == list(_keys(slug))
     assert gated_tool_rules(SEEDED_FLEET_AUTONOMY_LEVEL, _gates(slug)) == []
 
 
@@ -85,7 +91,7 @@ def test_an_existing_fleet_gets_the_scoping_row_and_keeps_its_pins() -> None:
     old = [g for g in _gates("ctem-loop") if g["key"] != CTEM_SCOPING_GATE]
     fleet: Any = SimpleNamespace(approval_gates=old, approval_pins={"ctem.close_without_retest": "run"})
     _seed_approval_gates(fleet, BUILTIN_FLEET_STRUCTURED["ctem-loop"])
-    assert [g["key"] for g in fleet.approval_gates] == list(CTEM_GATE_KEYS)
+    assert [g["key"] for g in fleet.approval_gates] == list(_keys("ctem-loop"))
     assert fleet.approval_pins == {"ctem.close_without_retest": "run"}
 
 
