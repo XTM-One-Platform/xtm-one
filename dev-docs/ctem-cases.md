@@ -1242,7 +1242,10 @@ then the existing AI assessment and facts grid unchanged.
   (#4963: `case_default_owner` of the organization profile, set in the CTEM settings, seeded by
   `CTEM_CASE_DEFAULT_OWNER`; an email or a platform group name, a group routed as a team like an asset group owner,
   its change audited and part of the owner fingerprint); else the CTEM decider, as a team when exactly one group
-  grants `decide` with notify on. The asset record's `owner` (the device user an endpoint source
+  grants `decide` with notify on. Settings > Organization context, Risk tab, card "Case owner routing" (#4963)
+  lists the four steps in order with where each is set and the open cases each routed (`GET /ctem-cases/routing`,
+  administrators: `{default_owner, seed, decide_groups, open, counts}`, the newest `owner` event of each open case
+  read by `ctem_case_owner.count_bases`), and edits the default case owner through PATCH. The asset record's `owner` (the device user an endpoint source
   fills) is never a candidate. An owner text counts only when it is an active account's email. The `owner` case
   event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
