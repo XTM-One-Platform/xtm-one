@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+
 """The injects left on the old action of a new payload version (xtm-one #4965).
 
 With its catalogue preview on, OpenAEV saves a content change of a payload
