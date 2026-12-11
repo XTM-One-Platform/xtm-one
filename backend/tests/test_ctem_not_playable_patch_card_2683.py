@@ -108,10 +108,11 @@ def test_raw_playable_tests_and_an_id_in_the_threat_never_reach_the_line() -> No
     line = scenario_mod.not_playable_line(found, "not CTEM 9f3a2b1c - browser exploit")
     assert line == "Scenario not playable: 2 of 3 techniques have no payload."
     readable = {**found, "playable_tests": "credential dumping on Windows hosts"}
-    assert "credential dumping on Windows hosts, not the threat." in scenario_mod.not_playable_line(
-        readable, "not CTEM 9f3a2b1c - browser exploit"
+    assert scenario_mod.not_playable_line(readable, "not CTEM 9f3a2b1c - browser exploit").endswith(
+        "run 1 test: credential dumping on Windows hosts. It does not test the threat."
     )
-    assert scenario_mod.not_playable_line(readable, "APT-X package").endswith("not APT-X package.")
+    # #4842: the threat package stands in its own sentence, never after the list.
+    assert scenario_mod.not_playable_line(readable, "APT-X").endswith("It does not test the threat package APT-X.")
 
 
 def test_long_context_is_cut_at_a_sentence_and_the_card_stays_readable() -> None:
