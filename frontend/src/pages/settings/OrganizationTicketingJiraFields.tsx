@@ -10,7 +10,7 @@
  * of the save is drawn on the control it names.
  */
 import { Icon } from "@filigran/design-system";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
@@ -55,9 +55,14 @@ interface Props {
   /** The save refusal naming a field map entry or the assignee, drawn on that control. */
   refusal?: TicketingSyncRefusal | null;
   onRefusalClear?: () => void;
+  /**
+   * Read view: the card's full-width tiles, drawn between the default assignee (the last half-width
+   * tile) and the project fields, so the half tiles stay in pairs and the wide ones come last (#5036).
+   */
+  wideTiles?: ReactNode;
 }
 
-export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear }: Props) {
+export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear, wideTiles }: Props) {
   const { t_i18n } = useFormatter();
   const { count } = useNumberFormat();
   const [userQuery, setUserQuery] = useState("");
@@ -99,8 +104,9 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
       : t_i18n("No project field is set");
     return (
       <>
-        <SettingsReadField label={t_i18n("Project fields by severity")} info={t_i18n(JIRA_FIELD_INFO.field_map)} value={fieldLine} wide />
         <SettingsReadField label={t_i18n("Default assignee")} info={t_i18n(JIRA_FIELD_INFO.assignee)} value={sync.assignee ? assigneeName : t_i18n("Unassigned")} />
+        {wideTiles}
+        <SettingsReadField label={t_i18n("Project fields by severity")} info={t_i18n(JIRA_FIELD_INFO.field_map)} value={fieldLine} wide />
       </>
     );
   }
@@ -191,13 +197,16 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
                 </Button>
               </div>
               <SettingsFieldGrid>
-                {CASE_SEVERITIES.map((severity) => {
+                {CASE_SEVERITIES.map((severity, index) => {
                   const id = `${rowId}-${severity}`;
+                  // An odd last severity spans the row, never beside an empty cell (#5036).
+                  const alone = CASE_SEVERITIES.length % 2 === 1 && index === CASE_SEVERITIES.length - 1;
                   const valueRefused = rowRefused && refusal?.severity === severity;
                   const value = values[severity] ?? "";
                   return (
                     <SettingsField
                       key={severity}
+                      wide={alone}
                       id={id}
                       label={t_i18n("Value for {severity} cases", { severity })}
                       helper={t_i18n("Empty: the field is not set.")}
@@ -260,8 +269,10 @@ export function OrganizationTicketingJiraFields({ sync, target, editing, set, id
         </Tip>
       </div>
 
+      {/* One field alone on its row: full width, never beside an empty cell (#5036). */}
       <SettingsFieldGrid>
         <SettingsField
+          wide
           id={`${idPrefix}-assignee`}
           label={t_i18n("Default assignee")}
           helper={t_i18n("New tickets are assigned to this Jira user. Empty: unassigned.")}

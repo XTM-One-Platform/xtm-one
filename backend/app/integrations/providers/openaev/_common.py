@@ -2006,13 +2006,23 @@ def _search_body(
 _SORT_PROPERTY = re.compile(r"[a-z][a-z0-9_]*")
 
 
-def _parse_sort(sort: str, default_property: str) -> tuple[list[dict[str, str]], str]:
+# Tie-break chains of keys OpenAEV marks ``@Queryable(sortable = true)``: its
+# ``SortUtilsJpa.toSortJpa`` answers HTTP 400 "Unknown sort property" on any
+# other key, the ids included (``asset_id``, ``asset_group_id`` are filterable
+# only), so no unique key can be sent (#5023).
+ASSET_SORT_KEYS = ("asset_name", "asset_hostname", "asset_seen_ip", "asset_external_reference")
+ASSET_GROUP_SORT_KEYS = ("asset_group_name", "asset_group_description")
+
+
+def _parse_sort(sort: str, tie_break: tuple[str, ...]) -> tuple[list[dict[str, str]], str]:
     """Read a ``property[:asc|:desc]`` sort into OpenAEV ``sorts`` (``SortField``).
 
-    An empty ``sort`` sorts on ``default_property`` ascending, a stable key, so
-    successive pages of one search never overlap or skip; any other key is
-    followed by that key as the tie-break. Answers ``(sorts, error)``.
+    An empty ``sort`` sorts on the ``tie_break`` keys ascending; any other key is
+    followed by them, so successive pages keep one order. Every key is one
+    OpenAEV sorts on; an id key is refused before any request, OpenAEV never
+    sorts on it. Answers ``(sorts, error)``.
     """
+    default_property = tie_break[0]
     raw = (sort or default_property).strip()
     prop, _, direction = raw.partition(":")
     prop, direction = prop.strip().lower(), (direction.strip().lower() or "asc")
@@ -2020,9 +2030,10 @@ def _parse_sort(sort: str, default_property: str) -> tuple[list[dict[str, str]],
         return [], f"sort '{sort}' is invalid: write a model key such as {default_property} or {default_property}:desc."
     if direction not in ("asc", "desc"):
         return [], f"sort '{sort}' is invalid: the direction is asc or desc."
+    if prop == "id" or prop.endswith("_id"):
+        return [], f"sort '{sort}' is invalid: OpenAEV does not sort on ids; sort on {', '.join(tie_break)}."
     sorts = [{"property": prop, "direction": direction.upper()}]
-    if prop != default_property:
-        sorts.append({"property": default_property, "direction": "ASC"})
+    sorts += [{"property": key, "direction": "ASC"} for key in tie_break if key != prop]
     return sorts, ""
 
 

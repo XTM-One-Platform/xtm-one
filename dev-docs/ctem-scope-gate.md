@@ -574,7 +574,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "outcome": "case | watchlist | to_validate | discarded",
   "state": "confirmed | watchlist | to_validate | discarded",
   "reason": "one line",
-  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported",
+  "reason_code": "in_scope | below_scope_threshold | criticality_unknown | no_risk_scenario | risk_scenario_unreadable | primary_asset_below_policy | internet_exposure_required | score_below_policy | accepted_risk | excluded_by_policy | subject_unresolved | contradicted_by_signals | contradicted_by_evidence | no_dependency | account_disabled | repository_not_imported | pir_desk_hunt",
   "reason_params": {"criticality", "threshold", "confidence", "minimum", "score", "value", "owner", "until", "kind", "count", "reason"},
   "decided_at": "ISO-8601"
 }

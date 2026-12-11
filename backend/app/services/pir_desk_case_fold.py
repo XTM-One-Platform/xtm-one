@@ -22,6 +22,9 @@ This repair ends the loose cards filed before it, whatever wrote them, never by 
   second track); a hits card carries a fact the case did not read, so it is linked and kept, and
   the case gets a note naming it for a relevance pass by a person.
 * Any other closed case: the card is linked and kept, a note on the case naming it.
+* No case yet, but a desk hunt signal on the subject parked with no case (recorded before the
+  gate knew the desk, slice 3): it is decided again and opens or joins its case
+  (:func:`open_parked_hunt_case`), then the card is handled as above.
 * No case found (no signal recorded yet, case opening paused or out of scope): the card is left
   as it is and counted ``unresolved``; the version marker is written only when none is left, so
   the next boot folds it once its case exists.
@@ -46,7 +49,7 @@ from app.core.utils import format_exception_message
 logger = logging.getLogger(__name__)
 
 #: The repair runs again when this changes.
-UPGRADE_REPAIR_VERSION = "4968"
+UPGRADE_REPAIR_VERSION = "4968.3"
 #: Redis marker of a full pass (nothing left unresolved).
 UPGRADE_MARKER_KEY = f"ctem:pir-desk-case-fold:{UPGRADE_REPAIR_VERSION}"
 _UPGRADE_LOCK_KEY = "ctem-pir-desk-case-fold"
@@ -68,6 +71,7 @@ _MIN_SUBJECT = 8
 
 #: The counts of a pass, in report order.
 COUNT_KEYS: tuple[str, ...] = (
+    "opened",
     "folded",
     "linked",
     "cancelled_not_relevant",
@@ -153,6 +157,50 @@ async def case_of_card(db: Any, organization_id: uuid.UUID | None, card: Card) -
     return (await db.execute(query)).scalars().first()
 
 
+async def open_parked_hunt_case(db: Any, organization_id: uuid.UUID | None, card: Card, now: datetime) -> Any | None:
+    """The case a parked PIR desk hunt signal naming *card*'s subject opens or joins, else ``None`` (#4968 slice 3).
+
+    A hunt signal recorded before the scope gate knew the desk (``pir-desk:hunt:<OpenCTI id>``)
+    was parked ``to_validate`` with no case when its threat reached no asset. It is decided again
+    (the gate opens a desk hunt on its OpenCTI id, reach unproven), then its case opened or joined
+    through ``open_from_signal``, the single way in. Case opening paused: ``None``, the card waits.
+    """
+    from sqlalchemy import or_
+
+    from app.models.ctem_signal import CtemSignal
+    from app.services import ctem_case_loop as loop
+    from app.services import ctem_scope_gate_store as gate_store
+    from app.services.ctem_scope_gate import PIR_DESK_HUNT_PREFIX
+
+    subject = card.subject
+    query = (
+        select(CtemSignal)
+        .where(
+            CtemSignal.source_provider == "opencti",
+            CtemSignal.case_id.is_(None),
+            CtemSignal.dedupe_key.like(f"{PIR_DESK_HUNT_PREFIX}%"),
+            CtemSignal.state.in_(gate_store.GATED_STATES),
+            or_(
+                CtemSignal.source_external_id == subject,
+                CtemSignal.subject_ref == subject,
+                cast(CtemSignal.evidence, Text).contains(subject),
+            ),
+        )
+        .order_by(CtemSignal.created_at.asc())
+    )
+    if organization_id is not None:
+        query = query.where(CtemSignal.organization_id == organization_id)
+    for signal in (await db.execute(query)).scalars().all():
+        if gate_store.dismissed(signal):
+            continue
+        async with db.begin_nested():
+            await gate_store.evaluate(db, signal, now=now, remote_reads=False)
+            case = await loop.open_from_signal(db, signal, now=now)
+        if case is not None:
+            return case
+    return None
+
+
 def _case_note(db: Any, case: Any, card: Any, reason: str, now: datetime) -> None:
     from app.models.ctem_case import CtemCaseEvent
 
@@ -213,6 +261,11 @@ async def fold_pir_desk_cards(db: Any, *, now: datetime | None = None) -> dict[s
             case = await db.get(CtemCase, known)
         if case is None:
             case = await case_of_card(db, organization_id, card)
+        if case is None:
+            # Slice 3: a hunt signal the gate parked with no case opens or joins it now.
+            case = await open_parked_hunt_case(db, organization_id, card, now)
+            if case is not None:
+                counts["opened"] += 1
         if case is None:
             counts["unresolved"] += 1
             unresolved.append(str(item.id))
@@ -344,6 +397,7 @@ __all__ = [
     "case_of_card",
     "fold_pir_desk_cards",
     "linked_case",
+    "open_parked_hunt_case",
     "run_upgrade_repair",
     "with_case",
 ]

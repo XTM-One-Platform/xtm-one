@@ -23,6 +23,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import (
     _PROVIDER,
     ASSET_GROUP_MEMBERS_MAX,
+    ASSET_SORT_KEYS,
     COMMAND_EXECUTORS,
     CONTRACT_OUTPUT_TYPES,
     EXPECTATION_TYPES,
@@ -401,14 +402,14 @@ def register_core(
         ``search`` becomes the platform text search; without it, the name / hostname /
         IP contains filter as before. The answer always carries the total, so a count
         needs ``limit=1``. ``page`` (0-based) or ``sort`` (``key[:asc|:desc]``) turn
-        on paging: the rows are sorted (``asset_id`` ascending by default, the tie-break
-        of any other key) so successive pages never overlap or skip, and the answer
+        on paging: the rows are sorted (name, hostname, seen IP, external reference
+        ascending by default, the tie-break of any other key; OpenAEV sorts on no id), and the answer
         ends with ``Page N of M ... showing X-Y of total`` and the next page (#5023).
         """
         paging = page is not None or bool(sort)
         page_index = max(0, page or 0)
         size = max(1, min(limit, 50))
-        sorts, sort_err = _parse_sort(sort, "asset_id") if paging else ([], "")
+        sorts, sort_err = _parse_sort(sort, ASSET_SORT_KEYS) if paging else ([], "")
         if sort_err:
             return sort_err
         parsed_group: dict | None = None
@@ -1937,7 +1938,10 @@ def register_core(
                         ),
                     },
                     "page": {"type": "integer", "description": "0-based page of limit rows (max 50)"},
-                    "sort": {"type": "string", "description": "key[:asc|:desc], default asset_id:asc when paging"},
+                    "sort": {
+                        "type": "string",
+                        "description": "key[:asc|:desc], default asset_name:asc when paging; ids are not sortable",
+                    },
                 },
                 "required": [],
             },
