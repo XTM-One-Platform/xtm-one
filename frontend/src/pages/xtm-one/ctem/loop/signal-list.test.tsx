@@ -416,24 +416,24 @@ describe("Signals summary strip", () => {
 });
 
 describe("Signals configuration page (#4640)", () => {
-  it("draws no tabs on the list and opens the configuration's Sources tab from the Configuration button", async () => {
+  it("draws no tabs on the list and opens the configuration's Overview tab from the Configuration button", async () => {
     renderPage("/ctem/signals", { total: 0, counts: {}, signals: [] });
     expect(screen.queryByRole("tablist")).toBeNull();
     const button = await screen.findByTestId("ctem-signals-configuration");
     expect(button.textContent).toContain("Configuration");
     expect(screen.queryByTestId("ctem-signals-sources-count")).toBeNull();
     fireEvent.click(button);
-    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/sources"));
+    await waitFor(() => expect(location()).toBe("/ctem/signals/configuration/overview"));
     expect(await screen.findByTestId("ctem-signals-configuration-page")).toBeTruthy();
   });
 
-  it("draws its own page: the back link first, the title, three tabs, no summary strip", async () => {
+  it("draws its own page: the back link first, the title, four tabs with the Overview first, no summary strip", async () => {
     renderPage("/ctem/signals/configuration/paths", { total: 0, counts: {}, signals: [] });
     const page = await screen.findByTestId("ctem-signals-configuration-page");
     const back = within(page).getByRole("button", { name: "Back to Signals" });
     expect(page.firstElementChild).toBe(back);
     expect(within(page).getByRole("heading", { name: "Signals configuration" })).toBeTruthy();
-    expect(within(page).getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Sources", "Paths", "Destinations"]);
+    expect(within(page).getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Overview", "Sources", "Paths", "Destinations"]);
     expect(await within(page).findByTestId("ctem-signal-sources-page")).toBeTruthy();
     expect(screen.queryByTestId("ctem-signals-summary")).toBeNull();
     expect(screen.queryByTestId("ctem-signals-page")).toBeNull();

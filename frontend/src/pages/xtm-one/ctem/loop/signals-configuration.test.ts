@@ -11,16 +11,18 @@ function path(over: Partial<CtemSignalPath>): CtemSignalPath {
 
 describe("signals configuration routes", () => {
   it("names each tab under /ctem/signals/configuration and keeps a query", () => {
-    expect(configurationHref()).toBe("/ctem/signals/configuration/sources");
+    expect(configurationHref()).toBe("/ctem/signals/configuration/overview");
+    expect(configurationHref("sources")).toBe("/ctem/signals/configuration/sources");
     expect(configurationHref("paths", "?path=code_flaw")).toBe("/ctem/signals/configuration/paths?path=code_flaw");
     expect(configurationHref("destinations", "path=x")).toBe("/ctem/signals/configuration/destinations?path=x");
     expect(configurationHref("paths", "?")).toBe("/ctem/signals/configuration/paths");
   });
 
-  it("reads an unknown segment as Sources", () => {
+  it("reads an unknown segment as the Overview, the first tab (#4686 slice 3c)", () => {
     expect(readConfigurationTab("destinations")).toBe("destinations");
-    expect(readConfigurationTab("nope")).toBe("sources");
-    expect(readConfigurationTab(undefined)).toBe("sources");
+    expect(readConfigurationTab("sources")).toBe("sources");
+    expect(readConfigurationTab("nope")).toBe("overview");
+    expect(readConfigurationTab(undefined)).toBe("overview");
   });
 });
 
