@@ -557,6 +557,8 @@ export interface CtemCaseRunningVersion {
   platform?: string | null;
   /** The first asset ids of the row; more_asset_ids counts the rest (#1572). */
   asset_ids?: string[];
+  /** #4871: the display names of `asset_ids`, in the same order (an upgrade case's newest-reading read). */
+  asset_names?: string[];
   more_asset_ids?: number;
   /** "fix not known for this platform" when no fixed version applies to the row's platform (#1572). */
   status_reason?: string;
@@ -594,6 +596,23 @@ export interface CtemCaseRunningVersions {
   /** Distinct assets running more than one version: counted in each of their rows (#1572). */
   assets_multi_version?: number;
   platforms?: string[];
+  /** #4871: "case" when the totals count the case's own assets, "product" when its signals name none (every asset running the product). */
+  inventory_scope?: "case" | "product";
+  /** #4871: the assets running the product outside the case, never counted in the totals. */
+  same_product_elsewhere?: { asset_count: number; asset_ids: string[]; asset_names?: string[] };
+  /** #4871: assets whose older reading by another source lists a version the newest reading does not; the newest counts. */
+  disagreements?: CtemCaseVersionDisagreement[];
+  more_disagreements?: number;
+}
+
+/** One asset whose sources disagree on the running version (#4871): the newest reading counts, the older is shown. */
+interface CtemCaseVersionDisagreement {
+  asset_id: string;
+  asset_name: string;
+  versions: string[];
+  sources: string[];
+  synced_at: string;
+  older: { sources: string[]; synced_at: string; versions: string[] };
 }
 
 /** One asset a case's visible issues name (#1176 slice 3b), with the version it runs when the inventory knows it. */
@@ -648,23 +667,6 @@ export interface CtemCaseAffectedAssets {
   not_affected_count?: number;
 }
 
-/** The end-of-scoping record of a case (#4954), the Threat Relevance Analyst's figures as given. */
-export interface CtemCaseScopingRecord {
-  verdict: "proven affected" | "proven not affected" | "unproven";
-  relevance: { score: number | null; bar: number | null; relevant: boolean | null; override: string | null } | null;
-  factors: { name: string | null; score: number | null; applicable: boolean | null; basis: string | null }[];
-  assets: { name: string | null; primary: boolean | null; basis: string | null }[];
-  hunts: { source: string | null; query_summary: string | null; window: string | null; result: string | null }[];
-  context_fields: (string | { name: string | null; value: string | null })[];
-  refs: { run_id: string | null; task_id: string | null; stix_ids: string[] };
-  summary: string | null;
-  /** `note`: read from a `Verdict scoping:` note of a case scoped before the record existed. */
-  source: "record" | "note";
-  at: string;
-  earlier_count: number;
-  earlier: { verdict: string | null; at: string; source: string | null; summary: string | null }[];
-}
-
 export interface CtemCaseDetail extends CtemCaseSummary {
   keys: string[];
   /** The hosts its visible signals' evidence named that the inventory lacks, never in asset_count (#2890). */
@@ -692,8 +694,6 @@ export interface CtemCaseDetail extends CtemCaseSummary {
   threat_package?: CtemCaseThreatPackage | null;
   /** Null when no scenario is recorded; absent on an API older than #2468. */
   scenario?: CtemCaseScenario | null;
-  /** Null before scoping wrote a verdict; absent on an API older than #4954. */
-  scoping?: CtemCaseScopingRecord | null;
   ticketing?: CtemTicketingTarget;
   /** Upgrade cases only: null when no asset runs the product; absent on an API older than #1252. */
   running_versions?: CtemCaseRunningVersions | null;
