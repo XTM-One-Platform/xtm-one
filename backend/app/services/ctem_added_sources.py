@@ -24,7 +24,8 @@ No model call.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Any
 
@@ -313,6 +314,29 @@ def source_state(paused: bool, status: str, routed: bool = True) -> str:
     return "reading" if routed else "unrouted"
 
 
+def used_paths(
+    routes: Iterable[Sequence[Any]],
+    integration_id: str,
+    path_off: Mapping[str, AbstractSet[tuple[str, ...]]],
+    integration_off: Mapping[str, AbstractSet[str]],
+) -> set[str]:
+    """The paths of *routes* (``trigger_path, source_key, integration_id``) the recorders read as fed. Pure.
+
+    A route records nothing on its path when the path map takes its source key off the path, or the integration
+    map takes this source's integration off the key (the maps of ``ctem_signal_sources.routed_maps``).
+    """
+    iid = (integration_id or "").lower()
+    out: set[str] = set()
+    for route in routes:
+        path, key = str(route[0]), str(route[1])
+        if tuple(key.split(":", 2)) in path_off.get(path, set()):
+            continue
+        if iid and iid in integration_off.get(key, set()):
+            continue
+        out.add(path)
+    return out
+
+
 def provider_kinds() -> dict[str, list[str]]:
     """The kinds of finding each provider produces, by the paths it can feed (``PATH_KINDS``). Pure."""
     from app.services.exposure_findings import PATH_KINDS
@@ -426,6 +450,15 @@ async def list_sources(
             )
         )
     ).all()
+    # What the recorders read (B1 of UX round 2 on #4760): a route the path settings take off records nothing, so
+    # the source does not feed that path; a source whose every route is taken off is never Reading signals.
+    from app.services.ctem_signal_sources import routed_maps
+
+    try:
+        maps = await routed_maps(db, organization_id)
+    except Exception:
+        maps = None
+    path_off, integration_off = maps if maps is not None else ({}, {})
     counts = await intake_counts(db, organization_id)
     kinds_of = provider_kinds()
     wanted_states = {s for s in states if s}
@@ -437,8 +470,11 @@ async def list_sources(
         else:
             keys = _route_keys(source.provider)
         wanted = {ALL_INTEGRATIONS, source.integration_id}
-        paths = sorted({r[0] for r in routes if r[1] in keys and (r[2] or ALL_INTEGRATIONS) in wanted})
-        state = source_state(bool(source.paused), str(integration_status or ""), bool(paths))
+        mine = [r for r in routes if r[1] in keys and (r[2] or ALL_INTEGRATIONS) in wanted]
+        paths = sorted({r[0] for r in mine})
+        used = used_paths(mine, source.integration_id, path_off, integration_off)
+        excluded_paths = [p for p in paths if p not in used]
+        state = source_state(bool(source.paused), str(integration_status or ""), bool(used))
         produces = kinds_of.get(source.provider, [])
         if wanted_states and state not in wanted_states:
             continue
@@ -457,6 +493,7 @@ async def list_sources(
                 "created_by": source.created_by,
                 "created_at": source.created_at.isoformat() if source.created_at else None,
                 "paths": paths,
+                "excluded_paths": excluded_paths,
                 "kinds": produces,
                 "findings_30d": int(seen.get("findings_30d", 0)),
                 "last_seen_at": seen.get("last_seen_at"),

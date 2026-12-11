@@ -79,12 +79,39 @@ export const ADDED_SOURCE_STATE_LABEL = {
  * routes. A source feeding no trigger path reads Feeds no path, never Reading signals (B2 of UX round 1 on #4760):
  * the Sources row, the source page badge and its routing card say one thing.
  */
-export function addedSourceState(row: Pick<CtemAddedSource, "paused" | "status"> & { state?: AddedSourceState; paths?: readonly string[] }): AddedSourceState {
+export function addedSourceState(
+  row: Pick<CtemAddedSource, "paused" | "status"> & { state?: AddedSourceState; paths?: readonly string[]; excluded_paths?: readonly string[] },
+): AddedSourceState {
   if (row.state) return row.state;
   if (row.paused) return "paused";
   if (row.status === "error") return "error";
   if (row.status && row.status !== "connected" && row.status !== "active") return "not_connected";
-  return row.paths && row.paths.length === 0 ? "unrouted" : "reading";
+  // A path the path settings take it off records nothing: a source excluded on every path it is routed to feeds
+  // no path (B1 of UX round 2 on #4760).
+  return row.paths && usedPaths(row).length === 0 ? "unrouted" : "reading";
+}
+
+/** The paths of a source's routes that record: its routed paths minus the ones the path settings take it off. */
+export function usedPaths(row: { paths?: readonly string[]; excluded_paths?: readonly string[] }): string[] {
+  const off = new Set(row.excluded_paths ?? []);
+  return (row.paths ?? []).filter((p) => !off.has(p));
+}
+
+/**
+ * The state of one routed path on a source page, in the path page's words (B1 of UX round 2 on #4760): Not used here
+ * on a path the path settings take it off, else the source's own state (a source page has no webhook wait to read).
+ */
+export function sourcePathState(
+  source: Pick<CtemAddedSource, "paused" | "status" | "paths"> & { state?: AddedSourceState; excluded_paths?: readonly string[] },
+  pathId: string,
+): PathFeedState {
+  return pathFeedState({
+    paused: source.paused,
+    status: source.status,
+    state: addedSourceState(source),
+    waiting: false,
+    excluded: (source.excluded_paths ?? []).includes(pathId),
+  });
 }
 
 /** The words of a finding kind, as the Sources tab of main named them (#4640). @i18n-keys */

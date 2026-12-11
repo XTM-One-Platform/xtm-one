@@ -732,6 +732,8 @@ export interface CtemAddedSource {
   created_at: string | null;
   /** The trigger paths a route of this source feeds. */
   paths: string[];
+  /** The paths of `paths` the path settings take this source off: routed there, it records nothing (Not used here). */
+  excluded_paths?: string[];
 }
 
 export interface CtemAddedSourcesQuery {

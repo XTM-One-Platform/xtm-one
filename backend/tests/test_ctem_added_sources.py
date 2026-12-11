@@ -51,6 +51,22 @@ def test_a_source_state_reads_paused_first_then_its_integration() -> None:
     assert set(added.SOURCE_STATES) == {"reading", "paused", "error", "not_connected", "unrouted"}
 
 
+def test_a_route_the_path_settings_take_off_feeds_nothing() -> None:
+    """B1 of UX round 2 on #4760: the source page and the Sources row read the recorders' maps."""
+    routes = [("p1", "wiz:listener", None), ("p2", "wiz:listener", None), ("p3", "wiz:sync:issues", "i-1")]
+    assert added.used_paths(routes, "I-1", {}, {}) == {"p1", "p2", "p3"}
+    # The path map takes the key off p1; a named key is matched on its three parts.
+    off: dict[str, set[tuple[str, ...]]] = {"p1": {("wiz", "listener")}, "p3": {("wiz", "sync", "issues")}}
+    assert added.used_paths(routes, "i-1", off, {}) == {"p2"}
+    # The integration map takes this integration off the key: every route of that key records nothing for it.
+    assert added.used_paths(routes, "i-1", {}, {"wiz:listener": {"i-1"}}) == {"p3"}
+    assert added.used_paths(routes, "i-2", {}, {"wiz:listener": {"i-1"}}) == {"p1", "p2", "p3"}
+    # Excluded on every routed path: the state reads Feeds no path, never Reading signals.
+    every: dict[str, set[tuple[str, ...]]] = {"p1": {("wiz", "listener")}, "p2": {("wiz", "listener")}}
+    assert not added.used_paths(routes[:2], "i-1", every, {})
+    assert added.source_state(False, "connected", bool(added.used_paths(routes[:2], "i-1", every, {}))) == "unrouted"
+
+
 def test_each_provider_produces_the_kinds_of_the_paths_it_feeds() -> None:
     from app.services.exposure_findings import PATH_KINDS
 
@@ -131,6 +147,16 @@ async def test_a_source_is_added_once_paused_resumed_and_removed_with_its_routes
         assert page["total"] == 1
         row = page["sources"][0]
         assert (row["name"], row["integration_id"], row["paused"], row["paths"]) == ("Alpha", a, False, [path])
+        assert row["excluded_paths"] == [] and row["state"] == "reading"
+
+        # B2 of UX round 2 on #4760: once routes are stored, the path page reads them, as the recorders do: a
+        # path of the source with no route there is taken off it, never listed as fed by it.
+        routed = await sources.routed_maps(session, org.id)
+        assert routed is not None
+        others = [p for p, row_ in sources.PATH_SOURCES.items() if p != path and any(s.key == key for s in row_)]
+        for other in others:
+            assert tuple(key.split(":", 2)) in routed[0].get(other, set())
+        assert tuple(key.split(":", 2)) not in routed[0].get(path, set())
 
         assert await added.set_paused(session, org.id, [added.SourceRef(provider, a)], True) == 1
         assert await added.set_paused(session, org.id, [added.SourceRef(provider, a)], True) == 0

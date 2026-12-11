@@ -4,7 +4,19 @@
 import { describe, expect, it } from "vitest";
 import type { CtemAddedSource, CtemCatalogProvider, CtemRouteRef, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import { pathStatus } from "./signal-sources";
-import { addedSourceState, feedsOfPath, integrationFeeds, pathFeedState, pickableForPath, removeFromPathChanges, routeCarries, routeProvider, sourcesOfPath } from "./signals-sources-model";
+import {
+  addedSourceState,
+  feedsOfPath,
+  integrationFeeds,
+  pathFeedState,
+  pickableForPath,
+  removeFromPathChanges,
+  routeCarries,
+  routeProvider,
+  sourcePathState,
+  sourcesOfPath,
+  usedPaths,
+} from "./signals-sources-model";
 
 const catalog: CtemCatalogProvider[] = [
   {
@@ -145,6 +157,20 @@ describe("what feeds a path", () => {
     expect(addedSourceState({ paused: false, status: "connected", paths: [] })).toBe("unrouted");
     expect(addedSourceState({ paused: false, status: "connected", paths: ["code_flaw"] })).toBe("reading");
     expect(addedSourceState({ paused: true, status: "connected", paths: [] })).toBe("paused");
+  });
+
+  // B1 of UX round 2 on #4760: the source page, the Sources row and the path page read one state per route.
+  it("reads a source excluded on every routed path as Feeds no path, and each excluded path as Not used here", () => {
+    const wiz = { paused: false, status: "connected", paths: ["code_flaw", "new_vulnerability"], excluded_paths: ["code_flaw", "new_vulnerability"] };
+    expect(usedPaths(wiz)).toEqual([]);
+    expect(addedSourceState(wiz)).toBe("unrouted");
+    expect(sourcePathState(wiz, "code_flaw")).toBe("excluded");
+    const partly = { ...wiz, excluded_paths: ["code_flaw"] };
+    expect(usedPaths(partly)).toEqual(["new_vulnerability"]);
+    expect(addedSourceState(partly)).toBe("reading");
+    expect(sourcePathState(partly, "code_flaw")).toBe("excluded");
+    expect(sourcePathState(partly, "new_vulnerability")).toBe("reading");
+    expect(sourcePathState({ ...partly, paused: true }, "code_flaw")).toBe("paused");
   });
 
   it("reads Not used here on a routed row the path settings take off the path, as the settings row does", () => {

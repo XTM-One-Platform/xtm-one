@@ -56,7 +56,10 @@ import {
   type AddedSourceState,
   findingKindLabel,
   providerDisplayName,
+  PATH_FEED_STATE_LABEL,
+  type PathFeedState,
   removeFromPathChanges,
+  sourcePathState,
   sourceRefOfKey,
   sourcesOfPath,
 } from "./signals-sources-model";
@@ -70,6 +73,9 @@ const SOURCE_STATE_TONE: Record<AddedSourceState, HotTone> = {
   not_connected: "neutral",
   unrouted: "yellow",
 };
+
+/** The tone of a routed path's state on the source page, as the path page draws its rows. */
+const PATH_STATE_TONE: Record<PathFeedState, HotTone> = { ...SOURCE_STATE_TONE, waiting: "yellow", excluded: "neutral" };
 
 /** The kind word of a source XTM One provisions on its integration. @i18n-keys */
 const PLATFORM_KIND_LABEL = { listener: "Live listener", pir_playbook: "PIR playbook" } as const satisfies Record<CtemPlatformSource["kind"], string>;
@@ -288,6 +294,22 @@ export default function SignalSourcePage() {
       sortValue: (p) => p.count_30d ?? 0,
       csv: (p) => p.count_30d ?? 0,
       cell: (p) => <span className="whitespace-nowrap tabular-nums">{count(p.count_30d ?? 0)}</span>,
+    },
+    {
+      // The path page's word for this source on that path (B1 of UX round 2 on #4760): Not used here when the path
+      // settings take it off, so the two pages never disagree on one route.
+      key: "state",
+      header: "State",
+      sortValue: (p) => sourcePathState(source, p.id),
+      csv: (p) => t_i18n(PATH_FEED_STATE_LABEL[sourcePathState(source, p.id)]),
+      cell: (p) => {
+        const pathState = sourcePathState(source, p.id);
+        return (
+          <ToneBadge tone={PATH_STATE_TONE[pathState]} data-testid="ctem-signal-source-path-state" data-state={pathState}>
+            {t_i18n(PATH_FEED_STATE_LABEL[pathState])}
+          </ToneBadge>
+        );
+      },
     },
     {
       key: "last_signal",

@@ -912,6 +912,16 @@ async def bound_sources(db: AsyncSession, user_id: Any) -> BoundSources:
         profile = org_context.cached_profile(version) if version else org_context.parse_profile({})
         bound.excluded = parse_excluded(profile)
         bound.excluded_integrations = parse_excluded_integrations(profile)
+        # Once the organization holds routes, they say what records (#4686 slice 2b-ii): the path page reads the
+        # same maps as the recorders and the Sources tab, so a source with no route on a path, or taken off it,
+        # is never read there as feeding it (B2 of UX round 2 on #4760). A read failure keeps the profile's.
+        try:
+            routed = await routed_maps(db, primary.id)
+        except Exception:
+            logger.warning("CTEM signal sources: routes not read, the profile's exclusions apply", exc_info=True)
+            routed = None
+        if routed is not None:
+            bound.excluded, bound.excluded_integrations = routed
         surface = profile.attack_surface
         ids = {i for i in [surface.integration, *surface.integrations] if i}
         for provider in ATTACK_SURFACE_PROVIDERS:
