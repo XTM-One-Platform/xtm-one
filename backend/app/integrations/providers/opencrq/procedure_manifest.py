@@ -280,6 +280,17 @@ async def read_manifest(
     platform-managed integration lives ten minutes, and the build that holds it may be older.
     Fail open: a manifest that cannot be read leaves the tools offered and their inputs unchecked.
     """
+    manifest, _ = await read_manifest_or_error(base_url, headers, refresh)
+    return manifest
+
+
+async def read_manifest_or_error(
+    base_url: str,
+    headers: Mapping[str, str] | None = None,
+    refresh: Callable[[], Awaitable[None]] | None = None,
+) -> tuple[Manifest | None, str]:
+    """``(manifest, error)``: *error* is set only when the instance did not answer (unreachable, a server
+    error); an instance that answered without a readable manifest is ``(None, "")`` (an older release)."""
     try:
         if refresh is not None:
             await refresh()
@@ -295,21 +306,28 @@ async def read_manifest(
                 max_total_seconds=_TIMEOUT,
             )
         if error or response is None:
-            return None
+            return None, str(error or "no answer")[:500]
         if len(response.content) > MAX_MANIFEST_BYTES:
             logger.info("OpenCRQ procedure manifest is larger than %d bytes; ignored", MAX_MANIFEST_BYTES)
-            return None
-        payload = response.json()
+            return None, ""
+        if response.status_code in (401, 403):
+            return None, f"OpenCRQ refused the token (HTTP {response.status_code})"
+        if response.status_code in _EXPECTED_STATUSES:
+            return None, ""
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None  # it answered, with no manifest: an older release, not an outage
         result = payload.get("result") if isinstance(payload, dict) else None
         manifest = parse_manifest(result.get("data") if isinstance(result, dict) else None)
         if manifest is None:
             logger.info("OpenCRQ answered the procedure manifest query with a document that does not read; ignored")
-        return manifest
+        return manifest, ""
     except Exception as exc:
         logger.info(
             "OpenCRQ procedure manifest read failed (%s); its tools are all offered", format_exception_message(exc)
         )
-        return None
+        return None, format_exception_message(exc)[:500]
 
 
 class ProbeLater:

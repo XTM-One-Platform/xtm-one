@@ -361,6 +361,17 @@ async def _drop_catch_up(_deadline: float) -> None:
     await ctem_case_drop_catch_up.run_due()
 
 
+async def _atomic_test_watch(deadline: float) -> None:
+    """#4879: the atomic tests a case waits on, read by the platform; a finished one moves its case."""
+    from app.services import ctem_atomic_test_watch
+
+    if await _paused():
+        return
+    counts = await ctem_atomic_test_watch.check(deadline)
+    if counts.get("finished"):
+        logger.info("CTEM atomic test watch: %s", counts)
+
+
 #: #4084: the share of the time left after the catch-up the parked-signal recheck may spend; the rest is the sweep's.
 RECHECK_BUDGET_SHARE = 0.5
 
@@ -700,6 +711,7 @@ PASSES: tuple[tuple[str, Pass], ...] = (
     ("paced case opening", _paced_opening),
     ("case sweep", _case_sweep),
     ("dropped case catch-up", _drop_catch_up),
+    ("atomic test watch", _atomic_test_watch),
     ("cases recompute", _cases_refresh),
     ("attack surface", _attack_surface),
     ("wiz findings", _wiz_findings),

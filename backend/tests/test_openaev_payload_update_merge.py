@@ -308,6 +308,7 @@ def test_a_threat_arsenal_update_names_the_new_payload_version() -> None:
     after = {"injector_contract_id": "a2", "action_payload": {"payload_id": "p2"}}
     line = _new_payload_version_line(before, after)
     assert "payload p2 runs on the new action a2" in line
+    assert "the action id changed from a1 to a2" in line
     assert "action a1 and payload p1 are kept unchanged" in line
     assert "now runs" not in line
     same_id = _new_payload_version_line(before, {**after, "injector_contract_id": "a1"})

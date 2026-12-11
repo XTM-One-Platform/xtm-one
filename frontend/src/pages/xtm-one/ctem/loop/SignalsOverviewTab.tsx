@@ -47,7 +47,7 @@ import {
   utcDayStart,
   type TopEntry,
 } from "./signals-overview-model";
-import { signalsHref } from "./signals-route";
+import { SIGNALS_TABLE_URL_KEY, signalsHref } from "./signals-route";
 import { providerDisplayName } from "./signals-sources-model";
 
 /** The window of the dashboard, in days. */
@@ -98,10 +98,15 @@ function TopList({ title, entries, total, viewAll, empty, testId }: { title: str
   );
 }
 
-/** The top source row a provider opens: its one source's page, or the Sources tab filtered on the provider. */
-function sourceTarget(provider: string, added: readonly CtemAddedSource[]): string {
+/**
+ * The top source row a provider opens: its one source's page; with no source added for it (signals read through the
+ * platform, #4786 retest C5), the signals list filtered on that source over the same window; with several, the Sources
+ * tab filtered on the provider.
+ */
+function sourceTarget(provider: string, added: readonly CtemAddedSource[], recordedSince: string): string {
   const mine = added.filter((s) => s.provider === provider);
   if (mine.length === 1) return signalSourceHref(`${mine[0].provider}:${mine[0].integration_id}`);
+  if (mine.length === 0) return `${signalsHref({ recordedSince })}&${SIGNALS_TABLE_URL_KEY}f_source=${encodeURIComponent(provider)}`;
   return configurationHref("sources", `?src_f_provider=${encodeURIComponent(provider)}`);
 }
 
@@ -166,7 +171,7 @@ export function SignalsOverviewTab() {
 
   const providerCounts = signalsBySource(bySource.data?.rows ?? []);
   const topSources = topEntries(
-    [...providerCounts].map(([provider, count]) => ({ key: provider, label: providerDisplayName(provider), count, href: sourceTarget(provider, added) })),
+    [...providerCounts].map(([provider, count]) => ({ key: provider, label: providerDisplayName(provider), count, href: sourceTarget(provider, added, windowStart) })),
     TOP,
   );
   const topPaths = topEntries(

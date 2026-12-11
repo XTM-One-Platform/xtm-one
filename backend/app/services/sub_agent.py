@@ -137,6 +137,9 @@ _MAX_DELEGATION_DEPTH = 5
 #: for itself with no parent run (``own_run_trigger``, e.g. ``run_once``); a
 #: task without it runs under ``delegation``.
 RUN_TRIGGER_TYPE_KEY = "run_trigger_type"
+#: ``trigger_payload`` key of a delegated child run naming its background task, so
+#: the run's ending reads the task by primary key (#4860).
+SUB_AGENT_TASK_ID_KEY = "sub_agent_task_id"
 #: The ``trigger_type`` of the run ``run_agent_once`` creates for its task.
 RUN_ONCE_TRIGGER_TYPE = "run_once"
 #: Task metadata flag of a ``run_agent_once(dry_run=true)`` task (#1911): its
@@ -954,6 +957,8 @@ async def create_sub_agent_task(
                         "parent_agent_id": parent_agent_id,
                         "parent_run_id": parent_run_id,
                         "task": task_description[:TRUNCATE_ERROR],
+                        # Its ending reads the task by primary key (#4860).
+                        SUB_AGENT_TASK_ID_KEY: str(task.id),
                     },
                     status="pending",
                     # The task as given, in at creation rather than when the
@@ -2063,7 +2068,14 @@ async def _cancel_child_run(
         if checkpointed.entries:
             child_run.messages = list(checkpointed.entries)
     if child_run.assignment_id is None:
-        _publish_delegated_run_ended_after_commit(db, child_run, "cancelled", error, completed_calls=completed_calls)
+        _publish_delegated_run_ended_after_commit(
+            db,
+            child_run,
+            "cancelled",
+            error,
+            completed_calls=completed_calls,
+            task_prior_work=task_prior_work_of(task.metadata_json),
+        )
     return True
 
 
@@ -2475,6 +2487,23 @@ async def uncollected_task_ids(task_ids: Iterable[str], user_id: str | None) -> 
     *user_id* are read; an unknown, foreign or unreadable id is never reported
     (the caller keeps its default text). Never raises.
     """
+    return await _tasks_by_collection(task_ids, user_id, want_collected=False)
+
+
+async def collected_task_ids(task_ids: Iterable[str], user_id: str | None) -> list[str]:
+    """The ids of *task_ids* an open work item or an armed timer collects after the run ends (#4905).
+
+    The positive twin of :func:`uncollected_task_ids`: the run that spawned
+    such a task has handed it off (#4555, #4785), so its implicit park on the
+    task is not needed. A conversation is not counted here (a chat turn keeps
+    its park). Only the tasks of *user_id* are read; an unknown, foreign or
+    unreadable id is never reported. Never raises.
+    """
+    return await _tasks_by_collection(task_ids, user_id, want_collected=True)
+
+
+async def _tasks_by_collection(task_ids: Iterable[str], user_id: str | None, *, want_collected: bool) -> list[str]:
+    """The ids of *task_ids* adopted (``want_collected``) or left with no collector; never raises."""
     from app.core.database import async_session
 
     user_uuid = safe_uuid(str(user_id or ""))
@@ -2497,14 +2526,14 @@ async def uncollected_task_ids(task_ids: Iterable[str], user_id: str | None) -> 
                 .all()
             )
             by_id = {str(task.id): task for task in tasks}
-            uncollected: list[str] = []
+            found: list[str] = []
             for raw, parsed in wanted.items():
                 task = by_id.get(str(parsed))
                 if task is None or _collected_by_conversation(task):
                     continue
-                if not await task_adopted(db, task):
-                    uncollected.append(raw)
-            return uncollected
+                if await task_adopted(db, task) == want_collected:
+                    found.append(raw)
+            return found
     except Exception as exc:
         logger.debug("Collectors of tasks %s not read: %s", list(wanted), format_exception_message(exc))
         return []
@@ -6087,7 +6116,9 @@ async def update_assignment_run(
             # engine: it raises run.completed / run.failed itself. An assignment
             # run is published by the engine at its own ending.
             if wr.assignment_id is None and status in ("completed", "failed") and previous_status != status:
-                _publish_delegated_run_ended_after_commit(db, wr, status, error)
+                _publish_delegated_run_ended_after_commit(
+                    db, wr, status, error, task_prior_work=await _delegated_task_prior_work(db, wr)
+                )
             if (
                 wr.assignment_id is None
                 and status in ("completed", "failed", "cancelled")
@@ -6142,8 +6173,12 @@ def _publish_delegated_run_ended_after_commit(
     error: str | None,
     *,
     completed_calls: int | None = None,
+    task_prior_work: tuple[int, int] | None = None,
 ) -> None:
     """Raise ``run.completed`` / ``run.failed`` for a delegated child run once *db* commits.
+
+    *task_prior_work* is ``(resumes, completed calls)`` its background task recorded
+    (:func:`task_prior_work_of`, #4860); the event keeps the larger of run and task values.
 
     The event carries ``parent_run_id`` (and the delegating run's agent in
     scope), as an assignment run's does. A snapshot of the row is taken now:
@@ -6174,6 +6209,9 @@ def _publish_delegated_run_ended_after_commit(
             cancelled_completed_calls=completed_calls if status == "cancelled" else None,
             # The tool calls of its stored log (#4547): run.completed says how much it did.
             actions_count=_logged_actions(run),
+            # The resumes its background task recorded (#4860): a delegated run's resume
+            # history lives on the task, not on the run's trigger_context.
+            task_prior_work=task_prior_work,
         )
         name = "run.failed" if status == "cancelled" else f"run.{status}"
         reason = status
@@ -6198,6 +6236,47 @@ def _publish_delegated_run_ended_after_commit(
             getattr(run, "id", None),
             format_exception_message(exc),
         )
+
+
+def task_prior_work_of(metadata: Any) -> tuple[int, int] | None:
+    """``(resumes, completed calls)`` a background task's ``metadata_json`` recorded (#4860).
+
+    A delegated task's resumes and hand-back live on the task, read with the same rule as a
+    run's (:func:`assignment_run_resume.prior_work`). ``None`` for no metadata.
+    """
+    from app.services.assignment_run_resume import prior_work
+
+    return prior_work(metadata) if isinstance(metadata, dict) else None
+
+
+async def _delegated_task_prior_work(db: AsyncSession, run: Any) -> tuple[int, int] | None:
+    """The :func:`task_prior_work_of` of the background task of delegated *run* (#4860).
+
+    The task is read by primary key, the id its creation wrote on the run's
+    ``trigger_payload`` (:data:`SUB_AGENT_TASK_ID_KEY`): never a scan of ``sub_agent_tasks``
+    on ``metadata_json``, whose only run-id index covers live tasks alone. In a savepoint of
+    *db* before its commit; ``None`` with no task id (a consult or transfer run, a run created
+    before the key) or when the read fails (the event then says the run's own counts). Never
+    raises.
+    """
+    payload = getattr(run, "trigger_payload", None)
+    raw_id = payload.get(SUB_AGENT_TASK_ID_KEY) if isinstance(payload, dict) else None
+    if not raw_id:
+        return None
+    try:
+        task_id = uuid.UUID(str(raw_id))
+        async with db.begin_nested():
+            meta = (
+                await db.execute(select(SubAgentTask.metadata_json).where(SubAgentTask.id == task_id))
+            ).scalar_one_or_none()
+        return task_prior_work_of(meta)
+    except Exception as exc:
+        logger.warning(
+            "Resumes of the task of delegated run %s unreadable: %s",
+            getattr(run, "id", None),
+            format_exception_message(exc),
+        )
+        return None
 
 
 def _sweep_delegated_run_tasks_after_commit(db: AsyncSession, run_id: Any, status: str) -> None:
