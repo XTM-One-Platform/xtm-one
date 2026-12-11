@@ -98,6 +98,29 @@ def strictest_by_type(nodes: Iterable[dict[str, Any]]) -> dict[str, dict[str, An
     return best
 
 
+def ordered_raise(
+    held: Iterable[dict[str, Any]], added: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """What adding *added* does to the markings of its ordered type among *held* (#4958).
+
+    Returns ``(lower, blocking)``: the markings of the same ordered type
+    (TLP, PAP) below *added*, which a raise replaces, and those at its level
+    or above, which an add would leave next to it (a downgrade, or two
+    contradictory levels), so the add is refused. A statement or any
+    unordered type answers ``([], [])``: it is added next to the others.
+    """
+    kind = marking_type(added)
+    if kind not in ORDERED_MARKING_TYPES:
+        return [], []
+    lower: list[dict[str, Any]] = []
+    blocking: list[dict[str, Any]] = []
+    for node in held:
+        if marking_type(node) != kind or node.get("id") == added.get("id"):
+            continue
+        (lower if marking_order(node) < marking_order(added) else blocking).append(node)
+    return lower, blocking
+
+
 def marking_floor(
     current: Iterable[dict[str, Any]], sources: dict[str, list[dict[str, Any]]]
 ) -> list[tuple[dict[str, Any], str]]:
