@@ -81,6 +81,7 @@ from app.api.v1.schemas.evaluation import (
     BundleReviewsRequest,
     CreateEvaluationRequest,
     CreateExternalSubjectRequest,
+    CreateVariantRequest,
     EvaluationChartResponse,
     EvaluationComparisonResponse,
     EvaluationCostSummaryResponse,
@@ -134,6 +135,9 @@ from app.api.v1.schemas.evaluation import (
     TriggerEvaluationRequest,
     UpdateEvaluationRequest,
     UpdateExternalSubjectRequest,
+    UpdateVariantRequest,
+    VariantChangeResponse,
+    VariantResponse,
 )
 from app.api.v1.schemas.settings import AvailableModelItem
 from app.core.archive_reading import ArchiveBudget, ArchiveTooLargeError
@@ -153,6 +157,7 @@ from app.models.evaluation import (
     EvaluationResult,
     EvaluationResultTrace,
     EvaluationRun,
+    EvaluationVariant,
 )
 from app.models.evaluation_metric import EvaluationMetric
 from app.models.flow import Flow
@@ -261,6 +266,8 @@ from app.services.evaluation.tags import (
 )
 from app.services.evaluation.training.dataset_use import refusal as refusal_for_training
 from app.services.evaluation.training.dataset_use import training_datasets
+from app.services.evaluation.variants import store as variant_store
+from app.services.evaluation.variants.ops import ChangeRefusedError
 from app.services.evaluation_continuation import (
     TERMINAL_RUN_STATUSES,
     CallbackOutcome,
@@ -3370,6 +3377,8 @@ async def copy_evaluation(
         ds = ds_result.scalar_one_or_none()
         if ds:
             db.add(EvaluationDataset(evaluation_id=copy.id, dataset_id=ds_link.dataset_id, position=ds_link.position))
+    # The copy links the same agents, so it takes their variants as they are.
+    await variant_store.copy_variants(db, source.id, copy.id, user.id)
 
     await log_audit(
         db,
@@ -4807,6 +4816,9 @@ async def remove_agent(
             EvaluationAgent.agent_id == aid,
         )
     )
+    # The cascade covers the agent's deletion only: a link added back would
+    # otherwise bring its old variants back unseen.
+    await variant_store.delete_agent_variants(db, evaluation.id, aid)
     await db.commit()
 
 
@@ -4929,6 +4941,171 @@ async def remove_external_subject(
             EvaluationAgent.external_subject_id == sid,
         )
     )
+    await db.commit()
+
+
+def _variant_response(variant: EvaluationVariant, names: dict[str, str]) -> VariantResponse:
+    return VariantResponse(
+        id=str(variant.id),
+        evaluation_id=str(variant.evaluation_id),
+        agent_id=str(variant.agent_id),
+        name=variant.name,
+        changes=[
+            VariantChangeResponse(
+                op=str(change.get("op")),
+                target=str(change.get("target")),
+                value=change.get("value"),
+                target_name=names.get(str(change.get("target"))),
+            )
+            for change in variant.changes or []
+        ],
+        enabled=variant.enabled,
+        position=variant.position,
+        revision=variant.revision,
+        created_at=variant.created_at,
+        updated_at=variant.updated_at,
+    )
+
+
+async def _variant_responses(db: AsyncSession, variants: list[EvaluationVariant]) -> list[VariantResponse]:
+    names = await variant_store.target_names(db, variants)
+    return [_variant_response(variant, names) for variant in variants]
+
+
+async def _manageable_evaluation(db: AsyncSession, user: User, evaluation_id: str) -> Evaluation:
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    require_admin_for_company_managed(evaluation, user)
+    return evaluation
+
+
+async def _variant_or_404(db: AsyncSession, evaluation: Evaluation, variant_id: str) -> EvaluationVariant:
+    vid = parse_path_id(variant_id, not_found_detail="Variant not found")
+    try:
+        return await variant_store.get_variant(db, evaluation.id, vid)
+    except variant_store.VariantNotFoundError:
+        raise HTTPException(status_code=404, detail="Variant not found") from None
+
+
+async def _log_variant(db: AsyncSession, user: User, evaluation: Evaluation, summary: str, variant: EvaluationVariant) -> None:
+    await log_audit(
+        db,
+        user=user,
+        action="update",
+        entity_type="evaluation",
+        entity_id=str(evaluation.id),
+        entity_name=evaluation.name,
+        summary=summary,
+        details={"variant_id": str(variant.id), "agent_id": str(variant.agent_id), "revision": variant.revision},
+    )
+
+
+@router.get("/{evaluation_id}/variants", response_model=list[VariantResponse])
+async def list_variants(
+    evaluation_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """The evaluation's variants (dev-docs/evaluation-variants.md), in their order."""
+    user_group_ids = await get_user_group_ids(db, user.id)
+    evaluation = await _get_user_evaluation(db, user.id, evaluation_id, user_group_ids, is_admin=user.is_admin)
+    return await _variant_responses(db, await variant_store.list_variants(db, evaluation.id))
+
+
+@router.post("/{evaluation_id}/variants", response_model=VariantResponse, status_code=status.HTTP_201_CREATED)
+async def create_variant(
+    evaluation_id: str,
+    body: CreateVariantRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Add a variant to one of the evaluation's agents; 422 names a change the catalog or the agent refuses."""
+    evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    agent_id = parse_uuid(body.agent_id, label="Agent ID")
+    try:
+        checked = await variant_store.checked_variant(
+            db, evaluation, agent_id, name=body.name, changes=[change.model_dump() for change in body.changes]
+        )
+    except ChangeRefusedError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    variant = EvaluationVariant(
+        evaluation_id=evaluation.id,
+        agent_id=agent_id,
+        name=checked.name,
+        changes=checked.stored_changes,
+        enabled=body.enabled,
+        position=await variant_store.next_position(db, evaluation.id),
+        created_by=user.id,
+    )
+    db.add(variant)
+    await db.flush()
+    await _log_variant(db, user, evaluation, f"Added variant {variant.name}", variant)
+    await db.commit()
+    await db.refresh(variant)
+    return (await _variant_responses(db, [variant]))[0]
+
+
+@router.patch("/{evaluation_id}/variants/{variant_id}", response_model=VariantResponse)
+async def update_variant(
+    evaluation_id: str,
+    variant_id: str,
+    body: UpdateVariantRequest,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Rename a variant, change its changes or switch it; a new name or new changes bump its revision.
+
+    The changes are checked again even when only the name changes: the agent
+    may have changed since the variant was saved. No run reads the row, so an
+    edit changes no past run.
+    """
+    evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    variant = await _variant_or_404(db, evaluation, variant_id)
+    fields = body.model_fields_set
+    if fields & {"name", "changes"}:
+        changes = (
+            [change.model_dump() for change in body.changes]
+            if "changes" in fields and body.changes is not None
+            else list(variant.changes or [])
+        )
+        try:
+            checked = await variant_store.checked_variant(
+                db,
+                evaluation,
+                variant.agent_id,
+                name=body.name if "name" in fields and body.name is not None else variant.name,
+                changes=changes,
+                variant_id=variant.id,
+            )
+        except ChangeRefusedError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        if checked.name != variant.name or checked.stored_changes != list(variant.changes or []):
+            variant.name = checked.name
+            variant.changes = checked.stored_changes
+            variant.revision += 1
+    if "enabled" in fields and body.enabled is not None:
+        variant.enabled = body.enabled
+    await _log_variant(db, user, evaluation, f"Updated variant {variant.name}", variant)
+    await db.commit()
+    await db.refresh(variant)
+    return (await _variant_responses(db, [variant]))[0]
+
+
+@router.delete("/{evaluation_id}/variants/{variant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_variant(
+    evaluation_id: str,
+    variant_id: str,
+    user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    _ai_gate: None = Depends(require_ai_enabled),
+):
+    """Delete a variant; the runs that ran it keep their ``variant_snapshot``."""
+    evaluation = await _manageable_evaluation(db, user, evaluation_id)
+    variant = await _variant_or_404(db, evaluation, variant_id)
+    await _log_variant(db, user, evaluation, f"Deleted variant {variant.name}", variant)
+    await db.delete(variant)
     await db.commit()
 
 

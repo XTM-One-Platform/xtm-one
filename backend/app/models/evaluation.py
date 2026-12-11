@@ -630,6 +630,16 @@ class EvaluationRun(_Subject, Base):
     launch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
+    # The variant this run ran (``EvaluationVariant``), NULL for the agent as
+    # configured (the reference). No foreign key, as ``placebo_comparison_id``:
+    # a run never reads the variant's row, only ``variant_snapshot``, the variant
+    # as resolved when the run was created (name, revision, changes with the
+    # names and versions they resolved to), so editing or deleting the variant
+    # changes no past run (dev-docs/evaluation-variants.md, D7).
+    variant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    variant_snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True, default=None)
 
     started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -797,6 +807,62 @@ class EvaluationPlaceboComparison(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+
+class EvaluationVariant(Base):
+    """A named list of changes to one agent of an evaluation (dev-docs/evaluation-variants.md).
+
+    A launch runs the agent as configured (the reference) and under each
+    enabled variant; ``changes`` holds ``{op, target, value?}`` items of the
+    closed catalog of ``services/evaluation/variants/ops.py``, applied at run
+    time through the run's evaluation overrides: the agent is never copied or
+    edited. ``revision`` counts the edits of the name or the changes; a run
+    stores the variant it ran (``EvaluationRun.variant_snapshot``), never reads
+    this row. Removing the agent from the evaluation deletes its variants.
+    """
+
+    __tablename__ = "evaluation_variants"
+    __table_args__ = (
+        UniqueConstraint("evaluation_id", "agent_id", "name", name="uq_evaluation_variants_agent_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    evaluation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("evaluations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    agent_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("agents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    changes: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    # Whether a launch runs it when the trigger names no variants.
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=sa.true()
+    )
+    position: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=sa.text("1")
+    )
+    # The administrator who created it: a bare id, no foreign key to ``users``.
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
     )
 
 

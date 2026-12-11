@@ -1828,22 +1828,11 @@ async def floored_max_iterations(
     fingerprint then gains no key, and stored answers that predate the floor
     stay reusable.
     """
-    from app.models.general_assistant_config import (
-        DEFAULT_MAX_ITERATIONS,
-        GeneralAssistantConfig,
-        chat_loop_max_iterations,
-        clamp_max_iterations,
-    )
-    from app.services.evaluation.overrides import EvaluationOverrides, configured_turn_max_iterations
-    from app.services.fleet_runs import fleet_run_defaults
+    from app.models.general_assistant_config import chat_loop_max_iterations, clamp_max_iterations
+    from app.services.evaluation.overrides import EvaluationOverrides, agent_turn_max_iterations
 
-    stored = await db.scalar(select(GeneralAssistantConfig.max_iterations).limit(1))
-    platform_max_iterations = stored if stored is not None else DEFAULT_MAX_ITERATIONS
-    configured = configured_turn_max_iterations(
-        agent.max_iterations,
-        await fleet_run_defaults(db, agent),
-        platform_max_iterations,
-        EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True),
+    configured = await agent_turn_max_iterations(
+        db, agent, EvaluationOverrides.of(evaluation_overrides, evaluation_mode=True)
     )
     floored = chat_loop_max_iterations(configured)
     return floored if floored != clamp_max_iterations(int(configured)) else None
