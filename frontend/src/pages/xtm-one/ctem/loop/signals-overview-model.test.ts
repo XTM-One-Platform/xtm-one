@@ -1,7 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import type { CtemAddedSource, CtemCatalogProvider, CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
-import { flowPaths, flowSources, matrixRoutable, matrixRouted, matrixToggle, needsAction, nothingNeedsAction, pathHasNoSource } from "./signals-overview-model";
+import {
+  dayTotals,
+  findingsKept,
+  matrixRoutable,
+  matrixRouted,
+  matrixToggle,
+  needsAction,
+  nothingNeedsAction,
+  pathHasNoSource,
+  pathsFed,
+  signalsByDay,
+  signalsBySource,
+  sourceStateCounts,
+  topEntries,
+  utcDayStart,
+} from "./signals-overview-model";
 
 const path = (id: string, over: Partial<CtemSignalPath> = {}): CtemSignalPath =>
   ({ id, label: id, default_lens: "inside", listener: true, counts: {}, total: 0, configured: true, sources: [], ...over }) as CtemSignalPath;
@@ -30,15 +45,60 @@ describe("signals overview (#4686 slice 3c)", () => {
     expect(nothingNeedsAction(needsAction([fed], 0))).toBe(true);
   });
 
-  it("orders the 30-day flow by count, keeps the busiest sources and sums the rest", () => {
-    const rows = [added("a", "1", { findings_30d: 3 }), added("b", "2", { findings_30d: 9 }), added("c", "3", { findings_30d: 0 }), added("d", "4", { findings_30d: 1 })];
-    const flow = flowSources(rows, (r) => r.provider, 2);
-    expect(flow.shown.map((e) => e.label)).toEqual(["b", "a"]);
-    expect(flow.others).toBe(1);
-    expect(flowPaths([path("x", { count_30d: 0 }), path("y", { count_30d: 5 })], (p) => p.id).map((e) => [e.key, e.count])).toEqual([
-      ["y", 5],
-      ["x", 0],
+  it("counts a failing destination as an action (#4786)", () => {
+    const fed = path("new_vulnerability", { sources: [{ provider: "github", kind: "listener", event: "", bound: true }] });
+    const n = needsAction([fed], 0, 1);
+    expect(n.destinationsFailing).toBe(1);
+    expect(nothingNeedsAction(n)).toBe(false);
+  });
+
+  it("sums the tiles: sources by state, findings kept, paths fed (#4786)", () => {
+    const rows = [
+      added("a", "1", { state: "reading", findings_30d: 3 }),
+      added("b", "2", { state: "error", findings_30d: 9 }),
+      added("c", "3", { state: "paused" }),
+      added("d", "4", { state: "unrouted" }),
+      added("e", "5", { state: "not_connected" }),
+    ];
+    expect(sourceStateCounts(rows)).toEqual({ reading: 1, waiting: 2, error: 1, paused: 1 });
+    expect(findingsKept(rows)).toBe(12);
+    const fed = path("x", { sources: [{ provider: "github", kind: "listener", event: "", bound: true }] });
+    expect(pathsFed([fed, path("y"), path("z")])).toEqual({ fed: 1, unfed: 2 });
+  });
+
+  it("fills every day of the 30-day window by lens and sums the 30 days before (#4786)", () => {
+    const now = Date.parse("2026-12-11T05:00:00Z");
+    expect(new Date(utcDayStart(now)).toISOString()).toBe("2026-12-11T00:00:00.000Z");
+    const result = signalsByDay(
+      [
+        { recorded_day: "2026-12-11T00:00:00+00:00", lens: "inside", count: 2 },
+        { recorded_day: "2026-12-11T00:00:00+00:00", lens: "world", count: 1 },
+        { recorded_day: "2026-11-12T00:00:00+00:00", lens: "outside", count: 4 },
+        { recorded_day: "2026-11-12T00:00:00+00:00", lens: null, count: 1 },
+        { recorded_day: "2026-11-11T00:00:00+00:00", lens: "inside", count: 7 },
+        { recorded_day: "2026-10-01T00:00:00+00:00", lens: "inside", count: 50 },
+        { recorded_day: null, lens: "inside", count: 9 },
+      ],
+      now,
+      30,
+    );
+    expect(result.days).toHaveLength(30);
+    expect(result.days[0]).toEqual({ date: "2026-11-12", inside: 0, outside: 4, world: 1 });
+    expect(result.days[29]).toEqual({ date: "2026-12-11", inside: 2, outside: 0, world: 1 });
+    expect(result.current).toBe(8);
+    expect(result.previous).toBe(7);
+    expect(dayTotals(result.days).reduce((a, b) => a + b, 0)).toBe(8);
+  });
+
+  it("keeps the five busiest entries, drops the ones at 0, and sums the signals per provider (#4786)", () => {
+    const e = (key: string, count: number) => ({ key, label: key, count, href: `/${key}` });
+    expect(topEntries([e("a", 3), e("b", 9), e("c", 0), e("d", 3), e("f", 1), e("g", 2), e("h", 5)], 5).map((x) => x.key)).toEqual(["b", "h", "a", "d", "g"]);
+    const bySource = signalsBySource([
+      { source: "github", count: 3 },
+      { source: "GitHub", count: 1 },
+      { source: null, count: 4 },
     ]);
+    expect([...bySource]).toEqual([["github", 4]]);
   });
 
   it("reads a matrix cell from the row's paths or a stored route, and only where the provider can feed the path", () => {

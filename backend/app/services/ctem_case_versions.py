@@ -2096,34 +2096,89 @@ def exposed_device_ids(answer: Mapping[str, Any] | None) -> list[str]:
     return sorted(str(a) for a, d in devices.items() if isinstance(d, dict) and d.get("status") != "fixed")
 
 
-async def ticket_assets(db: AsyncSession, case: Any) -> tuple[list[str], int] | None:
-    """#4331: the affected asset names a patch case's ticket lists, and how many more; ``None`` when unread.
+async def signal_member_issues(db: AsyncSession, case: Any) -> list[dict[str, Any]]:
+    """#4835: the case's own members as issue rows, from the signals attached to it (no viewer needed).
 
-    The same affected set as the case page: an asset some source reads below an affected product's
-    fix (or not comparable), never a member no affected product runs on. Any other case, or an
-    inventory that cannot be read, answers ``None`` and the ticket lists no asset.
+    One open row per signal naming the assets the signal names (its subject, its scope's asset
+    sources), what the case opening routed on. A store that cannot be read answers ``[]``.
+    """
+    from app.models.ctem_signal import CtemSignal
+    from app.services.ctem_case_owner import asset_names
+
+    case_id = getattr(case, "id", None)
+    if case_id is None:
+        return []
+    try:
+        async with db.begin_nested():
+            signals = (await db.execute(select(CtemSignal).where(CtemSignal.case_id == case_id))).scalars().all()
+    except Exception:  # the store never breaks a ticket
+        logger.info("CTEM case signal members unavailable for case %s", case_id, exc_info=True)
+        return []
+    return [{"assets": names, "open": True} for s in signals if (names := asset_names(s))]
+
+
+def ticket_scope_of(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """#4835: what a patch case's ticket lists from its :func:`assets_for_case` *answer* (pure).
+
+    The case's own members only: a member read on or above every fix is left out, a member
+    below a fix, not comparable or with no reading at all is listed (doubt counts as exposure).
+    An inventory asset the version read found below a fix that is not a member
+    (``joined_from`` ``inventory``) is never listed: it is named in ``joined`` so the caller
+    records the disagreement on the case. ``unread`` names the listed members with no reading.
+    """
+    rows = [r for r in answer.get("assets") or () if isinstance(r, Mapping)]
+    members = [r for r in rows if r.get("joined_from") != JOINED_FROM_INVENTORY]
+    listed = [r for r in members if r.get("status") != "fixed"]
+    names = sorted(dict.fromkeys(str(r.get("name") or "") for r in listed if r.get("name")), key=_key)
+    joined = sorted(
+        dict.fromkeys(
+            str(r.get("name") or "") for r in rows if r.get("joined_from") == JOINED_FROM_INVENTORY and r.get("name")
+        ),
+        key=_key,
+    )
+    unread = [
+        n for n in names if not any(_key(n) == _key(str(r.get("name") or "")) and r.get("product_read") for r in listed)
+    ]
+    # The members past the read's cap are not known by name: counted, never dropped.
+    more = max(0, int(answer.get("asset_count") or 0) - int(answer.get("joined_count") or 0) - len(members))
+    shown = names[:MAX_TICKET_ASSETS]
+    return {"names": shown, "more": len(names) - len(shown) + more, "joined": joined, "unread": unread}
+
+
+async def ticket_scope(
+    db: AsyncSession, case: Any, issues: Iterable[Mapping[str, Any]] | None = None
+) -> dict[str, Any] | None:
+    """#4835: the affected assets a patch case's ticket lists (:func:`ticket_scope_of`), ``None`` when none.
+
+    Built from the case's own assets exactly as the case page builds them (:func:`assets_for_case`
+    over the case's issues, then :func:`set_apart_unaffected`), never from an organization-wide
+    inventory read. *issues* are the rendered issues when the caller has them (the agent's tool);
+    without them the members are the assets the case's signals name (:func:`signal_member_issues`).
+    Any other case kind answers ``None`` and the ticket lists no asset (unchanged).
     """
     if getattr(case, "remediation_kind", None) != "patch":
         return None
-    ids = exposed_device_ids(await patch_versions(db, case, with_devices=True))
-    if not ids:
+    rows = [dict(i) for i in issues] if issues is not None else []
+    if not any(i.get("assets") for i in rows if not i.get("restricted")):
+        rows = await signal_member_issues(db, case)
+    answer = await assets_for_case(db, case, rows)
+    set_apart_unaffected(answer)
+    scope = ticket_scope_of(answer)
+    return scope if scope["names"] or scope["joined"] else None
+
+
+async def ticket_assets(
+    db: AsyncSession, case: Any, issues: Iterable[Mapping[str, Any]] | None = None
+) -> tuple[list[str], int] | None:
+    """#4331, #4835: the affected asset names a patch case's ticket lists, and how many more; ``None`` when none.
+
+    The case's own members (:func:`ticket_scope`): never an asset outside the case, never a
+    member dropped because the inventory holds no reading of the product on it.
+    """
+    scope = await ticket_scope(db, case, issues)
+    if scope is None or not scope["names"]:
         return None
-    wanted: list[uuid.UUID] = []
-    for value in ids:
-        try:
-            wanted.append(uuid.UUID(value))
-        except ValueError:
-            continue
-    try:
-        async with db.begin_nested():
-            names = (
-                (await db.execute(select(OrganizationAsset.name).where(OrganizationAsset.id.in_(wanted)))).scalars().all()
-            )
-    except Exception:  # the inventory never breaks a ticket
-        logger.info("CTEM ticket asset names unavailable", exc_info=True)
-        return None
-    shown = sorted({str(n) for n in names if n}, key=_key)
-    return shown[:MAX_TICKET_ASSETS], max(0, len(ids) - len(shown[:MAX_TICKET_ASSETS]))
+    return list(scope["names"]), int(scope["more"])
 
 
 async def with_asset_last_seen(db: AsyncSession, rows: Iterable[dict[str, Any]]) -> None:

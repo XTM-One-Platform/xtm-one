@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, Protocol, cast
@@ -778,6 +778,8 @@ class SyncOutcome:
     refused: dict[str, str] = field(default_factory=dict)
     #: Why a relink or a recreate changed nothing (#3174): one of ``RELINK_REFUSALS``, else empty.
     code: str = ""
+    #: The description of the ticket this step created (#4835), so the caller reads it back; else empty.
+    description: str = ""
 
 
 async def ensure_ticket(
@@ -805,8 +807,9 @@ async def ensure_ticket(
         return outcome
     from app.services import ctem_case_versions
 
-    # #4331: the ticket lists the same affected set as the case page.
-    assets = await ctem_case_versions.ticket_assets(db, case)
+    # #4331, #4835: the ticket lists the case's own affected members, as the case page builds them.
+    scope = await ctem_case_versions.ticket_scope(db, case)
+    assets = (list(scope["names"]), int(scope["more"])) if scope and scope["names"] else None
     draft = draft_of(
         case,
         sync,
@@ -849,8 +852,41 @@ async def ensure_ticket(
         ),
     )
     if outcome.created:
+        outcome.description = draft.description
+        _note_scope_disagreement(db, case, scope, now)
         await _note_refused_fields(db, case, adapter, remote, now, comment=True)
     return outcome
+
+
+#: #4835: the reason of the case note naming what the version read and the case's members disagree on.
+SCOPE_DISAGREEMENT_REASON = "ticket scope #4835: the version read and the case's members disagree"
+
+
+def scope_disagreement(scope: Mapping[str, Any] | None) -> str | None:
+    """#4835: the note text when the version read and the case's members disagree, else ``None`` (pure).
+
+    ``joined``: inventory assets read below a fix that are not members (left off the ticket);
+    ``unread``: members with no reading of the product (listed, doubt counts as exposure).
+    """
+    if not scope:
+        return None
+    parts = []
+    if scope.get("joined"):
+        parts.append("not members, left off the ticket: " + ", ".join(scope["joined"]))
+    if scope.get("unread"):
+        parts.append("members with no product reading, listed: " + ", ".join(scope["unread"]))
+    return "; ".join(parts)[: case_loop.COLUMN_MAX] if parts else None
+
+
+def _note_scope_disagreement(db: AsyncSession, case: CtemCase, scope: Mapping[str, Any] | None, now: datetime) -> None:
+    """#4835: one ``note`` on the case naming the disagreement the ticket's asset line settled."""
+    text = scope_disagreement(scope)
+    if text:
+        db.add(
+            CtemCaseEvent(
+                case_id=case.id, actor="system", kind="note", at=now, to_value=text, reason=SCOPE_DISAGREEMENT_REASON
+            )
+        )
 
 
 async def _note_refused_fields(
@@ -2013,6 +2049,9 @@ async def sync_one(
     }
     if outcome.code:
         answer["code"] = outcome.code
+    if outcome.description:
+        # #4835: the description the create wrote, its affected-assets line included, for the read-back.
+        answer["description"] = outcome.description
     if outcome.refused:
         answer["refused"] = outcome.refused
     return answer

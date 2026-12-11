@@ -600,8 +600,11 @@ async def _change_members(
     await db.flush()
     if removed:
         from app.services.agent_bindings import unlink_agents_shared_with_group
+        from app.services.work_item_group_reroute import reroute_emptied_groups
 
         await unlink_agents_shared_with_group(db, group.id)
+        # A group left with no active member reroutes the decisions waiting on it (#4799).
+        await reroute_emptied_groups(db, [group.id], why="SCIM removed the last active member of its group")
     return to_add, removed
 
 
@@ -770,6 +773,10 @@ async def delete_group(
             + "; an administrator removes the exclusion before it can be deleted.",
         )
     member_ids = set((await db.execute(select(GroupMember.user_id).where(GroupMember.group_id == group.id))).scalars())
+    # The identity provider removed the group: the decisions waiting on it are rerouted, never orphaned (#4799).
+    from app.services.work_item_group_reroute import reroute_off_groups
+
+    await reroute_off_groups(db, [group.id], why=f"SCIM deleted its group '{group.name}'")
     await prune_group_grants(db, group.id)
     await _audit(
         db,
