@@ -427,7 +427,6 @@ class _ReaskSession(_Session):
 
 
 async def test_the_upgrade_repair_asks_a_stranded_case_again_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services import ctem_case_loop as loop
     from app.services import ctem_cases_store as store
 
     stranded, moved_on = _loop_case(), _loop_case()

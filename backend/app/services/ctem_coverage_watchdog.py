@@ -203,9 +203,7 @@ async def _open_gates(db: Any, case_id: uuid.UUID) -> list[Any]:
     return list(rows.scalars().all())
 
 
-async def withdraw_stale_gates(
-    db: Any, case: Any, events: list[Any], *, now: datetime, pending: Any = None
-) -> int:
+async def withdraw_stale_gates(db: Any, case: Any, events: list[Any], *, now: datetime, pending: Any = None) -> int:
     """Withdraw the waiting validation cards of *case* filed as a launch while no scenario is recorded; how many.
 
     A card already rewritten to "Scenario missing" and an atomic re-test (#4913) stay. The loop is
