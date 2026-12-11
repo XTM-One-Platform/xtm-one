@@ -1323,6 +1323,7 @@ def build_work_item_tools(
         attachment_file_ids: list[str] | str | None = None,
         remove_attachment_file_ids: list[str] | str | None = None,
         file_context: FileContext | None = None,
+        expect_updated_at: str = "",
     ) -> str:
         from app.services.work_item import update_work_item
         from app.services.work_item_files import (
@@ -1414,6 +1415,8 @@ def build_work_item_tools(
                 remove_attachment_file_ids=dropped_files or None,
                 # An agent parking an item for a person writes the card they read (#776).
                 require_person_ask=True,
+                # Compare-and-set: a write built from a stale read is refused (#4928).
+                expect_updated_at=expect_updated_at or None,
             )
         except CompanyManagedWriteRefusedError as exc:
             return _refused(exc, work_item_id)
@@ -1431,6 +1434,9 @@ def build_work_item_tools(
             f"Updated work item **{item['title']}** (id: `{item['id']}`, "
             f"status: {item['status']}, priority: {item['priority']})."
         )
+        if item.get("updated_at"):
+            # The revision the next conditional write passes as expect_updated_at (#4928).
+            msg += f"\n  - updated_at: {item['updated_at']}"
         for warning in item.get("warnings") or ():
             msg += f"\n  - Warning: {warning}"
         if needs_human and item.get("owner_agent_id"):
@@ -2370,6 +2376,10 @@ def build_work_item_tools(
                         "description": "Items it waits for (replaces; [] clears): blocked until all are done; dropping an open one is refused. Wait cycles are refused.",
                     },
                     "drop_open_blockers": {"type": "boolean"},
+                    "expect_updated_at": {
+                        "type": "string",
+                        "description": "updated_at you read: refused if the item changed since",
+                    },
                     "take_over": _TAKE_OVER_SCHEMA,
                     "attachment_file_ids": {
                         "type": "array",

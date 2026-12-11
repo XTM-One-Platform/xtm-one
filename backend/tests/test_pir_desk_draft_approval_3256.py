@@ -94,11 +94,14 @@ def test_a_run_that_extends_a_draft_refreshes_its_open_card_4764(name: str) -> N
     rewrite = flat.index("rewrite that item's card with update_work_item and ask")
     assert refresh < rerun < rewrite
     assert "Before you file or refresh a draft's approval item, run check_opencti_draft_markings" in flat
-    # The card names the draft now, this run's additions and the marking result.
+    # The card names the draft now, everything added since it was created and the marking result.
     assert "the question unchanged" in flat
-    assert "what the draft holds now (counts by object type) and what this run added" in flat
+    assert "what the draft holds now (counts by object type) and every object added since the card was created" in flat
     assert "the marking check result" in flat
-    assert "the options validate and discard with their effect, and your recommendation" in flat
+    assert (
+        "the options validate and discard with their effect (the validate effect names those objects), and your recommendation"
+        in flat
+    )
     assert "a note alone never changes the card" in flat
     # Never a second item; an answered or closed item follows the #4382 rules.
     assert "never create a second item for a draft" in flat
@@ -107,6 +110,28 @@ def test_a_run_that_extends_a_draft_refreshes_its_open_card_4764(name: str) -> N
     assert "each item you refreshed in approval_items_refreshed" in flat
     orchestrator = next(a for a in pir.PIR_DESK_AGENTS if a["slug"] == pir.ORCHESTRATOR)
     assert "approval_items_refreshed" in orchestrator["output_schema"]["properties"]
+
+
+@pytest.mark.parametrize("name", _STAGING_RUNS)
+def test_the_refresh_rebuilds_the_card_from_the_draft_read_at_write_time_4928(name: str) -> None:
+    """#4928: two runs on one draft: the card names the draft's content, read just before the write."""
+    flat = _seeded(name)["prompt"].replace("\n", " ")
+    reread = flat.index("immediately before the write, read the draft again with get_opencti_draft_info")
+    rewrite = flat.index("rewrite that item's card with update_work_item and ask")
+    assert reread < rewrite
+    # A conditional write: a card another run refreshed in between is never overwritten blind.
+    assert "passing expect_updated_at as the item's updated_at you just read" in flat
+    assert "never only from this run's additions" in flat
+    assert "the validate effect names those objects" in flat
+    assert "read the draft and the item again, rebuild the card from both and write once more" in flat
+    assert "what this run added" not in flat
+
+
+def test_the_persona_refreshes_the_card_from_the_draft_with_a_conditional_write_4928() -> None:
+    text = _persona()
+    assert "`expect_updated_at`" in text
+    assert "never only from this run's additions" in text
+    assert "what this run added" not in text
 
 
 def test_the_persona_refreshes_the_open_card_of_an_extended_draft_4764() -> None:
