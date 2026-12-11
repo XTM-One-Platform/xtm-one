@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The Jira-only part of Settings > Organization > CTEM case sync (#4899): the project's own fields
+ * set per case severity (`ticketing.sync.field_map`, #4483) and the default assignee of new tickets
+ * (`ticketing.sync.assignee`). Read view: two tiles. Edit view: one row per mapped field (the
+ * create-screen custom fields the backend reads from the project, each severity a pick among the
+ * field's values, or text for a free field) and a searchable picker of the project's assignable
+ * users. Part of the whole-profile form: nothing is written until the profile is saved; a refusal
+ * of the save is drawn on the control it names.
+ */
+import { Icon } from "@filigran/design-system";
+import { useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { InfoTip } from "@/components/ui/info-tip";
+import { Input } from "@/components/ui/input";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { SettingsField, SettingsFieldGrid, settingsFieldHintId, settingsFieldLabelId } from "@/components/ui/settings-form";
+import { SettingsReadField } from "@/components/ui/settings-read-view";
+import { useTicketingSyncOptions } from "@/hooks/api/useOrganizationContextApi";
+import { useFormatter } from "@/i18n";
+import { CASE_SEVERITIES, type TicketingSync } from "@/lib/organization-profile";
+
+import { type TicketingSyncRefusal, ticketingSyncRefusalText } from "./organization-ticketing-refusal";
+
+/** @i18n-keys */
+const JIRA_FIELD_INFO = {
+  field_map:
+    "A field of your Jira project set on every ticket from the case severity. Example: the project's Severity field set to 0 - Urgent impact for P1 cases. Used by the CTEM case sync on create and update. Empty: no project field is set.",
+  assignee:
+    "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.",
+} as const;
+
+interface Props {
+  sync: TicketingSync;
+  /** The ticketing target being edited: the fields and users are read from it, saved or not. */
+  target: { integration: string; project: string };
+  editing: boolean;
+  set: (patch: Partial<TicketingSync>) => void;
+  idPrefix: string;
+  /** The save refusal naming a field map entry or the assignee, drawn on that control. */
+  refusal?: TicketingSyncRefusal | null;
+  onRefusalClear?: () => void;
+}
+
+export function OrganizationTicketingJiraFields({ sync, target, editing, set, idPrefix, refusal = null, onRefusalClear }: Props) {
+  const { t_i18n } = useFormatter();
+  const [userQuery, setUserQuery] = useState("");
+  const options = useTicketingSyncOptions({ ...target, record_type: sync.record_type, assignee: sync.assignee }, userQuery, true);
+  const fields = options.data?.fields ?? null;
+  const fieldName = (fieldId: string) => fields?.[fieldId]?.name ?? fieldId;
+  const assigneeName = options.data?.assignee_name || sync.assignee;
+  const mapped = Object.entries(sync.field_map);
+  const clear = () => onRefusalClear?.();
+
+  if (!editing) {
+    const fieldLine = mapped.length
+      ? mapped
+          .map(([fieldId, values]) => `${fieldName(fieldId)}: ${CASE_SEVERITIES.filter((s) => values[s]).map((s) => `${s} → ${values[s]}`).join(", ")}`)
+          .join(" · ")
+      : t_i18n("No project field is set");
+    return (
+      <>
+        <SettingsReadField label={t_i18n("Project fields by severity")} info={t_i18n(JIRA_FIELD_INFO.field_map)} value={fieldLine} wide />
+        <SettingsReadField label={t_i18n("Default assignee")} info={t_i18n(JIRA_FIELD_INFO.assignee)} value={sync.assignee ? assigneeName : t_i18n("Unassigned")} />
+      </>
+    );
+  }
+
+  const unread = options.isError || (options.data !== undefined && options.data.fields === null);
+  const fieldOptions = Object.entries(fields ?? {}).map(([value, field]) => ({ value, label: field.name, description: value }));
+  const setField = (fieldId: string, values: Record<string, string>) => {
+    clear();
+    set({ field_map: { ...sync.field_map, [fieldId]: values } });
+  };
+  const renameField = (from: string, to: string) => {
+    clear();
+    set({ field_map: Object.fromEntries(mapped.map(([fieldId, values]) => (fieldId === from ? [to, {}] : [fieldId, values]))) });
+  };
+  const removeField = (fieldId: string) => {
+    clear();
+    set({ field_map: Object.fromEntries(mapped.filter(([id]) => id !== fieldId)) });
+  };
+  const free = fieldOptions.find((option) => !(option.value in sync.field_map));
+  const users = options.data?.users ?? [];
+  const userOptions = [
+    ...(sync.assignee && !users.some((user) => user.account_id === sync.assignee) ? [{ value: sync.assignee, label: assigneeName }] : []),
+    ...users.map((user) => ({ value: user.account_id, label: user.name })),
+  ];
+  const assigneeRefused = refusal?.setting === "assignee";
+
+  return (
+    <>
+      <div className="space-y-2" data-testid="settings.organization.ticketing-field-map">
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5">
+            <p className="content-base font-semibold text-default-primary">{t_i18n("Project fields by severity")}</p>
+            <InfoTip content={<div className="max-w-xs content-compact">{t_i18n(JIRA_FIELD_INFO.field_map)}</div>} label={t_i18n("About this field")} />
+          </div>
+          <p className="content-compact text-default-secondary">{t_i18n("A field of the Jira project's create screen, set on every ticket from the case severity.")}</p>
+          {unread && <p className="content-compact text-feedback-error-primary">{t_i18n("The project's fields could not be read. Check the integration and the project, then try again.")}</p>}
+        </div>
+        {mapped.map(([fieldId, values]) => {
+          const field = fields?.[fieldId];
+          const rowRefused = refusal?.setting === "field_map" && refusal.fieldId === fieldId;
+          const fieldRefused = rowRefused && !refusal?.severity;
+          const rowId = `${idPrefix}-field-${fieldId}`;
+          return (
+            <div key={fieldId} className="space-y-2 rounded-md border border-default-primary p-3" data-testid="settings.organization.ticketing-field-row">
+              <div className="flex items-start gap-2">
+                <SettingsField id={rowId} label={t_i18n("Jira field")} info={t_i18n(JIRA_FIELD_INFO.field_map)} error={fieldRefused && refusal ? ticketingSyncRefusalText(refusal, t_i18n) : undefined} className="flex-1">
+                  <SearchableSelect
+                    id={rowId}
+                    aria-labelledby={settingsFieldLabelId(rowId)}
+                    aria-invalid={fieldRefused || undefined}
+                    options={[...(field ? [] : [{ value: fieldId, label: fieldId, disabled: true }]), ...fieldOptions.filter((option) => option.value === fieldId || !(option.value in sync.field_map))]}
+                    value={fieldId}
+                    onValueChange={(value) => renameField(fieldId, value)}
+                  />
+                </SettingsField>
+                <Button variant="ghost" size="icon" className="mt-6" aria-label={t_i18n("Remove")} onClick={() => removeField(fieldId)}>
+                  <Icon name="trash-2" size={16} aria-hidden />
+                </Button>
+              </div>
+              <SettingsFieldGrid>
+                {CASE_SEVERITIES.map((severity) => {
+                  const id = `${rowId}-${severity}`;
+                  const valueRefused = rowRefused && refusal?.severity === severity;
+                  const value = values[severity] ?? "";
+                  return (
+                    <SettingsField
+                      key={severity}
+                      id={id}
+                      label={t_i18n("Value for {severity} cases", { severity })}
+                      helper={t_i18n("Empty: the field is not set.")}
+                      info={t_i18n(JIRA_FIELD_INFO.field_map)}
+                      error={valueRefused && refusal ? ticketingSyncRefusalText(refusal, t_i18n) : undefined}
+                    >
+                      {field?.values ? (
+                        <SearchableSelect
+                          id={id}
+                          aria-labelledby={settingsFieldLabelId(id)}
+                          aria-describedby={settingsFieldHintId(id)}
+                          aria-invalid={valueRefused || undefined}
+                          searchable="auto"
+                          sort={false}
+                          clearable
+                          placeholder={t_i18n("Not set")}
+                          options={[
+                            ...(value && !field.values.includes(value) ? [{ value, label: value, disabled: true }] : []),
+                            ...field.values.map((option) => ({ value: option, label: option })),
+                          ]}
+                          value={value}
+                          onValueChange={(picked) => setField(fieldId, { ...values, [severity]: picked })}
+                        />
+                      ) : (
+                        <Input
+                          id={id}
+                          aria-labelledby={settingsFieldLabelId(id)}
+                          aria-describedby={settingsFieldHintId(id)}
+                          aria-invalid={valueRefused || undefined}
+                          value={value}
+                          onChange={(e) => setField(fieldId, { ...values, [severity]: e.target.value })}
+                        />
+                      )}
+                    </SettingsField>
+                  );
+                })}
+              </SettingsFieldGrid>
+            </div>
+          );
+        })}
+        <Button variant="secondary" className="gap-1.5" disabled={!free || mapped.length >= 10} onClick={() => free && setField(free.value, {})}>
+          <Icon name="plus" size={16} aria-hidden /> {t_i18n("Map a field")}
+        </Button>
+      </div>
+
+      <SettingsFieldGrid>
+        <SettingsField
+          id={`${idPrefix}-assignee`}
+          label={t_i18n("Default assignee")}
+          helper={t_i18n("New tickets are assigned to this Jira user. Empty: unassigned.")}
+          info={t_i18n(JIRA_FIELD_INFO.assignee)}
+          error={
+            assigneeRefused && refusal
+              ? ticketingSyncRefusalText(refusal, t_i18n)
+              : options.data !== undefined && options.data.users === null
+                ? t_i18n("The project's users could not be read. Check the integration and the project, then try again.")
+                : undefined
+          }
+        >
+          <SearchableSelect
+            id={`${idPrefix}-assignee`}
+            aria-labelledby={settingsFieldLabelId(`${idPrefix}-assignee`)}
+            aria-describedby={settingsFieldHintId(`${idPrefix}-assignee`)}
+            aria-invalid={assigneeRefused || undefined}
+            clearable
+            placeholder={t_i18n("Unassigned")}
+            emptyMessage={t_i18n("No assignable user matches")}
+            onSearchChange={setUserQuery}
+            options={userOptions}
+            value={sync.assignee}
+            onValueChange={(value) => {
+              clear();
+              set({ assignee: value });
+            }}
+          />
+        </SettingsField>
+      </SettingsFieldGrid>
+    </>
+  );
+}

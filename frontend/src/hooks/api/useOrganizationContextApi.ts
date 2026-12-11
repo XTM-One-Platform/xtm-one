@@ -114,6 +114,44 @@ export function useNoOrganizationProfile(): boolean {
   return context.data !== undefined && context.data.version == null;
 }
 
+/** One Jira create-screen custom field the CTEM case sync can set (#4899); `values` null for a free field. */
+export interface TicketingSyncField {
+  name: string;
+  values: string[] | null;
+}
+
+/** What the CTEM case sync card offers for the field map and the assignee (#4899, administrators). */
+export interface TicketingSyncOptions {
+  provider: string | null;
+  reason?: string | null;
+  /** Jira: the create-screen custom fields by id; null when the project's metadata was not read. */
+  fields?: Record<string, TicketingSyncField> | null;
+  /** Jira: the assignable users matching the search; null when not read. */
+  users?: { account_id: string; name: string }[] | null;
+  assignee_name?: string | null;
+}
+
+/**
+ * The Jira fields and assignable users of the target being edited (#4899): an optional side read of the
+ * CTEM case sync card, so a failure is said inline by the card, never the page's error boundary.
+ */
+export function useTicketingSyncOptions(
+  target: { integration: string; project: string; record_type: string; assignee: string },
+  query: string,
+  enabled: boolean,
+) {
+  const params = new URLSearchParams({ ...target, q: query });
+  return useQuery<TicketingSyncOptions>({
+    queryKey: [...KEY, "ticketing-sync-options", target.integration, target.project, target.record_type, target.assignee, query],
+    queryFn: () => api.get(`/organization-context/ticketing/sync-options?${params.toString()}`),
+    enabled: enabled && Boolean(target.integration && target.project),
+    staleTime: 60_000,
+    retry: false,
+    throwOnError: false,
+    meta: { suppressGlobalErrorToast: true },
+  });
+}
+
 /** The integration providers the outside lens pass reads (CTEM-26): the Settings picker offers only these. */
 export function useAttackSurfaceProviders() {
   return useQuery<{ providers: string[] }>({

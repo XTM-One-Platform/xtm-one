@@ -24168,5 +24168,22 @@
   "Top trigger paths, 30 days": "Top trigger paths, 30 days",
   "No source recorded a signal in 30 days": "No source recorded a signal in 30 days",
   "No trigger path recorded a signal in 30 days": "No trigger path recorded a signal in 30 days",
-  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)"
+  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)",
+  "A field of your Jira project set on every ticket from the case severity. Example: the project's Severity field set to 0 - Urgent impact for P1 cases. Used by the CTEM case sync on create and update. Empty: no project field is set.": "A field of your Jira project set on every ticket from the case severity. Example: the project's Severity field set to 0 - Urgent impact for P1 cases. Used by the CTEM case sync on create and update. Empty: no project field is set.",
+  "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.": "The Jira user every new ticket is assigned to. Example: the on-call engineer of the security team. Used by the CTEM case sync when it opens a ticket, never on an update. Empty: new tickets are unassigned.",
+  "Project fields by severity": "Project fields by severity",
+  "Default assignee": "Default assignee",
+  "No project field is set": "No project field is set",
+  "A field of the Jira project's create screen, set on every ticket from the case severity.": "A field of the Jira project's create screen, set on every ticket from the case severity.",
+  "The project's fields could not be read. Check the integration and the project, then try again.": "The project's fields could not be read. Check the integration and the project, then try again.",
+  "Jira field": "Jira field",
+  "Value for {severity} cases": "Value for {severity} cases",
+  "Empty: the field is not set.": "Empty: the field is not set.",
+  "Map a field": "Map a field",
+  "New tickets are assigned to this Jira user. Empty: unassigned.": "New tickets are assigned to this Jira user. Empty: unassigned.",
+  "No assignable user matches": "No assignable user matches",
+  "The project's users could not be read. Check the integration and the project, then try again.": "The project's users could not be read. Check the integration and the project, then try again.",
+  "This account cannot be assigned issues of the project. Pick a user from the list.": "This account cannot be assigned issues of the project. Pick a user from the list.",
+  "The Jira field does not offer this value. Pick one of the values listed.": "The Jira field does not offer this value. Pick one of the values listed.",
+  "The project's create screen has no such field. Pick one of the fields listed.": "The project's create screen has no such field. Pick one of the fields listed."
 }
