@@ -5503,6 +5503,7 @@
   "Sync enabled": "同期を有効にしました",
   "Sync failed": "同期に失敗",
   "Sync now": "今すぐ同期",
+  "Sync {name} now": "{name} を今すぐ同期",
   "Sync quarantined": "同期を隔離",
   "Sync source added": "同期ソースを追加しました",
   "Sync source removed": "同期ソースを削除しました",
