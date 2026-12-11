@@ -257,6 +257,11 @@ def name_key(value: Any) -> str:
 #: Fields a stored record keeps when an agent's row does not send them (a person's edit, a sync's id, its software).
 _RECORD_KEPT_FIELDS: tuple[str, ...] = (*_KEPT_FIELDS, "sync_id", "software")
 
+#: Fields an asset or group record requires (no default): a row addressing a stored record by
+#: ``source`` + ``external_id`` without them keeps the stored value, so a one-field change
+#: (an owner) needs no read of the record first (#5085). A new record still requires them.
+_RECORD_REQUIRED_FIELDS: tuple[str, ...] = ("name",)
+
 
 def plan_record_upsert(
     section: str,
@@ -297,8 +302,10 @@ def plan_record_upsert(
         before = stored.get(ref)
         data = {**raw, "source": source, "external_id": external_id}
         if before is not None:
-            # A field the source does not send keeps what is stored (a person may have set it).
-            data.update({f: before[f] for f in _RECORD_KEPT_FIELDS if f in before and f not in raw})
+            # A field the source does not send keeps what is stored (a person may have set it),
+            # and so does a required field the row leaves out: the row is a partial update (#5085).
+            kept = (*_RECORD_KEPT_FIELDS, *_RECORD_REQUIRED_FIELDS)
+            data.update({f: before[f] for f in kept if f in before and f not in raw})
         try:
             value = validate(data)
         except ValueError as exc:
