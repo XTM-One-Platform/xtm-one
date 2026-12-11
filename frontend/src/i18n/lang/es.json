@@ -21191,6 +21191,7 @@
   "Only devices seen in this window. Empty: any time.": "Solo los dispositivos vistos en este período. Vacío: en cualquier momento.",
   "The last time the source heard from the device: its last check-in or the last report of its sensor.": "El último contacto de la fuente con el dispositivo: su última sincronización o el último informe de su sensor.",
   "Off: the device's user is not copied.": "Desactivado: el usuario del dispositivo no se copia.",
+  "Off: the machine's users are not copied.": "Desactivado: los usuarios de la máquina no se copian.",
   "On: the primary user Intune names becomes the asset owner. Personal data: keep it off unless your policy allows it.": "Activado: el usuario principal que indica Intune pasa a ser el responsable del activo. Dato personal: déjelo desactivado salvo que su política lo permita.",
   "Only machines on these systems. Empty: every system.": "Solo las máquinas con estos sistemas. Vacío: todos los sistemas.",
   "The OS platform Defender for Endpoint reports for the machine.": "La plataforma del SO que Defender for Endpoint indica para la máquina.",
@@ -24206,13 +24207,5 @@
   "Deadline {date}": "Fecha límite {date}",
   "Hide details": "Ocultar detalles",
   "Production change": "Cambio en producción",
-  "Asset names": "Nombres de los activos",
-  "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Entre los activos del caso, el inventario de activos informa de {product} en {assets, plural, one {# activo} other {# activos}} con {versions, plural, one {# versión} other {# versiones}}.",
-  "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Las señales del caso no nombran ningún activo: en toda la organización, el inventario de activos informa de {product} en {assets, plural, one {# activo} other {# activos}} con {versions, plural, one {# versión} other {# versiones}}.",
-  "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, one {# activo más ejecuta {product} fuera de este caso y no se cuenta} other {# activos más ejecutan {product} fuera de este caso y no se cuentan}}",
-  "Assets outside this case": "Activos fuera de este caso",
-  "{names} and {count, plural, one {# more} other {# more}}": "{names} y {count, plural, one {# más} other {# más}}",
-  "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {y # activo más} other {y # activos más}}",
-  "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {En # activo las fuentes no coinciden: cuenta la lectura más reciente, la anterior no se cuenta} other {En # activos las fuentes no coinciden: cuenta la lectura más reciente, las anteriores no se cuentan}}",
-  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} leyó {version} el {date}; {olderSource} leyó {olderVersion} el {olderDate}"
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el responsable del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Dato personal: déjelo desactivado salvo que su política lo permita."
 }
