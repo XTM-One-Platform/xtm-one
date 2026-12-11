@@ -860,10 +860,25 @@ async def settle_run_frictions(run: Any) -> int:
 
 
 async def _publish_undisposed(run: Any, friction_ids: list[str], kinds: list[str] | None = None) -> None:
-    """Raise ``run.completed_with_undisposed_frictions``; never raises."""
+    """Raise ``run.completed_with_undisposed_frictions``; never raises.
+
+    Its run keys (actions, resumes, partial, stop_reason, scope) are built by the same
+    helper as the run's ``run.completed`` / ``run.failed`` payload (#4797); a run whose
+    record cannot be read still raises the event, with the bare run keys.
+    """
     try:
         from app.services import platform_events
 
+        run_keys = None
+        try:
+            from app.services.assignment_engine import run_event_data
+
+            ended = "failed" if getattr(run, "status", None) == "failed" else "completed"
+            run_keys = await run_event_data(run, reason=ended, name="run.completed_with_undisposed_frictions")
+        except Exception as exc:
+            logger.warning(
+                "Run keys of run %s unread for its frictions event: %s", run.id, format_exception_message(exc)
+            )
         await platform_events.publish(
             "run.completed_with_undisposed_frictions",
             platform_events.undisposed_frictions_data(
@@ -872,6 +887,7 @@ async def _publish_undisposed(run: Any, friction_ids: list[str], kinds: list[str
                 assignment_id=getattr(run, "assignment_id", None),
                 friction_ids=friction_ids,
                 kinds=kinds or (),
+                run_keys=run_keys,
             ),
             event_id=f"undisposed-frictions:{run.id}",
         )
