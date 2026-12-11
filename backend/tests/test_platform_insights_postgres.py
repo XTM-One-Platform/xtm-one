@@ -696,6 +696,190 @@ async def test_an_older_worker_refreshing_its_build_holds_the_release_until_it_s
         assert await seen("6.0.0-dev.3333333", "33333333", worker_last + timedelta(hours=2), claim=False) is None
 
 
+def _order_known(monkeypatch: pytest.MonkeyPatch, carried: dict[tuple[str, str], bool | None]) -> list[tuple]:
+    """#5006: the commit order the release claim reads, from *carried* ``(commit, build commit) -> answer``; the
+    calls are recorded. The per-process caches start empty."""
+    from app.services import platform_builds as pb
+
+    calls: list[tuple] = []
+
+    async def commit_carried(db, user_ids, commit, build_commit):
+        calls.append((tuple(user_ids), commit, build_commit))
+        return carried.get((commit, build_commit))
+
+    monkeypatch.setattr(pb, "_commit_carried", commit_carried)
+    monkeypatch.setattr(pb, "_carried", {})
+    monkeypatch.setattr(pb, "_unread", {})
+    monkeypatch.setattr(pb, "_held_noted", set())
+    return calls
+
+
+async def test_a_newest_build_is_released_when_its_parent_is_recorded_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5006: B2 (a descendant of B1) boots, then a late process of B1 records B1 for the first time: B1 is older
+    by commit order, so B2 is released once B1 is gone, previous_version B0, covered_builds without B2 or B1."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services.platform_builds import DRAIN_GRACE, _upsert_running_build
+
+    calls = _order_known(monkeypatch, {("b1b1b1b1", "b2b2b2b2"): True})
+    async with _platform() as (sessions, people, _groups), sessions() as session:
+        start = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+
+        async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await _upsert_running_build(session, now=at)
+
+        b0, b1, b2 = (
+            ("7.0.0-dev.b0b0b0b", "b0b0b0b0"),
+            ("7.0.0-dev.b1b1b1b", "b1b1b1b1"),
+            ("7.0.0-dev.b2b2b2b", "b2b2b2b2"),
+        )
+        assert await boot(*b0, start - timedelta(hours=1)) is None
+        assert await boot(*b0, start - timedelta(minutes=30)) is not None  # B0 released
+        t = start
+        assert await boot(*b2, t) is None
+        assert await boot(*b1, t + timedelta(minutes=1)) is None  # B1's first row, after B2 booted
+        b1_last = t + timedelta(minutes=2)
+        assert await boot(*b1, b1_last) is None
+        assert await boot(*b2, b1_last + DRAIN_GRACE - timedelta(seconds=1)) is None, "B1 still within the grace"
+        released = await boot(*b2, b1_last + DRAIN_GRACE + timedelta(minutes=1))
+        assert released is not None and released["git_sha"] == "b2b2b2b2"
+        assert released["previous_version"] == b0[0] and released["previous_git_sha"] == "b0b0b0b0"
+        covered = [build["git_sha"] for build in released["covered_builds"]]
+        assert "b2b2b2b2" not in covered and "b1b1b1b1" not in covered
+        assert released["rollout_complete"] is True and released["follow_up"] is False
+        # The order was read with an administrator's credential, then cached: one read per pair.
+        pairs = [call[1:] for call in calls]
+        assert pairs.count(("b1b1b1b1", "b2b2b2b2")) == 1 and len(pairs) == len(set(pairs))
+        assert all(people["admin"].id in call[0] for call in calls)
+        assert await boot(*b2, b1_last + DRAIN_GRACE + timedelta(minutes=2)) is None  # once per build
+
+
+async def test_a_newest_build_is_released_at_the_settle_limit_beside_its_parent_still_seen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5006: the same rollout with B1 still answering past the settle limit: B2 is released with
+    rollout_complete false and B1 in still_seen_builds, then one follow-up once B1 is gone."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services.platform_builds import DRAIN_GRACE, RELEASE_SETTLE_LIMIT, _upsert_running_build
+
+    _order_known(monkeypatch, {("c1c1c1c1", "c2c2c2c2"): True})
+    async with _platform() as (sessions, _people, _groups), sessions() as session:
+        start = datetime(2026, 12, 11, 15, 0, tzinfo=UTC)
+        tick = timedelta(seconds=45)
+
+        async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await _upsert_running_build(session, now=at)
+
+        c0, c1, c2 = (
+            ("8.0.0-dev.c0c0c0c", "c0c0c0c0"),
+            ("8.0.0-dev.c1c1c1c", "c1c1c1c1"),
+            ("8.0.0-dev.c2c2c2c", "c2c2c2c2"),
+        )
+        assert await boot(*c0, start - timedelta(hours=1)) is None
+        assert await boot(*c0, start - timedelta(minutes=30)) is not None
+        t = start
+        assert await boot(*c2, t) is None
+        released = None
+        moment = t
+        while moment < t + RELEASE_SETTLE_LIMIT + 4 * tick and released is None:
+            moment += tick
+            # B1 first recorded after B2, refreshing: B2 carries it, so B1 never releases itself (#5006).
+            assert await boot(*c1, moment) is None
+            released = await boot(*c2, moment)
+            if moment - t < RELEASE_SETTLE_LIMIT:
+                assert released is None, "held within the settle limit while B1 is seen"
+        assert released is not None and moment - t >= RELEASE_SETTLE_LIMIT
+        assert released["rollout_complete"] is False and released["follow_up"] is False
+        assert [build["git_sha"] for build in released["still_seen_builds"]] == ["c1c1c1c1"]
+        assert released["previous_git_sha"] == "c0c0c0c0"
+        c1_last = moment + tick
+        assert await boot(*c1, c1_last) is None
+        follow_up = await boot(*c2, c1_last + DRAIN_GRACE + timedelta(seconds=1))
+        assert follow_up is not None and follow_up["follow_up"] is True and follow_up["rollout_complete"] is True
+        assert await boot(*c2, c1_last + DRAIN_GRACE + 2 * tick) is None
+
+
+async def test_a_build_first_recorded_later_of_unknown_order_still_holds_the_release(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#5006 keeps #2214: when the commit order cannot be read (or the later build is newer), first sighting
+    decides and the running build is never released while it is seen; the hold is logged once."""
+    import logging
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services.platform_builds import RELEASE_SETTLE_LIMIT, _upsert_running_build
+
+    _order_known(monkeypatch, {("d2d2d2d2", "d1d1d1d1"): False})
+    async with _platform() as (sessions, _people, _groups), sessions() as session:
+        start = datetime(2026, 12, 11, 18, 0, tzinfo=UTC)
+
+        async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await _upsert_running_build(session, now=at)
+
+        d1, d2 = ("9.0.0-dev.d1d1d1d", "d1d1d1d1"), ("9.0.0-dev.d2d2d2d", "d2d2d2d2")
+        assert await boot(*d1, start) is None
+        assert await boot(*d2, start + timedelta(minutes=1)) is None  # newer: D1 does not carry D2
+        caplog.set_level(logging.INFO, logger="app.services.platform_builds")
+        late = start + RELEASE_SETTLE_LIMIT + timedelta(minutes=5)
+        assert await boot(*d1, late) is None
+        assert await boot(*d1, late + timedelta(seconds=45)) is None
+        held = [r.getMessage() for r in caplog.records if "Release of build" in r.getMessage()]
+        assert len(held) == 1 and "d2d2d2d" in held[0] and "not known to be older" in held[0]
+
+
+async def test_the_three_previous_builds_keep_their_documented_meanings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#5006: one history, three "previous" builds: the event's previous_version is the last RELEASED build,
+    covered_builds the unreleased builds in between, and the rollout's previous_release the build first SEEN just
+    before the newest one, released or not."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.config import settings
+    from app.services import platform_builds as pb
+
+    _order_known(monkeypatch, {})
+    async with _platform() as (sessions, _people, _groups), sessions() as session:
+        start = datetime(2026, 12, 11, 20, 0, tzinfo=UTC)
+
+        async def boot(version: str, sha: str, at: datetime) -> dict[str, object] | None:
+            monkeypatch.setattr(settings, "app_version", version)
+            monkeypatch.setattr(settings, "git_sha", sha)
+            return await pb._upsert_running_build(session, now=at)
+
+        e0, e1, e2 = (
+            ("10.0.0-dev.e0e0e0e", "e0e0e0e0"),
+            ("10.0.0-dev.e1e1e1e", "e1e1e1e1"),
+            ("10.0.0-dev.e2e2e2e", "e2e2e2e2"),
+        )
+        assert await boot(*e0, start) is None
+        assert await boot(*e0, start + pb.DRAIN_GRACE + timedelta(seconds=1)) is not None
+        t1 = start + timedelta(hours=1)
+        assert await boot(*e1, t1) is None
+        t2 = t1 + timedelta(minutes=3)
+        assert await boot(*e1, t2 - timedelta(seconds=45)) is None
+        assert await boot(*e2, t2) is None
+        released = await boot(*e2, t2 + pb.DRAIN_GRACE + timedelta(seconds=1))
+        assert released is not None
+        assert released["previous_git_sha"] == "e0e0e0e0"  # the last released build
+        assert [build["git_sha"] for build in released["covered_builds"]] == ["e1e1e1e1"]  # unreleased in between
+        windows = await pb.release_windows(session)
+        found = pb.rollout(windows, e2, now=t2 + pb.DRAIN_GRACE + timedelta(seconds=1))
+        assert found.payload()["previous_release"] == pb.release_label(*e1)  # first seen just before the newest
+        assert "last build RELEASED" in (pb.release_deployed_data.__doc__ or "")
+        assert "first SEEN just before" in (pb.Rollout.payload.__doc__ or "")
+
+
 async def test_an_audit_log_read_is_audited_once_per_window(monkeypatch):
     class _FakeRedis:
         def __init__(self) -> None:

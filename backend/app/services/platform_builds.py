@@ -41,6 +41,7 @@ import hashlib
 import logging
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
@@ -243,7 +244,14 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
     a row recorded after the running build's first boot by a build already
     recorded before it (a sibling process without its commit, the same commit
     under another version string, a reboot) is an older build and never blocks
-    the claim. And the drain wait is bounded: once the running build has been
+    the claim. A build first recorded after it is ranked by commit order where
+    it can be read (#5006, :func:`_newer_builds`): one whose commit the running
+    build carries is older (a late pod or worker on the previous image) and
+    only counts as still seen; first sighting decides alone when the order is
+    unknown. Symmetrically, a build still seen whose commit carries the
+    running one is newer and holds the claim (:func:`_superseding_builds`).
+    A held claim is logged once per build, rule and rows
+    (:func:`_note_held`). And the drain wait is bounded: once the running build has been
     the newest for :data:`RELEASE_SETTLE_LIMIT`, older builds still seen no
     longer hold it back; it is released and they are named in
     ``still_seen_builds`` (and logged), mixed-version serving being a deploy
@@ -267,10 +275,17 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
     others = [row for row in rows if not _same_build(row.version, row.git_sha, version, git_sha)]
     later = [row for row in others if _utc(row.first_seen_at) > first_seen]
     if later and not await _recorded_before(db, later, first_seen):
-        return None
+        newer = await _newer_builds(db, own, later, first_seen)
+        if newer:
+            _note_held(version, git_sha, "a build first recorded after it, not known to be older", newer)
+            return None
     if now - first_seen < DRAIN_GRACE:
         return None
     still_seen = [row for row in others if now - _utc(row.last_seen_at) < DRAIN_GRACE]
+    superseding = await _superseding_builds(db, own, still_seen)
+    if superseding:
+        _note_held(version, git_sha, "a build still seen carries it, so it is older", superseding)
+        return None
     if released is not None:
         # #4701: released beside older builds still answering; the follow-up waits until none is seen.
         if still_seen:
@@ -284,6 +299,7 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
         claim = claim.values(rollout_completed_at=now)
     else:
         if still_seen and now - first_seen < RELEASE_SETTLE_LIMIT:
+            _note_held(version, git_sha, "older builds still seen within the settle limit", still_seen)
             return None
         target = next((row for row in own if row.git_sha), own[0])
         claim = update(PlatformBuild).where(PlatformBuild.id == target.id, PlatformBuild.released_at.is_(None))
@@ -331,6 +347,129 @@ async def _claim_release(db: AsyncSession, *, now: datetime) -> dict[str, object
     )
 
 
+#: ``(commit, build commit)`` -> whether the build commit contains the commit, per process: an ancestry never
+#: changes (#5006).
+_carried: dict[tuple[str, str], bool] = {}
+#: ``(commit, build commit)`` -> when the order was last tried and could not be read, so it is asked again at most
+#: every :data:`_UNREAD_RETRY_SECONDS`, never on every 45 s refresh.
+_unread: dict[tuple[str, str], float] = {}
+_UNREAD_RETRY_SECONDS = 600
+_ORDER_CACHE_MAX = 500
+#: ``(build, rule, rows)`` whose held claim was logged (#5006): one line per build and reason, not one per refresh.
+_held_noted: set[tuple[str, str, str]] = set()
+_HELD_NOTED_MAX = 200
+
+
+async def _commit_carried(db: AsyncSession, user_ids: Sequence[object], commit: str, build_commit: str) -> bool | None:
+    """Whether *build_commit* contains *commit* (it is that commit or a descendant), read with the first of
+    *user_ids* holding a credential through the commit containment readers on the repositories the platform's
+    builds come from; ``None`` when nothing could read it. Never raises."""
+    from app.integrations.reference_state import commit_containment_readers
+    from app.services.work_item_blocked_refs import observed_deployment_repositories, reference_token
+
+    try:
+        for repo in sorted(observed_deployment_repositories()):
+            for provider, reader in commit_containment_readers().items():
+                for user_id in user_ids:
+                    token = await reference_token(db, provider, user_id)
+                    if not token:
+                        continue
+                    answer = await reader(repo, commit, build_commit, token)
+                    if answer is not None:
+                        return answer
+                    break
+    except Exception as exc:
+        logger.info("Whether %s carries %s not read: %s", build_commit[:7], commit[:7], format_exception_message(exc))
+    return None
+
+
+async def _carried_by_running(db: AsyncSession, running_commit: str, other_commit: str) -> bool | None:
+    """Whether the commit *running_commit* contains *other_commit* (it is that commit or a descendant), read with an
+    administrator's credential (the release claim acts for no user); cached per process. ``None`` when either
+    commit is unknown or unread."""
+    if len(running_commit) < 7 or len(other_commit) < 7:
+        return None
+    key = (other_commit, running_commit)
+    if key in _carried:
+        return _carried[key]
+    tried = _unread.get(key)
+    if tried is not None and time.monotonic() - tried < _UNREAD_RETRY_SECONDS:
+        return None
+    from app.models.user import User
+
+    admins = list(
+        (
+            await db.execute(
+                select(User.id).where(User.role == "admin", User.is_active.is_(True)).order_by(User.created_at).limit(5)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    answer = await _commit_carried(db, admins, other_commit, running_commit) if admins else None
+    if answer is None:
+        if len(_unread) >= _ORDER_CACHE_MAX:
+            _unread.clear()
+        _unread[key] = time.monotonic()
+        return None
+    if len(_carried) >= _ORDER_CACHE_MAX:
+        _carried.clear()
+    _carried[key] = answer
+    return answer
+
+
+async def _newer_builds(
+    db: AsyncSession, own: list[PlatformBuild], later: list[PlatformBuild], first_seen: datetime
+) -> list[PlatformBuild]:
+    """The rows of *later* (first seen after the running build's first boot) that may be a newer build (#5006).
+
+    A row of a build recorded before *first_seen* is older (#3970). A row whose
+    commit the running build carries is older too, whatever its first sighting:
+    a late pod or worker on the previous image recorded it after the new build
+    booted. Only a row whose order is unknown or newer is kept, so first
+    sighting decides alone when the commit order cannot be read.
+    """
+    running_commit = next((commit for commit in (_build_commit(row.version, row.git_sha) for row in own) if commit), "")
+    newer: list[PlatformBuild] = []
+    for row in later:
+        if await _recorded_before(db, [row], first_seen):
+            continue
+        if await _carried_by_running(db, running_commit, _build_commit(row.version, row.git_sha)) is True:
+            continue
+        newer.append(row)
+    return newer
+
+
+async def _superseding_builds(
+    db: AsyncSession, own: list[PlatformBuild], still_seen: list[PlatformBuild]
+) -> list[PlatformBuild]:
+    """The rows of *still_seen* whose commit contains the running build's (#5006): a newer build first seen
+    before it (an older pod re-recording late puts the older build after the newer one by first sighting), so the
+    running build is the older one and is never released. Unknown order keeps nothing."""
+    running_commit = next((commit for commit in (_build_commit(row.version, row.git_sha) for row in own) if commit), "")
+    superseding: list[PlatformBuild] = []
+    for row in still_seen:
+        other_commit = _build_commit(row.version, row.git_sha)
+        if not other_commit or _same_commit(other_commit, running_commit):
+            continue
+        if await _carried_by_running(db, other_commit, running_commit) is True:
+            superseding.append(row)
+    return superseding
+
+
+def _note_held(version: str, git_sha: str, rule: str, rows: list[PlatformBuild]) -> None:
+    """Log once per build, *rule* and *rows* why the release claim of the running build is held (#5006), so a
+    newest build that never raises its event can be diagnosed from the log."""
+    names = ", ".join(sorted({release_label(row.version, row.git_sha) for row in rows}))
+    key = (release_label(version, git_sha), rule, names)
+    if key in _held_noted:
+        return
+    if len(_held_noted) >= _HELD_NOTED_MAX:
+        _held_noted.clear()
+    _held_noted.add(key)
+    logger.info("Release of build %s held: %s: %s", key[0], rule, names)
+
+
 async def _upsert_running_build(db: AsyncSession, *, now: datetime, claim: bool = True) -> dict[str, object] | None:
     """Upsert the running build; the ``platform.release.deployed`` payload when this call released it
     (:func:`_claim_release`). ``claim=False`` (the SAQ worker, #4664) only keeps the build seen: the release is
@@ -368,9 +507,21 @@ def release_deployed_data(
     dialog): the event is platform-wide (``platform_events.PLATFORM_WIDE_EVENTS``),
     heard by every subscriber whatever its scope, and touches no workspace.
 
-    ``covered_builds``: the builds first seen between the previous release and
-    this build and never released themselves (oldest first: version, git_sha,
-    first and last sighting), so a consumer of the range never infers them.
+    Three "previous" builds are read off one history, each with its own meaning
+    (#5006):
+
+    - ``previous_version`` / ``previous_git_sha``: the last build RELEASED
+      before this one (by ``released_at``), the start of the range this event
+      covers;
+    - ``covered_builds``: the builds first seen between the previous release and
+      this build and never released themselves (oldest first: version, git_sha,
+      first and last sighting), so a consumer of the range never infers them;
+    - ``Rollout.payload()['previous_release']`` (the overview and the release
+      history, not this event): the build first SEEN just before the newest one,
+      released or not.
+
+    A range check ("did this release carry my change?") reads
+    ``previous_version`` plus ``covered_builds``, never ``previous_release``.
     ``still_seen_builds``: the older builds still seen when this one was
     released past :data:`RELEASE_SETTLE_LIMIT` (mixed-version serving).
     ``rollout_complete``: ``False`` exactly when ``still_seen_builds`` is not
@@ -734,6 +885,9 @@ class Rollout:
         return f"rollout complete: {self.newest.label} is the deployed build since {started}"
 
     def payload(self) -> dict:
+        """The rollout as a result carries it. ``previous_release`` is the build first SEEN just before the newest
+        one, released or not (:func:`release_windows` order); the ``platform.release.deployed`` event's
+        ``previous_version`` is the last RELEASED build instead (:func:`release_deployed_data`, #5006)."""
         return {
             "state": self.state,
             "release": self.newest.label if self.newest else None,
@@ -822,23 +976,7 @@ async def running_carries(db: AsyncSession, user_id: object, newest: ReleaseWind
     running_sha = (running_sha or "").strip().lower()
     if len(newest_sha) < 7 or len(running_sha) < 7:
         return None
-    from app.integrations.reference_state import commit_containment_readers
-    from app.services.work_item_blocked_refs import observed_deployment_repositories, reference_token
-
-    try:
-        for repo in sorted(observed_deployment_repositories()):
-            for provider, reader in commit_containment_readers().items():
-                token = await reference_token(db, provider, user_id)
-                if not token:
-                    continue
-                answer = await reader(repo, newest_sha, running_sha, token)
-                if answer is not None:
-                    return answer
-    except Exception as exc:
-        logger.info(
-            "Whether %s carries %s not read: %s", running_sha[:7], newest_sha[:7], format_exception_message(exc)
-        )
-    return None
+    return await _commit_carried(db, [user_id], newest_sha, running_sha)
 
 
 async def read_rollout(

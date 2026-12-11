@@ -1991,13 +1991,64 @@ def _search_body(
     size: int = 20,
     filter_group: dict | None = None,
     text_search: str = "",
+    sorts: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"page": page, "size": size}
     if filter_group:
         body["filterGroup"] = _normalize_filter_group(filter_group)
     if text_search:
         body["textSearch"] = text_search
+    if sorts:
+        body["sorts"] = sorts
     return body
+
+
+_SORT_PROPERTY = re.compile(r"[a-z][a-z0-9_]*")
+
+
+# Tie-break chains of keys OpenAEV marks ``@Queryable(sortable = true)``: its
+# ``SortUtilsJpa.toSortJpa`` answers HTTP 400 "Unknown sort property" on any
+# other key, the ids included (``asset_id``, ``asset_group_id`` are filterable
+# only), so no unique key can be sent (#5023).
+ASSET_SORT_KEYS = ("asset_name", "asset_hostname", "asset_seen_ip", "asset_external_reference")
+ASSET_GROUP_SORT_KEYS = ("asset_group_name", "asset_group_description")
+
+
+def _parse_sort(sort: str, tie_break: tuple[str, ...]) -> tuple[list[dict[str, str]], str]:
+    """Read a ``property[:asc|:desc]`` sort into OpenAEV ``sorts`` (``SortField``).
+
+    An empty ``sort`` sorts on the ``tie_break`` keys ascending; any other key is
+    followed by them, so successive pages keep one order. Every key is one
+    OpenAEV sorts on; an id key is refused before any request, OpenAEV never
+    sorts on it. Answers ``(sorts, error)``.
+    """
+    default_property = tie_break[0]
+    raw = (sort or default_property).strip()
+    prop, _, direction = raw.partition(":")
+    prop, direction = prop.strip().lower(), (direction.strip().lower() or "asc")
+    if not _SORT_PROPERTY.fullmatch(prop):
+        return [], f"sort '{sort}' is invalid: write a model key such as {default_property} or {default_property}:desc."
+    if direction not in ("asc", "desc"):
+        return [], f"sort '{sort}' is invalid: the direction is asc or desc."
+    if prop == "id" or prop.endswith("_id"):
+        return [], f"sort '{sort}' is invalid: OpenAEV does not sort on ids; sort on {', '.join(tie_break)}."
+    sorts = [{"property": prop, "direction": direction.upper()}]
+    sorts += [{"property": key, "direction": "ASC"} for key in tie_break if key != prop]
+    return sorts, ""
+
+
+def _page_line(page: int, size: int, total: Any, shown: int) -> str:
+    """``Page N of M (page=K), showing X-Y of T.`` plus the next page or none left."""
+    if not isinstance(total, int):
+        more = shown >= size
+        head = f"Page {page + 1} (page={page}), showing {page * size + 1}-{page * size + shown}."
+        return f"{head} Next: page={page + 1}." if more else f"{head} No more pages."
+    pages = max(1, -(-total // size))
+    if shown == 0:
+        return f"Page {page + 1} (page={page}) is past the last one: {pages} page(s) of {size} hold {total}."
+    first = page * size + 1
+    head = f"Page {page + 1} of {pages} (page={page}), showing {first}-{first + shown - 1} of {total}."
+    return f"{head} Next: page={page + 1}." if page + 1 < pages else f"{head} No more pages."
 
 
 #: OpenAEV ``Filters.FilterOperator`` / ``Filters.FilterMode`` (openaev-model).

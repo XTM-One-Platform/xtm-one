@@ -44,6 +44,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
 import { useFormatter } from "@/i18n";
 import { CTEM_PRODUCT_INFO, INTEGRATION_PROVIDER_NAMES } from "@/lib/constants";
+import { formatList } from "@/lib/format-list";
 import { DESTINATION_MODULES, DESTINATION_PURPOSE, DESTINATION_STATE_LABEL, type DestinationModule } from "./signals-configuration";
 import { providerDisplayName } from "./signals-sources-model";
 
@@ -108,6 +109,11 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const { toast } = useToast();
   const name = moduleName(view.module);
   const [runAs, setRunAs] = useState(view.run_as_user_id ?? "");
+  // #5007: the sources whose findings this module receives (none chosen: every source), by display name; the providers of
+  // the added sources, plus a saved one no longer added so it can be removed.
+  const [providers, setProviders] = useState<string[]>((view.filters.finding_providers ?? []).map((p) => p.toLowerCase()));
+  const addedSources = useEveryCtemAddedSource();
+  const providerChoices = [...new Set([...(addedSources.data ?? []).map((s) => s.provider.toLowerCase()), ...providers])];
   const [kinds, setKinds] = useState<string[]>(view.filters.finding_kinds ?? view.kinds);
   const [severities, setSeverities] = useState<string[]>(view.filters.finding_severities ?? []);
   const [kev, setKev] = useState(view.filters.finding_kev === true);
@@ -128,9 +134,12 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
   const filters: DestinationFindingFilters = view.filterable
     ? {
         finding_kinds: kinds,
+        ...(providers.length ? { finding_providers: providers } : {}),
         ...(severities.length ? { finding_severities: severities } : {}),
         ...(kev ? { finding_kev: true } : {}),
         ...(cvss !== undefined && !cvssInvalid ? { finding_min_cvss: cvss } : {}),
+        // Not edited here yet: kept as saved so a Save never wipes it (#5007).
+        ...(view.filters.finding_min_epss !== undefined ? { finding_min_epss: view.filters.finding_min_epss } : {}),
         ...(view.markings_choosable && markings.length
           ? { markings, marking_labels: Object.fromEntries(markings.map((id) => [id, readMarkings.find((m) => m.id === id)?.label ?? savedLabels[id] ?? ""]).filter(([, label]) => label)) }
           : {}),
@@ -172,6 +181,21 @@ function EnableDialog({ view, onClose }: { view: DestinationModuleView; onClose:
           />
           {view.filterable ? (
             <>
+              <SettingsField id="ctem-destination-sources" label={t_i18n("Sources")} helper={t_i18n("None chosen: every source.")}>
+                <MultiSelect
+                  id="ctem-destination-sources"
+                  options={providerChoices.map((p) => ({ value: p, label: providerDisplayName(p) }))}
+                  selected={providers}
+                  onChange={(next) => {
+                    setProviders(next);
+                    changed();
+                  }}
+                  placeholder={t_i18n("Every source")}
+                  searchPlaceholder={t_i18n("Search sources...")}
+                  emptyOptionsLabel={addedSources.isFetching ? t_i18n("Reading the sources...") : t_i18n("No source added yet")}
+                  noMatchLabel={t_i18n("No matching sources.")}
+                />
+              </SettingsField>
               <SettingsField id="ctem-destination-kinds" label={t_i18n("Kinds of finding")} helper={t_i18n("Secrets never leave XTM One.")}>
                 <div className="flex flex-wrap gap-4">
                   {view.kinds.map((kind) => (
@@ -378,7 +402,7 @@ function PurgedSources({ view }: { view: DestinationModuleView }) {
 }
 
 function DestinationCard({ module, view, admin, onRetry }: { module: DestinationModule; view?: DestinationModuleView; admin: boolean; onRetry: () => void }) {
-  const { t_i18n } = useFormatter();
+  const { locale, t_i18n } = useFormatter();
   const { toast } = useToast();
   const n = useNumberFormat();
   const [confirmDialog, confirm] = useConfirm();
@@ -441,6 +465,12 @@ function DestinationCard({ module, view, admin, onRetry }: { module: Destination
               <dt className="content-compact text-default-secondary">{t_i18n("Last good push")}</dt>
               <dd>{run.last_success_at ? <DateTimeCell value={run.last_success_at} /> : t_i18n("Never")}</dd>
             </div>
+            {(view?.filters.finding_providers?.length ?? 0) > 0 && (
+              <div className="col-span-3" data-testid="ctem-destination-sources">
+                <dt className="content-compact text-default-secondary">{t_i18n("Sources")}</dt>
+                <dd className="break-words">{formatList((view?.filters.finding_providers ?? []).map(providerDisplayName), locale)}</dd>
+              </div>
+            )}
             {!run.error && run.pushed === 0 && typeof run.matched === "number" && (
               <p className="col-span-3 content-compact text-default-secondary" data-testid="ctem-destination-nothing">
                 {run.matched > 0

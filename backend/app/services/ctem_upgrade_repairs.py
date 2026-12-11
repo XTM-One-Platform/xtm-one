@@ -3,7 +3,7 @@
 """The CTEM one-off repairs run once per repair version after an upgrade: in the worker (#4671).
 
 Each repair (#4367, #4418, #4380, #4383, #4802, #4655, #4566, #4584, #4557, #4444, #4377, #4379, #4388,
-#4435, #4897) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
+#4435, #4897, #4994) keeps its own Redis marker and its own advisory lock, so it runs once per repair version on
 one replica. They were started by every web process at boot, all at once: on ctem.one on 10 Dec
 2026 the vulnerability backfill (#4444) ran 16 minutes inside a web pod and held its database pool
 at 19 and 20 connections of 20, while that pod's loop stalled 2.5 to 2.9 s at a time (#4671).
@@ -40,6 +40,7 @@ WEB_GRACE_SECONDS = 90.0
 def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     """The repairs, in the order they run: (task name, coroutine function)."""
     from app.services import ctem_family_key_repair, ctem_finding_subject_repair
+    from app.services.ctem_case_side_findings import run_upgrade_repair as side_finding_backfill
     from app.services.ctem_cases_store import run_merged_work_cleanup
     from app.services.ctem_copy_simulation import run_upgrade_sweep
     from app.services.ctem_cross_case_cancel_repair import run_upgrade_repair as cross_case_cancel
@@ -53,6 +54,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
     from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
     from app.services.detection_desk_gap_reconcile import run_upgrade_repair as desk_gap_reconcile
+    from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
 
     return [
@@ -70,10 +72,14 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-openaev-finding-class-repair", finding_class),
         ("ctem-copy-simulation-gap-sweep", run_upgrade_sweep),
         ("ctem-merged-work-cleanup", run_merged_work_cleanup),
+        # #4968: the waiting PIR desk cards land in their CTEM case before the #4388 fold reads the cases.
+        ("ctem-pir-desk-case-fold", pir_desk_case_fold),
         ("ctem-case-decision-fold", case_decision),
         ("ctem-executor-refile-repair", executor_refile),
         # #4686: the sources and routes in effect today, written once (the rows are the marker).
         ("ctem-signal-routes-upgrade", signal_routes),
+        # #4994: the side findings marked in the notes of recently closed cases, recorded as signals.
+        ("ctem-side-finding-backfill", side_finding_backfill),
         # The longest (16 minutes on ctem.one, 10 Dec 2026) last, so it never delays the others.
         ("ctem-vulnerability-backfill", vulnerability_backfill),
     ]

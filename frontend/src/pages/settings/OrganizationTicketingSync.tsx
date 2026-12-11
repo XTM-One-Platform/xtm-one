@@ -13,9 +13,12 @@
  * reopened case reopens or links its ticket or reopens nothing, the due date
  * from the SLA). Part of the whole-profile form: nothing
  * is written until the profile is saved, and the next sync reads it with no
- * restart.
+ * restart. On a Jira target, the project fields by severity and the default
+ * assignee (#4899) come from OrganizationTicketingJiraFields; the ticket eligibility
+ * policy (#4904) from OrganizationTicketingPolicy.
  */
 import { Icon } from "@filigran/design-system";
+import type * as React from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +41,10 @@ import {
   ticketingDefaults,
   ticketingSyncOf,
 } from "@/lib/organization-profile";
+
+import { OrganizationTicketingJiraFields } from "./OrganizationTicketingJiraFields";
+import { OrganizationTicketingPolicy } from "./OrganizationTicketingPolicy";
+import type { TicketingSyncRefusal } from "./organization-ticketing-refusal";
 
 /** @i18n-keys */
 const CREATE_ON_LABELS = {
@@ -106,9 +113,14 @@ interface Props {
   editing: boolean;
   onChange: (sync: TicketingSync) => void;
   idPrefix: string;
+  /** The ticketing target being edited (#4899): the Jira fields and users are read from it. */
+  target?: { integration: string; project: string };
+  /** A save refusal naming a field map entry or the assignee (#4899), drawn on that control. */
+  syncRefusal?: TicketingSyncRefusal | null;
+  onSyncRefusalClear?: () => void;
 }
 
-export function OrganizationTicketingSync({ sync: stored, provider, editing, onChange, idPrefix }: Props) {
+export function OrganizationTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear }: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof FIELD_INFO) => t_i18n(FIELD_INFO[key]);
   const sync = ticketingSyncOf(stored);
@@ -116,6 +128,21 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   const set = (patch: Partial<TicketingSync>) => onChange({ ...sync, ...patch });
   const statusRows = Object.entries(sync.status_map);
   const priorityLine = CASE_SEVERITIES.map((severity) => `${severity}: ${sync.priority_map[severity] || defaults.priority[severity]}`).join(" · ");
+  // The project fields and the default assignee are Jira's alone (#4483): never shown for ServiceNow.
+  const jiraTarget = provider === "jira" && Boolean(target?.integration && target.project);
+  const jiraFields = (mode: boolean, wideTiles?: React.ReactNode) =>
+    jiraTarget && target ? (
+      <OrganizationTicketingJiraFields
+        sync={sync}
+        target={target}
+        editing={mode}
+        set={set}
+        idPrefix={idPrefix}
+        refusal={syncRefusal}
+        onRefusalClear={onSyncRefusalClear}
+        wideTiles={wideTiles}
+      />
+    ) : null;
   const statusLine = statusRows.length
     ? statusRows.map(([name, status]) => `${name} → ${t_i18n(TICKET_STATUS_LABELS[status as CaseTicketStatus] ?? status)}`).join(" · ")
     : t_i18n("The system's own status categories");
@@ -127,6 +154,15 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
     : t_i18n("Won't Do, Cancelled, Declined and Duplicate are Cancelled");
 
   if (!editing) {
+    // A balanced read grid (#5036): the half-width tiles first, in pairs, then the full-width ones, so no
+    // tile sits beside an empty cell. Seven half tiles without the Jira default assignee (ServiceNow, or
+    // Jira with no target): the last one, Due date from the SLA, spans the row.
+    const wideTiles = (
+      <>
+        <SettingsReadField label={t_i18n("Status mapping")} info={info("status_map")} value={statusLine} wide />
+        {jira && <SettingsReadField label={t_i18n("Resolution mapping")} info={info("resolution_map")} value={resolutionLine} wide />}
+      </>
+    );
     return (
       <SettingsReadGrid data-testid="settings.organization.ticketing-sync">
         <SettingsReadField label={t_i18n("Ticket for a case")} info={info("create_on")} value={t_i18n(CREATE_ON_LABELS[sync.create_on])} />
@@ -151,11 +187,16 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
           }
         />
         <SettingsReadField label={t_i18n("Priority by severity")} info={info("priority")} value={priorityLine} />
-        <SettingsReadField label={t_i18n("Status mapping")} info={info("status_map")} value={statusLine} wide />
-        {jira && <SettingsReadField label={t_i18n("Resolution mapping")} info={info("resolution_map")} value={resolutionLine} wide />}
         <SettingsReadField label={t_i18n("Done asks for the re-test")} info={info("done_retest")} value={t_i18n(sync.done_starts_retest ? "On" : "Off")} />
         <SettingsReadField label={t_i18n("Case reopened")} info={info("on_reopen")} value={t_i18n(ON_REOPEN_LABELS[sync.on_reopen])} />
-        <SettingsReadField label={t_i18n("Due date from the SLA")} info={info("due_sla")} value={t_i18n(sync.due_date_from_sla ? "On" : "Off")} />
+        <SettingsReadField
+          label={t_i18n("Due date from the SLA")}
+          info={info("due_sla")}
+          value={t_i18n(sync.due_date_from_sla ? "On" : "Off")}
+          wide={!jiraTarget}
+        />
+        {jiraTarget ? jiraFields(false, wideTiles) : wideTiles}
+        <OrganizationTicketingPolicy sync={sync} editing={false} set={set} idPrefix={idPrefix} />
       </SettingsReadGrid>
     );
   }
@@ -371,6 +412,8 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         </div>
       )}
 
+      {jiraFields(true)}
+
       <SettingsSwitchField
         id={`${idPrefix}-done-retest`}
         label={t_i18n("Done asks for the re-test")}
@@ -387,6 +430,8 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         checked={sync.due_date_from_sla}
         onCheckedChange={(checked) => set({ due_date_from_sla: checked })}
       />
+
+      <OrganizationTicketingPolicy sync={sync} editing set={set} idPrefix={idPrefix} />
     </div>
   );
 }

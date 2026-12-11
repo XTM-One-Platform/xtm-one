@@ -36,6 +36,7 @@ import re
 import time
 import uuid
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from sqlalchemy import ColumnElement, Select, and_, func, not_, or_, select
@@ -2408,7 +2409,14 @@ def ticket_scope_of(answer: Mapping[str, Any]) -> dict[str, Any]:
     """
     rows = [r for r in answer.get("assets") or () if isinstance(r, Mapping)]
     members = [r for r in rows if r.get("joined_from") != JOINED_FROM_INVENTORY]
-    listed = [r for r in members if r.get("status") != "fixed"]
+    # #4904: a member the ticketing policy set apart (``policy_apart``) stays a member, never listed.
+    open_members = [r for r in members if r.get("status") != "fixed"]
+    listed = [r for r in open_members if not r.get("policy_apart")]
+    apart = [
+        {"name": str(r.get("name") or ""), "reason": str(r["policy_apart"])}
+        for r in open_members
+        if r.get("policy_apart") and r.get("name")
+    ]
     names = sorted(dict.fromkeys(str(r.get("name") or "") for r in listed if r.get("name")), key=_key)
     joined = sorted(
         dict.fromkeys(
@@ -2422,11 +2430,168 @@ def ticket_scope_of(answer: Mapping[str, Any]) -> dict[str, Any]:
     # The members past the read's cap are not known by name: counted, never dropped.
     more = max(0, int(answer.get("asset_count") or 0) - int(answer.get("joined_count") or 0) - len(members))
     shown = names[:MAX_TICKET_ASSETS]
-    return {"names": shown, "more": len(names) - len(shown) + more, "joined": joined, "unread": unread}
+    return {
+        "names": shown,
+        "more": len(names) - len(shown) + more,
+        "joined": joined,
+        "unread": unread,
+        "apart": sorted(apart, key=lambda a: _key(a["name"])),
+    }
+
+
+#: #4904: why the ticketing policy sets a member apart from the ticket, in the order the rules are read.
+POLICY_STALE = "stale"
+POLICY_OWNER_DISABLED = "owner_disabled"
+POLICY_UNMANAGED = "unmanaged"
+
+
+def policy_active(policy: Any) -> bool:
+    """#4904: whether the ticketing settings hold an asset eligibility rule (``require_steps`` is not one)."""
+    return bool(
+        getattr(policy, "max_asset_age_days", None)
+        or getattr(policy, "require_enabled_owner", False)
+        or getattr(policy, "require_managed", False)
+    )
+
+
+def policy_reason(facts: Mapping[str, Any] | None, policy: Any, now: datetime) -> str | None:
+    """#4904: why the policy sets an asset apart from the ticket, ``None`` to keep it (pure).
+
+    *facts* (:func:`eligibility_facts`) are ``last_seen`` (a datetime), ``owner_enabled`` and
+    ``managed`` (``True``, ``False`` or ``None``). A fact the inventory does not hold keeps the
+    asset: doubt counts as exposure, never a silent drop.
+    """
+    facts = facts or {}
+    days = getattr(policy, "max_asset_age_days", None)
+    seen = facts.get("last_seen")
+    if days and isinstance(seen, datetime) and now - seen > timedelta(days=int(days)):
+        return POLICY_STALE
+    if getattr(policy, "require_enabled_owner", False) and facts.get("owner_enabled") is False:
+        return POLICY_OWNER_DISABLED
+    if getattr(policy, "require_managed", False) and facts.get("managed") is False:
+        return POLICY_UNMANAGED
+    return None
+
+
+def apply_policy(
+    answer: dict[str, Any], facts: Mapping[str, Mapping[str, Any]], policy: Any, now: datetime
+) -> dict[str, Any]:
+    """#4904: *answer* (:func:`assets_for_case`) with the members the policy sets apart marked (pure).
+
+    Each set-apart member keeps its row and gets ``policy_apart`` (its reason); ``policy_apart_count``
+    counts them. *facts* maps an asset id to its :func:`eligibility_facts`. Nothing is removed.
+    """
+    count = 0
+    for row in answer.get("assets") or ():
+        if not isinstance(row, dict) or row.get("joined_from") == JOINED_FROM_INVENTORY:
+            continue
+        reason = policy_reason(facts.get(str(row.get("asset_id") or "")), policy, now)
+        if reason:
+            row["policy_apart"] = reason
+            count += 1
+    answer["policy_apart_count"] = count
+    return answer
+
+
+def _bool_of(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().casefold()
+    if text in {"true", "yes", "1", "managed", "enrolled", "company", "corporate"}:
+        return True
+    if text in {"false", "no", "0", "unmanaged", "not_enrolled", "personal"}:
+        return False
+    return None
+
+
+def _field(fields: Any, name: str) -> Any:
+    entry = (fields or {}).get(name) if isinstance(fields, Mapping) else None
+    return entry.get("value") if isinstance(entry, Mapping) else None
+
+
+def managed_of(fields: Mapping[str, Any] | None) -> bool | None:
+    """#4904: whether the inventory reads a device managed: ``managed``, else ``ownership``; ``None`` unknown."""
+    managed = _bool_of(_field(fields, "managed"))
+    return managed if managed is not None else _bool_of(_field(fields, "ownership"))
+
+
+async def eligibility_facts(
+    db: AsyncSession, organization_id: Any, asset_ids: Iterable[str]
+) -> dict[str, dict[str, Any]]:
+    """#4904: per asset id, what the ticketing policy reads: ``last_seen``, ``owner_enabled``, ``managed``.
+
+    ``last_seen``: the newest ``last_seen_at`` across the asset's sources. ``owner_enabled``: the
+    device's ``primary_user`` (else ``owner``) found as an identity of the inventory (its name),
+    ``False`` when every identity of that name is ``inactive``, ``None`` when none is held.
+    ``managed``: :func:`managed_of`. A store that cannot be read answers ``{}``: every member kept.
+    """
+    from app.models.organization_asset import OrganizationAssetSource
+
+    ids: list[uuid.UUID] = []
+    for value in asset_ids:
+        try:
+            ids.append(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        return {}
+    try:
+        async with db.begin_nested():
+            seen = (
+                await db.execute(
+                    select(OrganizationAssetSource.asset_id, func.max(OrganizationAssetSource.last_seen_at))
+                    .where(OrganizationAssetSource.asset_id.in_(ids))
+                    .group_by(OrganizationAssetSource.asset_id)
+                )
+            ).all()
+            assets = (
+                await db.execute(
+                    select(OrganizationAsset.id, OrganizationAsset.fields).where(OrganizationAsset.id.in_(ids))
+                )
+            ).all()
+            people: dict[str, str] = {}
+            for asset_id, fields in assets:
+                person = str(_field(fields, "primary_user") or _field(fields, "owner") or "").strip().casefold()
+                if person:
+                    people[str(asset_id)] = person
+            statuses: dict[str, set[str]] = {}
+            if people:
+                found = (
+                    await db.execute(
+                        select(OrganizationAsset.name_key, OrganizationAsset.fields).where(
+                            OrganizationAsset.organization_id == organization_id,
+                            OrganizationAsset.name_key.in_(sorted(set(people.values()))),
+                        )
+                    )
+                ).all()
+                for name_key, fields in found:
+                    if str(_field(fields, "category") or "") == "identity":
+                        status = str(_field(fields, "status") or "").casefold()
+                        statuses.setdefault(str(name_key).casefold(), set()).add(status)
+    except Exception:  # the inventory never breaks a ticket: every member kept
+        logger.info("CTEM ticket eligibility facts unavailable", exc_info=True)
+        return {}
+    out: dict[str, dict[str, Any]] = {str(i): {"last_seen": None, "owner_enabled": None, "managed": None} for i in ids}
+    for asset_id, at in seen:
+        if isinstance(at, datetime):
+            out[str(asset_id)]["last_seen"] = at if at.tzinfo else at.replace(tzinfo=UTC)
+    for asset_id, fields in assets:
+        entry = out[str(asset_id)]
+        entry["managed"] = managed_of(fields)
+        held = statuses.get(people.get(str(asset_id), ""))
+        if held:
+            entry["owner_enabled"] = not held <= {"inactive", "disabled"}
+    return out
 
 
 async def ticket_scope(
-    db: AsyncSession, case: Any, issues: Iterable[Mapping[str, Any]] | None = None
+    db: AsyncSession,
+    case: Any,
+    issues: Iterable[Mapping[str, Any]] | None = None,
+    *,
+    policy: Any = None,
+    now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """#4835: the affected assets a patch case's ticket lists (:func:`ticket_scope_of`), ``None`` when none.
 
@@ -2443,8 +2608,13 @@ async def ticket_scope(
         rows = await signal_member_issues(db, case)
     answer = await assets_for_case(db, case, rows)
     set_apart_unaffected(answer)
+    if policy_active(policy):
+        # #4904: the members the ticketing policy sets apart stay members, never listed on the ticket.
+        wanted = [str(r["asset_id"]) for r in answer.get("assets") or () if isinstance(r, dict) and r.get("asset_id")]
+        facts = await eligibility_facts(db, getattr(case, "organization_id", None), wanted)
+        apply_policy(answer, facts, policy, now or datetime.now(UTC))
     scope = ticket_scope_of(answer)
-    return scope if scope["names"] or scope["joined"] else None
+    return scope if scope["names"] or scope["joined"] or scope["apart"] else None
 
 
 async def ticket_assets(

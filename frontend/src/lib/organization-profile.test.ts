@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assetAgeDaysOf,
   DEFAULT_TICKETING_SYNC,
   formatAmount,
   fromForm,
@@ -174,6 +175,17 @@ describe("organization profile form", () => {
     assert.deepEqual(ticketingSyncOf(undefined), DEFAULT_TICKETING_SYNC);
     assert.equal(ticketingDefaults("servicenow").record_type, "incident");
     assert.equal(ticketingDefaults("jira").priority.P1, "Highest");
+  });
+
+  it("keeps the ticket eligibility policy off by default and reads a typed asset age (#4904)", () => {
+    const sync = ticketingSyncOf({});
+    assert.equal(sync.max_asset_age_days, null);
+    assert.equal(sync.require_enabled_owner || sync.require_managed || sync.require_steps, false);
+    assert.equal(ticketingSyncOf({ max_asset_age_days: 7 }).max_asset_age_days, 7);
+    assert.equal(assetAgeDaysOf("7"), 7);
+    assert.equal(assetAgeDaysOf(""), null);
+    assert.equal(assetAgeDaysOf("0"), null);
+    assert.equal(assetAgeDaysOf("99999"), 3650);
   });
 
   it("accepts only the three ServiceNow tables the case sync writes to, any Jira issue type", () => {

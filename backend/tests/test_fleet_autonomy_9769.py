@@ -120,6 +120,8 @@ def test_autonomous_gates_nothing_and_medium_frees_the_scoping_close_and_the_ana
     assert [k for k, gated in medium.items() if not gated] == [
         "ctem.scoping.not_relevant",
         "ctem.analyst_review",
+        # #4971: a low-impact PIR desk draft (a filing into the standing case) is applied alone.
+        "pir.draft_validation",
     ]
 
 

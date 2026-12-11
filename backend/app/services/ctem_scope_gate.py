@@ -104,6 +104,28 @@ VERSION_RULE = 4282
 THREAT_STIX_TYPES: frozenset[str] = frozenset(
     {"intrusion-set", "threat-actor", "threat-actor-group", "campaign", "malware"}
 )
+#: #4968: the dedupe key prefix of a top threat the PIR intelligence desk builds a hunt package for
+#: (``opencti_pir_desk._CASE_JOIN``), followed by the threat's OpenCTI id.
+PIR_DESK_HUNT_PREFIX = "pir-desk:hunt:"
+#: #4968: the ``reason_code`` of a PIR desk hunt signal opened on the threat alone, its reach unproven.
+PIR_DESK_HUNT_CODE = "pir_desk_hunt"
+
+
+def pir_desk_hunt(source_provider: object, subject_kind: object, dedupe_key: object) -> bool:
+    """#4968: whether a signal is a PIR desk hunt package on an OpenCTI threat (pure).
+
+    The desk records each top threat it hunts with ``dedupe_key`` ``pir-desk:hunt:<OpenCTI id>``:
+    an analyst already chose the threat, so its case opens or joins on that id even when the
+    threat reaches no asset of the inventory yet (its reach is marked unproven).
+    """
+    key = str(dedupe_key or "").strip()
+    return (
+        str(source_provider or "").strip().lower() == "opencti"
+        and subject_kind == "threat"
+        and key.startswith(PIR_DESK_HUNT_PREFIX)
+        and len(key) > len(PIR_DESK_HUNT_PREFIX)
+    )
+
 
 _CVE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 
@@ -155,6 +177,8 @@ class SignalFacts:
     #: #4205: the repository kinds (:data:`REPOSITORY_LEFT_OUT`) the GitHub asset sync leaves out, read by
     #: the store for a GitHub signal whose evidence flags its repository a fork or archived.
     repositories_left_out: tuple[str, ...] = ()
+    #: #4968: the signal's dedupe key (a PIR desk hunt package is ``pir-desk:hunt:<OpenCTI id>``).
+    dedupe_key: str = ""
 
 
 #: #2171: the evidence keys the gate reads; any other key is kept on the signal but never reconciled.
@@ -1062,12 +1086,25 @@ def resolve(
             refs, keys, keys_only=narrow, titles_by_word=by_word, fixed_version=fixes
         )
     if out.products and not narrow:
+        # #4671: an asset already listed is found by its name, id and hostname first, then compared:
+        # ``asset not in out.assets`` compared every listed asset field by field, 10 million pydantic
+        # comparisons for 20 signals on 5,000 assets running a CVE's products (26 s of a 46 s profile).
+        listed: dict[tuple[str, str, str], list[Any]] = {}
+        for asset in out.assets:
+            listed.setdefault(_asset_bucket(asset), []).append(asset)
         for position in index.assets_running({p.lower() for p in out.products}):
             asset = profile.assets_exposure[position]
-            if asset not in out.assets:
+            same = listed.setdefault(_asset_bucket(asset), [])
+            if asset not in same:
+                same.append(asset)
                 out.assets.append(asset)
                 out.product_assets.append(asset.name)
     return out
+
+
+def _asset_bucket(asset: Any) -> tuple[str, str, str]:
+    """#4671: the fields two equal assets share, so an equality test reads only the assets that hold them."""
+    return (str(asset.name or ""), str(asset.external_id or ""), str(asset.hostname or ""))
 
 
 @dataclass(frozen=True)
@@ -1781,6 +1818,18 @@ def decide(
                 f"the repository ({left_out}) is left out by the GitHub asset sync, never imported",
                 code="repository_not_imported",
                 params={"reason": left_out},
+            )
+        if pir_desk_hunt(facts.source_provider, facts.subject_kind, facts.dedupe_key):
+            # #4968: a threat the PIR desk hunts opens or joins its case on its OpenCTI id (#4953) even
+            # when no asset is reached yet: the hunt is the work, the reach is marked unproven (P3).
+            record["reconcile"]["reach"] = "unproven"
+            record["severity"] = NO_EXPOSURE_SEVERITY
+            record["sla_hours"] = getattr(policy.sla_hours, NO_EXPOSURE_SEVERITY.lower())
+            return done(
+                "case",
+                "PIR desk hunt package on this threat: the case opens on its OpenCTI id, reach unproven",
+                NO_EXPOSURE_SEVERITY,
+                code=PIR_DESK_HUNT_CODE,
             )
         if facts.subject_kind == "third_party":
             # CTEM-29: a third party no primary asset depends on is watched, never a case.

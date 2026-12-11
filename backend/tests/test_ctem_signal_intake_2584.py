@@ -185,6 +185,7 @@ async def test_a_tick_drains_batch_after_batch_until_the_inbox_is_empty(monkeypa
         "retried": 0,
         "dead_lettered": 0,
         "coalesced": 150,
+        "absorbed": 0,
         "deferred": 0,
     }
 

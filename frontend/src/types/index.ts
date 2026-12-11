@@ -2354,9 +2354,8 @@ export interface Agent {
   llm_provider_id: string | null;
   llm_model: string | null;
   /** "routing" = runs on the platform routing model, ignoring the fields above;
-   *  "decision" = each turn asks the decision model one choice question (`config.decision`);
-   *  "flow" = each turn runs the flow `config.flow` names. */
-  llm_model_source?: "routing" | "decision" | "flow" | null;
+   *  "decision" = each turn asks the decision model one choice question (`config.decision`). */
+  llm_model_source?: "routing" | "decision" | null;
   /** LLM temperature override (0.0–2.0). null = provider default. */
   temperature: number | null;
   /** Reasoning effort for thinking/reasoning models. null = platform default. */
