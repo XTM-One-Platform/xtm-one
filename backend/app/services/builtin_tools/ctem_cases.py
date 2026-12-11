@@ -3054,9 +3054,8 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "scenario": {
                         "type": "object",
                         "description": (
-                            "Validation scenario: scenario_id, name, url, techniques_total, techniques_playable, "
-                            "playable_tests, incompatible_techniques and incompatible_reason "
-                            "(no scoped platform runs them), missing_techniques (emulable, no payload), completion_ran."
+                            "Validation scenario: scenario_id, name, url, techniques_total/_playable, playable_tests, "
+                            "incompatible_/missing_techniques, completion_ran."
                         ),
                     },
                     "applied_change": {
