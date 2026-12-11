@@ -24048,7 +24048,6 @@
   "Destination": "送信先",
   "Last good push": "最後に成功した送信",
   "Findings pushed": "送信済み",
-  "Findings refreshed": "更新済み",
   "Findings rejected": "却下",
   "Findings withdrawn": "取り下げ",
   "Never pushed": "未送信",
@@ -24233,7 +24232,13 @@
   "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "新規なし: 一致する検出事項 {count, plural, other {# 件}}はすでに {module} にあります。",
   "Nothing found: no open finding matches the filters on the pushed assets.": "該当なし: 送信した資産でフィルターに一致する未解決の検出事項はありません。",
   "The last run read only part of the findings, so it withdrew nothing.": "前回の実行では検出事項の一部しか読み取れなかったため、何も取り下げていません。",
-  "The next run pushes {push, plural, one {# finding} other {# findings}} and refreshes the last seen of {refresh, plural, one {# finding} other {# findings}} already pushed.": "次回の実行で {push, plural, other {# 件の検出事項}}を送信し、送信済みの{refresh, plural, other {# 件の検出事項}}の最終確認日時を更新します。",
-  "Its findings are no longer refreshed from the next run.": "次回の実行から、その検出事項は更新されなくなります。",
-  "XTM One stops refreshing the findings it pushed to {module}: they age there by their last seen.": "XTM One は {module} に送信した検出事項の更新を停止します。検出事項は最終確認日時に従って古くなります。"
+  "Asset names": "資産名",
+  "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "ケースの資産のうち、資産インベントリは {product} を {assets, plural, other {# 件の資産}} で {versions, plural, other {# 個のバージョン}} 報告しています。",
+  "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "ケースのシグナルは資産を示していません。組織全体で、資産インベントリは {product} を {assets, plural, other {# 件の資産}} で {versions, plural, other {# 個のバージョン}} 報告しています。",
+  "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, other {このケース外の # 件の資産が {product} を実行しており、集計されていません}}",
+  "Assets outside this case": "このケース外の資産",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} ほか {count, plural, other {# 件}}",
+  "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, other {ほか # 件の資産}}",
+  "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, other {# 件の資産でソースの読み取りが一致しません。最新の読み取りを集計し、以前の読み取りは集計しません}}",
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}：{source} は {date} に {version} を読み取り、{olderSource} は {olderDate} に {olderVersion} を読み取りました"
 }
