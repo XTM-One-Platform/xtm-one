@@ -506,6 +506,20 @@ describe("CaseRunningVersions scoped to the case (#4871)", () => {
     expect(screen.getByText("1 asset still below 131.0.6778.86")).toBeInTheDocument();
   });
 
+  it("counts the disagreements past the served list in a last line, 2 listed and 3 more (UX r1 B1 on #4919)", () => {
+    const second = { ...CASE_SCOPED.disagreements![0], asset_id: "a2", asset_name: "LAPTOP-02" };
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: { ...CASE_SCOPED, disagreements: [CASE_SCOPED.disagreements![0], second], more_disagreements: 3 } });
+    const block = screen.getByTestId("ctem-case-running-versions-disagreements");
+    expect(block).toHaveTextContent("On 5 assets the sources disagree");
+    expect(within(block).getAllByTestId("ctem-case-running-versions-disagreement")).toHaveLength(2);
+    expect(within(block).getByTestId("ctem-case-running-versions-disagreement-more").textContent).toBe("and 3 more assets");
+  });
+
+  it("draws no 'more' line when every disagreement is listed", () => {
+    draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: CASE_SCOPED });
+    expect(screen.queryByTestId("ctem-case-running-versions-disagreement-more")).toBeNull();
+  });
+
   it("draws no disagreement block when the sources agree", () => {
     draw({ productLabel: "Google Chrome", fixedVersion: "131.0.6778.86", versions: { ...CASE_SCOPED, disagreements: [], more_disagreements: 0 } });
     expect(screen.queryByTestId("ctem-case-running-versions-disagreements")).toBeNull();

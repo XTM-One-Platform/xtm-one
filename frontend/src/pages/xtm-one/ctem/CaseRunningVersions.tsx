@@ -249,10 +249,21 @@ export function CaseRunningVersions({
             cell: (r: CtemCaseRunningVersion) => {
               const names = assetNamesOf(r);
               if (names.length === 0) return null;
-              const rest = names.length - 1 + (r.more_asset_ids ?? 0);
+              const more = r.more_asset_ids ?? 0;
+              const rest = names.length - 1 + more;
+              // The tooltip names the rest and counts what the row does not serve, so "+N" is never larger than what it says (UX r1 A1 on #4919).
+              const others = names.slice(1);
+              const tip =
+                others.length > 0 && more > 0
+                  ? t_i18n("{names} and {count, plural, one {# more} other {# more}}", { names: intl.formatList(others, { type: "unit" }), count: more })
+                  : others.length > 0
+                    ? others.join(", ")
+                    : more > 0
+                      ? t_i18n("{count, plural, one {and # more asset} other {and # more assets}}", { count: more })
+                      : undefined;
               return (
                 <span className="flex max-w-[10rem] items-center gap-1" data-testid="ctem-case-version-assets">
-                  <TruncatedText text={names[0]} tip={names.length > 1 ? names.slice(1).join(", ") : undefined} />
+                  <TruncatedText text={names[0]} tip={tip} />
                   {rest > 0 && <span className="shrink-0 whitespace-nowrap text-xs text-default-secondary">{`+${formatCount(intl.locale, rest)}`}</span>}
                 </span>
               );
@@ -512,6 +523,12 @@ export function CaseRunningVersions({
                   })}
                 </li>
               ))}
+              {(versions?.more_disagreements ?? 0) > 0 && (
+                // UX r1 B1 on #4919: the header counts every disagreement, so the assets past the served list are named by count.
+                <li data-testid="ctem-case-running-versions-disagreement-more">
+                  {t_i18n("{count, plural, one {and # more asset} other {and # more assets}}", { count: versions?.more_disagreements ?? 0 })}
+                </li>
+              )}
             </ul>
           </div>
         )}

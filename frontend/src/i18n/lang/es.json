@@ -24203,6 +24203,7 @@
   "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, one {# activo más ejecuta {product} fuera de este caso y no se cuenta} other {# activos más ejecutan {product} fuera de este caso y no se cuentan}}",
   "Assets outside this case": "Activos fuera de este caso",
   "{names} and {count, plural, one {# more} other {# more}}": "{names} y {count, plural, one {# más} other {# más}}",
+  "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {y # activo más} other {y # activos más}}",
   "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {En # activo las fuentes no coinciden: cuenta la lectura más reciente, la anterior no se cuenta} other {En # activos las fuentes no coinciden: cuenta la lectura más reciente, las anteriores no se cuentan}}",
   "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset}: {source} leyó {version} el {date}; {olderSource} leyó {olderVersion} el {olderDate}"
 }
