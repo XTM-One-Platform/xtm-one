@@ -3393,6 +3393,8 @@
   "Incorporating your message…": "メッセージを取り込み中…",
   "Incomplete": "未完了",
   "Inconclusive": "判定不能",
+  "Exposure confirmed": "露出を確認",
+  "Initial exposure proof": "初回の露出証明",
   "Increase priority": "優先度を上げる",
   "Indexing stalled: no embedding provider configured": "インデックス作成が停止：埋め込みプロバイダーが未設定",
   "Inferred from the error text rather than read from a status code or an exception type: indicative, not authoritative.": "ステータスコードや例外の種類からではなく、エラーテキストから推定されたものです。参考情報であり、確定的ではありません。",
@@ -21616,6 +21618,7 @@
   "Next check {date} (list cell)": "次回確認 {date}",
   "Next check {date}": "次回確認 {date}",
   "Next check {date}: {action}": "次回確認 {date}：{action}",
+  "No check is scheduled and nothing waits on a person since {date}": "{date} 以降、予定された確認はなく、担当者の対応待ちもありません",
   "Waits on {who} since {date}": "{date} から {who} を待機中",
   "Waits on a decision since {date}": "{date} から判断待ち",
   "Waits on a decision": "判断待ち",
@@ -24165,9 +24168,5 @@
   "Top trigger paths, 30 days": "上位のトリガーパス (30 日間)",
   "No source recorded a signal in 30 days": "30 日間にシグナルを記録したソースはありません",
   "No trigger path recorded a signal in 30 days": "30 日間にシグナルを記録したトリガーパスはありません",
-  "Agent read by {agent}, next try {date}: {what}": "エージェント {agent} による読み取り、次回試行 {date}: {what}",
-  "Agent read by {agent}: {what}": "エージェント {agent} による読み取り: {what}",
-  "Agent read, next try {date}: {what}": "エージェントによる読み取り、次回試行 {date}: {what}",
-  "Agent read: {what}": "エージェントによる読み取り: {what}",
-  "Agent read (list cell)": "エージェント読み取り"
+  "Type the value for “{option}” (required)": "「{option}」の値を入力（必須）"
 }

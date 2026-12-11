@@ -62,7 +62,6 @@ import { primaryAssetsLine } from "./ctem/case-primary-assets";
 import { useNow } from "@/hooks/useTick";
 import { CaseLoopLine, CaseUrgencyChip, RetestChip, hasRetestData, retestRank } from "./ctem/case-loop";
 import { CaseNextCheckLine } from "./ctem/case-next-check";
-import { CaseEvidenceReadLine } from "./ctem/case-evidence-read";
 import { CaseTicketChip, CaseTicketRelinkNotice } from "./ctem/case-ticket";
 import { acceptanceMaxDay } from "./ctem/case-acceptance";
 import { keyVersion } from "./ctem/case-version";
@@ -897,7 +896,6 @@ export default function CtemCaseDetail() {
             </span>
             <CaseOwnedBy owner={kase.owner_fleet} fleets={fleets.data} caseId={kase.id} />
             <CaseLoopLine c={kase} now={now} />
-            <CaseEvidenceReadLine c={kase} />
             <CaseNextCheckLine c={kase} />
             <CaseTicketChip tickets={kase.tickets} ticketing={kase.ticketing} showNotConnected />
           </>
@@ -1023,7 +1021,17 @@ export default function CtemCaseDetail() {
 
         <CaseAnalystReview caseId={kase.id} pkg={kase.threat_package} history={kase.history} gates={kase.gates} personName={personName} />
 
-        <CaseValidation caseId={kase.id} validations={kase.validations} history={kase.history} gates={kase.gates} personName={personName} scenario={kase.scenario} />
+        <CaseValidation
+          caseId={kase.id}
+          validations={kase.validations}
+          history={kase.history}
+          gates={kase.gates}
+          personName={personName}
+          scenario={kase.scenario}
+          caseState={kase.state}
+          nextCheck={kase.next_check}
+          stalledSince={kase.stalled_since}
+        />
 
         <CaseRemediationDecision caseId={kase.id} history={kase.history} gates={kase.gates} personName={personName} />
 
