@@ -77,7 +77,8 @@ describe("the OpenCTI destination", () => {
     await user.click(await screen.findByRole("option", { name: "TLP:AMBER" }));
     await user.click(within(dialog).getByTestId("ctem-destination-enable-submit"));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
-    const [, body] = api.post.mock.calls.at(-1) as [string, { filters: Record<string, unknown> }];
+    const calls = api.post.mock.calls as [string, { filters: Record<string, unknown> }][];
+    const [, body] = calls[calls.length - 1];
     expect(body.filters).toMatchObject({ finding_kinds: ["vulnerability"], finding_kev: true, markings: [AMBER] });
   });
 });
