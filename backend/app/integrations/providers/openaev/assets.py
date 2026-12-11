@@ -17,6 +17,8 @@ from typing import Any
 from app.tools.base import CallableToolExecutor, ToolDefinition
 
 from ._common import (
+    ASSET_GROUP_SORT_KEYS,
+    ASSET_SORT_KEYS,
     _api,
     _page_line,
     _parse_sort,
@@ -397,7 +399,7 @@ def register(
         if action == "list":
             paging = page is not None or bool(sort)
             page_index, size = max(0, page or 0), max(1, min(limit, 50))
-            sorts, sort_err = _parse_sort(sort, "asset_group_id") if paging else ([], "")
+            sorts, sort_err = _parse_sort(sort, ASSET_GROUP_SORT_KEYS) if paging else ([], "")
             if sort_err:
                 return sort_err
             resp, err = await _api(
@@ -542,7 +544,7 @@ def register(
         if action == "list":
             paging = page is not None or bool(sort)
             page_index, size = max(0, page or 0), max(1, min(limit, 50))
-            sorts, sort_err = _parse_sort(sort, "asset_id") if paging else ([], "")
+            sorts, sort_err = _parse_sort(sort, ASSET_SORT_KEYS) if paging else ([], "")
             if sort_err:
                 return sort_err
             resp, err = await _api(
