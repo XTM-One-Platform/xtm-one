@@ -1320,23 +1320,46 @@ def _keep_last_shape(keep_last: dict | None) -> dict[str, int]:
     return keep_last
 
 
-def _unique_by_shape(unique_by: dict | None) -> dict[str, tuple[str, ...]]:
-    """Check a ``unique_by`` argument: top-level list keys to one field name or a list of them."""
+def _unique_by_shape(unique_by: dict[str, Any] | None) -> dict[str, tuple[str, ...] | dict[str, Any]]:
+    """Check a ``unique_by`` argument: list keys to field name(s), or to ``{"by": ..., "merge": true}``.
+
+    The plain form answers a tuple of field names (an append replaces the
+    stored item); the object form with ``merge`` true answers
+    ``{"by": tuple, "merge": True}`` (an append merges its fields into the
+    stored item, #5005). ``merge`` false answers the plain tuple.
+    """
     if not unique_by:
         return {}
     if not isinstance(unique_by, dict):
         raise ValueError("unique_by must be an object of top-level list keys to a field name or a list of field names")
-    out: dict[str, tuple[str, ...]] = {}
-    for key, fields in unique_by.items():
+    out: dict[str, tuple[str, ...] | dict[str, Any]] = {}
+    for key, spec in unique_by.items():
         if not isinstance(key, str) or not key:
             raise ValueError("unique_by keys must be non-empty strings")
-        # A tuple is the shape this function answers: checking an already
-        # checked argument again (upsert_state then apply_list_ops) is a no-op.
+        merge = False
+        fields = spec
+        if isinstance(spec, dict):
+            if set(spec) - {"by", "merge"}:
+                raise ValueError(f"unique_by[{key!r}] takes only 'by' and 'merge'")
+            if not isinstance(spec.get("merge", False), bool):
+                raise ValueError(f"unique_by[{key!r}].merge must be true or false")
+            merge = spec.get("merge", False)
+            fields = spec.get("by")
+        # A tuple (or the merge object holding one) is the shape this function
+        # answers: checking an already checked argument again (upsert_state
+        # then apply_list_ops) is a no-op.
         names = [fields] if isinstance(fields, str) else fields
         if not isinstance(names, (list, tuple)) or not names or not all(isinstance(n, str) and n for n in names):
             raise ValueError(f"unique_by[{key!r}] must be a field name or a non-empty list of field names")
-        out[key] = tuple(names)
+        out[key] = {"by": tuple(names), "merge": True} if merge else tuple(names)
     return out
+
+
+def _unique_by_spec(spec: tuple[str, ...] | dict[str, Any] | None) -> tuple[tuple[str, ...] | None, bool]:
+    """The identity fields and the merge switch of one checked ``unique_by`` entry."""
+    if isinstance(spec, dict):
+        return tuple(spec["by"]), bool(spec.get("merge"))
+    return spec, False
 
 
 _UPDATE_OPS = ("set", "increment", "append", "unset")
@@ -1578,6 +1601,11 @@ def apply_list_ops(
     sharing those values is merged into the first one (:func:`fold_list_items`),
     counted as ``folded``, so duplicates an older write left are merged on the
     server instead of read, merged by hand and rewritten.
+    A ``unique_by`` entry written ``{"by": fields, "merge": true}`` (#5005)
+    merges instead of replacing: the appended object's fields are laid over
+    the stored item's (the appended values win, a stored field the appended
+    object lacks is kept), so two writers registering the same item each keep
+    the fields the other set; counted as ``replaced`` when it changed something.
     ``replaced_items`` receives, per list, one record per item a ``unique_by``
     append replaced with a different one: its identity, the fields the stored
     item had that the appended one lacks (``lost``) and the fields whose value
@@ -1641,7 +1669,7 @@ def apply_list_ops(
     for key, items in append.items():
         current = list(out.get(key) or [])
         counts = changes.setdefault(key, {"appended": 0, "removed": 0})
-        fields = unique_by.get(key)
+        fields, merge = _unique_by_spec(unique_by.get(key))
         added = replaced = 0
         for item in items:
             identity = _identity(item, fields)
@@ -1651,11 +1679,14 @@ def apply_list_ops(
                 else []
             )
             if same:
-                if current[same[0]] != item or len(same) > 1:
+                stored = current[same[0]]
+                if merge and isinstance(stored, dict):
+                    item = {**stored, **item}
+                if stored != item or len(same) > 1:
                     replaced += 1
                     if replaced_items is not None:
                         replaced_items.setdefault(key, []).append(
-                            _replacement_record(current[same[0]], item, fields, identity)
+                            _replacement_record(stored, item, fields, identity)
                         )
                 current[same[0]] = item
                 for i in reversed(same[1:]):
