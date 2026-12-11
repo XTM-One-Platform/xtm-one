@@ -478,8 +478,8 @@ export function SourceConfig({
                 {!switchable ? t_i18n("Choose the integration it runs on in its settings card.") : t_i18n("No owned domain or address range is set: the pass has nothing to look up.")}
                 {switchable && isAdmin && (
                   <Tip content={t_i18n("Dismiss")}>
-                    <Button variant="ghost" size="icon" aria-label={t_i18n("Dismiss")} onClick={() => dismiss([noScopeKey])} data-testid="ctem-path-source-no-scope-dismiss">
-                      <Icon name="x" size={16} aria-hidden />
+                    <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" aria-label={t_i18n("Dismiss")} onClick={() => dismiss([noScopeKey])} data-testid="ctem-path-source-no-scope-dismiss">
+                      <Icon name="x" size={16} className="h-3.5 w-3.5" aria-hidden />
                     </Button>
                   </Tip>
                 )}
