@@ -89,8 +89,6 @@ def test_the_required_check_still_runs_on_a_cancelled_run(workflow: str) -> None
 
 @pytest.mark.parametrize("workflow", WORKFLOW_PARAMS)
 def test_the_required_check_names_the_job_whose_step_failed(workflow: str) -> None:
-    # The red job cancels the run while it still runs, so it concludes
-    # `cancelled` like the jobs it stopped: only its failed step says which it was.
     job = _jobs(workflow)[REQUIRED[workflow]]
     assert job.get("permissions") == {"contents": "read", "actions": "read"}
     step = job["steps"][0]

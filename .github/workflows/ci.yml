@@ -1262,10 +1262,8 @@ jobs:
   # runs even when the run is cancelled (`always()`): skipped, it would count
   # as passed and let a pull request merge with no suite run. A job its event
   # skips counts as passed.
-  # The red job of a merge group concludes `cancelled` like the others: its
-  # fail-fast step cancels the run while the job is still running (run
-  # 48749056289, 11 Dec 2026). Only its failed step keeps `failure`, so the
-  # verdict reads the steps of the run's jobs (`actions: read`) to name it.
+  # The red job ends `cancelled` too (its fail-fast step cancels the run): only
+  # its failed step names it, hence `actions: read`.
   verdict:
     name: CI verdict
     if: always()

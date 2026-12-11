@@ -563,9 +563,6 @@ jobs:
     needs: [select, shard, shard-weights]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    # The red shard of a merge group concludes `cancelled` like the others (its
-    # fail-fast step cancels the run while it runs): only its failed step keeps
-    # `failure`, so the check reads the steps of the run's jobs to name it.
     permissions:
       contents: read
       actions: read
