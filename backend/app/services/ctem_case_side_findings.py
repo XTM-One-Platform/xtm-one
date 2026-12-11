@@ -178,12 +178,15 @@ async def record(
     recorded_via: str = "listener",
     agent_id: str | None = None,
     pending: list[Any] | None = None,
+    held: Any | None = None,
 ) -> tuple[Any, str | None]:
     """Record *finding* as a signal and write its history event; ``(event, why not recorded)``.
 
     The record runs in a savepoint: a refusal leaves the event :data:`UNRECORDED` with the reason, for
     the next close to record. A signal kept for the replay at resume (#2821) counts as recorded.
-    *pending* collects the case events to raise after the caller's commit.
+    *pending* collects the case events to raise after the caller's commit. *held* is the finding's
+    :data:`UNRECORDED` event a retry starts from: a retry that fails again refreshes its reason instead
+    of adding one more event, so a held close retried daily keeps one event per finding.
     """
     from app.services import ctem_cases as rules
     from app.services import ctem_scope_gate_store
@@ -211,6 +214,9 @@ async def record(
             why = str(exc)
     except signals.SignalError as exc:
         why = str(exc)
+    if why and held is not None and getattr(held, "to_value", None) == UNRECORDED:
+        held.evidence = why[:2000]
+        return held, why
     event = _event(case.id, actor, finding, now=now, ref=ref, why=why)
     db.add(event)
     return event, why
@@ -249,12 +255,18 @@ async def history_of(db: AsyncSession, case_id: uuid.UUID) -> list[Any]:
 
 def unrecorded(history: list[Any]) -> list[SideFinding]:
     """The side findings of *history* whose subject has no recorded event, each once."""
+    return [finding for finding, _ in _held(history)]
+
+
+def _held(history: list[Any]) -> list[tuple[SideFinding, Any]]:
+    """Each unrecorded side finding of *history* once, with its latest unrecorded event."""
     done = {_identity(f) for e in history if e.to_value == RECORDED and (f := finding_of(e))}
-    out: dict[tuple[str, str, str], SideFinding] = {}
+    out: dict[tuple[str, str, str], tuple[SideFinding, Any]] = {}
     for event in history:
         finding = finding_of(event)
         if finding and event.to_value != RECORDED and _identity(finding) not in done:
-            out.setdefault(_identity(finding), finding)
+            first = out.get(_identity(finding))
+            out[_identity(finding)] = (first[0] if first else finding, event)
     return list(out.values())
 
 
@@ -266,10 +278,10 @@ async def record_pending_before_close(
     Answers one line per finding that could not be recorded: the caller holds the close on it
     (a person's or an agent's close is refused with the lines, the sweep proposes the close).
     """
-    waiting = unrecorded(await history_of(db, case.id))
+    waiting = _held(await history_of(db, case.id))
     failed: list[str] = []
-    for finding in waiting:
-        _, why = await record(db, case, finding, actor=actor, now=now, pending=pending)
+    for finding, held in waiting:
+        _, why = await record(db, case, finding, actor=actor, now=now, pending=pending, held=held)
         if why:
             failed.append(f"{finding.subject} ({finding.trigger_path}): {why}")
     return failed

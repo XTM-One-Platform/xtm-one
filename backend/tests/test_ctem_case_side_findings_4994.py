@@ -199,6 +199,22 @@ async def test_a_side_finding_that_cannot_be_recorded_holds_the_close(monkeypatc
     assert last.to_value == side.UNRECORDED and "paused" in (last.evidence or "")
 
 
+async def test_a_held_close_retried_keeps_one_event_per_finding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daily re-scope pass retries a held close: the unrecorded event is refreshed, never duplicated."""
+    case = _case()
+    db = _Db([_unrecorded_event(case, IDENTITY)])
+
+    async def _paused(*_a: Any, **_k: Any) -> Any:
+        raise signals.SignalIntakePausedError("signal intake is paused", kept=False)
+
+    monkeypatch.setattr(signals, "record_signal", _paused)
+    for _ in range(3):
+        failed = await side.record_pending_before_close(db, case, actor="system", now=NOW)  # type: ignore[arg-type]
+        assert len(failed) == 1 and "paused" in failed[0]
+    (event,) = [e for e in db.events if e.kind == side.EVENT_KIND]
+    assert event.to_value == side.UNRECORDED and "paused" in (event.evidence or "")
+
+
 async def test_the_rescope_sweep_close_takes_the_same_guard(recorded: dict[str, Any]) -> None:
     case = _case()
     db = _Db([_unrecorded_event(case, ADDRESS)])
