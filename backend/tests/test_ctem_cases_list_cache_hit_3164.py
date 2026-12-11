@@ -42,6 +42,7 @@ async def test_the_backlog_order_is_read_once_per_window(monkeypatch: pytest.Mon
 async def test_the_backlog_order_is_read_again_past_the_window(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _backlog(monkeypatch, ["a"])
     monkeypatch.setattr(routing, "BACKLOG_READ_TTL_SECONDS", 0.0)
+    monkeypatch.setattr(routing, "BACKLOG_STALE_SECONDS", 0.0)
     await routing.catch_up_places(object(), ["a"])  # type: ignore[arg-type]
     await routing.catch_up_places(object(), ["a"])  # type: ignore[arg-type]
     assert calls == [1, 1]

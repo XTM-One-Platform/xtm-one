@@ -675,7 +675,8 @@ async def _release_signals(db: AsyncSession, case_ids: list[uuid.UUID], *, now: 
         await db.execute(
             update(CtemSignal)
             .where(CtemSignal.id.in_(ids))
-            .values(case_id=None, state="new", decision=None, updated_at=now)
+            # #4972: the recheck clock restarts too, so the background re-decision gets its grace first.
+            .values(case_id=None, state="new", decision=None, updated_at=now, gate_attempted_at=now)
             .execution_options(synchronize_session=False)
         )
     return ids

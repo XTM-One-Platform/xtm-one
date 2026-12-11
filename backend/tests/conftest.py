@@ -915,6 +915,7 @@ def _forget_ctem_read_memos():
         routing = sys.modules.get("app.services.ctem_case_routing")
         if routing is not None:
             routing._backlog_memo.clear()
+            routing._backlog_inflight.clear()
         metrics = sys.modules.get("app.api.v1.ctem_metrics")
         if metrics is not None:
             metrics._profile_stamp_memo.clear()
