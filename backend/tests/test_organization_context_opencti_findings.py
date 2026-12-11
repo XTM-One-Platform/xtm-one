@@ -60,15 +60,19 @@ def test_an_open_cve_of_a_pushed_system_is_planned_once() -> None:
     findings = [
         _finding("web-01", "cve-2024-1234"),
         _finding("WEB-01", "CVE-2024-1234"),  # same asset, same CVE: one ``has``
-        _finding("web-01", "check:19506"),  # not a CVE: never a Vulnerability
+        _finding("web-01", "check:19506"),  # not a CVE: never a Vulnerability, a Note (#5062)
         _finding("web-01", "CVE-2024-9999", state="fixed"),
         _finding("web-01", "CVE-2024-8888", kind="secret"),
         _finding("unknown-host", "CVE-2024-1234"),  # not a pushed System
     ]
     plan, _ = _plan(findings)
-    assert [(k, s) for k, s, _ in plan.findings] == [("finding:web-01|CVE-2024-1234", "system:web-01")]
+    assert [(k, s) for k, s, _ in plan.findings] == [
+        ("finding:web-01|CVE-2024-1234", "system:web-01"),
+        ("finding-note:web-01|check:19506", "system:web-01"),
+    ]
     assert plan.markings == [TLP]
-    assert plan.summary()["findings_create"] == ["finding:web-01|CVE-2024-1234"]
+    assert plan.summary()["findings_create"] == ["finding:web-01|CVE-2024-1234", "finding-note:web-01|check:19506"]
+    assert plan.findings_skipped == {"asset_not_pushed": 1, "kind_not_supported": 1}
 
 
 def test_a_finding_matched_by_an_identity_key_lands_on_its_system() -> None:
@@ -218,7 +222,8 @@ def test_the_read_filter_takes_the_destination_filters_4944() -> None:
     flt = cti.finding_filter(
         {"finding_severities": ["critical"], "finding_kev": True, "finding_min_cvss": 9, "finding_kinds": ["code_flaw"]}
     )
-    assert flt.kinds == ("vulnerability",) and flt.states == ("open",)
+    # #5062: the card's kinds are read as chosen; what OpenCTI cannot receive is a counted skip.
+    assert flt.kinds == ("code_flaw",) and flt.states == ("open",)
     assert flt.severities == ("critical",) and flt.kev is True and flt.min_cvss == 9.0
     assert flt.stable_assets_only is False
     assert cti.finding_filter({}).kev is None and cti.finding_filter({}).min_cvss is None

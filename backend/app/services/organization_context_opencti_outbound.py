@@ -45,15 +45,18 @@ the next read.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.organization_context import OrganizationProfile
 from app.services.organization_context_outbound import OutboundPlan, outbound_row_matches
+
+logger = logging.getLogger(__name__)
 
 #: The relationship of an installation: System ``uses`` Software (OpenCTI's propagation rule reads it).
 INSTALLATION_RELATIONSHIP = "uses"
@@ -78,6 +81,14 @@ SYSTEM_PREFIX = "system:"
 SOFTWARE_PREFIX = "software:"
 USES_PREFIX = "uses:"
 FINDING_PREFIX = "finding:"
+#: A finding without a CVE (#5062 slice 3): a Note on its System, withdrawn on its own (a Note is a
+#: container, deleting the System does not take it with it).
+NOTE_PREFIX = "finding-note:"
+#: The System of a finding whose asset is not an inventory row (#5062: a repository, a cloud resource): created
+#: for its findings, deleted once none of them is pushed any more. Never an inventory System's key.
+FINDING_SYSTEM_PREFIX = "finding-system:"
+#: The description of a System created for the asset of a finding.
+FINDING_SYSTEM_DESCRIPTION = "Pushed by XTM One: the asset of a finding (a repository, a cloud resource)."
 
 #: The relationship of an open vulnerability on a System (#4648): System ``has`` Vulnerability.
 FINDING_RELATIONSHIP = "has"
@@ -144,8 +155,35 @@ def author_stix_id() -> str:
     return f"identity--{_stix_uuid({'name': AUTHOR_NAME.lower(), 'identity_class': AUTHOR_CLASS})}"
 
 
+_OPAQUE_ID = re.compile(r"^[0-9a-f-]{32,}$", re.IGNORECASE)
+
+
+def _finding_asset_name(keys: Iterable[str]) -> str:
+    """The name of a finding's asset outside the inventory: its first key a person reads (never a bare hex id)."""
+    names = [" ".join(str(k or "").split()) for k in keys]
+    return next((n for n in names if n and not _OPAQUE_ID.match(n)), next((n for n in names if n), ""))
+
+
+def finding_system_key(name: str) -> str:
+    """The outbound key of the System XTM One creates for the asset of a finding outside the inventory."""
+    return f"{FINDING_SYSTEM_PREFIX}{_fold(name)}"
+
+
 def finding_key(asset_name: str, cve: str) -> str:
     return f"{FINDING_PREFIX}{_fold(asset_name)}|{cve.strip().upper()}"
+
+
+def note_key(asset_name: str, key: str) -> str:
+    """The outbound key of a finding without a CVE, sent as a Note on its System (#5062 slice 3)."""
+    return f"{NOTE_PREFIX}{_fold(asset_name)}|{_fold(key)}"
+
+
+def note_stix_id(asset_name: str, key: str) -> str:
+    """The STIX id XTM One gives the Note of a finding: fixed per System and finding key, so a run upserts it.
+
+    OpenCTI keeps it as an alias of the Note (``x_opencti_stix_ids``), which the read by ``ids`` matches.
+    """
+    return f"note--{_stix_uuid({'system': _fold(asset_name), 'finding': _fold(key)})}"
 
 
 def connector_id(instance_id: str) -> str:
@@ -296,15 +334,14 @@ def pushes_findings(filters: Mapping[str, Any] | None) -> bool:
 def finding_filter(filters: Mapping[str, Any] | None) -> Any:
     """The read filter of the findings push (#4944): the ``finding_*`` keys every destination takes.
 
-    Open vulnerabilities only (a CVE is what OpenCTI receives); ``finding_providers``, ``finding_severities``,
-    ``finding_kev``, ``finding_min_cvss`` and ``finding_min_epss`` as the OpenCRQ and OpenAEV pushes read them.
-    The asset is matched on the pushed Systems by name or identity key, so no stable-asset rule applies.
+    Every open finding the card's ``finding_*`` keys select, as the OpenCRQ and OpenAEV pushes read them
+    (#5062): what OpenCTI cannot receive yet (a finding without a CVE, a code flaw) is read so the run counts
+    it as a skip with its reason, never dropped unseen. The asset is matched on the pushed Systems by name or
+    identity key, so no stable-asset rule applies.
     """
-    from dataclasses import replace
-
     from app.services import exposure_distribution_opencrq as shared
 
-    return replace(shared.finding_filter(filters), kinds=("vulnerability",), stable_assets_only=False)
+    return shared.finding_filter(filters)
 
 
 def plan_opencti_findings(
@@ -316,8 +353,14 @@ def plan_opencti_findings(
     filters: Mapping[str, Any] | None = None,
     *,
     partial: bool = False,
+    inventory: Collection[str] | None = None,
 ) -> OutboundPlan:
-    """Add to *plan* the open vulnerabilities of the pushed Systems and the withdrawal of the fixed ones (no I/O).
+    """Add to *plan* the open findings of the pushed Systems and the withdrawal of the fixed ones (no I/O).
+
+    With *inventory* (the folded names of every inventory row, selected or not), a finding whose asset is no
+    inventory row (a repository, a cloud resource, #5062) gets a System of its own, named by its asset key,
+    created for its findings and deleted once none is pushed; a finding on an inventory row the card's asset
+    filters leave out stays ``asset_not_pushed``. Without it, only the inventory's Systems carry findings.
 
     *findings* are exposure findings (``asset_key``, ``finding_key``, ``identity_keys``, ``state``,
     ``kind``, ``title``, ``severity``, ``cvss``, ``source_provider``, ``source_link``); one is pushed
@@ -330,29 +373,75 @@ def plan_opencti_findings(
     wanted: set[str] = set()
     plan.markings = finding_markings(filters)
     plan.findings_partial = partial
+    skipped: dict[str, int] = {}
+    in_scope = 0
     if pushes_findings(filters):
         for finding in findings:
-            cve = str(finding.get("finding_key") or "").strip().upper()
-            if finding.get("state", "open") != "open" or finding.get("kind") != "vulnerability" or not _CVE.match(cve):
+            if finding.get("state", "open") != "open":
+                continue
+            in_scope += 1
+            raw_key = str(finding.get("finding_key") or "").strip()
+            cve = raw_key.upper()
+            # #5062: each finding that stays home is counted with its reason, the card says why.
+            if finding.get("kind") == "secret" or not raw_key:
+                skipped["kind_not_supported"] = skipped.get("kind_not_supported", 0) + 1
                 continue
             keys = [str(finding.get("asset_key") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
             name = next((selected[_fold(k)] for k in keys if _fold(k) in selected), "")
+            parent = system_key(name)
             if not name:
-                continue
-            key = finding_key(name, cve)
+                own = _finding_asset_name(keys)
+                if inventory is None or not own or any(_fold(k) in inventory for k in keys if k):
+                    skipped["asset_not_pushed"] = skipped.get("asset_not_pushed", 0) + 1
+                    continue
+                name, parent = own, finding_system_key(own)
+                if parent not in wanted:
+                    wanted.add(parent)
+                    s_id = outbound_ids.get(parent, "")
+                    if not (s_id and s_id in current):
+                        plan.finding_systems.append((parent, name))
+            # A vulnerability named by a CVE is a Vulnerability with a ``has``; any other finding (a code flaw,
+            # a misconfiguration, a scanner check) is a Note on the System, never a Vulnerability named by a
+            # check id, which would pollute the CVE knowledge (#5062 slice 3).
+            is_cve = finding.get("kind") == "vulnerability" and bool(_CVE.match(cve))
+            key = finding_key(name, cve) if is_cve else note_key(name, raw_key)
             if key in wanted:
                 continue
             wanted.add(key)
             f_id = outbound_ids.get(key, "")
             if not (f_id and f_id in current):
-                plan.findings.append((key, system_key(name), {**dict(finding), "cve": cve}))
-    plan.findings_matched = len(wanted)
+                plan.findings.append((key, parent, {**dict(finding), "cve": cve if is_cve else ""}))
+    plan.findings_matched = len([k for k in wanted if not k.startswith(FINDING_SYSTEM_PREFIX)])
+    plan.findings_in_scope = in_scope
+    plan.findings_skipped = dict(sorted(skipped.items()))
+    # An inventory row gone whose asset still carries findings: its System stays, now a finding's System (one
+    # STIX id per name), never deleted under the findings this run sends on it.
+    kept = {k.removeprefix(FINDING_SYSTEM_PREFIX) for k in wanted if k.startswith(FINDING_SYSTEM_PREFIX)}
+    if kept and plan.delete:
+        plan.released.extend(k for k, _ in plan.delete if k.removeprefix(SYSTEM_PREFIX) in kept)
+        plan.delete = [(k, o) for k, o in plan.delete if k.removeprefix(SYSTEM_PREFIX) not in kept]
+    if skipped:
+        logger.info("OpenCTI findings push: %d in scope, skipped %s", in_scope, plan.findings_skipped)
     if partial:
         return plan
     # A System deleted takes its relationships with it: only the others are withdrawn one by one.
     deleted_systems = {key.removeprefix(SYSTEM_PREFIX) for key, _ in plan.delete}
     for key, object_id in outbound_ids.items():
-        if not key.startswith(FINDING_PREFIX) or key in wanted or object_id not in current:
+        if not key.startswith(FINDING_SYSTEM_PREFIX) or key in wanted or object_id not in current:
+            continue
+        folded = key.removeprefix(FINDING_SYSTEM_PREFIX)
+        if folded in selected:
+            plan.released.append(key)  # the asset joined the inventory: its System is the inventory's now
+            continue
+        plan.finding_systems_delete.append((key, object_id))  # no pushed finding sits on it any more
+        deleted_systems.add(folded)
+    for key, object_id in outbound_ids.items():
+        if key in wanted or object_id not in current:
+            continue
+        if key.startswith(NOTE_PREFIX):
+            plan.findings_delete.append((key, object_id))  # a Note outlives its System: withdrawn by itself
+            continue
+        if not key.startswith(FINDING_PREFIX):
             continue
         if key.removeprefix(FINDING_PREFIX).split("|", 1)[0] not in deleted_systems:
             plan.findings_delete.append((key, object_id))
@@ -377,11 +466,14 @@ async def _open_vulnerabilities(
     rows = (
         await db.execute(
             select(
+                f.id,
+                f.external_id,
                 f.asset_key,
                 f.finding_key,
                 f.identity_keys,
                 f.state,
                 f.kind,
+                f.severity,
                 f.title,
                 f.source_provider,
                 f.source_link,
@@ -391,7 +483,9 @@ async def _open_vulnerabilities(
             .limit(MAX_FINDINGS + 1)
         )
     ).all()
-    return [dict(row._mapping) for row in rows[:MAX_FINDINGS]], len(rows) > MAX_FINDINGS
+    # ``id`` as text: the gate filter (#5062) matches it, and the bundle never carries a UUID object.
+    out = [{**dict(row._mapping), "id": str(row.id)} for row in rows[:MAX_FINDINGS]]
+    return out, len(rows) > MAX_FINDINGS
 
 
 # --------------------------------------------------------------------------- OpenCTI reads and writes
@@ -401,6 +495,7 @@ _READ = (
     "  systems(first: 500, filters: $filters) { edges { node { id standard_id name %s } } }\n"
     "  stixCyberObservables(first: 500, filters: $filters) { edges { node { id standard_id entity_type } } }\n"
     "  stixCoreRelationships(first: 500, filters: $filters) { edges { node { id standard_id relationship_type } } }\n"
+    "  notes(first: 500, filters: $filters) { edges { node { id standard_id x_opencti_stix_ids } } }\n"
     "}\n"
 )
 
@@ -431,12 +526,15 @@ async def _read_current(gql: Any, ids: list[str], taxonomy: bool) -> tuple[dict[
         data, err = await gql(_READ % attributes, {"filters": _ids_filter(ids[start : start + 500])})
         if err:
             return found, err
-        for root in ("systems", "stixCyberObservables", "stixCoreRelationships"):
+        for root in ("systems", "stixCyberObservables", "stixCoreRelationships", "notes"):
             for edge in (data.get(root) or {}).get("edges") or []:
                 node = edge.get("node") or {}
                 for key in ("id", "standard_id"):
                     if node.get(key):
                         found[str(node[key])] = node
+                # A Note keeps the id XTM One gave it as an alias (#5062 slice 3).
+                for alias in node.get("x_opencti_stix_ids") or []:
+                    found.setdefault(str(alias), node)
     return found, None
 
 
@@ -533,7 +631,17 @@ async def run_opencti_outbound(
         findings, partial = await _open_vulnerabilities(db, getattr(row, "organization_id", None), filters)
     # #4645: a source purged from this destination leaves the run, so the Vulnerabilities it pushed are deleted.
     findings = [f for f in findings if keep_finding(f, filters)]
-    plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial)
+    from app.services.exposure_distribution import NOT_A_CASE, gate_filter
+
+    # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip, and
+    # what this sync pushed for them is withdrawn as for any finding out of the filters.
+    findings, not_cases = await gate_filter(db, getattr(row, "organization_id", None), findings, filters)
+    # #5062: a finding on an asset no inventory row names (a repository, a cloud resource) gets its own System.
+    inventory = {_fold(asset.name) for asset in getattr(profile, "assets_exposure", None) or []}
+    plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial, inventory=inventory)
+    if not_cases:
+        plan.findings_in_scope += not_cases
+        plan.findings_skipped = dict(sorted({**plan.findings_skipped, NOT_A_CASE: not_cases}.items()))
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
     _to_stix_ids(ids, current)
@@ -699,6 +807,38 @@ def has_object(system_ref: str, finding: Mapping[str, Any], markings: list[str])
     return obj
 
 
+def note_object(key: str, system_ref: str, finding: Mapping[str, Any], markings: list[str]) -> dict[str, Any]:
+    """The STIX 2.1 Note of a finding without a CVE on its System (#5062 slice 3), authored by XTM One.
+
+    Its abstract is the finding's title, its content names the kind, the check, the severity and the source;
+    its labels are the kind and the source, so an analyst filters them in OpenCTI.
+    """
+    asset, check = key.removeprefix(NOTE_PREFIX).split("|", 1)
+    kind = str(finding.get("kind") or "finding").strip()
+    source = str(finding.get("source_provider") or "").strip()
+    title = str(finding.get("title") or "").strip() or str(finding.get("finding_key") or check)
+    lines = [f"{kind.replace('_', ' ').capitalize()}: {finding.get('finding_key') or check}"]
+    severity = str(finding.get("severity") or "").strip()
+    if severity:
+        lines.append(f"Severity: {severity}")
+    if source:
+        lines.append(f"Found by {source}")
+    obj: dict[str, Any] = {
+        "type": "note",
+        "spec_version": "2.1",
+        "id": note_stix_id(asset, check),
+        "abstract": title[:250],
+        "content": "\n".join(lines),
+        "object_refs": [system_ref],
+        "labels": [label for label in (kind, source) if label],
+        "created_by_ref": author_stix_id(),
+        "external_references": [_external_reference({**dict(finding), "cve": finding.get("finding_key") or check})],
+    }
+    if markings:
+        obj["object_marking_refs"] = list(markings)
+    return obj
+
+
 def delete_object(stix_id: str) -> dict[str, Any]:
     """A deletion: the object id with OpenCTI's ``opencti_operation: delete`` extension."""
     stix_type = stix_id.split("--", 1)[0]
@@ -751,12 +891,20 @@ def build_bundle_objects(
         obj = uses_object(source_ref, target_ref, plan.markings)
         add(obj)
         ids[key] = obj["id"]
+    for key, name in plan.finding_systems:
+        add(system_object(name, {"name": name, "description": FINDING_SYSTEM_DESCRIPTION}, plan.markings))
+        ids[key] = system_stix_id(name)
     if plan.findings:
         add(author_object())
     for key, from_key, finding in plan.findings:
         system_ref = ids.get(from_key) or ""
         if not system_ref.startswith("identity--"):
             continue  # its System is not in OpenCTI yet: sent with the next run
+        if key.startswith(NOTE_PREFIX):
+            obj = note_object(key, system_ref, finding, plan.markings)
+            add(obj)
+            ids[key] = obj["id"]
+            continue
         add(vulnerability_object(finding, plan.markings))
         obj = has_object(system_ref, finding, plan.markings)
         add(obj)
@@ -777,8 +925,8 @@ def build_bundle_objects(
 
     for key, object_id in [*plan.relations_delete, *plan.findings_delete]:
         delete(key, object_id)
-    for key, object_id in plan.delete:
-        name = key.removeprefix(SYSTEM_PREFIX)
+    for key, object_id in [*plan.delete, *plan.finding_systems_delete]:
+        name = key.removeprefix(SYSTEM_PREFIX).removeprefix(FINDING_SYSTEM_PREFIX)
         prefixes = (f"{USES_PREFIX}{name}|", f"{FINDING_PREFIX}{name}|")
         delete(key, object_id, *[k for k in ids if k.startswith(prefixes)])  # its uses and has go with it
     for key in plan.released:

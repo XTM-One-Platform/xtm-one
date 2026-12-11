@@ -19525,6 +19525,7 @@
   "Objects · A → B": "Objets · A → B",
   "One run against the expected bundles, report by report, object by object.": "Une exécution face aux bundles attendus, rapport par rapport, objet par objet.",
   "Open the run": "Ouvrir l’exécution",
+  "Read from a case note": "Lu dans une note du cas",
   "P {precision} · R {recall}": "P {precision} · R {recall}",
   "Pooled over {count, plural, =0 {no report} one {the # report} other {the # reports}}": "Agrégé sur {count, plural, =0 {aucun rapport} one {# rapport} other {# rapports}}",
   "Pooled over {count, plural, =0 {no report} one {the # report} other {the # reports}}, change vs {vs}": "Agrégé sur {count, plural, =0 {aucun rapport} one {# rapport} other {# rapports}}, écart par rapport à {vs}",

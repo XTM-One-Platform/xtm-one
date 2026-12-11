@@ -85,7 +85,12 @@ otherwise (never `secret`), plus `finding_providers` (the Sources of the
 Enable dialog, #5007; lower-case provider keys, none = every source),
 `finding_severities`,
 `finding_kev`, `finding_min_cvss`, `finding_min_epss`; a finding whose source
-leaves `finding_providers` is withdrawn at the next whole read. A finding resolves to
+leaves `finding_providers` is withdrawn at the next whole read.
+`finding_cases_only` (the gate filter, #5062, every destination, default
+off): on, only the findings whose signal (same provider, the finding's
+`external_id` = the signal's `source_external_id`) passed the scope gate and
+joined a case leave; the others are counted under the skip reason
+`not_a_case` and what the sync pushed for them is withdrawn. A finding resolves to
 the one pushed asset whose identity value equals its `asset_key` or one of
 its `identity_keys`; none or two is skipped and counted. OpenCRQ keys the
 evidence on `(source, externalId)` = (provider, XTM One finding id) and

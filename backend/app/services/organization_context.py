@@ -1963,7 +1963,12 @@ async def save_version(
     if organization_id is None:
         from app.services.organizations import ensure_primary
 
-        organization_id = (await ensure_primary(db, name=getattr(profile, "name", ""))).id
+        saved_name = (getattr(profile, "name", "") or "").strip()[:200]
+        primary = await ensure_primary(db, name=saved_name)
+        # #5043: the name saved in Settings renames the primary organization (created at startup).
+        if saved_name and primary.name != saved_name:
+            primary.name = saved_name
+        organization_id = primary.id
     latest = (
         await db.execute(
             select(func.max(OrganizationContextVersion.version)).where(

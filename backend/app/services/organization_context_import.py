@@ -2099,6 +2099,24 @@ async def _read_code(db: AsyncSession, user_id: str, source: str, filters: dict[
     return result
 
 
+async def _findings_integration_id(db: AsyncSession, source: str, user_id: Any) -> str | None:
+    """The integration a Defender read used, so its findings count on the Sources tab (#5062); else ``None``.
+
+    Without it every Defender finding was stored with an empty integration id, which the per-integration
+    counts of the Sources tab drop (30 days: 0 while the findings existed).
+    """
+    if source != "defender" or not user_id:
+        return None
+    from app.services import organization_context_microsoft as microsoft
+
+    try:
+        integ = await microsoft._integration(db, str(user_id), microsoft.DEFENDER)
+    except Exception:  # an unread integration never stops the findings write
+        logger.debug("Defender integration of the findings not resolved", exc_info=True)
+        return None
+    return str(integ.id) if integ is not None else None
+
+
 async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id: Any = None) -> int:
     """After a saved plan of an endpoint source, store each device's software and rebuild the store.
 
@@ -2133,6 +2151,7 @@ async def store_endpoint_software(db: AsyncSession, plan: ImportPlan, *, user_id
             organization_id=primary.id,
             spec=spec,
             software=plan.software if spec is ctem_code_findings.GITLAB else None,
+            integration_id=await _findings_integration_id(db, plan.source, user_id),
         )
     if plan.repositories and user_id:
         # Dependencies matched to OpenCTI vulnerabilities, PURL first (#1331, slice 4).

@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import app.models  # noqa: F401 — registers every mapper on Base.metadata
@@ -2317,8 +2317,16 @@ async def test_a_stall_is_surfaced_and_stops_the_suggestion_to_wait():
         await session.commit()
         await _complete_items(session, ws, 3, seconds_each=30)
 
-        # Nothing has completed in a long time, and work is outstanding.
-        ws.last_progress_at = datetime.now(UTC) - timedelta(hours=2)
+        # Nothing has completed in a long time, and the outstanding items have
+        # waited that long too (#5065: a stall is measured from them).
+        long_ago = datetime.now(UTC) - timedelta(hours=2)
+        ws.last_progress_at = long_ago
+        await session.commit()
+        await session.execute(
+            update(WorksetItem)
+            .where(WorksetItem.workset_id == ws.id, WorksetItem.status == "pending")
+            .values(created_at=long_ago, updated_at=long_ago)
+        )
         await session.commit()
 
         result = await progress_of(session, ws)

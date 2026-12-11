@@ -9,8 +9,9 @@ leaves, the sync's owner is the user the push runs as (its OpenCRQ token writes,
 
 Rules (#4639):
 
-- asset first: a finding is pushed only on an asset this run pushed (or plans to, in the preview), and only
-  when the finding sits on a stable identity key (``asset_quality == "stable"``, the #4627 class);
+- asset first: a finding is pushed only on an asset this run pushed (or plans to, in the preview), matched
+  by any identity key one pushed asset alone holds (#5062: the stable-key pre-filter dropped every Defender
+  device finding before the match; an unresolved or ambiguous asset is now a counted skip);
 - one evidence per asset and CVE: OpenCRQ's ``upsertPushedEvidence`` (OpenCRQ-Platform/opencrq#713) merges
   XTM One as one more source beside its own connectors, idempotent on ``(source, externalId)``; a finding
   with no CVE is skipped (OpenCRQ's evidence is keyed on a CVE);
@@ -26,6 +27,7 @@ The pushed findings are kept in the sync's ``outbound_ids`` under :data:`EVIDENC
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -33,6 +35,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = logging.getLogger(__name__)
 
 #: OpenCRQ's evidence push and its withdrawal (OpenCRQ-Platform/opencrq#713).
 EVIDENCE_PROCEDURE = "supportingAssets.upsertPushedEvidence"
@@ -46,8 +50,9 @@ EVIDENCE_PREFIX = "ev:"
 PUSH_BATCH = 200
 PAGE_SIZE = 500
 MAX_PAGES = 100
-#: The kinds pushed when the sync names none: the ones that carry a CVE.
-DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw")
+#: The kinds read when the sync names none (#5062: every kind but a secret, which never leaves); what a
+#: destination cannot receive yet is a counted skip with its reason, not a finding left unread.
+DEFAULT_KINDS: tuple[str, ...] = ("vulnerability", "code_flaw", "misconfiguration", "exposure")
 #: Row fields whose value names an asset the way a finding's ``asset_key`` does.
 _ASSET_KEY_FIELDS: tuple[str, ...] = ("cloud_resource_id", "hostname", "fqdn", "serial", "device_id", "external_id")
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
@@ -92,7 +97,9 @@ def enabled(filters: Mapping[str, Any] | None) -> bool:
 def finding_filter(filters: Mapping[str, Any] | None) -> Any:
     """The S1a :class:`~app.services.exposure_findings.FindingFilter` of a sync's ``finding_*`` keys.
 
-    Open findings on a stable asset key only; ``finding_kinds`` (default :data:`DEFAULT_KINDS`),
+    Open findings of any asset (#5062: the asset match of :func:`plan_evidence` resolves a device name,
+    a machine id or a repository; a finding no pushed asset carries is a counted skip, never a silent
+    drop); ``finding_kinds`` (default :data:`DEFAULT_KINDS`),
     ``finding_providers``, ``finding_severities`` (any of), ``finding_kev`` (true keeps the KEV ones),
     ``finding_min_cvss`` and ``finding_min_epss``. A secret never leaves (#4639 rule 8).
     """
@@ -108,7 +115,6 @@ def finding_filter(filters: Mapping[str, Any] | None) -> Any:
         kev=True if _truthy(f.get("finding_kev")) else None,
         min_cvss=_number(f, "finding_min_cvss"),
         min_epss=_number(f, "finding_min_epss"),
-        stable_assets_only=True,
     )
 
 
@@ -152,6 +158,8 @@ class EvidencePlan:
     #: Whether the read was whole: a cut read withdraws nothing.
     complete: bool = True
     error: str = ""
+    #: The findings the card's filters selected (#5062), before the asset match.
+    in_scope: int = 0
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -162,6 +170,7 @@ class EvidencePlan:
             "withdraw": len(self.withdraw),
             "skipped": dict(sorted(self.skipped.items())),
             "complete": self.complete,
+            "in_scope": self.in_scope,
             "sample": [
                 {"cve": b["cveId"], "source": b["source"], "asset_id": a, "status": b["status"]}
                 for _, a, b in self.push[:20]
@@ -289,8 +298,18 @@ async def run_evidence(
         return EvidencePlan(error=NEEDS_OPENCRQ_EVIDENCE), out
     if organization_id is None:
         return EvidencePlan(), out
+    from app.services.exposure_distribution import NOT_A_CASE, gate_filter
+
     findings, complete = await read_findings(db, organization_id, filters)
-    plan = plan_evidence(findings, asset_key_index(assets), pushed_assets, previous, complete=complete)
+    # #5062 gate filter: with the box on, only the case-backed findings leave; the rest is a counted skip.
+    kept, not_cases = await gate_filter(db, organization_id, findings, filters)
+    plan = plan_evidence(kept, asset_key_index(assets), pushed_assets, previous, complete=complete)
+    plan.in_scope = len(findings)
+    if not_cases:
+        plan.skipped[NOT_A_CASE] = not_cases
+    if plan.skipped:
+        # #5062: every skip is logged with its reason, the counts the destination card shows.
+        logger.info("OpenCRQ findings push: %d in scope, skipped %s", len(findings), dict(sorted(plan.skipped.items())))
     if not apply:
         return plan, out
     errors: list[str] = []

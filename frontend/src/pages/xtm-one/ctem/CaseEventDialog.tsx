@@ -24,6 +24,7 @@ import { GateDecisionRecord, gateAnswererName, gateRecordOf } from "./GateDecisi
 import { eventIssueLabel } from "./case-issue-label";
 import { evidenceRequestStep } from "./case-events";
 import { SHORT_ID, UUID, splitNoteReferences, type NoteReference } from "./note-references";
+import { CaseRunLink, caseRunHref } from "./CaseRunLink";
 
 interface CaseEventDialogProps {
   /** The row shown; null closes the dialog. */
@@ -56,7 +57,7 @@ function NoteReferences({ references, backTo }: { references: NoteReference[]; b
   };
   const href = (ref: NoteReference): string | null => {
     if (!UUID.test(ref.id)) return null;
-    if (ref.kind === "run") return `/operations/executions/${ref.id}`;
+    if (ref.kind === "run") return caseRunHref(ref.id);
     if (ref.kind === "work_item" || ref.kind === "decision") return `/tasks/work-items/${ref.id}`;
     if (ref.kind === "case") return `/ctem/cases/${ref.id}`;
     return null;
@@ -211,17 +212,7 @@ export function CaseEventDialog({
                 />
               )}
 
-              {run && (
-                <RouterLink
-                  to={`/operations/executions/${run.id}`}
-                  state={{ backTo, backLabel: "Back to Case" }}
-                  className="inline-flex items-center gap-1.5 font-medium text-accent hover:underline"
-                  data-testid="ctem-case-event-run-link"
-                >
-                  <CaseIcon name="external-link" />
-                  {t_i18n("Open the run")}
-                </RouterLink>
-              )}
+              {run && <CaseRunLink runId={run.id} backTo={backTo} testId="ctem-case-event-run-link" />}
             </DialogBody>
           </>
         }

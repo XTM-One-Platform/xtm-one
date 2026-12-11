@@ -29,7 +29,8 @@ def test_the_opencrq_and_openaev_read_filters_on_the_chosen_sources() -> None:
 def test_the_opencti_read_filters_on_the_chosen_sources() -> None:
     flt = cti.finding_filter({"push_findings": True, "finding_providers": ["wiz", "Tenable"]})
     assert flt.providers == ("wiz", "tenable")
-    assert flt.kinds == ("vulnerability",)
+    # #5062: every kind but a secret is read; OpenCTI counts what it cannot receive yet as a skip.
+    assert "secret" not in flt.kinds and "vulnerability" in flt.kinds
 
 
 def test_no_source_chosen_reads_every_source() -> None:
