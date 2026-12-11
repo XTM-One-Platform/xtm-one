@@ -1083,6 +1083,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
         expected_state: str = "",
+        scoping: dict[str, Any] | None = None,
         side_findings: list[dict[str, Any]] | None = None,
     ) -> str:
         from app.core.database import async_session
@@ -1297,6 +1298,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     )
                 if risk is not None:
                     case_loop.record_risk(db, case, risk, actor=agent_id)
+                if scoping is not None and not case_loop.record_scoping(db, case, scoping, before, actor=agent_id):
+                    # The same end-of-scoping record again (a retry, #4954): written once.
+                    unchanged.append("scoping")
                 if request_loop:
                     # #4353: the supported way to run the loop again on one open case.
                     if case.state in CLOSED_STATES:
@@ -1367,6 +1371,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("scenario", scenario),
                                     ("evidence_request", evidence_request),
                                     ("risk", risk),
+                                    ("scoping", scoping),
                                     ("request_loop", request_loop or None),
                                     ("side_findings", side_findings or None),
                                 )
@@ -3048,7 +3053,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             name="update_ctem_case",
             description=(
                 "Change a CTEM case; applied_change passes gate ctem.production_change. "
-                "resolved needs evidence, reopening a reason; accepted_risk/dismissed need a person. "
+                "resolved needs evidence, reopen a reason; accepted_risk/dismissed need a person. "
                 "reason, evidence: 2000 chars. Busy: retry."
             ),
             input_schema={
@@ -3063,7 +3068,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "note": {"type": "string"},
                     "resolution_kind": {
                         "type": "string",
-                        "description": "resolved: not_relevant closes out of scope.",
+                        "description": "resolved: not_relevant = out of scope.",
                     },
                     "exploitation": {
                         "type": "array",
@@ -3093,7 +3098,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "gate": {
                         "type": "object",
-                        "description": ("A catalog gate outcome; by: level|pin when automatic."),
+                        "description": "Catalog gate outcome; by: level|pin if auto.",
                         "properties": {
                             "key": {"type": "string"},
                             "outcome": {"type": "string", "enum": ["passed_automatically", "waited", "answered"]},
@@ -3131,7 +3136,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "applied_change": {
                         "type": "object",
-                        "description": "A fix pushed via an integration.",
+                        "description": "Fix pushed by an integration.",
                         "properties": {
                             "integration": {"type": "string"},
                             "kind": {
@@ -3168,8 +3173,9 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     },
                     "request_loop": {
                         "type": "boolean",
-                        "description": "Open case: rerun the loop; needs reason.",
+                        "description": "Open case: rerun loop; needs reason.",
                     },
+                    "scoping": {"type": "object"},
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
                     "side_findings": {
                         "type": "array",
