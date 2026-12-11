@@ -653,13 +653,18 @@ _ERROR_PREFIXES = (
 # would be stamped as a failure.  Mislabelling a real result is the costly
 # direction here (see ``is_error_shaped_result``), so:
 #
-# * these phrases are unambiguous failure STATEMENTS and count anywhere in the
-#   message's own statement - its first line, or the first paragraph after a
-#   raised-error wrapper (``_RAISED_ERROR_WRAPPER_RE``) - which keeps embedded
-#   shapes like "GitHub API error: 429 Too Many Requests" (a real MCP/provider
-#   shape) classified. Below that line they are DATA: a ticket titled "GitHub
-#   API Rate Limit" whose body quotes "API rate limit exceeded", and a Notion
-#   query listing it, were stamped as failures and put on cooldown;
+# * these phrases are failure STATEMENTS only when the result itself states
+#   them (:func:`_states_rate_limit`): in the first paragraph after a
+#   raised-error wrapper (``_RAISED_ERROR_WRAPPER_RE``), after a failure
+#   statement opening the first line ("GitHub API error: 429 Too Many
+#   Requests", a real MCP/provider shape), or in a result that is one short
+#   line led by a few plain words ("API rate limit exceeded for
+#   installation"). Anywhere else they are DATA: a ticket titled "GitHub API
+#   Rate Limit" whose body quotes "API rate limit exceeded", a Notion query
+#   listing it, an issue whose title quotes the phrase (#4869) and a one-line
+#   JSON record whose nested note quotes it (#4869) were all stamped as
+#   failures. A JSON document states a rate limit only through a top-level
+#   ``message`` / ``error`` string that is itself such a statement;
 # * the bare words count only as a prefix, i.e. when they ARE the message.
 _RATE_LIMIT_ERROR_PHRASES = (
     "rate limit exceeded",
@@ -710,21 +715,71 @@ def looks_like_tool_error(content: str) -> bool:
         lowered.startswith(_ERROR_PREFIXES)
         or lowered.startswith(_ERROR_HTTP_PREFIXES)
         or lowered.startswith(_RATE_LIMIT_PREFIXES)
-        or any(phrase in _failure_statement(lowered) for phrase in _RATE_LIMIT_ERROR_PHRASES)
+        or _states_rate_limit(lowered)
     )
 
 
-def _failure_statement(lowered: str) -> str:
-    """The part of a stripped, lowercased tool result that can state its failure.
+# A failure statement opening the first line before the rate-limit phrase:
+# "GitHub API error: 429 Too Many Requests", "request failed (429): ...".
+# Nothing before the failure word may close a clause, so a title echoed from
+# data ("Issue #4869: fix(tools): ... quoting \"rate limit exceeded\"") is not.
+_RATE_LIMIT_STATEMENT_RE = re.compile(r"^[^:(\n]*?\b(?:error|failed|failure|rejected|refused)\s*[:(]")
+# A one-line result led by a few plain words before the phrase ("API rate
+# limit exceeded for installation", "upstream returned rate_limit_exceeded"):
+# no label, number sign, quote or bracket, which would make it a field or a
+# quoted title.
+_RATE_LIMIT_PLAIN_LEAD_RE = re.compile(r"^[\w /-]{0,60}$")
+_RATE_LIMIT_MESSAGE_MAX_CHARS = 300
+_RATE_LIMIT_JSON_MESSAGE_KEYS = ("message", "error")
 
-    The first line; for a raised error the platform wrapped (MCP client,
-    integration executor, agent loop), the wrapper line and the upstream
-    message's first paragraph after it. What follows is the result's data.
+
+def _states_rate_limit(lowered: str) -> bool:
+    """True when a stripped, lowercased tool result STATES a rate-limit failure.
+
+    A JSON document (an object or array that parses, or one too large to
+    parse) states it only through a top-level ``message`` / ``error`` string
+    that is itself such a statement; its nested values are data (#4869).
+    A plain-text result states it in the first paragraph after a raised-error
+    wrapper the platform put around it, after a failure statement opening its
+    first line (``_RATE_LIMIT_STATEMENT_RE``), or as one short line whose
+    phrase is led by a few plain words (``_RATE_LIMIT_PLAIN_LEAD_RE``). A
+    phrase further into the result, or behind a title, a label or a quote, is
+    data: a ``get_github_issue`` result whose first line is an issue title
+    quoting "rate limit exceeded" succeeded (#4869).
     """
+    if lowered.startswith(("{", "[")):
+        if len(lowered) > _ERROR_ENVELOPE_MAX_CHARS:
+            return False
+        try:
+            payload = json.loads(lowered)
+        except (ValueError, TypeError):
+            pass
+        else:
+            if not isinstance(payload, dict):
+                return False
+            return any(
+                isinstance(value := payload.get(key), str)
+                and len(value) <= _RATE_LIMIT_MESSAGE_MAX_CHARS
+                and any(phrase in value for phrase in _RATE_LIMIT_ERROR_PHRASES)
+                and looks_like_tool_error(value)
+                for key in _RATE_LIMIT_JSON_MESSAGE_KEYS
+            )
     wrapped = _RAISED_ERROR_WRAPPER_RE.match(lowered)
     if wrapped:
-        return lowered[: wrapped.end()] + lowered[wrapped.end() :].split("\n\n", 1)[0]
-    return lowered.partition("\n")[0]
+        message = lowered[wrapped.end() :].split("\n\n", 1)[0]
+        return any(phrase in message for phrase in _RATE_LIMIT_ERROR_PHRASES)
+    first_line = lowered.partition("\n")[0]
+    one_short_line = "\n" not in lowered.rstrip() and len(lowered) <= _RATE_LIMIT_MESSAGE_MAX_CHARS
+    for phrase in _RATE_LIMIT_ERROR_PHRASES:
+        at = first_line.find(phrase)
+        if at == -1:
+            continue
+        lead = first_line[:at]
+        if _RATE_LIMIT_STATEMENT_RE.match(lead):
+            return True
+        if one_short_line and _RATE_LIMIT_PLAIN_LEAD_RE.match(lead):
+            return True
+    return False
 
 
 # Upper bound on a body we are willing to JSON-parse for the error-envelope
