@@ -1156,6 +1156,8 @@ class ItemSummary:
     tags: list[str] = field(default_factory=list)
     revision: int = 1
     chars: int = 0
+    # What a ``pending`` item waits on now (#5065), from :func:`pending_stage`.
+    stage: str | None = None
 
 
 @dataclass
@@ -1224,6 +1226,10 @@ async def list_items(
         .scalars()
         .all()
     )
+    documents = await _document_states(
+        db, [row.knowledge_document_id for row in rows if row.status == "pending" and row.knowledge_document_id]
+    )
+    now = datetime.now(UTC)
 
     items = [
         ItemSummary(
@@ -1239,6 +1245,9 @@ async def list_items(
             tags=list(row.tags or []),
             revision=row.revision,
             chars=row.content_chars,
+            stage=pending_stage(
+                workset, row, documents.get(row.knowledge_document_id) if row.knowledge_document_id else None, now=now
+            ),
         )
         for row in rows
         # A tag filter in SQL would mean a JSON containment predicate per
@@ -1251,6 +1260,76 @@ async def list_items(
         offset=start,
         coverage=await coverage_of(db, workset),
     )
+
+
+# ── What a pending item waits on ─────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _DocumentState:
+    status: str
+    next_retry_at: datetime | None = None
+
+
+async def _document_states(db: AsyncSession, document_ids: list[uuid.UUID]) -> dict[uuid.UUID, _DocumentState]:
+    """The embedding status of each document in *document_ids*, in one query."""
+    from app.models.knowledge_base import KnowledgeDocument
+
+    if not document_ids:
+        return {}
+    rows = await db.execute(
+        select(
+            KnowledgeDocument.id,
+            KnowledgeDocument.status,
+            KnowledgeDocument.embedding_next_retry_at,
+        ).where(KnowledgeDocument.id.in_(set(document_ids)))
+    )
+    return {doc_id: _DocumentState(status or "pending", retry_at) for doc_id, status, retry_at in rows.all()}
+
+
+def _minute(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat(timespec="minutes")
+
+
+def pending_stage(
+    workset: Workset,
+    item: WorksetItem,
+    document: _DocumentState | None,
+    *,
+    now: datetime,
+) -> str | None:
+    """What a ``pending`` item waits on, in words an agent can act on (#5065).
+
+    None for an item that is not pending. The automatic pass only summarises
+    an item once its document is embedded, then makes one bounded call; a
+    transient failure keeps the item pending with its error and a retry, and
+    a spent rolling budget defers it to the window's reset.
+    """
+    from app.services.workset import waits_for_budget
+    from app.services.workset_processing import retry_due_at
+
+    if item.status != "pending":
+        return None
+    if waits_for_budget(item):
+        until = budget_resets_at(workset)
+        return "deferred on the summarisation budget" + (f" until {_minute(until)}" if until is not None else "")
+    if item.claimed_at is not None:
+        return "claimed by a worker"
+    if document is not None and document.status != "ready":
+        stage = f"document embedding (document {document.status}"
+        if document.status == "error" and document.next_retry_at is not None:
+            stage += f", retry at {_minute(document.next_retry_at)}"
+        return stage + ")"
+    error = " ".join((item.error_message or "").split())
+    if error and (item.attempt_count or 0) > 0:
+        due = retry_due_at(item)
+        when = f", next at {_minute(due)}" if due is not None and due > now else ""
+        return f"transient retry scheduled (attempt {item.attempt_count}{when}, last error: {error[:200]})"
+    if workset.processing == "auto":
+        return "summary pass queued"
+    if workset.processing == "agent":
+        return "waiting for a worker (workset_next_pending)"
+    return "waiting for its summary and priority (workset_set_summary, workset_set_priority)"
 
 
 # ── Progress and ETA ─────────────────────────────────────────────────────────
@@ -1294,6 +1373,10 @@ class Progress:
     # (#2819), and when it does.
     deferred: int = 0
     deferred_until: datetime | None = None
+    # What the outstanding item left longest without progress waits on, and
+    # for how long (#5065): said with a stall, and on every receipt.
+    waiting_on: str | None = None
+    waiting_seconds: int = 0
 
     @property
     def processed(self) -> int:
@@ -1359,16 +1442,19 @@ class Progress:
             )
         if self.stalled:
             lines.append(
-                "STALLED: nothing has completed recently while work is "
-                "outstanding. Do not keep waiting — check the processor."
+                f"STALLED: an outstanding item has made no progress for {self.waiting_seconds // 60} minute(s)"
+                + (f" (stage: {self.waiting_on})" if self.waiting_on else "")
+                + ". Do not keep waiting — check the processor."
             )
+        elif self.waiting_on and self.pending - self.deferred > 0:
+            lines.append(f"Outstanding work: {self.waiting_on}.")
         if self.eta_seconds is not None and self.eta_range is not None:
             lines.append(
                 f"Estimated {self.eta_seconds}s remaining (between "
                 f"{self.eta_range[0]}s and {self.eta_range[1]}s, "
                 f"{self.eta_confidence}, from {self.samples} completion(s))."
             )
-        elif self.pending - self.deferred > 0:
+        elif self.pending - self.deferred > 0 and not self.stalled:
             lines.append(
                 f"No estimate yet — {self.samples} completion(s) observed, "
                 f"{_ETA_MIN_SAMPLES} needed. Waiting is still fine; check back."
@@ -1376,6 +1462,44 @@ class Progress:
         if self.settled:
             lines.append("Nothing can still progress.")
         return " ".join(lines)
+
+
+async def _measure_stall(db: AsyncSession, workset: Workset, result: Progress) -> None:
+    """Stalled only when an outstanding item itself has made no progress (#5065).
+
+    Measured from the item left longest without a write (added, retried,
+    deferred), never from the workset alone: an item added to a corpus that
+    has been quiet for an hour has had no time to be processed. A completion
+    anywhere in the workset since then still counts as the processor moving.
+    The item's stage is named either way, so the receipt says what it waits on.
+    """
+    oldest = (
+        await db.execute(
+            select(WorksetItem)
+            .where(
+                WorksetItem.workset_id == workset.id,
+                WorksetItem.status == "pending",
+                # A budget deferral waits for its window, not for the processor.
+                ~func.coalesce(WorksetItem.error_message, "").startswith(SPENT_BUDGET_LEAD, autoescape=True),
+            )
+            .order_by(
+                func.coalesce(WorksetItem.updated_at, WorksetItem.created_at).asc(),
+                WorksetItem.id.asc(),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if oldest is None:
+        return
+    now = datetime.now(UTC)
+    touched = [moment for moment in (oldest.created_at, oldest.updated_at, workset.last_progress_at) if moment]
+    if touched:
+        result.waiting_seconds = max(0, int((now - max(touched)).total_seconds()))
+    result.stalled = result.waiting_seconds > _STALL_AFTER_SECONDS
+    document = None
+    if oldest.knowledge_document_id is not None:
+        document = (await _document_states(db, [oldest.knowledge_document_id])).get(oldest.knowledge_document_id)
+    result.waiting_on = pending_stage(workset, oldest, document, now=now)
 
 
 async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
@@ -1444,11 +1568,8 @@ async def progress_of(db: AsyncSession, workset: Workset) -> Progress:
     ]
     result.samples = len(durations)
 
-    if workset.last_progress_at is not None and moving > 0:
-        idle = (
-            datetime.now(UTC) - workset.last_progress_at
-        ).total_seconds()
-        result.stalled = idle > _STALL_AFTER_SECONDS
+    if moving > 0:
+        await _measure_stall(db, workset, result)
 
     if durations:
         workers = max(1, workset.workers or 1)

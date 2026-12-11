@@ -382,6 +382,7 @@ async def get_workset(
             "eta_range": list(progress.eta_range) if progress.eta_range else None,
             "eta_confidence": progress.eta_confidence,
             "stalled": progress.stalled,
+            "waiting_on": progress.waiting_on,
             "description": progress.describe(),
         },
     }
@@ -432,6 +433,7 @@ async def list_workset_items(
                 "tags": item.tags,
                 "revision": item.revision,
                 "chars": item.chars,
+                "stage": item.stage,
             }
             for item in page.items
         ],
