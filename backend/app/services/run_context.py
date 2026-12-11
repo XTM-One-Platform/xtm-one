@@ -35,6 +35,13 @@ from app.services.run_clock import utc_stamp
 
 RUN_CONTEXT_HEADER = "--- Run context ---"
 
+#: Ids a run writes for a later run to use are written whole (#4949): a later
+#: call cannot always turn a shortened id back into the object it names.
+FULL_ID_RULE = (
+    "Write every id (task, run, work item, file, object) in full in notes, cards, briefs and "
+    "results, never a shortened prefix."
+)
+
 
 def _text(value: Any) -> str:
     """An identifier as printed on the line; ``null`` when absent."""
@@ -75,6 +82,7 @@ def format_run_context(
         f"\n\n{RUN_CONTEXT_HEADER}\n"
         + ", ".join(fields)
         + "\nName this run by its run_id (the id get_run reads) in anything you record about it."
+        + f"\n{FULL_ID_RULE}"
         + f"\nStarted at {utc_stamp(started_at)} (UTC); after a wait or a resume, the time to stamp "
         "what you write is the one the wait answer or the resume note ends with (It is now ...)."
     )
