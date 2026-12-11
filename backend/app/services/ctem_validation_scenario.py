@@ -288,8 +288,26 @@ def scenario_of(events: list[Any]) -> dict[str, Any] | None:
     }
 
 
-def scenario_for(events: list[Any], view: Any) -> dict[str, Any] | None:
-    """The case page's scenario: figures to every viewer, name, id and link to an OpenAEV reader only."""
+def validation_copy_of(validations: object) -> str | None:
+    """#4934: the scenario the newest linked validation simulation ran when it is a copy, else ``None`` (pure).
+
+    A validation entry carries ``copy_scenario_id`` once the boot repair linked the copy its
+    simulation ran (:mod:`app.services.ctem_openaev_copy_repair`); a case run in place has none.
+    """
+    rows = [v for v in validations if isinstance(v, dict)] if isinstance(validations, list) else []
+    for entry in reversed(rows):
+        copied = str(entry.get("copy_scenario_id") or "").strip()
+        if copied:
+            return copied
+    return None
+
+
+def scenario_for(events: list[Any], view: Any, validations: object = None) -> dict[str, Any] | None:
+    """The case page's scenario: figures to every viewer, name, id and link to an OpenAEV reader only.
+
+    #4934: ``validation_scenario_id`` names, next to the case scenario, the copy the newest linked
+    validation simulation ran (``None`` when it ran the case scenario itself).
+    """
     found = scenario_of(events)
     if found is None:
         return None
@@ -303,8 +321,13 @@ def scenario_for(events: list[Any], view: Any) -> dict[str, Any] | None:
         "url": found["url"],
         **figures,
         "playable_tests": found["playable_tests"],
+        "validation_scenario_id": _other(validation_copy_of(validations), found["scenario_id"]),
         "at": found["at"],
     }
+
+
+def _other(copied: str | None, own: object) -> str | None:
+    return copied if copied and copied != str(own or "") else None
 
 
 def _plain(text: object) -> str | None:

@@ -2778,6 +2778,52 @@ async def _end_withdrawn_gate(db: Any, item: WorkItem, now: datetime) -> None:
         logger.warning("CTEM gate withdrawal of work item %s not recorded on its case", item.id, exc_info=True)
 
 
+def parse_expect_updated_at(value: str | datetime | None) -> datetime | None:
+    """The ``updated_at`` a writer read, as an aware datetime (``None``: no guard).
+
+    An ISO-8601 text (``Z`` or an offset; a naive one is UTC) or a datetime.
+    A value that is not a time is refused (``ValueError``) before any read,
+    never taken as no guard (#4928).
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text_value = value.strip()
+        if not text_value:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text_value.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(
+                f"expect_updated_at {text_value!r} is not an ISO-8601 time: pass the item's updated_at as read"
+            ) from None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def refuse_moved_since_read(item: WorkItem, expected_at: datetime) -> None:
+    """Refuse a write built from a read the item has moved past (#4928).
+
+    Called on the row locked for the update: when its ``updated_at`` is not
+    the one the writer read, another writer changed it in between (a second
+    run rewriting the same card), so nothing is written and the writer is
+    told to read it again and rebuild its change from what it holds now.
+    """
+    stored = item.updated_at
+    if stored is None:
+        return
+    if stored.tzinfo is None:
+        stored = stored.replace(tzinfo=UTC)
+    if stored == expected_at:
+        return
+    raise ValueError(
+        f"work item {item.id} changed since your read (updated_at {stored.isoformat()}, you read "
+        f"{expected_at.isoformat()}): nothing was written. Read it again (get_work_item), rebuild "
+        "the change from what it holds now, and write with the new updated_at."
+    )
+
+
 async def update_work_item(
     work_item_id: str,
     *,
@@ -2810,8 +2856,14 @@ async def update_work_item(
     attachment_file_ids: Sequence[str] | None = None,
     remove_attachment_file_ids: Sequence[str] | None = None,
     require_person_ask: bool = False,
+    expect_updated_at: str | None = None,
 ) -> dict | None:
     """Update a work item's fields.
+
+    *expect_updated_at* (the ``updated_at`` the caller read, ISO-8601) makes
+    the write conditional: the row is locked and, when the item moved since
+    that read, nothing is written and ``ValueError`` says to read it again
+    and rebuild the change (#4928: two runs rewriting one approval card).
 
     *require_person_ask* (an agent's tool write, #776): setting
     ``needs_human`` true needs an ask a person can read as a card, written
@@ -2929,11 +2981,12 @@ async def update_work_item(
     uid = safe_uuid(user_id) if user_id else None
     now = datetime.now(UTC)
     gate_warning: str | None = None
+    expected_at = parse_expect_updated_at(expect_updated_at)
 
     async with async_session() as db:
         _readable, writable = await _workspace_tiers(db, user_id)
         query = select(WorkItem).where(WorkItem.id == wid, _writable_clause(uid, writable, writer))
-        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None:
+        if note or attachment_file_ids or remove_attachment_file_ids or payload is not None or expected_at:
             # The note and the files are added to the item as it is now: the row stays locked until the commit.
             # A payload write carries the platform's marks (the requeue stamp, #3560) from the committed row,
             # never from a read a concurrent requeue has since overwritten.
@@ -2944,6 +2997,9 @@ async def update_work_item(
         access = await _gate_write(db, writer, item, "update")
         if access is None:
             return None
+        if expected_at is not None:
+            # Compare-and-set on the locked row: a write built from a stale read is refused (#4928).
+            refuse_moved_since_read(item, expected_at)
         # A scheduled item keeps its owner, time, status and action through
         # its own audited writes; its labels stay editable here.
         if any(
