@@ -18432,7 +18432,6 @@
   "The assets your business cannot afford to lose.": "The assets your business cannot afford to lose.",
   "The intelligence needs your agents follow.": "The intelligence needs your agents follow.",
   "Markings": "Markings",
-  "Choose markings": "Choose markings",
   "Creator": "Creator",
   "Only Systems with one of these labels. Empty: every label.": "Only Systems with one of these labels. Empty: every label.",
   "The labels of the System in OpenCTI.": "The labels of the System in OpenCTI.",
@@ -24209,14 +24208,9 @@
   "Hide details": "Hide details",
   "Production change": "Production change",
   "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.",
-  "Search markings...": "Search markings...",
-  "No markings available": "No markings available",
-  "No matching markings.": "No matching markings.",
-  "The markings could not be read from {module}.": "The markings could not be read from {module}.",
-  "Reading the markings from {module}...": "Reading the markings from {module}...",
-  "Marking not read": "Marking not read",
-  "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.",
-  "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.",
-  "Nothing found: no open finding matches the filters on the pushed assets.": "Nothing found: no open finding matches the filters on the pushed assets.",
-  "The last run read only part of the findings, so it withdrew nothing.": "The last run read only part of the findings, so it withdrew nothing."
+  "Agent read, next try {date}, {agent}: {what}": "Agent read, next try {date}, {agent}: {what}",
+  "Agent read by {agent}: {what}": "Agent read by {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Agent read, next try {date}: {what}",
+  "Agent read: {what}": "Agent read: {what}",
+  "Agent read (list cell)": "Agent read"
 }
