@@ -20,11 +20,15 @@ The owner comes, in order:
 2. the owner of a primary asset the case reaches (an inventory link of an
    affected record or group, or a ``primary_asset`` scope source of the
    signal), the one reached by the most affected assets first;
-3. the instance default ``CTEM_CASE_DEFAULT_OWNER`` (an email);
+3. the instance default case owner (#4963): the ``case_default_owner`` of the
+   organization profile, set in the CTEM settings, else the
+   ``CTEM_CASE_DEFAULT_OWNER`` environment variable that seeds it; an email or
+   a platform group name, resolved like an asset group owner (a group is a team);
 4. the person who decides CTEM (#2452): the active members of the groups
    granting ``decide`` with notify on, else the active administrators; the
    seed account (``ADMIN_EMAIL``) only when it is the sole candidate. Of
-   several, the first by account creation, then id;
+   several, the first by account creation, then id. When exactly one group
+   grants ``decide`` with notify on, the case is that group's, as a team (#4963);
 5. else none (an instance with no active administrator).
 
 An owner is a platform account: an owner text is matched to an active user by
@@ -187,8 +191,30 @@ def basis_of(reason: str | None) -> dict[str, Any] | None:
 
 
 def default_owner_email() -> str:
-    """``CTEM_CASE_DEFAULT_OWNER`` lower-cased, ``""`` when not set."""
+    """``CTEM_CASE_DEFAULT_OWNER`` lower-cased, ``""`` when not set: the seed of the default case owner setting."""
     return (os.environ.get("CTEM_CASE_DEFAULT_OWNER") or "").strip().lower()
+
+
+def default_owner_of(stored: object) -> str:
+    """The default case owner text (pure, #4963): the stored setting, else the environment variable seeding it."""
+    return _key(stored) or default_owner_email()
+
+
+async def default_owner(db: AsyncSession, organization_id: uuid.UUID | None) -> str:
+    """The default case owner of *organization_id* (#4963): its profile's ``case_default_owner``, else the seed.
+
+    Its own savepoint: a failed read answers the seed and never fails a case opening or a sweep.
+    """
+    from app.services.organization_context import current_version
+
+    try:
+        async with db.begin_nested():
+            row = await current_version(db, organization_id)
+    except Exception:
+        logger.info("CTEM default case owner unavailable", exc_info=True)
+        return default_owner_email()
+    profile = getattr(row, "profile", None) or {}
+    return default_owner_of(profile.get("case_default_owner") if isinstance(profile, Mapping) else None)
 
 
 def asset_names(signal: Any) -> list[str]:
@@ -265,8 +291,8 @@ def pick_route(
         accountable, team = _resolve(c.owner, users_by_email, known)
         if accountable is not None:
             return Route(accountable, f"{FROM_PRIMARY}: {c.name}", team=team)
-    fallback = users_by_email.get(_email(default))
-    return Route(fallback, FROM_DEFAULT) if fallback is not None else Route()
+    fallback, team = _resolve(default, users_by_email, known) if _key(default) else (None, None)
+    return Route(fallback, FROM_DEFAULT, team=team) if fallback is not None else Route()
 
 
 def pick_decider(
@@ -290,8 +316,26 @@ def pick_decider(
     return None, None
 
 
-async def decider_owner(db: AsyncSession) -> tuple[uuid.UUID | None, str | None]:
-    """The person who decides CTEM, by :func:`pick_decider`; ``(None, None)`` when the read fails."""
+def decide_team(groups: Iterable[tuple[uuid.UUID, str]], teams: Mapping[str, Team]) -> Team | None:
+    """The team the decider fallback routes to (pure, #4963): the one group granting ``decide`` with notify on.
+
+    *groups* are ``(group id, name)`` of the decide groups with an active member; *teams* the
+    :func:`team_owners` of their names. ``None`` when none or several groups decide.
+    """
+    unique = dict(groups)
+    if len(unique) != 1:
+        return None
+    ((group_id, name),) = unique.items()
+    team = teams.get(_key(name))
+    return team if team is not None and team.id == group_id else None
+
+
+async def decider_owner(db: AsyncSession) -> tuple[Any, ...]:
+    """The person who decides CTEM, by :func:`pick_decider`, and the decide team (#4963) when one group decides.
+
+    ``(user id, reason, team)``; ``(None, None)`` when the read fails. With one decide group the
+    case is that group's: the owner is its lead (first active manager, else first active member).
+    """
     from app.core.config import settings
     from app.models.group import Group, GroupMember
     from app.models.user import User
@@ -301,7 +345,7 @@ async def decider_owner(db: AsyncSession) -> tuple[uuid.UUID | None, str | None]
         async with db.begin_nested():
             deciders = (
                 await db.execute(
-                    select(User.id, User.email)
+                    select(User.id, User.email, Group.id, Group.name)
                     .join(GroupMember, GroupMember.user_id == User.id)
                     .join(Group, Group.id == GroupMember.group_id)
                     .where(Group.ctem_access == "decide", Group.ctem_notify.is_(True), User.is_active.is_(True))
@@ -313,14 +357,20 @@ async def decider_owner(db: AsyncSession) -> tuple[uuid.UUID | None, str | None]
                     select(User.id, User.email).where(User.role == "admin", User.is_active.is_(True)).order_by(*order)
                 )
             ).all()
+            groups = [(r[2], str(r[3] or "")) for r in deciders]
+            names = sorted({_key(name) for _gid, name in groups if _key(name)})
+            team = decide_team(groups, await team_owners(db, names) if len(dict(groups)) == 1 else {})
     except Exception:  # never fails a case opening or a sweep
         logger.info("CTEM decider unavailable", exc_info=True)
         return None, None
-    return pick_decider(
+    owner, how = pick_decider(
         [(r[0], str(r[1] or "")) for r in deciders],
         [(r[0], str(r[1] or "")) for r in admins],
         str(settings.admin_email or ""),
     )
+    if team is not None and owner is not None:
+        return team.lead, how, team
+    return owner, how, None
 
 
 async def case_asset_names(db: AsyncSession, signal: Any, case: Any = None) -> list[str]:
@@ -340,34 +390,44 @@ async def route_case(
     primary_names: Sequence[str] = (),
     *,
     profile_owners: Mapping[str, str] | None = None,
-    decider: tuple[uuid.UUID | None, str | None] | None = None,
+    decider: tuple[Any, ...] | None = None,
+    default: str | None = None,
 ) -> Route:
     """The route of a case over its affected asset *names*: groups, primary assets, default, then the decider.
 
     One savepoint for the inventory reads: a failed read routes on the default
-    and the decider only. *decider* is the decider already read by the caller (one read per sweep).
+    and the decider only. *decider* is the decider already read by the caller (one read per sweep),
+    *default* the default case owner text the caller read (:func:`default_owner`); ``None`` reads the
+    environment seed alone.
     """
     route = Route()
-    default = default_owner_email()
+    if default is None:
+        default = default_owner_email()
     try:
         async with db.begin_nested():
             groups, primaries = await _candidates(db, organization_id, names, primary_names, profile_owners)
-            emails = sorted({e for e in (_email(c.owner) for c in [*groups, *primaries]) if e} | ({default} - {""}))
+            emails = sorted(
+                {e for e in (_email(c.owner) for c in [*groups, *primaries]) if e} | ({_email(default)} - {""})
+            )
             users = await _users(db, emails)
-            teams = await team_owners(db, team_names([*groups, *primaries]))
+            fallback = [Candidate("", default, 0)] if default and not _email(default) else []
+            teams = await team_owners(db, team_names([*groups, *primaries, *fallback]))
         route = pick_route(groups, primaries, users, affected=len(names), default=default, teams=teams)
     except Exception:  # the inventory never breaks a case opening or a sweep
         logger.info("CTEM case owner routing unavailable", exc_info=True)
     if route.owner is not None:
         return route
-    owner, how = decider if decider is not None else await decider_owner(db)
-    return Route(owner, how) if owner is not None else Route()
+    owner, how, *rest = decider if decider is not None else await decider_owner(db)
+    team = rest[0] if rest and isinstance(rest[0], Team) else None
+    return Route(owner, how, team=team) if owner is not None else Route()
 
 
 async def route_for_signal(db: AsyncSession, signal: Any, case: Any = None) -> Route:
     """The :class:`Route` of a case opened from *signal* (#2560, its team #2577)."""
     names = await case_asset_names(db, signal, case)
-    return await route_case(db, getattr(signal, "organization_id", None), names, primary_asset_names(signal))
+    org = getattr(signal, "organization_id", None)
+    default = await default_owner(db, org)
+    return await route_case(db, org, names, primary_asset_names(signal), default=default)
 
 
 async def team_owners(db: AsyncSession, names: Sequence[str]) -> dict[str, Team]:
@@ -569,15 +629,19 @@ def routed_mark(route: Route, fingerprint: str) -> str:
     return ROUTED if not route.fallback else f"{ROUTED}:{fingerprint}"
 
 
-def fingerprint_of(group_owners: Iterable[tuple[object, object]], profile_owners: Mapping[str, str]) -> str:
+def fingerprint_of(
+    group_owners: Iterable[tuple[object, object]], profile_owners: Mapping[str, str], default: str | None = None
+) -> str:
     """A short digest of the owner texts an organization types (pure): asset group owners, primary asset owners.
 
-    The instance default owner counts too. The order of the rows and their
-    spacing or case never matter: a sync that rewrites the same owners keeps it.
+    The default case owner counts too (*default*, the environment seed when ``None``), so a
+    change of the setting routes the open fallback cases again (#4963). The order of the rows
+    and their spacing or case never matter: a sync that rewrites the same owners keeps it.
     """
     groups = sorted({(_key(name), _key(owner)) for name, owner in group_owners if _key(owner)})
     primaries = sorted((_key(name), _key(owner)) for name, owner in profile_owners.items() if _key(owner))
-    text = json.dumps([groups, primaries, default_owner_email()], separators=(",", ":"))
+    fallback = _key(default) if default is not None else default_owner_email()
+    text = json.dumps([groups, primaries, fallback], separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -599,7 +663,8 @@ async def owner_fingerprint(db: AsyncSession, organization_id: uuid.UUID | None)
     except Exception:
         logger.info("CTEM owner texts unavailable", exc_info=True)
         return None
-    return fingerprint_of(((name, owner) for name, owner in rows), profile)
+    default = await default_owner(db, organization_id)
+    return fingerprint_of(((name, owner) for name, owner in rows), profile, default)
 
 
 async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system", limit: int = ROUTE_BATCH) -> int:
@@ -656,6 +721,7 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
     if not cases:
         return 0
     owners_by_org: dict[Any, dict[str, str]] = {}
+    defaults_by_org: dict[Any, str] = {}
     decider = await decider_owner(db)
     count = 0
     for case in cases:
@@ -677,8 +743,15 @@ async def route_open_cases(db: AsyncSession, *, now: Any, actor: str = "system",
             except Exception:
                 logger.info("CTEM primary asset owners unavailable", exc_info=True)
                 owners_by_org[org] = {}
+            defaults_by_org[org] = await default_owner(db, org)
         route = await route_case(
-            db, org, names, list(dict.fromkeys(primaries)), profile_owners=owners_by_org[org], decider=decider
+            db,
+            org,
+            names,
+            list(dict.fromkeys(primaries)),
+            profile_owners=owners_by_org[org],
+            decider=decider,
+            default=defaults_by_org[org],
         )
         if route.owner is None:  # nobody to route to: the current owner stays (none included).
             route = Route(case.owner_user_id, FROM_KEPT)

@@ -1229,8 +1229,11 @@ then the existing AI assessment and facts grid unchanged.
 - **Owner routing (#2560)**: `ctem_case_owner.route_case` routes a case to the owner of the asset group holding the
   most affected assets (membership rows, ties by group name), the other group owners recorded as contributors;
   else the owner of a primary asset the case reaches (an inventory link of an affected record or group, or a
-  `primary_asset` scope source; the owner text is read from the organization profile); else
-  `CTEM_CASE_DEFAULT_OWNER`; else the CTEM decider. The asset record's `owner` (the device user an endpoint source
+  `primary_asset` scope source; the owner text is read from the organization profile); else the default case owner
+  (#4963: `case_default_owner` of the organization profile, set in the CTEM settings, seeded by
+  `CTEM_CASE_DEFAULT_OWNER`; an email or a platform group name, a group routed as a team like an asset group owner,
+  its change audited and part of the owner fingerprint); else the CTEM decider, as a team when exactly one group
+  grants `decide` with notify on. The asset record's `owner` (the device user an endpoint source
   fills) is never a candidate. An owner text counts only when it is an active account's email. The `owner` case
   event carries the reason (`asset group: All MacOS x86_64 (12 of 15 affected assets)`,
   `fallback: CTEM decider (administrator)`) and, as JSON evidence, the routing version, whether it is a fallback
@@ -1885,6 +1888,8 @@ A reconcile burst opens hundreds of cases at once; one card per case for one per
 ### 9bis.2bis A case waiting on evidence waits for a decision
 
 An open evidence request (`update_ctem_case evidence_request`, the fact scoping could not read) is a question to a person, so the case leaves Analyzing: `ctem_case_status.after_evidence_request` moves a case in `new` or `analyzing` to `waiting_decision` with the reason `waits on evidence: <what>` (and the count of the other open requests). The case card then shows who it waits on and since when, the same as a gate wait, and the SLA keeps running. When the last open request is answered, the case parked this way goes back to `analyzing` and scoping resumes; a case waiting on a gate, or past scoping, is never moved by a request. The close gates stay refused while a request is open, `waiting_decision` included (`ctem_gate_order.EVIDENCE_HOLD_STATES`). The case sweep (`ctem_case_loop.sweep_evidence_waits`, 200 cases per pass) applies the same rule from each case's history and catches an answer written by another path. The cases parked before the rule existed move at the upgrade: the data migration `c3887evwait1` (`ctem_evidence_wait_backfill`) applies the rule to every open, non-demo case in keyset batches with no cap, dates the move to `waiting_decision` at the oldest open request (so the waiting clock, the overdue line and the escalation show the real wait) and the move back to `analyzing` at the last answer; a second run moves nothing, and its downgrade reverts only its own moves (state events whose evidence carries its stamp). The phase timeline and the board counts are computed from the events and states, so nothing else is recalculated. No platform event: the board reads the status.
+
+A request carries its reader (#4849): `reader` `person` (the default, every request written before #4849) or `agent`, a read a fleet member performs through a bound integration (a Defender hunt, a device record), with the `agent` and the loop's `next_try_at` (stored on the `evidence_request` event's `from` as `agent|<agent>|<next try>`, `ctem_gate_order.evidence_reader_value`). Only the requests a person answers park a case (`ctem_gate_order.person_evidence_requests`): a case whose open requests are all agent reads stays in `analyzing`, and a case an agent read parked before #4849 goes back there at the next sweep pass with the reason `waiting on evidence: agent read <what> by <agent>, next try <time>` (one move, a second pass writes nothing). The list rows and the case page serve it as `evidence_read` (`{what, agent, next_try_at, count}`, `ctem_gate_order.agent_evidence_wait`, `None` on a closed case or when a person owes an answer); the Cases list's Waits on column, the Kanban card and the case page say "Agent read" with the read, the agent and the next attempt, never Waiting for decision or A person. An agent read still holds the close gates at scoping until it is answered.
 
 ### 9bis.2ter A gate's answer pairs its wait and starts the work it approves (#4655)
 

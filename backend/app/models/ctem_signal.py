@@ -118,3 +118,7 @@ class CtemSignal(Base):
     recorded_by_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+    #: #4972: the clock of the ``new`` recheck: set at the first sighting and moved only by a gate decision
+    #: attempt (a decision, a deferred row rotated, a row that failed), never by a re-sighting, which moves
+    #: ``updated_at``. Null on a row an older build wrote: the recheck then reads ``updated_at``.
+    gate_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=_now)
