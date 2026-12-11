@@ -30,6 +30,7 @@ from app.core.database import Base
 from app.models.group import Group, GroupMember
 from app.models.llm_config import LLMProviderConfig
 from app.models.user import User
+from app.models.work_item import WorkItem
 
 _COLUMNS = ("shared_user_ids", "shared_group_ids")
 
@@ -43,6 +44,9 @@ class _Result:
         self._rows = rows
 
     def scalar_one_or_none(self):
+        return self._rows[0] if self._rows else None
+
+    def scalar(self):
         return self._rows[0] if self._rows else None
 
     def scalars(self):
@@ -138,5 +142,5 @@ async def test_the_group_route_runs_the_cleanup(monkeypatch):
     )
 
     # The providers are read first, under the group's lock: one that excludes
-    # the group refuses the deletion.
-    assert session.queried == [LLMProviderConfig, *share_grant_models("shared_group_ids")]
+    # the group refuses the deletion; then the open decisions waiting on it (#4799).
+    assert session.queried == [LLMProviderConfig, WorkItem, *share_grant_models("shared_group_ids")]

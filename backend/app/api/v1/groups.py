@@ -3,7 +3,7 @@
 """Groups admin endpoints – CRUD for user groups and group membership."""
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
@@ -770,13 +770,14 @@ async def update_group(
 async def delete_group(
     group_id: str,
     request: Request,
-    force: bool = Query(
-        False,
-        description="Delete even when open decisions wait on the group: they are rerouted (#4799).",
-    ),
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
     after_commit: AfterCommit = Depends(run_after_commit, scope="function"),
+    # Last and a real ``False`` default: direct callers pass the others positionally (#4832).
+    force: Annotated[
+        bool,
+        Query(description="Delete even when open decisions wait on the group: they are rerouted (#4799)."),
+    ] = False,
 ):
     """Delete a group and clean up shared_group_ids references (admin-only).
 
