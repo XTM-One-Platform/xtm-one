@@ -54,6 +54,7 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
     from app.services.ctem_scope_gate_backfill import run_upgrade_repair as vulnerability_backfill
     from app.services.ctem_signal_routes_upgrade import run_upgrade_repair as signal_routes
     from app.services.detection_desk_gap_reconcile import run_upgrade_repair as desk_gap_reconcile
+    from app.services.pir_desk_case_fold import run_upgrade_repair as pir_desk_case_fold
     from app.services.work_item_case_decision_fold import run_upgrade_repair as case_decision
 
     return [
@@ -71,6 +72,8 @@ def _repairs() -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
         ("ctem-openaev-finding-class-repair", finding_class),
         ("ctem-copy-simulation-gap-sweep", run_upgrade_sweep),
         ("ctem-merged-work-cleanup", run_merged_work_cleanup),
+        # #4968: the waiting PIR desk cards land in their CTEM case before the #4388 fold reads the cases.
+        ("ctem-pir-desk-case-fold", pir_desk_case_fold),
         ("ctem-case-decision-fold", case_decision),
         ("ctem-executor-refile-repair", executor_refile),
         # #4686: the sources and routes in effect today, written once (the rows are the marker).
