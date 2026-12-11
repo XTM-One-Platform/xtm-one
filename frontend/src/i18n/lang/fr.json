@@ -8131,6 +8131,7 @@
   "Not company-managed: only the users who can see it reach it": "Non géré par l'entreprise : seuls les utilisateurs qui le voient peuvent l'atteindre",
   "Disabled: the General Assistant skips it": "Désactivé : l'Assistant général l'ignore",
   "Remove {name}": "Retirer {name}",
+  "Remove mapped field {row}": "Retirer le champ associé {row}",
   "No company-managed agents yet": "Aucun agent géré par l'entreprise pour le moment",
   "Make an agent company-managed from its configuration to let the General Assistant hand over to it.": "Rendez un agent géré par l'entreprise depuis sa configuration pour que l'Assistant général puisse lui transférer des conversations.",
   "Search company-managed agents...": "Rechercher des agents gérés par l'entreprise...",
