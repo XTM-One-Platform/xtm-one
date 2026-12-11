@@ -1744,12 +1744,17 @@ async def record_validation(
     scope_label: str | None = None,
     source_mode: str | None = None,
     observed_at: datetime | str | None = None,
+    control: dict[str, Any] | None = None,
     actor: str = rules.SYSTEM_ACTOR,
     actor_kind: str = "system",
     events: PendingEvents | None = None,
     now: datetime | None = None,
 ) -> CtemCase:
     """Write a validation reference on *case* and move it: a pass proves, a fail reopens.
+
+    ``control`` (#4772): the reachability control of a port check as
+    ``ctem_reachability_control.parse_control`` returns it, kept on the entry; ``answered`` is
+    ``None`` on a pending entry, and the final write of the same reference reads its target back.
 
     ``source_mode`` and ``observed_at`` (#4303): how the evidence was read (``active`` or
     ``passive``) and the source's own observation time, kept on the entry and named in the
@@ -1839,6 +1844,12 @@ async def record_validation(
         entry["source_mode"] = mode
     if observed is not None:
         entry["observed_at"] = observed.isoformat()
+    if control and str(control.get("target") or "").strip():
+        entry["control"] = {
+            "target": str(control["target"]).strip()[:200],
+            "answered": control.get("answered") if isinstance(control.get("answered"), bool) else None,
+            "source": str(control.get("source") or "profile")[:40],
+        }
     stale_reason = (
         passive_exposure_reason(observed, now, passive_exposure_max_age_days())
         if evidence_type == EXPOSURE_EVIDENCE and mode == PASSIVE_SOURCE

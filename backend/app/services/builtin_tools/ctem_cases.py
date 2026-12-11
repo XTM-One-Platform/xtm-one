@@ -762,6 +762,9 @@ def _recorded_validation(case: Any, provider: str, ref: str) -> dict[str, Any] |
                 shown["run_order"] = entry["run_order"]
             if entry.get("running_versions"):
                 shown["running_versions"] = entry["running_versions"]
+            if isinstance(entry.get("control"), dict):
+                # #4772: the reachability control, ``answered`` null while the check is pending.
+                shown["control"] = entry["control"]
             return {"index": index, **shown}
     return None
 
@@ -1367,25 +1370,17 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         from app.services import ctem_exposure_rescan as rescan
         from app.services import ctem_reachability_control as reach
 
+        # #4623: control.ports names the ports the check read, number/protocol (161/udp).
+        checked_ports = control.get("ports") if isinstance(control, dict) else None
+        if isinstance(control, dict):
+            control = {k: v for k, v in control.items() if k != "ports"}
         try:
-            # #4623: control.ports names the ports the check read, number/protocol (161/udp).
-            checked_ports = control.get("ports") if isinstance(control, dict) else None
-            if isinstance(control, dict):
-                control = {k: v for k, v in control.items() if k != "ports"}
-            checked = reach.parse_control(control)
+            # #4772: a pending check keeps its control's target with no answer yet; the final write's
+            # target and source come from that pending entry, read under the case lock below.
+            checked = reach.parse_control(control, result=result) if result == reach.PENDING_RESULT else None
         except reach.ControlError as exc:
             return f"Refused: {exc}. Nothing was changed."
-        if checked is not None:
-            # #4305: the control names why the scan is or is not conclusive, on the case page.
-            note = reach.control_note(checked, note)
-            if checked["answered"] and result in rules.PASSING_RESULTS and conclusive is None:
-                conclusive = True
         untested = [str(i).strip() for i in (not_tested or []) if str(i).strip()]
-        if untested:
-            # #1458: an id with no template was not tested; no negative is ever recorded for it.
-            note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
-            if result in rules.PASSING_RESULTS:
-                conclusive = False
         bad_id = case_id_shape_error(case_id)
         if bad_id:
             return bad_id
@@ -1409,7 +1404,29 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                 refused = await _view_only(db, shown[1], vertical)
                 if refused:
                     return refused
-                if checked is not None and not checked["answered"]:
+                if result != reach.PENDING_RESULT:
+                    known = reach.pending_control(shown[0].validations, provider, ref)
+                    if known is not None and not control and result in rules.PASSING_RESULTS:
+                        # #4772: a pass proven by the pending entry's control needs that control's answer.
+                        return (
+                            f"Refused: the pending entry of this reference carries reachability control "
+                            f"{known['target']}: pass control {{answered}} (true or false). Nothing was changed."
+                        )
+                    try:
+                        checked = reach.parse_control(control, result=result, known=known)
+                    except reach.ControlError as exc:
+                        return f"Refused: {exc}. Nothing was changed."
+                if checked is not None:
+                    # #4305: the control names why the scan is or is not conclusive, on the case page.
+                    note = reach.control_note(checked, note)
+                    if checked["answered"] is True and result in rules.PASSING_RESULTS and conclusive is None:
+                        conclusive = True
+                if untested:
+                    # #1458: an id with no template was not tested; no negative is ever recorded for it.
+                    note = ("not tested (no template): " + ", ".join(untested) + ". " + (note or "")).strip()
+                    if result in rules.PASSING_RESULTS:
+                        conclusive = False
+                if checked is not None and checked["answered"] is False:
                     # #4305: a scanner egress fault is not a case result: the case is untouched.
                     alerted = await reach.alert_scanner_egress(db, provider=provider, control=checked)
                     await db.commit()
@@ -1448,6 +1465,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     **_validation_scope(scope),
                     source_mode=(source_mode or "").strip() or None,
                     observed_at=(observed_at or "").strip() or None,
+                    control=checked,
                     actor=agent_id,
                     actor_kind="agent",
                     events=pending,
