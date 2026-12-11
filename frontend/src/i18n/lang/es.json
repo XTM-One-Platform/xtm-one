@@ -18432,7 +18432,6 @@
   "The assets your business cannot afford to lose.": "Los activos que su negocio no puede perder.",
   "The intelligence needs your agents follow.": "Las necesidades de inteligencia que siguen sus agentes.",
   "Markings": "Marcados",
-  "Choose markings": "Elegir marcados",
   "Creator": "Creador",
   "Only Systems with one of these labels. Empty: every label.": "Solo los Sistemas con una de estas etiquetas. Vacío: todas las etiquetas.",
   "The labels of the System in OpenCTI.": "Las etiquetas del Sistema en OpenCTI.",
@@ -24209,14 +24208,9 @@
   "Hide details": "Ocultar detalles",
   "Production change": "Cambio en producción",
   "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activado: la cuenta que Defender ve conectada con más frecuencia pasa a ser el responsable del activo; el usuario principal de Intune prevalece en el mismo dispositivo. Dato personal: déjelo desactivado salvo que su política lo permita.",
-  "Search markings...": "Buscar marcados...",
-  "No markings available": "No hay marcados disponibles",
-  "No matching markings.": "Ningún marcado coincide.",
-  "The markings could not be read from {module}.": "No se pudieron leer los marcados de {module}.",
-  "Reading the markings from {module}...": "Leyendo los marcados de {module}...",
-  "Marking not read": "Marcado no leído",
-  "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "Se aplican a cada objeto enviado a {module}: sistemas, software, vulnerabilidades y sus relaciones. Ninguno: sin marcado.",
-  "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "Nada nuevo: {count, plural, one {# hallazgo coincidente ya está} other {# hallazgos coincidentes ya están}} en {module}.",
-  "Nothing found: no open finding matches the filters on the pushed assets.": "Nada encontrado: ningún hallazgo abierto coincide con los filtros en los activos enviados.",
-  "The last run read only part of the findings, so it withdrew nothing.": "La última ejecución solo leyó una parte de los hallazgos, por lo que no retiró nada."
+  "Agent read, next try {date}, {agent}: {what}": "Lectura de un agente, próximo intento el {date}, {agent}: {what}",
+  "Agent read by {agent}: {what}": "Lectura del agente {agent}: {what}",
+  "Agent read, next try {date}: {what}": "Lectura de un agente, próximo intento el {date}: {what}",
+  "Agent read: {what}": "Lectura de un agente: {what}",
+  "Agent read (list cell)": "Lectura de agente"
 }
