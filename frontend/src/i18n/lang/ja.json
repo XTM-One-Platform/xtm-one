@@ -24257,5 +24257,10 @@
   "No field to map: the project's fields were not read.": "対応付けるフィールドがありません。プロジェクトのフィールドを読み取れませんでした。",
   "Reading the project's fields…": "プロジェクトのフィールドを読み込み中…",
   "{count, plural, one {At most # field can be mapped.} other {At most # fields can be mapped.}}": "{count, plural, other {対応付けできるフィールドは最大 # 個です。}}",
-  "Every field of the create screen is mapped.": "作成画面のすべてのフィールドが対応付けられています。"
+  "Every field of the create screen is mapped.": "作成画面のすべてのフィールドが対応付けられています。",
+  "None chosen: every source.": "未選択: すべてのソース。",
+  "Every source": "すべてのソース",
+  "Reading the sources...": "ソースを読み込んでいます...",
+  "No source added yet": "ソースはまだ追加されていません",
+  "No matching sources.": "一致するソースはありません。"
 }
