@@ -708,6 +708,16 @@ async def update_case(
             dismissal_answered=dismissal is not None,
             trigger_path=trigger_path,
         )
+        if case.state in OPEN_STATES and state in CLOSED_STATES:
+            from app.services import ctem_case_side_findings as side
+
+            # #4994: the side findings of the case become signals before any close; one that cannot
+            # be recorded holds the close, with the reason.
+            outcomes: list[Any] = []
+            failed = await side.record_pending_before_close(db, case, actor=actor, now=now, pending=outcomes)
+            if failed:
+                raise rules.CaseRuleError(side.held_close_message(failed))
+            side.merge_pending(events, outcomes)
     previous_owner = case.owner_user_id
     if new_owner != case.owner_user_id:
         db.add(
