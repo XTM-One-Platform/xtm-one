@@ -18432,6 +18432,7 @@
   "The assets your business cannot afford to lose.": "事業が失うわけにいかない資産。",
   "The intelligence needs your agents follow.": "エージェントが従うインテリジェンス要件。",
   "Markings": "マーキング",
+  "Choose markings": "マーキングを選択",
   "Creator": "作成者",
   "Only Systems with one of these labels. Empty: every label.": "これらのラベルのいずれかを持つシステムのみ。空: すべてのラベル。",
   "The labels of the System in OpenCTI.": "OpenCTI でのシステムのラベル。",
@@ -24207,5 +24208,13 @@
   "Deadline {date}": "期限: {date}",
   "Hide details": "詳細を隠す",
   "Production change": "本番環境の変更",
-  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "オン: Defender が最も頻繁にログオンを確認したアカウントが資産の担当者になります。同じデバイスでは Intune のプライマリ ユーザーが優先されます。個人データです。ポリシーで許可されていない限りオフのままにしてください。"
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "オン: Defender が最も頻繁にログオンを確認したアカウントが資産の担当者になります。同じデバイスでは Intune のプライマリ ユーザーが優先されます。個人データです。ポリシーで許可されていない限りオフのままにしてください。",
+  "Search markings...": "マーキングを検索...",
+  "No markings available": "利用できるマーキングはありません",
+  "No matching markings.": "一致するマーキングはありません。",
+  "The markings could not be read from {module}.": "{module} からマーキングを読み取れませんでした。",
+  "Set on every object pushed to {module}: systems, software, vulnerabilities and their relationships. None: unmarked.": "{module} に送信するすべてのオブジェクト (システム、ソフトウェア、脆弱性、それらのリレーションシップ) に設定されます。なし: マーキングなし。",
+  "Nothing new: {count, plural, one {# matching finding is} other {# matching findings are}} already in {module}.": "新規なし: 一致する検出事項 {count, plural, other {# 件}} はすでに {module} にあります。",
+  "Nothing found: no open finding matches the filters on the pushed assets.": "該当なし: 送信した資産でフィルターに一致する未解決の検出事項はありません。",
+  "The last run read only part of the findings, so it withdrew nothing.": "前回の実行では検出事項の一部しか読み取れなかったため、何も取り下げていません。"
 }
