@@ -266,6 +266,66 @@ async def _targets_of_type(
     return rows[:_TRACE_TARGETS_MAX_PER_TYPE], total, None
 
 
+#: Injects listed per answer by default and at most (offset pages the rest).
+_LIST_PAGE_DEFAULT = 20
+_LIST_PAGE_MAX = 50
+
+
+async def _list_page(
+    base_url: str, headers: dict[str, str], path: str, search: str, page: int, size: int
+) -> tuple[list[dict[str, Any]], int | None, str | None]:
+    """One page of the inject search: (rows, totalElements when given, error)."""
+    resp, err = await _api(
+        base_url,
+        headers,
+        "post",
+        path,
+        "list injects",
+        json=_search_body(page=page, size=size, text_search=search),
+    )
+    if err or resp is None:
+        return [], None, err or "list injects: no answer"
+    data = resp.json()
+    rows = data.get("content", []) if isinstance(data, dict) else data
+    rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    total = data.get("totalElements") if isinstance(data, dict) else None
+    return rows, total if isinstance(total, int) else None, None
+
+
+async def _list_injects(
+    base_url: str, headers: dict[str, str], path: str, search: str, limit: int | None, offset: int
+) -> str:
+    """A window (offset, limit up to 50) of the injects, headed by the window and the total."""
+    size = max(1, min(limit or _LIST_PAGE_DEFAULT, _LIST_PAGE_MAX))
+    offset = max(0, int(offset or 0))
+    page, skip = divmod(offset, size)
+    rows, total, err = await _list_page(base_url, headers, path, search, page, size)
+    if err:
+        return err
+    window = rows[skip:]
+    if skip and len(rows) == size and (total is None or offset + len(window) < total):
+        more, more_total, err = await _list_page(base_url, headers, path, search, page + 1, size)
+        if err:
+            return err
+        window += more[: size - len(window)]
+        total = total if total is not None else more_total
+    if not window:
+        if offset and total is not None:
+            return f"offset {offset} is past the last inject: {total} inject(s) in all."
+        return "No injects found." if not offset else f"No injects at offset {offset}."
+    last = offset + len(window)
+    head = f"Injects {offset + 1}-{last}"
+    if total is not None:
+        head += f" of {total}"
+        head += f", offset={last} for the next page:" if last < total else ":"
+    else:
+        head += f", offset={last} for the next page:" if len(window) == size else ":"
+    lines = [head]
+    for i in window:
+        lines.append(f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) enabled={i.get('inject_enabled')}")
+    return "\n".join(lines)
+
+
 def _status_counts(statuses: list[tuple[str, str]]) -> list[str]:
     """'TYPE N: STATUS n, ...' per target type, statuses by count."""
     by_type: dict[str, dict[str, int]] = {}
@@ -1039,24 +1099,7 @@ def register(
             return body
 
         if action == "list":
-            resp, err = await _api(
-                base_url, headers, "post", f"{base}/injects/simple",
-                "list injects",
-                json=_search_body(size=min(limit or 20, 50), text_search=search),
-            )
-            if err:
-                return err
-            data = resp.json()
-            items = data.get("content", data) if isinstance(data, dict) else data
-            if not items:
-                return "No injects found."
-            lines = [f"Injects ({len(items)}):"]
-            for i in items:
-                lines.append(
-                    f"- {i.get('inject_title', '?')} (id: {i.get('inject_id')}) "
-                    f"enabled={i.get('inject_enabled')}"
-                )
-            return "\n".join(lines)
+            return await _list_injects(base_url, headers, f"{base}/injects/simple", search, limit, offset)
 
         if action == "get":
             if not inject_id:
@@ -1379,7 +1422,7 @@ def register(
                     "offset": {
                         "type": "integer",
                         "default": 0,
-                        "description": "get/status: char offset of a cut answer; target_traces: first target (limit per answer, default 100).",
+                        "description": "get/status: char offset of a cut answer; list, target_traces: first row (limit per answer).",
                     },
                     "copy_purpose": PURPOSE_PARAM,
                 },
