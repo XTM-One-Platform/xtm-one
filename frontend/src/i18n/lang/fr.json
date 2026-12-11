@@ -24207,5 +24207,14 @@
   "Deadline {date}": "Échéance {date}",
   "Hide details": "Masquer les détails",
   "Production change": "Changement en production",
-  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activé : le compte que Defender voit le plus souvent connecté devient le responsable de l'actif ; l'utilisateur principal Intune l'emporte sur le même appareil. Donnée personnelle : laissez-le désactivé sauf si votre politique l'autorise."
+  "On: the account Defender most often sees logged on becomes the asset owner; an Intune primary user wins on the same device. Personal data: keep it off unless your policy allows it.": "Activé : le compte que Defender voit le plus souvent connecté devient le responsable de l'actif ; l'utilisateur principal Intune l'emporte sur le même appareil. Donnée personnelle : laissez-le désactivé sauf si votre politique l'autorise.",
+  "Asset names": "Noms des actifs",
+  "Among the case's assets, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Parmi les actifs du cas, l'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
+  "The case's signals name no asset: across the organization, the asset inventory reports {product} on {assets, plural, one {# asset} other {# assets}} in {versions, plural, one {# version} other {# versions}}.": "Les signaux du cas ne nomment aucun actif : dans toute l'organisation, l'inventaire des actifs signale {product} sur {assets, plural, one {# actif} other {# actifs}} en {versions, plural, one {# version} other {# versions}}.",
+  "{count, plural, one {# other asset runs {product} outside this case and is not counted} other {# other assets run {product} outside this case and are not counted}}": "{count, plural, one {# autre actif exécute {product} hors de ce cas et n'est pas compté} other {# autres actifs exécutent {product} hors de ce cas et ne sont pas comptés}}",
+  "Assets outside this case": "Actifs hors de ce cas",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} et {count, plural, one {# autre} other {# autres}}",
+  "{count, plural, one {and # more asset} other {and # more assets}}": "{count, plural, one {et # autre actif} other {et # autres actifs}}",
+  "{count, plural, one {On # asset the sources disagree: the newest reading counts, the older one is not counted} other {On # assets the sources disagree: the newest reading counts, the older ones are not counted}}": "{count, plural, one {Sur # actif, les sources divergent : la lecture la plus récente compte, l'ancienne n'est pas comptée} other {Sur # actifs, les sources divergent : la lecture la plus récente compte, les anciennes ne sont pas comptées}}",
+  "{asset}: {source} read {version} on {date}; {olderSource} read {olderVersion} on {olderDate}": "{asset} : {source} a lu {version} le {date} ; {olderSource} a lu {olderVersion} le {olderDate}"
 }
