@@ -2895,7 +2895,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "state": state_enum,
                     "priority": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
                     "owner_user_id": {"type": "string", "description": "Only the cases this user owns."},
-                    "asset": {"type": "string", "description": "Only the cases with an issue on this asset name."},
+                    "asset": {"type": "string", "description": "Cases with an issue on this asset."},
                     "signal_type": {
                         "type": "array",
                         "items": {"type": "string", "enum": list(_SIGNAL_TYPE_VALUES)},
@@ -3193,7 +3193,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                 },
                                 "sources": {
                                     "type": "object",
-                                    "description": "Figure to its what-if or plan; expected_loss: the pair's one source.",
+                                    "description": "Figure to its what-if or plan; expected_loss: one source.",
                                     "additionalProperties": {"type": "string", "maxLength": _rd.SOURCE_LIMIT},
                                 },
                                 "version_source": {
@@ -3238,7 +3238,7 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     "steps": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Approved remediation steps, in order (create/recreate).",
+                        "description": "Approved steps, in order (create/recreate).",
                     },
                 },
                 "required": ["case_id"],
