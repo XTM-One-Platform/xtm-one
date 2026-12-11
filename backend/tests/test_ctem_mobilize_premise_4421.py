@@ -49,8 +49,15 @@ class _Db:
         return SimpleNamespace(
             all=lambda: [],
             scalar=lambda: 0,
-            scalars=lambda: iter(items),
+            scalars=lambda: _Scalars(items),
         )
+
+
+class _Scalars(list):
+    """A ``ScalarResult`` stand-in: iterable like the old fake and with ``all()`` like SQLAlchemy's (#4974)."""
+
+    def all(self) -> list[object]:
+        return list(self)
 
 
 def _item(case: Any, *, payload: dict[str, Any] | None = None, description: str = "", status: str = "blocked") -> Any:

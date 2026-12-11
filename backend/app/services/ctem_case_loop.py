@@ -2096,6 +2096,7 @@ def record_ticket(
     actor: str = rules.SYSTEM_ACTOR,
     now: datetime | None = None,
     sync: dict[str, Any] | None = None,
+    gated: bool = False,
 ) -> CtemCase:
     """Write or update a ticket reference on *case* (#891).
 
@@ -2108,6 +2109,9 @@ def record_ticket(
     *sync* (#917) is the sync record of a ticket the sync layer manages:
     ``{state, since, error, fix, provider, correlation, external_status}``; it
     replaces the stored one and alone never raises a ``ticket`` event.
+
+    *gated* (#4974): the case waits on an open gate (``ctem_gate_order.waits_on_gate``); the
+    ``ticket`` event is still written, the case stays in ``waiting_decision``.
     """
     integration = (integration or "").strip()[:80]
     key = (key or "").strip()[:120]
@@ -2158,7 +2162,9 @@ def record_ticket(
             evidence=f"{integration}:{key}",
         )
     )
-    moved = case_status.after_ticket(case, now, status=status, actor=actor, evidence=f"{integration}:{key}")
+    moved = case_status.after_ticket(
+        case, now, status=status, actor=actor, evidence=f"{integration}:{key}", gated=gated
+    )
     if moved is not None:
         db.add(moved)
     return case

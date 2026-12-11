@@ -251,6 +251,17 @@ async def open_gate_item_keys(db: Any, case_id: str) -> set[str]:
     return {str(key) for key in rows.scalars().all() if key}
 
 
+async def waits_on_gate(db: Any, case: Any) -> bool:
+    """Whether *case* waits on a person at an open gate (#4974): ``waiting_decision`` with an open decision item.
+
+    A ticket write reads it before moving the case: a ticket that moves under an open gate never
+    takes the case out of ``waiting_decision``. Any other state answers ``False`` with no read.
+    """
+    if getattr(case, "state", None) != "waiting_decision":
+        return False
+    return bool(await open_gate_item_keys(db, str(case.id)))
+
+
 def mobilize_blocked_message(waiting: list[str]) -> str:
     """The warning on a mobilize decision filed before its review and validation are answered. Pure."""
     return (

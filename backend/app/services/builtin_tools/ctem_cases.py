@@ -1601,8 +1601,18 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
 
                 # The declared ticketing integration is stored by its id, so the sync adopts the ticket (#3112).
                 integration = await ctem_ticketing.declared_integration_key(db, case, integration)
+                from app.services.ctem_gate_order import waits_on_gate
+
+                # #4974: a ticket written under an open gate leaves the case in waiting_decision.
                 case_loop.record_ticket(
-                    db, case, integration=integration, key=key, url=url or None, status=status, actor=agent_id
+                    db,
+                    case,
+                    integration=integration,
+                    key=key,
+                    url=url or None,
+                    status=status,
+                    actor=agent_id,
+                    gated=await waits_on_gate(db, case),
                 )
                 await db.commit()
                 committed = True
