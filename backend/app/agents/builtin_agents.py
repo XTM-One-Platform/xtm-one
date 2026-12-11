@@ -3575,7 +3575,9 @@ CTEM_SIDE_FINDING_COVERAGE_RULE = (
     "asset set to that exact asset name, once per asset, and cite the case id and state of any "
     "case it returns that is open or was closed in the last 7 days; an asset whose cases you did "
     "not read is written 'coverage not checked'. Never write 'untracked', 'nothing tracks it' or "
-    "'no case' without that read."
+    "'no case' without that read. Record every side finding in update_ctem_case side_findings "
+    "(subject, subject_kind, trigger_path, source, evidence), never only in a note: each becomes a "
+    "signal, and a close is held until it is recorded."
 )
 
 

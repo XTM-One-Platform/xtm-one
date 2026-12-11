@@ -1083,9 +1083,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
         risk: dict[str, Any] | None = None,
         request_loop: bool = False,
         expected_state: str = "",
+        side_findings: list[dict[str, Any]] | None = None,
     ) -> str:
         from app.core.database import async_session
         from app.services import ctem_case_loop as case_loop
+        from app.services import ctem_case_side_findings as side
         from app.services import ctem_case_write_guard as write_guard
         from app.services import ctem_cases as rules
         from app.services import ctem_cases_store as store
@@ -1107,6 +1109,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
             due = _when(due_at)
         except ValueError:
             return "due_at must be an ISO-8601 date and time."
+        try:
+            # #4994: a side finding is checked against the signal rules before any write.
+            findings = side.parse(side_findings)
+        except side.SideFindingError as exc:
+            return f"Refused: {exc}. Nothing was changed."
         committed = False
         try:
             async with async_session() as db:
@@ -1216,6 +1223,31 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         )
                 # A reassignment by the agent raises ctem_case.owner_changed after the commit (#4053).
                 owner_events = case_loop.PendingEvents()
+                side_written: list[dict[str, Any]] = []
+                if findings:
+                    # #4994: recorded as signals at once, before a close this call asks for reads them.
+                    outcomes: list[Any] = []
+                    for finding in findings:
+                        event, refused = await side.record(
+                            db,
+                            case,
+                            finding,
+                            actor=agent_id or rules.SYSTEM_ACTOR,
+                            now=datetime.now(UTC),
+                            recorded_via="tool",
+                            agent_id=agent_id,
+                            pending=outcomes,
+                        )
+                        side_written.append(
+                            {
+                                "subject": finding.subject,
+                                "signal": getattr(event, "issue", None),
+                                "recorded": refused is None,
+                                "why": refused,
+                            }
+                        )
+                    side.merge_pending(owner_events, outcomes)
+                    await db.flush()
                 await store.update_case(
                     db,
                     case,
@@ -1336,11 +1368,13 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                                     ("evidence_request", evidence_request),
                                     ("risk", risk),
                                     ("request_loop", request_loop or None),
+                                    ("side_findings", side_findings or None),
                                 )
                                 if value not in (None, "") and name not in unchanged
                             ),
                             "unchanged": unchanged,
                             "history_written": written,
+                            **({"side_findings": side_written} if side_written else {}),
                         }
                     }
                 )
@@ -3137,6 +3171,11 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                         "description": "Open case: rerun the loop; needs reason.",
                     },
                     "expected_state": {"type": "string", "description": "State read; refused if moved"},
+                    "side_findings": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Other subjects: subject,subject_kind,trigger_path,source,evidence",
+                    },
                 },
                 "required": ["case_id"],
             },

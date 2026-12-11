@@ -152,6 +152,19 @@ REVIEWED_ESCAPES: dict[str, str] = {
         "the license verdicts and flow_requires_ai only read; reached past the depth "
         "since flow agents (#4749) deepened the shared summaries of the flow code"
     ),
+    r"depth limit at (_read_asset_rows|_read_scope_ids) in app\.services\.ctem_case_versions\._read_newest_versions": (
+        "version reads only; reached past the depth since a case close records its side findings first "
+        "(#4994); the PATCH and bulk case routes commit after update_case before answering"
+    ),
+    r"depth limit at _waiting_on in app\.services\.ctem_case_delete\._waiting_items": (
+        "reads the items a case close cancels; past the depth since #4994; the case routes commit "
+        "after update_case before answering"
+    ),
+    r"depth limit at (home_fleet_defaults|person_of_work_item|resolve_declaration|units_of_ctem_case_item) in "
+    r"app\.services\.roi_records\.record_work_item_units": (
+        "the ROI units of a cancelled case item: reads, then rows added in the caller's transaction, "
+        "which the case routes commit after update_case before answering (past the depth since #4994)"
+    ),
     r"db\.run_sync\(\) in app\.a2a\.hooks\.converge_exposures": (
         "the A2A exposure converge (#11786) adds exposures and notices on the caller's "
         "session; its route callers, create_integration (provision_settings) and "

@@ -1451,6 +1451,29 @@ async def rescope(
             if held:
                 through_held.pop()
             continue
+        # #4994: the case's side findings become signals before the close; one that cannot be recorded
+        # turns the close into a proposed close, the reason in the history.
+        from app.services import ctem_case_side_findings as side
+
+        recorded: list[Any] = []
+        unrecorded = await side.record_pending_before_close(
+            db, locked, actor=actor or rules.SYSTEM_ACTOR, now=at, pending=recorded
+        )
+        side.merge_pending(pending, recorded)
+        if unrecorded:
+            closing.pop()
+            by_reason[why] -= 1
+            if held:
+                through_held.pop()
+            proposing.append(str(case.id))
+            await _propose_close(
+                db,
+                locked,
+                reason=f"{side.held_close_message(unrecorded)}; {EVIDENCE_LEAD}: no longer holds: {why}",
+                resolution=close_resolution(why),
+                now=at,
+            )
+            continue
         evidence_text = (
             f"{lead}; threshold {stale_days} days (profile version {version_no}); decided {at.isoformat()}: "
             + "; ".join(lines)
