@@ -1586,36 +1586,61 @@ async def case_ids_with_prefix(
 
 
 async def case_ids_for_validation_ref(
-    db: AsyncSession, *, organization_id: uuid.UUID, provider: str, ref: str, limit: int = 5
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    provider: str,
+    ref: str,
+    limit: int = 5,
+    include_closed: bool = False,
 ) -> list[uuid.UUID]:
     """The open cases whose validations name *ref* from *provider* (#2393), at most *limit*.
 
     The detection desk finds the case a simulation validates by the simulation id the
     loop recorded with ``record_ctem_case_validation``. The JSON list is read in Python:
     a case holds a handful of validations and the open cases of one organization are few.
+
+    *include_closed* (#4819): when no open case names the ref, the closed ones are read too,
+    because the loop usually resolves a case on a ``not_exposed`` result before the desk run
+    reaches its gaps. Open matches always win; among closed matches the most recently closed
+    answers alone, and several closed at the same instant are all returned (never guessed).
     """
     wanted_provider, wanted_ref = (provider or "").strip(), (ref or "").strip()
     if not wanted_provider or not wanted_ref:
         return []
+    states = (*OPEN_STATES, *CLOSED_STATES) if include_closed else OPEN_STATES
     rows = await db.execute(
-        select(CtemCase.id, CtemCase.validations, CtemCase.demo).where(
+        select(CtemCase.id, CtemCase.validations, CtemCase.demo, CtemCase.state, CtemCase.state_since).where(
             CtemCase.organization_id == organization_id,
-            CtemCase.state.in_(OPEN_STATES),
+            CtemCase.state.in_(states),
             # A staged demo is never matched; a copy gone live (#3528) is, as in production.
             or_(CtemCase.demo.is_(False), CtemCase.demo_live.is_(True)),
         )
     )
     found: list[uuid.UUID] = []
     copies: list[uuid.UUID] = []
-    for case_id, validations, demo in rows.all():
-        if any(
+    closed: list[tuple[datetime, uuid.UUID]] = []
+    closed_copies: list[tuple[datetime, uuid.UUID]] = []
+    for case_id, validations, demo, state, since in rows.all():
+        if not any(
             isinstance(v, dict) and v.get("provider") == wanted_provider and v.get("ref") == wanted_ref
             for v in validations or []
         ):
+            continue
+        if state in CLOSED_STATES:
+            (closed_copies if demo else closed).append((since, case_id))
+        else:
             (copies if demo else found).append(case_id)
     # A copy reset to mobilize keeps its source's validations: a ref both name is the source's
     # simulation, so a production case wins; a live copy answers only a ref no production case names.
-    return (found or copies)[: max(1, limit)]
+    opened = found or copies
+    if opened or not include_closed:
+        return opened[: max(1, limit)]
+    shut = closed or closed_copies
+    if not shut:
+        return []
+    latest = max(since for since, _case_id in shut)
+    return [case_id for since, case_id in shut if since == latest][: max(1, limit)]
 
 
 @dataclass(frozen=True)

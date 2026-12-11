@@ -33,6 +33,7 @@ from ._common import (
     _relation_ids,
     _search_body,
     extra_target_ids,
+    inject_content_expectations_refusal,
     inject_read_answer,
     inject_targets_line,
     json_window,
@@ -1067,6 +1068,9 @@ def register(
                 body = _inject_input(for_create=action == "create")
             except ValueError as exc:
                 return f"content / depends_on must be valid JSON: {exc}"
+            expectations_refusal = inject_content_expectations_refusal(body.get("inject_content"))
+            if expectations_refusal:
+                return expectations_refusal
             targets_note = ""
             if "inject_content" in body:
                 assets, groups, targets_note, targets_err = mirror_content_targets(
@@ -1146,6 +1150,9 @@ def register(
                 changes = _inject_input(for_create=False)
             except ValueError as exc:
                 return f"content / depends_on must be valid JSON: {exc}"
+            expectations_refusal = inject_content_expectations_refusal(changes.get("inject_content"))
+            if expectations_refusal:
+                return expectations_refusal
             if "inject_content" in changes:
                 assets, groups, _, targets_err = mirror_content_targets(
                     changes["inject_content"], asset_ids, asset_group_ids
@@ -1333,7 +1340,13 @@ def register(
                     "title": {"type": "string"},
                     "description": {"type": "string"},
                     "injector_contract_id": {"type": "string", "description": "Injector contract (inject type) ID."},
-                    "content": {"type": "string", "description": "Inject content as a JSON object string."},
+                    "content": {
+                        "type": "string",
+                        "description": (
+                            "Inject content as a JSON object string. Its expectations, when given, is an array "
+                            "of objects (expectation_type, expectation_name, expectation_score), never type names."
+                        ),
+                    },
                     "depends_duration": {"type": "integer", "description": "Delay in seconds from simulation start."},
                     "parent_inject_id": {"type": "string", "description": "Chain this inject AFTER the given parent inject to build an attack path (the dependency graph renders as the live attack-path map). On create the child is bound automatically."},
                     "parent_condition": {"type": "string", "enum": ["success", "failure"], "default": "success", "description": "Gate the chain on the parent having executed ('success', default) or not ('failure')."},

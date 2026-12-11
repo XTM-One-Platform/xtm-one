@@ -77,6 +77,16 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     "easm": {"label": "External attack surface", "integration_types": ("asm",)},
     "vulnerability_intelligence": {"label": "Vulnerability intelligence", "integration_types": ("threat_intel",)},
     "asset_inventory": {"label": "Asset inventory", "integration_types": ("cmdb", "endpoint_management")},
+    # The device-management (MDM) integration itself (Intune): the configuration and compliance
+    # policies a workstation fix is read from and carried by (#4771). Apart from the asset
+    # inventory, whose built-in XTM One option never stands in for a policy read.
+    # ``read_only_by_default``: a slot bind marks the binding read-only, so pushing a policy
+    # stays an explicit read-write choice of the operator, under ctem.production_change.
+    "device_management": {
+        "label": "Device management",
+        "integration_types": ("endpoint_management",),
+        "read_only_by_default": True,
+    },
     "siem": {"label": "SIEM", "integration_types": ("siem",)},
     # Open-web research (Brave Search, Google Search): vendor advisories, fixed versions,
     # public exploits, in-the-wild reporting (#2728). Optional: an empty slot fails nothing.
@@ -92,7 +102,8 @@ ROLE_SLOTS: dict[str, tuple[str, ...]] = {
     # pushed to the EDR in prevention mode, a rule deployed, under ctem.production_change.
     # Search engine (#2728): the roles that gain from open-web research, each told how
     # by the ctem-web-research skill (WEB_RESEARCH_ROLES).
-    "Mobilization": ("ticketing", "notification", "edr_xdr", "siem", "search_engine"),
+    # Device management (#4771): the configuration and compliance policies of a workstation fix.
+    "Mobilization": ("ticketing", "notification", "edr_xdr", "siem", "device_management", "search_engine"),
     "Validation": ("edr_xdr", "scanner", "easm", "application_security", "search_engine"),
     "Triage": (
         "vulnerability_intelligence",
@@ -509,6 +520,38 @@ def members_to_write(state: Any, *, override_custom: bool) -> list[str]:
     :class:`TypeState` or its API model (same ``members`` fields).
     """
     return [m.member_id for m in state.members if m.can_edit and (override_custom or not m.custom)]
+
+
+def read_only_after_bind(
+    capability: str, read_only: Mapping[str, Any] | None, integrations: Iterable[IntegrationRef]
+) -> dict[str, list[str]] | None:
+    """*read_only* with *integrations* marked read-only when *capability* binds read-only by default (#4771).
+
+    The shape of ``Agent.integration_read_only`` (``{provider: [ids]}``); any
+    other capability returns *read_only* unchanged. ``None`` when nothing is read-only.
+    """
+    held = bound_ids(read_only)
+    if CAPABILITIES.get(capability, {}).get("read_only_by_default"):
+        for integration in integrations:
+            held.setdefault(integration.provider, set()).add(integration.integration_id)
+    out = {provider: sorted(ids) for provider, ids in held.items() if ids}
+    return out or None
+
+
+def read_only_after_unbind(
+    capability: str, read_only: Mapping[str, Any] | None, integration_ids: Iterable[str]
+) -> dict[str, list[str]] | None:
+    """*read_only* without *integration_ids* when *capability* binds read-only by default (#4771).
+
+    The mark a slot bind wrote leaves with the binding, so a later bind
+    through another path starts from the agent's own choice.
+    """
+    held = bound_ids(read_only)
+    if CAPABILITIES.get(capability, {}).get("read_only_by_default"):
+        gone = {str(i) for i in integration_ids}
+        held = {provider: ids - gone for provider, ids in held.items()}
+    out = {provider: sorted(ids) for provider, ids in held.items() if ids}
+    return out or None
 
 
 def bindings_without(

@@ -2531,7 +2531,13 @@ detection set live only in a draft until a person validates it. Every draft a
 run created or extended gets one `needs_human` item keyed
 `opencti:pir-desk:approval:draft:<draft id>` (`DRAFT_APPROVAL_PREFIX`), read
 first and created with dedupe so a draft is asked about once, and counted in
-`approval_items`; `opencti:pir-desk:state` stores the draft id next to the case
+`approval_items`. A run that extends a draft whose item is still open (#4764)
+files no second item: it runs the marking check again on the draft as it
+stands, then rewrites that item's ask card with `update_work_item(ask=...)`
+(question unchanged, current contents by type, this run's additions, the
+marking result, options and recommendation), counted in
+`approval_items_refreshed`, so a validate answer never covers content the
+person was not shown; `opencti:pir-desk:state` stores the draft id next to the case
 id of each PIR. Every desk prompt starts with the case check (`_CASE_CHECK`):
 the stored draft is read with `get_opencti_draft_info` and the case in the
 live data; a validated draft keeps the live case and clears the draft id; a

@@ -177,6 +177,7 @@ from .filtering import (
     set_orchestrator_arsenal_writes,
     set_orchestrator_phase_counter,
     set_orchestrator_session_actions,
+    strip_openaev_run_scoped_tools,
     strip_openaev_write_tools,
 )
 from .fimi_math import (
@@ -614,6 +615,7 @@ __all__ = [
     "set_orchestrator_arsenal_writes",
     "set_orchestrator_phase_counter",
     "set_orchestrator_session_actions",
+    "strip_openaev_run_scoped_tools",
     "strip_openaev_write_tools",
 ]
 

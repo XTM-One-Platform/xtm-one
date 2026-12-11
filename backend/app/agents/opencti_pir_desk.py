@@ -167,6 +167,8 @@ _RUN_SCHEMA: dict[str, Any] = {
         "hunt_packages": {"type": "array", "items": {"type": "string"}},
         "detections": {"type": "array", "items": {"type": "string"}},
         "approval_items": {"type": "array", "items": {"type": "string"}},
+        # #4764: the open approval items whose ask card this run rewrote to the draft as it stands.
+        "approval_items_refreshed": {"type": "array", "items": {"type": "string"}},
         "hunt_hits": {
             "type": "array",
             "items": {"type": "string"},
@@ -271,6 +273,23 @@ _UNFINISHED = (
     "complete ask card instead. Never create a work item with no owner and no ask."
 )
 
+#: #4834: a run never waits out a delegated child: the child inherits the run's budget, so the
+#: wait ends both at their deadline with the summary unwritten. State and cards are written
+#: first; a child still running is handed to the follow-up item (an open item naming the task
+#: keeps it alive, #4555) and collected by the Follow-up due run.
+_DELEGATE_THEN_HAND_OVER = (
+    "\nRecord first: the shared state, the draft approval card and its note, and any follow-up "
+    "item are written before any wait on a delegated task, never after it. A task you delegate "
+    "with spawn_background_task inherits this run's time budget, so it is never waited out: "
+    "check it with short waits only while it can clearly end well before this run's deadline "
+    "(at most a quarter of the budget in waits in total). When it cannot, create (or note on) "
+    f"the follow-up item keyed {FOLLOWUP_PREFIX} followed by the entity's OpenCTI id, "
+    "owner_agent_id yourself, its payload carrying the task ids as task_ids and the action "
+    "'collect the task results and file them', not_before about ten minutes ahead, then end "
+    "the run with the run JSON: the open item keeps the tasks alive and your Follow-up due "
+    "automation collects them."
+)
+
 #: #4762: a finished package whose baselines surfaced hits still owes a person a decision:
 #: one needs_human item per rule, with action-only options, never a line in missing_context or
 #: a caveat on a draft card that asks something else.
@@ -291,7 +310,7 @@ _HITS = (
 #: #3883: a draft is checked for marking downgrades, and corrected, before anyone is asked to
 #: validate it.
 _MARKING_CHECK = (
-    "Before you file a draft's approval item, run check_opencti_draft_markings on that draft. "
+    "Before you file or refresh a draft's approval item, run check_opencti_draft_markings on that draft. "
     "Each object it lists as marked lower than an object it references: raise it to the stricter "
     "marking with add_opencti_marking, or remove the citing text or link, then run the check "
     "again; file the item only once the check says no downgrade. A partial check (it says Partial "
@@ -303,7 +322,9 @@ _MARKING_CHECK = (
 )
 
 #: #3256: the standing case lives in an OpenCTI draft until a person validates it. Every
-#: staged draft is asked about once, by its own approval item.
+#: staged draft is asked about once, by its own approval item. #4764: a run that extends a
+#: draft whose item is still open re-runs the marking check and rewrites that item's ask card,
+#: so a validate answer never covers content the person was not shown.
 _DRAFT_APPROVAL = (
     "\n" + _MARKING_CHECK + " "
     "Every OpenCTI draft this run created or extended (the standing case, a hunt package, a "
@@ -311,9 +332,16 @@ _DRAFT_APPROVAL = (
     f"{DRAFT_APPROVAL_PREFIX} followed by the draft id, created with dedupe true, dedupe_by key, "
     "needs_human true and a complete ask card: the question (validate this draft into the live "
     "data?), the draft link and what it holds, the options validate and discard with their effect, "
-    "your recommendation. Read list_work_items with that correlation key first, any status: a "
-    "draft that already has its item gets no second one. Count each item you created in "
-    "approval_items. Store the draft id next to the case id of its PIR in shared state "
+    "your recommendation. Read list_work_items with that correlation key first, any status, and "
+    "never create a second item for a draft. When the draft already has an open approval item, "
+    "refresh it instead: run the marking check again on the draft as it stands now, after this "
+    "run's additions, then rewrite that item's card with update_work_item and ask: the question "
+    "unchanged, a context naming what the draft holds now (counts by object type) and what this "
+    "run added, the marking check result, the options validate and discard with their effect, "
+    "and your recommendation; a note alone never changes the card. When its item is no longer "
+    "open (answered or closed), file nothing for it here: the gate answer and the draft card "
+    "check apply. Count each item you created in approval_items and each item you refreshed in "
+    "approval_items_refreshed. Store the draft id next to the case id of its PIR in shared state "
     f"{STATE_KEY}."
 )
 
@@ -392,7 +420,12 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
-            "detections built." + _UNFINISHED + _HITS + _DRAFT_APPROVAL + " Answer with the run JSON."
+            "detections built."
+            + _UNFINISHED
+            + _HITS
+            + _DRAFT_APPROVAL
+            + _DELEGATE_THEN_HAND_OVER
+            + " Answer with the run JSON."
         ),
     },
     {
@@ -424,7 +457,12 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "add nothing and answer that it was filed before.\n" + _CASE_CHECK + "Run one triage of the PIR "
             "desk loop: delegate the scoring to the PIR Triage Analyst, file each match worth it in the "
             "standing case of its PIR, and when it is a top threat have the hunt package and the "
-            "detections built." + _UNFINISHED + _HITS + _DRAFT_APPROVAL + " Answer with the run JSON."
+            "detections built."
+            + _UNFINISHED
+            + _HITS
+            + _DRAFT_APPROVAL
+            + _DELEGATE_THEN_HAND_OVER
+            + " Answer with the run JSON."
         ),
     },
     {
@@ -445,12 +483,16 @@ PIR_DESK_ASSIGNMENTS: list[dict[str, Any]] = [
             "Converter the detections, then file the result in the standing case of its PIR. Complete "
             "the item with what was filed. When it still cannot be finished, write a note on it naming "
             "what remains and leave it to the next pick-up; when a person must act, park it with "
-            "needs_human true and a complete ask card. An item keyed "
+            "needs_human true and a complete ask card. An item whose payload names task_ids "
+            "(#4834) collects them first with get_task_result: finished, file their results as "
+            "above; still running, write a note and set not_before about ten minutes ahead on the "
+            "item, never a long wait; failed or gone, delegate that part again once. An item keyed "
             f"{HITS_PREFIX} is a person's decision on baseline hits, not an unfinished package: carry "
             "out the option the person chose (tune the rule: have the Detection Rule Converter tune it "
             "in its draft), then complete the item with the answer and what was done."
             + _HITS
             + _DRAFT_APPROVAL
+            + _DELEGATE_THEN_HAND_OVER
             + " Answer with the run JSON."
         ),
     },

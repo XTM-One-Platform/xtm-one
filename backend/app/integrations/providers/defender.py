@@ -49,6 +49,7 @@ import io
 import json
 import logging
 import re
+import time
 import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -80,7 +81,7 @@ from app.integrations.http import (
 )
 from app.integrations.providers.social_media import fetch_public_media
 from app.services.branding import get_cached_branding
-from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult
+from app.tools.base import CallableToolExecutor, FileContext, ToolDefinition, ToolResult, tool_call_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -519,6 +520,18 @@ _INCIDENTS_URL = f"{_GRAPH_BASE}/security/incidents"
 _INCIDENTS_PAGE_SIZE = 50
 _INCIDENTS_MAX_COUNT = 1000
 _INCIDENTS_TIMEOUT = 60
+# One call stops following pages past this many seconds and answers what it
+# read with a page token, so a long export comes back in resumable chunks.
+_INCIDENTS_TIME_BUDGET = 150
+# Inside an agent loop the call's own timeout bounds the budget too (#4830):
+# this many seconds are kept for the answer, and a page that the slowest page
+# so far says cannot finish before the limit is not started.
+_INCIDENTS_TIMEOUT_MARGIN = 10
+# What to do after a failed page, a timeout or a 5xx alike (#4770).
+_INCIDENTS_FAILURE_HINT = (
+    "Next step: do not repeat the same call; resume with the page_token above, or narrow "
+    "created_after / created_before or lower count; with output='json', try output='text'."
+)
 # A json answer longer than this is kept as a conversation file, not inlined.
 _INCIDENTS_JSON_INLINE_CHARS = 40_000
 
@@ -583,12 +596,38 @@ def _incident_resolved_time(inc: dict[str, Any]) -> str | None:
     return max(times) if times else None
 
 
+def _incidents_budget(call_timeout: float | None) -> float | None:
+    """The seconds one list_defender_incidents call may page for, when the loop's timeout bounds it.
+
+    None outside an agent loop or when the call's timeout leaves the fixed
+    budget whole: the call then pages for _INCIDENTS_TIME_BUDGET as before.
+    """
+    if call_timeout is None or call_timeout <= 0:
+        return None
+    budget = max(call_timeout - _INCIDENTS_TIMEOUT_MARGIN, call_timeout / 2)
+    return budget if budget < _INCIDENTS_TIME_BUDGET else None
+
+
 async def _get_incident_page(
-    client: Any, access_token: str, url: str, params: dict[str, Any] | None
+    client: Any, access_token: str, url: str, params: dict[str, Any] | None, deadline: float | None = None
 ) -> tuple[dict[str, Any], str | None]:
-    """One page of /security/incidents; a read that timed out is tried once more."""
+    """One page of /security/incidents; a read that timed out is tried once more.
+
+    With a *deadline* (time.monotonic), each request's timeout is capped to the
+    time left and no retry is made past it (#4830).
+    """
     err: str | None = None
     for _attempt in range(2):
+        bound: dict[str, Any] = {}
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                err = err or (
+                    f"Error: {_PROVIDER} request timed out while trying to list incidents "
+                    "(this call's time limit was reached)."
+                )
+                break
+            bound = {"timeout": min(float(_INCIDENTS_TIMEOUT), left), "max_total_seconds": left}
         resp, err = await safe_request(
             client,
             "get",
@@ -597,6 +636,7 @@ async def _get_incident_page(
             "list incidents",
             headers=_headers(access_token),
             retry_statuses=TRANSIENT_RETRY_STATUSES,
+            **bound,
             **({"params": params} if params is not None else {}),
         )
         if not err and resp is not None:
@@ -789,17 +829,29 @@ def build_tools(
         seen: set[str] = set()
         next_page: str | None = None
         cut = False
+        failure: str | None = None
+        call_timeout = tool_call_timeout()
+        budget = _incidents_budget(call_timeout)
+        # Stopped before the loop's timeout for this call: partial, resumable.
+        time_limited = False
+        slowest = 0.0
+        started = time.monotonic()
+        deadline = None if budget is None else started + budget
         async with egress_client(timeout=_INCIDENTS_TIMEOUT) as client:
             while url:
-                data, err = await _get_incident_page(client, access_token, url, params)
+                page_started = time.monotonic() if deadline is not None else 0.0
+                data, err = await _get_incident_page(client, access_token, url, params, deadline)
+                if deadline is not None:
+                    slowest = max(slowest, time.monotonic() - page_started)
                 if err:
+                    # The failing page is the resume point, a call started
+                    # from a page token included (#4770).
+                    resume = url if params is None else _incidents_page_url(params, offset or 0)
                     if not incidents:
-                        return err
-                    # Say what was read and where to resume: never a partial list passed off as whole.
-                    return (
-                        f"{err}\n{len(incidents)} incident(s) were read before the failure; "
-                        f"resume with page_token={url}"
-                    )
+                        return f"{err}\nNothing was read; resume with page_token={resume}\n{_INCIDENTS_FAILURE_HINT}"
+                    # Keep what was read, labelled partial: never passed off as whole.
+                    failure, next_page = err, resume
+                    break
                 page = [i for i in (data.get("value") or []) if isinstance(i, dict)]
                 fresh = [i for i in page if str(i.get("id")) not in seen]
                 seen.update(str(i.get("id")) for i in fresh)
@@ -824,22 +876,37 @@ def build_tools(
                     next_page = None
                 if len(incidents) >= count or not next_page:
                     break
+                if time.monotonic() - started >= _INCIDENTS_TIME_BUDGET:
+                    # The page token answered below resumes past what was read.
+                    break
+                if deadline is not None and deadline - time.monotonic() < slowest:
+                    # The next page would likely outlive the call's timeout, whose
+                    # cancellation would lose everything read (#4830).
+                    time_limited = True
+                    break
                 url, params = next_page, None
+        limit_line = (
+            f"Partial result: the read stopped before this call's time limit ({int(call_timeout or 0)} s)."
+            if time_limited
+            else ""
+        )
 
         if output == "json":
             resolved = {str(inc.get("id")): when for inc in incidents if (when := _incident_resolved_time(inc))}
-            body = json.dumps(
-                {
-                    "value": incidents,
-                    "count": len(incidents),
-                    "next_page": next_page,
-                    "more_on_last_page": cut,
-                    # Derived, not a Graph field: incident id -> the latest
-                    # resolvedDateTime of its alerts, for resolved incidents.
-                    "resolved_date_times": resolved,
-                },
-                ensure_ascii=False,
-            )
+            document: dict[str, Any] = {
+                "value": incidents,
+                "count": len(incidents),
+                "next_page": next_page,
+                "more_on_last_page": cut,
+                # Derived, not a Graph field: incident id -> the latest
+                # resolvedDateTime of its alerts, for resolved incidents.
+                "resolved_date_times": resolved,
+            }
+            if failure:
+                document.update(partial=True, error=failure, hint=_INCIDENTS_FAILURE_HINT)
+            elif time_limited:
+                document.update(partial=True, stopped=limit_line, hint=_INCIDENTS_FAILURE_HINT)
+            body = json.dumps(document, ensure_ascii=False)
             if len(body) <= _INCIDENTS_JSON_INLINE_CHARS:
                 return body
             file_ref = await keep_file(
@@ -849,8 +916,14 @@ def build_tools(
                 f"{len(incidents)} incident(s) as returned by Microsoft Graph, {kilobytes(len(body.encode()))}.",
                 kept_file_line(file_ref),
             ]
+            if failure:
+                lines.append(f"Partial result: the read stopped on an error ({failure}).")
+            elif time_limited:
+                lines.append(limit_line)
             if next_page:
                 lines.append(f"More incidents remain: page_token={next_page}")
+            if failure or time_limited:
+                lines.append(_INCIDENTS_FAILURE_HINT)
             lines.append(rest_of_file_hint(file_ref))
             return ToolResult(tool_call_id="", content="\n".join(lines))
 
@@ -871,10 +944,16 @@ def build_tools(
             incidents.sort(key=lambda inc: str(inc.get("createdDateTime") or ""), reverse=True)
         text = format_entity_list(incidents, _fmt, noun="incident")
         # Every mode says when the read stopped before Graph was exhausted.
+        if failure:
+            text += f"\nPartial result: the read stopped on an error ({failure})."
+        elif time_limited:
+            text += f"\n{limit_line}"
         if next_page:
             text += f"\nMore incidents remain: call again with page_token={next_page}"
         elif cut:
             text += f"\nMore incidents remain past count={count}: call again with a larger count."
+        if failure or time_limited:
+            text += f"\n{_INCIDENTS_FAILURE_HINT}"
         return text
 
     async def get_defender_incident(

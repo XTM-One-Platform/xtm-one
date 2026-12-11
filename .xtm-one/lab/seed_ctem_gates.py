@@ -67,19 +67,19 @@ REMEDIATION_OPTIONS = [
     {
         "key": "A",
         "label": "Patch FortiOS to 7.4.5 on the edge firewalls",
-        "effect": "not priced: no OpenCRQ scenario on this asset; residual risk low; time to apply 2 days; "
+        "effect": "residual risk: low; time to apply 2 days; not priced: no OpenCRQ scenario on this asset; "
         "pre-approved runbook Patch edge firewall (lab)",
     },
     {
         "key": "B",
         "label": "Disable the SSL VPN portal until the patch",
-        "effect": "residual risk medium; time to apply 1 hour; applies beyond this case; "
+        "effect": "residual risk: medium; time to apply 1 hour; applies beyond this case; "
         "before applying: tell the remote staff; plan a maintenance window",
     },
     {
         "key": "C",
         "label": "Accept the risk for 30 days",
-        "effect": "residual risk high; time to apply immediate; not undone by reopening the case",
+        "effect": "residual risk: high; time to apply immediate; not undone by reopening the case",
     },
 ]
 #: (gate key, correlation key prefix, record status) of the second case (#4133).

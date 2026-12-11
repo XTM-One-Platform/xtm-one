@@ -420,6 +420,8 @@ REQUEST_TOO_LARGE_STREAMING_MESSAGE = (
 #: Bound of every free-text field of a failover leg (error text, error code).
 _LEG_TEXT_LIMIT = 200
 _LEG_CODE_LIMIT = 64
+#: Bound of the provider message a refused request adds to the run error.
+_LEG_MESSAGE_LIMIT = 160
 
 
 def _bounded(text: str, limit: int) -> str:
@@ -452,6 +454,23 @@ def _leg_error_code(exc: BaseException) -> str | None:
     return None
 
 
+#: The statuses whose provider message is the reason of the leg: a malformed
+#: request (an output schema keyword the provider refuses, #4779) fails the
+#: same way on every retry, so the run error has to say what was refused.
+_LEG_MESSAGE_STATUSES = frozenset({400, 422})
+
+
+def _leg_error_message(exc: BaseException) -> str | None:
+    """The provider's own message of an SDK error (``error.message`` of its body), if any."""
+    body = getattr(exc, "body", None)
+    if not isinstance(body, dict):
+        return None
+    nested = body.get("error")
+    source = nested if isinstance(nested, dict) else body
+    message = source.get("message")
+    return message if isinstance(message, str) and message.strip() else None
+
+
 @dataclass(frozen=True, slots=True)
 class FailoverLeg:
     """One target of an exhausted failover chain and why it failed.
@@ -472,6 +491,8 @@ class FailoverLeg:
     #: The model the call asked for when the leg was sent to another one (a
     #: primary routed to its decline fallback earlier in the run).
     requested: str | None = None
+    #: The provider's message of a refused request (HTTP 400 / 422), bounded.
+    message: str | None = None
 
     @classmethod
     def of(
@@ -519,6 +540,7 @@ class FailoverLeg:
             code=clean(_leg_error_code(exc), _LEG_CODE_LIMIT),
             error=error,
             requested=requested,
+            message=(clean(_leg_error_message(exc), _LEG_MESSAGE_LIMIT) if status in _LEG_MESSAGE_STATUSES else None),
         )
 
     @property
@@ -534,7 +556,8 @@ class FailoverLeg:
         if self.kind == "declined":
             return f"declined ({self.category})" if self.category else "declined"
         if self.kind == "http_error":
-            return f"HTTP {self.status} {self.code}" if self.code else f"HTTP {self.status}"
+            text = f"HTTP {self.status} {self.code}" if self.code else f"HTTP {self.status}"
+            return f"{text} ({self.message})" if self.message else text
         if self.kind in ("timeout", "connection"):
             return "timed out" if self.kind == "timeout" else "connection failed"
         return _bounded(self.error or "error", 80)
@@ -550,6 +573,7 @@ class FailoverLeg:
             "code": self.code,
             "error": self.error,
             "requested": self.requested,
+            "message": self.message,
         }
 
 

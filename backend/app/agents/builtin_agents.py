@@ -3468,6 +3468,25 @@ CTEM_EXPOSURE_PROOF_RULE = (
 )
 
 
+#: #4834: a delegated read longer than the run is never waited out in-run. A child spawned
+#: from an assignment run inherits the run's budget, so a wait on it ends both at their
+#: deadline with nothing recorded; the next reminder collects it instead (#4785 timer path).
+CTEM_DELEGATE_THEN_ARM_RULE = (
+    "A step you delegate as a background task (spawn_background_task) is never waited out in "
+    "this run: the task inherits this run's time budget, so a wait on it ends both runs at "
+    "their deadline with nothing recorded. Check it at most once with a short wait (one minute "
+    "at most); when it is not finished, write on the case with update_ctem_case note that the "
+    "read is running (the member, what it reads, the task id), arm the next "
+    "`ctem-loop-reminder:CASE_ID` timer with arm_timer a few minutes ahead, its payload "
+    "carrying the task id as task_id and the action 'collect the task result and record it', "
+    "and end the run: the armed timer keeps the task alive and its reminder collects it. A "
+    "reminder whose payload names a task id reads it first with get_task_result: finished, "
+    "record its result on the case and go on from that step; still running, arm the same "
+    "reminder again naming the same task and end; failed or gone, delegate the read again "
+    "once with a narrower scope, else write why on the case and go on."
+)
+
+
 def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: dict[str, Any]) -> dict[str, Any]:
     """The "Case opened or reopened" listener; *owner_filter* is its whole payload filter on ``owner_fleet``."""
     return {
@@ -3530,7 +3549,9 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "On ctem_case.validation_finished: an OpenAEV result the case waits on arrived "
             "(the openaev block names the simulation, atomic test or finding); read it in OpenAEV, write it "
             "on the case with record_ctem_case_validation (passed, not_exposed or failed; conclusive "
-            "false when what ran does not prove the exposure gone, as you read it) and "
+            "false when what ran does not prove the exposure gone, as you read it; a check that "
+            "confirms the observation but reports no weakness is not_exposed, evidence_type "
+            "validation, weakness false, never failed) and "
             "move the case's work item to its next step. " + CTEM_EXPOSURE_SOURCE_RULE + " "
             + CTEM_EXECUTION_FAILURE_RULE
             + " "
@@ -3563,7 +3584,8 @@ def _case_assignment(common: dict[str, Any], *, fleet_key: str, owner_filter: di
             "`ctem-loop-reminder:` timer for the case id (arm_timer); or a terminal case state. A next "
             "step written only as prose leaves the case waiting on nobody. Never keep an "
             "open item only in shared state. " + CTEM_CASE_NEVER_WRITES_COUNTERS + " "
-            "End with the case id, its state and the next step."
+            + CTEM_DELEGATE_THEN_ARM_RULE
+            + " End with the case id, its state and the next step."
         ),
     }
 
@@ -3585,8 +3607,10 @@ def _gate_answered_assignment(common: dict[str, Any], *, fleet_key: str) -> dict
         ),
         apply=(
             "Read the case its key names (the case id, else the case of the subject id, found with "
-            "list_ctem_cases) with get_ctem_case, and write the decision on it with "
-            "update_ctem_case gate (outcome answered, the gate, the option chosen, who answered). "
+            "list_ctem_cases) with get_ctem_case. The platform records the person's answer on the case "
+            "itself: when the newest history event of that gate is already answered, do not write it again; "
+            "otherwise write the decision with update_ctem_case gate (outcome answered, the gate, the "
+            "option chosen, who answered). "
             "The answer does not move the case: you decide its next state and set it with "
             "update_ctem_case state and the reason. Approved: run exactly what the ask covered and "
             "continue the loop from that step, writing every result on the case; the case's own work "
@@ -4002,6 +4026,8 @@ CTEM_F1_ASSIGNMENTS.append(
             "with the same action, only if the case's SLA has not passed; past it, file a needs_human "
             "`ctem:` item for the case owner instead. A reminder armed before this change counts the "
             "same. "
+            + CTEM_DELEGATE_THEN_ARM_RULE
+            + " "
             + CTEM_EXPOSURE_PROOF_RULE
             + " End on exactly one of: a needs_human `ctem:` work item for the case, an armed "
             "`ctem-loop-reminder:` timer for the case id, or a terminal case state. Only when the case "

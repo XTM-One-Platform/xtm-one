@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from pytest import MonkeyPatch
 
-from tests.test_ctem_case_tools import _REMEDIATION_OPTIONS, AGENT, env  # noqa: F401 - fixture
+from tests.test_ctem_case_tools import _REMEDIATION_OPTIONS, AGENT, SUMMARY, env  # noqa: F401 - fixture
 
 OWNER = str(uuid.uuid4())
 CALLER = uuid.uuid4()
@@ -73,7 +73,11 @@ def _fleets(
 async def _decide(env: SimpleNamespace) -> dict[str, Any]:  # noqa: F811
     body: dict[str, Any] = json.loads(
         await env.call(
-            "decide_ctem_case_remediation", case_id=str(env.case.id), options=_REMEDIATION_OPTIONS, recommendation="A"
+            "decide_ctem_case_remediation",
+            case_id=str(env.case.id),
+            summary=SUMMARY,
+            options=_REMEDIATION_OPTIONS,
+            recommendation="A",
         )
     )
     return body

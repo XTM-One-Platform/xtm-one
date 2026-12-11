@@ -33,7 +33,8 @@ interface Segment {
   fill: string;
 }
 
-function Tile({
+/** One number tile: shared with the signals configuration Overview (#4786), so the two dashboards read alike. */
+export function Tile({
   id,
   title,
   value,
