@@ -20933,6 +20933,7 @@
   "Search engine": "検索エンジン",
   "Vulnerability intelligence": "脆弱性インテリジェンス",
   "Asset inventory": "資産インベントリ",
+  "Device management": "デバイス管理",
   "External attack surface": "外部攻撃対象領域",
   "Agentic checks": "エージェントによるチェック",
   "No check round yet": "チェックはまだ実行されていません",
@@ -23986,7 +23987,8 @@
   "Other output": "その他の出力",
   "{value}, not a weakness": "{value}、弱点ではありません",
   "Chat about this case": "このケースについてチャット",
-  "Chat about this case with {agent}": "{agent} とこのケースについてチャット",
+  "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.": "ケース「{title}」の現状を平易な言葉で説明してください: 完了していること、待っていること、今私にできること。まずケースを読んでください。",
+  "Opens a chat with {agent} and asks: {prompt}": "{agent} とのチャットを開き、次のように尋ねます: {prompt}",
   "The chat about this case could not be opened": "このケースのチャットを開けませんでした",
   "No fleet runs this case": "このケースを担当するフリートはありません",
   "The fleet running this case has no orchestrator to chat with": "このケースを担当するフリートにはチャットできるオーケストレーターがありません",
@@ -24150,6 +24152,5 @@
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, other {# 件の送信先で失敗}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {記録されたシグナルはありません} other {# 件のシグナルを記録}}",
   "{count, plural, one {# source added} other {# sources added}}": "{count, plural, other {# 件のソースを追加済み}}",
-  "No source matches": "一致するソースはありません",
-  "Type the value for “{option}” (required)": "「{option}」の値を入力（必須）"
+  "No source matches": "一致するソースはありません"
 }
