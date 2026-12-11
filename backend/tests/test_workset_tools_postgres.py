@@ -673,6 +673,7 @@ _SPEC = {
     "ref_pattern": r"^## Case (\d+):",
     "title_pattern": r"^## (.+)$",
     "date_pattern": r"^Date: (\S+)",
+    "url_pattern": r"^(https?://\S+)",
     "date_order": "MDY",
 }
 
