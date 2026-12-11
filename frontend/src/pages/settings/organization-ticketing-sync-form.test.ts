@@ -63,6 +63,6 @@ describe("OrganizationTicketingSync form standard", () => {
   });
 
   it("offers on_reopen off, reopening nothing (#4935)", () => {
-    expect(SOURCE).toMatch(/\n  off: "Reopen nothing, note it on the case",/);
+    expect(SOURCE).toMatch(/\n {2}off: "Reopen nothing, note it on the case",/);
   });
 });
