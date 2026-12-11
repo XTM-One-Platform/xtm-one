@@ -464,6 +464,13 @@ severity the table gave in `severity_uncapped` and names the cap in
 ports at all (a manual signal) is not read as no exposure; a host answering on
 a port, or a new port finding, follows the table.
 
+A surface signal raised by a passive TLS posture drift (`crypto_change` on its
+evidence) that names no CVE and does not flag quantum-vulnerable cryptography
+is capped at P3 the same way (#4790), `severity_capped_by` `crypto_drift`: a
+drift confirms no weakness until an active check does. A protocol version
+drift is raised at all only below the accepted floor (`CTEM_TLS_MIN_VERSION`,
+default TLS 1.2): TLS 1.3 then TLS 1.2 joins the baseline silently.
+
 ### 4.1 OpenAEV findings: the class before the policy (#4557)
 
 An OpenAEV `finding_created` signal is classified after the accepted risks
@@ -543,7 +550,7 @@ Stored as `decision` on the signal (version 1), with the state:
   "scope": {"criticality", "sources": [{"from", "name", "criticality"}], "threshold", "require_risk_scenario", "opencrq": {"connected", "note"}, "risk_scenarios": [{"id", "name"}]},
   "policy_checks": [{"rule", "value", "threshold", "passed"}],
   "severity": "P1 | P2 | P3 | null",
-  "severity_capped_by": "no_exposure_recorded (#4243, only when capped)",
+  "severity_capped_by": "no_exposure_recorded (#4243) | crypto_drift (#4790) | finding_severity_inferred_link (#4557), only when capped",
   "severity_uncapped": "P1 | P2 (#4243, only when capped)",
   "sla_hours": 24,
   "outcome": "case | watchlist | to_validate | discarded",

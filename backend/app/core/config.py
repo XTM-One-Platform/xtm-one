@@ -2756,6 +2756,13 @@ class Settings(BaseSettings):
     #     0 makes every passive exposure read not conclusive.
     ctem_passive_exposure_max_age_days: int = 7
 
+    # --- CTEM TLS version floor (#4790, services/ctem_surface_crypto.py) ---
+    #   - The lowest protocol version the policy accepts (TLS 1.2, TLS 1.3). A
+    #     service now accepting a lower version than before is a crypto drift
+    #     only when that version is below this floor; above it the new posture
+    #     joins the baseline silently. Unreadable: TLS 1.2.
+    ctem_tls_min_version: str = "TLS 1.2"
+
     # --- Workset lifecycle ---
     # A workset is a WORKSPACE, not a deliverable: a scoped corpus an agent
     # builds to answer one question, holding documents, chunks and vectors. It
