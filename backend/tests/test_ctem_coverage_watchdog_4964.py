@@ -236,8 +236,10 @@ def test_the_orchestrator_persona_records_a_fallback_scenario_before_the_gate() 
 
     persona = Path(ba.__file__).parent / "seed_data" / "agent_persona" / "ctem-threat-response-orchestrator.md"
     text = persona.read_text(encoding="utf-8")
-    assert "build it from that coverage so its results flow back to OpenCTI" in text
     assert "(#4964)" in text
+    # #5073: the fallback is OpenAEV's own build from the coverage, never a hand-built scenario no tool links.
+    assert "`manage_opencti_security_coverage` `request_build`" in text
+    assert "build it from that coverage" not in text
 
 
 # --- Acceptance 5: a waiting launch card on a case with no scenario is withdrawn; the loop files it again --------

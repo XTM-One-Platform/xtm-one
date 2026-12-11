@@ -80,7 +80,14 @@ def test_the_tool_is_offered_with_a_valid_schema() -> None:
     tool = tools[TOOL]
     assert tool.source == "integration:opencti"
     assert tool.input_schema["required"] == ["action"]
-    assert tool.input_schema["properties"]["action"]["enum"] == ["list", "get", "create", "update", "delete"]
+    assert tool.input_schema["properties"]["action"]["enum"] == [
+        "list",
+        "get",
+        "create",
+        "update",
+        "delete",
+        "request_build",
+    ]
     json.dumps(tool.input_schema)
 
 

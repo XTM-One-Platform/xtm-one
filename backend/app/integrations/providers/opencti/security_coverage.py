@@ -1,7 +1,7 @@
 """OpenCTI security coverage tools (CTEM-16, #1089).
 
 * ``manage_opencti_security_coverage`` - list, get (with results and the covered
-  vulnerabilities and attack patterns), create, update, delete.
+  vulnerabilities and attack patterns), create, update, delete, request_build.
 
 A security coverage asks OpenAEV to test an OpenCTI threat: OpenAEV builds a
 scenario from the covered object (a Grouping, a Report, an Intrusion Set, a
@@ -35,6 +35,19 @@ is built and nothing is scheduled. When the run's fleet validation gate
 created without it, and the repeat is set on the OpenAEV scenario after the
 approval (``manage_openaev_scenario`` ``schedule_recurrence``), never through
 the coverage.
+
+``request_build`` asks the validation module to build the coverage's scenario
+again when it built none (#5073): it sends the live coverage to every
+enrichment connector of ``Security-Coverage`` (``askEnrichments``), so the
+scenario OpenAEV builds is the coverage's own: its results flow back to the
+coverage and ``get`` shows its link (``external_uri``). A scenario built by
+hand is never bound to a coverage (OpenAEV sets the link only when it builds
+from the coverage), so this is the only fallback that keeps the results. It is
+idempotent: a coverage that already shows a scenario link is not sent again
+(OpenAEV would update the same scenario, never build a second one), and it is
+refused in a draft (the coverage reaches the module once the draft is
+validated) and, for a coverage with a periodicity, while the validation gate
+waits (#2102).
 """
 
 from __future__ import annotations
@@ -93,7 +106,11 @@ _APPLIES: dict[str, frozenset[str]] = {
         }
     ),
     "delete": frozenset({"coverage_id"}),
+    "request_build": frozenset({"coverage_id"}),
 }
+
+#: The entity type the enrichment connectors of a security coverage declare in their scope.
+COVERAGE_ENTITY_TYPE = "Security-Coverage"
 
 _COVERAGE_FIELDS = (
     "id name description periodicity duration type_affinity platforms_affinity auto_enrichment_disable "
@@ -130,6 +147,18 @@ _PATCH_MUTATION = (
 )
 
 _DELETE_MUTATION = "mutation SecurityCoverageDelete($id: ID!) { securityCoverageDelete(id: $id) }"
+
+_BUILD_STATE_QUERY = (
+    "query SecurityCoverageBuildState($id: String!) {"
+    "  securityCoverage(id: $id) { id name periodicity auto_enrichment_disable external_uri } }"
+)
+
+_CONNECTORS_QUERY = "query SecurityCoverageConnectors($type: String!) { enrichmentConnectors(type: $type) { id name } }"
+
+_ASK_ENRICHMENTS_MUTATION = (
+    "mutation SecurityCoverageAskEnrichments($id: ID!, $connectorIds: [ID!]!) {"
+    "  stixCoreObjectEdit(id: $id) { askEnrichments(connectorIds: $connectorIds) { id } } }"
+)
 
 
 def _scores(info: Any) -> str:
@@ -377,7 +406,65 @@ def register(
                 return err
             return f"Deleted security coverage {coverage_id} and its results."
 
-        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete."
+        if action == "request_build":
+            return await _request_build(coverage_id)
+
+        return f"Unknown action '{action}'. Valid actions: list, get, create, update, delete, request_build."
+
+    async def _request_build(coverage_id: str) -> str:
+        """Send the live coverage to its enrichment connectors so OpenAEV builds its own scenario (#5073)."""
+        if not coverage_id:
+            return "Error: coverage_id is required for action 'request_build'; nothing was sent."
+        draft = headers.get("opencti-draft-id") or ""
+        if draft:
+            return (
+                f"Error: refused: OpenCTI draft {draft} is active; the coverage reaches the validation module once "
+                "the draft is validated. Request the build on the live coverage; nothing was sent."
+            )
+        data, err = await _gql(_BUILD_STATE_QUERY, {"id": coverage_id})
+        if err:
+            return err
+        coverage = data.get("securityCoverage")
+        if not isinstance(coverage, dict) or not coverage:
+            return f"Error: security coverage {coverage_id} not found; nothing was sent."
+        if coverage.get("external_uri"):
+            return (
+                f"Security coverage {coverage_id} already has its scenario in the validation module: "
+                f"{coverage['external_uri']}. Nothing was sent: a second request would update that scenario, "
+                "never build another one. Record that scenario on the case."
+            )
+        if waiting_validation_gate and coverage.get("periodicity"):
+            return (
+                f"Error: refused: validation gate {waiting_validation_gate} waits for a person and coverage "
+                f"{coverage_id} carries periodicity {coverage['periodicity']}: OpenAEV would start the scenario "
+                "two minutes after building it. Request the build after the decision; nothing was sent."
+            )
+        data, err = await _gql(_CONNECTORS_QUERY, {"type": COVERAGE_ENTITY_TYPE})
+        if err:
+            return err
+        connectors = [c for c in data.get("enrichmentConnectors") or () if isinstance(c, dict) and c.get("id")]
+        if not connectors:
+            return (
+                "Error: no enrichment connector of OpenCTI takes a Security-Coverage (the OpenAEV connector is "
+                "not registered or inactive), so no scenario can be built from the coverage; nothing was sent."
+            )
+        _, err = await _gql(
+            _ASK_ENRICHMENTS_MUTATION, {"id": coverage_id, "connectorIds": [str(c["id"]) for c in connectors]}
+        )
+        if err:
+            return err
+        names = ", ".join(str(c.get("name") or c["id"]) for c in connectors)
+        off = (
+            " Its auto enrichment stays off: a later update of the coverage is not sent by itself."
+            if coverage.get("auto_enrichment_disable")
+            else ""
+        )
+        return (
+            f"Asked {names} to build the scenario of security coverage '{coverage.get('name')}' "
+            f"(id: {coverage_id}).{off} The scenario the validation module builds is the coverage's own: "
+            "read it back with action 'get' (its link appears as 'in the validation module') and record that "
+            "scenario on the case; never build one by hand, it would not be linked to the coverage."
+        )
 
     executor.register("manage_opencti_security_coverage", manage_opencti_security_coverage)
 
@@ -390,15 +477,23 @@ def register(
                 "covered vulnerabilities and attack patterns), 'create' (covered_id of a Grouping, Report, "
                 "Intrusion Set, Campaign, Incident or Case Incident + name; periodicity and duration as ISO-8601 "
                 "durations such as P1D, type_affinity, platforms_affinity), 'update' (coverage_id + fields), "
-                "'delete' (coverage_id). Writes follow the active OpenCTI draft, like the covered object they "
-                "point at. In a CTEM loop fleet, 'create' is the coverage request of the review step, gate "
-                "ctem.analyst_review."
+                "'delete' (coverage_id), 'request_build' (coverage_id: when the validation module built no "
+                "scenario, send the live coverage to it again so it builds the coverage's own scenario, whose "
+                "results flow back; nothing is sent when the coverage already shows its scenario link). Writes "
+                "follow the active OpenCTI draft, like the covered object they point at. In a CTEM loop fleet, "
+                "'create' is the coverage request of the review step, gate ctem.analyst_review."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "get", "create", "update", "delete"]},
-                    "coverage_id": {"type": "string", "description": "Security coverage id (get, update, delete)."},
+                    "action": {
+                        "type": "string",
+                        "enum": ["list", "get", "create", "update", "delete", "request_build"],
+                    },
+                    "coverage_id": {
+                        "type": "string",
+                        "description": "Security coverage id (get, update, delete, request_build).",
+                    },
                     "covered_id": {
                         "type": "string",
                         "description": "Id of the object to test (create), or to list its coverages (list).",

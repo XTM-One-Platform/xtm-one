@@ -46,8 +46,8 @@ MISSING_OPTIONS: tuple[dict[str, str], ...] = (
         "key": "A",
         "label": "Retry the coverage",
         "effect": (
-            "Request the security coverage again so OpenAEV builds the scenario; a new validation gate "
-            "follows once the scenario is recorded on the case."
+            "Send the live security coverage to OpenAEV again so it builds the coverage's own scenario, whose "
+            "results flow back to OpenCTI; a new validation gate follows once the scenario is recorded on the case."
         ),
     },
     {

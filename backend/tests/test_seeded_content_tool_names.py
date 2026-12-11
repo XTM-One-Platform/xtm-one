@@ -50,6 +50,8 @@ _NOT_TOOLS = {
     "update_json",
     # A ``manage_openaev_scenario`` action (the CTEM orchestrators set the repeat with it).
     "schedule_recurrence",
+    # A ``manage_opencti_security_coverage`` action (the CTEM orchestrator asks OpenAEV to rebuild the coverage scenario).
+    "request_build",
     # A CTEM background decide pass (``ctem_background_passes``), named by the ``ctem_pass_stalled`` finding.
     "lookup_retry",
 }
