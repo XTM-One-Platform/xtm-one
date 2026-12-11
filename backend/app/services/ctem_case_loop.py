@@ -2524,6 +2524,13 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
     asked (``waiting_decision``); a case parked there by evidence requests that are all answered
     goes back to ``analyzing``. It migrates the cases parked before the move existed and catches
     an answer written by any other path. No platform event: the board reads the status.
+
+    A question nobody holds any more is answered first (#4847): when the case has no open
+    ``ctem:evidence:<case>`` item but one ended (cancelled or done without an answer event),
+    every request asked at or before that item was filed gets ``answered`` with
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`, so the case is never parked on it again and a case
+    parked on it goes back to ``analyzing``. A request asked after it, or with no item ever
+    filed, is untouched.
     """
     now = now or datetime.now(UTC)
     asked = exists().where(CtemCaseEvent.case_id == CtemCase.id, CtemCaseEvent.kind == "evidence_request")
@@ -2543,14 +2550,87 @@ async def sweep_evidence_waits(db: AsyncSession, *, now: datetime | None = None)
         .scalars()
         .all()
     )
+    withdrawn_by = await _withdrawn_evidence_bounds(db, cases)
     moved_count = 0
     for case in cases:
-        events = (await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all()
-        moved = _evidence_move(case, list(events), now, actor=rules.SYSTEM_ACTOR)
+        events = list((await db.execute(select(CtemCaseEvent).where(CtemCaseEvent.case_id == case.id))).scalars().all())
+        if case.id in withdrawn_by:
+            events += answer_withdrawn_evidence_requests(db, case, events, withdrawn_by[case.id], now=now)
+        moved = _evidence_move(case, events, now, actor=rules.SYSTEM_ACTOR)
         if moved is not None:
             db.add(moved)
             moved_count += 1
     return moved_count
+
+
+#: The answer written on an evidence request whose question item ended unanswered (#4847).
+WITHDRAWN_EVIDENCE_REQUEST = "obsolete: question withdrawn"
+
+#: The correlation key prefix of a case's evidence question item (#2876).
+EVIDENCE_ITEM_PREFIX = "ctem:evidence:"
+
+
+async def _withdrawn_evidence_bounds(db: AsyncSession, cases: list[CtemCase]) -> dict[uuid.UUID, datetime]:
+    """Per case of *cases* with no open evidence question item but an ended one: when the newest ended was filed.
+
+    A requeue stamped on the payload counts as the filing (``ctem_case_delete.filed_at``). A case
+    with an open ``ctem:evidence:<case>`` item, or with none ever filed, is absent (#4847).
+    """
+    from app.models.work_item import WORK_ITEM_TERMINAL_STATUSES, WorkItem
+    from app.services.ctem_case_delete import filed_at
+
+    keys = {f"{EVIDENCE_ITEM_PREFIX}{case.id}": case.id for case in cases}
+    if not keys:
+        return {}
+    rows = (
+        await db.execute(
+            select(WorkItem.correlation_key, WorkItem.status, WorkItem.payload, WorkItem.created_at).where(
+                WorkItem.correlation_key.in_(list(keys))
+            )
+        )
+    ).all()
+    open_cases: set[uuid.UUID] = set()
+    ended: dict[uuid.UUID, datetime] = {}
+    for key, status, payload, created in rows:
+        case_id = keys.get(key)
+        if case_id is None:
+            continue
+        if status not in WORK_ITEM_TERMINAL_STATUSES:
+            open_cases.add(case_id)
+            continue
+        filed = filed_at(created, payload)
+        if filed is not None and (case_id not in ended or filed > ended[case_id]):
+            ended[case_id] = filed
+    return {case_id: at for case_id, at in ended.items() if case_id not in open_cases}
+
+
+def answer_withdrawn_evidence_requests(
+    db: AsyncSession, case: CtemCase, events: list[Any], filed: datetime, *, now: datetime
+) -> list[CtemCaseEvent]:
+    """Answer the open requests of *case* asked at or before *filed*, as withdrawn (#4847); the rows added.
+
+    *events* is the case history; *filed* when its ended evidence question item was filed. One
+    ``evidence_request`` ``answered`` event per request, actor system, evidence
+    :data:`WITHDRAWN_EVIDENCE_REQUEST`. The caller commits.
+    """
+    from app.services.ctem_gate_order import open_evidence_requests_asked_by
+
+    ordered = sorted(events, key=lambda e: rules.as_utc(e.at) or now)
+    rows = [
+        _event(
+            case.id,
+            rules.SYSTEM_ACTOR,
+            "evidence_request",
+            now,
+            to_value="answered",
+            reason=what,
+            evidence=WITHDRAWN_EVIDENCE_REQUEST,
+        )
+        for what in open_evidence_requests_asked_by(ordered, filed)
+    ]
+    for row in rows:
+        db.add(row)
+    return rows
 
 
 #: How an applied change was carried out (#2061): the ``kind`` of an ``applied_change`` event.
