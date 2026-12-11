@@ -71,7 +71,9 @@ def test_the_card_line_ends_on_a_whole_test_or_and_k_more() -> None:
     found, _ = _found("; ".join(SEVEN))
     line = scenario_mod.not_playable_line(found, "CTEM threat package: phishing kit")
     first = line.split(". ", 1)[0]
-    assert first.startswith("Scenario not playable: 11 of 18 techniques have no payload; the playable injects run 7 tests: ")
+    assert first.startswith(
+        "Scenario not playable: 11 of 18 techniques have no payload; the playable injects run 7 tests: "
+    )
     assert first.endswith(" more"), line
     named = first.split("tests: ", 1)[1].rsplit(" and ", 1)[0].split(", ")
     assert named and all(item in SEVEN for item in named)
