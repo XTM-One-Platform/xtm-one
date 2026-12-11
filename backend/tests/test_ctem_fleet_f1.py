@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from app.agents.builtin_agents import BUILTIN_AGENTS, BUILTIN_ASSIGNMENTS, CTEM_FLEET_AGENTS, CTEM_LOOP_ROLE_LEADS
+from app.agents.builtin_agents import (
+    BUILTIN_AGENTS,
+    BUILTIN_ASSIGNMENTS,
+    CTEM_FLEET_AGENTS,
+    CTEM_LOOP_ROLE_LEADS,
+    CTEM_SIDE_FINDING_COVERAGE_RULE,
+)
 from app.agents.builtin_fleets import BUILTIN_FLEETS
 from app.agents.builtin_roi_units import BUILTIN_ROI_UNITS
 from app.services.opencti_trigger_provisioning import read_provision_spec
@@ -114,6 +120,18 @@ def test_the_orchestrator_reads_an_assets_cases_before_stating_its_coverage_and_
     assert "names it by its id and its pending gate" in persona
     assert "stored in memory only after the read that proves it, with the time of that read" in persona
     assert "Memory recalled about another case or asset is re-read before it is used" in persona
+
+
+@pytest.mark.parametrize("name", ["Case opened or reopened", "Loop reminder due"])
+def test_the_case_loop_reads_a_side_findings_coverage_before_its_closing_summary(name):
+    """#4855: the coverage rule sits in the prompt that writes the closing summary, not only the persona."""
+    prompt = _f1_assignments()[name]["prompt"]
+    assert CTEM_SIDE_FINDING_COVERAGE_RULE in prompt
+    assert "call list_ctem_cases with asset set to that exact asset name, once per asset" in prompt
+    assert "'coverage not checked'" in prompt
+    assert "Never write 'untracked', 'nothing tracks it' or 'no case' without that read." in prompt
+    # Before the closing line, so it is the last rule the summary reads.
+    assert prompt.index(CTEM_SIDE_FINDING_COVERAGE_RULE) < prompt.rindex(" End ")
 
 
 def test_the_new_agents_are_seeded_once():

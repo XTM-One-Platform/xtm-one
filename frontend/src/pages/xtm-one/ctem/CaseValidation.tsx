@@ -32,6 +32,18 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
 import { validationScopeLine } from "./validation-sample";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
+import { CaseNextCheckLine } from "./case-next-check";
+import { isExposureProof } from "./case-validation";
+
+/**
+ * The result word of an initial exposure proof (#4802): the read that found the weakness before any fix,
+ * never a re-test, so a failed proof reads as the exposure it confirms. @i18n-keys
+ */
+const EXPOSURE_RESULT_LABEL = {
+  failed: "Exposure confirmed",
+  pending: "Pending",
+  inconclusive: "Inconclusive",
+} as const;
 
 /** The result word of a validation reference, translated where drawn. @i18n-keys */
 const RESULT_LABEL = {
@@ -61,7 +73,8 @@ const REPORTED_INCONCLUSIVE_LABEL = {
 } as const;
 
 /** The badge word of a validation reference: the reported result kept on an inconclusive pass (#2466). */
-function resultLabel(v: { result: string; reported_result?: string }): string | null {
+function resultLabel(v: { result: string; reported_result?: string; evidence_type?: string }): string | null {
+  if (isExposureProof(v) && v.result in EXPOSURE_RESULT_LABEL) return EXPOSURE_RESULT_LABEL[v.result as keyof typeof EXPOSURE_RESULT_LABEL];
   if (v.result === "inconclusive" && v.reported_result && v.reported_result in REPORTED_INCONCLUSIVE_LABEL) {
     return REPORTED_INCONCLUSIVE_LABEL[v.reported_result as keyof typeof REPORTED_INCONCLUSIVE_LABEL];
   }
@@ -97,8 +110,17 @@ export function CaseValidation({
   gates,
   personName,
   scenario,
+  caseState,
+  nextCheck,
+  stalledSince,
 }: {
   caseId: string;
+  /** The case's state: the next-check line is drawn while it is `validating` (#4802). */
+  caseState?: string;
+  /** The case's armed loop reminder (`next_check` of the case read, #4309). */
+  nextCheck?: CtemCaseSummary["next_check"];
+  /** When the case sweep found the case waiting on nobody (#1736). */
+  stalledSince?: string | null;
   validations: CtemCaseSummary["validations"];
   /** The OpenAEV scenario of the validation (#2468); absent or null when none is recorded. */
   scenario?: CtemCaseScenario | null;
@@ -129,7 +151,9 @@ export function CaseValidation({
   // The scenario link, as the threat package's (#2468): only for an OpenAEV reader, only a safe URL.
   const scenarioHref = scenario && !scenario.restricted ? safeExternalUrl(scenario.url ?? undefined) : undefined;
   const missing = scenario?.playable === false && typeof scenario.techniques_missing === "number" ? scenario.techniques_missing : null;
-  if (useHideEmptySection(rows.length === 0 && !gate && !record && !scenario, "openaev")) return null;
+  const validating = caseState === "validating";
+  const showNext = validating && Boolean(nextCheck?.due_at || stalledSince);
+  if (useHideEmptySection(rows.length === 0 && !gate && !record && !scenario && !showNext, "openaev")) return null;
 
   return (
     <Card data-testid="ctem-case-validation">
@@ -156,6 +180,23 @@ export function CaseValidation({
                   total: scenario.techniques_total ?? 0,
                 })}
               </ToneBadge>
+            )}
+          </div>
+        )}
+        {/* The next check of a case under validation (#4802): the armed reminder, else the stall the sweep raised; nothing when neither. */}
+        {showNext && (
+          <div className="flex min-w-0" data-testid="ctem-case-validation-next">
+            {nextCheck?.due_at ? (
+              <CaseNextCheckLine c={{ state: "validating", next_check: nextCheck }} className="content-base" />
+            ) : (
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-feedback-warning-primary" data-testid="ctem-case-validation-stalled">
+                <CaseIcon name="triangle-alert" />
+                <TruncatedText
+                  text={t_i18n("No check is scheduled and nothing waits on a person since {date}", {
+                    date: intl.formatDate(stalledSince ?? "", { dateStyle: "medium", timeStyle: "short" }),
+                  })}
+                />
+              </span>
             )}
           </div>
         )}
@@ -223,6 +264,7 @@ export function CaseValidation({
               // A detection or behaviour test that reported a pass on a patch or upgrade case (#1500, #2466).
               const needsVersionRead = v.result === "inconclusive" && v.evidence_type === "validation";
               const scopeLine = validationScopeLine(v, t_i18n);
+              const exposure = isExposureProof(v);
               return (
                 <li key={`${v.ref}-${index}`} className="flex min-w-0 flex-col gap-1" data-testid="ctem-case-validation-run">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -230,6 +272,11 @@ export function CaseValidation({
                       <ValidationProviderMark provider={v.provider} />
                       {validationProviderName(v.provider)}
                     </span>
+                    {exposure && (
+                      <span className="text-default-secondary" data-testid="ctem-case-validation-kind">
+                        {t_i18n("Initial exposure proof")}
+                      </span>
+                    )}
                     {label ? (
                       <ToneBadge
                         tone={RESULT_TONE[v.result as keyof typeof RESULT_LABEL]}

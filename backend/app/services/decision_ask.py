@@ -23,8 +23,8 @@ free text; the views had to show that text, or the whole description, and the
 person had to find the question in it. ``ask`` carries the decision itself, so
 a view renders it as a card with one button per option:
 
-``{"question": str, "context"?: str, "options": [{"key", "label", "effect"?, "keeps_waiting"?, "confirm"?}],
-"recommendation"?: option key, "deadline"?: ISO-8601, "links"?: [{"label", "url"}]}``
+``{"question": str, "context"?: str, "options": [{"key", "label", "effect"?, "keeps_waiting"?, "confirm"?,
+"needs_text"?}], "text_label"?: str, "recommendation"?: option key, "deadline"?: ISO-8601, "links"?: [{"label", "url"}]}``
 
 * ``question``: one sentence, required.
 * ``context``: 2 to 4 short plain lines for the reader (what the matter is,
@@ -34,8 +34,13 @@ a view renders it as a card with one button per option:
   ``keeps_waiting`` true for an option that means "keep waiting": answering
   with it records the answer and leaves the item blocked, never dispatched
   (#1719); ``confirm`` true for a terminal option (cancel, close, discard):
-  the card asks the person to confirm it before the answer is sent (#2150).
+  the card asks the person to confirm it before the answer is sent (#2150);
+  ``needs_text`` true for an option whose answer is a value the person types
+  (a version read on a device, a ticket number): an answer with it and no
+  text is refused, and every card marks its text field required (#4794).
   None at all: the person answers in free text.
+* ``text_label``: how the card words its text field for this ask ("Type the
+  version you read"), up to :data:`MAX_TEXT_LABEL_CHARS` (#4794).
 * ``recommendation``: the key of the option the agent recommends.
 * ``deadline``: when the answer is needed, normalized to ISO-8601 UTC.
 * ``links``: the sources the reader opens to decide (a Jira ticket, a pull
@@ -69,6 +74,10 @@ MAX_CONTEXT_CHARS = 800
 MAX_OPTIONS = 6
 MAX_KEY_CHARS = 40
 MAX_LABEL_CHARS = 120
+#: ``ask.text_label``: the words of the card's text field (#4794).
+MAX_TEXT_LABEL_CHARS = 120
+#: The refusal of an answer that picks a ``needs_text`` option with no text (#4794).
+NEEDS_TEXT_MESSAGE = "this option needs the value typed in the text field"
 MAX_EFFECT_CHARS = 400
 MAX_LINKS = 6
 MAX_URL_CHARS = 1000
@@ -80,8 +89,8 @@ MAX_FULL_CONTEXT_CHARS = 8000
 FULL_CONTEXT_FIELD = "context_full"
 
 ASK_FIELDS_MESSAGE = (
-    "ask is {question, context?, options?: [{key, label, effect?}], recommendation?: an option key, "
-    "deadline?: ISO-8601, links?: [{label, url}]}"
+    "ask is {question, context?, options?: [{key, label, effect?, needs_text?}], text_label?, "
+    "recommendation?: an option key, deadline?: ISO-8601, links?: [{label, url}]}"
 )
 
 # What a person never reads on a decision card (#776): each pattern with what
@@ -519,7 +528,55 @@ def cut_warnings(value: object) -> list[str]:
             if raw.get(name) is not None:
                 text = " ".join(str(raw[name]).split())
                 found.append(_cut_warning(f"options[{key}].{name}", text, limit))
+    if value.get("text_label") is not None:
+        found.append(_cut_warning("text_label", " ".join(str(value["text_label"]).split()), MAX_TEXT_LABEL_CHARS))
+    found.append(typed_value_warning(value))
     return [warning for warning in found if warning]
+
+
+# An ask that tells the person to type or paste a value (#4794): "I read the version and will paste it",
+# "type the exact version". The verb followed by its object, so "which type of asset" is not one; English and
+# French, the two languages agents write cards in.
+_TYPED_VALUE = re.compile(
+    r"\b(?:paste|type|enter)\s+(?:it|in|the|a|an|your|its|this|that)\b"
+    r"|\b(?:saisi(?:r|ssez)|tape[rz]|colle[rz])\s+(?:la|le|les|l'|votre|sa|son|ses)",
+    re.IGNORECASE,
+)
+
+
+def typed_value_warning(value: object) -> str | None:
+    """A warning when the ask asks for a typed value and no option sets ``needs_text`` (#4794). Pure.
+
+    The question or an option label asks the person to paste or type a value,
+    yet every option can be sent without it: the answer then holds the option
+    alone and the value is lost. Said once, in the cut-warning style, so the
+    writer sets ``needs_text`` on the option that carries the value.
+    """
+    if not isinstance(value, dict):
+        return None
+    options = (
+        [o for o in value.get("options") or [] if isinstance(o, dict)] if isinstance(value.get("options"), list) else []
+    )
+    if not options or any(o.get("needs_text") is True for o in options):
+        return None
+    asking = ["question"] if _TYPED_VALUE.search(str(value.get("question") or "")) else []
+    asking += [
+        f"options[{' '.join(str(o.get('key') or '').split())}].label"
+        for o in options
+        if _TYPED_VALUE.search(str(o.get("label") or ""))
+    ]
+    if not asking:
+        return None
+    return (
+        f"ask.{asking[0]} asks the person to type or paste a value, but no option sets needs_text: an answer "
+        "with the option alone is recorded without the value. Set needs_text true on the option whose answer "
+        "is the typed value (the card then requires the text and refuses the option without it)"
+    )
+
+
+def needs_text(option: object) -> bool:
+    """Whether *option* is answered only with the value typed in the text field (#4794)."""
+    return isinstance(option, dict) and option.get("needs_text") is True
 
 
 # The card marks the recommended option itself (dev-docs/human-gates.md, J.1),
@@ -603,6 +660,12 @@ def _options(value: object) -> list[dict[str, Any]]:
         if confirm:
             # The card asks for a second click before sending it (#2150).
             option["confirm"] = True
+        typed = raw.get("needs_text")
+        if typed not in (None, False, True):
+            raise ValueError("ask.options[].needs_text is true or false")
+        if typed:
+            # The answer is the value typed in the text field: refused without it (#4794).
+            option["needs_text"] = True
         out.append(option)
     return out
 
@@ -874,7 +937,7 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
         raise ValueError(ASK_FIELDS_MESSAGE)
     if not value:
         return None
-    known = {"question", "context", FULL_CONTEXT_FIELD, "options", "recommendation", "deadline", "links"}
+    known = {"question", "context", FULL_CONTEXT_FIELD, "options", "text_label", "recommendation", "deadline", "links"}
     unknown = sorted(set(value) - known)
     if unknown:
         raise ValueError(f"ask has unknown field(s) {', '.join(unknown)}: {ASK_FIELDS_MESSAGE}")
@@ -897,6 +960,10 @@ def normalize_ask(value: object) -> dict[str, Any] | None:
         _refuse_unreadable("options", f"{option['label']} {option.get('effect', '')}")
     if options:
         ask["options"] = options
+    text_label = _text(value.get("text_label"), MAX_TEXT_LABEL_CHARS)
+    if text_label:
+        _refuse_unreadable("text_label", text_label)
+        ask["text_label"] = text_label
     recommendation = _text(value.get("recommendation"), MAX_KEY_CHARS)
     if recommendation:
         match = next((o["key"] for o in options if o["key"].casefold() == recommendation.casefold()), None)

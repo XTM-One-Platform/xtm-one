@@ -228,6 +228,11 @@ def render_whatsapp_decision(view: Any, language: str) -> dict[str, Any] | None:
     options = _options(ask)
     if row.status != "open" or not options or len(options) > MAX_ROWS or _decides_unshown_calls(view):
         return None
+    from app.services.decision_ask import needs_text
+
+    if any(needs_text(o) for o in options):
+        # A reply button carries no text: an option answered by a typed value is answered in XTM One (#4794).
+        return None
     kind = row.kind
     body = {"text": _body(view, ask, language, answerable=True)}
     if kind == "tool_approval" and not all(_tool_line(p) in body["text"] for p in view.proposals):
@@ -334,6 +339,11 @@ async def answer_reply(db: AsyncSession, channel_user_id: str, raw_reply_id: str
     ask = row.ask if isinstance(row.ask, dict) else {}
     if not any(str(o.get("key", "")) == key for o in _options(ask)):
         return notice("card_changed", language)
+    from app.services.decision_cards import missing_typed_value
+
+    if missing_typed_value(ask, key, None):
+        # A reply carries no text, and this option's answer is the typed value (#4794).
+        return notice("card_needs_text", language)
     public = row.public_id
     try:
         await answer_decision(db, public, user, option=key, surface=SURFACE)
