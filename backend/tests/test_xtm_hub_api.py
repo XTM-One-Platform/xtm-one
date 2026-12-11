@@ -150,6 +150,12 @@ def test_system_and_platform_credential_operations_are_never_tools() -> None:
         "updateOpenCTIManifest",
         "consumeProvisionedNewsFeedItems",
         "createApiToken",
+        "enrollPlatformKey",
+        "upsertSaasManagerInstances",
+        "purgeSaasManagerInstances",
+        # BYPASS only: the Hub strips it from every API token.
+        "adminRegisteredPlatforms",
+        "adminUnregisterPlatform",
     ):
         assert op in api.NOT_EXPOSED, op
         assert op not in api.OPERATIONS, op
@@ -198,6 +204,18 @@ def test_paging_and_ordering_arguments_are_optional_with_defaults() -> None:
     assert schema["required"] == []
     assert schema["properties"]["orderMode"]["enum"] == ["asc", "desc"]
     assert schema["properties"]["first"]["maximum"] == api._MAX_FIRST
+
+
+def test_the_saas_platform_list_pages_by_cursor() -> None:
+    # The Hub moved it from page / pageSize to first / after (26 Nov 2026): the
+    # old arguments fail validation whatever the token may read.
+    root = api.root_fields("Query")["saasManagerPlatforms"]
+    schema = api.input_schema("saasManagerPlatforms", root)
+    assert {"first", "after", "products"} <= set(schema["properties"])
+    assert not {"page", "pageSize", "product"} & set(schema["properties"])
+    assert schema["required"] == []
+    body = api.selection(root.type.named)
+    assert "edges { cursor node { " in body and "pageInfo {" in body
 
 
 def test_a_connection_selects_its_nodes_and_page_info() -> None:

@@ -222,6 +222,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
         "List the users (an organization administrator: its members; a Hub administrator: everyone).",
     ),
     "pendingUsers": ("list_xtm_hub_pending_users", "List the users waiting to join the organization."),
+    "organizationMembers": (
+        "list_xtm_hub_organization_members",
+        "List the members of an organization, whatever their status, administrators first.",
+    ),
     "usersWithCapabilitiesInOrganization": (
         "list_xtm_hub_organization_contacts",
         "List the members of an organization holding the given capabilities.",
@@ -356,7 +360,18 @@ OPERATIONS: dict[str, tuple[str, str]] = {
         "get_xtm_hub_xtmone_integration_status",
         "Read the XTM One integration status of a platform service.",
     ),
-    "saasManagerPlatforms": ("list_xtm_hub_saas_platforms", "List the SaaS platforms the SaaS manager runs."),
+    "saasManagerPlatforms": (
+        "list_xtm_hub_saas_platforms",
+        "List the SaaS platforms the SaaS Manager runs, with plan, contract end, storage and health (READ_SAAS_METRICS).",
+    ),
+    "saasManagerPlatformFacets": (
+        "get_xtm_hub_saas_platform_facets",
+        "Count the SaaS platforms each filter value of list_xtm_hub_saas_platforms keeps (READ_SAAS_METRICS).",
+    ),
+    "saasManagerPlatformQuickFilterCounts": (
+        "get_xtm_hub_saas_platform_quick_filter_counts",
+        "Count the SaaS platforms each quick filter keeps (READ_SAAS_METRICS).",
+    ),
     "registeredSaasPlatformData": (
         "get_xtm_hub_saas_platform_metrics",
         "Read a SaaS platform's metadata, metrics, storage and SLA over a period (READ_SAAS_METRICS).",
@@ -379,6 +394,7 @@ COVERED: dict[str, str] = {
 
 _SIGN_IN_RESET_REASON = "a person's own sign-in secret, never an agent's to set"
 _SYSTEM_CREDENTIAL_REASON = "the Hub's system credential only (@system_token); a personal API token is refused"
+_BYPASS_ONLY_REASON = "Hub administrators only (BYPASS), which an API token never carries"
 
 #: Hub operations never offered as a tool, with the reason.
 NOT_EXPOSED: dict[str, str] = {
@@ -398,12 +414,17 @@ NOT_EXPOSED: dict[str, str] = {
     "refreshPlatformRegistrationConnectivityStatusSingleTenant": "a platform tenant's heartbeat, sent with its own credential",
     "refreshPlatformRegistrationConnectivityStatusAllTenants": "a platform's tenants heartbeat, sent with its own credential",
     "openCTIPlatformRegistrationStatus": "deprecated by the Hub; a platform's own check, with its credential",
+    "enrollPlatformKey": "a platform's own call, with the token of its registration and the key it holds",
+    "adminRegisteredPlatforms": _BYPASS_ONLY_REASON,
+    "adminUnregisterPlatform": _BYPASS_ONLY_REASON,
     # The Hub answers these to its system or platform credential only, never to
     # a personal API token: a tool would always be refused.
     "deploymentRequests": _SYSTEM_CREDENTIAL_REASON,
     "updateDeploymentRequest": _SYSTEM_CREDENTIAL_REASON,
     "ingestManifestFragments": _SYSTEM_CREDENTIAL_REASON,
     "updateOpenCTIManifest": _SYSTEM_CREDENTIAL_REASON,
+    "upsertSaasManagerInstances": _SYSTEM_CREDENTIAL_REASON,
+    "purgeSaasManagerInstances": _SYSTEM_CREDENTIAL_REASON,
     "consumeProvisionedNewsFeedItems": "a registered platform's own call, with the platform credential",
     "createApiToken": "the Hub refuses it to an API token (NOT_ALLOWED_WITH_API_TOKEN); a person creates tokens",
 }
@@ -619,10 +640,6 @@ def _defaulted(op: str, arg: Arg) -> Any:
     gql = schema().get(arg.type.named)
     if arg.name == "first" and arg.type.named == "Int":
         return _DEFAULT_FIRST
-    if arg.name == "pageSize":
-        return _DEFAULT_FIRST
-    if arg.name == "page":
-        return 1
     if arg.name in ("orderMode",):
         return "asc"
     if arg.name == "orderBy" and gql is not None and gql.kind == "enum":
