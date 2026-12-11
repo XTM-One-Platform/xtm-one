@@ -99,11 +99,15 @@ def _cpu_lane() -> asyncio.Semaphore:
     return lane
 
 
+#: #4671: the thread CPU clock, bound once: a test replacing this module's ``time`` keeps the lane timing.
+_thread_time = time.thread_time
+
+
 def _timed_cpu[T](work: Callable[[], T]) -> tuple[T, float]:
     """#4671: *work*'s result and the CPU seconds its thread spent on it (run in the lane's thread)."""
-    started = time.thread_time()
+    started = _thread_time()
     answer = work()
-    return answer, time.thread_time() - started
+    return answer, _thread_time() - started
 
 
 async def run_in_cpu_lane[T](work: Callable[[], T]) -> T:
