@@ -168,6 +168,10 @@ class OutboundPlan:
     #: OpenCTI findings (#5062): the open findings the card's filters selected, and why each one stayed home.
     findings_in_scope: int = 0
     findings_skipped: dict[str, int] = field(default_factory=dict)
+    #: OpenCTI findings (#5062): the Systems created for the assets of findings outside the inventory (a
+    #: repository, a cloud resource), ``(key, name)``, and the ones no pushed finding needs any more.
+    finding_systems: list[tuple[str, str]] = field(default_factory=list)
+    finding_systems_delete: list[tuple[str, str]] = field(default_factory=list)
     #: OpenCRQ assets with findings on (#4646): the evidence push's summary (push, withdraw, skipped, sample).
     evidence: dict[str, Any] | None = None
 
@@ -199,6 +203,8 @@ class OutboundPlan:
                     "findings_partial": self.findings_partial,
                     "findings_in_scope": self.findings_in_scope,
                     "findings_skipped": dict(self.findings_skipped),
+                    "finding_systems_create": [name for _, name in self.finding_systems],
+                    "finding_systems_delete": [k for k, _ in self.finding_systems_delete],
                 }
                 if self.platform == "opencti"
                 else {}

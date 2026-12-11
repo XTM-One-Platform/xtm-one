@@ -140,6 +140,78 @@ def test_a_note_whose_finding_is_gone_is_withdrawn_even_with_its_system() -> Non
     assert plan.findings_delete == [(key, note_id)]
 
 
+def _inventory_plan(findings: list[dict[str, Any]], current: Any = None, ids: Any = None) -> Any:
+    profile = oc.parse_profile(
+        {
+            "name": "Acme",
+            "assets_exposure": [{"name": "web-01", "category": "host"}, {"name": "db-99", "category": "host"}],
+        }
+    )
+    filters = {**ON, "name": ["web-01"]}
+    current, ids = current or {}, ids or {}
+    plan = cti.plan_opencti_outbound(profile, {}, current, ids, {**ON})
+    inventory = {cti._fold(a.name) for a in profile.assets_exposure}
+    selected = {"web-01": "web-01"}
+    return cti.plan_opencti_findings(plan, findings, selected, current, ids, filters, inventory=inventory)
+
+
+def test_a_finding_on_a_repository_gets_a_system_of_its_own() -> None:
+    plan = _inventory_plan(
+        [
+            _finding("acme/api", "js/sql-injection", kind="code_flaw", source_provider="github"),
+            _finding("acme/api", "CVE-2026-0009", source_provider="github"),
+            _finding("db-99", "CVE-2026-0002"),
+        ]
+    )
+    # db-99 is an inventory row the card's asset filters leave out: it stays home, counted.
+    assert plan.findings_skipped == {"asset_not_pushed": 1}
+    assert plan.finding_systems == [("finding-system:acme/api", "acme/api")]
+    assert [(k, s) for k, s, _ in plan.findings] == [
+        ("finding-note:acme/api|js/sql-injection", "finding-system:acme/api"),
+        ("finding:acme/api|CVE-2026-0009", "finding-system:acme/api"),
+    ]
+    assert plan.findings_matched == 2 and plan.findings_in_scope == 3
+    ids: dict[str, str] = {}
+    upserts, _, _ = cti.build_bundle_objects(plan, ids, {})
+    system = next(o for o in upserts if o.get("name") == "acme/api")
+    assert system["identity_class"] == "system" and system["description"] == cti.FINDING_SYSTEM_DESCRIPTION
+    assert system["id"] == cti.system_stix_id("acme/api") == ids["finding-system:acme/api"]
+    note = next(o for o in upserts if o["type"] == "note")
+    assert note["object_refs"] == [system["id"]]
+    has = next(o for o in upserts if o.get("relationship_type") == "has")
+    assert has["source_ref"] == system["id"]
+
+
+def test_a_finding_system_named_by_a_bare_device_id_reads_its_name_instead() -> None:
+    finding = _finding("4f0c9a1b2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a", "CVE-2026-0010", identity_keys=["LAPTOP-7"])
+    plan = _inventory_plan([finding])
+    assert plan.finding_systems == [("finding-system:laptop-7", "LAPTOP-7")]
+
+
+def test_a_finding_system_no_finding_needs_is_deleted_with_its_findings() -> None:
+    system_id = cti.system_stix_id("acme/api")
+    note_id = cti.note_stix_id("acme/api", "js/xss")
+    ids = {"finding-system:acme/api": system_id, "finding-note:acme/api|js/xss": note_id}
+    current = {system_id: {"standard_id": system_id}, note_id: {"standard_id": note_id}}
+    plan = _inventory_plan([], current, dict(ids))
+    assert plan.finding_systems_delete == [("finding-system:acme/api", system_id)]
+    assert plan.findings_delete == [("finding-note:acme/api|js/xss", note_id)]
+    _, deletions, _ = cti.build_bundle_objects(plan, dict(ids), current)
+    assert {o["id"] for o in deletions} == {system_id, note_id}
+
+
+def test_a_finding_system_whose_asset_joined_the_inventory_is_released_not_deleted() -> None:
+    system_id = cti.system_stix_id("web-01")
+    ids = {"finding-system:web-01": system_id}
+    plan = _inventory_plan([], {system_id: {"standard_id": system_id}}, dict(ids))
+    assert plan.finding_systems_delete == [] and "finding-system:web-01" in plan.released
+
+
+def test_without_the_inventory_a_finding_off_the_pushed_systems_stays_home() -> None:
+    plan = _opencti([_finding("acme/api", "js/xss", kind="code_flaw")])
+    assert plan.finding_systems == [] and plan.findings_skipped == {"asset_not_pushed": 1}
+
+
 def test_skip_counts_keep_positive_integers_only() -> None:
     assert distribution.skip_counts({"b": 2, "a": 1, "z": 0, "x": "3", "t": True}) == {"a": 1, "b": 2}
     assert distribution.skip_counts(None) == {}

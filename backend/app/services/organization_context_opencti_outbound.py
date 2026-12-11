@@ -48,7 +48,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +84,11 @@ FINDING_PREFIX = "finding:"
 #: A finding without a CVE (#5062 slice 3): a Note on its System, withdrawn on its own (a Note is a
 #: container, deleting the System does not take it with it).
 NOTE_PREFIX = "finding-note:"
+#: The System of a finding whose asset is not an inventory row (#5062: a repository, a cloud resource): created
+#: for its findings, deleted once none of them is pushed any more. Never an inventory System's key.
+FINDING_SYSTEM_PREFIX = "finding-system:"
+#: The description of a System created for the asset of a finding.
+FINDING_SYSTEM_DESCRIPTION = "Pushed by XTM One: the asset of a finding (a repository, a cloud resource)."
 
 #: The relationship of an open vulnerability on a System (#4648): System ``has`` Vulnerability.
 FINDING_RELATIONSHIP = "has"
@@ -148,6 +153,20 @@ def vulnerability_stix_id(cve: str) -> str:
 def author_stix_id() -> str:
     """The standard id of the identity XTM One authors its findings as."""
     return f"identity--{_stix_uuid({'name': AUTHOR_NAME.lower(), 'identity_class': AUTHOR_CLASS})}"
+
+
+_OPAQUE_ID = re.compile(r"^[0-9a-f-]{32,}$", re.IGNORECASE)
+
+
+def _finding_asset_name(keys: Iterable[str]) -> str:
+    """The name of a finding's asset outside the inventory: its first key a person reads (never a bare hex id)."""
+    names = [" ".join(str(k or "").split()) for k in keys]
+    return next((n for n in names if n and not _OPAQUE_ID.match(n)), next((n for n in names if n), ""))
+
+
+def finding_system_key(name: str) -> str:
+    """The outbound key of the System XTM One creates for the asset of a finding outside the inventory."""
+    return f"{FINDING_SYSTEM_PREFIX}{_fold(name)}"
 
 
 def finding_key(asset_name: str, cve: str) -> str:
@@ -334,8 +353,14 @@ def plan_opencti_findings(
     filters: Mapping[str, Any] | None = None,
     *,
     partial: bool = False,
+    inventory: Collection[str] | None = None,
 ) -> OutboundPlan:
-    """Add to *plan* the open vulnerabilities of the pushed Systems and the withdrawal of the fixed ones (no I/O).
+    """Add to *plan* the open findings of the pushed Systems and the withdrawal of the fixed ones (no I/O).
+
+    With *inventory* (the folded names of every inventory row, selected or not), a finding whose asset is no
+    inventory row (a repository, a cloud resource, #5062) gets a System of its own, named by its asset key,
+    created for its findings and deleted once none is pushed; a finding on an inventory row the card's asset
+    filters leave out stays ``asset_not_pushed``. Without it, only the inventory's Systems carry findings.
 
     *findings* are exposure findings (``asset_key``, ``finding_key``, ``identity_keys``, ``state``,
     ``kind``, ``title``, ``severity``, ``cvss``, ``source_provider``, ``source_link``); one is pushed
@@ -363,9 +388,18 @@ def plan_opencti_findings(
                 continue
             keys = [str(finding.get("asset_key") or ""), *(str(k) for k in finding.get("identity_keys") or [])]
             name = next((selected[_fold(k)] for k in keys if _fold(k) in selected), "")
+            parent = system_key(name)
             if not name:
-                skipped["asset_not_pushed"] = skipped.get("asset_not_pushed", 0) + 1
-                continue
+                own = _finding_asset_name(keys)
+                if inventory is None or not own or any(_fold(k) in inventory for k in keys if k):
+                    skipped["asset_not_pushed"] = skipped.get("asset_not_pushed", 0) + 1
+                    continue
+                name, parent = own, finding_system_key(own)
+                if parent not in wanted:
+                    wanted.add(parent)
+                    s_id = outbound_ids.get(parent, "")
+                    if not (s_id and s_id in current):
+                        plan.finding_systems.append((parent, name))
             # A vulnerability named by a CVE is a Vulnerability with a ``has``; any other finding (a code flaw,
             # a misconfiguration, a scanner check) is a Note on the System, never a Vulnerability named by a
             # check id, which would pollute the CVE knowledge (#5062 slice 3).
@@ -376,16 +410,31 @@ def plan_opencti_findings(
             wanted.add(key)
             f_id = outbound_ids.get(key, "")
             if not (f_id and f_id in current):
-                plan.findings.append((key, system_key(name), {**dict(finding), "cve": cve if is_cve else ""}))
-    plan.findings_matched = len(wanted)
+                plan.findings.append((key, parent, {**dict(finding), "cve": cve if is_cve else ""}))
+    plan.findings_matched = len([k for k in wanted if not k.startswith(FINDING_SYSTEM_PREFIX)])
     plan.findings_in_scope = in_scope
     plan.findings_skipped = dict(sorted(skipped.items()))
+    # An inventory row gone whose asset still carries findings: its System stays, now a finding's System (one
+    # STIX id per name), never deleted under the findings this run sends on it.
+    kept = {k.removeprefix(FINDING_SYSTEM_PREFIX) for k in wanted if k.startswith(FINDING_SYSTEM_PREFIX)}
+    if kept and plan.delete:
+        plan.released.extend(k for k, _ in plan.delete if k.removeprefix(SYSTEM_PREFIX) in kept)
+        plan.delete = [(k, o) for k, o in plan.delete if k.removeprefix(SYSTEM_PREFIX) not in kept]
     if skipped:
         logger.info("OpenCTI findings push: %d in scope, skipped %s", in_scope, plan.findings_skipped)
     if partial:
         return plan
     # A System deleted takes its relationships with it: only the others are withdrawn one by one.
     deleted_systems = {key.removeprefix(SYSTEM_PREFIX) for key, _ in plan.delete}
+    for key, object_id in outbound_ids.items():
+        if not key.startswith(FINDING_SYSTEM_PREFIX) or key in wanted or object_id not in current:
+            continue
+        folded = key.removeprefix(FINDING_SYSTEM_PREFIX)
+        if folded in selected:
+            plan.released.append(key)  # the asset joined the inventory: its System is the inventory's now
+            continue
+        plan.finding_systems_delete.append((key, object_id))  # no pushed finding sits on it any more
+        deleted_systems.add(folded)
     for key, object_id in outbound_ids.items():
         if key in wanted or object_id not in current:
             continue
@@ -578,7 +627,9 @@ async def run_opencti_outbound(
         findings, partial = await _open_vulnerabilities(db, getattr(row, "organization_id", None), filters)
     # #4645: a source purged from this destination leaves the run, so the Vulnerabilities it pushed are deleted.
     findings = [f for f in findings if keep_finding(f, filters)]
-    plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial)
+    # #5062: a finding on an asset no inventory row names (a repository, a cloud resource) gets its own System.
+    inventory = {_fold(asset.name) for asset in getattr(profile, "assets_exposure", None) or []}
+    plan_opencti_findings(plan, findings, selected, current, ids, filters, partial=partial, inventory=inventory)
     for key in [k for k, v in ids.items() if v not in current]:
         ids.pop(key, None)  # gone from OpenCTI: forgotten, created again by this plan
     _to_stix_ids(ids, current)
@@ -828,6 +879,9 @@ def build_bundle_objects(
         obj = uses_object(source_ref, target_ref, plan.markings)
         add(obj)
         ids[key] = obj["id"]
+    for key, name in plan.finding_systems:
+        add(system_object(name, {"name": name, "description": FINDING_SYSTEM_DESCRIPTION}, plan.markings))
+        ids[key] = system_stix_id(name)
     if plan.findings:
         add(author_object())
     for key, from_key, finding in plan.findings:
@@ -859,8 +913,8 @@ def build_bundle_objects(
 
     for key, object_id in [*plan.relations_delete, *plan.findings_delete]:
         delete(key, object_id)
-    for key, object_id in plan.delete:
-        name = key.removeprefix(SYSTEM_PREFIX)
+    for key, object_id in [*plan.delete, *plan.finding_systems_delete]:
+        name = key.removeprefix(SYSTEM_PREFIX).removeprefix(FINDING_SYSTEM_PREFIX)
         prefixes = (f"{USES_PREFIX}{name}|", f"{FINDING_PREFIX}{name}|")
         delete(key, object_id, *[k for k in ids if k.startswith(prefixes)])  # its uses and has go with it
     for key in plan.released:
