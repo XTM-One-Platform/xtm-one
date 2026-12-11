@@ -53,6 +53,10 @@ interface TableSortHeaderProps {
    * (double click on the edge) drops the user's width. The column chooser resets every column.
    */
   resize?: { onResize: (width: number, final: boolean) => void; onReset: () => void };
+  /** The column stays at the left edge while the table scrolls sideways: drawn as `data-pinned`, what tests read. */
+  pinned?: boolean;
+  /** The label wraps on up to two lines in a column at most 10rem wide (a matrix of many columns, UX r1 B1 on #4756). */
+  wrap?: boolean;
 }
 
 /** The narrowest a user can drag a column to: a header icon and two letters. */
@@ -72,6 +76,8 @@ export function TableSortHeader({
   truncate = false,
   fill,
   resize,
+  pinned = false,
+  wrap = false,
 }: TableSortHeaderProps) {
   const { t_i18n } = useFormatter();
   const sortable = !!sortKey && !!onSort;
@@ -82,8 +88,8 @@ export function TableSortHeader({
   // run into the next header (UX r3 B1 on #10581, "Knowledge BasesCreated"): a label
   // longer than the column, in any locale, ends with an ellipsis and is named whole by the
   // design-system tooltip on hover and focus, never a native title (UX r1 B4 on #10853).
-  const fixed = truncate || style?.width !== undefined;
-  const labelNode = fixed ? <TruncatedText text={text} /> : text;
+  const fixed = !wrap && (truncate || style?.width !== undefined);
+  const labelNode = fixed ? <TruncatedText text={text} /> : wrap ? <span className="line-clamp-2 min-w-0 break-words text-left">{text}</span> : text;
   const requiredMark = required && (
     <span className="ml-0.5 shrink-0 text-feedback-error-primary" aria-label={t_i18n("Required")}>
       *
@@ -118,9 +124,12 @@ export function TableSortHeader({
       scope="col"
       style={style}
       data-fill={fill}
+      data-pinned={pinned || undefined}
+      data-wrap={wrap || undefined}
       aria-sort={isSorted ? (direction === "asc" ? "ascending" : "descending") : sortable ? "none" : undefined}
       className={cn(
-        "font-medium px-4 py-2 whitespace-nowrap",
+        "font-medium px-4 py-2",
+        wrap ? "min-w-[5rem] max-w-[10rem] whitespace-normal align-bottom" : "whitespace-nowrap",
         resize && "relative",
         fixed && "overflow-hidden text-ellipsis",
         align === "right" ? "text-right" : "text-left",
@@ -145,7 +154,7 @@ export function TableSortHeader({
               <Icon name="chevrons-up-down" size={16} className="shrink-0 opacity-40" />
             )}
           </button>
-        ) : fixed ? (
+        ) : fixed || wrap ? (
           <span className="inline-flex min-w-0 items-center">
             {labelNode}
             {requiredMark}

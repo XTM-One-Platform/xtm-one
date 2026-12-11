@@ -124,6 +124,13 @@ export interface DataTableColumn<T> {
    * chosen by the caller (useMediaQuery), as the column set is.
    */
   width?: number;
+  /**
+   * The column stays at the left edge while the table scrolls sideways (a wide matrix): its
+   * cells keep naming the row whatever column is in view (UX r1 B1 on #4756). The first column only.
+   */
+  pinned?: boolean;
+  /** The header label wraps on up to two lines in a narrow column instead of widening it (a matrix of many columns). */
+  wrapHeader?: boolean;
 }
 
 export interface DataTableRemainder<T> {
@@ -782,6 +789,12 @@ function DataTableView<T>({
     const role = fillRole(column);
     return role === "fill" ? "w-full" : role === "fit" ? "whitespace-nowrap" : undefined;
   };
+  /** The pinned first column: sticky on the left on an opaque background, a border on its right edge (#4756). */
+  const isPinned = (column: DataTableColumn<T>) => Boolean(column.pinned) && column.key === drawnColumns[0]?.key;
+  const pinClass = (column: DataTableColumn<T>, part: "head" | "cell") =>
+    isPinned(column)
+      ? cn("sticky left-0 border-r border-elevation-subtle-soft", part === "head" ? "z-[2] bg-elevation-hover" : "z-[1] bg-elevation-default")
+      : undefined;
 
   const filterOptions = useMemo(
     () =>
@@ -1032,6 +1045,7 @@ function DataTableView<T>({
             <td
               key={column.key}
               data-fill={fillRole(column)}
+              data-pinned={isPinned(column) || undefined}
               style={userWidth(column) !== undefined ? columnStyle(column) : undefined}
               className={cn(
                 rowCellPadding,
@@ -1040,6 +1054,7 @@ function DataTableView<T>({
                 widthClass(column),
                 fillClass(column),
                 column.className,
+                pinClass(column, "cell"),
               )}
             >
               {column.key === linkColumnKey && href ? (
@@ -1162,7 +1177,7 @@ function DataTableView<T>({
             </td>
           )}
           {drawnColumns.map((column, columnIndex) => (
-            <td key={column.key} data-fill={fillRole(column)} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className)}>
+            <td key={column.key} data-fill={fillRole(column)} className={cn(rowCellPadding, cellClip, widthClass(column), fillClass(column), column.className, pinClass(column, "cell"))}>
               <div className={cn("flex", column.align === "right" && "justify-end")}>
                 <Skeleton className={cn("h-3", columnIndex === 0 ? (index % 2 === 0 ? "w-3/4" : "w-3/5") : "w-1/2")} />
               </div>
@@ -1271,6 +1286,8 @@ function DataTableView<T>({
                     align={column.align}
                     truncate={fixedLayout}
                     fill={fillRole(column)}
+                    pinned={isPinned(column)}
+                    wrap={column.wrapHeader}
                     style={columnStyle(column)}
                     resize={
                       storageKey && layout !== "fixed" && column.header && !column.fill
@@ -1282,6 +1299,7 @@ function DataTableView<T>({
                       widthClass(column),
                       fillClass(column),
                       column.headerClassName,
+                      pinClass(column, "head"),
                     )}
                   />
                 ))}
@@ -1345,7 +1363,7 @@ function DataTableView<T>({
                       <td
                         key={column.key}
                         data-fill={fillRole(column)}
-                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className)}
+                        className={cn(cellPadding, column.align === "right" && "text-right tabular-nums", cellClip, widthClass(column), fillClass(column), column.className, pinClass(column, "cell"))}
                       >
                         {cellContent(column.key === firstColumnKey ? item.label : column.cell(item.row))}
                       </td>

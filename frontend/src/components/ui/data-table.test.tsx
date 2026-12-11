@@ -573,6 +573,24 @@ describe("DataTable", () => {
     expect(screen.queryByRole("button", { name: "Reset column widths" })).toBeNull();
   });
 
+  // UX r1 B1 on #4756: a wide matrix keeps its first column at the left edge; only the first drawn column pins.
+  it("pins the first column's header and cells when asked, and no other column", () => {
+    const columns: DataTableColumn<Row>[] = [{ ...COLUMNS[0], pinned: true }, { ...COLUMNS[1], pinned: true }, COLUMNS[2]];
+    renderTable({ columns });
+    expect(screen.getByRole("columnheader", { name: /Name/ }).dataset.pinned).toBe("true");
+    expect(screen.getByRole("columnheader", { name: /Status/ }).dataset.pinned).toBeUndefined();
+    const firstRow = screen.getAllByRole("row")[1];
+    const [nameCell, statusCell] = within(firstRow).getAllByRole("cell");
+    expect(nameCell.dataset.pinned).toBe("true");
+    expect(statusCell.dataset.pinned).toBeUndefined();
+  });
+
+  it("wraps a header label only on a column that asks for it", () => {
+    renderTable({ columns: [COLUMNS[0], { ...COLUMNS[1], wrapHeader: true }, COLUMNS[2]] });
+    expect(screen.getByRole("columnheader", { name: /Status/ }).dataset.wrap).toBe("true");
+    expect(screen.getByRole("columnheader", { name: /Name/ }).dataset.wrap).toBeUndefined();
+  });
+
   it("never lists a headerless column in the picker and always draws it (#11289)", () => {
     const columns: DataTableColumn<Row>[] = [
       ...COLUMNS,

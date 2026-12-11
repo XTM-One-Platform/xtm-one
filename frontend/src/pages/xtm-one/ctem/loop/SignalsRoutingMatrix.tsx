@@ -5,7 +5,8 @@
  * trigger paths (in lens order) and the destinations as columns, drawn through the shared DataTable. A checkbox where
  * the source's provider can feed the path writes or removes its routes (`/ctem-signals/routes`); a dash where it cannot.
  * Destinations are shown off until their slices ship (#4639 S2 to S4). The table scrolls sideways when the paths do not
- * fit; a column can be resized and is remembered (storageKey).
+ * fit, the Source column pinned at the left edge and the column headers on up to two lines; a column can be resized and
+ * is remembered (storageKey).
  */
 import { ProviderLogo } from "@/components/ui/provider-logo";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -51,6 +52,8 @@ export function SignalsRoutingMatrix({ rows }: { rows: CtemAddedSource[] }) {
     {
       key: "source",
       header: "Source",
+      // Pinned: the row keeps its name while the paths scroll sideways (UX r1 B1 on #4756).
+      pinned: true,
       cell: (row) => (
         <span className="flex min-w-[10rem] max-w-[16rem] items-center gap-2">
           <ProviderLogo provider={row.provider} className="size-4 shrink-0" decorative />
@@ -66,6 +69,7 @@ export function SignalsRoutingMatrix({ rows }: { rows: CtemAddedSource[] }) {
         header: t_i18n(p.label),
         hint: p.description ? t_i18n(p.description) : undefined,
         hideable: true,
+        wrapHeader: true,
         cell: (row) =>
           matrixRoutable(providers.get(row.provider), p.id) ? (
             <span className="inline-flex" data-testid="ctem-signals-matrix-cell" data-path={p.id}>
@@ -90,6 +94,7 @@ export function SignalsRoutingMatrix({ rows }: { rows: CtemAddedSource[] }) {
         header: providerDisplayName(m),
         hint: t_i18n("This destination ships in a coming release"),
         hideable: true,
+        wrapHeader: true,
         cell: () => (
           <SelectionBox
             checked={false}
