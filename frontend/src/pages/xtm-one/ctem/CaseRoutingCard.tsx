@@ -12,6 +12,7 @@ import { Icon, Spinner } from "@filigran/design-system";
 
 import { Button } from "@/components/ui/button";
 import { SearchableSelect, type SelectOption } from "@/components/ui/searchable-select";
+import { SECTION_BAR_ANCHOR_CLASS } from "@/components/ui/section-index";
 import { SettingsCard, SettingsSaveBar } from "@/components/ui/settings-form";
 import { useToast } from "@/components/ui/toast";
 import { useUserDirectory } from "@/hooks/api/useAuthApi";
@@ -25,6 +26,25 @@ import { useFormatter } from "@/i18n";
 const NO_DEFAULT = "";
 
 type Translate = ReturnType<typeof useFormatter>["t_i18n"];
+
+const RoutingGlyph = ({ className }: { className?: string }) => <Icon name="users" size={16} className={className} aria-hidden />;
+
+/** A default owner value as the read view shows it: a team, a person, or a value that names neither (UX r1 B1). */
+export type ResolvedOwner = { kind: "team"; name: string; members: number } | { kind: "person"; name: string; email: string } | { kind: "unresolved"; value: string };
+
+/** Resolve a stored default owner against the groups and the directory: a group by its name, a person by email. */
+export function resolveOwner(
+  value: string,
+  groups: readonly { name: string; member_count?: number }[],
+  people: readonly { email: string; full_name?: string | null }[],
+): ResolvedOwner {
+  const key = value.trim().toLowerCase();
+  const group = groups.find((g) => g.name.toLowerCase() === key);
+  if (group) return { kind: "team", name: group.name, members: group.member_count ?? 0 };
+  const person = people.find((p) => p.email.toLowerCase() === key);
+  if (person) return { kind: "person", name: person.full_name || person.email, email: person.email };
+  return { kind: "unresolved", value: value.trim() };
+}
 
 /** The four routing steps (#4963), in the order the routing tries them. */
 export const ROUTING_STEPS = CTEM_CASE_ROUTING_BASES.slice(0, 4) as readonly CtemCaseRoutingBasis[];
@@ -72,10 +92,13 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   const [query, setQuery] = useState("");
   const { data: groups } = useGroups();
   const { data: people } = useUserDirectory(query);
+  const stored = context?.profile.case_default_owner?.trim() ?? routing?.default_owner ?? "";
+  // The read view names the saved person (UX r1 B1): the directory is asked for the stored email itself.
+  const shown = stored || routing?.seed || "";
+  const { data: shownPeople } = useUserDirectory(shown.includes("@") ? shown : "");
 
   if (!isAdmin) return null;
 
-  const stored = context?.profile.case_default_owner?.trim() ?? routing?.default_owner ?? "";
   const dirty = draft !== null && draft.trim() !== stored;
   const term = query.trim().toLowerCase();
   const groupOptions: SelectOption[] = (groups ?? [])
@@ -100,13 +123,32 @@ export function CaseRoutingCard({ id }: { id?: string }) {
     );
   };
 
+  const ownerLines = (value: string) => {
+    const owner = resolveOwner(value, groups ?? [], shownPeople ?? []);
+    const [name, secondary] =
+      owner.kind === "team"
+        ? [owner.name, t_i18n("Team, {count, plural, =0 {no member} one {# member} other {# members}}", { count: owner.members })]
+        : owner.kind === "person"
+          ? [owner.name, owner.email]
+          : [owner.value, t_i18n("No team or account has this name")];
+    return (
+      <>
+        <span className="block font-medium" data-testid="ctem-case-routing.default-owner-name">
+          {name}
+        </span>
+        <span className="block text-default-secondary">{secondary}</span>
+      </>
+    );
+  };
+
   const defaultLine = () => {
-    if (stored) return <span className="font-medium">{stored}</span>;
+    if (stored) return ownerLines(stored);
     if (routing?.seed) {
       return (
-        <span>
-          <span className="font-medium">{routing.seed}</span> <span className="text-default-secondary">{t_i18n("(from the deployment variable CTEM_CASE_DEFAULT_OWNER)")}</span>
-        </span>
+        <>
+          {ownerLines(routing.seed)}
+          <span className="block text-default-secondary">{t_i18n("(from the deployment variable CTEM_CASE_DEFAULT_OWNER)")}</span>
+        </>
       );
     }
     return <span className="text-default-secondary">{t_i18n("None: the CTEM decider takes the case")}</span>;
@@ -115,7 +157,11 @@ export function CaseRoutingCard({ id }: { id?: string }) {
   return (
     <SettingsCard
       id={id}
+      className={SECTION_BAR_ANCHOR_CLASS}
+      data-anchor="card"
+      tabIndex={-1}
       data-testid="ctem-case-routing"
+      icon={RoutingGlyph}
       title={t_i18n("Case owner routing")}
       description={t_i18n("A new CTEM case takes the owner of the first step that finds one, in this order. A case a person assigned keeps its owner.")}
       action={
@@ -141,11 +187,11 @@ export function CaseRoutingCard({ id }: { id?: string }) {
         )
       ) : (
         <div className="space-y-4">
-          <ol className="divide-y divide-[var(--border-elevation-subtle)] rounded-sm border border-elevation-subtle" data-testid="ctem-case-routing.steps">
+          <ol className="grid divide-y divide-[var(--border-elevation-subtle)] rounded-sm border border-elevation-subtle sm:grid-cols-[2rem_14rem_1fr_auto] sm:gap-x-2" data-testid="ctem-case-routing.steps">
             {ROUTING_STEPS.map((step, index) => {
               const labelId = `ctem-case-routing-${step}`;
               return (
-                <li key={step} className="grid items-start gap-2 px-3 py-2 sm:grid-cols-[2rem_14rem_1fr_auto]" data-testid={`ctem-case-routing.step-${step}`}>
+                <li key={step} className="grid items-start gap-2 px-3 py-2 sm:col-span-4 sm:grid-cols-subgrid" data-testid={`ctem-case-routing.step-${step}`}>
                   <span className="text-default-secondary" aria-hidden>
                     {index + 1}.
                   </span>
@@ -172,7 +218,7 @@ export function CaseRoutingCard({ id }: { id?: string }) {
                         </span>
                       ))}
                   </span>
-                  <span className="whitespace-nowrap tabular-nums" data-testid={`ctem-case-routing.count-${step}`}>
+                  <span className="whitespace-nowrap tabular-nums sm:text-right" data-testid={`ctem-case-routing.count-${step}`}>
                     {t_i18n("{count, plural, =0 {no open case} one {# open case} other {# open cases}}", { count: routing.counts[step] ?? 0 })}
                   </span>
                 </li>
@@ -180,8 +226,10 @@ export function CaseRoutingCard({ id }: { id?: string }) {
             })}
           </ol>
           <p className="text-default-secondary" data-testid="ctem-case-routing.rest">
-            {t_i18n("{count, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}}", { count: routing.counts.person ?? 0 })}{" "}
-            {t_i18n("{count, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}", { count: routing.counts.other ?? 0 })}
+            {t_i18n(
+              "{person, plural, =0 {No open case was assigned by a person.} one {# open case was assigned by a person.} other {# open cases were assigned by a person.}} {other, plural, =0 {Every other open case has a routed owner.} one {# open case has no routed owner.} other {# open cases have no routed owner.}}",
+              { person: routing.counts.person ?? 0, other: routing.counts.other ?? 0 },
+            )}
           </p>
           {draft !== null && <SettingsSaveBar dirty={dirty} saving={save.isPending} saveDisabled={!dirty} onSave={onSave} onCancel={() => { setDraft(null); setQuery(""); }} />}
         </div>

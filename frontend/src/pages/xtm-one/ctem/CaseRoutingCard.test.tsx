@@ -4,7 +4,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "@/testing/providers";
 import type { CtemCaseRouting } from "@/hooks/api/useCtemCasesApi";
-import { CaseRoutingCard, ROUTING_STEPS } from "./CaseRoutingCard";
+import { CaseRoutingCard, ROUTING_STEPS, resolveOwner } from "./CaseRoutingCard";
 
 const state = vi.hoisted(() => ({
   stored: "" as string,
@@ -19,7 +19,7 @@ vi.mock("@/hooks/api/useCtemCasesApi", async (importOriginal) => ({
 vi.mock("@/hooks/api/useGroupApi", () => ({ useGroups: () => ({ data: [{ id: "g1", name: "SOC team", member_count: 2 }] }) }));
 vi.mock("@/hooks/api/useAuthApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useAuthApi")>()),
-  useUserDirectory: () => ({ data: [] }),
+  useUserDirectory: (q: string) => ({ data: q ? [{ id: "u1", email: "lab-analytics-01@filigran.io", full_name: "Lab analytics user 01" }] : [] }),
 }));
 vi.mock("@/hooks/api/useOrganizationContextApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/api/useOrganizationContextApi")>()),
@@ -48,6 +48,32 @@ describe("case owner routing card (#4963)", () => {
     expect(screen.getByTestId("ctem-case-routing.count-primary_asset").textContent).toBe("1 open case");
     expect(screen.getByTestId("ctem-case-routing.count-default").textContent).toBe("no open case");
     expect(screen.getByTestId("ctem-case-routing.step-decider").textContent).toContain("The group Deciders, as a team");
+    // UX r1 B4: one catalog phrase with two plural arguments.
+    expect(screen.getByTestId("ctem-case-routing.rest").textContent).toBe("1 open case was assigned by a person. 1 open case has no routed owner.");
+  });
+
+  it("carries the section anchor and an icon like its sibling cards (UX r1 B2)", () => {
+    state.routing = routing();
+    renderWithProviders(<CaseRoutingCard id="org-case_routing" />);
+    const card = document.getElementById("org-case_routing");
+    expect(card?.getAttribute("data-anchor")).toBe("card");
+    expect(card?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("shows a saved person by name with the email as the secondary line (UX r1 B1)", () => {
+    state.routing = routing();
+    state.stored = "lab-analytics-01@filigran.io";
+    renderWithProviders(<CaseRoutingCard />);
+    expect(screen.getByTestId("ctem-case-routing.default-owner-name").textContent).toBe("Lab analytics user 01");
+    expect(screen.getByTestId("ctem-case-routing.default-owner-value").textContent).toContain("lab-analytics-01@filigran.io");
+  });
+
+  it("resolves a team, a person and a value naming neither", () => {
+    const groups = [{ name: "SOC team", member_count: 2 }];
+    const people = [{ email: "a@x.io", full_name: "Ann" }];
+    expect(resolveOwner("soc TEAM", groups, people)).toEqual({ kind: "team", name: "SOC team", members: 2 });
+    expect(resolveOwner("A@x.io", groups, people)).toEqual({ kind: "person", name: "Ann", email: "a@x.io" });
+    expect(resolveOwner(" gone ", groups, people)).toEqual({ kind: "unresolved", value: "gone" });
   });
 
   it("names the deployment variable while the setting was never saved", () => {
@@ -64,10 +90,11 @@ describe("case owner routing card (#4963)", () => {
     state.stored = "SOC team";
     state.saved = [];
     renderWithProviders(<CaseRoutingCard />);
-    expect(screen.getByTestId("ctem-case-routing.default-owner-value").textContent).toBe("SOC team");
+    expect(screen.getByTestId("ctem-case-routing.default-owner-name").textContent).toBe("SOC team");
+    expect(screen.getByTestId("ctem-case-routing.default-owner-value").textContent).toContain("Team, 2 members");
     fireEvent.click(screen.getByTestId("ctem-case-routing.edit"));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(state.saved).toEqual([]);
-    expect(screen.getByTestId("ctem-case-routing.default-owner-value").textContent).toBe("SOC team");
+    expect(screen.getByTestId("ctem-case-routing.default-owner-name").textContent).toBe("SOC team");
   });
 });
