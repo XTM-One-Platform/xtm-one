@@ -3125,7 +3125,9 @@ CTEM_ONE_OFF_ATOMIC_RULE = (
     "contract, the approved targets and content), launch it (action launch), then record it on the "
     "case with record_ctem_case_validation provider openaev, ref the atomic test's inject id, result "
     "pending; its result arrives as ctem_case.validation_finished like a simulation's. Several "
-    "injects, a recurrence or a contract without atomic testing keep the scenario path."
+    "injects, a recurrence or a contract without atomic testing keep the scenario path. A validation "
+    "gate that re-runs or reads one existing atomic test carries payload validation_scope atomic, so "
+    "its card keeps your question and options."
 )
 #: A re-test run that stops at the validation gate blocks its own item on the decision (#4920):
 #: released back to open, the inbox dispatched it again a minute later, run after run.

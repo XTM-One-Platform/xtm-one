@@ -28,7 +28,7 @@ from app.agents.builtin_fleet_docs import (
     CTEM_MOBILIZE_GATE,
     CTEM_SCOPING_GATE,
     CTEM_VALIDATION_GATE,
-    PIR_DRAFT_GATE_KEYS,
+    PIR_GATE_KEYS,
 )
 from app.agents.fleet_seed import SEEDED_FLEET_AUTONOMY_LEVEL, _seed_approval_gates
 from app.agents.seed import SEED_DATA_DIR
@@ -44,8 +44,8 @@ def _gates(slug: str) -> list[dict]:
 
 
 def _keys(slug: str) -> tuple[str, ...]:
-    """The declared keys: the CTEM case catalog, then the PIR desk's draft rows on the generic loop (#4971)."""
-    return (*CTEM_GATE_KEYS, *PIR_DRAFT_GATE_KEYS) if slug == "ctem-loop" else CTEM_GATE_KEYS
+    """The declared keys: the CTEM case catalog, then the PIR desk's rows on the generic loop (#4971, #4968)."""
+    return (*CTEM_GATE_KEYS, *PIR_GATE_KEYS) if slug == "ctem-loop" else CTEM_GATE_KEYS
 
 
 @pytest.mark.parametrize("slug", _LOOP_FLEETS)

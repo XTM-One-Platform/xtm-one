@@ -166,4 +166,4 @@ async def test_the_gate_passes_the_case_checks(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(view_of, "threat_package_of", lambda _events: None)
     monkeypatch.setattr(scenario_mod, "complete_ask", _record)
     await scenario_mod.complete_gate_ask(_Db(), "ctem:validation:c1", {"question": "Q?"})  # type: ignore[arg-type]
-    assert seen == {"patch_case": True, "checks_ran": 1, "version_check_failed": True}
+    assert seen == {"patch_case": True, "checks_ran": 1, "version_check_failed": True, "atomic": False}

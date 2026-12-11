@@ -321,6 +321,53 @@ async def list_attack_surface_providers(
     return AttackSurfaceProviders(providers=list(SUPPORTED_PROVIDERS))
 
 
+class TicketingSyncOptions(BaseModel):
+    #: The target's provider (jira, servicenow), ``None`` when no adapter (``reason`` says why).
+    provider: str | None = None
+    reason: str | None = None
+    #: The cause the card names and acts on: not_connected, not_authorized, no_site, integration_missing, unavailable, unread.
+    reason_code: str | None = None
+    #: Jira: the create-screen custom fields ``{id: {name, values}}`` (values ``None``: free field); ``None``: not read.
+    fields: dict[str, Any] | None = None
+    #: Jira: the assignable users matching ``q``, ``[{account_id, name}]``; ``None``: not read.
+    users: list[dict[str, str]] | None = None
+    #: Jira: the display name of the stored or given assignee, ``None`` when not found.
+    assignee_name: str | None = None
+
+
+@router.get("/ticketing/sync-options", response_model=TicketingSyncOptions)
+async def get_ticketing_sync_options(
+    integration: str | None = Query(default=None, max_length=100),
+    project: str | None = Query(default=None, max_length=200),
+    record_type: str | None = Query(default=None, max_length=80),
+    assignee: str | None = Query(default=None, max_length=128),
+    q: str = Query(default="", max_length=100),
+    db: AsyncSession = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> TicketingSyncOptions:
+    """The Jira fields and assignable users the CTEM case sync card offers (#4899, administrators).
+
+    The target is the saved profile's, each query value given replacing its own (the card
+    reads the target being edited before it is saved).
+    """
+    from app.services.ctem_ticketing import sync_field_options
+
+    _row, profile = await org_context.current_profile(db)
+    target = profile.ticketing
+    sync_update: dict[str, Any] = {}
+    if record_type is not None:
+        sync_update["record_type"] = record_type
+    if assignee is not None:
+        sync_update["assignee"] = assignee
+    target_update: dict[str, Any] = {"sync": target.sync.model_copy(update=sync_update)}
+    if integration is not None:
+        target_update["integration"] = integration
+    if project is not None:
+        target_update["project"] = project
+    edited = profile.model_copy(update={"ticketing": target.model_copy(update=target_update)})
+    return TicketingSyncOptions(**await sync_field_options(db, edited, q))
+
+
 @router.get("/versions", response_model=list[OrganizationContextVersionSummary])
 async def list_organization_context_versions(
     limit: int = Query(default=20, ge=1, le=100),

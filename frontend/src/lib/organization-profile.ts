@@ -463,6 +463,10 @@ export interface TicketingSync {
   /** #4935: off reopens nothing and writes a case note per failed re-test. */
   on_reopen: "reopen" | "linked" | "off";
   due_date_from_sla: boolean;
+  /** #4483 (Jira only): a project custom field id to its value per case severity, e.g. customfield_10049 to {P1: "0 - Urgent impact"}. */
+  field_map: Record<string, Record<string, string>>;
+  /** #4483 (Jira only): the accountId every new ticket is assigned to; "" leaves new tickets unassigned. */
+  assignee: string;
 }
 
 /** The program defaults (doc 34 section 5), the backend's TicketingSync defaults. */
@@ -476,6 +480,8 @@ export const DEFAULT_TICKETING_SYNC: TicketingSync = {
   done_starts_retest: true,
   on_reopen: "reopen",
   due_date_from_sla: true,
+  field_map: {},
+  assignee: "",
 };
 
 /** The case severities a priority is mapped for. */
@@ -520,6 +526,8 @@ export function ticketingSyncOf(sync: Partial<TicketingSync> | undefined): Ticke
     priority_map: { ...(sync?.priority_map ?? {}) },
     status_map: { ...(sync?.status_map ?? {}) },
     resolution_map: { ...(sync?.resolution_map ?? {}) },
+    field_map: Object.fromEntries(Object.entries(sync?.field_map ?? {}).map(([field, values]) => [field, { ...values }])),
+    assignee: sync?.assignee ?? "",
   };
 }
 
@@ -534,6 +542,12 @@ function cleanStatusMap(map: Record<string, string>): Record<string, string> {
 function cleanTicketingSync(sync: TicketingSync): TicketingSync {
   const priority_map: Record<string, string> = {};
   for (const [severity, value] of Object.entries(sync.priority_map)) if (value.trim()) priority_map[severity] = value.trim();
+  // A field whose every severity is blank is dropped, as the backend does (#4899).
+  const field_map: Record<string, Record<string, string>> = {};
+  for (const [field, values] of Object.entries(sync.field_map)) {
+    const kept = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim()).map(([severity, value]) => [severity, value.trim()]));
+    if (field.trim() && Object.keys(kept).length > 0) field_map[field.trim()] = kept;
+  }
   return {
     ...sync,
     record_type: sync.record_type.trim(),
@@ -541,6 +555,8 @@ function cleanTicketingSync(sync: TicketingSync): TicketingSync {
     priority_map,
     status_map: cleanStatusMap(sync.status_map),
     resolution_map: cleanStatusMap(sync.resolution_map),
+    field_map,
+    assignee: sync.assignee.trim(),
   };
 }
 

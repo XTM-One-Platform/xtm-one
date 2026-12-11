@@ -13,7 +13,8 @@
  * reopened case reopens or links its ticket or reopens nothing, the due date
  * from the SLA). Part of the whole-profile form: nothing
  * is written until the profile is saved, and the next sync reads it with no
- * restart.
+ * restart. On a Jira target, the project fields by severity and the default
+ * assignee (#4899) come from OrganizationTicketingJiraFields.
  */
 import { Icon } from "@filigran/design-system";
 
@@ -38,6 +39,9 @@ import {
   ticketingDefaults,
   ticketingSyncOf,
 } from "@/lib/organization-profile";
+
+import { OrganizationTicketingJiraFields } from "./OrganizationTicketingJiraFields";
+import type { TicketingSyncRefusal } from "./organization-ticketing-refusal";
 
 /** @i18n-keys */
 const CREATE_ON_LABELS = {
@@ -106,9 +110,14 @@ interface Props {
   editing: boolean;
   onChange: (sync: TicketingSync) => void;
   idPrefix: string;
+  /** The ticketing target being edited (#4899): the Jira fields and users are read from it. */
+  target?: { integration: string; project: string };
+  /** A save refusal naming a field map entry or the assignee (#4899), drawn on that control. */
+  syncRefusal?: TicketingSyncRefusal | null;
+  onSyncRefusalClear?: () => void;
 }
 
-export function OrganizationTicketingSync({ sync: stored, provider, editing, onChange, idPrefix }: Props) {
+export function OrganizationTicketingSync({ sync: stored, provider, editing, onChange, idPrefix, target, syncRefusal = null, onSyncRefusalClear }: Props) {
   const { t_i18n } = useFormatter();
   const info = (key: keyof typeof FIELD_INFO) => t_i18n(FIELD_INFO[key]);
   const sync = ticketingSyncOf(stored);
@@ -116,6 +125,20 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
   const set = (patch: Partial<TicketingSync>) => onChange({ ...sync, ...patch });
   const statusRows = Object.entries(sync.status_map);
   const priorityLine = CASE_SEVERITIES.map((severity) => `${severity}: ${sync.priority_map[severity] || defaults.priority[severity]}`).join(" · ");
+  // The project fields and the default assignee are Jira's alone (#4483): never shown for ServiceNow.
+  const jiraTarget = provider === "jira" && Boolean(target?.integration && target.project);
+  const jiraFields = (mode: boolean) =>
+    jiraTarget && target ? (
+      <OrganizationTicketingJiraFields
+        sync={sync}
+        target={target}
+        editing={mode}
+        set={set}
+        idPrefix={idPrefix}
+        refusal={syncRefusal}
+        onRefusalClear={onSyncRefusalClear}
+      />
+    ) : null;
   const statusLine = statusRows.length
     ? statusRows.map(([name, status]) => `${name} → ${t_i18n(TICKET_STATUS_LABELS[status as CaseTicketStatus] ?? status)}`).join(" · ")
     : t_i18n("The system's own status categories");
@@ -156,6 +179,7 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
         <SettingsReadField label={t_i18n("Done asks for the re-test")} info={info("done_retest")} value={t_i18n(sync.done_starts_retest ? "On" : "Off")} />
         <SettingsReadField label={t_i18n("Case reopened")} info={info("on_reopen")} value={t_i18n(ON_REOPEN_LABELS[sync.on_reopen])} />
         <SettingsReadField label={t_i18n("Due date from the SLA")} info={info("due_sla")} value={t_i18n(sync.due_date_from_sla ? "On" : "Off")} />
+        {jiraFields(false)}
       </SettingsReadGrid>
     );
   }
@@ -370,6 +394,8 @@ export function OrganizationTicketingSync({ sync: stored, provider, editing, onC
           </Button>
         </div>
       )}
+
+      {jiraFields(true)}
 
       <SettingsSwitchField
         id={`${idPrefix}-done-retest`}
