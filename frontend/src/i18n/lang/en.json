@@ -24152,5 +24152,6 @@
   "{count, plural, one {# destination failing} other {# destinations failing}}": "{count, plural, one {# destination failing} other {# destinations failing}}",
   "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}": "{count, plural, =0 {No signal recorded} one {# signal recorded} other {# signals recorded}}",
   "{count, plural, one {# source added} other {# sources added}}": "{count, plural, one {# source added} other {# sources added}}",
-  "No source matches": "No source matches"
+  "No source matches": "No source matches",
+  "Type the value for “{option}” (required)": "Type the value for “{option}” (required)"
 }
