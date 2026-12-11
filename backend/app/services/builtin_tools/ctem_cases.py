@@ -1168,16 +1168,16 @@ def build_ctem_case_tools(*, user_id: str, agent_id: str) -> tuple[list[ToolDefi
                     # #2798: the end-of-loop close is never the scoping close, and a case waiting on an
                     # evidence request goes to no close gate; nothing is written.
                     gate_key = str(gate.get("key") or "").strip()
-                    scoping = close_at_scoping_refusal(gate_key, case.state, {str(e.kind) for e in before})
-                    if not scoping:
+                    order_refusal = close_at_scoping_refusal(gate_key, case.state, {str(e.kind) for e in before})
+                    if not order_refusal:
                         pending = open_evidence_requests(before)
                         if isinstance(evidence_request, dict) and str(evidence_request.get("status") or "") == "answered":
                             # The request this same call answers no longer holds the close.
                             answered = " ".join(str(evidence_request.get("what") or "").lower().split())
                             pending = [p for p in pending if " ".join(p.lower().split()) != answered]
-                        scoping = evidence_pending_refusal(gate_key, case.state, pending)
-                    if scoping:
-                        raise rules.CaseRuleError(scoping)
+                        order_refusal = evidence_pending_refusal(gate_key, case.state, pending)
+                    if order_refusal:
+                        raise rules.CaseRuleError(order_refusal)
                 # The review gate is bound to the threat package it was filed for (#4177): the package
                 # this call records, else the one the case records now.
                 current_package = (
