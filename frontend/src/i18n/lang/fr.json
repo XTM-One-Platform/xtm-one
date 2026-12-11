@@ -23986,7 +23986,7 @@
   "Other output": "Autre sortie",
   "{value}, not a weakness": "{value}, pas une faiblesse",
   "Chat about this case": "Discuter de ce cas",
-  "Explain in plain words where case {id} (\"{title}\") stands: what is done, what it waits for and what I can do now. Read the case first.": "Explique simplement où en est le cas {id} (« {title} ») : ce qui est fait, ce qu’il attend et ce que je peux faire maintenant. Lis d’abord le cas.",
+  "Explain in plain words where the case \"{title}\" stands: what is done, what it waits for and what I can do now. Read the case first.": "Explique simplement où en est le cas « {title} » : ce qui est fait, ce qu’il attend et ce que je peux faire maintenant. Lis d’abord le cas.",
   "Opens a chat with {agent} and asks: {prompt}": "Ouvre une discussion avec {agent} et demande : {prompt}",
   "The chat about this case could not be opened": "La discussion sur ce cas n'a pas pu être ouverte",
   "No fleet runs this case": "Aucune flotte ne gère ce cas",
