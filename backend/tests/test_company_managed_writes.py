@@ -237,6 +237,8 @@ _NOT_WRITER_GATED = {
     },
     wi_service: {
         "get_work_item",
+        # Whether an id exists, read after get_work_item read nothing (#4947).
+        "work_item_exists",
         # The id-prefix resolver of the built-in tools: a read under the
         # visibility clause of ``get_work_item``.
         "work_items_by_id_prefix",
