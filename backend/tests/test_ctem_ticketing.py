@@ -1052,3 +1052,169 @@ async def test_the_servicenow_target_check_reads_the_assignment_group(monkeypatc
     rows.append({"sys_id": "abc"})
     assert (await adapter.check_target()).ok is True
     assert (await tk.ServiceNowAdapter("https://sn.example", {}, "incident").check_target()).ok is True
+
+
+# #4904: the ticketing eligibility policy, enforced before an agent's create opens a ticket.
+
+
+def _patch_case() -> CtemCase:
+    return _case(remediation_kind="patch", title="Patch CVE-2026-1 on Google Chrome", product_label="Google Chrome")
+
+
+def _members(*rows: tuple[str, str]) -> dict[str, Any]:
+    """A patch case's asset answer: one member per (name, asset id), none read on the fix."""
+    assets = [{"name": n, "asset_id": a, "status": "below_fixed", "affected": True} for n, a in rows]
+    return {"assets": assets, "asset_count": len(assets), "version_source": "none"}
+
+
+def _policy_world(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], facts: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Fakes the case's own members and the inventory facts; answers the asset answers read, in order."""
+    from app.services import ctem_case_versions as versions
+
+    pages: list[dict[str, Any]] = []
+
+    async def members(_db: Any, _case: Any) -> list[dict[str, Any]]:
+        return [{"assets": [r["name"]], "open": True} for r in answer["assets"]]
+
+    async def page(_db: Any, _case: Any, _issues: Any) -> dict[str, Any]:
+        copy = {**answer, "assets": [dict(r) for r in answer["assets"]]}
+        pages.append(copy)
+        return copy
+
+    async def read_facts(_db: Any, _org: Any, ids: Any) -> dict[str, dict[str, Any]]:
+        return {i: facts[i] for i in ids if i in facts}
+
+    monkeypatch.setattr(versions, "signal_member_issues", members)
+    monkeypatch.setattr(versions, "assets_for_case", page)
+    monkeypatch.setattr(versions, "eligibility_facts", read_facts)
+    return pages
+
+
+def _seen(days: int) -> dict[str, Any]:
+    return {"last_seen": NOW - timedelta(days=days), "owner_enabled": None, "managed": None}
+
+
+FOUR = _members(("PC-1", "a1"), ("PC-2", "a2"), ("PC-3", "a3"), ("PC-4", "a4"))
+
+
+@pytest.mark.asyncio
+async def test_policy_stale_members_are_left_off_the_ticket_and_stay_members(monkeypatch: pytest.MonkeyPatch):
+    facts = {"a1": _seen(1), "a2": _seen(2), "a3": _seen(15), "a4": _seen(15)}
+    pages = _policy_world(monkeypatch, FOUR, facts)
+    adapter, case = FakeAdapter(), _patch_case()
+    sync = TicketingSync(max_asset_age_days=7)
+    outcome = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.action == "created" and adapter.created == 1
+    assert "Affected assets: PC-1, PC-2" in outcome.description
+    assert "PC-3" not in outcome.description and "PC-4" not in outcome.description
+    # The case's asset answer keeps the four members, two set apart stale.
+    last = pages[-1]
+    assert len(last["assets"]) == 4 and last["policy_apart_count"] == 2
+    assert {r["name"]: r.get("policy_apart") for r in last["assets"]} == {
+        "PC-1": None,
+        "PC-2": None,
+        "PC-3": "stale",
+        "PC-4": "stale",
+    }
+
+
+@pytest.mark.asyncio
+async def test_policy_disabled_owner_is_set_apart_and_an_unreadable_owner_keeps_the_member(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    facts = {
+        "a1": {"last_seen": NOW, "owner_enabled": False, "managed": None},
+        "a2": {"last_seen": NOW, "owner_enabled": None, "managed": None},
+        "a3": {"last_seen": NOW, "owner_enabled": True, "managed": None},
+    }
+    _policy_world(monkeypatch, FOUR, facts)
+    adapter = FakeAdapter()
+    sync = TicketingSync(require_enabled_owner=True)
+    outcome = await tk.sync_case(FakeSession(), _patch_case(), adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.action == "created"
+    assert "Affected assets: PC-2, PC-3, PC-4" in outcome.description
+
+
+def test_policy_reason_reads_each_rule_and_keeps_what_is_not_known():
+    from app.services import ctem_case_versions as versions
+
+    every = TicketingSync(max_asset_age_days=7, require_enabled_owner=True, require_managed=True)
+    assert versions.policy_reason(_seen(8), every, NOW) == versions.POLICY_STALE
+    assert versions.policy_reason(_seen(6), every, NOW) is None
+    assert versions.policy_reason({"managed": False}, every, NOW) == versions.POLICY_UNMANAGED
+    assert versions.policy_reason({"owner_enabled": False}, every, NOW) == versions.POLICY_OWNER_DISABLED
+    assert versions.policy_reason({}, every, NOW) is None
+    assert versions.policy_reason(None, every, NOW) is None
+    assert versions.policy_reason({"managed": False, "owner_enabled": False}, SYNC, NOW) is None
+    assert not versions.policy_active(SYNC) and versions.policy_active(every)
+    assert versions.managed_of({"ownership": {"value": "personal"}}) is False
+    assert versions.managed_of({"managed": {"value": True}}) is True
+    assert versions.managed_of({}) is None
+
+
+@pytest.mark.asyncio
+async def test_policy_no_eligible_asset_refuses_an_agent_create_with_no_adapter_call(monkeypatch: pytest.MonkeyPatch):
+    _policy_world(monkeypatch, FOUR, {a: _seen(30) for a in ("a1", "a2", "a3", "a4")})
+    db, adapter, case = FakeSession(), FakeAdapter(), _patch_case()
+    sync = TicketingSync(max_asset_age_days=7)
+    outcome = await tk.sync_case(db, case, adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.refused["code"] == tk.REFUSED_POLICY_NO_ASSET and "4 stale" in outcome.refused["reason"]
+    assert adapter.created == 0 and not outcome.created and case.tickets == []
+    assert not [e for e in db.added if getattr(e, "kind", None) == "ticket"]
+
+
+@pytest.mark.asyncio
+async def test_policy_refuses_an_agent_recreate_and_keeps_the_ticket(monkeypatch: pytest.MonkeyPatch):
+    _policy_world(monkeypatch, FOUR, {a: _seen(30) for a in ("a1", "a2", "a3", "a4")})
+    adapter, case = FakeAdapter(), _patch_case()
+    first = await tk.sync_case(FakeSession(), case, adapter, SYNC, integration="i", create=True, now=NOW)
+    assert first.action == "created" and adapter.created == 1
+    again = await tk.relink_ticket(
+        FakeSession(), case, adapter, TicketingSync(max_asset_age_days=7), integration="i", now=NOW
+    )
+    assert again.refused["code"] == tk.REFUSED_POLICY_NO_ASSET and adapter.created == 1
+    assert tk.managed_ticket(case)["key"] == "ITS-1"
+
+
+@pytest.mark.asyncio
+async def test_a_person_create_over_the_policy_opens_the_ticket_with_a_case_note(monkeypatch: pytest.MonkeyPatch):
+    _policy_world(monkeypatch, FOUR, {a: _seen(30) for a in ("a1", "a2", "a3", "a4")})
+    db, adapter = FakeSession(), FakeAdapter()
+    sync = TicketingSync(max_asset_age_days=7)
+    outcome = await tk.sync_case(
+        db, _patch_case(), adapter, sync, integration="i", create=True, by_person=True, now=NOW
+    )
+    assert outcome.action == "created" and adapter.created == 1
+    notes = [e for e in db.added if getattr(e, "reason", None) == tk.POLICY_OVERRIDE_REASON]
+    assert len(notes) == 1 and tk.REFUSED_POLICY_NO_ASSET in notes[0].to_value
+
+
+@pytest.mark.asyncio
+async def test_policy_no_steps_refuses_an_agent_create_without_steps():
+    adapter, case = FakeAdapter(), _case()
+    sync = TicketingSync(require_steps=True)
+    outcome = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, now=NOW)
+    assert outcome.refused["code"] == tk.REFUSED_POLICY_NO_STEPS and adapter.created == 0
+    blank = await tk.sync_case(FakeSession(), case, adapter, sync, integration="i", create=True, steps=["  "], now=NOW)
+    assert blank.refused["code"] == tk.REFUSED_POLICY_NO_STEPS and adapter.created == 0
+    done = await tk.sync_case(
+        FakeSession(), case, adapter, sync, integration="i", create=True, steps=["Update Chrome"], now=NOW
+    )
+    assert done.action == "created" and adapter.created == 1
+
+
+@pytest.mark.asyncio
+async def test_policy_unset_reads_no_eligibility_fact(monkeypatch: pytest.MonkeyPatch):
+    from app.services import ctem_case_versions as versions
+
+    _policy_world(monkeypatch, FOUR, {})
+
+    async def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("no policy: the inventory facts are never read")
+
+    monkeypatch.setattr(versions, "eligibility_facts", never)
+    adapter = FakeAdapter()
+    outcome = await tk.sync_case(FakeSession(), _patch_case(), adapter, SYNC, integration="i", create=True, now=NOW)
+    assert outcome.action == "created" and "Affected assets: PC-1, PC-2, PC-3, PC-4" in outcome.description

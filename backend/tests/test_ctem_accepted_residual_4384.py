@@ -118,7 +118,8 @@ async def test_an_accepted_prevention_gap_files_no_person_card(
     assert accepted["recorded"] == "accepted_control"
     assert accepted["accepted"] == [view_of.accepted_control_key("host-1", TECHNIQUE, "prevention")]
 
-    answer = await _propose(env, missing=["prevention"])
+    # #5025: a prevention-only gap is no_response (its detection fired), never no_rule.
+    answer = await _propose(env, root_cause="no_response", missing=["prevention"])
     assert isinstance(answer, dict)
     assert answer["recorded"] == "accepted_residual" and answer["decision_item_id"] is None
     assert filed == []
@@ -136,7 +137,7 @@ async def test_a_gap_on_a_control_nobody_accepted_still_asks_a_person(
     assert isinstance(answer, dict) and answer["recorded"] == "detection_gap"
     assert len(filed) == 1
     # Another technique on the same asset is not covered either.
-    await _propose(env, technique="T1003", missing=["prevention"], inject_id="inj-2")
+    await _propose(env, technique="T1003", root_cause="no_response", missing=["prevention"], inject_id="inj-2")
     assert len(filed) == 2
 
 
@@ -156,12 +157,14 @@ async def test_a_caseless_simulation_honours_the_acceptance_of_a_resolved_case(
     env = validated  # noqa: F811
     await _accept(env)
     env.case.state = "resolved"
-    answer = await _propose(env, simulation_id="exercise-after-close", missing=["prevention"])
+    answer = await _propose(env, simulation_id="exercise-after-close", root_cause="no_response", missing=["prevention"])
     assert isinstance(answer, dict)
     assert answer["recorded"] == "accepted_residual" and answer["case_id"] == str(env.case.id)
     assert filed == []
     # Nothing accepted for this asset: the case-less answer is unchanged.
-    other = await _propose(env, simulation_id="exercise-after-close", asset_id="host-9", missing=["prevention"])
+    other = await _propose(
+        env, simulation_id="exercise-after-close", asset_id="host-9", root_cause="no_response", missing=["prevention"]
+    )
     assert isinstance(other, str) and other.startswith("No case")
 
 

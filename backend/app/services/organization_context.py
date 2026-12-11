@@ -836,6 +836,18 @@ class TicketingSync(BaseModel):
     due_date_from_sla: bool = True
     #: At most this many new tickets an agent opens per UTC day (#2901); ``None``: no cap. A person's create is never capped.
     max_tickets_per_day: int | None = Field(default=None, ge=1, le=10000)
+    #: The eligibility policy of an agent's ticket (#4904), every rule off by default. A member of a patch case
+    #: failing a rule is set apart from the ticket with its reason (``stale``, ``owner_disabled``, ``unmanaged``) and
+    #: stays a member of the case; a fact the inventory does not hold keeps the member (doubt counts as exposure).
+    #: No eligible member left, or no remediation step under ``require_steps``: the agent's create is refused.
+    #: Newest ``last_seen_at`` across the asset's sources older than this many days: ``stale``.
+    max_asset_age_days: int | None = Field(default=None, ge=1, le=3650)
+    #: The device's primary user (else its owner) is an identity the inventory reads disabled: ``owner_disabled``.
+    require_enabled_owner: bool = False
+    #: The inventory reads the device not managed (``managed`` false, or ``ownership`` personal): ``unmanaged``.
+    require_managed: bool = False
+    #: An agent's ticket needs at least one remediation step (approved at Mobilize, else the call's own).
+    require_steps: bool = False
 
     @field_validator("field_map")
     @classmethod

@@ -170,6 +170,7 @@ async def test_drain_records_deletes_retries_and_dead_letters(monkeypatch: pytes
         "retried": 1,
         "dead_lettered": 1,
         "coalesced": 0,
+        "absorbed": 0,
         "deferred": 0,
     }
     # #4280: only the recorded row is deleted; the failing one stays for a retry, the last is dead-lettered.

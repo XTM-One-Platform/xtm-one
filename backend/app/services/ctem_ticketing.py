@@ -51,6 +51,16 @@ CORRELATION_PREFIX = "xtm-ctem-"
 NOT_CONNECTED = "No ticketing connected"
 #: The reason a demo copy (#3475) answers: no ticket is read, created or linked for it.
 DEMO_CASE = "A demo case has no ticket"
+#: Why :func:`adapter_for` built no adapter, each named by a code the Settings card acts on (#4899).
+INTEGRATION_GONE = "the declared ticketing integration no longer exists"
+NO_CREDENTIAL = "no credential could be resolved for the ticketing integration"
+NO_JIRA_SITE = "the Jira integration has no site or token"
+_OPTIONS_REASON_CODES = {
+    NOT_CONNECTED: "not_connected",
+    NO_CREDENTIAL: "not_authorized",
+    NO_JIRA_SITE: "no_site",
+    INTEGRATION_GONE: "integration_missing",
+}
 #: The settings page a case links to when no ticketing is declared or a sync failed.
 SETTINGS_PATH = "/settings/organization?card=ticketing"
 #: Program defaults (doc 34 section 5), overridden by ``TicketingSync.priority_map``.
@@ -209,6 +219,11 @@ def should_create(case: CtemCase, sync: Any) -> bool:
 REFUSED_MANUAL = "create_on_manual"
 REFUSED_SEVERITY = "create_on_severity"
 REFUSED_DAILY_CAP = "daily_cap_reached"
+#: #4904: the ticketing eligibility policy leaves no member to list, or no remediation step under ``require_steps``.
+REFUSED_POLICY_NO_ASSET = "policy_no_eligible_asset"
+REFUSED_POLICY_NO_STEPS = "policy_no_steps"
+#: #4904: the reason of the case note a person's create over the policy writes.
+POLICY_OVERRIDE_REASON = "ticketing policy #4904: a person opened the ticket the policy keeps"
 _KEPT = "The case keeps its Mobilize decision; nothing is lost."
 
 
@@ -235,6 +250,58 @@ def creation_refusal(case: CtemCase, sync: Any) -> dict[str, str] | None:
             f"{case.severity or 'unset'}: kept for a person, who opens it from the case. {_KEPT}"
         ),
     }
+
+
+async def policy_refusal(
+    db: AsyncSession, case: CtemCase, sync: Any, *, steps: Sequence[str] = (), now: datetime
+) -> dict[str, str] | None:
+    """Whether the eligibility policy of the ticketing settings keeps the ticket of *case* (#4904), else ``None``.
+
+    ``require_steps`` and no remediation step: ``policy_no_steps``. An asset rule
+    (``max_asset_age_days``, ``require_enabled_owner``, ``require_managed``) that sets apart every
+    member of a patch case: ``policy_no_eligible_asset``, the reasons counted. Every rule off
+    (the default): ``None`` and nothing is read.
+    """
+    if getattr(sync, "require_steps", False) and not [s for s in steps if str(s or "").strip()]:
+        return {
+            "code": REFUSED_POLICY_NO_STEPS,
+            "reason": (
+                "the organization's ticketing policy asks remediation steps on every ticket and the case has none "
+                f"approved: kept for a person, who adds the steps or opens it from the case. {_KEPT}"
+            ),
+        }
+    from app.services import ctem_case_versions
+
+    if not ctem_case_versions.policy_active(sync):
+        return None
+    scope = await ctem_case_versions.ticket_scope(db, case, policy=sync, now=now)
+    if not scope or scope["names"] or int(scope["more"] or 0) or not scope.get("apart"):
+        return None
+    counts: dict[str, int] = {}
+    for entry in scope["apart"]:
+        counts[entry["reason"]] = counts.get(entry["reason"], 0) + 1
+    why = ", ".join(f"{n} {reason}" for reason, n in sorted(counts.items()))
+    return {
+        "code": REFUSED_POLICY_NO_ASSET,
+        "reason": (
+            f"the organization's ticketing policy leaves no affected asset to list ({why}): "
+            f"kept for a person, who opens it from the case. {_KEPT}"
+        ),
+    }
+
+
+def _note_policy_override(db: AsyncSession, case: CtemCase, refused: Mapping[str, str], now: datetime) -> None:
+    """#4904: one case note when a person opens the ticket the policy would keep, its code and reason."""
+    db.add(
+        CtemCaseEvent(
+            case_id=case.id,
+            actor="system",
+            kind="note",
+            at=now,
+            to_value=f"{refused['code']}: {refused['reason']}"[: case_loop.COLUMN_MAX],
+            reason=POLICY_OVERRIDE_REASON,
+        )
+    )
 
 
 def day_window(now: datetime) -> tuple[datetime, datetime]:
@@ -922,12 +989,15 @@ async def ensure_ticket(
     now: datetime | None = None,
     preconditions: Sequence[str] = (),
     steps: Sequence[str] = (),
+    policy: Any = None,
 ) -> SyncOutcome:
     """Give *case* its ticket, once: the managed ticket, else one found by correlation, else a new one.
 
     A refused creation is kept on the case as a pending entry with its error and
     fix (#2888), which the scheduled pass retries; a success replaces it. The new
-    ticket carries *preconditions* (#2947) and the approved *steps* (#4801).
+    ticket carries *preconditions* (#2947) and the approved *steps* (#4801). With
+    *policy* (an agent's create, #4904) the members the eligibility policy sets apart
+    are left off the ticket's asset line.
     """
     now = now or datetime.now(UTC)
     outcome = SyncOutcome()
@@ -937,7 +1007,11 @@ async def ensure_ticket(
     from app.services import ctem_case_versions
 
     # #4331, #4835: the ticket lists the case's own affected members, as the case page builds them.
-    scope = await ctem_case_versions.ticket_scope(db, case)
+    scope = (
+        await ctem_case_versions.ticket_scope(db, case, policy=policy, now=now)
+        if ctem_case_versions.policy_active(policy)
+        else await ctem_case_versions.ticket_scope(db, case)
+    )
     assets = (list(scope["names"]), int(scope["more"])) if scope and scope["names"] else None
     draft = draft_of(
         case,
@@ -1668,6 +1742,30 @@ class JiraAdapter:
             return None
         return any(str((row or {}).get("accountId") or "") == account_id for row in rows or [])
 
+    async def assignable_users(self, query: str = "", account_id: str = "") -> list[dict[str, str]] | None:
+        """The users the project can assign, matching *query* or *account_id* (#4899); ``None`` when not read.
+
+        ``[{account_id, name}]``, at most 20, for the Settings assignee picker.
+        """
+        params: dict[str, Any] = {"project": self.project, "maxResults": 20}
+        if account_id:
+            params["accountId"] = account_id
+        elif query.strip():
+            params["query"] = query.strip()
+        try:
+            rows = await self._call(
+                "get", "user/assignable/search", f"read the assignable users of {self.project}", params=params
+            )
+        except TicketingError as exc:
+            logger.warning("Jira assignable users of %s not read: %s", self.project, exc)
+            return None
+        users: list[dict[str, str]] = []
+        for row in rows or []:
+            found = str((row or {}).get("accountId") or "")
+            if found:
+                users.append({"account_id": found, "name": str(row.get("displayName") or found)})
+        return users
+
     async def _issue_call(self, key: str, method: str, path: str, action: str, **kwargs: Any) -> Any:
         """A call on the issue *key* (#3174): a 404 there is the issue gone when the project still reads.
 
@@ -2049,12 +2147,9 @@ async def sync_case(
             elif not notes:
                 notes.append("no ticket asked for this case")
             return SyncOutcome(notes=notes)
-        if not by_person:
-            refused = creation_refusal(case, sync) or await cap_refusal(
-                db, case, sync, integration=integration, now=now
-            )
-            if refused:
-                return SyncOutcome(notes=[refused["reason"]], refused=refused)
+        refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
+        if refused:
+            return SyncOutcome(notes=[refused["reason"]], refused=refused)
         outcome = await ensure_ticket(
             db,
             case,
@@ -2065,6 +2160,7 @@ async def sync_case(
             now=now,
             preconditions=preconditions,
             steps=steps,
+            policy=None if by_person else sync,
         )
         outcome.action = "created"
         _frame_if_moved(events, case, outcome, now)
@@ -2106,7 +2202,7 @@ async def relink_ticket(
     ``find(correlation)`` keeping it to one ticket; a refused creation stays a
     pending entry the scheduled pass retries (#2888). Only an open case gets a new
     ticket; a linked ticket is taken on any case. A recreate opens a ticket as
-    :func:`sync_case` does: unless *by_person*, ``create_on`` and
+    :func:`sync_case` does: unless *by_person*, ``create_on``, the eligibility policy (#4904) and
     ``max_tickets_per_day`` (#2901) are applied before the old ticket is retired,
     so a refusal keeps it; the new ticket carries *preconditions* (#2947) and the
     approved *steps* (#4801).
@@ -2155,10 +2251,9 @@ async def relink_ticket(
         return SyncOutcome(
             notes=["the case is not open: link an existing ticket instead of creating one"], code="case_not_open"
         )
-    if not by_person:
-        refused = creation_refusal(case, sync) or await cap_refusal(db, case, sync, integration=integration, now=now)
-        if refused:
-            return SyncOutcome(notes=[refused["reason"]], refused=refused)
+    refused = await _gate_create(db, case, sync, integration=integration, now=now, by_person=by_person, steps=steps)
+    if refused:
+        return SyncOutcome(notes=[refused["reason"]], refused=refused)
     retire_ticket(case, current, now, reason="a new ticket was asked")
     outcome = await ensure_ticket(
         db,
@@ -2170,11 +2265,39 @@ async def relink_ticket(
         now=now,
         preconditions=preconditions,
         steps=steps,
+        policy=None if by_person else sync,
     )
     # created: a new ticket; relinked: the live ticket found by correlation; pending: the creation
     # failed and stays a pending entry the scheduled pass retries (#2888).
     outcome.action = "pending" if outcome.error else ("created" if outcome.created else "relinked")
     return outcome
+
+
+async def _gate_create(
+    db: AsyncSession,
+    case: CtemCase,
+    sync: Any,
+    *,
+    integration: str,
+    now: datetime,
+    by_person: bool,
+    steps: Sequence[str],
+) -> dict[str, str] | None:
+    """The refusal an agent's create meets before any adapter call (#2901, #4904), else ``None``.
+
+    ``create_on``, then the eligibility policy, then the daily cap. A person's create is never
+    refused: when the policy would keep the ticket, a case note records that the person opened it.
+    """
+    if by_person:
+        overridden = await policy_refusal(db, case, sync, steps=steps, now=now)
+        if overridden:
+            _note_policy_override(db, case, overridden, now)
+        return None
+    return (
+        creation_refusal(case, sync)
+        or await policy_refusal(db, case, sync, steps=steps, now=now)
+        or await cap_refusal(db, case, sync, integration=integration, now=now)
+    )
 
 
 def detach_managed_ticket(
@@ -2719,7 +2842,7 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     except ValueError:
         return f"the ticketing target {integration_id!r} is not an integration id"
     if integration is None:
-        return "the declared ticketing integration no longer exists"
+        return INTEGRATION_GONE
     if integration.provider not in ADAPTERS:
         return f"{integration.provider} has no ticketing sync yet"
     sync = getattr(target, "sync", None)
@@ -2728,13 +2851,13 @@ async def adapter_for(db: AsyncSession, profile: Any) -> TicketingAdapter | str:
     owner = str(integration.user_id) if integration.user_id else None
     token = await _get_token(db, integration_id, integration.provider, user_id=owner, integ=integration)
     if not token:
-        return "no credential could be resolved for the ticketing integration"
+        return NO_CREDENTIAL
     if integration.provider == "jira":
         from app.integrations.providers.jira._common import jira_headers, parse_jira_token
 
         base, access = parse_jira_token(token)
         if not base or not access:
-            return "the Jira integration has no site or token"
+            return NO_JIRA_SITE
         site = await jira_site_url(integration, access_token=access)
         return JiraAdapter(
             base,
@@ -2854,6 +2977,35 @@ async def priority_options(adapter: Any, sync: Any) -> dict[str, Any]:
         answer["assignee"] = getattr(sync, "assignee", "") or ""
     else:
         answer["defaults"] = dict(DEFAULT_SERVICENOW_URGENCY)
+    return answer
+
+
+async def sync_field_options(db: AsyncSession, profile: Any, user_query: str = "") -> dict[str, Any]:
+    """What the Settings card offers for ``field_map`` and ``assignee`` (#4899).
+
+    ``provider`` (``None``: no target or adapter, ``reason`` says why), and on Jira the
+    create-screen ``fields`` (``None``: not read), the assignable ``users`` matching
+    *user_query* (``None``: not read) and the stored assignee's display ``assignee_name``.
+    ``reason_code`` names the cause the card translates and acts on (UX r1 B2 of #4918):
+    ``not_connected``, ``not_authorized``, ``no_site``, ``integration_missing``,
+    ``unavailable`` (any other adapter refusal) or ``unread`` (Jira answered nothing).
+    """
+    adapter = await adapter_for(db, profile)
+    if isinstance(adapter, str):
+        return {"provider": None, "reason": adapter, "reason_code": _OPTIONS_REASON_CODES.get(adapter, "unavailable")}
+    answer: dict[str, Any] = {"provider": adapter.provider}
+    if not isinstance(adapter, JiraAdapter):
+        return answer
+    sync = getattr(getattr(profile, "ticketing", None), "sync", None)
+    answer["fields"] = await adapter.field_options(getattr(sync, "record_type", "") or "Task")
+    answer["users"] = await adapter.assignable_users(user_query)
+    assignee = str(getattr(sync, "assignee", "") or "").strip()
+    answer["assignee_name"] = None
+    if assignee:
+        found = await adapter.assignable_users(account_id=assignee)
+        answer["assignee_name"] = next((row["name"] for row in found or [] if row["account_id"] == assignee), None)
+    if answer["fields"] is None or answer["users"] is None:
+        answer["reason_code"] = "unread"
     return answer
 
 

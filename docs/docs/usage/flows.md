@@ -324,13 +324,15 @@ that meets it fails, and later changes are refused until a
 nothing is written outside a draft. Wire the node's `error` port to a `Notify`
 node to be told.
 
-## Call a flow from an OpenCTI playbook (flow agents)
+## Call a flow from OpenCTI
 
-A platform that calls XTM One agents, such as an OpenCTI playbook, reaches a flow through a **flow agent**: an agent whose `Model` is `Flow`. Each turn runs the flow you pick, with the message as its input, and the agent answers what the flow produces. Bind the agent to an intent like any other (see [Intents](../administration/intents.md)); nothing changes on the calling platform.
+A flow becomes callable from a connected platform, such as an OpenCTI playbook, when its entry point is a `Connected platform` trigger. Once the flow is active, the platform lists it, with the trigger's `Description`, among the flows its users may run: those they own or that are shared with them, or company-managed.
 
-- A JSON document the message carries, such as the STIX bundle a playbook's `Transform with AI agent` step sends, reaches the flow whole as `payload.document`, and the text before it as `payload.instructions`. Run the playbook on many entities at once (a scheduled trigger that takes them all in one bundle) and the flow gets them in one call: loop over the bundle's objects, sort each with a `Classify (CLM)` node, and send only the entities that need work to an agent node.
-- With `Wait for the flow's output` on, the turn waits up to `Timeout (seconds)` for the run and answers its final output, so the flow should answer the bundle the playbook's next step expects; a run still going then is stopped and the turn fails. With it off, the turn answers at once with the run's id.
-- The flow must be active and shared with whoever calls the agent. The call counts as one agent turn; the flow's own agent nodes count as usual. A flow agent uses no tools of its own and runs no assignment.
+- The platform sends JSON, read downstream as `{{<trigger>.document}}` (for OpenCTI, the playbook's STIX bundle), and optional text, `{{<trigger>.instructions}}`. `{{<trigger>.platform}}` names the platform. Like a webhook's payload, what a platform sends is treated as untrusted input.
+- A playbook can send all the entities it gathered in one bundle: the flow loops over its objects, sorts each with a `Classify (CLM)` node, and hands only the ones that need work to an agent node.
+- The platform reads back the run's final output, so end the flow with the node that produces what the playbook's next step expects, such as the updated bundle.
+- An OpenCTI playbook does not wait for the run: its step starts the run, and XTM One posts the result back to OpenCTI when the run ends, whether it completed, failed or was stopped. A flow can therefore run for hours. When the run returns no bundle, the playbook continues on the step's `unmodified` output with the bundle it sent. If OpenCTI cannot be reached at that moment, XTM One tries again for up to a day.
+- The run is yours, as if you had started it: it follows the flow's sharing, a flow whose owner is deactivated does not run, and its agent nodes count as usual.
 
 ## Owner and access
 

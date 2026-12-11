@@ -85,6 +85,8 @@ KIND_PHASE: dict[str, str] = {
     # The data behind the case's asset groups and the owner's confirmation (#3879).
     "data_context": STAGE_PRIORITIZATION,
     "threat_package": STAGE_PRIORITIZATION,
+    # The end-of-scoping record: verdict, relevance, factors, hunts (#4954).
+    "scoping": STAGE_PRIORITIZATION,
     # A fact scoping could not read, asked on the case instead of a close (#2798).
     "evidence_request": STAGE_PRIORITIZATION,
     "validation": STAGE_VALIDATION,

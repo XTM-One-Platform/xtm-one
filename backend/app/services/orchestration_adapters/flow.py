@@ -120,6 +120,9 @@ class FlowAdapter(OrchestrationAdapter):
             run.status = FLOW_RUN_STATUS_FAILED
             run.error = "The run's user no longer exists."
             run.completed_at = datetime.now(UTC)
+            from app.services.flow_platform import queue_platform_callback
+
+            await queue_platform_callback(ctx.db, run)
             return AdapterResult.failed(run.error, retryable=False)
 
         walker = FlowWalker(
@@ -224,4 +227,7 @@ class FlowAdapter(OrchestrationAdapter):
         await release_runner_commands(
             ctx.db, run, reason="The flow run that dispatched this command was abandoned."
         )
+        from app.services.flow_platform import queue_platform_callback
+
+        await queue_platform_callback(ctx.db, run)
         logger.warning("flow run %s dead-lettered: %s", run_id, run.error)

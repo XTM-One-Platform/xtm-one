@@ -1135,16 +1135,24 @@ class PrimaryAssetIndex:
         # #4409 fifth reopen: only the reachers a reference runs or a key names can match; the loop read
         # every reacher of the inventory per reference, twice per resolve, seconds a signal on a large one.
         candidates = self._holding(wanted)
-        if not keys_only:
-            for ref, _is_family in refs:
-                candidates |= self._running(ref, titles_by_word=titles_by_word)
+        # #4671: the references each reacher runs, in reference order, read once: the loop below asked
+        # every reference whether it ran each candidate, a CVE's thousand references times thousands of
+        # candidates (40 million lookups for 20 signals, 18 s of a 46 s profile on 5,000 assets).
+        runs: dict[int, list[int]] = {}
+        for n, (ref, _is_family) in enumerate(refs):
+            running = self._running(ref, titles_by_word=titles_by_word)
+            if not keys_only:
+                candidates |= running
+            for i in running:
+                runs.setdefault(i, []).append(n)
         for i in sorted(candidates):
             reacher = self.reachers[i]
             if keys_only and not wanted & reacher.keys:
                 continue
             named = family = ""
-            for ref, is_family in refs:
-                if (family if is_family else named) or i not in self._running(ref, titles_by_word=titles_by_word):
+            for n in runs.get(i, ()):
+                ref, is_family = refs[n]
+                if family if is_family else named:
                     continue
                 if is_family:
                     if family_reach_allowed(

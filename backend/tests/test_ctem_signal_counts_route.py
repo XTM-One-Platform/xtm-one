@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,8 +25,8 @@ async def test_the_counts_route_answers_the_service_rows(monkeypatch: pytest.Mon
     org = uuid.uuid4()
     seen: dict[str, Any] = {}
 
-    async def _org(_db: Any) -> uuid.UUID:
-        return org
+    async def _org(_db: Any) -> Any:
+        return SimpleNamespace(id=org)
 
     async def _reader(_db: Any, _user: Any) -> str | None:
         return None
@@ -35,7 +36,7 @@ async def test_the_counts_route_answers_the_service_rows(monkeypatch: pytest.Mon
         return 5, [{"lens": "outside", "state": "new", "count": 3}, {"lens": "inside", "state": "confirmed", "count": 2}]
 
     monkeypatch.setattr(route, "_require_xtm_one", lambda: None)
-    monkeypatch.setattr(route, "_organization_id", _org)
+    monkeypatch.setattr(route, "get_primary", _org)
     monkeypatch.setattr(route, "_reader", _reader)
     monkeypatch.setattr(route.signals, "count_signals", _count)
     answer = await route.count_ctem_signals(group_by=["lens", "state", "lens"], recorded_since=None, db=None, user=None)  # type: ignore[arg-type]
@@ -54,8 +55,8 @@ async def test_the_counts_route_bounds_the_read_with_recorded_since(monkeypatch:
     since = datetime(2026, 12, 2, 16, tzinfo=UTC)
     seen: dict[str, Any] = {}
 
-    async def _org(_db: Any) -> uuid.UUID:
-        return uuid.uuid4()
+    async def _org(_db: Any) -> Any:
+        return SimpleNamespace(id=uuid.uuid4())
 
     async def _reader(_db: Any, _user: Any) -> str | None:
         return None
@@ -65,7 +66,7 @@ async def test_the_counts_route_bounds_the_read_with_recorded_since(monkeypatch:
         return 0, []
 
     monkeypatch.setattr(route, "_require_xtm_one", lambda: None)
-    monkeypatch.setattr(route, "_organization_id", _org)
+    monkeypatch.setattr(route, "get_primary", _org)
     monkeypatch.setattr(route, "_reader", _reader)
     monkeypatch.setattr(route.signals, "count_signals", _count)
     await route.count_ctem_signals(group_by=["recorded_hour", "state"], recorded_since=since, db=None, user=None)  # type: ignore[arg-type]
@@ -73,14 +74,14 @@ async def test_the_counts_route_bounds_the_read_with_recorded_since(monkeypatch:
 
 
 async def test_an_unknown_dimension_answers_422(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _org(_db: Any) -> uuid.UUID:
-        return uuid.uuid4()
+    async def _org(_db: Any) -> Any:
+        return SimpleNamespace(id=uuid.uuid4())
 
     async def _reader(_db: Any, _user: Any) -> str | None:
         return None
 
     monkeypatch.setattr(route, "_require_xtm_one", lambda: None)
-    monkeypatch.setattr(route, "_organization_id", _org)
+    monkeypatch.setattr(route, "get_primary", _org)
     monkeypatch.setattr(route, "_reader", _reader)
     with pytest.raises(HTTPException) as caught:
         await route.count_ctem_signals(group_by=["colour"], recorded_since=None, db=None, user=None)  # type: ignore[arg-type]

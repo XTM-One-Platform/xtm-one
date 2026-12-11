@@ -905,6 +905,9 @@ def _visible_clause(
         tiers.append(_handed_to_clause(actor))
         # An item filed in the workspace of a fleet this agent works in (#2381).
         tiers.append(_fleet_member_read_clause(actor))
+        # An item filed in any live workspace, for a run acting for an
+        # administrator: reads only (#4947).
+        tiers.append(_acting_admin_read_clause(actor))
     return or_(*tiers)
 
 
@@ -1123,6 +1126,30 @@ def _fleet_member_read_clause(actor: CompanyManagedWriter | None) -> Any:
         or_(Fleet.id.in_(member_of), Fleet.orchestrator_agent_id == agent_id),
     )
     return and_(WorkItem.workspace_id.is_not(None), WorkItem.workspace_id.in_(fleet_workspaces))
+
+
+def _acting_admin_read_clause(actor: CompanyManagedWriter | None) -> Any:
+    """Items filed in any live workspace, for a run acting for an administrator: a READ tier (#4947).
+
+    A company-managed run acts with no person, so the workspace tier of the
+    administrator it acts for never applies to it; ``acting_admin`` lifted only
+    the creators' ``coordination_access`` narrowing. An item filed in the
+    workspace of a fleet the agent is not in (a CTEM remediation gate the loop
+    parks, listed by ``get_ctem_case`` in ``pending_decisions``) matched no
+    tier, while the CTEM read applied an organization scope to the same caller.
+
+    This tier admits, to a company-managed agent's own reads only when its run
+    acts for an administrator, the items filed in every workspace that is not
+    archived: what that administrator reads on the REST API. It never widens a
+    write (``_writable_clause`` does not call it), a run acting for anyone
+    else, a person's read, a personal agent or a writer without an agent.
+    """
+    if actor is None or actor.agent_id is None or not actor.may_write or not actor.acting_admin:
+        return false()
+    from app.models.workspace import Workspace
+
+    live_workspaces = select(Workspace.id).where(Workspace.is_archived.is_(False))
+    return and_(WorkItem.workspace_id.is_not(None), WorkItem.workspace_id.in_(live_workspaces))
 
 
 def _handed_to_clause(actor: CompanyManagedWriter | None) -> Any:
@@ -2388,7 +2415,7 @@ async def create_work_item(
         from app.services.decision_ask import keep_composed_ask_readable
 
         written_ask = structured_ask
-        structured_ask = await _complete_case_ask(db, key, structured_ask)
+        structured_ask = await _complete_case_ask(db, key, structured_ask, payload=payload)
         # A CTEM decision records the fixed version of its case it is filed for (#3484).
         from app.services.ctem_decision_retarget import with_filed_for_package, with_filed_for_version
 
@@ -3332,7 +3359,7 @@ async def update_work_item(
             from app.services.work_item_ask import with_source_links
 
             # The sources the reader opens, from the item's own text when the agent gave none (#834).
-            completed = await _complete_case_ask(db, item.correlation_key, new_ask)
+            completed = await _complete_case_ask(db, item.correlation_key, new_ask, payload=item.payload)
             # The card the platform completed is held to the same readability rule as the agent's text (#3262),
             # a CTEM gate's internal names in a platform line included (#4818).
             from app.services.ctem_card_quality import internal_name_check
@@ -6507,6 +6534,23 @@ async def get_work_item(
     }
 
 
+async def work_item_exists(work_item_id: str) -> bool:
+    """Whether a work item with this exact id exists, whoever may read it (#4947).
+
+    Read only after :func:`get_work_item` answered nothing, so an agent's tool
+    tells an item outside its readable workspaces from an id that does not
+    exist. It answers a boolean, never a field of the row.
+    """
+    from app.core.database import async_session
+
+    wid = safe_uuid(work_item_id)
+    if wid is None:
+        return False
+    async with async_session() as db:
+        found = (await db.execute(select(WorkItem.id).where(WorkItem.id == wid))).scalar_one_or_none()
+    return found is not None
+
+
 #: Why a person reads an item they cannot change (#1845), by the read tier that admits it.
 READ_ONLY_IN_WORKSPACE = (
     "Read-only for you: it is filed in the workspace {workspace}, where you can view items but not change them."
@@ -8388,7 +8432,7 @@ def _dependency_note(
     }
 
 
-async def _complete_case_ask(db: Any, correlation_key: object, ask: Any) -> Any:
+async def _complete_case_ask(db: Any, correlation_key: object, ask: Any, *, payload: object = None) -> Any:
     """The ask of a CTEM remediation or mobilize gate completed with its case's version match (#1472).
 
     The card states the running version, the affected range and the fixed
@@ -8412,7 +8456,8 @@ async def _complete_case_ask(db: Any, correlation_key: object, ask: Any) -> Any:
     ask = await complete_gate_ask(db, correlation_key, ask)
     ask = await ctem_control_measurement.complete_gate_ask(db, correlation_key, ask)
     # A validation card links its scenario and package, and states a scenario that is not playable (#2468).
-    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask)
+    # A re-test of one atomic test, marked on the payload, keeps the agent's card (#4913).
+    ask = await ctem_validation_scenario.complete_gate_ask(db, correlation_key, ask, payload=payload)
     # Every option the agent wrote stays on the card; a cleanup asks the person for a second click (#2976).
     return ctem_gate_options.confirm_cleanups(ask)
 

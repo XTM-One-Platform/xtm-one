@@ -238,9 +238,10 @@ async def test_a_destination_switched_on_runs_at_the_next_tick_never_at_the_dail
     row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
     assert row.enabled is True and row.next_run_at == now
 
-    # Saving the filters of a destination already on keeps its schedule.
+    # #5042: saving the same filters of an on destination that already ran keeps its schedule.
     on = _sync("opencti", {"push_findings": True})
     on.owner_user_id = None
+    on.last_run_at = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
     tomorrow = datetime(2026, 12, 12, 6, 0, tzinfo=UTC)
     on.next_run_at = tomorrow
 
@@ -250,6 +251,55 @@ async def test_a_destination_switched_on_runs_at_the_next_tick_never_at_the_dail
     monkeypatch.setattr(dest, "module_sync", found_on)
     row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
     assert row.next_run_at == tomorrow
+
+
+@pytest.mark.asyncio
+async def test_a_filter_save_on_an_on_destination_backfills_at_the_next_tick(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#5042: a save that changes what is pushed, or an on destination that never ran, runs now."""
+    import uuid
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 11, 16, 10, tzinfo=UTC)
+    tomorrow = datetime(2026, 12, 12, 6, 0, tzinfo=UTC)
+    monkeypatch.setattr(dest, "_now", lambda: now)
+    current: list[SimpleNamespace] = []
+
+    async def found(_db: object, _module: str) -> SimpleNamespace:
+        return current[0]
+
+    monkeypatch.setattr(dest, "module_sync", found)
+
+    def on_sync(**extra: object) -> SimpleNamespace:
+        row = _sync("opencti", {"push_findings": True, **extra})
+        row.owner_user_id = None
+        row.last_run_at = datetime(2026, 12, 11, 6, 0, tzinfo=UTC)
+        row.next_run_at = tomorrow
+        return row
+
+    # A changed filter (a source picked) queues the push now.
+    current[:] = [on_sync()]
+    row = await dest.enable(  # type: ignore[arg-type]
+        None, "opencti", run_as=uuid.uuid4(), finding={"finding_providers": ["wiz"]}
+    )
+    assert row.next_run_at == now
+
+    # An on destination that never ran (enabled before #4993) runs now on any save.
+    never = on_sync()
+    never.last_run_at = None
+    current[:] = [never]
+    row = await dest.enable(None, "opencti", run_as=uuid.uuid4(), finding={})  # type: ignore[arg-type]
+    assert row.next_run_at == now
+
+    # A paused destination keeps its pause and schedule: Resume resumes it.
+    paused = on_sync()
+    paused.enabled = False
+    current[:] = [paused]
+    row = await dest.enable(  # type: ignore[arg-type]
+        None, "opencti", run_as=uuid.uuid4(), finding={"finding_providers": ["wiz"]}
+    )
+    assert row.next_run_at == tomorrow and row.enabled is False
 
 
 @pytest.mark.asyncio

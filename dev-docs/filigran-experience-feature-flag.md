@@ -48,8 +48,39 @@ restart, and the resolved id list reaches the frontend through
 In Copilot or dev mode the entry and the route are gone whatever the flag says.
 
 With the flag on, administrators get the entry, which opens a page with two
-sections, **Enterprise Edition** (empty for now: no data is read yet) and
-**XTM Hub** (#3596). The XTM Hub section holds the platform's registration
+sections, **Enterprise Edition** (#3595) and **XTM Hub** (#3596).
+
+The Enterprise Edition section holds `EnterpriseEditionCard`, a design-system
+`Hero` in the design of the OpenCTI and OpenAEV Filigran Experience page. It
+shows the real license state from data XTM One already serves (`edition`,
+`agentic_source` and `xtm_license` of `GET /platform/config`, `has_db_license`
+and `has_env_license` of `GET /settings/platform`): the edition, a status tag
+(Community Edition, Activated, Expiring soon, Grace period, Not active), and
+for a license its source, organization, scope (global or this instance), start date,
+expiration and type, each value a badge (the dates in the language of the app, with the
+time, green while the license is in force,
+amber when it needs renewing, red once it is not active), and the platforms connected
+to XTM One (`Connected platforms`: OpenCTI, OpenAEV and OpenCRQ registrations by name,
+XTM Hub never among them, green when the heartbeat is recent, amber when it is stale;
+the row is absent while none is registered, and it reads
+`GET /platform/registrations`). An expiring license,
+a license in its grace period and a stored license that is not active each carry
+their next step. With no license it explains what Enterprise Edition unlocks and
+offers `Install License` and the free trial (`EnterpriseCtaButtons`). An
+administrator installs, updates and removes the license from the card, through
+the flow of `Settings > Platform` (`pages/settings/license-flow.tsx`, one
+`PUT /settings/platform { enterprise_license }`); an invalid license shows the
+backend's message inline and never reports success. A license set by the
+`ENTERPRISE_LICENSE` environment variable is shown as such, with no action.
+Community Edition is shown only when the backend's `edition` says so, never from
+the absence of an uploaded license: a platform with no license of its own that
+is connected to an Enterprise Edition platform is Enterprise Edition on the
+included allowance (`lib/enterprise-edition.ts` derives the state, from those
+answers alone). What XTM One does not serve (the reason a stored
+license was refused) is not shown. Copilot mode has no editions: the page is
+XTM One's and the card renders nothing without an edition.
+
+The XTM Hub section holds the platform's registration
 card, `XtmHubRegistrationCard`, added unchanged next to the one on
 `Settings > Platform`, which stays (token-paste fallback included, no data
 migration: an existing registration is read as before), with a short
@@ -70,8 +101,13 @@ In Copilot or dev mode no reference exists: `xtmHubRegistrationPath()` answers
 
 ## What stays live
 
-Everything else. Settings, `Settings > Platform` included, and the Enterprise
-Edition handling it carries, are unchanged whatever the flag says. A registered
+Everything else. Settings, `Settings > Platform` included, are unchanged
+whatever the flag says. Its **Enterprise License** card (`LicenseManagementCard`
+in `ParametersSection.tsx`) stays there with the flag on or off, in XTM One and
+in Copilot mode, with its own copy: the Filigran Experience card is a second
+place for the same license, not a move, and Copilot mode keeps the Settings card
+alone. The two share the install, update and remove flow, so a license changed in
+one place shows in the other. A registered
 or trial platform's registration, the heartbeat and the home pill's healthy and
 unhealthy states do not read the flag.
 
@@ -82,6 +118,14 @@ unhealthy states do not read the flag.
   through its `visible` predicate. The sidebar, the hub pages and the ⌘K
   palette all read that one model, and the entry is `adminOnly` through the
   section. It reads the plain flag, so it appears when `/auth/config` answers.
+- **Enterprise Edition card (#3595).** `EnterpriseEditionCard` reads the
+  edition, the license and the stored-license facts through the platform hooks
+  and never the flag or the mode (the route is the gate: `FeatureFlagGate`,
+  `XtmOneRoute`, `AdminRoute`; with no edition it renders nothing).
+  `lib/enterprise-edition.ts` is the one place that turns those answers into the
+  state, and `pages/settings/license-flow.tsx` (`useLicenseFlow`) the one place
+  that installs, updates and removes the license, for this card and the one on
+  `Settings > Platform`.
 - **XTM Hub card and its links (#3596).** `xtmHubRegistrationPath({ xtmOne,
   filigranExperience })` in `lib/xtm-hub.ts` is the one place that says where
   the card is (`null` in Copilot mode); `xtmHubConnectPath()` builds the home
@@ -122,7 +166,9 @@ page stays XTM One only); in `Sidebar.tsx` and `use-nav-group.ts` set
 `intents`) and drop the flag read, and reword the Filigran Experience row of
 [Mode split](mode-split.md); delete the
 `ENABLED_FEATURES` paragraph in `docs/docs/deployment/configuration.md`, the
-`.env.sample` line and this page. The XTM Hub card is on both pages (#3596). Dropping
+`.env.sample` line and this page. The Enterprise Edition card is on the page only; the Settings > Platform
+license card is not touched by the flag, and removing it from there is a separate
+decision. The XTM Hub card is on both pages (#3596). Dropping
 it from `Settings > Platform` once the flag is gone is a separate decision; if
 taken, make `ParametersSection.tsx` never render it, drop the `filigranExperience`
 argument of `xtmHubRegistrationPath()` and `xtmHubConnectPath()` (keep their
@@ -134,6 +180,11 @@ flag-off cases of the tests that pin them.
 `backend/tests/test_filigran_experience_feature_flag.py` pins the registry and
 the docs; `frontend/src/pages/FiligranExperience.test.tsx` and
 `frontend/src/components/layout/nav-model.test.ts` pin the route and the nav;
+`frontend/src/lib/enterprise-edition.test.ts`,
+`pages/settings/EnterpriseEditionCard.test.tsx` and
+`pages/settings/license-flow.test.tsx` pin the Enterprise Edition card and the
+license flow, `pages/settings/ParametersLicenseCard.test.tsx` and the license
+cases of `ParametersSection.xtm-hub.test.tsx` the Settings card that stays;
 `frontend/src/lib/xtm-hub.test.ts`, `Sidebar.test.tsx`,
 `lib/commands/xtm-hub-commands.test.ts` and
 `pages/settings/ParametersSection.xtm-hub.test.tsx` pin the card and its links.

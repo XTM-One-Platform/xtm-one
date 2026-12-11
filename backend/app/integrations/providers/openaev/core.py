@@ -23,6 +23,7 @@ from app.tools.base import CallableToolExecutor, ToolDefinition
 from ._common import (
     _PROVIDER,
     ASSET_GROUP_MEMBERS_MAX,
+    ASSET_SORT_KEYS,
     COMMAND_EXECUTORS,
     CONTRACT_OUTPUT_TYPES,
     EXPECTATION_TYPES,
@@ -50,6 +51,8 @@ from ._common import (
     _merge_fork_candidates,
     _multi_contains_filter,
     _openaev_tag_names,
+    _page_line,
+    _parse_sort,
     _providing_filter_clause,
     _require_response,
     _resolve_output_types,
@@ -389,15 +392,26 @@ def register_core(
 
     # ── 1. Search assets ──────────────────────────────────────────────
 
-    async def search_openaev_assets(search: str = "", limit: int = 20, filter_group: str = "") -> str:
+    async def search_openaev_assets(
+        search: str = "", limit: int = 20, filter_group: str = "", page: int | None = None, sort: str = ""
+    ) -> str:
         """Search for assets (endpoints) by name, hostname, or IP, or by a FilterGroup.
 
         ``filter_group`` is a FilterGroup JSON on the Asset model keys (``asset_status``
         is a query-time formula the analytics engine does not index, #2406). With it,
         ``search`` becomes the platform text search; without it, the name / hostname /
         IP contains filter as before. The answer always carries the total, so a count
-        needs ``limit=1``.
+        needs ``limit=1``. ``page`` (0-based) or ``sort`` (``key[:asc|:desc]``) turn
+        on paging: the rows are sorted (name, hostname, seen IP, external reference
+        ascending by default, the tie-break of any other key; OpenAEV sorts on no id), and the answer
+        ends with ``Page N of M ... showing X-Y of total`` and the next page (#5023).
         """
+        paging = page is not None or bool(sort)
+        page_index = max(0, page or 0)
+        size = max(1, min(limit, 50))
+        sorts, sort_err = _parse_sort(sort, ASSET_SORT_KEYS) if paging else ([], "")
+        if sort_err:
+            return sort_err
         parsed_group: dict | None = None
         if filter_group:
             try:
@@ -408,11 +422,13 @@ def register_core(
             if filter_err:
                 return f"filter_group is invalid. {filter_err}"
         if parsed_group:
-            body = _search_body(size=max(1, min(limit, 50)), filter_group=parsed_group, text_search=search)
+            body = _search_body(page=page_index, size=size, filter_group=parsed_group, text_search=search, sorts=sorts)
         else:
             body = _search_body(
-                size=max(1, min(limit, 50)),
+                page=page_index,
+                size=size,
                 filter_group=_multi_contains_filter(["asset_name", "asset_hostname", "asset_ips"], search),
+                sorts=sorts,
             )
         # Route through _api (not a raw httpx client) so a long autonomous run gets
         # the WS2 AutoRefreshClient JWT auto-refresh: this read otherwise 401s ~10 min
@@ -436,13 +452,19 @@ def register_core(
         if search:
             criteria = f"{criteria} AND text '{search}'" if criteria else f"'{search}'"
         tag_names = await _openaev_tag_names(base_url, hdrs) if _assets_carry_tags(items) else {}
-        return format_entity_list(
+        total = data.get("totalElements")
+        if paging and not items and isinstance(total, int) and total > 0:
+            return _page_line(page_index, size, total, 0)
+        answer = format_entity_list(
             items,
             partial(_fmt_asset, base_url=base_url, tag_names=tag_names),
             noun="asset",
-            total=data.get("totalElements"),
+            total=total,
             empty_msg=f"No assets found for {criteria or 'this search'} (total 0).",
         )
+        if paging and items:
+            answer = f"{answer}\n{_page_line(page_index, size, total, len(items))}"
+        return answer
 
     # ── 2. Get asset ──────────────────────────────────────────────────
 
@@ -1893,7 +1915,7 @@ def register_core(
             description=(
                 "Search for assets (endpoints) in OpenAEV by name, hostname, or IP address, "
                 "or count them by model keys (asset_status, asset_category...) with filter_group. "
-                "The answer always carries the total."
+                "The answer always carries the total; page and sort read past the 50 cap."
             ),
             input_schema={
                 "type": "object",
@@ -1914,6 +1936,11 @@ def register_core(
                             '[{"key":"asset_status","operator":"eq","values":["ACTIVE"]}]}. '
                             'A filter\'s values are OR-ed (any of); its own "mode":"and" requires all.'
                         ),
+                    },
+                    "page": {"type": "integer", "description": "0-based page of limit rows (max 50)"},
+                    "sort": {
+                        "type": "string",
+                        "description": "key[:asc|:desc], default asset_name:asc when paging; ids are not sortable",
                     },
                 },
                 "required": [],
