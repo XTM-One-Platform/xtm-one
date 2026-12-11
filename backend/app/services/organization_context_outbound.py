@@ -560,8 +560,8 @@ async def _run_ai_target_outbound(
             ids.pop(key, None)
     plan.error = "; ".join(errors)[:500]
     if not errors and (aev_findings.enabled(filters) or finding_ids):
-        # #4647: the findings on the assets follow them as PASSIVE occurrences; switched off, XTM One
-        # withdraws what it pushed (an empty filter selects nothing, so the plan withdraws every key).
+        # #4647: the findings on the assets follow them as PASSIVE occurrences; switched off, XTM One stops
+        # refreshing what it pushed (an empty filter selects nothing): it ages in OpenAEV by its last seen (#4943).
         aev_plan, finding_ids = await _run_openaev_findings(
             db, current, filters, finding_ids, base_url, headers, apply=True
         )

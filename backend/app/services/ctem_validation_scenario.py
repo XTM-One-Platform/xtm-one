@@ -72,12 +72,43 @@ PATCH_CLOSING = " Its pass closes the case."
 PATCH_AGENT_NOT_CLOSING = " Its pass does not close the case: a patch case closes on remediation evidence only."
 #: What a cleanup option of a patch case says: it runs no validation (#2749).
 PATCH_CLEANUP = " No validation runs: this does not close the case."
+#: "build" as the noun of an installed build (#4908): the installed build, a build check, read or report, or
+#: the object right after a read ("Reads the Office build"). Never the verb of a completion ("builds
+#: payloads", "Records the gaps and builds payloads"): the read must sit at most two words before the noun.
+_BUILD_NOUN = (
+    r"\binstalled\s+(?:\w+\s+)?builds?\b"
+    r"|\bbuilds?\s+(?:check|checks|read|reads|reading|readings|inventory|report|reports)\b"
+    r"|\b(?:read|reads|reading|report|reports|reporting|record|records)\s+"
+    r"(?:\w+\s+){0,2}?builds?\b(?!\s+(?:\w+\s+)?payloads?\b)"
+)
 #: An option that brings remediation evidence on a patch case: a version read, installed, reported or checked (#2749).
 _REMEDIATION = re.compile(
     r"\bremediation evidence\b"
     r"|\b(?:installed|fixed|product|running|patched|software)\s+(?:\w+\s+)?versions?\b"
     r"|\bversions?\s+(?:check|checks|read|reading|readings|report|reports)\b"
-    r"|\b(?:read|reads|reading|report|reports|reporting|record|records|check|checks|checking)\b[^.;]{0,60}\bversions?\b",
+    r"|\b(?:read|reads|reading|report|reports|reporting|record|records|check|checks|checking)\b[^.;]{0,60}\bversions?\b"
+    # #4908: a read of the installed build is the same version read. "build" is read as the noun only (the
+    # installed build, a build check or number, the object right after a read): never the verb of "builds
+    # payloads", which is a completion.
+    r"|" + _BUILD_NOUN,
+    re.I,
+)
+#: What an option does when it reads the installed version or build (#4908): the version-check intent, read
+#: from its key and label, whatever closure words the agent wrote (never the platform's own outcome sentence).
+_VERSION_READ = re.compile(
+    r"\b(?:installed|fixed|product|running|patched|software)\s+(?:\w+\s+)?versions?\b"
+    r"|\bversions?\s+(?:check|checks|read|reads|reading|readings|inventory|report|reports)\b"
+    r"|\b(?:read|reads|reading|report|reports|reporting|record|records|check|checks|checking)\b[^.;]{0,60}"
+    r"\bversions?\b"
+    r"|" + _BUILD_NOUN,
+    re.I,
+)
+#: A read that reached part of its scope, written in its note ("reached 1 of 6 endpoints", #4908). The count
+#: follows wording that states reach: a result count ("4 of 6 endpoints are on the fixed build") is no partial read.
+_PARTIAL_READ = re.compile(
+    r"\b(?:reached|reaches|reaching|answered|responded|covered|covers|covering|read|reads|reading|reporting)"
+    r"\s+(?:only\s+)?(\d{1,6})\s*(?:\s(?:of|out of)\s|/)\s*(\d{1,6})\s+(?:in\s+scope\s+)?"
+    r"(?:endpoints?|assets?|hosts?|devices?|machines?|agents?)\b",
     re.I,
 )
 #: The intent of an option, read from its key and label (#2749): a cleanup, a manual validation, a completion.
@@ -602,10 +633,12 @@ def _is_version_check(entry: Mapping[str, Any]) -> bool:
 
 
 def _did_not_complete(entry: Mapping[str, Any]) -> bool:
-    """Whether an executed check proved nothing: inconclusive, not conclusive, or run on no endpoint (pure)."""
-    return (
-        entry.get("result") == _INCONCLUSIVE_RESULT or entry.get("conclusive") is False or entry.get("asset_count") == 0
-    )
+    """Whether an executed check proved nothing: inconclusive, not conclusive, run on no endpoint, or a read
+    that reached only part of its scope ("1 of 6 endpoints" in its note, #4908) (pure)."""
+    if entry.get("result") == _INCONCLUSIVE_RESULT or entry.get("conclusive") is False or entry.get("asset_count") == 0:
+        return True
+    partial = _PARTIAL_READ.search(_words(entry.get("note")))
+    return partial is not None and int(partial.group(1)) < int(partial.group(2))
 
 
 def case_checks(validations: object, events: list[Any]) -> tuple[int, bool]:
@@ -649,11 +682,24 @@ def _intent(option: Mapping[str, Any]) -> str | None:
         return "cleanup"
     if _MANUAL.search(text):
         return "manual"
-    if _COMPLETE.search(text) and not _closes_patch_case(option):
+    if _reads_version(option) or _closes_patch_case(option):
+        # #4908: a version or build read is no completion and no plain launch ("Office build check").
+        return None
+    if _COMPLETE.search(text):
         return "complete"
-    if _LAUNCH.match(_label(option)) and not _closes_patch_case(option):
+    if _LAUNCH.match(_label(option)):
         return "launch"
     return None
+
+
+def _reads_version(option: Mapping[str, Any]) -> bool:
+    """Whether an option reads the installed version or build, from its key and label (pure, #4908).
+
+    The version-check intent: such an option performs the stock read-only version check, so the card never
+    adds that check beside it, whatever outcome the agent wrote for it.
+    """
+    head = f"{_words(option.get('key'))} {_words(option.get('label'))}"
+    return not _CLEANUP.search(head) and bool(_VERSION_READ.search(head))
 
 
 def option_intent(option: Mapping[str, Any]) -> str | None:
@@ -845,9 +891,12 @@ def _patch_options(
     given = given[:MAX_OPTIONS]
     covered = {_intent(o) for o in given}
     closing = any(_closes_patch_case(o) for o in given)
+    # #4908: an agent option that already reads the installed version or build is the version check: the stock
+    # one is never added beside it with the opposite outcome.
+    reads = any(_reads_version(o) for o in given)
     wanted = (
         ([partial_launch_option(partial)] if partial is not None and "launch" not in covered else [])
-        + ([] if closing else [VERSION_CHECK_OPTION])
+        + ([] if closing or reads else [VERSION_CHECK_OPTION])
         + [
             o
             for o in NOT_PLAYABLE_OPTIONS
