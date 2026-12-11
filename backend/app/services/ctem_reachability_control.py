@@ -106,15 +106,34 @@ def pending_control(validations: Any, provider: str, ref: str) -> dict[str, Any]
     return None
 
 
+#: The bullet that names the control in a validation note (#4805); a note stored before it opens with
+#: ``reachability control <target> <outcome>.`` and the case page still reads it.
+CONTROL_BULLET_PREFIX = "- Reachability control: "
+
+
 def control_note(control: Mapping[str, Any], note: str | None) -> str:
-    """The entry's note with the control named first, so the case page says why it is conclusive or not."""
+    """The entry's markdown note with the control as one bullet (#4805), so the case page says why it is conclusive.
+
+    The writer's note is short markdown: a bold outcome line, then fact bullets. The control bullet goes after
+    the outcome line (or first, when the note has no bold outcome), once: a note that already names it is kept.
+    """
     answered = control.get("answered")
     outcome = "pending" if answered is None else "answered" if answered else "did not answer"
     label = _SOURCE_LABELS.get(str(control.get("source") or ""))
-    named = f"{control['target']} ({label})" if label else control["target"]
-    head = f"reachability control {named} {outcome}."
+    named = f"{control['target']} {outcome} ({label})" if label else f"{control['target']} {outcome}"
+    bullet = f"{CONTROL_BULLET_PREFIX}{named}"
     rest = (note or "").strip()
-    return f"{head} {rest}" if rest else head
+    if not rest:
+        return bullet
+    lines = rest.splitlines()
+    if any(line.lstrip().lower().startswith(CONTROL_BULLET_PREFIX.lower()) for line in lines):
+        return rest
+    if lines[0].lstrip().startswith("**"):
+        return "\n".join([lines[0], bullet, *lines[1:]])
+    if all(not line.lstrip().startswith(("- ", "* ")) for line in lines):
+        # A plain sentence (a writer that did not follow the contract yet): it reads as one more bullet.
+        return "\n".join([bullet, *(f"- {line.strip()}" for line in lines if line.strip())])
+    return "\n".join([bullet, *lines])
 
 
 def day_start(now: datetime) -> datetime:

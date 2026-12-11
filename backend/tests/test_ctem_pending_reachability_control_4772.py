@@ -96,7 +96,7 @@ def test_the_final_write_reads_the_target_and_source_of_the_pending_entry():
 
 def test_the_note_says_a_pending_control():
     note = reach.control_note({"target": TARGET, "answered": None, "source": "inventory"}, "inject running")
-    assert note == f"reachability control {TARGET} (derived from the inventory) pending. inject running"
+    assert note == f"- Reachability control: {TARGET} pending (derived from the inventory)\n- inject running"
 
 
 def test_pending_control_reads_the_newest_entry_of_the_reference_only():
@@ -133,7 +133,7 @@ async def test_pending_then_not_exposed_keeps_the_control_and_resolves():
     entry = case.validations[-1]
     assert entry["result"] == "pending"
     assert entry["control"] == {"target": TARGET, "answered": None, "source": "profile"}
-    assert entry["note"].startswith(f"reachability control {TARGET} pending.")
+    assert entry["note"].startswith(f"- Reachability control: {TARGET} pending")
     assert "conclusive" not in entry
     assert case.state != "resolved"
 
@@ -156,7 +156,7 @@ async def test_pending_then_not_exposed_keeps_the_control_and_resolves():
     entry = case.validations[-1]
     assert entry["result"] == "not_exposed" and entry["conclusive"] is True
     assert entry["control"] == {"target": TARGET, "answered": True, "source": "profile"}
-    assert entry["note"].startswith(f"reachability control {TARGET} answered.")
+    assert entry["note"].startswith(f"- Reachability control: {TARGET} answered")
     assert case.state == "resolved" and case.resolution_kind == "not_exposed"
 
 

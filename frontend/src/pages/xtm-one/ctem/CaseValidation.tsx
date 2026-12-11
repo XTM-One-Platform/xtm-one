@@ -32,7 +32,6 @@ import { TruncatedText } from "@/components/ui/truncated-text";
 import { safeExternalUrl } from "@/lib/utils";
 import { namedRunGroups, splitValidationNote, validationScopeLine } from "./validation-sample";
 import MarkdownText from "@/components/custom-dashboard/charts/MarkdownText";
-import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { validationProviderKey, validationProviderName } from "./validation-provider";
 
