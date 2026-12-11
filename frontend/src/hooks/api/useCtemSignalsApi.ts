@@ -789,6 +789,35 @@ export function useCtemAddedSources(query: CtemAddedSourcesQuery, enabled = true
   });
 }
 
+/** The page size of the added sources API (`limit` le=200 in backend/app/api/v1/ctem_signals.py). */
+const ADDED_SOURCES_PAGE = 200;
+
+/**
+ * Every added signal source, read 200 at a time until the total (#4756 review): the routing matrix lists every source
+ * and rebuilds a provider-wide route from the whole list, never from one page of the Sources table.
+ */
+export async function readEveryAddedSource(): Promise<CtemAddedSource[]> {
+  const out: CtemAddedSource[] = [];
+  for (let offset = 0; ; offset += ADDED_SOURCES_PAGE) {
+    const page: { total: number; sources: CtemAddedSource[] } = await api.get(
+      `/ctem-signals/added-sources?offset=${offset}&limit=${ADDED_SOURCES_PAGE}&sort=name%3Aasc`,
+    );
+    out.push(...page.sources);
+    if (page.sources.length === 0 || out.length >= page.total) return out;
+  }
+}
+
+/** Every added signal source, unfiltered and unpaged, for the routing matrix (#4686 slice 3c). Administrators only. */
+export function useEveryCtemAddedSource(enabled = true) {
+  return useQuery<CtemAddedSource[]>({
+    queryKey: ["ctem-signals", "added-sources", "every"],
+    queryFn: readEveryAddedSource,
+    enabled,
+    retry: 1,
+    throwOnError: false,
+  });
+}
+
 function invalidateSources(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: ["ctem-signals"] });
   void qc.invalidateQueries({ queryKey: ["exposure-findings"] });

@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 
 import { api } from "@/lib/api";
 import { renderWithProviders } from "@/testing/providers";
-import type { CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
+import { readEveryAddedSource, type CtemSignalPath } from "@/hooks/api/useCtemSignalsApi";
 import SignalPathPage from "./SignalPathPage";
 import { SignalPathsTab } from "./SignalPathsTab";
 import {
@@ -369,6 +369,22 @@ describe("a sync source's integrations (UX round 1 on #3974, B2)", () => {
     expect(sourceIntegrationList(tenable, [{ provider: "tenable", kind: "sync", integration_name: "Platform tenable" }])).toEqual([
       "Platform tenable",
     ]);
+  });
+});
+
+describe("the routing matrix's source list (#4756 review)", () => {
+  it("reads every added source page by page, unfiltered, never one page of the Sources table", async () => {
+    const many = Array.from({ length: 450 }, (_, i) => ({ ...ADDED[1], integration_id: `a${i}`, name: `Aikido ${i}` }));
+    const urls: string[] = [];
+    get.mockImplementation(async (url: string) => {
+      urls.push(url);
+      const offset = Number(new URL(url, "http://x").searchParams.get("offset"));
+      return { total: many.length, offset, limit: 200, sources: many.slice(offset, offset + 200) };
+    });
+    const every = await readEveryAddedSource();
+    expect(every).toHaveLength(450);
+    expect(urls).toHaveLength(3);
+    expect(urls.every((u) => !/[?&](q|provider|state|kind)=/.test(u))).toBe(true);
   });
 });
 

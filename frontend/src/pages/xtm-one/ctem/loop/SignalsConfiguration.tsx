@@ -311,7 +311,7 @@ function SourcesTab() {
         testId="ctem-signals-sources-view"
       />
       {view === "matrix" ? (
-        <SignalsRoutingMatrix rows={rows} />
+        <SignalsRoutingMatrix />
       ) : (
       <DataTable
         rows={rows}

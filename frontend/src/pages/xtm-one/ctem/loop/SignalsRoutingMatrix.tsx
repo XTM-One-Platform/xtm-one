@@ -19,6 +19,7 @@ import {
   useCtemSignalPaths,
   useCtemSignalRoutes,
   useCtemSourceCatalog,
+  useEveryCtemAddedSource,
   type CtemAddedSource,
   type CtemSignalPath,
 } from "@/hooks/api/useCtemSignalsApi";
@@ -29,14 +30,18 @@ import { addedSourceKey, addedSourceName, providerDisplayName } from "./signals-
 
 const LENS_ORDER = ["inside", "outside", "world"] as const;
 
-export function SignalsRoutingMatrix({ rows }: { rows: CtemAddedSource[] }) {
+export function SignalsRoutingMatrix() {
   const { t_i18n } = useFormatter();
   const { toast } = useToast();
+  // Every added source, never one page of the Sources table: the matrix lists them all, and an untick of a provider-wide
+  // route rebuilds it from the whole list so no integration off the page loses its route (#4756 review).
+  const sources = useEveryCtemAddedSource();
   const paths = useCtemSignalPaths();
   const routes = useCtemSignalRoutes();
   const catalog = useCtemSourceCatalog();
   const change = useChangeCtemRoutes();
-  if (paths.isLoading || routes.isLoading || catalog.isLoading) return <Skeleton className="h-48 w-full" data-testid="ctem-signals-matrix-loading" />;
+  if (sources.isLoading || paths.isLoading || routes.isLoading || catalog.isLoading) return <Skeleton className="h-48 w-full" data-testid="ctem-signals-matrix-loading" />;
+  const rows = sources.data ?? [];
   const stored = routes.data?.routes ?? [];
   const providers = new Map((catalog.data?.providers ?? []).map((p) => [p.provider, p]));
   const ordered: CtemSignalPath[] = LENS_ORDER.flatMap((lens) => (paths.data?.paths ?? []).filter((p) => p.default_lens === lens));
