@@ -333,9 +333,36 @@ def parse_options(raw: Any) -> list[RemediationOption]:
     for option, sourced in parsed:
         _check_sourced(option, sourced)
         _check_declared_reach(option)
+        _check_no_settings_change(option)
         _check_readable(option)
         out.append(option)
     return out
+
+
+#: #4815: wording of an option that asks an administrator to change the organisation's settings or add
+#: a source: a remediation uses the integrations as they are, never a Settings change.
+_SETTINGS_CHANGE = re.compile(
+    r"\b(?:administrator|admin)s?\b[^.;]{0,60}\b(?:adds?|adding|binds?|connects?|changes?|configures?|enables?|sets?)\b"
+    r"|\b(?:add|bind|connect|configure|enable|register)\b[^.;]{0,60}\bas an? (?:inventory|signal|asset) source\b"
+    r"|\b(?:organi[sz]ation|platform) settings?\b|\bin settings\b",
+    re.IGNORECASE,
+)
+
+
+def requires_settings_change(text: str) -> bool:
+    """#4815: whether *text* asks for a change of the organisation's settings or a new source (pure)."""
+    return bool(_SETTINGS_CHANGE.search(text or ""))
+
+
+def _check_no_settings_change(option: RemediationOption) -> None:
+    """Refuse an option whose label or runbook requires a Settings change or a new source (#4815)."""
+    for name, text in (("label", option.label), ("runbook", option.runbook)):
+        if requires_settings_change(text):
+            raise DecisionInputError(
+                f"option {option.key} {name} requires an administrator to change the organisation's settings or "
+                "add a source: a remediation option uses the integrations as they are. Drop the option, or offer "
+                "what the case can do with the bound sources (accept, close as not relevant, validate)"
+            )
 
 
 def _check_declared_reach(option: RemediationOption) -> None:

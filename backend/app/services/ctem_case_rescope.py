@@ -122,6 +122,8 @@ _DRIFT_ASSET = "surface_drift:openaev:"
 SENSOR_REPORTING = "sensor_reporting"
 AGENT_REPORTING = "agent_reporting"
 STILL_UNCOVERED = "still_uncovered"
+#: #4815: a ``blind_spot`` naming a signal source as a missing inventory source: never a coverage gap.
+SIGNAL_SOURCE_NOT_INVENTORY = "signal_source_not_inventory"
 _SENSOR_GAP = "blind_spot:xtm_one:"
 _AGENT_GAP = "blind_spot:openaev-agent:"
 #: Evidence fields an OpenAEV agent gap names its asset by.
@@ -183,6 +185,7 @@ SOURCE_EVIDENCE: frozenset[str] = frozenset(
         SYNC_RESTORED,
         SENSOR_REPORTING,
         AGENT_REPORTING,
+        SIGNAL_SOURCE_NOT_INVENTORY,
         DECLARED,
         EXCLUDED,
         OUT_OF_SCOPE,
@@ -526,6 +529,17 @@ def decide_member(
         return Verdict(True, NO_RULE)
     if signal.trigger_path == "blind_spot":
         evidence = signal.evidence if isinstance(signal.evidence, dict) else {}
+        from app.services.ctem_signal_sources import signal_provider_named_as_inventory_gap
+
+        named = signal_provider_named_as_inventory_gap(signal.trigger_path, signal.subject_ref)
+        if named:
+            # #4815: a signal source is no inventory source: the gap never held (the platform's own rule).
+            return Verdict(
+                False,
+                SIGNAL_SOURCE_NOT_INVENTORY,
+                f"{named} is bound as a signal source, not an inventory source: what it sees and the "
+                "inventory lacks is no coverage gap (#4815)",
+            )
         if not _sensor_device(key)[0] and _agent_refs(key, evidence) == ([], ""):
             # OpenCRQ evidence health and every other coverage gap keep their own path.
             return Verdict(True, NO_RULE)
